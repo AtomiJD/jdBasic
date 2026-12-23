@@ -542,6 +542,13 @@ private:
     std::unordered_map<std::string, std::unordered_set<std::string>> local_map_cell_by_fn;
     // Every such name, local or global, for the return tag.
     std::unordered_set<std::string> map_cell_names;
+    // A read by position from a variable that holds rows: STR$ of it answers
+    // an array of texts or one text, as the cell's tag says.
+    bool reads_row_cell(const Expr& e) const {
+        return e.kind == ExprKind::INDEX && e.left && e.left->kind == ExprKind::VARIABLE &&
+               !(e.right && e.right->kind == ExprKind::LITERAL_STRING) &&
+               array_array_vars.count(e.left->str_val) && !map_cell_names.count(e.left->str_val);
+    }
     // FUNCs declared AS a user type: what they answer is no map.
     std::unordered_set<std::string> udt_returning_funcs;
 

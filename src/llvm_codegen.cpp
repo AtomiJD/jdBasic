@@ -6207,6 +6207,8 @@ LLVMCodegen::StaticType LLVMCodegen::infer_expr_type(const Expr& e) const {
                 // arm it picks, of whatever kind that arm is.
                 if (upper == "IIF" && e.args.size() == 3)
                     return make(e.args[0] && infer_expr_type(*e.args[0]).kind == K::ARRAY ? K::ARRAY : K::UNKNOWN);
+                if (upper == "STR$" && e.args.size() == 1 && e.args[0] && reads_row_cell(*e.args[0]))
+                    return make(K::UNKNOWN);
             }
             auto rit = runtime_funcs.find(e.func_name);
             if (rit != runtime_funcs.end()) {
@@ -10671,6 +10673,10 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
                     VarInfo* v = lookup_var(e.str_val);
                     return v && (v->tag == JD_TAG_ARR || v->tag == JD_TAG_RUNTIME);
                 }
+                // A text joined onto STR$ of a row cell gives one text compiled.
+                if (e.kind == ExprKind::CALL && upper_name(e.func_name) == "STR$" &&
+                    e.args.size() == 1 && e.args[0] && reads_row_cell(*e.args[0]))
+                    return false;
                 K k = infer_expr_type(e).kind;
                 return k == K::UNKNOWN || k == K::ANY;
             };
@@ -17842,7 +17848,9 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                 LLVMPositionBuilderAtEnd(builder, bb_reg);
                 rc_born(LLVMBuildIntToPtr(builder, r.val, i8_ptr_type, "fresh_p"), JD_TAG_ARR, true);
                 if (&expr == cell_owner_rhs || &expr == read_only_operand) {
-                    auto& own = runtime_funcs["__rc_own_iif_cells"];
+                    // The texts of STR$'s array were made for it alone.
+                    auto& own = runtime_funcs[upper_name(expr.func_name) == "STR$"
+                                              ? "__rc_own_cells" : "__rc_own_iif_cells"];
                     LLVMBuildCall2(builder, own.fn_type, own.fn, &r.val, 1, "");
                 }
                 LLVMBuildBr(builder, bb_end);
@@ -20251,6 +20259,26 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
                 auto& bridge_free = runtime_funcs["__jdrt_str_free"];
                 LLVMValueRef b[] = { LLVMBuildSelect(builder, rd.bridge, rd.text, null_p, "cat_bfree") };
                 LLVMBuildCall2(builder, bridge_free.fn_type, bridge_free.fn, b, 1, "");
+            }
+        // STR$ of a row cell may answer an array made for this join alone;
+        // the join rendered it, so it takes its texts with it when it goes.
+        if (!std::getenv("JDB_NO_STROWN"))
+            for (int side = 0; side < 2; side++) {
+                const Expr* se = side == 0 ? expr.left.get() : expr.right.get();
+                const TypedValue& stv = side == 0 ? lhs : rhs;
+                if (!se || se->kind != ExprKind::CALL || upper_name(se->func_name) != "STR$" ||
+                    se->args.size() != 1 || !se->args[0] || !reads_row_cell(*se->args[0]) ||
+                    stv.tag != JD_TAG_RUNTIME || !stv.fresh_arr)
+                    continue;
+                LLVMBasicBlockRef bb_own = LLVMAppendBasicBlock(current_fn, "cat.own_row");
+                LLVMBasicBlockRef bb_on = LLVMAppendBasicBlock(current_fn, "cat.own_end");
+                LLVMBuildCondBr(builder, stv.fresh_arr, bb_own, bb_on);
+                LLVMPositionBuilderAtEnd(builder, bb_own);
+                auto& oc = runtime_funcs["__rc_own_cells"];
+                LLVMValueRef ob[] = { stv.val };
+                LLVMBuildCall2(builder, oc.fn_type, oc.fn, ob, 1, "");
+                LLVMBuildBr(builder, bb_on);
+                LLVMPositionBuilderAtEnd(builder, bb_on);
             }
         if (bb_cat_merge) {
             LLVMValueRef tbits = LLVMBuildPtrToInt(builder, result, i64_type, "cat_tbits");
@@ -24285,6 +24313,10 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
         // A cell read out of a MAP carries its type at runtime; branch on it
         // so a stored truth value stringifies as TRUE/FALSE, not 1/0.
         if (av.tag == JD_TAG_RUNTIME && av.runtime_tag) {
+            // A row of a variable that holds rows: when the cell turns out to
+            // hold an array, the answer is an array with one text per cell,
+            // and its kind travels as the answer's tag.
+            bool row_read = reads_row_cell(*expr.args[0]);
             auto& sb = runtime_funcs["__str_bool"];
             LLVMValueRef is_b = LLVMBuildICmp(builder, LLVMIntEQ, av.runtime_tag,
                 LLVMConstInt(i32_type, JD_TAG_BOOL, 0), "str_isbool");
@@ -24345,7 +24377,33 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
             LLVMBasicBlockRef bb_vj = LLVMAppendBasicBlock(current_fn, "str.value_join");
             LLVMBuildCondBr(builder, LLVMBuildOr(builder, is_a, is_m, "str_iscont"), bb_ct, bb_x);
             LLVMPositionBuilderAtEnd(builder, bb_ct);
-            LLVMValueRef sv_c = runtime_to_text(av.val, av.runtime_tag);
+            LLVMValueRef sv_c = nullptr;
+            LLVMValueRef tag_c = LLVMConstInt(i32_type, JD_TAG_STR, 0);
+            if (row_read) {
+                LLVMBasicBlockRef bb_ra = LLVMAppendBasicBlock(current_fn, "str.row_arr");
+                LLVMBasicBlockRef bb_rt = LLVMAppendBasicBlock(current_fn, "str.row_text");
+                LLVMBasicBlockRef bb_rj = LLVMAppendBasicBlock(current_fn, "str.row_join");
+                LLVMBuildCondBr(builder, is_a, bb_ra, bb_rt);
+                LLVMPositionBuilderAtEnd(builder, bb_ra);
+                auto& sa_fn = runtime_funcs["__str_arr"];
+                LLVMValueRef ra[] = { LLVMBuildIntToPtr(builder, av.val, i8_ptr_type, "str_row") };
+                LLVMValueRef sv_ra = LLVMBuildCall2(builder, sa_fn.fn_type, sa_fn.fn, ra, 1, "str_row_texts");
+                LLVMBasicBlockRef bb_ra_end = LLVMGetInsertBlock(builder);
+                LLVMBuildBr(builder, bb_rj);
+                LLVMPositionBuilderAtEnd(builder, bb_rt);
+                LLVMValueRef sv_rt = runtime_to_text(av.val, av.runtime_tag);
+                LLVMBasicBlockRef bb_rt_end = LLVMGetInsertBlock(builder);
+                LLVMBuildBr(builder, bb_rj);
+                LLVMPositionBuilderAtEnd(builder, bb_rj);
+                sv_c = LLVMBuildPhi(builder, i8_ptr_type, "str_row_val");
+                LLVMValueRef rv[] = { sv_ra, sv_rt };
+                LLVMBasicBlockRef rb[] = { bb_ra_end, bb_rt_end };
+                LLVMAddIncoming(sv_c, rv, rb, 2);
+                tag_c = LLVMBuildSelect(builder, is_a, LLVMConstInt(i32_type, JD_TAG_ARR, 0),
+                                        LLVMConstInt(i32_type, JD_TAG_STR, 0), "str_row_tag");
+            } else {
+                sv_c = runtime_to_text(av.val, av.runtime_tag);
+            }
             LLVMBasicBlockRef bb_ct_end = LLVMGetInsertBlock(builder);
             LLVMBuildBr(builder, bb_vj);
             LLVMPositionBuilderAtEnd(builder, bb_x);
@@ -24357,6 +24415,12 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
             LLVMValueRef vv[] = { sv_c, sv_x };
             LLVMBasicBlockRef vb[] = { bb_ct_end, bb_x_end };
             LLVMAddIncoming(sv_o, vv, vb, 2);
+            LLVMValueRef tag_o = nullptr;
+            if (row_read) {
+                tag_o = LLVMBuildPhi(builder, i32_type, "str_val_tag");
+                LLVMValueRef tv[] = { tag_c, LLVMConstInt(i32_type, JD_TAG_STR, 0) };
+                LLVMAddIncoming(tag_o, tv, vb, 2);
+            }
             LLVMBasicBlockRef bb_o_end = LLVMGetInsertBlock(builder);
             LLVMBuildBr(builder, bb_j);
 
@@ -24365,6 +24429,19 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
             LLVMValueRef iv[] = { sv_b, sv_s, sv_n, sv_o };
             LLVMBasicBlockRef ib[] = { bb_b_end, bb_s_end, bb_n_end, bb_o_end };
             LLVMAddIncoming(phi, iv, ib, 4);
+            if (row_read) {
+                LLVMValueRef tag = LLVMBuildPhi(builder, i32_type, "str_dyn_tag");
+                LLVMValueRef str_t = LLVMConstInt(i32_type, JD_TAG_STR, 0);
+                LLVMValueRef tv[] = { str_t, str_t, str_t, tag_o };
+                LLVMAddIncoming(tag, tv, ib, 4);
+                LLVMValueRef is_rows = LLVMBuildICmp(builder, LLVMIntEQ, tag,
+                    LLVMConstInt(i32_type, JD_TAG_ARR, 0), "str_dyn_isarr");
+                TypedValue out{ LLVMBuildPtrToInt(builder, phi, i64_type, "str_dyn_bits"),
+                                JD_TAG_RUNTIME, tag };
+                out.fresh_arr = is_rows;
+                out.fresh_native = LLVMBuildNot(builder, is_rows, "str_dyn_owned");
+                return out;
+            }
             TypedValue out{ phi, JD_TAG_STR };
             out.owned = true;
             return out;
@@ -27141,6 +27218,19 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
                     auto& oc = runtime_funcs["__rc_own_cells"];
                     LLVMValueRef ob[] = { LLVMBuildPtrToInt(builder, arg_cache[i].val, i64_type, "own_arg") };
                     LLVMBuildCall2(builder, oc.fn_type, oc.fn, ob, 1, "");
+                } else if (arg_cache[i].tag == JD_TAG_RUNTIME && arg_cache[i].fresh_arr &&
+                           builds_fresh_texts(expr.args[i].get())) {
+                    // The same, for an answer that is such an array only
+                    // when its tag says so.
+                    LLVMBasicBlockRef bb_own = LLVMAppendBasicBlock(current_fn, "own_arg.arr");
+                    LLVMBasicBlockRef bb_on = LLVMAppendBasicBlock(current_fn, "own_arg.end");
+                    LLVMBuildCondBr(builder, arg_cache[i].fresh_arr, bb_own, bb_on);
+                    LLVMPositionBuilderAtEnd(builder, bb_own);
+                    auto& oc = runtime_funcs["__rc_own_cells"];
+                    LLVMValueRef ob[] = { arg_cache[i].val };
+                    LLVMBuildCall2(builder, oc.fn_type, oc.fn, ob, 1, "");
+                    LLVMBuildBr(builder, bb_on);
+                    LLVMPositionBuilderAtEnd(builder, bb_on);
                 }
     }
     // A join JSON.STRINGIFY$ writes is read there alone.

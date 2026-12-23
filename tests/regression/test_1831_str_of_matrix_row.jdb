@@ -1,0 +1,105 @@
+' STR$ of a row read from a variable that holds a matrix answers an array
+' with one text per cell, on both backends: JOIN of it joins the cells, LEN
+' counts them, and a variable AS ARRAY takes it. A cell of such a variable
+' that holds a number answers one text.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+FUNC JoinedRow(at AS INTEGER) AS STRING
+    DIM lm AS ARRAY = RESHAPE(IOTA(4), [2, 2])
+    RETURN JOIN(STR$(lm[at]), ",")
+ENDFUNC
+
+FUNC RowTexts(at AS INTEGER) AS ARRAY
+    DIM lm AS ARRAY = [[5, 6, 7], [8, 9, 10]]
+    DIM r AS ARRAY = STR$(lm[at])
+    RETURN r
+ENDFUNC
+
+FUNC Shout$(s AS STRING) AS STRING
+    RETURN s + "!"
+ENDFUNC
+
+FUNC Slashed$(g AS ARRAY) AS STRING
+    RETURN JOIN(g, "/")
+ENDFUNC
+
+SUB InSub()
+    DIM sm AS ARRAY = [[5, 6], [7, 8]]
+    DIM r AS ARRAY = STR$(sm[0])
+    Check(TYPEOF(r) = "ARRAY", "STR$ of a row of a SUB local matrix is an array")
+    Check(r[1] + "!" = "6!", "a cell of it is the text 6")
+    Check(JOIN(STR$(sm[1]), ",") = "7,8", "JOIN of STR$ of a row of a SUB local matrix")
+ENDSUB
+
+DIM m AS ARRAY = RESHAPE(IOTA(6), [2, 3])
+DIM t AS ARRAY = STR$(m[0])
+Check(TYPEOF(t) = "ARRAY", "STR$ of a row of a matrix kept in a variable is an array")
+Check(LEN(t) = 3, "it has 3 cells")
+Check(JOIN(t, ",") = "1,2,3", "JOIN of it is 1,2,3")
+Check(TYPEOF(t[2]) = "STRING", "a cell of it is a string")
+Check(t[2] + "!" = "3!", "a cell of it joins a text")
+Check(TYPEOF(STR$(m[0])) = "ARRAY", "STR$ of a row read where the call stands is an array")
+Check(JOIN(STR$(m[1]), ",") = "4,5,6", "JOIN of STR$ of a row where the call stands")
+Check(LEN(STR$(m[1])) = 3, "LEN of STR$ of a row where the call stands")
+Check(FORMAT$("{}", STR$(m[1])) = "[4, 5, 6]", "FORMAT$ of STR$ of a row")
+
+DIM i AS INTEGER
+DIM all$ = ""
+FOR i = 0 TO 1
+    all$ = all$ + JOIN(STR$(m[i]), "-") + ";"
+NEXT i
+Check(all$ = "1-2-3;4-5-6;", "STR$ of a row by a loop index")
+
+DIM u AS ARRAY = []
+u = STR$(m[1])
+Check(u[0] = "4", "STR$ of a row assigned after DIM")
+
+DIM lit AS ARRAY = [[1, 2], [3, 4]]
+Check(JOIN(STR$(lit[1]), "+") = "3+4", "STR$ of a row of a literal of rows")
+
+DIM mixed AS ARRAY = [[1, 2], 3]
+DIM one AS STRING = STR$(mixed[1])
+Check(one = "3", "STR$ of a number cell beside a row is one text")
+Check(TYPEOF(STR$(mixed[0])) = "ARRAY", "STR$ of the row beside it is an array")
+Check(STR$(mixed[1]) + "!" = "3!", "STR$ of a number cell beside a row joins a text")
+Check(STR$(mixed[1]) = "3", "STR$ of a number cell beside a row compares with a text")
+Check(Shout$(STR$(mixed[1])) = "3!", "STR$ of a number cell beside a row into an AS STRING parameter")
+DIM said$ = STR$(mixed[1])
+Check(said$ + "?" = "3?", "STR$ of a number cell beside a row into a $ variable")
+
+DIM c AS ARRAY = RESHAPE(IOTA(8), [2, 2, 2])
+Check(TYPEOF(STR$(c[1])) = "ARRAY", "STR$ of a plane of a 3D array is an array")
+Check(FORMAT$("{}", STR$(c[1])) = "[[5, 6], [7, 8]]", "STR$ of a plane keeps its rows")
+
+Check(JoinedRow(1) = "3,4", "STR$ of a row of a FUNC local matrix")
+DIM back AS ARRAY = RowTexts(1)
+Check(LEN(back) = 3, "STR$ of a row kept in a FUNC local and returned has 3 cells")
+Check(back[0] + back[2] = "810", "its cells join as texts")
+Check(Slashed$(STR$(m[0])) = "1/2/3", "STR$ of a row handed to an AS ARRAY parameter")
+InSub()
+
+DIM lp AS ARRAY = STR$(m[0])
+DIM h0 AS INTEGER = SYS.HEAP()
+DIM k AS INTEGER
+FOR k = 1 TO 30000
+    lp = STR$(m[k MOD 2])
+    i = LEN(JOIN(STR$(m[0]), ",")) + LEN(STR$(m[1]))
+    said$ = "q" + STR$(mixed[1]) + STR$(mixed[k MOD 2])
+NEXT k
+Check(SYS.HEAP() - h0 < 100000, "STR$ of a row in a loop does not grow the heap")
+PRINT "row: "; STR$(m[1]); " joined: "; JOIN(STR$(m[0]), ",")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
