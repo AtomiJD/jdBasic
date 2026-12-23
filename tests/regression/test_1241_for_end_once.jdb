@@ -1,0 +1,161 @@
+' A FOR loop reads its end value and its STEP once, when it starts: a body
+' that grows the array whose LEN is the end value, or changes the variable
+' the end value or STEP is made of, does not change how often the loop runs.
+' Assigning to the counter itself in the body does.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+DIM end_calls AS INTEGER = 0
+DIM step_calls AS INTEGER = 0
+DIM g_limit AS INTEGER = 3
+
+FUNC EndOf(n AS INTEGER) AS INTEGER
+    end_calls = end_calls + 1
+    RETURN n
+ENDFUNC
+
+FUNC StepOf(n AS INTEGER) AS INTEGER
+    step_calls = step_calls + 1
+    RETURN n
+ENDFUNC
+
+FUNC Expand(start AS ARRAY) AS ARRAY
+    DIM todo AS ARRAY = start
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(todo) - 1
+        IF todo[k] > 1 THEN todo = APPEND(todo, todo[k] - 1)
+    NEXT k
+    RETURN todo
+ENDFUNC
+
+FUNC PassesTo(n AS INTEGER) AS INTEGER
+    DIM count_passes AS INTEGER = 0
+    DIM k AS INTEGER = 0
+    FOR k = 1 TO n
+        n = n - 1
+        count_passes = count_passes + 1
+    NEXT k
+    RETURN count_passes
+ENDFUNC
+
+FUNC PassesStep(inc AS INTEGER) AS INTEGER
+    DIM count_passes AS INTEGER = 0
+    DIM k AS INTEGER = 0
+    FOR k = 1 TO 6 STEP inc
+        inc = 5
+        count_passes = count_passes + 1
+    NEXT k
+    RETURN count_passes
+ENDFUNC
+
+FUNC Depth(n AS INTEGER) AS INTEGER
+    DIM total AS INTEGER = 0
+    DIM k AS INTEGER = 0
+    FOR k = 1 TO n
+        IF n > 1 THEN total = total + Depth(n - 1)
+        total = total + 1
+    NEXT k
+    RETURN total
+ENDFUNC
+
+DIM g_sub_passes AS INTEGER = 0
+SUB GrowGlobalLimit()
+    DIM k AS INTEGER = 0
+    g_sub_passes = 0
+    FOR k = 1 TO g_limit
+        g_limit = g_limit - 1
+        g_sub_passes = g_sub_passes + 1
+    NEXT k
+ENDSUB
+
+' top level
+DIM todo AS ARRAY = [3]
+DIM i AS INTEGER = 0
+FOR i = 0 TO LEN(todo) - 1
+    IF todo[i] > 1 THEN todo = APPEND(todo, todo[i] - 1)
+NEXT i
+Check(LEN(todo) = 2, "a top-level loop over LEN of an array it grows runs for the length at entry")
+Check(todo[1] = 2, "the one cell appended is 2")
+
+DIM n_top AS INTEGER = 3
+DIM seen$ AS STRING = ""
+FOR i = 1 TO n_top
+    n_top = 5
+    seen$ = seen$ + STR$(i)
+NEXT i
+Check(seen$ = "123", "a top-level end variable changed in the body: passes 1 to 3")
+
+DIM step_by AS INTEGER = 1
+seen$ = ""
+FOR i = 1 TO 6 STEP step_by
+    step_by = 3
+    seen$ = seen$ + STR$(i)
+NEXT i
+Check(seen$ = "123456", "a top-level STEP variable changed in the body keeps its first value")
+
+end_calls = 0
+step_calls = 0
+DIM total AS INTEGER = 0
+FOR i = 1 TO EndOf(4) STEP StepOf(1)
+    total = total + i
+NEXT i
+Check(end_calls = 1, "the end expression is evaluated once")
+Check(step_calls = 1, "the STEP expression is evaluated once")
+Check(total = 10, "a loop with a called end and STEP adds 1 to 4")
+
+end_calls = 0
+total = 0
+FOR i = EndOf(3) TO 1 STEP -1
+    total = total * 10 + i
+NEXT i
+Check(total = 321, "a literal negative STEP counts down")
+Check(end_calls = 1, "the start expression is evaluated once")
+
+DIM a AS INTEGER = 0
+DIM b AS INTEGER = 0
+DIM n_outer AS INTEGER = 2
+DIM n_inner AS INTEGER = 3
+total = 0
+FOR a = 1 TO n_outer : FOR b = 1 TO n_inner : total = total + 1 : n_inner = 9 : NEXT b : n_outer = 9 : NEXT a
+Check(total = 12, "nested loops on one line: the inner reads its end at each start, the outer once")
+
+DIM d AS DOUBLE = 0
+DIM d_end AS DOUBLE = 1
+DIM count_d AS INTEGER = 0
+FOR d = 0 TO d_end STEP 0.25
+    d_end = 10
+    count_d = count_d + 1
+NEXT d
+Check(count_d = 5, "a DOUBLE counter with a variable end runs 0 to 1 in quarters")
+
+total = 0
+FOR i = 1 TO 10
+    total = total + 1
+    i = 10
+NEXT i
+Check(total = 1, "assigning to the counter in the body ends the loop")
+
+' expressions, FUNC, SUB, parameter
+Check(LEN(Expand([3])) = 2, "a FUNC loop over LEN of a local it grows runs for the length at entry")
+Check(LEN(Expand([3])) + PassesTo(2) = 4, "loop results in one expression")
+Check(PassesTo(3) = 3, "a parameter used as end and changed in the body: 3 passes")
+Check(PassesStep(1) = 6, "a parameter used as STEP and changed in the body keeps its first value")
+Check(Depth(3) = 15, "a recursive FUNC keeps each call's end value")
+g_limit = 3
+GrowGlobalLimit()
+Check(g_sub_passes = 3, "a SUB loop whose end is a global it changes runs 3 passes")
+Check(g_limit = 0, "the SUB changed the global three times")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

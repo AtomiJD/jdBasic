@@ -1602,8 +1602,26 @@ void Compiler::compile_for(const Stmt& stmt) {
     //   body
     // NEXT
 
-    // 1. Initialize: var = start
+    // 1. Initialize: start, end and STEP are evaluated once, in this order,
+    // before the counter is set. A literal end or STEP is emitted where it
+    // is used; any other expression is kept in a hidden variable.
+    auto is_literal = [](const Expr& e) {
+        if (e.kind == ExprKind::LITERAL_INT || e.kind == ExprKind::LITERAL_FLOAT) return true;
+        return e.kind == ExprKind::UNARY && e.op == TokenType::MINUS && e.right &&
+               (e.right->kind == ExprKind::LITERAL_INT || e.right->kind == ExprKind::LITERAL_FLOAT);
+    };
+    std::string tmp_suffix = std::to_string(stmt.line) + "_" + std::to_string(loop_stack.size());
+    std::string end_tmp  = is_literal(*stmt.end_expr) ? "" : "__FOR_END_" + tmp_suffix;
+    std::string step_tmp = (stmt.step_expr && !is_literal(*stmt.step_expr)) ? "__FOR_STEP_" + tmp_suffix : "";
     compile_expr(*stmt.expr);
+    if (!end_tmp.empty()) {
+        compile_expr(*stmt.end_expr);
+        emit_hidden_store(end_tmp, stmt.line);
+    }
+    if (!step_tmp.empty()) {
+        compile_expr(*stmt.step_expr);
+        emit_hidden_store(step_tmp, stmt.line);
+    }
     // Inside a function the counter is its local (register_loop_locals) or
     // the STATIC it declares.
     bool is_static = is_static_name(stmt.var_name);
@@ -1621,7 +1639,8 @@ void Compiler::compile_for(const Stmt& stmt) {
     current_chunk().emit(load_op, stmt.line);
     current_chunk().emit_u16(slot, stmt.line);
     // Load end
-    compile_expr(*stmt.end_expr);
+    if (end_tmp.empty()) compile_expr(*stmt.end_expr);
+    else emit_hidden_load(end_tmp, stmt.line);
 
     // Compare: if step is negative use >=, otherwise <=
     if (stmt.step_expr) {
@@ -1652,7 +1671,9 @@ void Compiler::compile_for(const Stmt& stmt) {
     for (size_t cp : loop_stack.back().continue_patches) patch_jump(cp);
     current_chunk().emit(load_op, stmt.line);
     current_chunk().emit_u16(slot, stmt.line);
-    if (stmt.step_expr) {
+    if (!step_tmp.empty()) {
+        emit_hidden_load(step_tmp, stmt.line);
+    } else if (stmt.step_expr) {
         compile_expr(*stmt.step_expr);
     } else {
         emit_constant(Value::make_i64(1), stmt.line);
