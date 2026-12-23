@@ -41,6 +41,20 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
 
 ## Fixed
 
+- **Compiled: a function reference from an array cell takes an ARRAY
+  argument** (#1848): called with an ARRAY it crashed with an access
+  violation; the FUNC now receives the array.
+- **Compiled: a text written into an event's array keeps its variable
+  intact** (#1512): a handler doing `info[0] = shared$` freed the
+  variable's text when the event was done (exit 127); the array takes its
+  own copy.
+- **ASYNC FUNC calls a function reference in a local or a parameter**
+  (#1847): interpreted it raised "Undefined function: <NAME>", also for a
+  method of a local object; it now behaves as in a plain FUNC.
+- **A .jdpb gets its arguments and exit code** (#1754): `jdBasic prog.jdpb
+  a b` fills `OS.ARGS()` and ends with the code of `END n`, as the source
+  run does; `--pcode` compiles programs that IMPORT with the modules in the
+  file, and refuses a missing module with its name.
 - **Compiled: handed texts no longer leak at six more places** (#1792): a
   text a FUNC made for its caller is let go when it is handed to `IIF`, to a
   TYPE method, to a call through a function variable, to `??` in the RETURN
