@@ -19,15 +19,6 @@ SUB Check(ok AS BOOLEAN, label AS STRING)
     ENDIF
 ENDSUB
 
-' A check of one backend only: a failure counts, a pass counts nothing, so
-' the RESULTS line is the same on both backends.
-SUB CheckCompiled(ok AS BOOLEAN, label AS STRING)
-    IF NOT ok THEN
-        failed = failed + 1
-        PRINT "FAIL: "; label
-    ENDIF
-ENDSUB
-
 FUNC Refusal(fn AS STRING) AS STRING
     RETURN fn + ": cannot be called in an ASYNC FUNC, as it belongs to the program's thread"
 ENDFUNC
@@ -144,12 +135,9 @@ IF OS.FEATURE("HTTP") THEN
 ENDIF
 
 IF OS.FEATURE("GFX") THEN
-    ' Interpreted, a task does not call a reference held in a local variable
-    IF NOT OS.FEATURE("INTERPRETER") THEN
-        t = MouseThroughRef()
-        said$ = AWAIT t
-        CheckCompiled(said$ = Refusal("MOUSEX") + " | 1", "MOUSEX in a SUB an ASYNC FUNC calls through a reference refuses, got " + said$)
-    ENDIF
+    t = MouseThroughRef()
+    said$ = AWAIT t
+    Check(said$ = Refusal("MOUSEX") + " | 1", "MOUSEX in a SUB an ASYNC FUNC calls through a reference refuses, got " + said$)
     t = MouseInTask()
     said$ = AWAIT t
     Check(said$ = Refusal("MOUSEX") + " | 1", "MOUSEX in an expression in an ASYNC FUNC refuses, got " + said$)

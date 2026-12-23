@@ -1,0 +1,149 @@
+' An ASYNC FUNC calls a function reference held in one of its locals or
+' parameters as a plain FUNC does: taken from an array cell, assigned
+' directly, given as a parameter, a SUB called as a statement and a FUNC in
+' an expression, inside a FUNC and a SUB the task calls, and in a module.
+' Its own locals are its locals: a UDT local answers its field and method.
+OPTION "EXPLICIT"
+IMPORT TASK_REF_MOD
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+TYPE Counter
+    v AS INTEGER
+    FUNC Shown() AS STRING
+        RETURN "v=" + STR$(THIS.v)
+    ENDFUNC
+ENDTYPE
+
+FUNC Twice(n AS INTEGER) AS INTEGER
+    RETURN n * 2
+ENDFUNC
+
+FUNC Negated(n AS INTEGER) AS INTEGER
+    RETURN 0 - n
+ENDFUNC
+
+' A SUB that raises, so a call to it shows in the caller's CATCH.
+SUB Divide()
+    DIM z AS INTEGER = 0
+    DIM q AS INTEGER = 1 / z
+ENDSUB
+
+ASYNC FUNC FromCell() AS STRING
+    TRY
+        DIM refs AS ARRAY = [Twice@, Negated@]
+        DIM hook AS VARIANT
+        hook = refs[1]
+        RETURN STR$(hook(4) + 10)
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+ENDFUNC
+
+ASYNC FUNC Direct() AS STRING
+    TRY
+        DIM hook AS VARIANT
+        hook = Twice@
+        DIM got AS INTEGER = hook(5)
+        RETURN STR$(got)
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+ENDFUNC
+
+ASYNC FUNC SubAsStatement() AS STRING
+    TRY
+        DIM hook AS VARIANT
+        hook = Divide@
+        hook()
+        RETURN "not called"
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+ENDFUNC
+
+ASYNC FUNC ThroughParam(fn AS VARIANT, n AS INTEGER) AS STRING
+    TRY
+        RETURN STR$(fn(n))
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+ENDFUNC
+
+FUNC CallHeld(n AS INTEGER) AS INTEGER
+    DIM hook AS VARIANT
+    hook = Twice@
+    RETURN hook(n)
+ENDFUNC
+
+SUB CallHeldSub()
+    DIM hook AS VARIANT
+    hook = Divide@
+    hook()
+ENDSUB
+
+ASYNC FUNC InFuncAndSub() AS STRING
+    DIM got$ AS STRING = STR$(CallHeld(7))
+    TRY
+        CallHeldSub()
+        RETURN got$ + "/not called"
+    CATCH
+        RETURN got$ + "/" + ERRMSG$
+    ENDTRY
+ENDFUNC
+
+ASYNC FUNC LocalObject() AS STRING
+    TRY
+        DIM c AS Counter
+        c.v = 3
+        RETURN c.Shown() + " " + STR$(c.v)
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+ENDFUNC
+
+DIM said$ AS STRING
+DIM t AS VARIANT
+
+t = FromCell()
+said$ = AWAIT t
+Check(said$ = "6", "a reference taken from an array cell is called in an expression, got " + said$)
+
+t = Direct()
+said$ = AWAIT t
+Check(said$ = "10", "a reference assigned directly is called, got " + said$)
+
+t = SubAsStatement()
+said$ = AWAIT t
+Check(said$ = "Division by zero", "a reference to a SUB is called as a statement, got " + said$)
+
+DIM ref AS VARIANT = Negated@
+t = ThroughParam(ref, 9)
+said$ = AWAIT t
+Check(said$ = "-9", "a reference given as a parameter is called, got " + said$)
+
+t = InFuncAndSub()
+said$ = AWAIT t
+Check(said$ = "14/Division by zero", "a FUNC and a SUB the task calls call their own references, got " + said$)
+
+t = LocalObject()
+said$ = AWAIT t
+Check(said$ = "v=3 3", "a UDT local of the task answers its method and field, got " + said$)
+
+DIM modRef AS VARIANT = Twice@
+t = TASK_REF_MOD.APPLY_IN_TASK(modRef, 21)
+said$ = AWAIT t
+Check(said$ = "42", "an ASYNC FUNC of a module calls the reference given as a parameter, got " + said$)
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

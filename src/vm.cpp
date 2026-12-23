@@ -2262,9 +2262,16 @@ void VM::run() {
                 auto fmap_copy = std::make_shared<std::unordered_map<std::string, size_t>>(func_map);
                 std::string fn = func_name;
                 auto setup = setup_builtins;
+                std::string program_file = frames.front().chunk->source_file;
 
-                task->thread = std::thread([task, funcs_copy, globals_copy, gnames_copy, fn, async_args, setup]() {
+                task->thread = std::thread([task, funcs_copy, globals_copy, gnames_copy, fn, async_args, setup, program_file]() {
                     install_seh_translator_for_this_thread();
+                    // The program level of the task: an empty chunk below the
+                    // function's frame, so the task's body is a function frame
+                    // as in the VM that started it, and a name resolves to its
+                    // locals there. It outlives the VM that points at it.
+                    Chunk program_level;
+                    program_level.source_file = program_file;
                     try {
                         VM async_vm;
                         // The task gets the builtins of the VM that started
@@ -2286,6 +2293,7 @@ void VM::run() {
                             st.func_map[st.functions[i].name] = i;
                         }
                         async_vm.restore_state(st);
+                        async_vm.frames.push_back({&program_level, 0, 0});
                         task->result = async_vm.call_function(fn, async_args);
                     } catch (const jdError& e) {
                         task->fail(e.what(), (int)e.code);

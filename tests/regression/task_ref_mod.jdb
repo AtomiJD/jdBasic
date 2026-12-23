@@ -1,0 +1,10 @@
+' Module for test_1847_task_calls_local_ref.jdb: an ASYNC FUNC of a module
+' that calls the function reference it is given as a parameter.
+EXPORT MODULE TASK_REF_MOD
+EXPORT ASYNC FUNC APPLY_IN_TASK(fn AS VARIANT, n AS INTEGER) AS STRING
+    TRY
+        RETURN STR$(fn(n))
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+ENDFUNC
