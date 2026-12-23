@@ -645,6 +645,7 @@ std::string prefab_text(int64_t root, const char* fn) {
             if (clip && clip->kind == Kind::Clip) parts.take(parts.clips, a.clip);
         }
         if (o.kind == Kind::Scene) parts.take(parts.textures, o.environment.texture);
+        if (o.kind == Kind::Sprite) parts.take(parts.textures, o.maps[0].texture);
         if (o.kind != Kind::Mesh) continue;
         parts.take(parts.geometries, o.geometry);
         if (const Object* m = find(o.material)) {
@@ -978,7 +979,7 @@ int64_t load_prefab(const Json& file, Made& made, const char* fn) {
                 set(h, m.first, animations, fn);
                 continue;
             }
-            if (m.first == "environment") {
+            if (m.first == "environment" || (k == Kind::Sprite && m.first == "map")) {
                 check_picture(m.first, m.second, fn);
                 if (m.second.type == Json::Object) {
                     const Json* n = m.second.member("texture");

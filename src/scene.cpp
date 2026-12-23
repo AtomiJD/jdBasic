@@ -691,6 +691,22 @@ void register_scene_builtins(VM& vm) {
         return list;
     });
 
+    vm.register_native("SCENE.FLY", 3, 6, [](const std::vector<Value>& args) -> Value {
+        const char* fn = "SCENE.FLY";
+        const int64_t camera = handle_arg(args[0], fn);
+        const double turnx = number_arg(args[1], fn, "turnx"), turny = number_arg(args[2], fn, "turny");
+        if (args.size() == 4 || args.size() == 5)
+            throw jdError(ErrCode::RUNTIME_ERROR, std::string(fn) + ": give forward, right and up, or none of them");
+        double move[3] = {0, 0, 0}, place[3];
+        if (args.size() == 6) {
+            move[0] = number_arg(args[3], fn, "forward");
+            move[1] = number_arg(args[4], fn, "right");
+            move[2] = number_arg(args[5], fn, "up");
+        }
+        scene::fly(camera, turnx, turny, move, place, fn);
+        return numbers(place, 3);
+    });
+
     vm.register_native("SCENE.ORBIT", 4, 7, [](const std::vector<Value>& args) -> Value {
         const char* fn = "SCENE.ORBIT";
         const int64_t camera = handle_arg(args[0], fn);

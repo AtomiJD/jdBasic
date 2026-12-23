@@ -111,6 +111,11 @@ Access access_of(Kind k, const std::string& p) {
                            "drag", "wander", "wanderspeed", "spin", "spinspread", "flutter", "landing", "floor"}))
                 return Access::ReadWrite;
             break;
+        case Kind::Sprite:
+            if (one_of(p, {"map", "size", "aspect", "worldsize", "anchor", "color", "intensity", "opacity", "blending", "depthtest",
+                           "frustumculled"}))
+                return Access::ReadWrite;
+            break;
         case Kind::Label:
             if (one_of(p, {"text", "font", "size", "color", "opacity", "align", "billboard", "resolution"}))
                 return Access::ReadWrite;
@@ -420,7 +425,7 @@ void detach(int64_t handle, Object& o) {
 
 bool is_node(Kind k) {
     return k == Kind::Scene || k == Kind::Group || k == Kind::Mesh || k == Kind::Emitter || k == Kind::Label || k == Kind::Lines ||
-           k == Kind::Points || is_camera(k) ||
+           k == Kind::Points || k == Kind::Sprite || is_camera(k) ||
            is_light(k);
 }
 bool is_camera(Kind k) { return k == Kind::Perspective || k == Kind::Orthographic; }
@@ -464,6 +469,7 @@ const char* kind_name(Kind k) {
         case Kind::Normal:       return "normal";
         case Kind::Toon:         return "toon";
         case Kind::Shader:       return "shader";
+        case Kind::Sprite:       return "sprite";
         case Kind::Lines:        return "lines";
         case Kind::Points:       return "points";
         case Kind::Clip:         return "clip";
@@ -488,7 +494,7 @@ int64_t create(const std::string& kind, const char* fn) {
                                  Kind::Torus, Kind::Geometry, Kind::Basic, Kind::Normal, Kind::Ambient,
                                  Kind::Hemisphere, Kind::Directional, Kind::Point, Kind::Spot, Kind::Lambert,
                                  Kind::Phong, Kind::Standard, Kind::Texture, Kind::Emitter, Kind::Label,
-                                 Kind::Toon, Kind::Lines, Kind::Points, Kind::Clip, Kind::Shader};
+                                 Kind::Toon, Kind::Lines, Kind::Points, Kind::Clip, Kind::Shader, Kind::Sprite};
     for (Kind k : kinds) {
         if (kind == kind_name(k)) {
             auto o = std::make_unique<Object>();
@@ -499,6 +505,7 @@ int64_t create(const std::string& kind, const char* fn) {
                 case Kind::Torus:    o->radius2 = 0.4; o->segments_a = 12; o->segments_b = 48; break;
                 case Kind::Label:    o->size = 1; break;
                 case Kind::Points:   o->size = 4; break;
+                case Kind::Sprite:   o->size = 1; o->world_units = true; o->aspect = 0; break;
                 default: break;
             }
             const size_t vertices = shape_vertices(*o);
@@ -942,6 +949,31 @@ void set_map(Object& o, int slot, const std::string& p, const Prop& v, const cha
     m.path.clear();
 }
 
+// What a "sprite" has besides the properties read by name for every kind.
+bool set_sprite(Object& o, const std::string& p, const Prop& v, const char* fn) {
+    if (p == "anchor") {
+        if (v.type != Prop::Vector || v.vector.size() != 2 || !std::isfinite(v.vector[0]) || !std::isfinite(v.vector[1]))
+            fail(fn, quoted(p) + " needs 2 finite numbers");
+        o.anchor[0] = v.vector[0];
+        o.anchor[1] = v.vector[1];
+    } else if (p == "aspect") {
+        const double n = number_in(v, p, fn);
+        if (!(n >= 0) || !std::isfinite(n)) fail(fn, quoted(p) + " needs a number of 0 or more");
+        o.aspect = n;
+    } else if (p == "blending") {
+        if (v.type != Prop::Text || (v.text != "normal" && v.text != "additive"))
+            fail(fn, quoted(p) + " needs \"normal\" or \"additive\"");
+        o.additive = v.text == "additive";
+    } else if (p == "depthtest") {
+        o.depthtest = bool_in(v, p, fn);
+    } else if (p == "worldsize") {
+        o.world_units = bool_in(v, p, fn);
+    } else {
+        return false;
+    }
+    return true;
+}
+
 // "values" of a "shader": names and one to four numbers for each.
 void set_values(Object& o, const Prop& v, const char* fn) {
     if (v.type != Prop::Values) fail(fn, "\"values\" needs a map of names and numbers");
@@ -1041,10 +1073,11 @@ void set_texture(Object& o, const std::string& p, const Prop& v, const char* fn)
             fail(fn, quoted(p) + " needs an array of the six paths of a cube map (+x, -x, +y, -y, +z, -z), or an empty array");
         if (!none && !v.texts.empty() && o.users > 0)
             for (const std::unique_ptr<Object>& user : g_objects) {
-                if (!user || !is_material(user->kind)) continue;
+                if (!user || (!is_material(user->kind) && user->kind != Kind::Sprite)) continue;
                 for (const MapSlot& m : user->maps)
                     if (m.texture != 0 && find(m.texture) == &o)
-                        fail(fn, quoted(p) + " makes a cube map, which the material that uses this texture cannot show");
+                        fail(fn, quoted(p) + " makes a cube map, which the " +
+                                 (user->kind == Kind::Sprite ? "sprite" : "material") + " that uses this texture cannot show");
             }
         o.files = none ? std::vector<std::string>() : v.texts;
         if (!o.files.empty()) { o.file.clear(); o.picture_camera = o.picture_mirror = 0; }
@@ -1562,6 +1595,7 @@ void set(int64_t handle, const std::string& p, const Prop& v, const char* fn) {
         return;
     }
     if ((o.kind == Kind::Lines || o.kind == Kind::Points) && set_marks(o, p, v, fn)) return;
+    if (o.kind == Kind::Sprite && set_sprite(o, p, v, fn)) return;
     if (p == "color")      { vector_in(v, 3, o.color, p, fn); return; }
     if (o.kind == Kind::Label) {
         if (p == "text") {
@@ -1790,6 +1824,12 @@ Prop get(int64_t handle, const std::string& p, const char* fn) {
         Prop marks;
         if (get_marks(o, p, marks)) return marks;
     }
+    if (o.kind == Kind::Sprite) {
+        if (p == "anchor") return vector_out(o.anchor, 2);
+        if (p == "blending") return text_out(o.additive ? "additive" : "normal");
+        if (p == "depthtest") return bool_out(o.depthtest);
+        if (p == "worldsize") return bool_out(o.world_units);
+    }
     if (p == "color")      return vector_out(o.color, 3);
     if (o.kind == Kind::Label) {
         if (p == "text") return text_out(o.text);
@@ -1903,7 +1943,8 @@ void free_object(int64_t handle, const char* fn) {
             if (o.kind == Kind::Texture) {
                 for (const MapSlot& m : user->maps)
                     if (m.texture == handle)
-                        fail(fn, "texture " + std::to_string(handle) + " is still used by material " + std::to_string(i + 1));
+                        fail(fn, "texture " + std::to_string(handle) + " is still used by " +
+                                 (user->kind == Kind::Sprite ? "sprite " : "material ") + std::to_string(i + 1));
                 if (user->environment.texture == handle)
                     fail(fn, "texture " + std::to_string(handle) + " is still used by scene " + std::to_string(i + 1));
                 continue;
@@ -1945,6 +1986,8 @@ int64_t clone_tree(int64_t root, const char* fn) {
         if (Object* shared = find(copy->geometry)) shared->users++;
         if (Object* shared = find(copy->material)) shared->users++;
         if (Object* shared = find(copy->environment.texture)) shared->users++;
+        for (const MapSlot& m : copy->maps)
+            if (Object* shared = find(m.texture)) shared->users++;
         const std::vector<int64_t> kids = source->children;
         g_objects.push_back(std::move(copy));
         const int64_t made = (int64_t)g_objects.size();
@@ -2582,6 +2625,13 @@ bool world_bounds(int64_t handle, double lo[3], double hi[3]) {
             }
         }
         double marks_lo[3], marks_hi[3], factor;
+        if (node->kind == Kind::Sprite && std::isfinite(at.world[12]) && std::isfinite(at.world[13]) && std::isfinite(at.world[14])) {
+            for (int row = 0; row < 3; row++) {
+                lo[row] = any ? std::min(lo[row], at.world[12 + row]) : at.world[12 + row];
+                hi[row] = any ? std::max(hi[row], at.world[12 + row]) : at.world[12 + row];
+            }
+            any = true;
+        }
         if ((node->kind == Kind::Lines || node->kind == Kind::Points) && marks_bounds(*node, marks_lo, marks_hi, factor)) {
             for (int corner = 0; corner < 8; corner++) {
                 double p[3], w[3];
@@ -2971,6 +3021,8 @@ std::vector<std::string> own_properties(Kind k) {
                            "velocity", "spread", "speedspread", "gravity", "size", "sizeend", "color",
                            "colorend", "intensity", "opacity", "opacityend", "map", "blending", "seed",
                            "drag", "wander", "wanderspeed", "spin", "spinspread", "flutter", "landing", "floor"};
+        case Kind::Sprite:       return {"map", "size", "aspect", "worldsize", "anchor", "color", "intensity", "opacity", "blending",
+                                         "depthtest", "frustumculled"};
         case Kind::Label:        return {"text", "font", "size", "color", "opacity", "align", "billboard", "resolution"};
         case Kind::Lines:        return {"mode", "width", "worldwidth", "color", "intensity", "opacity", "blending", "cap",
                                          "dash", "gap", "dashoffset", "worlddash", "depthtest", "frustumculled", "vertices"};

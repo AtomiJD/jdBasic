@@ -590,7 +590,13 @@ void save_gltf(int64_t root, const std::string& path, bool binary, const char* f
                    "}}, ";
         }
         // Raises for a number that is not finite, before the same numbers are written below.
-        const std::string entry = entry_json(h, w.clip_of, more, fn, {"bones", "bindmatrices"});
+        std::vector<std::string> left_out = {"bones", "bindmatrices"};
+        if (o.kind == Kind::Sprite && o.maps[0].texture != 0) {
+            const long long place = w.texture(o, 0);
+            left_out.push_back("map");
+            if (place >= 0) more += ", \"map\": {\"texture\": " + std::to_string(place) + "}";
+        }
+        const std::string entry = entry_json(h, w.clip_of, more, fn, left_out);
         out += "\"translation\": " + numbers_json(o.position, 3) + ", \"rotation\": " +
                numbers_json(o.quaternion, 4) + ", \"scale\": " + numbers_json(o.scale, 3);
         std::string kids;
@@ -727,7 +733,7 @@ bool is_path(const std::string& uri) {
 // Pictures the extras name by a path: one is kept when it lies below the
 // folder of the glTF file, or is relative without ".."; any other is taken
 // out, so the object is made without that picture. With `of_node` the
-// same holds for the "font" of a label, the "map" of an emitter and the "environment" of a scene.
+// same holds for the "font" of a label, the "map" of an emitter or a sprite and the "environment" of a scene.
 void keep_pictures_below(Json& extras, const std::string& folder, const char* fn, bool of_node = false) {
     auto slashed = [](std::string t) {
         for (char& c : t)
@@ -1236,7 +1242,12 @@ struct Reader {
             const int64_t h = make(kind->text, made.nodes);
             if (!is_node(find(h)->kind)) fail(fn, "\"" + kind->text + "\" in the extras of a node is not a node");
             keep_pictures_below(extras, folder, fn, true);
-            apply_entry(h, extras, [](const Json&) { return (int64_t)0; },
+            apply_entry(h, extras, [&](const Json& t) -> int64_t {
+                            if (t.type != Json::Number || !std::isfinite(t.number) || t.number != std::floor(t.number) ||
+                                t.number < 0 || t.number >= (double)d->textures_count)
+                                fail(fn, "a node names a texture the file does not have");
+                            return texture(&d->textures[(size_t)t.number], nullptr);
+                        },
                         {"geometry", "material", "children", "lookat", "bones", "bindmatrices", "animations"}, fn);
             if (const Json* held = extras.member("animations")) playing.emplace_back(h, *held);
             if (find(h)->kind == Kind::Mesh) {

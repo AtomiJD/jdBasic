@@ -1,0 +1,536 @@
+' Sprites, pictures that face the camera, and SCENE.FLY of a SCENE. The
+' pictures are drawn with SCENE.SNAPSHOT into a temporary directory and read
+' back pixel by pixel.
+' Needs OPENGL.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM folder$ AS STRING = MKTEMP$("sprite")
+MKDIR folder$
+
+' The picture DecodePng read last.
+DIM picW AS INTEGER = 0
+DIM picH AS INTEGER = 0
+DIM picN AS INTEGER = 0
+DIM picPx AS ARRAY = []
+DIM picWhy$ AS STRING = ""
+
+DIM red AS ARRAY = [255, 0, 0]
+DIM green AS ARRAY = [0, 255, 0]
+DIM blue AS ARRAY = [0, 0, 255]
+DIM yellow AS ARRAY = [255, 255, 0]
+DIM white AS ARRAY = [255, 255, 255]
+DIM black AS ARRAY = [0, 0, 0]
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB IntCheck(got AS INTEGER, want AS INTEGER, label$)
+    IF got <> want THEN PRINT "  got: "; got; " want: "; want
+    Check(got = want, label$)
+ENDSUB
+
+FUNC PaethOf(a AS INTEGER, b AS INTEGER, c AS INTEGER) AS INTEGER
+    DIM p AS INTEGER = a + b - c
+    DIM pa AS INTEGER = ABS(p - a)
+    DIM pb AS INTEGER = ABS(p - b)
+    DIM pc AS INTEGER = ABS(p - c)
+    IF pa <= pb ANDALSO pa <= pc THEN RETURN a
+    IF pb <= pc THEN RETURN b
+    RETURN c
+ENDFUNC
+
+FUNC Unfilter(raw$, w AS INTEGER, h AS INTEGER, n AS INTEGER) AS ARRAY
+    DIM rowLen AS INTEGER = w * n
+    DIM out AS ARRAY = RESHAPE([0], [rowLen * h])
+    DIM rowNo AS INTEGER
+    DIM i AS INTEGER
+    DIM kindOfRow AS INTEGER
+    DIM src AS INTEGER
+    DIM dst AS INTEGER
+    DIM v AS INTEGER
+    DIM a AS INTEGER
+    DIM b AS INTEGER
+    DIM c AS INTEGER
+    FOR rowNo = 0 TO h - 1
+        src = rowNo * (rowLen + 1)
+        dst = rowNo * rowLen
+        kindOfRow = BYTEAT(raw$, src)
+        FOR i = 0 TO rowLen - 1
+            v = BYTEAT(raw$, src + 1 + i)
+            IF kindOfRow <> 0 THEN
+                a = 0
+                b = 0
+                c = 0
+                IF i >= n THEN a = CINT(out[dst + i - n])
+                IF rowNo > 0 THEN b = CINT(out[dst + i - rowLen])
+                IF i >= n ANDALSO rowNo > 0 THEN c = CINT(out[dst + i - rowLen - n])
+                IF kindOfRow = 1 THEN v = v + a
+                IF kindOfRow = 2 THEN v = v + b
+                IF kindOfRow = 3 THEN v = v + INT((a + b) / 2)
+                IF kindOfRow = 4 THEN v = v + PaethOf(a, b, c)
+                v = v MOD 256
+            ENDIF
+            out[dst + i] = v
+        NEXT i
+    NEXT rowNo
+    RETURN out
+ENDFUNC
+
+FUNC DecodePng(png$) AS BOOLEAN
+    picW = 0
+    picH = 0
+    picN = 0
+    picPx = []
+    picWhy$ = ""
+    DIM total AS INTEGER = LEN(png$)
+    IF total < 57 THEN
+        picWhy$ = "shorter than a PNG"
+        RETURN FALSE
+    ENDIF
+    IF BYTEAT(png$, 0) <> 137 ORELSE BYTEAT(png$, 1) <> 80 ORELSE BYTEAT(png$, 2) <> 78 ORELSE BYTEAT(png$, 3) <> 71 THEN
+        picWhy$ = "no PNG signature"
+        RETURN FALSE
+    ENDIF
+    DIM at AS INTEGER = 8
+    DIM packed$ AS STRING = ""
+    DIM ended AS BOOLEAN = FALSE
+    DIM head AS ARRAY = []
+    DIM bodyLen AS INTEGER = 0
+    DIM tag$ AS STRING = ""
+    DIM bitsPer AS INTEGER = 0
+    DIM colourKind AS INTEGER = 0
+    DIM laced AS INTEGER = 0
+    DO
+        head = UNPACK(">i", png$, at)
+        bodyLen = CINT(head[0])
+        tag$ = MID$(png$, at + 4, 4)
+        IF tag$ = "IHDR" THEN
+            head = UNPACK(">ii", png$, at + 8)
+            picW = CINT(head[0])
+            picH = CINT(head[1])
+            bitsPer = BYTEAT(png$, at + 16)
+            colourKind = BYTEAT(png$, at + 17)
+            laced = BYTEAT(png$, at + 20)
+        ENDIF
+        IF tag$ = "IDAT" THEN packed$ = packed$ + MID$(png$, at + 8, bodyLen)
+        IF tag$ = "IEND" THEN ended = TRUE
+        at = at + 12 + bodyLen
+    LOOP WHILE NOT ended ANDALSO at + 12 <= total
+    IF bitsPer <> 8 ORELSE laced <> 0 THEN
+        picWhy$ = "not an 8-bit picture without interlace"
+        RETURN FALSE
+    ENDIF
+    IF colourKind = 2 THEN picN = 3
+    IF colourKind = 6 THEN picN = 4
+    IF picN = 0 THEN
+        picWhy$ = "neither RGB nor RGBA"
+        RETURN FALSE
+    ENDIF
+    DIM raw$ AS STRING = CODEC.INFLATE$(packed$, "zlib")
+    IF LEN(raw$) <> (picW * picN + 1) * picH THEN
+        picWhy$ = "pixel data of the wrong length"
+        RETURN FALSE
+    ENDIF
+    picPx = Unfilter(raw$, picW, picH, picN)
+    RETURN TRUE
+ENDFUNC
+
+' Draws the scene into picPx.
+SUB Shot(world AS INTEGER, eye AS INTEGER, side AS INTEGER)
+    DIM path$ AS STRING = PATH.JOIN$(folder$, "shot.png")
+    SCENE.SNAPSHOT(world, eye, path$, side, side)
+    IF NOT DecodePng(BINREADER$(path$)) THEN Check(FALSE, "the picture reads: " + picWhy$)
+    KILL path$
+ENDSUB
+
+' Checks the colour of a pixel, row 0 at the top.
+SUB PixelCheck(x AS INTEGER, y AS INTEGER, want AS ARRAY, label$)
+    DIM first AS INTEGER = (y * picW + x) * picN
+    DIM k AS INTEGER
+    DIM ok AS BOOLEAN = first + 2 < LEN(picPx)
+    FOR k = 0 TO 2
+        IF ok THEN ok = ABS(picPx[first + k] - want[k]) <= 3
+    NEXT k
+    IF NOT ok ANDALSO first + 2 < LEN(picPx) THEN
+        PRINT "  got: "; picPx[first]; " "; picPx[first + 1]; " "; picPx[first + 2]; " want: "; want
+    ENDIF
+    Check(ok, label$)
+ENDSUB
+
+FUNC Card(tint AS ARRAY, x AS DOUBLE, y AS DOUBLE, z AS DOUBLE, size AS DOUBLE) AS INTEGER
+    RETURN SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": size, "height": size}), _
+        "material": SCENE.CREATE("basic", {"color": tint}), "position": [x, y, z]})
+ENDFUNC
+
+FUNC FlatEye() AS INTEGER
+    RETURN SCENE.CREATE("orthographic", {"position": [0, 0, 5], "left": -2, "right": 2, "top": 2, "bottom": -2})
+ENDFUNC
+
+FUNC PngPart$(tag$, body$) AS STRING
+    RETURN PACK$(">I", LEN(body$)) + tag$ + body$ + PACK$(">I", CODEC.CRC32(tag$ + body$))
+ENDFUNC
+
+FUNC Dot4$(tint AS ARRAY, a AS INTEGER) AS STRING
+    RETURN CHR$(tint[0]) + CHR$(tint[1]) + CHR$(tint[2]) + CHR$(a)
+ENDFUNC
+
+' A picture of 8 x 4: red and green above, blue and nothing below.
+SUB WriteFour(path$)
+    DIM upper$ AS STRING = CHR$(0) + REPEAT$(Dot4$(red, 255), 4) + REPEAT$(Dot4$(green, 255), 4)
+    DIM lower$ AS STRING = CHR$(0) + REPEAT$(Dot4$(blue, 255), 4) + REPEAT$(Dot4$(blue, 0), 4)
+    DIM raw$ AS STRING = REPEAT$(upper$, 2) + REPEAT$(lower$, 2)
+    BINWRITER path$, CHR$(137) + "PNG" + CHR$(13) + CHR$(10) + CHR$(26) + CHR$(10) + PngPart$("IHDR", PACK$(">IIBBBBB", 8, 4, 8, 6, 0, 0, 0)) + _
+        PngPart$("IDAT", CODEC.DEFLATE$(raw$, 6, "zlib")) + PngPart$("IEND", "")
+ENDSUB
+
+SUB WriteHalf(path$)
+    DIM raw$ AS STRING = REPEAT$(CHR$(0) + REPEAT$(Dot4$(blue, 0), 64), 32) + REPEAT$(CHR$(0) + REPEAT$(Dot4$(blue, 255), 64), 32)
+    BINWRITER path$, CHR$(137) + "PNG" + CHR$(13) + CHR$(10) + CHR$(26) + CHR$(10) + PngPart$("IHDR", PACK$(">IIBBBBB", 64, 64, 8, 6, 0, 0, 0)) + _
+        PngPart$("IDAT", CODEC.DEFLATE$(raw$, 6, "zlib")) + PngPart$("IEND", "")
+ENDSUB
+
+FUNC Refuses(handle AS INTEGER, name$, value AS VARIANT, words$) AS BOOLEAN
+    TRY
+        SCENE.SET(handle, name$, value)
+    CATCH
+        IF INSTR(ERRMSG$, words$) >= 0 THEN RETURN TRUE
+        PRINT "  message: "; ERRMSG$
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+
+' The box around all pixels that are not white: left, top, width, height.
+FUNC Extent() AS ARRAY
+    DIM x AS INTEGER, y AS INTEGER, k AS INTEGER
+    DIM x0 AS INTEGER = picW, y0 AS INTEGER = picH, x1 AS INTEGER = -1, y1 AS INTEGER = -1
+    FOR y = 0 TO picH - 1
+        FOR x = 0 TO picW - 1
+            k = (y * picW + x) * picN
+            IF picPx[k] <> 255 ORELSE picPx[k + 1] <> 255 ORELSE picPx[k + 2] <> 255 THEN
+                x0 = CINT(MIN([x0, x]))
+                x1 = CINT(MAX([x1, x]))
+                y0 = CINT(MIN([y0, y]))
+                y1 = CINT(MAX([y1, y]))
+            ENDIF
+        NEXT x
+    NEXT y
+    RETURN [x0, y0, x1 - x0 + 1, y1 - y0 + 1]
+ENDFUNC
+
+SUB ExtentCheck(want AS ARRAY, slack AS INTEGER, label$)
+    DIM got AS ARRAY = Extent()
+    DIM ok AS BOOLEAN = MAX(ABS(got - want)) <= slack
+    Check(ok, label$)
+    IF NOT ok THEN PRINT "  got "; got; ", want "; want
+ENDSUB
+
+FUNC Near(a AS ARRAY, b AS ARRAY) AS BOOLEAN
+    RETURN MAX(ABS(a - b)) < 0.000001
+ENDFUNC
+
+DIM four$ AS STRING = PATH.JOIN$(folder$, "four.png")
+
+SUB Properties()
+    DIM s AS INTEGER = SCENE.CREATE("sprite")
+    Check(SCENE.GET(s, "map") = "" ANDALSO SCENE.GET(s, "size") = 1 ANDALSO SCENE.GET(s, "aspect") = 0, "map, size and aspect at the start")
+    Check(SCENE.GET(s, "worldsize") = TRUE ANDALSO SCENE.GET(s, "blending") = "normal" ANDALSO SCENE.GET(s, "depthtest") = TRUE, "worldsize, blending and depthtest")
+    Check(Near(SCENE.GET(s, "anchor"), [0.5, 0.5]), "anchor at the start")
+    Check(Refuses(s, "size", -1, "0 or more"), "size -1")
+    Check(Refuses(s, "aspect", -1, "0 or more"), "aspect -1")
+    Check(Refuses(s, "anchor", [1], "2 finite"), "anchor of one number")
+    Check(Refuses(s, "blending", "multiply", "additive"), "blending multiply")
+    Check(Refuses(s, "map", SCENE.CREATE("group"), "texture"), "a group as map")
+    DIM t AS INTEGER = SCENE.CREATE("texture", {"file": four$})
+    SCENE.SET(s, "map", t)
+    DIM twin AS INTEGER = SCENE.CLONE(s)
+    SCENE.FREE(s)
+    DIM kept AS BOOLEAN = FALSE
+    TRY
+        SCENE.FREE(t)
+    CATCH
+        kept = INSTR(ERRMSG$, "sprite") >= 0
+    ENDTRY
+    Check(kept, "a texture a sprite shows is not freed")
+    SCENE.FREE(twin)
+    SCENE.FREE(t)
+    Check(TRUE, "without the sprite it is")
+ENDSUB
+
+SUB Pictures()
+    DIM world AS INTEGER = SCENE.CREATE("scene", {"background": white})
+    DIM s AS INTEGER = SCENE.CREATE("sprite", {"map": four$, "size": 1, "rotation": [30, 70, 20]})
+    SCENE.ADD(world, s)
+    DIM eye AS INTEGER = FlatEye()
+    Shot(world, eye, 64)
+    ExtentCheck([16, 24, 32, 16], 0, "twice as wide as high, upright whatever its rotation")
+    PixelCheck(20, 27, red, "red at the upper left")
+    PixelCheck(43, 27, green, "green at the upper right")
+    PixelCheck(20, 36, blue, "blue at the lower left")
+    PixelCheck(43, 36, white, "nothing at the lower right")
+    PixelCheck(16, 24, red, "the other side does not bleed into the corner")
+    IntCheck(SCENE.STATS(){"draw_calls"}, 1, "one draw call")
+    IntCheck(SCENE.STATS(){"triangles"}, 2, "two triangles")
+
+    SCENE.SET(s, "anchor", [0, 0])
+    Shot(world, eye, 64)
+    ExtentCheck([32, 16, 32, 16], 0, "anchor at the lower left")
+    SCENE.SET(s, "anchor", [0.5, 1])
+    SCENE.SET(s, "aspect", 1)
+    SCENE.SET(s, "scale", [2, 0.5, 1])
+    Shot(world, eye, 64)
+    ExtentCheck([16, 32, 32, 8], 0, "aspect, scale and an anchor above")
+
+    SCENE.SET(s, "scale", [1, 1, 1])
+    SCENE.SET(s, "aspect", 0)
+    SCENE.SET(s, "anchor", [0.5, 0.5])
+    DIM part AS INTEGER = SCENE.CREATE("texture", {"file": four$, "repeat": [0.5, 0.5], "offset": [0.5, 0.5]})
+    SCENE.SET(s, "map", part)
+    Shot(world, eye, 64)
+    ExtentCheck([16, 24, 32, 16], 0, "a quarter of the picture has the proportions of the quarter")
+    Check(picPx[(24 * 64 + 16) * picN] = 0 ANDALSO picPx[(39 * 64 + 47) * picN + 1] = 255, "no other quarter bleeds into it")
+
+    ' 64 x 64, empty above, blue below, drawn 5 pixels high: its mipmaps are read.
+    DIM half$ AS STRING = PATH.JOIN$(folder$, "half.png")
+    WriteHalf(half$)
+    SCENE.SET(s, "map", half$)
+    SCENE.SET(s, "size", 5 / 16)
+    SCENE.SET(s, "anchor", [0.5, 0])
+    Shot(world, eye, 64)
+    Check(Extent()[1] >= 28, "made small, the lower edge does not bleed into the upper one")
+    DIM upper AS INTEGER = SCENE.CREATE("texture", {"file": half$, "repeat": [1, 0.5], "offset": [0, 0.5]})
+    SCENE.SET(s, "map", upper)
+    Shot(world, eye, 64)
+    ExtentCheck([64, 64, -64, -64], 0, "made small, the lower half does not bleed into the upper one")
+    KILL half$
+    SCENE.SET(s, "size", 1)
+    SCENE.SET(s, "anchor", [0.5, 0.5])
+
+    SCENE.SET(s, "map", "")
+    SCENE.SET(s, "color", [200, 100, 50])
+    SCENE.SET(s, "intensity", 0.5)
+    Shot(world, eye, 64)
+    ExtentCheck([24, 24, 16, 16], 0, "without a picture a square")
+    PixelCheck(32, 32, [100, 50, 25], "color times intensity")
+    SCENE.SET(s, "intensity", 1)
+    SCENE.SET(s, "opacity", 0.5)
+    Shot(world, eye, 64)
+    PixelCheck(32, 32, [228, 178, 153], "opacity")
+    SCENE.SET(world, "background", [50, 50, 50])
+    SCENE.SET(s, "blending", "additive")
+    Shot(world, eye, 64)
+    PixelCheck(32, 32, [150, 100, 75], "additive")
+
+    SCENE.SET(s, "blending", "normal")
+    SCENE.SET(s, "opacity", 1)
+    SCENE.SET(world, "fogcolor", [0, 0, 100])
+    SCENE.SET(world, "fognear", 0)
+    SCENE.SET(world, "fogfar", 10)
+    SCENE.SET(world, "fog", "linear")
+    Shot(world, eye, 64)
+    PixelCheck(32, 32, [100, 50, 75], "half fog at half of its reach")
+
+    SCENE.SET(s, "map", PATH.JOIN$(folder$, "missing.png"))
+    Shot(world, eye, 64)
+    DIM st AS MAP = SCENE.STATS()
+    Check(LEN(st{"warnings"}) = 1 ANDALSO INSTR(st{"warnings"}[0], "missing.png") >= 0, "a picture that is not there is a warning")
+ENDSUB
+
+SUB Facing()
+    DIM world AS INTEGER = SCENE.CREATE("scene", {"background": white})
+    DIM s AS INTEGER = SCENE.CREATE("sprite", {"map": four$, "size": 1})
+    SCENE.ADD(world, s)
+    DIM eye AS INTEGER = SCENE.CREATE("perspective", {"fov": 40, "position": [0, 0, 6], "lookat": [0, 0, 0]})
+    Shot(world, eye, 96)
+    DIM first AS ARRAY = picPx + 0
+    DIM near_box AS ARRAY = Extent()
+    SCENE.SET(eye, "position", [6 * SIN(RADIANS(50)) * COS(RADIANS(30)), 3, 6 * COS(RADIANS(50)) * COS(RADIANS(30))])
+    SCENE.SET(eye, "lookat", [0, 0, 0])
+    Shot(world, eye, 96)
+    Check(MAX(ABS(first - picPx)) <= 60 ANDALSO SUM(ABS(first - picPx)) < 6000, "the same picture from another side")
+    SCENE.SET(eye, "position", [0, 0, 12])
+    SCENE.SET(eye, "lookat", [0, 0, 0])
+    Shot(world, eye, 96)
+    DIM far_box AS ARRAY = Extent()
+    Check(ABS(near_box[2] - 2 * far_box[2]) <= 3, "half as large at twice the distance")
+
+    SCENE.SET(s, "worldsize", FALSE)
+    SCENE.SET(s, "size", 24)
+    SCENE.SET(s, "scale", [3, 3, 3])
+    Shot(world, eye, 96)
+    ExtentCheck([24, 36, 48, 24], 0, "24 pixels high, whatever the scale")
+    SCENE.SET(eye, "position", [0, 0, 3])
+    SCENE.SET(eye, "fov", 70)
+    Shot(world, eye, 96)
+    ExtentCheck([24, 36, 48, 24], 0, "and the distance and the field of view")
+    Shot(world, FlatEye(), 96)
+    ExtentCheck([24, 36, 48, 24], 0, "and in an orthographic camera")
+    SCENE.SET(eye, "position", [0, 0, -3])
+    Shot(world, eye, 96)
+    ExtentCheck([96, 96, -96, -96], 0, "behind the camera there is nothing")
+
+    SCENE.SET(eye, "position", [0, 0, 3])
+    SCENE.SET(s, "position", [50, 0, 0])
+    Shot(world, eye, 96)
+    IntCheck(SCENE.STATS(){"culled"}, 1, "outside the picture it is culled")
+    SCENE.SET(s, "frustumculled", FALSE)
+    Shot(world, eye, 96)
+    IntCheck(SCENE.STATS(){"culled"}, 0, "not without frustumculled")
+ENDSUB
+
+SUB Order()
+    DIM world AS INTEGER = SCENE.CREATE("scene", {"background": white})
+    DIM back AS INTEGER = SCENE.CREATE("sprite", {"color": red, "size": 2, "position": [0, 0, -1]})
+    DIM front AS INTEGER = SCENE.CREATE("sprite", {"color": green, "size": 1})
+    SCENE.ADD(world, front)
+    SCENE.ADD(world, back)
+    SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box", {"width": 0.5, "height": 0.5, "depth": 0.5}), _
+        "material": SCENE.CREATE("basic", {"color": blue}), "position": [0, 0, 2]}))
+    Shot(world, FlatEye(), 64)
+    PixelCheck(20, 32, red, "the far one behind")
+    PixelCheck(26, 32, green, "the near one before it")
+    PixelCheck(32, 32, blue, "a mesh in front hides both")
+    SCENE.SET(front, "depthtest", FALSE)
+    Shot(world, FlatEye(), 64)
+    PixelCheck(32, 32, green, "not without depthtest")
+ENDSUB
+
+SUB Screens()
+    DIM world AS INTEGER = SCENE.CREATE("scene", {"background": white})
+    DIM s AS INTEGER = SCENE.CREATE("sprite", {"map": four$, "size": 1, "position": [0, 0, 3]})
+    SCENE.ADD(world, s)
+    DIM glass AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 4, "height": 4})})
+    DIM shown AS INTEGER = SCENE.CREATE("texture", {"mirror": glass, "width": 256, "height": 256})
+    SCENE.SET(glass, "material", SCENE.CREATE("basic", {"map": shown}))
+    SCENE.ADD(world, glass)
+    Shot(world, SCENE.CREATE("orthographic", {"position": [0, 0, 2.5], "left": -2, "right": 2, "top": 2, "bottom": -2}), 64)
+    PixelCheck(43, 27, red, "a mirror shows red on the right")
+    PixelCheck(20, 27, green, "and green on the left")
+    PixelCheck(43, 36, blue, "blue stays below")
+    SCENE.SET(s, "worldsize", FALSE)
+    SCENE.SET(s, "size", 64)
+    Shot(world, SCENE.CREATE("orthographic", {"position": [0, 0, 2.5], "left": -2, "right": 2, "top": 2, "bottom": -2}), 64)
+    PixelCheck(43, 27, red, "also with a size in pixels, those of the mirror's picture")
+    PixelCheck(20, 27, green, "with green on the left")
+
+    DIM other AS INTEGER = SCENE.CREATE("scene", {"background": yellow})
+    DIM cam AS INTEGER = SCENE.CREATE("perspective", {"position": [0, 0, 5]})
+    DIM monitor AS INTEGER = SCENE.CREATE("texture", {"camera": cam, "scene": other, "width": 200, "height": 100})
+    DIM room AS INTEGER = SCENE.CREATE("scene", {"background": white})
+    SCENE.ADD(room, SCENE.CREATE("sprite", {"map": monitor, "size": 1}))
+    Shot(room, FlatEye(), 64)
+    ExtentCheck([16, 24, 32, 16], 0, "a sprite shows what a camera sees, in its proportions")
+    PixelCheck(32, 32, yellow, "in its colour")
+ENDSUB
+
+SUB Files()
+    DIM tree AS INTEGER = SCENE.CREATE("group")
+    DIM part AS INTEGER = SCENE.CREATE("texture", {"file": four$, "repeat": [0.5, 1], "filter": "nearest"})
+    SCENE.ADD(tree, SCENE.CREATE("sprite", {"name": "a", "map": part, "size": 3, "anchor": [0.5, 0], "aspect": 2, "worldsize": FALSE, "blending": "additive", "depthtest": FALSE}))
+    SCENE.ADD(tree, SCENE.CREATE("sprite", {"name": "b", "map": four$}))
+    DIM ending$ AS STRING
+    FOR EACH ending$ IN ["json", "glb"]
+        DIM path$ AS STRING = PATH.JOIN$(folder$, "kept." + ending$)
+        SCENE.SAVE(tree, path$)
+        DIM back AS INTEGER = SCENE.LOAD(path$)
+        KILL path$
+        DIM a AS INTEGER = SCENE.FIND(back, "a")
+        Check(SCENE.GET(a, "kind") = "sprite" ANDALSO SCENE.GET(a, "size") = 3 ANDALSO SCENE.GET(a, "aspect") = 2 ANDALSO SCENE.GET(a, "worldsize") = FALSE, ending$ + " keeps the numbers")
+        Check(SCENE.GET(a, "blending") = "additive" ANDALSO SCENE.GET(a, "depthtest") = FALSE ANDALSO Near(SCENE.GET(a, "anchor"), [0.5, 0]), ending$ + " keeps the rest")
+        DIM shown AS VARIANT = SCENE.GET(a, "map")
+        Check(ISNUM(shown), ending$ + " keeps the texture")
+        IF ISNUM(shown) THEN Check(Near(SCENE.GET(shown, "repeat"), [0.5, 1]) ANDALSO SCENE.GET(shown, "filter") = "nearest", ending$ + " keeps what the texture says")
+        Check(PATH.BASENAME$(SCENE.GET(SCENE.FIND(back, "b"), "map")) = "four.png", ending$ + " keeps a path")
+    NEXT
+ENDSUB
+
+FUNC FlyFails(camera AS INTEGER, turnx AS VARIANT, turny AS VARIANT) AS BOOLEAN
+    TRY
+        SCENE.FLY(camera, turnx, turny)
+    CATCH
+        RETURN TRUE
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+
+SUB Flying()
+    DIM eye AS INTEGER = SCENE.CREATE("perspective", {"position": [1, 2, 3]})
+    Check(Near(SCENE.FLY(eye, 0, 0, 2, 0, 0), [1, 2, 1]), "ahead is against z")
+    Check(Near(SCENE.FLY(eye, 0, 0, 0, 1, 0.5), [2, 2.5, 1]), "right is x, up is y")
+    Check(Near(SCENE.FLY(eye, 90, 0, 1, 0, 0), [3, 2.5, 1]), "a turn to the right looks along x")
+    Check(Near(SCENE.FLY(eye, 0, 0, 0, 1, 0), [3, 2.5, 2]), "and its right is z")
+    Check(Near(SCENE.FLY(eye, 0, 30, 2, 0, 0), [3 + 2 * COS(RADIANS(30)), 3.5, 2]), "ahead goes up when it looks up")
+    Check(Near(SCENE.GET(eye, "position"), [3 + 2 * COS(RADIANS(30)), 3.5, 2]), "the answer is the position")
+    SCENE.SET(eye, "position", [0, 0, 0])
+    Check(Near(SCENE.FLY(eye, 0, 1000, 1, 0, 0), [COS(RADIANS(89)), SIN(RADIANS(89)), 0]), "it looks up by 89 degrees at most")
+    SCENE.SET(eye, "position", [0, 0, 0])
+    Check(Near(SCENE.FLY(eye, 0, -1000, 1, 0, 0), [COS(RADIANS(89)), -SIN(RADIANS(89)), 0]), "and down")
+
+    DIM i AS INTEGER
+    SCENE.SET(eye, "position", [0, 0, 0])
+    SCENE.SET(eye, "rotation", [0, 0, 0])
+    FOR i = 1 TO 360
+        SCENE.FLY(eye, 1, 0, 0.1, 0, 0)
+    NEXT i
+    Check(MAX(ABS(SCENE.GET(eye, "position"))) < 0.00001, "a full circle ends where it began")
+
+    SCENE.SET(eye, "rotation", [0, 0, 40])
+    SCENE.FLY(eye, 0, 0)
+    Check(MAX(ABS(SCENE.GET(eye, "rotation"))) < 0.00001, "a roll is gone")
+    SCENE.SET(eye, "rotation", [-90, 0, 0])
+    SCENE.SET(eye, "position", [0, 0, 0])
+    Check(Near(SCENE.FLY(eye, 0, 90, 1, 0, 0), [0, 0, -1]), "looking straight down it still knows where it heads")
+
+    DIM ship AS INTEGER = SCENE.CREATE("group", {"position": [10, 0, 0], "rotation": [0, 90, 0], "scale": [2, 2, 2]})
+    DIM inner AS INTEGER = SCENE.CREATE("orthographic", {"position": [0, 0, 1]})
+    SCENE.ADD(ship, inner)
+    Check(Near(SCENE.FLY(inner, 0, 0, 4, 0, 0), [8, 0, 0]), "below a parent the units are those of the world")
+    Check(Near(SCENE.GET(inner, "position"), [0, 0, -1]), "and the position is in the space of the parent")
+
+    DIM before AS ARRAY = SCENE.GET(eye, "position")
+    Check(FlyFails(ship, 0, 0), "a group is no camera")
+    Check(FlyFails(eye, "a", 0), "a string is no turn")
+    DIM refused AS BOOLEAN = FALSE
+    TRY
+        SCENE.FLY(eye, 0, 0, 1)
+    CATCH
+        refused = INSTR(ERRMSG$, "forward, right and up") >= 0
+    ENDTRY
+    Check(refused, "forward alone")
+    Check(Near(SCENE.GET(eye, "position"), before), "an error changes nothing")
+ENDSUB
+
+IF NOT OS.FEATURE("OPENGL") THEN
+    PRINT "skipped: needs a build with OPENGL"
+ELSE
+    WriteFour(four$)
+    Properties()
+    Files()
+    Flying()
+    DIM draws AS BOOLEAN = TRUE
+    TRY
+        Shot(SCENE.CREATE("scene"), FlatEye(), 8)
+    CATCH
+        draws = FALSE
+        PRINT "this machine draws no picture: "; ERRMSG$
+    ENDTRY
+    IF draws THEN
+        Pictures()
+        Facing()
+        Order()
+        Screens()
+    ENDIF
+    KILL four$
+ENDIF
+
+RMDIR folder$
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

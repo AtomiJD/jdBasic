@@ -7,6 +7,10 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
 
 ## New
 
+- **SCENE: sprites and a fly camera** (#1864): the node `"sprite"` shows a
+  picture that always faces the camera, sized in units of the world or in
+  pixels, with an anchor point. `SCENE.FLY` turns a camera on its place and
+  moves it where it looks. Demo: `jdb/demos/gl/sprite_valley.jdb`.
 - **SCENE: own surfaces in GLSL** (#1863): the material `"shader"` takes a
   `"surface"`, a text with `void surface(inout Surface s)`, and `"values"`, the
   numbers it reads. The engine adds light, shadows and fog, and the same text

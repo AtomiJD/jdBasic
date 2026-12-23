@@ -310,6 +310,7 @@ struct GpuTexture {
     uint64_t last_frame = 0;
     bool mips = false;
     bool no_room = false;  // refused for the limit; tried again in a later drawing
+    int width = 0, height = 0;
 };
 
 // The picture of a "texture" the engine draws. There are two: one is shown
@@ -521,6 +522,12 @@ struct GpuMarks {
     int64_t drawn = 0;         // segments or dots among them
 };
 
+struct SpriteProgram {
+    GLuint id = 0, vao = 0;
+    GLint u_proj = -1, u_at = -1, u_box = -1, u_pixel = -1, u_how = -1, u_uv = -1, u_part = -1, u_texels = -1, u_color = -1;
+    GLint u_fog = -1, u_fog_color = -1, u_map = -1;
+};
+
 struct MarksProgram {
     GLuint id = 0;
     GLint u_mvp = -1, u_port = -1, u_size = -1, u_depth_row = -1, u_dash = -1, u_color = -1, u_how = -1;
@@ -570,6 +577,7 @@ struct Context {
     LabelProgram label_program;
     std::unordered_map<int64_t, GpuMarks> marks;  // by node
     MarksProgram line_program, point_program;
+    SpriteProgram sprite_program;
     std::unordered_map<int64_t, GpuMorph> morphs;  // by geometry
     std::unordered_map<int64_t, GpuSkin> skins;    // by mesh
     GLuint skin_texture = 0;
@@ -1575,6 +1583,8 @@ GpuTarget& gpu_target(int64_t handle) {
     }
     t.shown.id = t.pictures[0];
     t.shown.bytes = bytes;
+    t.shown.width = t.width;
+    t.shown.height = t.height;
     return t;
 }
 
@@ -1603,7 +1613,11 @@ GpuTexture& gpu_texture(const Lookup& look) {
                 t.no_room = g_no_room;
                 t.why_not = "the pictures of this drawing need more than the " + std::to_string(g_texture_limit) +
                             " bytes of SCENE.LIMIT(\"texture_bytes\")";
-            } else upload_ktx2(k, file, t);
+            } else {
+                t.width = k.w;
+                t.height = k.h;
+                upload_ktx2(k, file, t);
+            }
             return t;
         }
     }
@@ -1648,6 +1662,8 @@ GpuTexture& gpu_texture(const Lookup& look) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     t.bytes = (int64_t)w * (int64_t)h * 4;
+    t.width = w;
+    t.height = h;
     return t;
 }
 
@@ -6677,6 +6693,27 @@ GpuMarks& gpu_marks(int64_t handle, bool lines) {
     return g;
 }
 
+// true when a sphere, widened by `reach` in the units of the world or in
+// pixels, lies wholly outside one of the planes.
+bool sphere_outside(const double centre[3], double radius, double reach, bool world_units, const double view[16],
+                    const double projection[16], const double planes[6][4], double port_height) {
+    if (world_units) {
+        radius += reach;
+    } else {
+        // What the pixels, and two more for a smoothed edge, span in the world at the far side of the sphere.
+        const double depth = -(view[2] * centre[0] + view[6] * centre[1] + view[10] * centre[2] + view[14]);
+        const double far_side = projection[15] == 0 ? std::max(0.0, depth + radius) : 1.0;
+        radius += (reach + 2.0) * 2.0 / (std::max(port_height, 1.0) * std::fabs(projection[5])) * far_side;
+    }
+    if (!std::isfinite(radius) || !std::isfinite(centre[0]) || !std::isfinite(centre[1]) || !std::isfinite(centre[2]))
+        return false;
+    for (int side = 0; side < 6; side++) {
+        const double* p = planes[side];
+        if (p[0]*centre[0] + p[1]*centre[1] + p[2]*centre[2] + p[3] < -radius) return true;
+    }
+    return false;
+}
+
 // true when a sphere around the vertices of a "lines" or "points" node,
 // widened by its width or size, lies wholly outside one of the planes.
 bool marks_outside(const Object& o, const double world[16], const double view[16], const double projection[16],
@@ -6695,23 +6732,182 @@ bool marks_outside(const Object& o, const double world[16], const double view[16
         const double* axis = &world[col * 4];
         largest = std::max(largest, std::sqrt(axis[0]*axis[0] + axis[1]*axis[1] + axis[2]*axis[2]));
     }
-    double radius = std::sqrt(across) * 0.5 * largest;
     const double half = 0.5 * (o.kind == Kind::Lines ? o.width : o.size) * factor;
+    return sphere_outside(centre, std::sqrt(across) * 0.5 * largest, half * 1.5, o.world_units, view, projection, planes, port_height);
+}
+
+// ── sprites ──────────────────────────────────────────────────────────
+
+// uAt: the place in the space of the camera; uBox: the corners around it, in
+// the units of the world or, with uHow.z, in pixels; uPixel: the size of one
+// pixel in clip space, below 0 where the picture is reversed.
+const char* kSpriteVertex =
+    "uniform mat4 uProj;\n"
+    "uniform vec4 uAt;\n"
+    "uniform vec4 uBox;\n"
+    "uniform vec4 uPixel;\n"
+    "uniform vec4 uHow;\n"
+    "uniform vec4 uUv;\n"
+    "out vec2 vUv;\n"
+    "void main() {\n"
+    "    int id = gl_VertexID;\n"
+    "    vec2 corner = vec2((id == 1 || id == 2 || id == 4) ? 1.0 : 0.0, (id == 2 || id == 4 || id == 5) ? 1.0 : 0.0);\n"
+    "    vec2 p = mix(uBox.xy, uBox.zw, corner);\n"
+    "    vUv = corner * uUv.xy + uUv.zw;\n"
+    "    if (uHow.z > 0.5) {\n"
+    "        gl_Position = uProj * vec4(uAt.xyz, 1.0);\n"
+    "        gl_Position.xy += p * uPixel.xy * gl_Position.w;\n"
+    "    } else {\n"
+    "        gl_Position = uProj * vec4(uAt.xy + p, uAt.z, 1.0);\n"
+    "    }\n"
+    "}\n";
+
+// uHow: the most a channel shows, 1 for additive, 1 for pixels, 1 for a picture.
+// uPart: the part that is shown; uTexels: the size of the picture, 1 with mipmaps.
+// A place is held half a pixel inside the part, a pixel of the mipmap it is read from.
+const char* kSpriteFragment =
+    "in vec2 vUv;\n"
+    "uniform sampler2D uMap;\n"
+    "uniform vec4 uPart;\n"
+    "uniform vec4 uTexels;\n"
+    "uniform vec4 uColor;\n"
+    "uniform vec4 uHow;\n"
+    "uniform vec4 uAt;\n"
+    "uniform vec4 uFog;\n"
+    "uniform vec4 uFogColor;\n"
+    "out vec4 fragColor;\n"
+    "float fogShare(float d) {\n"
+    "    if (uFog.x < 0.5) return 0.0;\n"
+    "    if (uFog.x < 1.5) return clamp((d - uFog.y) / (uFog.z - uFog.y), 0.0, 1.0);\n"
+    "    float e = uFog.w * d;\n"
+    "    return 1.0 - exp(-e * e);\n"
+    "}\n"
+    "void main() {\n"
+    "    vec4 texel = vec4(1.0);\n"
+    "    if (uHow.w > 0.5) {\n"
+    "        vec2 dx = dFdx(vUv), dy = dFdy(vUv);\n"
+    "        float across = max(length(dx * uTexels.xy), length(dy * uTexels.xy));\n"
+    "        float level = uTexels.z > 0.5 ? max(ceil(log2(max(across, 1.0))), 0.0) : 0.0;\n"
+    "        vec2 edge = min(0.5 * exp2(level) / uTexels.xy, 0.5 * (uPart.zw - uPart.xy));\n"
+    "        texel = textureGrad(uMap, clamp(vUv, uPart.xy + edge, uPart.zw - edge), dx, dy);\n"
+    "    }\n"
+    "    float a = texel.a * uColor.a;\n"
+    "    if (a <= 0.0) discard;\n"
+    "    vec3 shown = min(texel.rgb * uColor.rgb, vec3(uHow.x));\n"
+    "    float fog = fogShare(-uAt.z);\n"
+    "    if (uHow.y > 0.5) fragColor = vec4(shown * (1.0 - fog), a);\n"
+    "    else fragColor = vec4(mix(shown, uFogColor.rgb, fog), a);\n"
+    "}\n";
+
+void sprite_program(const char* fn) {
+    SpriteProgram& p = g_context.sprite_program;
+    if (p.id) return;
+    p.id = link_program(kSpriteVertex, kSpriteFragment, fn);
+    p.u_proj = gl.GetUniformLocation(p.id, "uProj");
+    p.u_at = gl.GetUniformLocation(p.id, "uAt");
+    p.u_box = gl.GetUniformLocation(p.id, "uBox");
+    p.u_pixel = gl.GetUniformLocation(p.id, "uPixel");
+    p.u_how = gl.GetUniformLocation(p.id, "uHow");
+    p.u_uv = gl.GetUniformLocation(p.id, "uUv");
+    p.u_part = gl.GetUniformLocation(p.id, "uPart");
+    p.u_texels = gl.GetUniformLocation(p.id, "uTexels");
+    p.u_color = gl.GetUniformLocation(p.id, "uColor");
+    p.u_fog = gl.GetUniformLocation(p.id, "uFog");
+    p.u_fog_color = gl.GetUniformLocation(p.id, "uFogColor");
+    p.u_map = gl.GetUniformLocation(p.id, "uMap");
+    gl.GenVertexArrays(1, &p.vao);
+}
+
+void draw_sprite(int64_t handle, const Object& o, const double world[16], const double view[16],
+                 const double projection[16], const double planes[6][4], const GLint port[4]) {
+    if (!(o.size > 0)) return;
+    for (int i = 0; i < 16; i++)
+        if (!std::isfinite(world[i])) {
+            warn(label_of(handle) + ": the transform is not finite, not drawn");
+            return;
+        }
+    double at[3];
+    for (int row = 0; row < 3; row++)
+        at[row] = view[row] * world[12] + view[4 + row] * world[13] + view[8 + row] * world[14] + view[12 + row];
+
+    const Lookup look = lookup_of(o, ColorMap);
+    GLuint picture = 0, sampler = 0;
+    double repeat[2] = {1, 1}, offset[2] = {0, 0}, texels[2] = {1, 1};
+    double color[3] = {o.color[0], o.color[1], o.color[2]};
+    gl.ActiveTexture(GL_TEXTURE0);
+    if (!look.nothing()) {
+        GpuTexture& texture = gpu_texture(look);
+        texture.last_frame = g_frame;
+        if (texture.id) {
+            picture = texture.id;
+            glBindTexture(GL_TEXTURE_2D, picture);
+            sampler = sampler_of(look, texture);
+            texels[0] = std::max(texture.width, 1);
+            texels[1] = std::max(texture.height, 1);
+            for (int i = 0; i < 2; i++) { repeat[i] = look.repeat[i]; offset[i] = look.offset[i]; }
+        } else {
+            warn_no_picture(handle, ColorMap, look.drawn != 0 ? label_of(look.drawn) : look.file, texture.why_not);
+            picture = checker_texture();
+            color[0] = color[1] = color[2] = 255;
+        }
+    }
+    double aspect = o.aspect;
+    if (!(aspect > 0)) aspect = std::fabs(repeat[0]) * texels[0] / (std::fabs(repeat[1]) * texels[1]);
+    if (!(aspect > 0) || !std::isfinite(aspect)) aspect = 1;
+    double high = o.size, wide = o.size * aspect;
     if (o.world_units) {
-        radius += half * 1.5;
-    } else {
-        // What the half width in pixels, and one more for the smoothed edge, spans in the world at the far side of the sphere.
-        const double depth = -(view[2] * centre[0] + view[6] * centre[1] + view[10] * centre[2] + view[14]);
-        const double reach = projection[15] == 0 ? std::max(0.0, depth + radius) : 1.0;
-        radius += (half * 1.5 + 2.0) * 2.0 / (std::max(port_height, 1.0) * std::fabs(projection[5])) * reach;
+        wide *= std::sqrt(world[0] * world[0] + world[1] * world[1] + world[2] * world[2]);
+        high *= std::sqrt(world[4] * world[4] + world[5] * world[5] + world[6] * world[6]);
     }
-    if (!std::isfinite(radius) || !std::isfinite(centre[0]) || !std::isfinite(centre[1]) || !std::isfinite(centre[2]))
-        return false;
-    for (int side = 0; side < 6; side++) {
-        const double* p = planes[side];
-        if (p[0]*centre[0] + p[1]*centre[1] + p[2]*centre[2] + p[3] < -radius) return true;
+    const double box[4] = {-o.anchor[0] * wide, -o.anchor[1] * high, (1 - o.anchor[0]) * wide, (1 - o.anchor[1]) * high};
+    if (!g_preload && o.frustumculled) {
+        const double reach = std::hypot(std::max(std::fabs(box[0]), std::fabs(box[2])), std::max(std::fabs(box[1]), std::fabs(box[3])));
+        const double centre[3] = {world[12], world[13], world[14]};
+        if (sphere_outside(centre, 0, reach, o.world_units, view, projection, planes, port[3])) {
+            g_stats.culled++;
+            return;
+        }
     }
-    return false;
+
+    sprite_program(g_drawing_fn);
+    const SpriteProgram& p = g_context.sprite_program;
+    gl.UseProgram(p.id);
+    g_program_in_use = 0;
+    GLfloat projection_f[16];
+    for (int i = 0; i < 16; i++) projection_f[i] = (GLfloat)projection[i];
+    gl.UniformMatrix4fv(p.u_proj, 1, GL_FALSE, projection_f);
+    gl.Uniform4f(p.u_at, (GLfloat)at[0], (GLfloat)at[1], (GLfloat)at[2], 0);
+    gl.Uniform4f(p.u_box, (GLfloat)box[0], (GLfloat)box[1], (GLfloat)box[2], (GLfloat)box[3]);
+    gl.Uniform4f(p.u_pixel, (GLfloat)((projection[0] < 0 ? -2.0 : 2.0) / std::max(port[2], 1)),
+                 (GLfloat)((projection[5] < 0 ? -2.0 : 2.0) / std::max(port[3], 1)), 0, 0);
+    gl.Uniform4f(p.u_how, g_most, o.additive ? 1.0f : 0.0f, o.world_units ? 0.0f : 1.0f, picture ? 1.0f : 0.0f);
+    gl.Uniform4f(p.u_uv, (GLfloat)repeat[0], (GLfloat)repeat[1], (GLfloat)offset[0], (GLfloat)offset[1]);
+    double part[4];
+    for (int i = 0; i < 2; i++) {
+        part[i] = std::min(offset[i], offset[i] + repeat[i]);
+        part[2 + i] = std::max(offset[i], offset[i] + repeat[i]);
+    }
+    gl.Uniform4f(p.u_part, (GLfloat)part[0], (GLfloat)part[1], (GLfloat)part[2], (GLfloat)part[3]);
+    gl.Uniform4f(p.u_texels, (GLfloat)texels[0], (GLfloat)texels[1], look.mipmaps ? 1.0f : 0.0f, 0);
+    const double bright = o.intensity / 255.0;
+    gl.Uniform4f(p.u_color, (GLfloat)(color[0] * bright), (GLfloat)(color[1] * bright), (GLfloat)(color[2] * bright),
+                 (GLfloat)o.opacity);
+    gl.Uniform4f(p.u_fog, (GLfloat)g_fog.mode, g_fog.from, g_fog.to, g_fog.density);
+    gl.Uniform4f(p.u_fog_color, g_fog.color[0], g_fog.color[1], g_fog.color[2], 0);
+    if (picture) glBindTexture(GL_TEXTURE_2D, picture);
+    gl.BindSampler(0, sampler);
+    gl.Uniform1i(p.u_map, 0);
+    if (o.additive) gl.BlendFuncSeparate(GL_SRC_ALPHA, GL_ONE, GL_ZERO, GL_ONE);
+    else glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glDisable(GL_CULL_FACE);
+    if (!o.depthtest) glDisable(GL_DEPTH_TEST);
+    gl.BindVertexArray(p.vao);
+    glDrawArrays(GL_TRIANGLES, 0, 6);
+    if (!o.depthtest) glEnable(GL_DEPTH_TEST);
+    glEnable(GL_CULL_FACE);
+    gl.BindSampler(0, 0);
+    g_stats.draw_calls++;
+    g_stats.triangles += 2;
 }
 
 // Draws a "lines" or a "points" node in one call and leaves the depth test on.
@@ -6892,7 +7088,7 @@ void draw_tree(int64_t root, const double root_world[16], const double view[16],
                 item.handle = at.handle;
                 std::memcpy(item.world, at.world, sizeof(item.world));
                 emitters.push_back(item);
-            } else if (node->kind == Kind::Label && mode == View::Materials) {
+            } else if ((node->kind == Kind::Label || node->kind == Kind::Sprite) && mode == View::Materials) {
                 Item item;
                 item.handle = at.handle;
                 std::memcpy(item.world, at.world, sizeof(item.world));
@@ -6947,6 +7143,10 @@ void draw_tree(int64_t root, const double root_world[16], const double view[16],
                 if (mesh && mesh->kind == Kind::Label) {
                     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
                     draw_label(item.handle, *mesh, item.world, view, projection);
+                    continue;
+                }
+                if (mesh && mesh->kind == Kind::Sprite) {
+                    draw_sprite(item.handle, *mesh, item.world, view, projection, planes, port);
                     continue;
                 }
                 if (mesh && (mesh->kind == Kind::Lines || mesh->kind == Kind::Points)) {
@@ -7316,7 +7516,7 @@ std::vector<int64_t> drawn_textures(int64_t root) {
         pending.pop_back();
         if (!node || (!node->visible && !g_preload)) continue;
         pending.insert(pending.end(), node->children.begin(), node->children.end());
-        const Object* material = node->kind == Kind::Mesh ? find(node->material) : nullptr;
+        const Object* material = node->kind == Kind::Mesh ? find(node->material) : node->kind == Kind::Sprite ? node : nullptr;
         if (!material) continue;
         for (int slot = 0; slot < kMapSlots; slot++) {
             if (material->maps[slot].texture == 0 || !reads_slot(*material, slot)) continue;

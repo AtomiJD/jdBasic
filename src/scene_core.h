@@ -13,7 +13,7 @@ namespace scene {
 
 enum class Kind { Scene, Group, Mesh, Perspective, Orthographic, Box, Sphere, Plane, Cylinder, Torus,
                   Geometry, Basic, Normal, Ambient, Hemisphere, Directional, Point, Spot, Lambert, Phong,
-                  Standard, Texture, Emitter, Label, Toon, Lines, Points, Clip, Shader };
+                  Standard, Texture, Emitter, Label, Toon, Lines, Points, Clip, Shader, Sprite };
 
 // What picking keeps between two searches (scene_pick.cpp).
 struct PickTree;
@@ -239,6 +239,9 @@ struct Object {
     int picture_width = 512, picture_height = 512;
     bool picture_live = true;
     uint64_t picture_edit = 0;
+
+    // a "sprite": the point of its picture that stands at its place
+    double anchor[2] = {0.5, 0.5};
 
     // a "shader": its GLSL and the numbers that reads
     std::string surface;
