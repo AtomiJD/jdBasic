@@ -18,6 +18,11 @@ const store = (function(){
     const prog = query.get('prog');
     if (!prog) return null;
     if (/^\s*https?:\/\//i.test(prog)) return { kind:'url', url:prog.trim() };
+    // Only a page of this site can make a blob: address of this site.
+    if (/^blob:/i.test(prog)){
+      try { if (location.origin !== 'null' && new URL(prog).origin === location.origin) return null; } catch(e){}
+      return { kind:'url', url:prog };
+    }
     for (const p of [prog, prog + '.jdb']){
       let u;
       try { u = new URL(p, location.href); } catch(e){ return { kind:'url', url:prog }; }

@@ -2961,8 +2961,11 @@ static VM* g_wasm_vm = nullptr;
 // True while a run is on the stack, also while it has given the thread away.
 static bool g_wasm_running = false;
 
+// The VM jdb_abandon left as it was; what it opened is still there.
+static VM* g_wasm_left = nullptr;
+
 static void wasm_init_vm() {
-    if (g_wasm_vm) {
+    if (g_wasm_vm || g_wasm_left) {
         // What the program left open or playing outlives the VM otherwise.
 #ifdef GFX
         sound_shutdown();
@@ -2975,10 +2978,11 @@ static void wasm_init_vm() {
 #endif
 #ifdef OPENGL
         extern void tape_reset(VM* who);
-        tape_reset(g_wasm_vm);
+        tape_reset(g_wasm_vm ? g_wasm_vm : g_wasm_left);
 #endif
         delete g_wasm_vm;
         g_wasm_vm = nullptr;
+        g_wasm_left = nullptr;
     }
     g_wasm_vm = new VM();
     setup_dynamic_code(*g_wasm_vm);
@@ -3129,6 +3133,7 @@ const char* jdb_check(const char* src) {
 // is and the next run gets a new one.
 EMSCRIPTEN_KEEPALIVE
 void jdb_abandon() {
+    if (g_wasm_vm) g_wasm_left = g_wasm_vm;
     g_wasm_vm = nullptr;
     g_wasm_running = false;
     g_wasm_break = false;
