@@ -1305,10 +1305,25 @@ bool header_size(SDL_IOStream* io, int64_t& w, int64_t& h) {
     return false;
 }
 
+// Where the bytes of a picture come from: a file, or a picture held in memory.
+struct PictureSource {
+    const std::string& path;
+    const scene::HeldPicture* held = nullptr;
+    PictureSource(const std::string& file) : path(file) {}
+    PictureSource(const std::string& file, const std::shared_ptr<const scene::HeldPicture>& in_memory)
+        : path(file), held(in_memory.get()) {}
+    SDL_IOStream* open() const {
+        return held ? SDL_IOFromConstMem(held->bytes.data(), held->bytes.size()) : SDL_IOFromFile(path.c_str(), "rb");
+    }
+    // What the picture is kept by, and what a warning calls it.
+    const std::string& key() const { return held ? held->key : path; }
+    const std::string& name() const { return held ? held->label : path; }
+};
+
 // Opens a PNG or JPG file and reads its size from the header, or answers
 // nullptr with the reason in `why`.
-SDL_IOStream* open_picture(const std::string& path, int64_t& w, int64_t& h, std::string& why) {
-    SDL_IOStream* io = SDL_IOFromFile(path.c_str(), "rb");
+SDL_IOStream* open_picture(const PictureSource& from, int64_t& w, int64_t& h, std::string& why) {
+    SDL_IOStream* io = from.open();
     if (!io) { why = SDL_GetError(); return nullptr; }
     if (!header_size(io, w, h)) {
         SDL_CloseIO(io);
@@ -1326,9 +1341,9 @@ SDL_IOStream* open_picture(const std::string& path, int64_t& w, int64_t& h, std:
 
 // A PNG or JPG file as RGBA rows, or nullptr with the reason in `why`. The
 // size is checked before the picture is decoded.
-SDL_Surface* load_picture(const std::string& path, std::string& why, bool (*has_room)(int64_t) = nullptr) {
+SDL_Surface* load_picture(const PictureSource& from, std::string& why, bool (*has_room)(int64_t) = nullptr) {
     int64_t w = 0, h = 0;
-    SDL_IOStream* io = open_picture(path, w, h, why);
+    SDL_IOStream* io = open_picture(from, w, h, why);
     if (!io) return nullptr;
     if (has_room && !has_room(w * h * 4)) {
         SDL_CloseIO(io);
@@ -1395,8 +1410,8 @@ const int64_t kMostKtx2Bytes = kMostPixels * 4 * 2;
 // Reads a KTX2 file: 0 when the file is not one (or cannot be opened, which
 // the PNG reader then reports), 1 with the file and its header read, -1 with
 // the reason in `why`.
-int read_ktx2(const std::string& path, std::vector<unsigned char>& file, scene::Ktx2& k, std::string& why) {
-    SDL_IOStream* io = SDL_IOFromFile(path.c_str(), "rb");
+int read_ktx2(const PictureSource& from, std::vector<unsigned char>& file, scene::Ktx2& k, std::string& why) {
+    SDL_IOStream* io = from.open();
     if (!io) return 0;
     unsigned char head[12];
     if (SDL_ReadIO(io, head, 12) != 12 || !scene::is_ktx2(head, 12)) {
@@ -1590,23 +1605,24 @@ GpuTarget& gpu_target(int64_t handle) {
 
 GpuTexture& gpu_texture(const Lookup& look) {
     if (look.drawn != 0) return gpu_target(look.drawn).shown;
-    const std::string& path = look.file;
-    auto found = g_context.textures.find(path);
+    const PictureSource from(look.file, look.held);
+    const std::string& key = from.key();
+    auto found = g_context.textures.find(key);
     if (found != g_context.textures.end()) {
         if (!found->second.no_room || found->second.last_frame == g_frame) return found->second;
         g_context.textures.erase(found);
     }
-    g_context.looked_at.erase(path);
+    g_context.looked_at.erase(key);
     {
         std::vector<unsigned char> file;
         scene::Ktx2 k;
         std::string why;
-        const int ktx2 = read_ktx2(path, file, k, why);
+        const int ktx2 = read_ktx2(from, file, k, why);
         if (ktx2 != 0) {
             g_no_room = false;
             const bool room = ktx2 > 0 && room_for_picture((int64_t)k.bytes);
             // The reference is taken after room_for_picture, which erases entries.
-            GpuTexture& t = g_context.textures[path];
+            GpuTexture& t = g_context.textures[key];
             t.last_frame = g_frame;
             if (ktx2 < 0) t.why_not = why;
             else if (!room) {
@@ -1624,8 +1640,8 @@ GpuTexture& gpu_texture(const Lookup& look) {
     // The reference is taken after room_for_picture, which erases entries.
     std::string why;
     g_no_room = false;
-    SDL_Surface* rgba = load_picture(path, why, room_for_picture);
-    GpuTexture& t = g_context.textures[path];
+    SDL_Surface* rgba = load_picture(from, why, room_for_picture);
+    GpuTexture& t = g_context.textures[key];
     t.last_frame = g_frame;
     if (!rgba) {
         t.no_room = g_no_room;
@@ -1967,9 +1983,9 @@ enum class EnvShape { AllDirections, Side };
 // Reads a PNG, JPG or Radiance file as light. FALSE with the reason in
 // `why`, which is empty when the picture found no room. `side` is the side of
 // the cube map: taken from the picture, or given (not 0) for a further side.
-bool load_light(const std::string& path, EnvShape shape, int& side, int64_t& source_side, LightPicture& into,
+bool load_light(const PictureSource& from_where, EnvShape shape, int& side, int64_t& source_side, LightPicture& into,
                 std::string& why) {
-    SDL_IOStream* io = SDL_IOFromFile(path.c_str(), "rb");
+    SDL_IOStream* io = from_where.open();
     if (!io) { why = SDL_GetError(); return false; }
     unsigned char mark[2] = {0, 0};
     const bool radiance = SDL_ReadIO(io, mark, 2) == 2 && mark[0] == '#' && mark[1] == '?';
@@ -2018,7 +2034,7 @@ bool load_light(const std::string& path, EnvShape shape, int& side, int64_t& sou
         return ok;
     }
     SDL_CloseIO(io);
-    SDL_Surface* rgba = load_picture(path, why);
+    SDL_Surface* rgba = load_picture(from_where, why);
     if (!rgba) {
         if (why == "it is not a PNG or JPG picture") why = "it is not a PNG, JPG or Radiance picture";
         return false;
@@ -2244,7 +2260,7 @@ void build_environment(const std::vector<LightPicture>& pictures, int side, Buil
 
 // The name an environment is kept and told by.
 std::string environment_name(const Surroundings& from) {
-    if (from.files.empty()) return from.file;
+    if (from.files.empty()) return PictureSource(from.file, from.held).name();
     std::string name;
     for (const std::string& file : from.files) name += (name.empty() ? "" : ", ") + file;
     return name;
@@ -2255,7 +2271,7 @@ std::string environment_name(const Surroundings& from) {
 GpuEnvironment& gpu_environment(const Surroundings& from) {
     std::string key = from.files.empty() ? "1" : "6";
     for (const std::string& file : from.files) key += "\n" + file;
-    if (from.files.empty()) key += "\n" + from.file;
+    if (from.files.empty()) key += "\n" + PictureSource(from.file, from.held).key();
     auto found = g_context.environments.find(key);
     if (found != g_context.environments.end()) {
         if (!found->second.no_room || found->second.last_frame == g_frame) return found->second;
@@ -2269,7 +2285,8 @@ GpuEnvironment& gpu_environment(const Surroundings& from) {
     g_no_room = false;
     for (size_t i = 0; i < pictures.size() && ok; i++) {
         const std::string& path = from.files.empty() ? from.file : from.files[i];
-        ok = load_light(path, from.files.empty() ? EnvShape::AllDirections : EnvShape::Side, side, source_side, pictures[i], why);
+        ok = load_light(PictureSource(path, from.files.empty() ? from.held : nullptr),
+                        from.files.empty() ? EnvShape::AllDirections : EnvShape::Side, side, source_side, pictures[i], why);
         if (!ok && !from.files.empty() && !why.empty()) why = path + ": " + why;
     }
     BuiltEnvironment built;
@@ -2579,7 +2596,7 @@ EnvironmentUse g_env;
 void use_environment(int64_t handle, const Object& scene) {
     g_env = EnvironmentUse();
     const Surroundings from = surroundings_of(scene);
-    if (from.file.empty() && from.files.empty()) return;
+    if (from.file.empty() && !from.held && from.files.empty()) return;
     GpuEnvironment& e = gpu_environment(from);
     e.last_frame = g_frame;
     if (!e.id) {
@@ -4067,25 +4084,29 @@ void warn_no_picture(int64_t material, int slot, const std::string& file, const 
          (slot == ColorMap ? "), drawn as a checker" : "), left out"));
 }
 
+std::string name_of(const Lookup& look) {
+    return look.drawn != 0 ? label_of(look.drawn) : PictureSource(look.file, look.held).name();
+}
+
 // Why the picture file cannot be loaded, as far as its first bytes tell, or
 // "". A file is looked at once; nothing is decoded or sent to the GL context.
-const std::string& why_no_picture(const std::string& path) {
+const std::string& why_no_picture(const PictureSource& from) {
     static const std::string sound;
-    const auto loaded = g_context.textures.find(path);
+    const auto loaded = g_context.textures.find(from.key());
     if (loaded != g_context.textures.end())
         return loaded->second.id || loaded->second.no_room ? sound : loaded->second.why_not;
-    const auto known = g_context.looked_at.find(path);
+    const auto known = g_context.looked_at.find(from.key());
     if (known != g_context.looked_at.end()) return known->second;
     std::string why;
     int64_t w = 0, h = 0;
-    if (SDL_IOStream* io = open_picture(path, w, h, why)) {
+    if (SDL_IOStream* io = open_picture(from, w, h, why)) {
         SDL_CloseIO(io);
-    } else if (SDL_IOStream* other = SDL_IOFromFile(path.c_str(), "rb")) {
+    } else if (SDL_IOStream* other = from.open()) {
         unsigned char head[12];
         if (SDL_ReadIO(other, head, 12) == 12 && scene::is_ktx2(head, 12)) why.clear();
         SDL_CloseIO(other);
     }
-    return g_context.looked_at[path] = why;
+    return g_context.looked_at[from.key()] = why;
 }
 
 // Warns about the pictures of a material whose mesh is not drawn.
@@ -4096,10 +4117,10 @@ void check_pictures(int64_t handle) {
         const MapSlot& m = material->maps[slot];
         if ((m.texture == 0 && m.path.empty()) || !reads_slot(*material, slot)) continue;
         const Object* texture = m.texture != 0 ? find(m.texture) : nullptr;
-        const std::string& file = texture ? texture->file : m.path;
-        if (file.empty()) continue;
-        const std::string& why = why_no_picture(file);
-        if (!why.empty()) warn_no_picture(handle, slot, file, why);
+        const PictureSource from = texture ? PictureSource(texture->file, texture->held) : PictureSource(m.path);
+        if (from.path.empty() && !from.held) continue;
+        const std::string& why = why_no_picture(from);
+        if (!why.empty()) warn_no_picture(handle, slot, from.name(), why);
     }
 }
 
@@ -4175,7 +4196,7 @@ void draw_mesh(int64_t handle, const Object& mesh, const double world[16], const
             bound[slot] = checker_texture();
             color[0] = color[1] = color[2] = 1.0f;
         }
-        if (!texture.id) warn_no_picture(mesh.material, slot, look.drawn != 0 ? label_of(look.drawn) : look.file, texture.why_not);
+        if (!texture.id) warn_no_picture(mesh.material, slot, name_of(look), texture.why_not);
         if (bound[slot]) glBindTexture(GL_TEXTURE_2D, bound[slot]);
         gl.BindSampler((GLuint)slot, texture.id ? sampler_of(look, texture) : 0);
         uv[slot][0] = (GLfloat)look.repeat[0]; uv[slot][1] = (GLfloat)look.repeat[1];
@@ -6846,7 +6867,7 @@ void draw_sprite(int64_t handle, const Object& o, const double world[16], const 
             texels[1] = std::max(texture.height, 1);
             for (int i = 0; i < 2; i++) { repeat[i] = look.repeat[i]; offset[i] = look.offset[i]; }
         } else {
-            warn_no_picture(handle, ColorMap, look.drawn != 0 ? label_of(look.drawn) : look.file, texture.why_not);
+            warn_no_picture(handle, ColorMap, name_of(look), texture.why_not);
             picture = checker_texture();
             color[0] = color[1] = color[2] = 255;
         }

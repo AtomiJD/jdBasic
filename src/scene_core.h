@@ -116,17 +116,27 @@ struct MapSlot {
     int64_t texture = 0;
 };
 
+// The bytes of a picture file held in memory; they never change. `key` is
+// its own for as long as the program runs, `label` says where it came from.
+struct HeldPicture {
+    std::string bytes, name, mime, label, key;
+};
+// `mime` is what the bytes begin like, else `declared`.
+std::shared_ptr<const HeldPicture> hold_picture(std::string bytes, const std::string& name,
+                                                const std::string& declared, const std::string& label);
+
 // A picture file and how it is laid on, as a material slot resolves to it.
-// `file` is empty when the slot holds nothing.
+// `file` is empty when the slot holds nothing or a picture held in memory.
 struct Lookup {
     std::string file;
+    std::shared_ptr<const HeldPicture> held;
     int wraps = 0, wrapt = 0;  // 0 repeat, 1 clamp, 2 mirror
     bool nearest = false, mipmaps = true;
     double repeat[2] = {1, 1}, offset[2] = {0, 0};
     // The "texture" when its picture is drawn by a camera or a mirror; `file` is empty then.
     int64_t drawn = 0;
 
-    bool nothing() const { return file.empty() && drawn == 0; }
+    bool nothing() const { return file.empty() && !held && drawn == 0; }
 };
 
 struct Object {
@@ -229,6 +239,7 @@ struct Object {
     double fognear = 1, fogfar = 1000, fogdensity = 0.00025;
 
     std::string file;
+    std::shared_ptr<const HeldPicture> held;  // in place of `file`
     int wraps = 0, wrapt = 0;  // 0 repeat, 1 clamp, 2 mirror
     bool nearest = false, mipmaps = true;
     double repeat[2] = {1, 1}, offset[2] = {0, 0};
@@ -434,6 +445,7 @@ Lookup lookup_of(const Object& material, int slot);
 // or the six of a cube map. Both empty when the scene has none.
 struct Surroundings {
     std::string file;
+    std::shared_ptr<const HeldPicture> held;  // in place of `file`
     std::vector<std::string> files;
 };
 Surroundings surroundings_of(const Object& scene);

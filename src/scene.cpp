@@ -320,6 +320,7 @@ Value dump_part(int64_t handle, const char* fn) {
     if (o->picture_camera != 0 || o->picture_mirror != 0)
         for (const char* p : {"camera", "mirror", "scene", "width", "height", "live"})
             m.as_object()->set(p, value_of(scene::get(handle, p, fn)));
+    if (o->held) m.as_object()->set("embedded", value_of(scene::get(handle, "embedded", fn)));
     if (!o->morphs.empty()) m.as_object()->set("morphs", value_of(scene::get(handle, "morphs", fn)));
     if (!o->joints.empty() && !o->jointweights.empty()) m.as_object()->set("joints", Value::make_bool(true));
     return m;

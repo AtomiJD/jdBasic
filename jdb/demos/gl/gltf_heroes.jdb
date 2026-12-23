@@ -116,22 +116,11 @@ SUB Play(name$)
     playing$ = name$
 ENDSUB
 
-' SCENE.LOAD leaves out a picture that lies inside a .glb, so the skin of a
-' figure is set from the file beside it.
-SUB Dress(who AS INTEGER, name$)
-    DIM skin AS INTEGER = SCENE.CREATE("texture", {"file": assets$ + "characters/" + name$ + "_" + LCASE$(name$) + "_texture.png"})
-    DIM kid AS INTEGER
-    FOR EACH kid IN SCENE.GET(who, "children")
-        IF SCENE.GET(kid, "kind") = "mesh" THEN SCENE.SET(SCENE.GET(kid, "material"), "map", skin)
-    NEXT
-ENDSUB
-
 SUB Party()
     DIM names AS ARRAY = ["Knight", "Mage", "Ranger", "Druid"]
     DIM i AS INTEGER
     FOR i = 0 TO 3
         DIM who AS INTEGER = SCENE.LOAD(assets$ + "characters/" + names[i] + ".glb")
-        Dress(who, names[i])
         Shade(who, TRUE)
         SCENE.SET(who, "position", [i * 2.3 - 3.45, 0, 0.6 - ABS(i - 1.5) * 0.5])
         SCENE.SET(who, "rotation", [0, 12 - i * 8, 0])

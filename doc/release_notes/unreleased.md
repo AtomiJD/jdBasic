@@ -7,6 +7,13 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
 
 ## New
 
+- **SCENE: pictures inside a glTF file** (#1870): `SCENE.LOAD` reads the
+  pictures a `.glb` or `.gltf` holds itself, as Blender writes them: PNG, JPG
+  and KTX2, in the binary part or as `data:` text. The texture keeps the
+  bytes, so nothing is written to the disk; `"embedded"` tells how many they
+  are. `SCENE.SAVE` writes them into the new `.glb`, `.gltf` or prefab. Before,
+  such a model came out white. **Changed:** a glTF file whose picture lies
+  outside its binary part or is wrong base64 text is an error now.
 - **Demo: heroes from glTF files** (#1868): `jdb/demos/gl/gltf_heroes.jdb`
   loads four figures and a hall, plays the clips of another file on them and
   fades between movements.

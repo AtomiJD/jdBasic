@@ -2,6 +2,7 @@
 #include "scene_file.h"
 #include "scene_core.h"
 #include "errors.h"
+#include "jdb_crypto.h"
 
 #include <algorithm>
 #include <clocale>
@@ -120,6 +121,8 @@ struct Writer {
     // A texture object by its handle; a path by its text.
     std::unordered_map<int64_t, size_t> texture_of;
     std::unordered_map<std::string, size_t> path_texture_of;
+    // The glTF image of a picture held in memory.
+    std::unordered_map<const HeldPicture*, size_t> image_of;
     bool uses_unlit = false, uses_transform = false, uses_transmission = false;
 
     size_t view(size_t offset, size_t length, int target) {
@@ -255,17 +258,36 @@ struct Writer {
                     refs.target_names.push_back(m.name);
                 }
             }
-            if (bin.size() > kMostGltfBytes)
-                fail(fn, "the numbers of the meshes take more than " + std::to_string(kMostGltfBytes) + " bytes");
+            check_size();
         }
         return geometries[handle] = refs;
+    }
+
+    void check_size() const {
+        if (bin.size() > kMostGltfBytes)
+            fail(fn, "the numbers of the meshes and the pictures take more than " + std::to_string(kMostGltfBytes) + " bytes");
+    }
+
+    // The glTF image of a picture held in memory, its bytes in the binary part.
+    size_t image(const HeldPicture& held) {
+        auto found = image_of.find(&held);
+        if (found != image_of.end()) return found->second;
+        while (bin.size() % 4 != 0) bin += '\0';
+        views.push_back("{\"buffer\": 0, \"byteOffset\": " + std::to_string(bin.size()) + ", \"byteLength\": " +
+                        std::to_string(held.bytes.size()) + "}");
+        bin += held.bytes;
+        while (bin.size() % 4 != 0) bin += '\0';
+        check_size();
+        images.push_back("{" + (held.name.empty() ? "" : "\"name\": " + json_text(held.name) + ", ") +
+                         "\"bufferView\": " + std::to_string(views.size() - 1) + ", \"mimeType\": " + json_text(held.mime) + "}");
+        return image_of[&held] = images.size() - 1;
     }
 
     // The glTF texture for one picture of a material, or -1 without one.
     long long texture(const Object& material, int slot) {
         const MapSlot& held = material.maps[slot];
         const Lookup look = lookup_of(material, slot);
-        if (look.file.empty()) return -1;
+        if (look.file.empty() && !look.held) return -1;
         const bool object = held.texture != 0 && find(held.texture);
         if (object) {
             auto found = texture_of.find(held.texture);
@@ -274,12 +296,18 @@ struct Writer {
             auto found = path_texture_of.find(look.file);
             if (found != path_texture_of.end()) return (long long)found->second;
         }
-        std::error_code ec;
-        const std::filesystem::path named = file_path(look.file, fn);
-        std::filesystem::path picture = std::filesystem::absolute(named, ec);
-        std::filesystem::path relative = ec ? named : picture.lexically_relative(folder);
-        if (relative.empty()) relative = named;
-        images.push_back("{\"uri\": " + json_text(uri_of(relative.generic_u8string())) + "}");
+        size_t source = 0;
+        if (look.held) {
+            source = image(*look.held);
+        } else {
+            std::error_code ec;
+            const std::filesystem::path named = file_path(look.file, fn);
+            std::filesystem::path picture = std::filesystem::absolute(named, ec);
+            std::filesystem::path relative = ec ? named : picture.lexically_relative(folder);
+            if (relative.empty()) relative = named;
+            images.push_back("{\"uri\": " + json_text(uri_of(relative.generic_u8string())) + "}");
+            source = images.size() - 1;
+        }
         static const int wraps[3] = {10497, 33071, 33648};
         const int mag = look.nearest ? 9728 : 9729;
         const int min = look.mipmaps ? (look.nearest ? 9984 : 9987) : mag;
@@ -287,7 +315,7 @@ struct Writer {
                            ", \"wrapS\": " + std::to_string(wraps[look.wraps]) + ", \"wrapT\": " +
                            std::to_string(wraps[look.wrapt]) + "}");
         std::string entry = "{\"sampler\": " + std::to_string(samplers.size() - 1) + ", \"source\": " +
-                            std::to_string(images.size() - 1);
+                            std::to_string(source);
         if (object) entry += ", \"extras\": {\"scene\": " + entry_json(held.texture, {}, "", fn) + "}";
         entry += '}';
         textures.push_back(entry);
@@ -335,7 +363,8 @@ struct Writer {
             if (!color_map.empty()) out += ", \"baseColorTexture\": " + color_map;
         }
         if (m.kind == Kind::Standard || m.kind == Kind::Shader) {
-            const int slot = lookup_of(m, RoughnessMap).file.empty() ? MetalnessMap : RoughnessMap;
+            const Lookup rough_map = lookup_of(m, RoughnessMap);
+            const int slot = rough_map.file.empty() && !rough_map.held ? MetalnessMap : RoughnessMap;
             const std::string both = texture_info(m, slot, "");
             if (!both.empty()) out += ", \"metallicRoughnessTexture\": " + both;
         }
@@ -825,6 +854,10 @@ struct Reader {
     std::unordered_map<int64_t, bool> name_settled;
     std::unordered_map<int64_t, std::unordered_map<std::string, int64_t>> first_named;
     size_t clip_bytes = 0, track_bytes = 0;
+    std::string path;  // the glTF file
+    // The pictures inside the file by the place of their image, and their bytes in all.
+    std::unordered_map<size_t, std::shared_ptr<const HeldPicture>> held_of;
+    size_t held_bytes = 0;
 
     // The bytes an accessor reads lie inside its view, and the view inside
     // its buffer.
@@ -903,7 +936,7 @@ struct Reader {
     // it is that place below the folder the file is in now.
     std::string moved(const std::string& saved, const cgltf_texture* t) const {
         const cgltf_image* image = picture_of(t);
-        if (!image || !image->uri || std::strncmp(image->uri, "data:", 5) == 0) return saved;
+        if (!image || !image->uri || is_data(image)) return saved;
         const std::string uri = decoded(image->uri);
         if (!stays_below(uri)) return saved;
         std::string path = saved;
@@ -920,8 +953,47 @@ struct Reader {
                 m.second.text = moved(m.second.text, t);
     }
 
-    // The texture object for a use of a glTF texture, or 0 when its picture
-    // is not a file beside or below the glTF file.
+    static bool is_data(const cgltf_image* image) { return image->uri && std::strncmp(image->uri, "data:", 5) == 0; }
+
+    // The picture the file holds itself, as data: text or in a buffer view,
+    // or nullptr for a picture that is a file of its own.
+    std::shared_ptr<const HeldPicture> held_picture(const cgltf_image* image) {
+        if (!image || (image->uri ? !is_data(image) : !image->buffer_view)) return nullptr;
+        const size_t index = cgltf_image_index(d, image);
+        auto found = held_of.find(index);
+        if (found != held_of.end()) return found->second;
+        const std::string which = image->name && *image->name ? "\"" + std::string(image->name) + "\"" : std::to_string(index);
+        auto budget = [&](size_t more) {
+            if (more > kMostGltfBytes - held_bytes)
+                fail(fn, "the pictures inside the file have more than " + std::to_string(kMostGltfBytes) + " bytes in all");
+            held_bytes += more;
+        };
+        std::string bytes, mime = image->mime_type ? image->mime_type : "";
+        if (image->uri) {
+            const char* comma = std::strchr(image->uri, ',');
+            if (!comma || comma - image->uri < 12 || std::strncmp(comma - 7, ";base64", 7) != 0)
+                fail(fn, "the picture " + which + " as data: text is not base64");
+            const size_t length = std::strlen(comma + 1);
+            budget(length / 4 * 3 + 3);
+            bool valid = false;
+            bytes = jdb_crypto::base64_decode(comma + 1, length, &valid);
+            if (!valid) fail(fn, "the base64 text of the picture " + which + " is cut off or wrong");
+        } else {
+            const cgltf_buffer_view* v = image->buffer_view;
+            const cgltf_buffer* b = v->buffer;
+            if (!v->data && (!b || !b->data || v->offset > b->size || v->size > b->size - v->offset))
+                fail(fn, "the picture " + which + " lies outside the binary part");
+            budget((size_t)v->size);
+            const char* from = v->data ? (const char*)v->data : (const char*)b->data + v->offset;
+            bytes.assign(from, (size_t)v->size);
+        }
+        if (bytes.empty()) fail(fn, "the picture " + which + " has no bytes");
+        return held_of[index] = hold_picture(std::move(bytes), image->name ? image->name : "", mime,
+                                             "picture " + which + " inside " + path);
+    }
+
+    // The texture object for a use of a glTF texture, or 0 when its picture is
+    // neither inside the glTF file nor a file beside or below it.
     int64_t texture(const cgltf_texture* t, const cgltf_texture_transform* transform) {
         if (!t) return 0;
         const size_t index = cgltf_texture_index(d, t);
@@ -946,11 +1018,15 @@ struct Reader {
             move_picture(extras, "file", t);
             keep_pictures_below(extras, folder, fn);
             apply_entry(h, extras, [](const Json&) { return (int64_t)0; }, {}, fn);
-        } else if (const cgltf_image* image = picture_of(t); image && image->uri && std::strncmp(image->uri, "data:", 5) != 0) {
-            const std::string uri = decoded(image->uri);
-            if (stays_below(uri) && !names_device(uri) && is_path(uri)) {
+            Object& o = *find(h);
+            if (o.file.empty() && o.files.empty()) o.held = held_picture(picture_of(t));
+        } else if (const cgltf_image* image = picture_of(t)) {
+            const std::shared_ptr<const HeldPicture> held = held_picture(image);
+            const std::string uri = image->uri && !held ? decoded(image->uri) : "";
+            if (held || (stays_below(uri) && !names_device(uri) && is_path(uri))) {
                 h = make("texture", made.textures);
-                put(h, "file", folder + uri);
+                if (held) find(h)->held = held;
+                else put(h, "file", folder + uri);
                 if (const cgltf_sampler* s = t->sampler) {
                     auto wrap = [](cgltf_int w) { return w == 33071 ? "clamp" : (w == 33648 ? "mirror" : "repeat"); };
                     put(h, "wraps", std::string(wrap(s->wrap_s)));
@@ -1854,6 +1930,7 @@ int64_t load_gltf(const std::string& path, Made& made, const char* fn) {
     decode_meshopt(d, path, fn);
 
     Reader reader{fn, d, folder, made, {}, {}, {}, {}};
+    reader.path = path;
     return reader.tree();
 }
 

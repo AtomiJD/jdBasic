@@ -3,6 +3,7 @@
 #include "scene_core.h"
 #include "scene_font.h"
 #include "errors.h"
+#include "jdb_crypto.h"
 
 #include <algorithm>
 #include <clocale>
@@ -620,6 +621,7 @@ void part_out(std::string& out, int64_t handle, const Parts& parts, const char* 
         first = false;
         property_out(out, handle, p, parts.place, fn);
     }
+    if (o.held) out += ", \"data\": \"" + jdb_crypto::base64_encode(o.held->bytes.data(), o.held->bytes.size()) + "\"";
     out += '}';
 }
 
@@ -875,7 +877,7 @@ std::string kind_in(const Json& entry, const char* where, const char* fn) {
     return kind->text;
 }
 
-int64_t load_prefab(const Json& file, Made& made, const char* fn) {
+int64_t load_prefab(const Json& file, const std::string& path, Made& made, const char* fn) {
     if (file.type != Json::Object) fail(fn, "a prefab must be an object");
     for (const auto& m : file.members)
         if (m.first != "prefab" && m.first != "textures" && m.first != "geometries" && m.first != "materials" &&
@@ -891,9 +893,21 @@ int64_t load_prefab(const Json& file, Made& made, const char* fn) {
         if (entry.type != Json::Object) fail(fn, "an entry of \"textures\" must be an object");
         const int64_t h = create("texture", fn);
         made.textures.push_back(h);
+        const Json* data = nullptr;
         for (const auto& m : entry.members) {
+            if (m.first == "data") { data = &m.second; continue; }
             if (m.first == "file") check_picture(m.first, m.second, fn);
             set(h, m.first, prop_of(m.second, m.first, fn), fn);
+        }
+        if (data) {
+            if (data->type != Json::Text) fail(fn, "\"data\" of a texture must be base64 text");
+            bool valid = false;
+            std::string bytes = jdb_crypto::base64_decode(data->text.data(), data->text.size(), &valid);
+            if (!valid || bytes.empty()) fail(fn, "the \"data\" of a texture is not base64 text");
+            Object& o = *find(h);
+            if (!o.file.empty() || !o.files.empty()) fail(fn, "a texture has a picture file or \"data\", not both");
+            o.held = hold_picture(std::move(bytes), "", "",
+                                  "the \"data\" of texture " + std::to_string(made.textures.size() - 1) + " in " + path);
         }
     }
 
@@ -1159,7 +1173,7 @@ int64_t load(const std::string& path, const char* fn) {
         int64_t top = 0;
         if (ending == ".json") {
             const Json file = json_parse(read_file(path, kMostFileBytes, fn), fn);
-            top = load_prefab(file, made, fn);
+            top = load_prefab(file, path, made, fn);
         } else {
             top = load_gltf(path, made, fn);
         }

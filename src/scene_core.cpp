@@ -104,6 +104,7 @@ Access access_of(Kind k, const std::string& p) {
             if (one_of(p, {"file", "files", "wraps", "wrapt", "filter", "mipmaps", "repeat", "offset",
                            "camera", "mirror", "scene", "width", "height", "live"}))
                 return Access::ReadWrite;
+            if (p == "embedded") return Access::ReadOnly;
             break;
         case Kind::Emitter:
             if (one_of(p, {"rate", "burst", "start", "duration", "life", "lifespread", "radius",
@@ -1049,6 +1050,7 @@ bool set_drawn_picture(Object& o, const std::string& p, const Prop& v, const cha
                     if (user && user->environment.texture != 0 && find(user->environment.texture) == &o)
                         fail(fn, "the \"environment\" of a scene uses this texture and needs a picture file");
             o.file.clear();
+            o.held.reset();
             o.files.clear();
             (mirror ? o.picture_camera : o.picture_mirror) = 0;
         }
@@ -1073,6 +1075,7 @@ void set_texture(Object& o, const std::string& p, const Prop& v, const char* fn)
     if (p == "file") {
         if (v.type != Prop::Text) fail(fn, quoted(p) + " needs a string");
         o.file = v.text;
+        o.held.reset();
         if (!o.file.empty()) { o.files.clear(); o.picture_camera = o.picture_mirror = 0; }
     } else if (p == "files") {
         const bool none = v.type == Prop::Vector && v.vector.empty();
@@ -1087,7 +1090,7 @@ void set_texture(Object& o, const std::string& p, const Prop& v, const char* fn)
                                  (user->kind == Kind::Sprite ? "sprite" : "material") + " that uses this texture cannot show");
             }
         o.files = none ? std::vector<std::string>() : v.texts;
-        if (!o.files.empty()) { o.file.clear(); o.picture_camera = o.picture_mirror = 0; }
+        if (!o.files.empty()) { o.file.clear(); o.held.reset(); o.picture_camera = o.picture_mirror = 0; }
     } else if (p == "wraps" || p == "wrapt") {
         int found = -1;
         for (int i = 0; i < 3; i++) if (v.type == Prop::Text && v.text == kWrapNames[i]) found = i;
@@ -1106,6 +1109,7 @@ void set_texture(Object& o, const std::string& p, const Prop& v, const char* fn)
 
 Prop get_texture(const Object& o, const std::string& p) {
     if (p == "file")    return text_out(o.file);
+    if (p == "embedded") return number_out(o.held ? (double)o.held->bytes.size() : 0);
     if (p == "files")   { Prop r; r.type = Prop::Texts; r.texts = o.files; return r; }
     if (p == "wraps")   return text_out(kWrapNames[o.wraps]);
     if (p == "wrapt")   return text_out(kWrapNames[o.wrapt]);
@@ -2986,11 +2990,30 @@ std::shared_ptr<const Shape> mesh_shape(const Object& mesh, const Object& geomet
     return made;
 }
 
+std::shared_ptr<const HeldPicture> hold_picture(std::string bytes, const std::string& name,
+                                                const std::string& declared, const std::string& label) {
+    static uint64_t serial = 0;
+    auto p = std::make_shared<HeldPicture>();
+    auto begins = [&](const std::string& mark) { return bytes.compare(0, mark.size(), mark) == 0; };
+    p->mime = begins("\x89PNG\r\n\x1a\n") ? "image/png"
+              : begins("\xFF\xD8\xFF")    ? "image/jpeg"
+              : begins("\xABKTX 20\xBB")  ? "image/ktx2"
+              : !declared.empty()         ? declared
+                                          : "application/octet-stream";
+    p->bytes = std::move(bytes);
+    p->name = name;
+    p->label = label;
+    // No path begins with a zero byte.
+    p->key = std::string(1, '\0') + std::to_string(++serial);
+    return p;
+}
+
 Lookup lookup_of(const Object& material, int slot) {
     Lookup l;
     const MapSlot& m = material.maps[slot];
     if (const Object* t = m.texture != 0 ? find(m.texture) : nullptr) {
         l.file = t->file;
+        l.held = t->held;
         if (t->picture_camera != 0 || t->picture_mirror != 0) l.drawn = m.texture;
         l.wraps = t->wraps; l.wrapt = t->wrapt;
         l.nearest = t->nearest; l.mipmaps = t->mipmaps;
@@ -3005,6 +3028,7 @@ Surroundings surroundings_of(const Object& scene) {
     Surroundings s;
     if (const Object* t = scene.environment.texture != 0 ? find(scene.environment.texture) : nullptr) {
         s.file = t->file;
+        s.held = t->held;
         s.files = t->files;
     } else {
         s.file = scene.environment.path;
