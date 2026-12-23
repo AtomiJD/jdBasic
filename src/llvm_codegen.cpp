@@ -19750,8 +19750,14 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
 
         // The right side is only reached when the left one was absent, which
         // is what makes it lazy here as well as interpreted.
+        // It is read tagged too, so an absent right side reaches the store
+        // as NONE, which a text target holds as the empty text.
         LLVMPositionBuilderAtEnd(builder, bb_rhs);
-        TypedValue rhs = codegen_expr(*expr.right);
+        TypedValue rhs;
+        {
+            ScopedLeafTag _rt(this, -1);
+            rhs = codegen_expr(*expr.right);
+        }
         LLVMValueRef rv, rt;
         to_bits_tag(rhs, rv, rt);
         // A text either side handed over stays the reader's to let go of.
