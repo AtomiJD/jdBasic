@@ -63,6 +63,16 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
   text `NONE` interpreted, and `PATH.JOIN$`, `INSERT$`, `REPLACE$`, `JOIN` and
   the other text-taking builtins agree. `TYPEOF`, `ISNONE`, `STR$` and `PRINT`
   still see NONE.
+- **Compiled, NONE handed to a builtin no longer leaks 64 bytes a call**
+  (#1872), as a text argument (`UCASE$`, `LEFT$`, ...) or as an array
+  argument (`SORT`, `JOIN`, `REVERSE`, ...). Compiled `FILLV` and `COPYV`
+  raise on NONE as the array to write into, as the interpreter does.
+- **Compiled, a FUNC AS a TYPE that answers an instance it made no longer
+  leaks it** (#1874, about 1.1 KB a call): the variable or DIM that takes the
+  answer owns it and lets go of it at its next write or at the end of its
+  frame; an answer read only for a number member, handed to a FUNC or SUB
+  that only reads it, or not taken at all goes after that use. SUB DISPOSE
+  runs once on each such instance, as interpreted.
 - **Compiled, OUTPUT.CAPTURE also holds what EXECUTE and EVAL print** (#1227)
   while it is open, in order with the program's own `PRINT`.
 - **HTTP client calls on a url whose port does not parse raise an error**
