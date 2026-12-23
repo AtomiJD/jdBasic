@@ -131,7 +131,7 @@ FUNC Child(mode AS STRING, served AS STRING, called AS STRING) AS STRING
     TXTWRITER script, selfCmd + " " + mode + " " + served + " " + called + " " + srvName + " " + callerName + " > '" + outFile + "' 2>&1" + LF
     TXTWRITER outFile, ""
     DIM res AS MAP = OS.EXEC("sh " + script)
-    RETURN TXTREADER$(outFile)
+    RETURN REPLACE$(TXTREADER$(outFile), CHR$(13), "")
 ENDFUNC
 
 FUNC CountOf(haystack AS STRING, needle AS STRING) AS INTEGER
