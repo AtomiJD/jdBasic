@@ -5428,6 +5428,61 @@ static void trc_retain_cells(JdbArray* a) {
     }
 }
 
+// A text slot lets go of a counted text. The count may reach zero while the
+// value is still on its way somewhere (a FUNC's answer read out of a local),
+// so it goes only at the next drain with no FUNC frame open, if nothing has
+// counted it again by then.
+static std::vector<RcPoolItem> g_trc_zero;
+
+static void trc_release_later(const char* s) {
+    RcEntry* e = trc_find((uintptr_t)s);
+    if (!e || e->rc <= 0) return;
+    if (--e->rc == 0) g_trc_zero.push_back({ e->key, e->gen });
+}
+
+static void trc_sweep_zero() {
+    for (auto& it : g_trc_zero) {
+        RcEntry* e = trc_find(it.key);
+        if (!e || e->gen != it.gen || e->rc != 0) continue;
+        char* s = (char*)e->key;
+        trc_remove(e);
+        g_trc_freed++;
+        if (rc_poison()) { if (*s) s[0] = '\x7f'; }
+        else jdb_str_drop(s);
+    }
+    g_trc_zero.clear();
+}
+
+// A store into a slot the program declares as a text: the slot counts the
+// text it now holds and lets go of the one it held.
+extern "C" void jdb_text_slot_store(int64_t new_bits, int64_t old_bits) {
+    if (!g_trc.live || new_bits == old_bits || !trc_on()) return;
+    trc_retain((const char*)(intptr_t)new_bits);
+    trc_release_later((const char*)(intptr_t)old_bits);
+}
+
+// The same for a slot whose kind travels in a tag beside it: only a value
+// whose tag says STR is a text.
+extern "C" void jdb_text_slot_store_tagged(int64_t new_bits, int32_t new_tag,
+                                           int64_t old_bits, int32_t old_tag) {
+    if (!g_trc.live || !trc_on()) return;
+    bool new_text = new_tag == JD_TAG_STR, old_text = old_tag == JD_TAG_STR;
+    if (new_text && old_text && new_bits == old_bits) return;
+    if (new_text) trc_retain((const char*)(intptr_t)new_bits);
+    if (old_text) trc_release_later((const char*)(intptr_t)old_bits);
+}
+
+extern "C" void jdb_text_slot_leave_tagged(int64_t old_bits, int32_t old_tag) {
+    if (!g_trc.live || !trc_on() || old_tag != JD_TAG_STR) return;
+    trc_release_later((const char*)(intptr_t)old_bits);
+}
+
+// A local text slot at the end of its FUNC or SUB.
+extern "C" void jdb_text_slot_leave(int64_t old_bits) {
+    if (!g_trc.live || !trc_on()) return;
+    trc_release_later((const char*)(intptr_t)old_bits);
+}
+
 // jdb_str_drop of a text the table still counts: a holder the counts do not
 // see freed it. The entry goes so the address can be used again; the number
 // shows in JDB_RC_STATS.
@@ -6252,6 +6307,7 @@ extern "C" void jdb_rc_drain(int64_t mark, int32_t main_level) {
     if (main_level) g_rc.func_depth = 0;
     if (g_rc.func_depth == 0 && (!g_rc.str_later.empty() || !g_rc.udt_later.empty()))
         rc_drop_later_strings();
+    if (g_rc.func_depth == 0 && !g_trc_zero.empty()) trc_sweep_zero();
     size_t from = mark < 0 ? 0 : (size_t)mark;
     if (from >= g_rc.pool.size() && g_rc.zombies.empty()) return;
     if (!g_rc.cap || !rc_ready()) return;
