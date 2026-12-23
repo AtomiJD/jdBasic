@@ -1,0 +1,114 @@
+' COPYV and FILLV write numbers into the cells of an array. A source whose
+' declared kind is a text is refused by jdBasic -c when it compiles, and the
+' interpreter raises when the statement runs. Number and array sources stay
+' accepted on both backends.
+'
+' The programs are written to a temp directory. In the source lines ~ stands
+' for a double quote and | for a line break.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM work$ AS STRING = ""
+DIM compiler$ AS STRING = ""
+DIM made_files AS ARRAY = []
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+FUNC WriteCase$(case_name$, body$) AS STRING
+    DIM source_path$ AS STRING = work$ + "/" + case_name$ + ".jdb"
+    TXTWRITER source_path$, REPLACE$(REPLACE$(body$, "~", CHR$(34)), "|", CHR$(10)) + CHR$(10)
+    made_files = APPEND(made_files, source_path$)
+    RETURN source_path$
+ENDFUNC
+
+SUB Refused(case_name$, body$, line_no AS INTEGER, said_part$, raised_part$, title$)
+    DIM source_path$ AS STRING = WriteCase$(case_name$, body$)
+    DIM exe_path$ AS STRING = work$ + "/" + case_name$ + ".exe"
+    DIM child AS MAP = OS.EXEC(compiler$, ["-c", source_path$])
+    DIM said$ AS STRING = "" + child{"output"}
+    DIM no_exe AS BOOLEAN = NOT FILE.EXISTS(exe_path$)
+    Check(no_exe, title$ + ": -c writes no exe")
+    Check(child{"exit_code"} <> 0, title$ + ": -c ends with an error code")
+    Check(INSTR(said$, "error at " + line_no + ": " + said_part$) >= 0, title$ + ": -c names line " + line_no)
+    IF NOT no_exe THEN made_files = APPEND(made_files, exe_path$)
+    IF INSTR(said$, said_part$) < 0 THEN PRINT "  compiler said: "; said$
+    child = OS.EXEC(compiler$, [source_path$])
+    Check(child{"exit_code"} <> 0, title$ + ": the interpreter ends with an error code")
+    Check(INSTR("" + child{"output"}, raised_part$) >= 0, title$ + ": the interpreter raises")
+ENDSUB
+
+SUB Accepted(case_name$, body$, wanted$, title$)
+    DIM source_path$ AS STRING = WriteCase$(case_name$, body$)
+    DIM exe_path$ AS STRING = work$ + "/" + case_name$ + ".exe"
+    DIM child AS MAP = OS.EXEC(compiler$, [source_path$])
+    Check(TRIM$(REPLACE$("" + child{"output"}, CHR$(13), "")) = wanted$, title$ + ", interpreted")
+    child = OS.EXEC(compiler$, ["-c", source_path$])
+    IF FILE.EXISTS(exe_path$) THEN
+        made_files = APPEND(made_files, exe_path$)
+        child = OS.EXEC(exe_path$, [])
+        DIM got$ AS STRING = TRIM$(REPLACE$("" + child{"output"}, CHR$(13), ""))
+        Check(got$ = wanted$, title$ + ", compiled")
+        IF got$ <> wanted$ THEN PRINT "  got: "; got$
+    ELSE
+        Check(FALSE, title$ + ": -c accepts the program")
+        PRINT "  compiler said: "; child{"output"}
+    ENDIF
+ENDSUB
+
+DIM candidates AS ARRAY = ["build/jdbasic", "../../build/jdbasic", "build\jdBasic.exe", "..\..\build\jdBasic.exe"]
+DIM c AS INTEGER = 0
+FOR c = 0 TO LEN(candidates) - 1
+    IF compiler$ = "" ANDALSO FILE.EXISTS("" + candidates[c]) THEN compiler$ = "" + candidates[c]
+NEXT c
+
+IF compiler$ = "" THEN
+    Check(FALSE, "the jdBasic binary is found under build/")
+ELSE
+    IF INSTR(compiler$, "/") >= 0 THEN SETENV "LD_LIBRARY_PATH", LEFT$(compiler$, LEN(compiler$) - LEN("/jdbasic"))
+    work$ = MKTEMP$("copyvtext")
+    MKDIR work$
+
+    DIM copyv_said$ AS STRING = "COPYV: argument 2 is a string, a number or an array is expected"
+    DIM fillv_said$ AS STRING = "FILLV: argument 2 is a string, a number is expected"
+    DIM copyv_raised$ AS STRING = "COPYV: STRING source not supported"
+    DIM fillv_raised$ AS STRING = "FILLV: STRING value not supported"
+
+    Refused("copyv_var", "DIM g AS ARRAY = []|SUB Fill()|    g = APPEND(g, ~a~)|    g = APPEND(g, ~b~)|ENDSUB|Fill()|DIM s$ = ~yy~|COPYV g, s$|PRINT TYPEOF(g[0])", 8, copyv_said$, copyv_raised$, "COPYV of a text variable")
+    Refused("copyv_param", "SUB Put(a AS ARRAY, t AS STRING)|    COPYV a, t|ENDSUB|DIM g AS ARRAY = [1, 2]|Put(g, ~x~)|PRINT g", 2, copyv_said$, copyv_raised$, "COPYV of a STRING parameter in a SUB")
+    Refused("copyv_expr", "FUNC Filled(a AS ARRAY) AS ARRAY|    COPYV a, LEFT$(~ab~, 1)|    RETURN a|ENDFUNC|PRINT Filled([1, 2])", 2, copyv_said$, copyv_raised$, "COPYV of a text expression in a FUNC")
+    Refused("copyv_lit", "DIM g AS ARRAY = [1, 2]|DIM h AS ARRAY = COPYV(g, ~z~)|PRINT h", 2, copyv_said$, copyv_raised$, "COPYV of a text literal in an expression")
+    Refused("fillv_var", "DIM g AS ARRAY = [1, 2]|DIM s$ = ~7~|FILLV g, s$|PRINT g", 3, fillv_said$, fillv_raised$, "FILLV of a text variable")
+    Refused("fillv_param", "SUB Put(a AS ARRAY, t AS STRING)|    FILLV a, t|ENDSUB|DIM g AS ARRAY = [1, 2]|Put(g, ~x~)|PRINT g", 2, fillv_said$, fillv_raised$, "FILLV of a STRING parameter in a SUB")
+
+    Accepted("copyv_arr", "DIM g AS ARRAY = [1, 2, 3, 4]|COPYV g, [7, 8]|PRINT g", "[7, 8, 7, 8]", "COPYV of an array")
+    Accepted("copyv_num", "FUNC Filled(a AS ARRAY, v AS INTEGER) AS ARRAY|    COPYV a, v|    RETURN a|ENDFUNC|PRINT Filled([1, 2], 5)", "[5, 5]", "COPYV of a number parameter in a FUNC")
+    Accepted("fillv_num", "SUB Clear(a AS ARRAY)|    FILLV a, -1|ENDSUB|DIM g AS ARRAY = [1, 2]|Clear(g)|PRINT g", "[-1, -1]", "FILLV of a number in a SUB")
+
+    DIM f AS INTEGER = 0
+    FOR f = 0 TO LEN(made_files) - 1
+        IF FILE.EXISTS("" + made_files[f]) THEN KILL "" + made_files[f]
+    NEXT f
+    ' -c copies the runtime and its libraries next to each program it builds
+    DIM copied AS ARRAY = []
+    IF LEN(work$) > 3 ANDALSO FILE.ISDIR(work$) THEN copied = FILE.LIST(work$ + "/*")
+    FOR f = 0 TO LEN(copied) - 1
+        KILL work$ + "/" + copied[f]
+    NEXT f
+    TRY
+        RMDIR work$
+    CATCH
+        PRINT "note: temp directory left behind: "; work$
+    ENDTRY
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

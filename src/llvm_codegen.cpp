@@ -28086,6 +28086,14 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
 
     // 3. Try runtime builtin (uppercase lookup)
     // (Vectorization for array args was handled in the block above.)
+    // FILLV and COPYV write numbers into the cells: a value whose tag is a
+    // text is refused, as the interpreter refuses it at run time.
+    if ((upper == "FILLV" || upper == "COPYV") && arg_cache.size() == 2 &&
+        arg_cache[1].tag == JD_TAG_STR) {
+        report_error(m_current_stmt_file, expr.line, upper + ": argument 2 is a string, " +
+            (upper == "COPYV" ? "a number or an array" : "a number") + " is expected");
+        return { LLVMConstReal(f64_type, 0.0), JD_TAG_F64 };
+    }
     // Route TXTREADER$/TXTWRITER to the codepage-aware variant when the user
     // supplied an encoding argument. Detection is by arg count: the
     // pass-through forms take 1 (TXTREADER$) and 2-3 (TXTWRITER) args; one
@@ -28096,11 +28104,15 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
     // what the LEN binding already does.
     else if (upper == "COUNT" && expr.args.size() == 1) upper = "LEN";
     // COPYV(dst, scalar) → reroute to FILLV (= scalar broadcast). Detection
-    // by inferred type of arg[1]: if not ARRAY-typed, treat as fill.
+    // by the tag of arg[1] when it is an array or a number, otherwise by its
+    // inferred type: if not ARRAY-typed, treat as fill.
     else if (upper == "COPYV" && expr.args.size() == 2 && expr.args[1]) {
         StaticType src_ty = infer_expr_type(*expr.args[1]);
-        if (src_ty.kind != StaticType::Kind::ARRAY &&
-            src_ty.kind != StaticType::Kind::UNKNOWN) {
+        int src_tag = arg_cache.size() == 2 ? arg_cache[1].tag : -1;
+        bool number_tag = src_tag == JD_TAG_I64 || jd_is_f64_tag(src_tag) || src_tag == JD_TAG_BOOL;
+        if (src_tag != JD_TAG_ARR &&
+            (number_tag || (src_ty.kind != StaticType::Kind::ARRAY &&
+                            src_ty.kind != StaticType::Kind::UNKNOWN))) {
             upper = "FILLV";
         }
     }
