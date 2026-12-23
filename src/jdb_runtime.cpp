@@ -5287,7 +5287,7 @@ static bool rc_poison() {
 }
 
 
-// ── Text counts (JDB_TEXT_RC=1) ─────────────────────────────
+// ── Text counts (programs compiled with JDB_TEXT_RC) ─────────────────────────────
 //
 // A text written into an array cell through the runtime's cell setters is
 // entered here with the number of cells that hold it; the cell lets go of
@@ -5309,13 +5309,18 @@ static void trc_debug_stats() {
             (unsigned long long)g_trc_foreign);
 }
 
+// Turned on by a program compiled with JDB_TEXT_RC, whose text slots count
+// what they hold: without them a counted text would be freed under a slot.
+static bool g_trc_enabled = false;
+
+extern "C" void jdb_text_rc_enable(void) {
+    if (g_trc_enabled) return;
+    g_trc_enabled = true;
+    if (std::getenv("JDB_RC_STATS")) atexit(trc_debug_stats);
+}
+
 static bool trc_wanted() {
-    static int on = -1;
-    if (on < 0) {
-        on = std::getenv("JDB_TEXT_RC") ? 1 : 0;
-        if (on && std::getenv("JDB_RC_STATS")) atexit(trc_debug_stats);
-    }
-    return on == 1;
+    return g_trc_enabled;
 }
 
 static bool trc_on() {

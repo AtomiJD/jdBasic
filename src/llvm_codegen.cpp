@@ -863,6 +863,7 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_rc_drain",   "__rc_drain",   void_type, {i64_type, i32_type}, -1);
     reg("jdb_text_slot_store", "__text_slot_store", void_type, {i64_type, i64_type}, -1);
     reg("jdb_text_slot_leave", "__text_slot_leave", void_type, {i64_type}, -1);
+    reg("jdb_text_rc_enable", "__text_rc_enable", void_type, {}, -1);
     reg("jdb_text_slot_store_tagged", "__text_slot_store_tagged", void_type, {i64_type, i32_type, i64_type, i32_type}, -1);
     reg("jdb_text_slot_leave_tagged", "__text_slot_leave_tagged", void_type, {i64_type, i32_type}, -1);
     reg("jdb_array_lit_append", "__arr_lit_append", i8_ptr_type, {i8_ptr_type, f64_type}, JD_TAG_ARR);
@@ -6744,6 +6745,10 @@ void LLVMCodegen::codegen_program(const std::vector<StmtPtr>& program) {
         auto rule_it = runtime_funcs.find("__rc_set_rule");
         if (rule_it != runtime_funcs.end())
             LLVMBuildCall2(builder, rule_it->second.fn_type, rule_it->second.fn, nullptr, 0, "");
+    }
+    if (text_rc_compile) {
+        auto& on = runtime_funcs["__text_rc_enable"];
+        LLVMBuildCall2(builder, on.fn_type, on.fn, nullptr, 0, "");
     }
     if (rc_on && !http_handler_subs.empty()) {
         auto allow_it = runtime_funcs.find("__rc_allow_guests");
