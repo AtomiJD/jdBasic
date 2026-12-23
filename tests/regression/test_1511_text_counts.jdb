@@ -1,0 +1,93 @@
+' Texts held by arrays, maps, fields and text slots stay readable after
+' the holder they came from lets go of them or is overwritten. With
+' JDB_TEXT_RC set when the program is compiled and run (and without
+' JDB_RC_POISON, which keeps what it frees), a loop that replaces an
+' array the bridge built gives its texts back.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+TYPE Holder
+    note AS STRING
+ENDTYPE
+
+DIM arr AS ARRAY = ["x", "y", "z"]
+
+SUB Put(a AS ARRAY, i AS INTEGER, v AS STRING)
+    a[i] = v
+ENDSUB
+
+FUNC Overwrite() AS STRING
+    Put(arr, 0, "gone " + STR$(9))
+    RETURN "!"
+ENDFUNC
+
+FUNC FromLocal() AS STRING
+    DIM loc AS ARRAY = ["", ""]
+    Put(loc, 0, "local " + STR$(3))
+    RETURN loc[0]
+ENDFUNC
+
+Put(arr, 0, "alpha " + STR$(1))
+Put(arr, 1, "beta " + STR$(2))
+DIM lit AS ARRAY = [arr[0], "z"]
+DIM pushed AS ARRAY = []
+PUSH pushed, arr[0]
+DIM appended AS ARRAY = APPEND([], arr[1])
+DIM m AS MAP = {}
+m{"k"} = arr[0]
+DIM h AS Holder
+h.note = arr[1]
+DIM taken AS ARRAY = TAKE(2, arr)
+DIM kept AS ARRAY = FILTER(LAMBDA v -> LEN(v) > 1, arr)
+DIM tmp AS STRING = arr[0] + Overwrite()
+DIM fl AS STRING = FromLocal()
+DIM slot$ AS STRING = arr[1]
+LET late = m{"k"}
+Put(arr, 0, "third")
+Put(arr, 1, "fourth")
+m{"k"} = "replaced " + STR$(5)
+DIM pad AS ARRAY = ["p1 " + STR$(1), "p2 " + STR$(2), "p3 " + STR$(3), "p4 " + STR$(4)]
+
+Check(lit[0] = "alpha 1", "an array literal keeps a text taken from a cell")
+Check(pushed[0] = "alpha 1", "PUSH keeps a text taken from a cell")
+Check(appended[0] = "beta 2", "APPEND keeps a text taken from a cell")
+Check(h.note = "beta 2", "a TYPE field keeps a text taken from a cell")
+Check(taken[0] = "alpha 1" AND taken[1] = "beta 2", "TAKE keeps the texts of the cells")
+Check(kept[0] = "alpha 1" AND kept[1] = "beta 2", "FILTER keeps the texts of the cells")
+Check(tmp = "alpha 1!", "a text read before a call that overwrites its cell")
+Check(fl = "local 3", "a text answered from a local array")
+Check(slot$ = "beta 2", "a text slot keeps a text taken from a cell")
+Check(STR$(late) = "alpha 1", "a runtime-tagged global keeps a text read from a map")
+Check(m{"k"} = "replaced 5", "the map cell holds its new text")
+
+DIM grid AS ARRAY = []
+FUNC Grid() AS ARRAY
+    RETURN JSON.PARSE("[[" + CHR$(34) + "a" + CHR$(34) + ", " + CHR$(34) + "b" + CHR$(34) + "], [" + CHR$(34) + "c" + CHR$(34) + ", " + CHR$(34) + "d" + CHR$(34) + "]]")
+ENDFUNC
+SUB Refill(passes AS INTEGER)
+    DIM j AS INTEGER
+    FOR j = 1 TO passes
+        grid = Grid()
+    NEXT j
+ENDSUB
+Refill(200)
+Check(grid[1][1] = "d", "an array the bridge built keeps its texts")
+IF GETENV$("JDB_TEXT_RC") <> "" AND GETENV$("JDB_RC_POISON") = "" AND NOT OS.FEATURE("INTERPRETER") THEN
+    DIM h0 AS INTEGER = SYS.HEAP()
+    Refill(20000)
+    Check(SYS.HEAP() - h0 < 262144, "replacing an array the bridge built gives its texts back")
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

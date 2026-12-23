@@ -30600,12 +30600,15 @@ bool LLVMCodegen::writes_owned_local(const std::string& var_name) {
 
 // Notes the kind every slot of the scope's variables holds now. A slot seen
 // with two kinds (a name declared again with another type, a slot reused)
-// is left out of the counts, so a number is never counted as a text.
+// is left out of the counts, so a number is never counted as a text. A slot
+// declared as a number that then takes runtime-tagged values is a tagged
+// pair: its tag slot starts out as no text.
 void LLVMCodegen::collect_text_slots(const Scope& scope) {
     if (!text_rc_compile) return;
     auto note = [&](LLVMValueRef slot, int kind) {
         auto [it, fresh] = text_slot_kind.emplace(slot, kind);
-        if (!fresh && it->second != kind) it->second = TEXT_SLOT_MIXED;
+        if (fresh || it->second == kind) return;
+        it->second = (it->second == TEXT_SLOT_OTHER && kind == TEXT_SLOT_TAGGED) ? TEXT_SLOT_TAGGED : TEXT_SLOT_MIXED;
     };
     for (auto& [name, vi] : scope.vars) {
         if (!vi.alloca_val) continue;
