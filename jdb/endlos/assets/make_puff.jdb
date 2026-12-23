@@ -1,0 +1,27 @@
+' Writes assets/puff.png: a 64x64 white dot whose alpha falls off smoothly from the middle. Run from jdb/endlos.
+DIM n AS INTEGER = 64
+DIM idx AS ARRAY = IOTA(n * n, 0)
+DIM dx AS ARRAY = ((idx MOD n) + 0.5 - n / 2) / (n / 2)
+DIM dy AS ARRAY = (INT(idx / n) + 0.5 - n / 2) / (n / 2)
+DIM r AS ARRAY = SQR(dx * dx + dy * dy)
+DIM a AS ARRAY = CLAMP(1 - r, 0, 1)
+a = INT(255 * a * a * (3 - 2 * a))
+DIM raw$ AS STRING = ""
+DIM y AS INTEGER = 0
+DIM x AS INTEGER = 0
+FOR y = 0 TO n - 1
+    DIM row$ AS STRING = CHR$(0)
+    FOR x = 0 TO n - 1
+        row$ = row$ + CHR$(255) + CHR$(255) + CHR$(255) + CHR$(a[y * n + x])
+    NEXT x
+    raw$ = raw$ + row$
+NEXT y
+FUNC Chunk$(kind$ AS STRING, body$ AS STRING) AS STRING
+    RETURN PACK$(">i", LEN(body$)) + kind$ + body$ + PACK$(">i", CODEC.CRC32(kind$ + body$))
+ENDFUNC
+DIM png$ AS STRING = CHR$(137) + "PNG" + CHR$(13) + CHR$(10) + CHR$(26) + CHR$(10)
+png$ = png$ + Chunk$("IHDR", PACK$(">iibbbbb", n, n, 8, 6, 0, 0, 0))
+png$ = png$ + Chunk$("IDAT", CODEC.DEFLATE$(raw$, 9, "zlib"))
+png$ = png$ + Chunk$("IEND", "")
+BINWRITER PATH.ABS$("assets/puff.png"), png$
+PRINT LEN(png$); " "; IMAGE.SIZE(PATH.ABS$("assets/puff.png"))

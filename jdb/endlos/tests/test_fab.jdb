@@ -1,0 +1,1012 @@
+' test_fab.jdb - EKFAB on its own: stations and links set by hand, the
+' field and the task through their modules (doubles before the merge).
+'
+'   cd jdb/endlos && JDBASIC_PATH=tests/doubles jdBasic tests/test_fab.jdb
+
+IMPORT TESTKIT
+IMPORT EKTASK
+IMPORT EKFIELD
+IMPORT EKFAB
+
+DIM DT AS DOUBLE = 1 / 60
+DIM TASK_PATH$ AS STRING = "tests/out/test_fab_task.json"
+DIM task AS MAP = {}
+DIM units AS ARRAY = []
+DIM start_units AS DOUBLE = 0
+DIM paid_sum AS ARRAY = []
+
+FUNC MakeTask(mode$ AS STRING, total AS DOUBLE, cells AS INTEGER) AS MAP
+    DIM t AS MAP = {"id": "fab-test", "title": "factory test", "mode": mode$}
+    t{"field"} = {"cells": [cells, cells], "cell_size": 8.0 / cells, "total": total, "distribution": "uniform", "seed": 1}
+    t{"materials"} = [{"id": "dust", "value": 0.01, "color": [190, 180, 160], "share": 0.9}, {"id": "pebble", "value": 0.05, "color": [110, 110, 120], "share": 0.1}, {"id": "bale", "units": 10, "color": [150, 140, 120], "share": 0}, {"id": "block", "units": 50, "color": [90, 80, 70], "share": 0}]
+    t{"tool"} = {"name": "broom", "radius": 0.5, "rate": 5, "capacity": 50}
+    t{"depots"} = [{"id": "depot", "position": [-8, 0, 8], "size": [3, 2, 3]}]
+    t{"build"} = {"margin": 12}
+    t{"parts"} = [{"id": "press", "kind": "compactor", "price": 900, "footprint": [2, 2], "input": "dust", "output": "bale", "ratio": 10, "rate": 60}, {"id": "brick", "kind": "compactor", "price": 2000, "footprint": [2, 2], "input": "bale", "output": "block", "ratio": 5, "rate": 10, "bonus": 2.0}]
+    TXTWRITER TASK_PATH$, JSON.STRINGIFY$(t)
+    DIM r AS MAP = EKTASK.LOAD(TASK_PATH$)
+    IF NOT r{"ok"} THEN THROW "test task refused: " + r{"error"}
+    RETURN r{"task"}
+ENDFUNC
+
+SUB Setup(mode$ AS STRING, total AS DOUBLE, cells AS INTEGER)
+    task = MakeTask(mode$, total, cells)
+    EKFIELD.INIT(task)
+    EKFAB.INIT(task)
+    units = EKFIELD.UNITS()
+    paid_sum = ZEROS([LEN(units)])
+    start_units = Everything()
+ENDSUB
+
+FUNC Everything() AS DOUBLE
+    RETURN SUM(EKFIELD.AMOUNT()) + DOT(EKFAB.TOTAL(), units) + DOT(paid_sum, units)
+ENDFUNC
+
+
+' 1e-9 absolute, widened by 1e-12 of the total: a sum of 2e5 units in
+' doubles carries rounding of about 1e-11 per operation.
+FUNC Tol() AS DOUBLE
+    RETURN 0.000000001 + start_units * 0.000000000001
+ENDFUNC
+
+FUNC OneTick() AS MAP
+    DIM r AS MAP = EKFAB.ADVANCE(DT)
+    paid_sum = paid_sum + r{"paid"}
+    RETURN r
+ENDFUNC
+
+SUB Run(ticks AS INTEGER)
+    DIM k AS INTEGER = 0
+    DIM r AS MAP = {}
+    FOR k = 1 TO ticks
+        r = OneTick()
+    NEXT k
+ENDSUB
+
+' A straight belt of n segments from (x, z) along (dx, dz).
+FUNC Belt(x AS DOUBLE, z AS DOUBLE, dx AS DOUBLE, dz AS DOUBLE, n AS INTEGER, speed AS DOUBLE, cap AS DOUBLE) AS INTEGER
+    DIM path AS ARRAY = []
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO n - 1
+        path = APPEND(path, [[x + dx * k, z + dz * k]])
+    NEXT k
+    RETURN EKFAB.ADD_STATION({"kind": "belt", "part": "belt", "path": path, "exit": [x + dx * n, z + dz * n], "speed": speed, "capacity": cap})
+ENDFUNC
+
+FUNC Machine(kind$ AS STRING, x AS DOUBLE, z AS DOUBLE, p AS MAP) AS INTEGER
+    DIM st AS MAP = p
+    st{"kind"} = kind$
+    st{"part"} = p{"part"} ?? kind$
+    st{"x"} = x
+    st{"z"} = z
+    st{"rot"} = 0
+    st{"w"} = p{"w"} ?? 2
+    st{"d"} = p{"d"} ?? 2
+    RETURN EKFAB.ADD_STATION(st)
+ENDFUNC
+
+FUNC Station(id AS INTEGER) AS MAP
+    DIM every AS ARRAY = EKFAB.STATIONS()
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(every) - 1
+        IF every[k]{"id"} = id THEN RETURN every[k]
+    NEXT k
+    RETURN {}
+ENDFUNC
+
+FUNC SegOf(id AS INTEGER) AS ARRAY
+    DIM b AS MAP = EKFAB.BELT_STATE(id)
+    RETURN b{"seg"}
+ENDFUNC
+
+FUNC PosOf(id AS INTEGER) AS ARRAY
+    DIM b AS MAP = EKFAB.BELT_STATE(id)
+    RETURN b{"pos"}
+ENDFUNC
+
+FUNC Depot() AS INTEGER
+    RETURN EKFAB.DEPOTS()[0]
+ENDFUNC
+
+' -------------------------------------------------------------------------
+TESTKIT.SUITE("stations and links")
+Setup("clear", 200000, 16)
+TESTKIT.EQ(LEN(EKFAB.DEPOTS()), 1, "the task's depot is a station")
+TESTKIT.EQ(Station(Depot()){"kind"}, "depot", "the depot station has kind depot")
+TESTKIT.EQ(EKFAB.ADD_STATION({"kind": "teleporter"}), -1, "an unknown kind is refused")
+TESTKIT.EQ(EKFAB.ADD_STATION({"kind": "belt", "path": []}), -1, "a belt without a path is refused")
+DIM b0 AS INTEGER = Belt(0, 0, 1, 0, 3, 1, 10)
+EKFAB.SET_LINKS([[b0, "out", 999], [b0, "sideways", Depot()], [b0, "out", Depot()]])
+TESTKIT.EQ(LEN(EKFAB.LINKS()), 1, "links to missing stations and unknown ports are dropped")
+TESTKIT.EQ(EKFAB.LINKS()[0][3], 0, "a link without a segment feeds segment 0")
+TESTKIT.EQARRAY(EKFAB.REMOVE_STATION(Depot()), [0, 0, 0, 0], "a depot cannot be removed")
+TESTKIT.EQ(EKFAB.HAS(Depot()), 1, "the depot is still there")
+TESTKIT.EQARRAY(EKFAB.REMOVE_STATION(4242), [0, 0, 0, 0], "removing a missing station gives an empty load")
+
+' -------------------------------------------------------------------------
+TESTKIT.SUITE("belt as a shift register")
+Setup("clear", 200000, 16)
+DIM bl AS INTEGER = Belt(0, 0, 1, 0, 5, 1, 10)
+EKFAB.SET_LINKS([[bl, "out", Depot()]])
+DIM seg AS ARRAY = SegOf(bl)
+DIM st0 AS MAP = EKFAB.SNAPSHOT()
+DIM probe AS MAP = {}
+' Put one load on the tail through a restored snapshot.
+DIM sl AS ARRAY = st0{"stations"}
+DIM k AS INTEGER = 0
+FOR k = 0 TO LEN(sl) - 1
+    IF sl[k]{"id"} = bl THEN sl[k]{"seg"}[0] = [3, 1, 0, 0]
+NEXT k
+EKFAB.RESTORE(st0)
+start_units = Everything()
+Run(30)
+TESTKIT.EQARRAY(SegOf(bl)[0], [3, 1, 0, 0], "after half a second the row is still in the tail segment")
+TESTKIT.NEAR(PosOf(bl)[0], 0.5, 0.000000001, "half way along it")
+Run(30)
+TESTKIT.EQARRAY(SegOf(bl)[1], [3, 1, 0, 0], "after 60 ticks at speed 1 the row is one segment on, unchanged")
+TESTKIT.NEAR(PosOf(bl)[1], 1, 0.000000001, "at position 1")
+TESTKIT.EQARRAY(SegOf(bl)[0], [0, 0, 0, 0], "and the tail is empty")
+Run(60 * 3)
+TESTKIT.EQARRAY(SegOf(bl)[4], [3, 1, 0, 0], "it reaches the head segment after four seconds")
+Run(61)
+TESTKIT.EQARRAY(paid_sum, [3, 1, 0, 0], "at the exit it goes whole to the depot, which pays it at its next turn")
+TESTKIT.NEAR(Everything(), start_units, Tol(), "nothing lost on the way")
+
+TESTKIT.SUITE("belt speed: fractions and several segments per tick")
+Setup("clear", 200000, 16)
+DIM slow AS INTEGER = Belt(0, 0, 1, 0, 8, 0.7, 10)
+DIM fast AS INTEGER = Belt(0, 2, 1, 0, 8, 150, 10)
+st0 = EKFAB.SNAPSHOT()
+sl = st0{"stations"}
+FOR k = 0 TO LEN(sl) - 1
+    IF sl[k]{"kind"} = "belt" THEN sl[k]{"seg"}[0] = [1, 0, 0, 0]
+NEXT k
+EKFAB.RESTORE(st0)
+Run(600)
+TESTKIT.EQARRAY(SegOf(slow)[7], [1, 0, 0, 0], "speed 0.7 for 10 s: the row has come 7 segments")
+TESTKIT.NEAR(PosOf(slow)[7], 7, 0.000000001, "to position 7")
+Run(1)
+TESTKIT.EQARRAY(SegOf(fast)[7], [1, 0, 0, 0], "speed 150: 2.5 segments per tick carry the row to the end")
+TESTKIT.NEAR(PosOf(fast)[7], 8, 0, "it waits at the exit of a dead end")
+Setup("clear", 200000, 16)
+slow = Belt(0, 0, 1, 0, 3, 0.7, 10)
+st0 = EKFAB.SNAPSHOT()
+sl = st0{"stations"}
+FOR k = 0 TO LEN(sl) - 1
+    IF sl[k]{"kind"} = "belt" THEN sl[k]{"seg"}[0] = [1, 0, 0, 0]
+NEXT k
+EKFAB.RESTORE(st0)
+Run(100)
+TESTKIT.NEAR(PosOf(slow)[1], 100 * 0.7 / 60, 0.000000001, "a row's position carries the fraction")
+TESTKIT.EQARRAY(PosOf(slow), [0, 100 * 0.7 / 60, 2], "empty segments hold their own start")
+
+' -------------------------------------------------------------------------
+TESTKIT.SUITE("collector")
+Setup("clear", 200000, 16)
+DIM col AS INTEGER = Machine("collector", 0, 0, {"radius": 1.5, "rate": 40, "capacity": 20})
+Run(60)
+DIM cs AS MAP = Station(col)
+TESTKIT.NEAR(SUM(cs{"buf"}), 20, 0.000000001, "with no link the collector fills its buffer to the cap")
+TESTKIT.EQ(cs{"blocked"}, 1, "a full buffer is blocked")
+TESTKIT.NEAR(cs{"buf"}[0] / SUM(cs{"buf"}), 0.9, 0.000000001, "it splits what it takes by share")
+DIM before AS DOUBLE = SUM(EKFIELD.AMOUNT())
+Run(120)
+TESTKIT.NEAR(SUM(EKFIELD.AMOUNT()), before, 0, "a full collector takes nothing more")
+TESTKIT.NEAR(Everything(), start_units, Tol(), "field plus buffer is the start")
+Setup("clear", 200000, 16)
+col = Machine("collector", 0, 0, {"radius": 1.5, "rate": 0, "capacity": 20})
+Run(60)
+TESTKIT.EQ(SUM(Station(col){"buf"}), 0, "rate 0 takes nothing")
+Setup("clear", 200000, 16)
+col = Machine("collector", 30, 30, {"radius": 1.5, "rate": 40, "capacity": 20})
+Run(60)
+TESTKIT.EQ(SUM(Station(col){"buf"}), 0, "a radius that covers no cell takes nothing")
+Setup("clear", 1000, 16)
+col = Machine("collector", 0, 0, {"radius": 20, "rate": 100000, "capacity": 5000})
+Run(2)
+TESTKIT.NEAR(SUM(EKFIELD.AMOUNT()), 0, 0.000000001, "a radius over the whole field with a huge rate empties it")
+TESTKIT.NEAR(DOT(Station(col){"buf"}, units), 1000, 0.000000001, "and holds all of it")
+Setup("clear", 1000, 16)
+col = Machine("collector", 0, 0, {"radius": 1.5, "rate": 60, "capacity": 0})
+Run(10)
+TESTKIT.EQ(SUM(EKFIELD.AMOUNT()), 1000, "a buffer of 0 takes nothing")
+
+' -------------------------------------------------------------------------
+TESTKIT.SUITE("a collector with reach moves its nozzle")
+' 16 x 16 cells of 0.5 m around 0, 0: a collector of radius 1 with reach
+' 2.5 empties its circle, then works the dirtiest cell left within reach.
+FUNC NozzleOf(id AS INTEGER) AS ARRAY
+    RETURN EKFAB.STATUS(id){"nozzle"}
+ENDFUNC
+
+FUNC Far(p AS ARRAY) AS DOUBLE
+    RETURN SQR(p[0] * p[0] + p[1] * p[1])
+ENDFUNC
+
+Setup("clear", 2000, 16)
+DIM nz_c AS INTEGER = Machine("collector", 0, 0, {"radius": 1, "reach": 2.5, "rate": 400, "capacity": 100000})
+TESTKIT.EQARRAY(NozzleOf(nz_c), [0, 0], "the nozzle starts at the station")
+DIM nz_amount0 AS ARRAY = EKFIELD.AMOUNT()
+DIM nz_moves AS INTEGER = 0
+DIM nz_widest AS DOUBLE = 0
+DIM nz_last AS ARRAY = [0, 0]
+DIM nz_k AS INTEGER = 0
+FOR nz_k = 1 TO 600
+    Run(1)
+    IF NOT (NozzleOf(nz_c)[0] = nz_last[0] ANDALSO NozzleOf(nz_c)[1] = nz_last[1]) THEN
+        nz_moves = nz_moves + 1
+        nz_last = NozzleOf(nz_c)
+        nz_widest = MAX([nz_widest, Far(nz_last)])
+    ENDIF
+NEXT nz_k
+TESTKIT.ISTRUE(nz_moves > 1, "an idle collector moves its nozzle: " + STR$(nz_moves) + " moves")
+TESTKIT.ISTRUE(nz_widest <= 2.5 + 0.000000001, "never past its reach: widest " + STR$(nz_widest) + " m")
+DIM nz_amount AS ARRAY = EKFIELD.AMOUNT()
+DIM nz_i AS INTEGER = 0
+DIM nz_j AS INTEGER = 0
+DIM nz_out_same AS INTEGER = 1
+DIM nz_in_clean AS INTEGER = 1
+FOR nz_i = 0 TO 15
+    FOR nz_j = 0 TO 15
+        DIM nz_r AS DOUBLE = Far(EKFIELD.CELL_CENTER(nz_i, nz_j))
+        IF nz_r > 2.5 + 1 + 0.25 ANDALSO nz_amount[nz_i][nz_j] <> nz_amount0[nz_i][nz_j] THEN nz_out_same = 0
+        IF nz_r <= 2.5 ANDALSO nz_amount[nz_i][nz_j] > 0.000001 THEN nz_in_clean = 0
+    NEXT nz_j
+NEXT nz_i
+TESTKIT.EQ(nz_out_same, 1, "cells beyond reach and radius keep their dirt")
+TESTKIT.EQ(nz_in_clean, 1, "every cell within reach is worked clean")
+DIM nz_still AS ARRAY = NozzleOf(nz_c)
+DIM nz_buf AS DOUBLE = SUM(Station(nz_c){"buf"})
+Run(300)
+TESTKIT.EQARRAY(NozzleOf(nz_c), nz_still, "with nothing left in reach the nozzle stays put")
+TESTKIT.EQ(SUM(Station(nz_c){"buf"}), nz_buf, "and the collector takes nothing")
+TESTKIT.NEAR(Everything(), start_units, Tol(), "field plus buffer is the start")
+
+Setup("clear", 2000, 16)
+nz_c = Machine("collector", 0, 0, {"radius": 1, "rate": 400, "capacity": 100000})
+Run(300)
+TESTKIT.EQARRAY(NozzleOf(nz_c), [0, 0], "without reach the nozzle stays at the station")
+TESTKIT.EQ(INSTR(JSON.STRINGIFY$(EKFAB.SNAPSHOT()), "nozzle"), -1, "and the snapshot holds no nozzle")
+Setup("clear", 2000, 16)
+nz_c = Machine("collector", 0, 0, {"radius": 1, "reach": 3, "rate": 0, "capacity": 100})
+Run(120)
+TESTKIT.EQARRAY(NozzleOf(nz_c), [0, 0], "a collector at rate 0 does not move its nozzle")
+TESTKIT.EQ(INSTR(JSON.STRINGIFY$(EKFAB.SNAPSHOT()), "look"), -1, "nor looks for dirt")
+
+FUNC NozzleScenario(ticks_a AS INTEGER, ticks_b AS INTEGER, cut AS INTEGER) AS STRING
+    Setup("clear", 2000, 16)
+    DIM c AS INTEGER = Machine("collector", 0, 0, {"radius": 1, "reach": 3, "rate": 60, "capacity": 20})
+    DIM b AS INTEGER = Belt(1.5, 0, 1, 0, 4, 6, 10)
+    EKFAB.SET_LINKS([[c, "out", b], [b, "out", Depot()]])
+    Run(ticks_a)
+    IF cut THEN
+        DIM fs AS MAP = EKFIELD.SNAPSHOT()
+        DIM ff AS MAP = EKFAB.SNAPSHOT()
+        Run(61)
+        EKFIELD.RESTORE(fs)
+        EKFAB.RESTORE(ff)
+    ENDIF
+    Run(ticks_b)
+    RETURN JSON.STRINGIFY$(NozzleOf(c)) + JSON.STRINGIFY$(EKFAB.SNAPSHOT()) + EKFIELD.DIGEST()
+ENDFUNC
+
+DIM nz_straight$ AS STRING = NozzleScenario(300, 400, 0)
+TESTKIT.ISTRUE(INSTR(nz_straight$, CHR$(34) + "nozzle" + CHR$(34)) >= 0, "the scenario moves the nozzle")
+TESTKIT.EQ(NozzleScenario(300, 400, 0), nz_straight$, "the same run twice gives the same nozzle and state")
+TESTKIT.EQ(NozzleScenario(300, 400, 1), nz_straight$, "after SNAPSHOT and RESTORE the nozzle and state are the same")
+
+' -------------------------------------------------------------------------
+TESTKIT.SUITE("back-pressure")
+Setup("clear", 200000, 16)
+col = Machine("collector", 0, 0, {"radius": 1.5, "rate": 40, "capacity": 20})
+bl = Belt(1.5, 0, 1, 0, 10, 2, 10)
+EKFAB.SET_LINKS([[col, "out", bl]])
+Run(60 * 12)
+DIM fills AS ARRAY = SUM(SegOf(bl), 1)
+TESTKIT.NEAR(MIN(fills), 10, 0.000000001, "a belt with a dead end fills every segment to capacity")
+TESTKIT.EQ(Station(bl){"blocked"}, 1, "the belt reports blocked")
+TESTKIT.NEAR(SUM(Station(col){"buf"}), 20, 0.000000001, "the jam reaches back into the collector")
+before = SUM(EKFIELD.AMOUNT())
+Run(300)
+TESTKIT.EQ(SUM(EKFIELD.AMOUNT()), before, "and the collector stops taking")
+TESTKIT.NEAR(Everything(), start_units, Tol(), "conserved")
+
+Setup("clear", 200000, 16)
+col = Machine("collector", 0, 0, {"radius": 1.5, "rate": 40, "capacity": 20})
+bl = Belt(1.5, 0, 1, 0, 6, 2, 10)
+DIM srt AS INTEGER = Machine("sorter", 8, 0, {"rate": 60, "capacity": 20, "filter": "pebble", "w": 2, "d": 1})
+EKFAB.SET_LINKS([[col, "out", bl], [bl, "out", srt]])
+Run(60 * 10)
+DIM ss AS MAP = Station(srt)
+TESTKIT.NEAR(SUM(ss{"out"}), 20, 0.000000001, "a sorter without links fills its out buffer")
+TESTKIT.NEAR(SUM(ss{"in"}), 20, 0.000000001, "then its in buffer")
+TESTKIT.ISTRUE(MIN(SUM(SegOf(bl), 1)) > 0, "then the belt before it, every segment loaded")
+TESTKIT.NEAR(SUM(Station(col){"buf"}), 20, 0.000000001, "a full target jams back to the collector")
+TESTKIT.NEAR(Everything(), start_units, Tol(), "conserved")
+
+' -------------------------------------------------------------------------
+TESTKIT.SUITE("sorter")
+Setup("clear", 200000, 16)
+col = Machine("collector", 0, 0, {"radius": 1.5, "rate": 40, "capacity": 20})
+bl = Belt(1.5, 0, 1, 0, 4, 5, 10)
+srt = Machine("sorter", 6, 0, {"rate": 60, "capacity": 20, "filter": "pebble", "w": 2, "d": 1})
+DIM out_belt AS INTEGER = Belt(7.5, 0, 1, 0, 4, 5, 10)
+DIM side_belt AS INTEGER = Belt(6, 1.5, 0, 1, 4, 5, 10)
+EKFAB.SET_LINKS([[col, "out", bl], [bl, "out", srt], [srt, "out", out_belt], [srt, "side", side_belt], [out_belt, "out", Depot()], [side_belt, "out", Depot()]])
+DIM clean AS INTEGER = 1
+DIM side_seen AS DOUBLE = 0
+DIM sb AS ARRAY = []
+FOR k = 1 TO 1200
+    probe = OneTick()
+    sb = SegOf(side_belt)
+    side_seen = side_seen + SUM(SLICE(sb, 1, 1))
+    IF SUM(SLICE(sb, 1, 0)) + SUM(SLICE(sb, 1, 2)) + SUM(SLICE(sb, 1, 3)) > 0 THEN clean = 0
+    IF SUM(Station(srt){"side"}) <> Station(srt){"side"}[1] THEN clean = 0
+NEXT k
+TESTKIT.EQ(clean, 1, "the side output carries only the filter material, at every tick")
+TESTKIT.ISTRUE(side_seen > 0, "and it does carry it")
+TESTKIT.ISTRUE(paid_sum[0] > 0 AND paid_sum[1] > 0, "both streams reach the depot")
+TESTKIT.NEAR(paid_sum[1] / (paid_sum[0] + paid_sum[1]), 0.1, 0.02, "in the field's shares")
+TESTKIT.NEAR(Everything(), start_units, Tol(), "conserved")
+
+TESTKIT.SUITE("sorter: a blocked side stops only its stream")
+Setup("clear", 200000, 16)
+col = Machine("collector", 0, 0, {"radius": 1.5, "rate": 40, "capacity": 20})
+bl = Belt(1.5, 0, 1, 0, 4, 5, 10)
+srt = Machine("sorter", 6, 0, {"rate": 60, "capacity": 30, "filter": "pebble", "w": 2, "d": 1})
+out_belt = Belt(7.5, 0, 1, 0, 4, 5, 10)
+EKFAB.SET_LINKS([[col, "out", bl], [bl, "out", srt], [srt, "out", out_belt], [out_belt, "out", Depot()]])
+Run(60 * 4)
+TESTKIT.ISTRUE(paid_sum[0] > 50, "dust still flows while the side has no way out")
+TESTKIT.EQ(paid_sum[1], 0, "no pebble leaves by the out port")
+TESTKIT.ISTRUE(SUM(Station(srt){"side"}) > 0, "pebbles wait in the side buffer")
+Run(60 * 60)
+ss = Station(srt)
+TESTKIT.NEAR(ss{"in"}[1], 30, 0.000000001, "in the end the shared in buffer holds nothing but pebbles")
+TESTKIT.EQ(ss{"blocked"}, 1, "and the sorter reports blocked")
+before = paid_sum[0]
+Run(300)
+TESTKIT.NEAR(paid_sum[0], before, 0.000000001, "then the dust stream stops too")
+TESTKIT.NEAR(Everything(), start_units, Tol(), "conserved")
+Setup("clear", 200000, 16)
+srt = Machine("sorter", 6, 0, {"rate": 60, "capacity": 30, "filter": "nothing-like-this", "w": 2, "d": 1})
+TESTKIT.EQ(Station(srt){"filter"}, "nothing-like-this", "an unknown filter is kept as written")
+
+' -------------------------------------------------------------------------
+TESTKIT.SUITE("compactor")
+Setup("clear", 200000, 16)
+DIM cmp AS INTEGER = Machine("compactor", 0, 0, {"part": "press", "input": "dust", "output": "bale", "ratio": 10, "rate": 60, "capacity": 2000})
+st0 = EKFAB.SNAPSHOT()
+sl = st0{"stations"}
+FOR k = 0 TO LEN(sl) - 1
+    IF sl[k]{"id"} = cmp THEN sl[k]{"in"} = [95, 3, 0, 0]
+NEXT k
+EKFAB.RESTORE(st0)
+start_units = Everything()
+Run(600)
+DIM cst AS MAP = Station(cmp)
+TESTKIT.EQ(cst{"out"}[2], 9, "95 dust make exactly 9 bales")
+TESTKIT.NEAR(cst{"chamber"}, 5, 0.000000001, "5 dust wait in the chamber")
+TESTKIT.EQ(cst{"out"}[1], 3, "pebbles pass through unchanged")
+TESTKIT.EQ(cst{"out"}[0], 0, "no dust passes through")
+TESTKIT.NEAR(cst{"progress"}, 0.5, 0.000000001, "progress is chamber over ratio")
+TESTKIT.EQ(cst{"bonus"}, 1.5, "a compactor without its own bonus shows the task's tier bonus")
+TESTKIT.NEAR(Everything(), start_units, Tol(), "ratio:1 conserves field units")
+
+Setup("clear", 200000, 16)
+cmp = Machine("compactor", 0, 0, {"part": "press", "input": "dust", "output": "bale", "ratio": 10, "rate": 60, "capacity": 3})
+st0 = EKFAB.SNAPSHOT()
+sl = st0{"stations"}
+FOR k = 0 TO LEN(sl) - 1
+    IF sl[k]{"id"} = cmp THEN sl[k]{"in"} = [1000, 0, 0, 0]
+NEXT k
+EKFAB.RESTORE(st0)
+Run(1200)
+cst = Station(cmp)
+TESTKIT.EQ(cst{"out"}[2], 3, "a full out buffer stops pressing at its capacity")
+TESTKIT.NEAR(cst{"chamber"}, 10, 0.000000001, "the chamber waits full")
+TESTKIT.EQ(cst{"blocked"}, 1, "and the compactor reports blocked")
+TESTKIT.EQ(cst{"in"}[0], 1000 - 40, "it takes no more input")
+
+Setup("clear", 200000, 16)
+cmp = Machine("compactor", 0, 0, {"part": "press", "input": "dust", "output": "bale", "ratio": 10, "rate": 6, "capacity": 2000})
+st0 = EKFAB.SNAPSHOT()
+sl = st0{"stations"}
+FOR k = 0 TO LEN(sl) - 1
+    IF sl[k]{"id"} = cmp THEN sl[k]{"in"} = [1000, 0, 0, 0]
+NEXT k
+EKFAB.RESTORE(st0)
+Run(600)
+TESTKIT.EQ(Station(cmp){"out"}[2], 6, "rate 6 per second for 10 s makes 6 bales")
+
+' -------------------------------------------------------------------------
+TESTKIT.SUITE("three tiers: dust -> bale -> block into a depot")
+Setup("clear", 200000, 16)
+col = Machine("collector", 0, 0, {"radius": 3, "rate": 120, "capacity": 40})
+bl = Belt(1.5, 0, 1, 0, 3, 10, 20)
+DIM press AS INTEGER = Machine("compactor", 5, 0, {"part": "press", "input": "dust", "output": "bale", "ratio": 10, "rate": 120, "capacity": 40})
+DIM b2 AS INTEGER = Belt(6.5, 0, 1, 0, 3, 4, 10)
+DIM brick AS INTEGER = Machine("compactor", 10, 0, {"part": "brick", "input": "bale", "output": "block", "ratio": 5, "rate": 10, "capacity": 20, "bonus": 2.0})
+DIM b3 AS INTEGER = Belt(11.5, 0, 1, 0, 3, 4, 10)
+EKFAB.SET_LINKS([[col, "out", bl], [bl, "out", press], [press, "out", b2], [b2, "out", brick], [brick, "out", b3], [b3, "out", Depot()]])
+DIM drift AS DOUBLE = 0
+FOR k = 1 TO 3600
+    probe = OneTick()
+    IF k MOD 60 = 0 THEN drift = MAX([drift, ABS(Everything() - start_units)])
+NEXT k
+TESTKIT.ISTRUE(paid_sum[3] >= 1, "blocks reach the depot")
+TESTKIT.EQ(paid_sum[2], 0, "every bale went into a block")
+TESTKIT.ISTRUE(paid_sum[1] > 0, "pebbles pass both compactors")
+TESTKIT.EQ(Station(brick){"bonus"}, 2, "the compactor keeps its own bonus for the HUD")
+TESTKIT.EQ(task{"materials"}[3]{"tier"}, 2, "the task resolves block as tier 2")
+TESTKIT.EQ(DOT(units, [0, 0, 0, 1]), 5 * DOT(units, [0, 0, 1, 0]), "block.units is ratio2 x bale.units")
+TESTKIT.ISTRUE(drift < Tol(), "field + factory + paid stays the start in field units (max drift " + STR$(drift * 1000000000000) + "e-12)")
+PRINT "  three tiers: "; paid_sum[3]; " blocks, "; paid_sum[1]; " pebbles paid in 60 s"
+
+' -------------------------------------------------------------------------
+TESTKIT.SUITE("long run conservation at 200000 units")
+Setup("clear", 200000, 16)
+col = Machine("collector", 0, 0, {"radius": 3, "rate": 80, "capacity": 40})
+bl = Belt(1.5, 0, 1, 0, 5, 5, 10)
+srt = Machine("sorter", 7, 0, {"rate": 90, "capacity": 30, "filter": "pebble", "w": 2, "d": 1})
+out_belt = Belt(8.5, 0, 1, 0, 3, 5, 10)
+cmp = Machine("compactor", 12, 0, {"part": "press", "input": "dust", "output": "bale", "ratio": 10, "rate": 90, "capacity": 30})
+b2 = Belt(13.5, 0, 1, 0, 3, 5, 10)
+side_belt = Belt(7, 1.5, 0, 1, 3, 5, 10)
+EKFAB.SET_LINKS([[col, "out", bl], [bl, "out", srt], [srt, "out", out_belt], [srt, "side", side_belt], [out_belt, "out", cmp], [cmp, "out", b2], [b2, "out", Depot()], [side_belt, "out", Depot()]])
+drift = 0
+FOR k = 1 TO 6000
+    probe = OneTick()
+    IF k MOD 100 = 0 THEN drift = MAX([drift, ABS(Everything() - start_units)])
+NEXT k
+TESTKIT.ISTRUE(drift < Tol(), "100 s of a full chain: max drift " + STR$(drift * 1000000000000) + "e-12")
+TESTKIT.ISTRUE(paid_sum[2] > 0, "bales were paid")
+PRINT "  long run: field "; SUM(EKFIELD.AMOUNT()); ", factory "; DOT(EKFAB.TOTAL(), units); ", paid "; DOT(paid_sum, units)
+
+' -------------------------------------------------------------------------
+TESTKIT.SUITE("long run conservation at 2000 units, absolute 1e-9")
+Setup("clear", 2000, 16)
+col = Machine("collector", 0, 0, {"radius": 3, "rate": 80, "capacity": 40})
+bl = Belt(1.5, 0, 1, 0, 5, 5, 10)
+srt = Machine("sorter", 7, 0, {"rate": 90, "capacity": 30, "filter": "pebble", "w": 2, "d": 1})
+out_belt = Belt(8.5, 0, 1, 0, 3, 5, 10)
+cmp = Machine("compactor", 12, 0, {"part": "press", "input": "dust", "output": "bale", "ratio": 10, "rate": 90, "capacity": 30})
+b2 = Belt(13.5, 0, 1, 0, 3, 5, 10)
+side_belt = Belt(7, 1.5, 0, 1, 3, 5, 10)
+EKFAB.SET_LINKS([[col, "out", bl], [bl, "out", srt], [srt, "out", out_belt], [srt, "side", side_belt], [out_belt, "out", cmp], [cmp, "out", b2], [b2, "out", Depot()], [side_belt, "out", Depot()]])
+drift = 0
+FOR k = 1 TO 6000
+    probe = OneTick()
+    IF k MOD 100 = 0 THEN drift = MAX([drift, ABS(Everything() - start_units)])
+NEXT k
+TESTKIT.ISTRUE(drift < 0.000000001, "100 s of a full chain: max drift " + STR$(drift * 1000000000000) + "e-12")
+TESTKIT.ISTRUE(paid_sum[2] > 0, "bales were paid")
+
+' -------------------------------------------------------------------------
+TESTKIT.SUITE("ring")
+Setup("clear", 200000, 16)
+DIM ring_path AS ARRAY = [[0, 0], [1, 0], [2, 0], [2, 1], [2, 2], [1, 2], [0, 2], [0, 1]]
+DIM ring AS INTEGER = EKFAB.ADD_STATION({"kind": "belt", "part": "belt", "path": ring_path, "ring": TRUE, "speed": 3, "capacity": 10})
+col = Machine("collector", 0, 0, {"radius": 1.5, "rate": 40, "capacity": 20})
+EKFAB.SET_LINKS([[col, "out", ring, 3]])
+Run(60 * 30)
+TESTKIT.NEAR(SUM(SegOf(ring)), 80, 0.000000001, "a fed ring fills to its capacity and no further")
+TESTKIT.NEAR(Everything(), start_units, Tol(), "a ring makes no mass")
+DIM r0 AS ARRAY = SegOf(ring)
+Run(20)
+TESTKIT.EQARRAY(FLATTEN(SegOf(ring)), FLATTEN(ROTATE(r0, [-1, 0])), "a full ring keeps turning, one shift per 20 ticks at speed 3")
+TESTKIT.EQ(LEN(EKFAB.GOODS()) > 0, TRUE, "a ring draws its goods")
+
+' -------------------------------------------------------------------------
+TESTKIT.SUITE("partial hand-over")
+Setup("clear", 200000, 16)
+bl = Belt(0, 0, 1, 0, 2, 60, 10)
+DIM bt AS INTEGER = Machine("compactor", 30, 30, {"part": "press", "input": "dust", "output": "bale", "ratio": 10, "rate": 0, "capacity": 10})
+st0 = EKFAB.SNAPSHOT()
+sl = st0{"stations"}
+FOR k = 0 TO LEN(sl) - 1
+    IF sl[k]{"id"} = bl THEN sl[k]{"seg"}[1] = [8, 0, 0, 0]
+    IF sl[k]{"id"} = bt THEN sl[k]{"in"} = [7, 0, 0, 0]
+NEXT k
+EKFAB.RESTORE(st0)
+EKFAB.SET_LINKS([[bl, "out", bt]])
+probe = OneTick()
+TESTKIT.EQARRAY(Station(bt){"in"}, [10, 0, 0, 0], "a machine takes as much as fits")
+TESTKIT.EQARRAY(SegOf(bl)[1], [5, 0, 0, 0], "the rest stays on the head")
+TESTKIT.NEAR(PosOf(bl)[1], 2, 0, "at the exit")
+TESTKIT.EQ(Station(bl){"blocked"}, 1, "the belt is blocked")
+' A belt takes a row only as a new row: an occupied entry holds the head back.
+Setup("clear", 200000, 16)
+bl = Belt(0, 0, 1, 0, 2, 1, 10)
+bt = Belt(2, 0, 1, 0, 3, 0.5, 10)
+st0 = EKFAB.SNAPSHOT()
+sl = st0{"stations"}
+FOR k = 0 TO LEN(sl) - 1
+    IF sl[k]{"id"} = bl THEN sl[k]{"seg"}[1] = [8, 0, 0, 0]
+    IF sl[k]{"id"} = bt THEN sl[k]{"seg"}[0] = [7, 0, 0, 0]
+NEXT k
+EKFAB.RESTORE(st0)
+EKFAB.SET_LINKS([[bl, "out", bt]])
+start_units = Everything()
+Run(30)
+TESTKIT.EQARRAY(SegOf(bt)[0], [7, 0, 0, 0], "the target's row is not topped up")
+TESTKIT.NEAR(PosOf(bl)[1], 1 + PosOf(bt)[0], 0.000000001, "the head keeps a whole segment to it")
+Run(100)
+TESTKIT.EQARRAY(SegOf(bt)[0], [8, 0, 0, 0], "once that row is a segment on, the head enters as a new row")
+TESTKIT.ISTRUE(PosOf(bt)[1] - PosOf(bt)[0] >= 1 - 0.000000001 ANDALSO PosOf(bt)[1] - PosOf(bt)[0] <= 1 + 0.5 / 60 + 0.000000001, "a segment apart, within one tick of the target's motion")
+TESTKIT.NEAR(Everything(), start_units, Tol(), "nothing lost")
+
+' -------------------------------------------------------------------------
+TESTKIT.SUITE("round-robin to several targets")
+Setup("clear", 200000, 16)
+DIM rr_c AS INTEGER = Machine("collector", 0, 0, {"radius": 1.5, "rate": 30, "capacity": 20})
+DIM rr_a AS INTEGER = Belt(2, 0, 1, 0, 30, 1, 10)
+DIM rr_b AS INTEGER = Belt(2, 2, 1, 0, 30, 1, 10)
+EKFAB.SET_LINKS([[rr_c, "out", rr_a, 0], [rr_c, "out", rr_b, 0]])
+Run(120)
+DIM in_a AS DOUBLE = SUM(EKFAB.BELT_STATE(rr_a){"seg"})
+DIM in_b AS DOUBLE = SUM(EKFAB.BELT_STATE(rr_b){"seg"})
+PRINT "  round-robin, machine: "; in_a; " / "; in_b
+TESTKIT.ISTRUE(in_a > 0 ANDALSO in_b > 0, "a machine with two links feeds both")
+TESTKIT.ISTRUE(ABS(in_a - in_b) <= 30 * DT + 0.000000001, "in turns: they differ by at most one tick's work")
+TESTKIT.NEAR(Everything(), start_units, Tol(), "nothing is lost on the way")
+Setup("clear", 200000, 16)
+rr_c = Machine("collector", 0, 0, {"radius": 1.5, "rate": 30, "capacity": 20})
+DIM rr_h AS INTEGER = Belt(2, 0, 1, 0, 3, 2, 10)
+rr_a = Belt(5, 0, 1, 0, 40, 1, 10)
+rr_b = Belt(5, 2, 1, 0, 40, 1, 10)
+DIM rr_x AS INTEGER = Belt(5, 4, 1, 0, 40, 1, 10)
+EKFAB.SET_LINKS([[rr_c, "out", rr_h, 0], [rr_h, "out", rr_a, 0], [rr_h, "out", rr_b, 0], [rr_h, "out", rr_x, 0]])
+Run(600)
+DIM rows_in AS ARRAY = [SUM(EKFAB.BELT_STATE(rr_a){"seg"}), SUM(EKFAB.BELT_STATE(rr_b){"seg"}), SUM(EKFAB.BELT_STATE(rr_x){"seg"})]
+PRINT "  round-robin, belt head: "; rows_in[0]; " / "; rows_in[1]; " / "; rows_in[2]
+TESTKIT.ISTRUE(MIN(rows_in) > 0, "a belt head with three links feeds all three")
+TESTKIT.ISTRUE(MAX(rows_in) - MIN(rows_in) <= 10 + 0.000000001, "whole rows in turns: they differ by at most one row")
+TESTKIT.NEAR(Everything(), start_units, Tol(), "and nothing is lost")
+DIM rr_snap$ AS STRING = JSON.STRINGIFY$(EKFAB.SNAPSHOT())
+TESTKIT.ISTRUE(INSTR(rr_snap$, CHR$(34) + "rr_out" + CHR$(34)) >= 0, "whose turn it is is part of the snapshot")
+' A full target is skipped; the row goes to the next one with room.
+Setup("clear", 200000, 16)
+rr_c = Machine("collector", 0, 0, {"radius": 1.5, "rate": 10, "capacity": 20})
+rr_h = Belt(2, 0, 1, 0, 3, 2, 10)
+rr_a = Belt(5, 0, 1, 0, 1, 1, 10)
+rr_b = Belt(5, 2, 1, 0, 60, 3, 10)
+EKFAB.SET_LINKS([[rr_c, "out", rr_h, 0], [rr_h, "out", rr_a, 0], [rr_h, "out", rr_b, 0]])
+Run(900)
+TESTKIT.ISTRUE(SUM(EKFAB.BELT_STATE(rr_a){"seg"}) > 0, "the dead-end target holds the row it took")
+TESTKIT.ISTRUE(SUM(EKFAB.BELT_STATE(rr_b){"seg"}) > 20, "the other keeps taking whole rows")
+TESTKIT.EQ(Station(rr_h){"blocked"}, 0, "so the head never jams")
+
+' -------------------------------------------------------------------------
+TESTKIT.SUITE("goods for drawing")
+Setup("clear", 200000, 16)
+col = Machine("collector", 0, 0, {"radius": 1.5, "rate": 40, "capacity": 20})
+bl = Belt(1.5, 0, 1, 0, 6, 1, 10)
+EKFAB.SET_LINKS([[col, "out", bl], [bl, "out", Depot()]])
+Run(150)
+DIM rows AS ARRAY = EKFAB.GOODS()
+TESTKIT.EQ(LENV(rows)[1], 5, "GOODS answers rows of five numbers")
+TESTKIT.ISTRUE(MIN(SLICE(rows, 1, 3)) >= 0 AND MAX(SLICE(rows, 1, 3)) <= 3, "material indices are valid")
+TESTKIT.ISTRUE(MIN(SLICE(rows, 1, 4)) > 0, "every item has a size")
+' Follow the leading dust item along the belt: it moves smoothly.
+DIM lead_x AS DOUBLE = -100
+DIM last_x AS DOUBLE = -100
+DIM smooth AS INTEGER = 1
+DIM bx AS ARRAY = []
+FOR k = 1 TO 200
+    probe = OneTick()
+    rows = EKFAB.GOODS()
+    bx = SLICE(rows, 1, 0) * IIF(SLICE(rows, 1, 3) = 0, 1, 0) * IIF(ABS(SLICE(rows, 1, 2)) < 0.5, 1, 0)
+    lead_x = MAX(bx)
+    IF last_x > -100 ANDALSO lead_x < 7.4 ANDALSO (lead_x - last_x > 1 / 60 + 0.000001 OR lead_x < last_x - 0.000001) THEN smooth = 0
+    IF lead_x < 7.4 THEN last_x = lead_x
+NEXT k
+TESTKIT.EQ(smooth, 1, "the leading item moves by speed * dt per tick, never back")
+Setup("clear", 200000, 16)
+TESTKIT.EQ(LEN(EKFAB.GOODS()), 0, "an empty factory draws nothing")
+' Sizes follow field units and tier: a row of dust, one bale, one block.
+Setup("clear", 200000, 16)
+DIM gb AS INTEGER = Belt(0, 0, 1, 0, 3, 1, 10)
+st0 = EKFAB.SNAPSHOT()
+sl = st0{"stations"}
+FOR k = 0 TO LEN(sl) - 1
+    IF sl[k]{"id"} = gb THEN sl[k]{"seg"} = [[9, 0, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]
+NEXT k
+EKFAB.RESTORE(st0)
+rows = EKFAB.GOODS()
+DIM size_of AS ARRAY = [0, 0, 0, 0]
+FOR k = 0 TO LEN(rows) - 1
+    size_of[rows[k][3]] = rows[k][4]
+NEXT k
+PRINT "  item sizes: dust row "; size_of[0]; ", bale "; size_of[2]; ", block "; size_of[3]
+TESTKIT.ISTRUE(size_of[0] < size_of[2] ANDALSO size_of[2] < size_of[3], "one bale draws larger than nine dust, one block larger than a bale")
+' One bale across a belt-to-belt hand-over: no jump, never back.
+Setup("clear", 200000, 16)
+DIM gb1 AS INTEGER = Belt(0, 0, 1, 0, 3, 1, 10)
+DIM gb2 AS INTEGER = Belt(3, 0, 1, 0, 3, 1, 10)
+EKFAB.SET_LINKS([[gb1, "out", gb2, 0]])
+st0 = EKFAB.SNAPSHOT()
+sl = st0{"stations"}
+FOR k = 0 TO LEN(sl) - 1
+    IF sl[k]{"id"} = gb1 THEN sl[k]{"seg"}[0] = [0, 0, 1, 0]
+NEXT k
+EKFAB.RESTORE(st0)
+DIM bale_x AS DOUBLE = 0
+DIM prev_x AS DOUBLE = -1
+DIM jumps AS INTEGER = 0
+FOR j = 1 TO 280
+    probe = OneTick()
+    rows = EKFAB.GOODS()
+    FOR k = 0 TO LEN(rows) - 1
+        IF rows[k][3] = 2 THEN bale_x = rows[k][0]
+    NEXT k
+    IF prev_x >= 0 ANDALSO (bale_x - prev_x > DT + 0.000001 OR bale_x < prev_x - 0.000001) THEN jumps = jumps + 1
+    prev_x = bale_x
+NEXT j
+PRINT "  bale at x "; bale_x; " after 280 ticks, "; jumps; " jumps"
+TESTKIT.ISTRUE(bale_x > 3.5, "the bale crosses onto the second belt")
+TESTKIT.EQ(jumps, 0, "and moves by speed * dt each tick across the hand-over")
+
+' -------------------------------------------------------------------------
+TESTKIT.SUITE("goods never jump")
+' A collector feeds A (speed 1) into B (2.5) into C (0.7) into a slow press
+' that fills and frees; a second collector feeds D (0.7) into B's second
+' segment from the side. Every belt item is matched to the nearest item of
+' its material on the tick before that it can have come from (only along +x
+' or +z, by at most the fastest speed * dt; where a side belt waits at its
+' exit over the lane, two items can be that close). An item with no such
+' predecessor but one within 0.5 m has jumped. A new item may only appear
+' where a machine feeds.
+Setup("clear", 200000, 16)
+DIM jc AS INTEGER = Machine("collector", -2, 0, {"radius": 1.5, "rate": 30, "capacity": 20})
+DIM ja AS INTEGER = Belt(0, 0, 1, 0, 6, 1, 10)
+DIM jb AS INTEGER = Belt(6, 0, 1, 0, 4, 2.5, 10)
+DIM jcc AS INTEGER = Belt(10, 0, 1, 0, 5, 0.7, 10)
+DIM jp AS INTEGER = Machine("compactor", 15.5, 0, {"part": "press", "input": "dust", "output": "bale", "ratio": 10, "rate": 4, "capacity": 20})
+DIM jc2 AS INTEGER = Machine("collector", 2, -3, {"radius": 1, "rate": 20, "capacity": 20})
+DIM jd AS INTEGER = Belt(7, -3, 0, 1, 3, 0.7, 10)
+EKFAB.SET_LINKS([[jc, "out", ja], [ja, "out", jb], [jb, "out", jcc], [jcc, "out", jp], [jp, "out", Depot()], [jc2, "out", jd], [jd, "out", jb, 1]])
+start_units = Everything()
+DIM vmax AS DOUBLE = 2.5 * DT + 0.000000001
+DIM prev_x AS ARRAY = []
+DIM prev_z AS ARRAY = []
+DIM prev_m AS ARRAY = []
+DIM cur AS ARRAY = []
+DIM onb AS ARRAY = []
+DIM cx_j AS ARRAY = []
+DIM cz_j AS ARRAY = []
+DIM cm_j AS ARRAY = []
+DIM dd AS ARRAY = []
+DIM best AS INTEGER = 0
+DIM ddx AS DOUBLE = 0
+DIM ddz AS DOUBLE = 0
+DIM matched AS INTEGER = 0
+DIM born AS INTEGER = 0
+DIM bad_moves AS INTEGER = 0
+DIM bad_births AS INTEGER = 0
+DIM worst_step AS DOUBLE = 0
+DIM head_waits AS INTEGER = 0
+DIM jt AS INTEGER = 0
+FOR jt = 1 TO 2400
+    probe = OneTick()
+    IF Station(jcc){"blocked"} = 1 THEN head_waits = head_waits + 1
+    cur = EKFAB.GOODS()
+    cx_j = []
+    cz_j = []
+    cm_j = []
+    IF LEN(cur) > 0 THEN
+        onb = IIF(SLICE(cur, 1, 1) = 0.32, 0, 1)
+        k = SUM(1 - onb)
+        IF k > 0 THEN
+            onb = TAKE(k, GRADE(onb))
+            cx_j = SLICE(cur, 1, 0)[onb]
+            cz_j = SLICE(cur, 1, 2)[onb]
+            cm_j = SLICE(cur, 1, 3)[onb]
+        ENDIF
+    ENDIF
+    IF jt > 1 THEN
+        FOR k = 0 TO LEN(cx_j) - 1
+            IF LEN(prev_x) > 0 THEN
+                dd = SQR((prev_x - cx_j[k]) ^ 2 + (prev_z - cz_j[k]) ^ 2) + IIF(prev_m = cm_j[k], 0, 1000)
+                dd = dd + IIF((prev_x > cx_j[k] + 0.000000001) + (prev_z > cz_j[k] + 0.000000001) > 0, 100, 0)
+                best = GRADE(dd)[0]
+            ENDIF
+            IF LEN(prev_x) > 0 ANDALSO dd[best] >= 100 ANDALSO dd[best] <= 100.5 THEN
+                bad_moves = bad_moves + 1
+            ELSEIF LEN(prev_x) > 0 ANDALSO dd[best] <= 0.5 THEN
+                matched = matched + 1
+                ddx = cx_j[k] - prev_x[best]
+                ddz = cz_j[k] - prev_z[best]
+                IF dd[best] > worst_step THEN worst_step = dd[best]
+                IF ddx < -0.000000001 OR ddz < -0.000000001 OR dd[best] > vmax THEN bad_moves = bad_moves + 1
+            ELSE
+                born = born + 1
+                IF MIN([ABS(cx_j[k] - 0) + ABS(cz_j[k] - 0), ABS(cx_j[k] - 7) + ABS(cz_j[k] + 3)]) > 0.45 THEN bad_births = bad_births + 1
+            ENDIF
+        NEXT k
+    ENDIF
+    prev_x = cx_j
+    prev_z = cz_j
+    prev_m = cm_j
+NEXT jt
+PRINT "  jumps: "; matched; " matched steps, worst "; worst_step; " (bound "; vmax; "), "; born; " items born at machines, "; head_waits; " ticks C's head waited"
+TESTKIT.ISTRUE(matched > 10000, "many item steps are followed")
+TESTKIT.EQ(bad_moves, 0, "no item moves back or more than the fastest speed * dt in a tick")
+TESTKIT.EQ(bad_births, 0, "items appear only where a machine feeds a belt")
+TESTKIT.ISTRUE(head_waits > 0, "the slow press holds C's head back at times")
+TESTKIT.NEAR(Everything(), start_units, Tol(), "nothing is lost")
+' Two belts handing to each other: a row handed on moves once per tick.
+Setup("clear", 200000, 16)
+DIM la AS INTEGER = EKFAB.ADD_STATION({"kind": "belt", "part": "belt", "path": [[0, 0], [1, 0]], "exit": [2, 0], "speed": 1.5, "capacity": 10, "seg": [[0, 0, 1, 0], [0, 0, 0, 0]]})
+DIM lb AS INTEGER = EKFAB.ADD_STATION({"kind": "belt", "part": "belt", "path": [[2, 0], [2, 1], [1, 1], [0, 1]], "exit": [0, 0], "speed": 1.5, "capacity": 10})
+EKFAB.SET_LINKS([[la, "out", lb], [lb, "out", la]])
+DIM loop_bad AS INTEGER = 0
+DIM lx AS DOUBLE = 0
+DIM lz AS DOUBLE = 0
+DIM lpx AS DOUBLE = 0
+DIM lpz AS DOUBLE = 0
+FOR jt = 1 TO 600
+    probe = OneTick()
+    cur = EKFAB.GOODS()
+    lx = cur[0][0]
+    lz = cur[0][2]
+    IF jt > 1 ANDALSO SQR((lx - lpx) ^ 2 + (lz - lpz) ^ 2) > 1.5 * DT + 0.000000001 THEN loop_bad = loop_bad + 1
+    lpx = lx
+    lpz = lz
+NEXT jt
+TESTKIT.EQ(LEN(cur), 1, "the loop carries its one bale")
+TESTKIT.EQ(loop_bad, 0, "round a loop of two belts it moves speed * dt each tick, also at both hand-overs")
+
+' -------------------------------------------------------------------------
+TESTKIT.SUITE("remove, snapshot, determinism")
+Setup("clear", 200000, 16)
+col = Machine("collector", 0, 0, {"radius": 1.5, "rate": 40, "capacity": 20})
+bl = Belt(1.5, 0, 1, 0, 6, 2, 10)
+EKFAB.SET_LINKS([[col, "out", bl], [bl, "out", Depot()]])
+Run(200)
+DIM held AS ARRAY = EKFAB.REMOVE_STATION(bl)
+TESTKIT.ISTRUE(SUM(held) > 0, "a removed belt gives back what it held")
+TESTKIT.NEAR(Everything() + DOT(held, units), start_units, Tol(), "with it, nothing is lost")
+TESTKIT.EQ(LEN(EKFAB.LINKS()), 0, "its links are gone")
+TESTKIT.EQ(EKFAB.HAS(bl), 0, "the station is gone")
+
+FUNC Scenario(ticks_a AS INTEGER, ticks_b AS INTEGER, cut AS INTEGER) AS STRING
+    Setup("clear", 200000, 16)
+    DIM c AS INTEGER = Machine("collector", 0, 0, {"radius": 2, "rate": 50, "capacity": 20})
+    DIM b AS INTEGER = Belt(1.5, 0, 1, 0, 4, 3, 10)
+    DIM s AS INTEGER = Machine("sorter", 6, 0, {"rate": 60, "capacity": 20, "filter": "pebble", "w": 2, "d": 1})
+    DIM p AS INTEGER = Machine("compactor", 9, 0, {"part": "press", "input": "dust", "output": "bale", "ratio": 10, "rate": 60, "capacity": 20})
+    DIM b4 AS INTEGER = Belt(10.5, 0, 1, 0, 3, 3, 10)
+    DIM b5 AS INTEGER = Belt(10.5, 3, 1, 0, 2, 2, 10)
+    DIM b6 AS INTEGER = Belt(1.5, 3, 1, 0, 2, 1, 10)
+    EKFAB.SET_LINKS([[c, "out", b], [c, "out", b6], [b, "out", s], [s, "out", p], [s, "side", Depot()], [p, "out", b4], [b4, "out", Depot()], [b4, "out", b5]])
+    Run(ticks_a)
+    IF cut THEN
+        DIM fs AS MAP = EKFIELD.SNAPSHOT()
+        DIM ff AS MAP = EKFAB.SNAPSHOT()
+        Run(77)
+        EKFIELD.RESTORE(fs)
+        EKFAB.RESTORE(ff)
+    ENDIF
+    Run(ticks_b)
+    RETURN JSON.STRINGIFY$(EKFAB.SNAPSHOT()) + JSON.STRINGIFY$(EKFIELD.SNAPSHOT())
+ENDFUNC
+
+DIM straight$ AS STRING = Scenario(500, 700, 0)
+TESTKIT.EQ(Scenario(500, 700, 0), straight$, "the same run twice gives the same state")
+TESTKIT.EQ(Scenario(500, 700, 1), straight$, "SNAPSHOT and RESTORE mid-flow continue identically")
+TESTKIT.NE(Scenario(500, 701, 0), straight$, "one more tick is a different state")
+
+' Fill mode with a split: the round-robin turn and the carriers replay too.
+FUNC FillScenario(ticks_a AS INTEGER, ticks_b AS INTEGER, cut AS INTEGER) AS STRING
+    Setup("fill", 2000, 16)
+    DIM sp AS INTEGER = Machine("collector", 0, 0, {"radius": 2, "rate": 20, "capacity": 20})
+    DIM sp2 AS INTEGER = Machine("collector", 2, -2, {"radius": 1, "rate": 10, "capacity": 10})
+    DIM fb AS INTEGER = Belt(-7, 7, 1, -1, 7, 4, 10)
+    EKFAB.SET_LINKS([[Depot(), "out", fb], [fb, "out", sp], [fb, "out", sp2]])
+    Run(ticks_a)
+    IF cut THEN
+        DIM fs AS MAP = EKFIELD.SNAPSHOT()
+        DIM ff AS MAP = EKFAB.SNAPSHOT()
+        Run(53)
+        EKFIELD.RESTORE(fs)
+        EKFAB.RESTORE(ff)
+    ENDIF
+    Run(ticks_b)
+    RETURN EKFIELD.DIGEST() + JSON.STRINGIFY$(EKFAB.SNAPSHOT()) + JSON.STRINGIFY$(EKFIELD.LEDGER())
+ENDFUNC
+
+DIM fill_straight$ AS STRING = FillScenario(400, 500, 0)
+TESTKIT.ISTRUE(INSTR(fill_straight$, CHR$(34) + "rr_out" + CHR$(34)) >= 0, "the fill scenario splits")
+TESTKIT.EQ(FillScenario(400, 500, 0), fill_straight$, "fill: the same run twice gives the same state")
+TESTKIT.EQ(FillScenario(400, 500, 1), fill_straight$, "fill: SNAPSHOT and RESTORE mid-flow continue identically")
+
+' -------------------------------------------------------------------------
+TESTKIT.SUITE("fill mode: the same stations spread")
+Setup("fill", 2000, 16)
+DIM spread AS INTEGER = Machine("collector", 0, 0, {"radius": 2, "rate": 20, "capacity": 20})
+bl = Belt(-7, 7, 1, -1, 7, 4, 10)
+EKFAB.SET_LINKS([[Depot(), "out", bl], [bl, "out", spread]])
+Run(60 * 20)
+TESTKIT.ISTRUE(SUM(EKFIELD.AMOUNT()) > 0, "material from the depot reaches the field")
+TESTKIT.ISTRUE(SUM(SegOf(bl)) > 0, "the belt carries it")
+
+' -------------------------------------------------------------------------
+TESTKIT.SUITE("upgrades reach built stations")
+Setup("clear", 200000, 16)
+col = Machine("collector", 0, 0, {"radius": 1.5, "rate": 6, "capacity": 100})
+EKFAB.TUNE(col, {"rate": 60})
+Run(60)
+TESTKIT.NEAR(SUM(Station(col){"buf"}), 60, 0.000000001, "TUNE changes the rate of a built collector")
+
+' -------------------------------------------------------------------------
+TESTKIT.SUITE("status: rates against a chain worked out by hand")
+' belt 5 segments x 10 units x speed 5 carries 50 units/s; the collector
+' (rate 80) is held to that; 1 in 10 is pebble, so the sorter hands 45 on
+' and 5 aside; the press makes 45 / 10 = 4.5 bales; the depot takes 9.5
+Setup("clear", 200000, 16)
+col = Machine("collector", 0, 0, {"radius": 3, "rate": 80, "capacity": 40})
+bl = Belt(1.5, 0, 1, 0, 5, 5, 10)
+srt = Machine("sorter", 7, 0, {"rate": 90, "capacity": 30, "filter": "pebble", "w": 2, "d": 1})
+out_belt = Belt(8.5, 0, 1, 0, 3, 5, 10)
+cmp = Machine("compactor", 12, 0, {"part": "press", "input": "dust", "output": "bale", "ratio": 10, "rate": 90, "capacity": 30})
+b2 = Belt(13.5, 0, 1, 0, 3, 5, 10)
+side_belt = Belt(7, 1.5, 0, 1, 3, 5, 10)
+EKFAB.SET_LINKS([[col, "out", bl], [bl, "out", srt], [srt, "out", out_belt], [srt, "side", side_belt], [out_belt, "out", cmp], [cmp, "out", b2], [b2, "out", Depot()], [side_belt, "out", Depot()]])
+Run(600)
+DIM paid_at AS ARRAY = EKFAB.PAID_TOTAL()
+Run(120)
+DIM sc AS MAP = EKFAB.STATUS(col)
+TESTKIT.NEAR(sc{"rate_out"}, 50, 0.01, "the collector hands on what the belt carries: 50 units/s")
+TESTKIT.NEAR(sc{"rate_in"}, 50, 0.01, "and takes as much from the field")
+TESTKIT.EQ(sc{"state"}, "working", "it works")
+TESTKIT.EQ(sc{"why"}, "slowed", "held back by the belt")
+TESTKIT.EQ(sc{"next"}, bl, "which it names")
+TESTKIT.ISTRUE(STARTSWITH(sc{"reason"}, "Gebremst von "), "in German: " + sc{"reason"})
+DIM ss2 AS MAP = EKFAB.STATUS(srt)
+TESTKIT.NEAR(ss2{"rate_in"}, 50, 0.01, "the sorter takes 50")
+TESTKIT.NEAR(EKFAB.STATUS(out_belt){"rate_in"}, 45, 0.01, "45 go on")
+TESTKIT.NEAR(EKFAB.STATUS(side_belt){"rate_in"}, 5, 0.01, "5 go aside")
+DIM sp AS MAP = EKFAB.STATUS(cmp)
+TESTKIT.NEAR(sp{"rate_in"}, 45, 0.01, "the press takes 45 units/s")
+TESTKIT.NEAR(sp{"rate_out"}, 4.5, 0.01, "and makes 4.5 bales/s")
+TESTKIT.EQ(sp{"why"}, "working", "running freely")
+TESTKIT.NEAR(EKFAB.STATUS(Depot()){"rate_in"}, 9.5, 0.01, "the depot takes 9.5 units/s")
+TESTKIT.NEAR(sp{"in_mat"}[0], 45, 0.01, "by material: the press takes 45 dust")
+TESTKIT.NEAR(sp{"in_mat"}[1] + sp{"in_mat"}[2], 0, 0.000001, "and nothing else")
+TESTKIT.NEAR(sp{"out_mat"}[2], 4.5, 0.01, "it hands on 4.5 bales")
+TESTKIT.NEAR(sp{"out_mat"}[0], 0, 0.000001, "and no dust")
+TESTKIT.NEAR(EKFAB.STATUS(side_belt){"in_mat"}[1], 5, 0.01, "the side belt carries 5 pebbles")
+DIM dep_in AS ARRAY = EKFAB.STATUS(Depot()){"in_mat"}
+TESTKIT.NEAR(dep_in[1], 5, 0.01, "the depot takes 5 pebbles")
+TESTKIT.NEAR(dep_in[2], 4.5, 0.01, "and 4.5 bales")
+DIM sp8 AS MAP = EKFAB.STATUS(cmp, 8)
+TESTKIT.EQ(sp8{"span"}, 8, "a status over 8 s")
+TESTKIT.NEAR(sp8{"rate_out"}, 4.5, 0.02, "the steady press makes 4.5 bales/s over 8 s too")
+DIM r12 AS DOUBLE = EKFAB.STATUS(cmp, 12){"rate_out"}
+TESTKIT.ISTRUE(r12 > 0 ANDALSO r12 < sp8{"rate_out"} - 0.05, "over all 12 s, the start included, the rate is lower: " + STR$(r12))
+TESTKIT.EQ(sp8{"state"}, sp{"state"}, "the state does not depend on the span")
+DIM paid2 AS ARRAY = EKFAB.PAID_TOTAL() - paid_at
+TESTKIT.NEAR(paid2[2], 4.5 * 2, 0.11, "PAID_TOTAL counts 2 s of bales: " + STR$(paid2[2]))
+TESTKIT.NEAR(paid2[1], 5 * 2, 0.11, "and of pebbles: " + STR$(paid2[1]))
+TESTKIT.NEAR(EKFAB.STATUS(bl){"fill"}, 1, 0.000001, "the first belt runs full")
+DIM snap_a$ AS STRING = JSON.STRINGIFY$(EKFAB.SNAPSHOT())
+DIM lamp_rows AS ARRAY = EKFAB.LAMPS()
+TESTKIT.EQ(JSON.STRINGIFY$(EKFAB.SNAPSHOT()), snap_a$, "reading the status changes no saved state")
+TESTKIT.EQ(INSTR(snap_a$, "rate_in"), -1, "the meters are not in the snapshot")
+TESTKIT.EQ(LEN(lamp_rows), 7, "a lamp per station but the depot")
+TESTKIT.EQ(lamp_rows[0][1], 1, "lamp code 1 for working")
+DIM sm AS ARRAY = EKFAB.SUMMARY()
+DIM belt_row AS MAP = FILTER(LAMBDA r -> r{"part"} = "belt", sm)[0]
+TESTKIT.EQ(belt_row{"stations"}, 4, "the summary counts four belt strands")
+TESTKIT.EQ(belt_row{"count"}, 14, "made of 14 pieces")
+TESTKIT.NEAR(belt_row{"rate_out"}, 50 + 45 + 4.5 + 5, 0.05, "and adds up what they carry")
+TESTKIT.EQ(FILTER(LAMBDA r -> r{"part"} = "press", sm)[0]{"working"}, 1, "one press working")
+DIM sm8 AS ARRAY = EKFAB.SUMMARY(8)
+DIM belt8 AS MAP = FILTER(LAMBDA r -> r{"part"} = "belt", sm8)[0]
+DIM belt_sum AS DOUBLE = 0
+DIM belt_mat AS ARRAY = belt8{"out_mat"} * 0.0
+DIM bid AS VARIANT
+FOR EACH bid IN [bl, out_belt, b2, side_belt]
+    belt_sum = belt_sum + EKFAB.STATUS(bid, 8){"rate_out"}
+    belt_mat = belt_mat + EKFAB.STATUS(bid, 8){"out_mat"}
+NEXT bid
+TESTKIT.NEAR(belt8{"rate_out"}, belt_sum, 0.000001, "the summary over 8 s is the sum of the belts' STATUS over 8 s")
+TESTKIT.NEAR(SUM(ABS(belt8{"out_mat"} - belt_mat)), 0, 0.000001, "material by material")
+' the lamps and STATUS show the same state on every tick, also between two
+' bucket closes; and LAMPS is the row list kept from the last close
+DIM codes AS MAP = {"idle": 0, "working": 1, "blocked": 2, "starved": 3}
+DIM lamp_agree AS INTEGER = 0
+DIM lamp_kept AS INTEGER = 0
+DIM lamp_ticks AS INTEGER = 0
+FOR k = 1 TO 37
+    probe = EKFAB.ADVANCE(1 / 60)
+    DIM lr AS ARRAY = EKFAB.LAMPS()
+    DIM all_same AS INTEGER = TRUE
+    DIM li AS INTEGER = 0
+    FOR li = 0 TO LEN(lr) - 1
+        IF codes{EKFAB.STATUS(lr[li][0]){"state"}} <> lr[li][1] THEN all_same = FALSE
+    NEXT li
+    IF all_same THEN lamp_agree = lamp_agree + 1
+    IF JSON.STRINGIFY$(EKFAB.LAMPS()) = JSON.STRINGIFY$(lr) THEN lamp_kept = lamp_kept + 1
+    lamp_ticks = lamp_ticks + 1
+NEXT k
+TESTKIT.EQ(lamp_agree, lamp_ticks, "every lamp shows the state STATUS gives, on each of " + STR$(lamp_ticks) + " ticks")
+TESTKIT.EQ(lamp_kept, lamp_ticks, "a second LAMPS on the same tick gives the same rows")
+' a pause is ADVANCE(0): nothing moves and the rates stand
+DIM before_pause AS MAP = EKFAB.STATUS(cmp)
+FOR k = 1 TO 300
+    probe = EKFAB.ADVANCE(0)
+NEXT k
+DIM after_pause AS MAP = EKFAB.STATUS(cmp)
+TESTKIT.EQ(after_pause{"rate_in"}, before_pause{"rate_in"}, "a pause keeps the rates as they were")
+TESTKIT.EQ(after_pause{"state"}, "working", "and the state")
+EKFAB.RESTORE(EKFAB.SNAPSHOT())
+TESTKIT.EQ(EKFAB.STATUS(cmp){"rate_in"}, 0, "RESTORE starts the meters afresh")
+
+' -------------------------------------------------------------------------
+TESTKIT.SUITE("status: blocked, starved, idle and their reasons")
+Setup("clear", 200000, 16)
+col = Machine("collector", 0, 0, {"radius": 1.5, "rate": 40, "capacity": 20})
+bl = Belt(1.5, 0, 1, 0, 10, 2, 10)
+EKFAB.SET_LINKS([[col, "out", bl]])
+Run(60 * 14)
+DIM sb AS MAP = EKFAB.STATUS(bl)
+TESTKIT.EQ(sb{"state"}, "blocked", "a belt into nothing jams")
+TESTKIT.EQ(sb{"why"}, "not_linked", "because its exit leads nowhere")
+TESTKIT.EQ(sb{"reason"}, "Ausgang nicht verbunden", "in German")
+TESTKIT.NEAR(sb{"rate_out"}, 0, 0, "nothing leaves it")
+sc = EKFAB.STATUS(col)
+TESTKIT.EQ(sc{"state"}, "blocked", "the jam reaches the collector")
+TESTKIT.EQ(sc{"why"}, "full_out", "its output is full")
+TESTKIT.EQ(sc{"next"}, bl, "and the jam starts at the belt")
+TESTKIT.EQ(sc{"reason"}, "Stau bei belt", "named in the reason")
+TESTKIT.EQ(EKFAB.LAMPS()[0][1], 2, "lamp code 2 for blocked")
+
+Setup("clear", 200000, 16)
+col = Machine("collector", 0, 0, {"radius": 1.5, "rate": 40, "capacity": 20})
+bl = Belt(1.5, 0, 1, 0, 6, 2, 10)
+srt = Machine("sorter", 8, 0, {"rate": 60, "capacity": 20, "filter": "pebble", "w": 2, "d": 1})
+EKFAB.SET_LINKS([[col, "out", bl], [bl, "out", srt]])
+Run(60 * 12)
+sc = EKFAB.STATUS(col)
+TESTKIT.EQ(sc{"state"}, "blocked", "a full sorter jams the chain behind it")
+TESTKIT.EQ(sc{"next"}, srt, "the collector names the sorter where the jam starts")
+TESTKIT.EQ(EKFAB.STATUS(srt){"why"}, "not_linked", "the sorter's own output leads nowhere")
+
+Setup("clear", 200000, 16)
+col = Machine("collector", 30, 30, {"radius": 1.5, "rate": 40, "capacity": 20})
+DIM lone AS INTEGER = Machine("sorter", 0, 0, {"rate": 60, "capacity": 20, "filter": "pebble", "w": 2, "d": 1})
+DIM dry_belt AS INTEGER = Belt(3, 3, 1, 0, 3, 2, 10)
+DIM fed AS INTEGER = Machine("compactor", 8, 0, {"part": "press", "input": "dust", "output": "bale", "ratio": 10, "rate": 60, "capacity": 20})
+EKFAB.SET_LINKS([[dry_belt, "out", fed]])
+Run(180)
+sc = EKFAB.STATUS(col)
+TESTKIT.EQ(sc{"state"}, "starved", "a collector over no dirt starves")
+TESTKIT.EQ(sc{"reason"}, "Kein Material im Radius", "for want of material in its radius")
+TESTKIT.EQ(EKFAB.STATUS(lone){"why"}, "no_link_in", "a sorter nothing leads into")
+TESTKIT.EQ(EKFAB.STATUS(lone){"reason"}, "Kein Zulauf verbunden", "says so")
+TESTKIT.EQ(EKFAB.STATUS(dry_belt){"why"}, "no_link_in", "so does a belt nothing leads into")
+TESTKIT.EQ(EKFAB.STATUS(fed){"state"}, "starved", "a press fed by an empty belt starves")
+TESTKIT.EQ(EKFAB.STATUS(fed){"reason"}, "Kein Nachschub", "for want of supply")
+TESTKIT.EQ(EKFAB.LAMPS()[0][1], 3, "lamp code 3 for starved")
+TESTKIT.EQ(EKFAB.STATUS(Depot()){"why"}, "depot_wait", "an empty depot waits")
+TESTKIT.EQ(EKFAB.STATUS(Depot()){"state"}, "idle", "idle")
+
+Setup("clear", 200000, 16)
+col = Machine("collector", 0, 0, {"radius": 1.5, "rate": 40, "capacity": 20})
+bl = Belt(1.5, 0, 1, 0, 6, 2, 10)
+srt = Machine("sorter", 8, 0, {"rate": 60, "capacity": 20, "filter": "pebble", "w": 2, "d": 1})
+out_belt = Belt(9.5, 0, 1, 0, 4, 5, 10)
+EKFAB.SET_LINKS([[col, "out", bl], [bl, "out", srt], [srt, "out", out_belt], [out_belt, "out", Depot()]])
+Run(240)
+EKFAB.TUNE(col, {"rate": 0})
+EKFAB.TUNE(srt, {"rate": 0})
+Run(60 * 6)
+DIM si AS MAP = EKFAB.STATUS(srt)
+TESTKIT.EQ(si{"state"}, "idle", "a sorter that holds goods but moves none is idle")
+TESTKIT.EQ(si{"reason"}, "Wartet", "and waits")
+TESTKIT.EQ(EKFAB.LAMPS()[2][1], 0, "lamp code 0 for idle")
+TESTKIT.EQ(MAP.SIZE(EKFAB.STATUS(999)), 0, "an unknown station has no status")
+
+PRINT TESTKIT.REPORT()

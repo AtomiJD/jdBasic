@@ -1,0 +1,7 @@
+{
+  "id": "no_file", "title": "Probe", "mechanics": ["sorter", "compactor", "fill", "regrow", "hidden"],
+  "entries": [
+    {"id": "check-mini", "file": "tasks/check-mini.json", "unlock": {"stars": 0}},
+    {"id": "camp-99", "file": "tasks/campaign/camp-99.json", "unlock": {"stars": 1}}
+  ]
+}

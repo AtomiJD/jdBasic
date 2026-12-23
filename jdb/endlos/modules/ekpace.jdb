@@ -1,0 +1,99 @@
+' ekpace.jdb - the pace of a task as EKBOT plays it through the input in
+' EKHEAD: the measured counterpart of TASKPACE's estimate. A bot plan runs
+' for a number of frames from the start of the task; every frame the
+' module reads the field's progress, the money earned, the load and where
+' the player stands.
+'
+'   DIM r AS MAP = EKPACE.RUN(task, {"frames": 10800})
+'   PRINT JOIN(EKPACE.LINES(r), CHR$(10))
+'
+' opts: "frames" (10800, 3 min), "plan" ("sweep"), "plan_opts" ({}), "every"
+' (1800: a sample every 30 s), "still" (300: frames that count as standing
+' still).
+' The answer: {"task" (id), "frames", "minutes", "progress_start",
+' "progress_end", "progress_per_min", "earned", "earned_per_min",
+' "delivered" (units of every material), "trips" (times the bot set off
+' for a depot), "first_trip_min" (-1 for none), "finish_min" (the minutes the rest of
+' the field takes at the measured progress per minute, -1 when none was
+' made), "longest_still" (frames), "still_at" (the frame it began),
+' "stalls" (the bot's own, EKBOT.STATUS), "samples" ([{"frame",
+' "progress", "earned", "delivered"}]), "ms" (wall time)}.
+' Still means: the player has not moved STALL_MOVE metres and neither the
+' progress, the load nor the money earned has changed.
+
+EXPORT MODULE EKPACE
+IMPORT EKCMD, EKFIELD, EKECON, EKHEAD, EKBOT
+
+DIM STALL_MOVE AS DOUBLE = 0.05
+DIM FPS AS DOUBLE = 60
+
+FUNC F2$(v AS DOUBLE) AS STRING
+    RETURN FORMAT$("{:.2f}", v)
+ENDFUNC
+
+EXPORT FUNC RUN(t AS MAP, opts AS MAP) AS MAP
+    DIM frames AS INTEGER = opts{"frames"} ?? 10800
+    DIM every AS INTEGER = opts{"every"} ?? 1800
+    DIM still_max AS INTEGER = opts{"still"} ?? 300
+    DIM t0 AS DOUBLE = TICK()
+    EKHEAD.INIT(t, 1)
+    EKBOT.PLAN(opts{"plan"} ?? "sweep", opts{"plan_opts"} ?? {})
+    DIM p0 AS DOUBLE = EKFIELD.PROGRESS()
+    DIM e0 AS DOUBLE = EKECON.STATS(){"earned"}
+    DIM d0 AS DOUBLE = SUM(EKECON.STATS(){"delivered"})
+    DIM samples AS ARRAY = []
+    DIM trips AS INTEGER = 0
+    DIM first_trip AS INTEGER = -1
+    DIM was_depot AS INTEGER = FALSE
+    DIM mark AS ARRAY = []
+    DIM still_from AS INTEGER = 0
+    DIM longest AS INTEGER = 0
+    DIM longest_at AS INTEGER = -1
+    DIM f AS INTEGER = 0
+    FOR f = 1 TO frames
+        EKBOT.SEE(EKHEAD.VIEW())
+        EKHEAD.FEED(EKBOT.ACT(EKHEAD.FRAME() + 1))
+        EKHEAD.PLAY()
+        DIM st AS MAP = EKBOT.STATUS()
+        DIM in_depot AS INTEGER = st{"mode"} = "depot"
+        IF in_depot ANDALSO NOT was_depot THEN
+            trips = trips + 1
+            IF first_trip < 0 THEN first_trip = f
+        ENDIF
+        was_depot = in_depot
+        DIM pos AS ARRAY = EKHEAD.POSE(){"pos"}
+        DIM sig AS DOUBLE = EKFIELD.PROGRESS() + SUM(EKCMD.PLAYER(0){"inventory"}) + EKECON.STATS(){"earned"}
+        IF LEN(mark) = 0 ORELSE ABS(pos[0] - mark[0]) + ABS(pos[2] - mark[1]) >= STALL_MOVE ORELSE ABS(sig - mark[2]) > 0.000000001 THEN
+            mark = [pos[0], pos[2], sig]
+            still_from = f
+        ELSEIF f - still_from > longest THEN
+            longest = f - still_from
+            longest_at = still_from
+        ENDIF
+        IF f MOD every = 0 THEN samples = APPEND(samples, [{"frame": f, "progress": EKFIELD.PROGRESS(), "earned": EKECON.STATS(){"earned"} - e0, "delivered": SUM(EKECON.STATS(){"delivered"}) - d0}])
+    NEXT f
+    DIM minutes AS DOUBLE = frames / FPS / 60
+    DIM p1 AS DOUBLE = EKFIELD.PROGRESS()
+    DIM earned AS DOUBLE = EKECON.STATS(){"earned"} - e0
+    DIM per_min AS DOUBLE = (p1 - p0) / minutes
+    DIM finish AS DOUBLE = -1
+    IF per_min > 0 THEN finish = (1 - p1) / per_min
+    DIM first_min AS DOUBLE = -1
+    IF first_trip >= 0 THEN first_min = first_trip / FPS / 60
+    RETURN {"task": t{"id"} ?? "", "frames": frames, "minutes": minutes, "progress_start": p0, "progress_end": p1, "progress_per_min": per_min, "earned": earned, "earned_per_min": earned / minutes, "delivered": SUM(EKECON.STATS(){"delivered"}) - d0, "trips": trips, "first_trip_min": first_min, "finish_min": finish, "longest_still": longest, "still_at": longest_at, "stalls": EKBOT.STATUS(){"stalls"}, "samples": samples, "ms": TICK() - t0}
+ENDFUNC
+
+' The pace lines of a RUN answer, as taskcheck prints its estimate.
+EXPORT FUNC LINES(r AS MAP) AS ARRAY
+    DIM out AS ARRAY = ["Measured pace of " + r{"task"} + " (EKBOT through EKHEAD, " + F2$(r{"minutes"}) + " min)"]
+    out = APPEND(out, "  progress:       " + F2$(r{"progress_start"} * 100) + " % -> " + F2$(r{"progress_end"} * 100) + " %   (" + F2$(r{"progress_per_min"} * 100) + " % per min)")
+    out = APPEND(out, "  earned:         " + F2$(r{"earned"}) + "   (" + F2$(r{"earned_per_min"}) + " per min, " + F2$(r{"delivered"}) + " units delivered)")
+    out = APPEND(out, "  trips:          " + STR$(r{"trips"}) + "   (first at " + F2$(r{"first_trip_min"}) + " min)")
+    IF r{"finish_min"} >= 0 THEN
+        out = APPEND(out, "  finish alone:   " + F2$(r{"finish_min"}) + " min more at this pace")
+    ELSE
+        out = APPEND(out, "  finish alone:   none, no progress")
+    ENDIF
+    out = APPEND(out, "  longest still:  " + F2$(r{"longest_still"} / FPS) + " s (from frame " + STR$(r{"still_at"}) + "), " + STR$(LEN(r{"stalls"})) + " stalls of the bot")
+    RETURN out
+ENDFUNC

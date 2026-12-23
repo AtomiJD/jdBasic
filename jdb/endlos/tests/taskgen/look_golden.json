@@ -1,0 +1,42 @@
+{
+  "id": "garden",
+  "modes": ["fill"],
+  "texts": {
+    "fill": {
+      "titles": ["Ein neues Blumenbeet", "Der Gemüsegarten entsteht", "Hochbeete für den Schulgarten", "Erde für den Rosengarten"],
+      "descriptions": ["Die Beete sind abgesteckt, jetzt fehlt nur noch die Erde. Hol sie am Erdlager und verteile sie gleichmäßig.", "Im Frühjahr soll hier Gemüse wachsen. Jede Schaufel Erde bringt den Garten näher.", "Kompost und Mulch kommen obendrauf. Mit dem Geld kaufst du dir eine Schubkarre."]
+    }
+  },
+  "distributions": ["rings", "patches"],
+  "presets": ["golden"],
+  "setting": "outdoor",
+  "floors": [{"kind": "tiles"}, {"kind": "planks"}],
+  "rules": ["", "hidden"],
+  "raw": [
+    {"role": "main", "id": "soil", "name": "Gartenerde", "color": [[80, 56, 40], [104, 74, 52]], "mass": 0.5,
+     "tier1": {"id": "soil-sack", "name": "Erdsack", "color": [[190, 176, 140], [210, 196, 160]]},
+     "tier2": {"id": "soil-pallet", "name": "Erdpalette", "color": [[160, 140, 110], [186, 166, 136]]}},
+    {"role": "main", "id": "potting-mix", "name": "Blumenerde", "color": [[60, 44, 32], [86, 62, 44]], "mass": 0.3,
+     "tier1": {"id": "mix-sack", "name": "Erdbeutel", "color": [[170, 150, 120], [196, 176, 146]]},
+     "tier2": {"id": "mix-pallet", "name": "Beutelpalette", "color": [[150, 130, 100], [176, 156, 126]]}},
+    {"role": "minor", "id": "gravel", "name": "Kies", "color": [[150, 146, 138], [176, 172, 164]], "mass": 0.7},
+    {"role": "minor", "id": "mulch", "name": "Rindenmulch", "color": [[130, 90, 56], [160, 114, 76]], "mass": 0.15}
+  ],
+  "tools": [
+    [{"name": "Handschaufel", "family": "shovel"}, {"name": "Pflanzkelle", "family": "shovel"}],
+    [{"name": "Spaten", "family": "shovel"}, {"name": "Gartenschaufel", "family": "shovel"}],
+    [{"name": "Schubkarre", "family": "shovel"}, {"name": "Minibagger", "family": "shovel"}]
+  ],
+  "depots": [{"id": "soil-yard", "name": "Erdlager"}, {"id": "compost-heap", "name": "Kompostplatz"}, {"id": "shed", "name": "Gartenhaus"}],
+  "parts": {
+    "collector": [{"id": "spreader", "name": "Streuer"}, {"id": "sprayer", "name": "Erdwerfer"}],
+    "belt": [{"id": "chute", "name": "Rutsche"}],
+    "sorter": [{"id": "mulch-sieve", "name": "Mulchsieb"}],
+    "compactor": [{"id": "bagger", "name": "Sackabfüller"}],
+    "stacker": [{"id": "palletiser", "name": "Palettierer"}]
+  },
+  "market": ["Vertrag mit der Gärtnerei", "Wochenmarkt"],
+  "look": {"ground": [[110, 140, 80], [130, 160, 96]], "sky": [[190, 214, 236], [214, 228, 242]], "fog": [[206, 220, 228], [222, 232, 236]]},
+  "sound": {"wind": [0.1, 0.3], "birds": [0.3, 0.6]},
+  "max_height": [0.3, 0.5]
+}

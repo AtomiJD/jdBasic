@@ -1,0 +1,24 @@
+{
+  "id": "view-build",
+  "title": "Ansicht: Bauen, Drehen, Abweisen, Abbauen",
+  "mode": "clear",
+  "field": {"cells": [64, 64], "cell_size": 0.25, "total": 50000, "distribution": "noise", "seed": 1, "max_height": 0.6},
+  "materials": [
+    {"id": "dust", "name": "Staub", "value": 0.01, "color": [190, 180, 160], "share": 1}
+  ],
+  "tool": {"name": "Zahnbürste", "radius": 0.15, "rate": 5, "capacity": 50, "reach": 3},
+  "spawn": [[-0.5, 2]],
+  "depots": [
+    {"id": "depot", "name": "Annahme", "position": [2, 0, 2], "size": [3, 2, 3]}
+  ],
+  "parts": [
+    {"id": "collector", "name": "Sammler", "kind": "collector", "price": 0.75, "footprint": [2, 2], "radius": 2, "rate": 40},
+    {"id": "sorter", "name": "Sortierer", "kind": "sorter", "price": 2, "footprint": [2, 1], "rate": 60, "filter": "dust", "unlock": "up-sorter"}
+  ],
+  "upgrades": [
+    {"id": "up-sorter", "name": "Sortierer bauen", "price": 50}
+  ],
+  "refund": 0.5,
+  "economy": {"start_money": 2},
+  "look": {"ground": [96, 92, 84], "sky": [186, 204, 222], "fog": [200, 205, 210]}
+}

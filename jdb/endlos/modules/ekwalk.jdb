@@ -1,0 +1,1120 @@
+' ekwalk.jdb - the players' bodies: a figure of the physics world for each
+' player steered from this machine, a worker model for every player, the
+' walk cycle, the swing of the tool and the camera of the two views.
+'
+'   EKWALK.INIT(world, eye, t, players, locals)
+'   EKWALK.DRIVE(p, intent, dt)           intent to the figure's walk
+'   DIM pose AS MAP = EKWALK.POSE(p)      {"pos", "yaw", "pitch"} after physics
+'   EKWALK.FOLLOW(p, pose)                a player of another machine
+'   EKWALK.ANIMATE(p, dt, using, fill)    limbs, tool, sack
+'   DIM head AS ARRAY = EKWALK.TOOL_HEAD(p)   the tool's working end as drawn
+'   EKWALK.VIEW(p, view$, dt)             camera: "worker" or "tool"
+'   DIM ray AS MAP = EKWALK.EYE_RAY()     {"origin", "direction"} through the screen centre
+'   EKWALK.BUILDING(p, on)                player p is in build mode
+'   EKWALK.AUTHORED()                     TRUE when the bodies are the authored worker
+'   DIM m AS DOUBLE = EKWALK.SCRUB_REACH(tool$)  how far the tool's head goes to
+'                                         either side of the aim while it works
+'
+' The worker is the authored one of assets/models/worker.glb (EKASSET) when
+' the file loads, else, or with the environment EK_WORKER=code or the
+' task's look.worker "code", the code worker of EKMODEL. On the authored
+' one the clips move legs, hips, spine, head and left arm, mixed by speed,
+' tool, load and build mode; the gaits run by the way walked (EKASSET.STRIDE)
+' so the feet do not slide. The right arm and the tool are the game's on
+' both, by the same IK; a short tool sends him to his knees, and in build
+' mode he puts the tool away.
+' Yaw is in radians about +y; the player looks along [-SIN(yaw), 0, -COS(yaw)].
+' Pitch is in radians, negative looks down.
+
+EXPORT MODULE EKWALK
+IMPORT EKECON
+IMPORT EKTOOL
+IMPORT EKMODEL
+IMPORT EKVIEW
+IMPORT EKASSET
+
+DIM WALK_SPEED AS DOUBLE = 3.0
+DIM RUN_SPEED AS DOUBLE = 5.2
+' share of the way to the wanted velocity taken in one frame of 1/60 s
+DIM SMOOTHING AS DOUBLE = 0.32
+' rotation about x in degrees that swings a hanging limb forward
+DIM LIFT AS DOUBLE = -1
+
+DIM task AS MAP = {}
+DIM world AS INTEGER = 0
+DIM eye AS INTEGER = 0
+DIM n_players AS INTEGER = 0
+DIM local_count AS INTEGER = 1
+
+DIM nodes AS ARRAY = []
+DIM bodies AS ARRAY = []
+DIM figures AS ARRAY = []
+DIM workers AS ARRAY = []
+DIM vx AS ARRAY = []
+DIM vz AS ARRAY = []
+DIM yaws AS ARRAY = []
+DIM pitches AS ARRAY = []
+DIM phases AS ARRAY = []
+DIM amps AS ARRAY = []
+DIM use_t AS ARRAY = []
+DIM use_amt AS ARRAY = []
+DIM last_x AS ARRAY = []
+DIM last_z AS ARRAY = []
+' the aim each player last worked at and the way it moved, for the scrub
+DIM aim_x AS ARRAY = []
+DIM aim_z AS ARRAY = []
+DIM sweep_x AS ARRAY = []
+DIM sweep_z AS ARRAY = []
+' a worker standing at rest is posed once: the yaw and fill it was posed at
+DIM rest_posed AS ARRAY = []
+DIM rest_yaw AS ARRAY = []
+DIM rest_fill AS ARRAY = []
+' how far each drawn body stands above its figure: the dirt under its feet
+DIM lifts AS ARRAY = []
+DIM WORKER_GLB$ AS STRING = "assets/models/worker.glb"
+DIM authored AS BOOLEAN = FALSE
+DIM worker_tp AS MAP = {}
+DIM building AS ARRAY = []
+' per player: the place in the gait cycle (0..1) and the shares of the clips
+' idle, walk, run, carry, work and build
+DIM gait_u AS ARRAY = []
+DIM mix_w AS ARRAY = []
+' 1 while the shares of player p have reached the state and stay
+DIM mix_still AS ARRAY = []
+DIM rest_build AS ARRAY = []
+DIM MIX_RATE AS DOUBLE = 8
+DIM LOADED_AT AS DOUBLE = 0.95
+' the share of walk speed from which the gaits carry the whole body
+DIM GAIT_FULL AS DOUBLE = 0.08
+' per gait clip: the left upper arm's forward swing in degrees at SWING_N
+' places of a cycle, its mean taken out
+DIM swings AS MAP = {}
+DIM SWING_N AS INTEGER = 32
+' the work stroke to either side of the aim and its pace in radians per
+' second: a short tool scrubs, a vacuum nozzle and a broom sweep
+DIM SCRUB_M AS DOUBLE = 0.035
+DIM SWEEP_M AS DOUBLE = 0.2
+DIM NOZZLE_M AS DOUBLE = 0.12
+DIM SCRUB_RATE AS DOUBLE = 11
+DIM SWEEP_RATE AS DOUBLE = 6.5
+' the shuffle low on the feet while a short tool works on the move: each
+' foot stands for CRAWL_D of a cycle of CRAWL_C metres walked, then steps
+' CRAWL_LIFT high; the knees bend out to the sides
+DIM CRAWL_C AS DOUBLE = 1.0
+DIM CRAWL_D AS DOUBLE = 0.6
+DIM CRAWL_LIFT AS DOUBLE = 0.08
+DIM crawl_u AS ARRAY = []
+' the turns of thigh, shin and foot of both legs (bones 11 to 16) in the
+' kneel of the scrub clip, the lengths of thigh and shin, and the scrub
+' clip without the tracks of the legs
+DIM kneel_q AS ARRAY = []
+DIM leg_len AS ARRAY = [0.42, 0.4]
+DIM crawl_clip AS INTEGER = 0
+' how far the hips may go down for the tool to reach the ground
+DIM MAX_SINK AS DOUBLE = 0.3
+DIM clock AS DOUBLE = 0
+
+DIM cam_pos AS ARRAY = [0, 5, 10]
+DIM cam_look AS ARRAY = [0, 1, 0]
+DIM aim_look AS ARRAY = [0, 1, 0]
+DIM HALF_FOV AS DOUBLE = 27.5
+DIM VIEW_PITCH_MIN AS DOUBLE = -0.6
+DIM LIFT_RATE AS DOUBLE = 12
+DIM CAM_CLEAR AS DOUBLE = 0.25
+DIM ESCAPE_CLEAR AS DOUBLE = 1.8
+DIM esc_turn AS DOUBLE = 20
+DIM shoulder_side AS DOUBLE = 1
+DIM cam_view$ AS STRING = ""
+DIM first_tool AS INTEGER = 0
+DIM first_tool_name$ AS STRING = ""
+DIM first_tip AS ARRAY = [0.0, 0.0, 0.0]
+DIM cam_seen AS MAP = {"distance": 0.0, "elev": 0.0, "pitch": 0.0}
+DIM first_arm AS INTEGER = 0
+DIM ray_from AS ARRAY = [0, 5, 10]
+
+EXPORT SUB INIT(w AS INTEGER, camera AS INTEGER, t AS MAP, poses AS ARRAY, locals AS INTEGER)
+    task = t
+    world = w
+    eye = camera
+    HALF_FOV = SCENE.GET(eye, "fov") / 2
+    ARM_LEN = EKTOOL.ARM_LENGTH()
+    n_players = LEN(poses)
+    local_count = locals
+    nodes = ZEROS([n_players])
+    bodies = ZEROS([n_players])
+    figures = ZEROS([n_players])
+    workers = []
+    vx = ZEROS([n_players])
+    vz = ZEROS([n_players])
+    yaws = ZEROS([n_players])
+    pitches = ZEROS([n_players])
+    phases = ZEROS([n_players])
+    amps = ZEROS([n_players])
+    use_t = ZEROS([n_players])
+    use_amt = ZEROS([n_players])
+    last_x = ZEROS([n_players])
+    last_z = ZEROS([n_players])
+    aim_x = ZEROS([n_players])
+    aim_z = ZEROS([n_players])
+    sweep_x = ZEROS([n_players])
+    sweep_z = ZEROS([n_players])
+    rest_posed = ZEROS([n_players])
+    rest_yaw = ZEROS([n_players])
+    rest_fill = ZEROS([n_players])
+    lifts = ZEROS([n_players])
+    building = ZEROS([n_players])
+    gait_u = ZEROS([n_players])
+    crawl_u = ZEROS([n_players])
+    mix_w = []
+    mix_still = ZEROS([n_players])
+    rest_build = ZEROS([n_players])
+    clock = 0
+    authored = UseAuthored()
+    ' the floor the figures stand on
+    DIM floor_node AS INTEGER = SCENE.CREATE("group", {"position": [0, -0.5, 0]})
+    DIM floor_body AS INTEGER = PHYSICS.BODY(floor_node, {"motion": "static", "size": [400, 1, 400]})
+    DIM p AS INTEGER = 0
+    FOR p = 0 TO n_players - 1
+        DIM pose AS MAP = poses[p]
+        DIM pos AS ARRAY = pose{"pos"}
+        DIM node AS INTEGER = SCENE.CREATE("group", {"name": "player" + STR$(p), "position": [pos[0], 0, pos[2]]})
+        SCENE.ADD(world, node)
+        DIM body AS INTEGER = SCENE.CREATE("group", {"name": "body"})
+        SCENE.ADD(node, body)
+        nodes[p] = node
+        bodies[p] = body
+        workers = APPEND(workers, NewWorker(body, p))
+        mix_w = APPEND(mix_w, [[1.0, 0.0, 0.0, 0.0, 0.0, 0.0]])
+        IF p < local_count THEN figures[p] = PHYSICS.FIGURE(node, {"radius": 0.32, "height": 1.8})
+        yaws[p] = pose{"yaw"} ?? 0
+        pitches[p] = pose{"pitch"} ?? -0.3
+        last_x[p] = pos[0]
+        last_z[p] = pos[2]
+        SCENE.SET(body, "rotation", [0, DEGREES(yaws[p]), 0])
+    NEXT p
+    first_tool = SCENE.CREATE("mesh", {"name": "held_tool", "material": EKMODEL.TOON_SHINY(), "outline": 1.5, "outlinecolor": EKMODEL.OUTLINE_COLOR(), "visible": FALSE, "frustumculled": FALSE})
+    SCENE.ADD(world, first_tool)
+    first_arm = SCENE.CREATE("mesh", {"name": "held_arm", "geometry": EKMODEL.ARM_GEOMETRY(), "material": EKMODEL.TOON(), "outline": 1.5, "outlinecolor": EKMODEL.OUTLINE_COLOR(), "visible": FALSE, "frustumculled": FALSE})
+    IF authored ANDALSO n_players > 0 THEN
+        SCENE.SET(first_arm, "geometry", AuthoredArm(workers[0]))
+        SCENE.SET(first_arm, "material", worker_tp{"material"})
+    ENDIF
+    SCENE.ADD(world, first_arm)
+    cam_view$ = ""
+    esc_turn = 20
+ENDSUB
+
+' TRUE when the authored worker is wanted and its file loads.
+FUNC UseAuthored() AS BOOLEAN
+    IF UCASE$(GETENV$("EK_WORKER")) = "CODE" THEN RETURN FALSE
+    IF TYPEOF(task{"look"}) = "OBJECT" ANDALSO (task{"look"}{"worker"} ?? "") = "code" THEN RETURN FALSE
+    IF NOT FILE.EXISTS(WORKER_GLB$) THEN RETURN FALSE
+    TRY
+        worker_tp = EKASSET.LOAD_WORKER(WORKER_GLB$)
+    CATCH
+        RETURN FALSE
+    ENDTRY
+    IF MAP.SIZE(swings) = 0 THEN SampleSwings()
+    RETURN TRUE
+ENDFUNC
+
+' The left upper arm's swing of each gait clip, read from a worker that is
+' not in the world, so the right arm the game writes can swing against it.
+SUB SampleSwings()
+    DIM holder AS INTEGER = SCENE.CREATE("group", {})
+    DIM wt AS MAP = EKASSET.WORKER(holder, worker_tp, "broom", {})
+    DIM arm_l AS INTEGER = CINT(wt{"bones"}[4])
+    DIM c$ AS VARIANT
+    FOR EACH c$ IN ["walk", "run", "carry"]
+        DIM dur AS DOUBLE = worker_tp{"clips"}{c$}{"duration"}
+        DIM ang AS ARRAY = ZEROS([SWING_N])
+        DIM k AS INTEGER = 0
+        FOR k = 0 TO SWING_N - 1
+            EKASSET.PLAY(wt, [{"clip": c$, "speed": 0, "offset": dur * k / SWING_N}])
+            DIM m AS ARRAY = SCENE.GET(arm_l, "matrix")
+            ang[k] = DEGREES(ATAN2(m[6], m[5]))
+        NEXT k
+        swings{c$} = ang - MEAN(ang)
+    NEXT c$
+    EKASSET.PLAY(wt, [{"clip": "scrub", "speed": 0, "offset": 0}])
+    kneel_q = []
+    DIM j AS INTEGER = 0
+    FOR j = 11 TO 16
+        DIM lm AS ARRAY = SCENE.GET(CINT(wt{"bones"}[j]), "matrix")
+        kneel_q = APPEND(kneel_q, [Quat(Unit([lm[0], lm[1], lm[2]]), Unit([lm[4], lm[5], lm[6]]), Unit([lm[8], lm[9], lm[10]]))])
+    NEXT j
+    leg_len = [DISTANCE(BonePlace(wt, 11), BonePlace(wt, 12)), DISTANCE(BonePlace(wt, 12), BonePlace(wt, 13))]
+    DIM kept AS ARRAY = []
+    DIM t AS VARIANT
+    FOR EACH t IN SCENE.GET(worker_tp{"clips"}{"scrub"}{"code"}, "tracks")
+        DIM parts AS ARRAY = SPLIT(t{"node"}, "/")
+        IF FIND_IN_ARRAY(["thigh_l", "shin_l", "foot_l", "thigh_r", "shin_r", "foot_r"], parts[LEN(parts) - 1]) < 0 THEN kept = APPEND(kept, [t])
+    NEXT t
+    crawl_clip = SCENE.CREATE("clip", {"name": "crawl", "tracks": kept})
+ENDSUB
+
+FUNC BonePlace(w AS MAP, k AS INTEGER) AS ARRAY
+    DIM m AS ARRAY = SCENE.GET(CINT(w{"bones"}[k]), "worldmatrix")
+    RETURN [m[12], m[13], m[14]]
+ENDFUNC
+
+' The right arm, hand and glove of authored worker w for the first person:
+' the triangles of its geometry that follow arm_r, fore_r and hand_r, as
+' they hang in the bind pose, moved so the grip lies at the origin with the
+' arm up along +y (as EKMODEL.ARM_GEOMETRY), without a skin.
+FUNC AuthoredArm(w AS MAP) AS INTEGER
+    DIM g AS INTEGER = SCENE.GET(CINT(w{"mesh"}), "geometry")
+    DIM pos AS ARRAY = SCENE.GET(g, "positions")
+    DIM nv AS INTEGER = LEN(pos) / 3
+    DIM jo AS ARRAY = RESHAPE(SCENE.GET(g, "joints"), [nv, 4])
+    DIM jw AS ARRAY = RESHAPE(SCENE.GET(g, "jointweights"), [nv, 4])
+    DIM names AS ARRAY = []
+    DIM bn AS VARIANT
+    FOR EACH bn IN worker_tp{"skin_bones"}
+        names = APPEND(names, [SCENE.GET(CINT(bn), "name")])
+    NEXT bn
+    DIM on_arm AS ARRAY = (jo = FIND_IN_ARRAY(names, "arm_r")) + (jo = FIND_IN_ARRAY(names, "fore_r")) + (jo = FIND_IN_ARRAY(names, "hand_r"))
+    DIM keep AS ARRAY = SUM(jw * on_arm, 1) > 0.5
+    DIM on_tool AS ARRAY = SUM(jw * (jo = FIND_IN_ARRAY(names, "tool")), 1) > 0.5
+    DIM on_hand AS ARRAY = SUM(jw * (jo = FIND_IN_ARRAY(names, "hand_r")), 1) > 0.5
+    DIM p3 AS ARRAY = RESHAPE(pos, [nv, 3])
+    DIM xs AS ARRAY = SLICE(p3, 1, 0)
+    DIM ys AS ARRAY = SLICE(p3, 1, 1)
+    DIM zs AS ARRAY = SLICE(p3, 1, 2)
+    ' the grip: the handle's middle where the hand closes round it
+    DIM grip_y AS DOUBLE = SUM(ys * on_hand) / MAX([SUM(on_hand), 1])
+    DIM in_fist AS ARRAY = on_tool * (ABS(ys - grip_y) < 0.06)
+    DIM nf AS DOUBLE = MAX([SUM(in_fist), 1])
+    DIM grip AS ARRAY = [SUM(xs * in_fist) / nf, grip_y, SUM(zs * in_fist) / nf]
+    IF SUM(in_fist) = 0 THEN grip = [SUM(xs * on_hand), SUM(ys * on_hand), SUM(zs * on_hand)] / MAX([SUM(on_hand), 1])
+    DIM moved AS ARRAY = FLATTEN(TRANSPOSE(STACK(0, xs - grip[0], ys - grip[1], zs - grip[2])))
+    DIM idx AS ARRAY = SCENE.GET(g, "indices")
+    DIM nt AS INTEGER = LEN(idx) / 3
+    DIM tri AS ARRAY = RESHAPE(idx, [nt, 3])
+    DIM tk AS ARRAY = keep[SLICE(tri, 1, 0)] * keep[SLICE(tri, 1, 1)] * keep[SLICE(tri, 1, 2)]
+    DIM kept AS ARRAY = FILTER(LAMBDA v -> v > 0, (IOTA(nt, 0) + 1) * tk) - 1
+    DIM pick AS ARRAY = FLATTEN(TRANSPOSE(STACK(0, kept * 3, kept * 3 + 1, kept * 3 + 2)))
+    RETURN SCENE.CREATE("geometry", {"positions": moved, "normals": SCENE.GET(g, "normals"), "colors": SCENE.GET(g, "colors"), "indices": idx[pick]})
+ENDFUNC
+
+' The worker of player p below body: authored or code.
+FUNC NewWorker(body AS INTEGER, p AS INTEGER) AS MAP
+    IF NOT authored THEN RETURN EKMODEL.WORKER(body, TOOL_MODEL(p), p)
+    DIM w AS MAP = EKASSET.WORKER(body, worker_tp, TOOL_MODEL(p), EKMODEL.WORKER_PALETTE(p))
+    EKASSET.ARM(w, "code")
+    RETURN w
+ENDFUNC
+
+EXPORT FUNC AUTHORED() AS BOOLEAN
+    RETURN authored
+ENDFUNC
+
+EXPORT SUB BUILDING(p AS INTEGER, on_now AS BOOLEAN)
+    building[p] = IIF(on_now, 1, 0)
+ENDSUB
+
+' The tool model the player holds, by EKTOOL.MODEL.
+EXPORT FUNC TOOL_MODEL(p AS INTEGER) AS STRING
+    RETURN EKTOOL.MODEL(p)
+ENDFUNC
+
+' The model drawn for a tool map, by EKTOOL.MODEL_OF$.
+EXPORT FUNC TOOL_MODEL$(tool AS MAP) AS STRING
+    RETURN EKTOOL.MODEL_OF$(tool)
+ENDFUNC
+
+EXPORT FUNC FIGURE(p AS INTEGER) AS INTEGER
+    RETURN figures[p]
+ENDFUNC
+
+EXPORT FUNC NODE(p AS INTEGER) AS INTEGER
+    RETURN nodes[p]
+ENDFUNC
+
+EXPORT FUNC WORKER(p AS INTEGER) AS MAP
+    RETURN workers[p]
+ENDFUNC
+
+EXPORT FUNC FORWARD(yaw AS DOUBLE) AS ARRAY
+    RETURN [-SIN(yaw), 0, -COS(yaw)]
+ENDFUNC
+
+' The velocity on the ground a player wants: forward and strafe of -1..1,
+' the speed of a walk or a run, turned by yaw.
+EXPORT FUNC WANTED(intent AS MAP, yaw AS DOUBLE) AS ARRAY
+    DIM f AS DOUBLE = CLAMP(intent{"forward"} ?? 0, -1, 1)
+    DIM s AS DOUBLE = CLAMP(intent{"strafe"} ?? 0, -1, 1)
+    DIM size AS DOUBLE = SQR(f * f + s * s)
+    IF size > 1 THEN
+        f = f / size
+        s = s / size
+    ENDIF
+    DIM speed AS DOUBLE = IIF(intent{"run"} ?? FALSE, RUN_SPEED, WALK_SPEED)
+    DIM fx AS DOUBLE = -SIN(yaw)
+    DIM fz AS DOUBLE = -COS(yaw)
+    ' right of the forward direction
+    DIM rx AS DOUBLE = COS(yaw)
+    DIM rz AS DOUBLE = -SIN(yaw)
+    RETURN [(fx * f + rx * s) * speed, (fz * f + rz * s) * speed]
+ENDFUNC
+
+EXPORT SUB DRIVE(p AS INTEGER, intent AS MAP, dt AS DOUBLE)
+    yaws[p] = yaws[p] - (intent{"turn"} ?? 0)
+    pitches[p] = CLAMP(pitches[p] + (intent{"tilt"} ?? 0), -1.25, 0.55)
+    DIM want AS ARRAY = WANTED(intent, yaws[p])
+    ' a filter of the first order: the way lost while speeding up is won
+    ' back while slowing down, so a walk of T seconds covers speed * T
+    DIM share AS DOUBLE = 1 - (1 - SMOOTHING) ^ (dt * 60)
+    vx[p] = vx[p] + (want[0] - vx[p]) * share
+    vz[p] = vz[p] + (want[1] - vz[p]) * share
+    IF ABS(vx[p]) < 0.0005 ANDALSO want[0] = 0 THEN vx[p] = 0
+    IF ABS(vz[p]) < 0.0005 ANDALSO want[1] = 0 THEN vz[p] = 0
+    DIM fig AS INTEGER = figures[p]
+    IF fig = 0 THEN EXITSUB
+    PHYSICS.SET(fig, "walk", [vx[p], 0, vz[p]])
+    IF intent{"jump"} ?? FALSE THEN
+        ' standing on anything: the ground, a belt deck, a machine top
+        IF PHYSICS.GET(fig, "ground") = "ground" THEN PHYSICS.SET(fig, "velocity", [vx[p], 4.2, vz[p]])
+    ENDIF
+ENDSUB
+
+' How far the drawn body of player p stands above its figure, on the dirt.
+EXPORT FUNC LIFT(p AS INTEGER) AS DOUBLE
+    RETURN lifts[p]
+ENDFUNC
+
+EXPORT FUNC POSE(p AS INTEGER) AS MAP
+    DIM pos AS ARRAY = SCENE.GET(CINT(nodes[p]), "position")
+    RETURN {"pos": pos, "yaw": yaws[p], "pitch": pitches[p]}
+ENDFUNC
+
+EXPORT SUB FOLLOW(p AS INTEGER, pose AS MAP)
+    SCENE.SET(CINT(nodes[p]), "position", pose{"pos"})
+    yaws[p] = pose{"yaw"}
+    pitches[p] = pose{"pitch"}
+ENDSUB
+
+' Limbs from the way walked since the last frame, breathing at rest, the
+' sack filled to fill (0..1). While the tool is used the right arm puts
+' its working end on the ground at the aim, scrubbing along the sweep;
+' standing, it rests the tool on the ground beside the feet; the hips go
+' as low as arm and tool need. Walking without the tool, the arms swing.
+EXPORT SUB ANIMATE(p AS INTEGER, dt AS DOUBLE, using AS BOOLEAN, fill AS DOUBLE)
+    IF p = 0 THEN clock = clock + dt
+    DIM w AS MAP = workers[p]
+    DIM tool$ AS STRING = TOOL_MODEL(p)
+    IF tool$ <> w{"tool"} THEN
+        IF authored THEN
+            EKASSET.WORKER_TOOL(w, tool$)
+        ELSE
+            EKMODEL.WORKER_TOOL(w, tool$)
+        ENDIF
+        workers[p] = w
+    ENDIF
+    DIM pos AS ARRAY = SCENE.GET(CINT(nodes[p]), "position")
+    ' the drawn body stands on the dirt the figure walks through: the highest
+    ' surface under the middle and the two feet, eased
+    DIM fs AS ARRAY = [COS(yaws[p]), 0.0, -SIN(yaws[p])] * 0.14
+    DIM under AS DOUBLE = MAX([EKVIEW.GROUND_AT(pos[0], pos[2]), EKVIEW.GROUND_AT(pos[0] + fs[0], pos[2] + fs[2]), EKVIEW.GROUND_AT(pos[0] - fs[0], pos[2] - fs[2])])
+    DIM lift_to AS DOUBLE = MAX([under - pos[1], 0.0])
+    DIM lift_was AS DOUBLE = lifts[p]
+    lifts[p] = lift_was + (lift_to - lift_was) * CLAMP(dt * LIFT_RATE, 0, 1)
+    IF ABS(lifts[p] - lift_to) < 0.0005 THEN lifts[p] = lift_to
+    IF lifts[p] <> lift_was THEN SCENE.SET(CINT(bodies[p]), "position", [0, lifts[p], 0])
+    DIM moved AS DOUBLE = SQR((pos[0] - last_x[p]) ^ 2 + (pos[2] - last_z[p]) ^ 2)
+    last_x[p] = pos[0]
+    last_z[p] = pos[2]
+    DIM speed AS DOUBLE = 0
+    IF dt > 0 THEN speed = moved / dt
+    phases[p] = phases[p] + moved * 2 * MATH.PI / 1.7
+    amps[p] = amps[p] + (CLAMP(speed / WALK_SPEED, 0, 1.4) - amps[p]) * CLAMP(dt * 10, 0, 1)
+    use_amt[p] = use_amt[p] + (IIF(using, 1.0, 0.0) - use_amt[p]) * CLAMP(dt * 12, 0, 1)
+    IF using THEN use_t[p] = use_t[p] + dt
+    DIM at_rest AS BOOLEAN = moved < 0.000001 ANDALSO amps[p] < 0.002 ANDALSO use_amt[p] < 0.002 ANDALSO NOT using
+    IF authored ANDALSO (mix_still[p] = 0 ORELSE rest_build[p] <> building[p]) THEN at_rest = FALSE
+    IF at_rest ANDALSO rest_posed[p] = 1 ANDALSO rest_yaw[p] = yaws[p] ANDALSO rest_fill[p] = fill ANDALSO lifts[p] = lift_was THEN EXITSUB
+    rest_build[p] = building[p]
+    rest_posed[p] = IIF(at_rest, 1, 0)
+    rest_yaw[p] = yaws[p]
+    rest_fill[p] = fill
+    SCENE.SET(CINT(bodies[p]), "rotation", [0, DEGREES(yaws[p]), 0])
+
+    DIM b AS ARRAY = w{"bones"}
+    DIM ph AS DOUBLE = phases[p]
+    DIM amp AS DOUBLE = amps[p]
+    DIM run_amt AS DOUBLE = CLAMP((amp - 1) / 0.4, 0, 1)
+    DIM still AS DOUBLE = 1 - CLAMP(amp, 0, 1)
+    DIM work_k AS DOUBLE = use_amt[p]
+    DIM rest_k AS DOUBLE = (1 - work_k) * still
+    ' building, the hand holds the tool off the ground
+    IF authored THEN
+        DIM up_k AS DOUBLE = CLAMP((0.7 - mix_w[p][5]) / 0.65, 0, 1)
+        rest_k = rest_k * up_k * up_k * (3 - 2 * up_k)
+    ENDIF
+    DIM ground_k AS DOUBLE = work_k + rest_k
+    DIM scrub AS DOUBLE = SIN(use_t[p] * StrokeRate(tool$))
+    DIM breathe AS DOUBLE = SIN(clock * 2.1 + p) * (1 - ground_k)
+    DIM swing AS DOUBLE = SIN(ph)
+    ' x turns: a hanging limb swings forward with a positive angle, the spine
+    ' and head lean forward with a negative one
+    DIM short_tool AS BOOLEAN = ToolLength(tool$) < 0.7
+    DIM drop AS DOUBLE = work_k * IIF(short_tool, 0.36, 0.1) + rest_k * IIF(short_tool, 0.2, 0.0)
+    DIM lean AS DOUBLE = work_k * IIF(short_tool, 38, 20) + rest_k * IIF(short_tool, 20, 6) + amp * (5 + 9 * run_amt)
+    DIM bob AS DOUBLE = (0.04 + 0.05 * run_amt) * amp * ABS(COS(ph)) - (0.015 + 0.04 * run_amt) * amp - drop
+    IF authored THEN
+        PlayMix(p, w, tool$, dt, moved, amp, run_amt, work_k, fill)
+    ELSE
+        SCENE.SET(CINT(b[1]), "position", [0, 0.95 + bob, 0])
+        SCENE.SET(CINT(b[1]), "rotation", [0, (7 + 5 * run_amt) * amp * swing + 8 * work_k * scrub, 0])
+        SCENE.SET(CINT(b[2]), "rotation", [-lean, -(7 + 5 * run_amt) * amp * swing, 3 * work_k * scrub])
+        SCENE.SET(CINT(b[2]), "scale", [1 + 0.008 * breathe, 1 + 0.012 * breathe, 1 + 0.01 * breathe])
+        SCENE.SET(CINT(b[3]), "rotation", [lean * 0.45 - 18 * work_k - 2 * breathe, 0, 0])
+    ENDIF
+    ' arms: arm_l 4, fore_l 5, hand_l 6, arm_r 7, fore_r 8, hand_r 9, tool 10;
+    ' the left hand rests on the knee while the right one works
+    DIM arm_swing AS DOUBLE = (26 + 16 * run_amt) * amp * swing
+    IF authored THEN
+        arm_swing = ClipSwing(p)
+    ELSE
+        SCENE.SET(CINT(b[4]), "rotation", [arm_swing * (1 - ground_k) + (lean + 12) * ground_k + 2 * breathe, 0, -5 - 3 * amp])
+        SCENE.SET(CINT(b[5]), "rotation", [(14 + 50 * run_amt) * amp + 48 * ground_k, 0, 0])
+    ENDIF
+    DIM q_arm AS ARRAY = QuatEuler(-arm_swing * 0.5 - 2 * breathe, 0, 5 + 2 * amp)
+    DIM q_fore AS ARRAY = QuatEuler((18 + 50 * run_amt) * amp, 0, 0)
+    DIM q_hand AS ARRAY = [0.0, 0.0, 0.0, 1.0]
+    DIM q_tool AS ARRAY = QuatEuler(30, 0, 0)
+    DIM sink AS DOUBLE = 0
+    IF ground_k > 0.001 THEN
+        DIM tg AS MAP = targets{STR$(p)} ?? {"hit": FALSE}
+        DIM fw AS ARRAY = FORWARD(yaws[p])
+        DIM side AS ARRAY = [COS(yaws[p]), 0.0, -SIN(yaws[p])]
+        DIM goal AS ARRAY = pos + fw * IIF(short_tool, 0.45, 0.42) + side * 0.32
+        IF tg{"hit"} ?? FALSE THEN
+            DIM at_x AS DOUBLE = tg{"x"}
+            DIM at_z AS DOUBLE = tg{"z"}
+            DIM gone AS DOUBLE = SQR((at_x - aim_x[p]) ^ 2 + (at_z - aim_z[p]) ^ 2)
+            IF gone > 0.002 ANDALSO gone < 0.5 THEN
+                sweep_x[p] = sweep_x[p] * 0.8 + (at_x - aim_x[p]) / gone * 0.2
+                sweep_z[p] = sweep_z[p] * 0.8 + (at_z - aim_z[p]) / gone * 0.2
+            ENDIF
+            aim_x[p] = at_x
+            aim_z[p] = at_z
+            DIM sn AS DOUBLE = SQR(sweep_x[p] ^ 2 + sweep_z[p] ^ 2)
+            IF sn < 0.000001 THEN
+                sweep_x[p] = side[0]
+                sweep_z[p] = side[2]
+                sn = 1
+            ENDIF
+            ' a short tool scrubs along the way the aim moves, a long one sweeps across
+            DIM stroke AS ARRAY = side + 0.0
+            IF short_tool THEN stroke = [sweep_x[p] / sn, 0.0, sweep_z[p] / sn]
+            DIM at AS ARRAY = [at_x + stroke[0] * SCRUB_REACH(tool$) * scrub, 0.0, at_z + stroke[2] * SCRUB_REACH(tool$) * scrub]
+            goal = goal + (at - goal) * (work_k / ground_k)
+        ENDIF
+        goal[1] = EKVIEW.GROUND_AT(goal[0], goal[2])
+        DIM ik AS MAP = ArmIK(CINT(b[2]), goal, fw, side, ToolLength(tool$) + 0.05)
+        sink = ik{"sink"} * ground_k
+        q_arm = Nlerp(q_arm, ik{"arm"}, ground_k)
+        q_fore = Nlerp(q_fore, ik{"fore"}, ground_k)
+        q_hand = Nlerp(q_hand, ik{"hand"}, ground_k)
+        q_tool = Nlerp(q_tool, [0.0, 0.0, 0.0, 1.0], ground_k)
+    ENDIF
+    IF authored THEN
+        SCENE.SET(CINT(b[0]), "position", [0, -sink, 0])
+        IF short_tool THEN Crawl(p, w, moved, amp)
+    ELSE
+        IF sink > 0 THEN SCENE.SET(CINT(b[1]), "position", [0, 0.95 + bob - sink, 0])
+        ' the legs bend so that the feet stay under the lowered hips
+        DIM bend AS ARRAY = LegBend(0.82 - drop - sink)
+        DIM thigh AS DOUBLE = (34 + 12 * run_amt) * amp * swing
+        DIM knee_l AS DOUBLE = amp * (8 + (50 + 30 * run_amt) * MAX([0, COS(ph)]))
+        DIM knee_r AS DOUBLE = amp * (8 + (50 + 30 * run_amt) * MAX([0, -COS(ph)]))
+        ' legs: thigh_l 11, shin_l 12, foot_l 13, thigh_r 14, shin_r 15, foot_r 16
+        DIM hip_l AS DOUBLE = thigh + bend[0]
+        DIM hip_r AS DOUBLE = -thigh + bend[0]
+        SCENE.SET(CINT(b[11]), "rotation", [hip_l, 0, -3 * work_k])
+        SCENE.SET(CINT(b[12]), "rotation", [-(knee_l + bend[1]), 0, 0])
+        SCENE.SET(CINT(b[13]), "rotation", [-hip_l + knee_l + bend[1], 0, 0])
+        SCENE.SET(CINT(b[14]), "rotation", [hip_r, 0, 3 * work_k])
+        SCENE.SET(CINT(b[15]), "rotation", [-(knee_r + bend[1]), 0, 0])
+        SCENE.SET(CINT(b[16]), "rotation", [-hip_r + knee_r + bend[1], 0, 0])
+    ENDIF
+    SCENE.SET(CINT(b[7]), "quaternion", q_arm)
+    SCENE.SET(CINT(b[8]), "quaternion", q_fore)
+    SCENE.SET(CINT(b[9]), "quaternion", q_hand)
+    SCENE.SET(CINT(b[10]), "quaternion", q_tool)
+    ' building, the tool is put away into the hand
+    IF authored THEN
+        DIM keep AS DOUBLE = CLAMP(1 - 2 * mix_w[p][5], 0, 1)
+        SCENE.SET(CINT(b[10]), "scale", [keep, keep, keep])
+    ENDIF
+    DIM s AS DOUBLE = 0.45 + 0.75 * CLAMP(fill, 0, 1)
+    SCENE.SET(CINT(b[17]), "scale", [s, 0.6 + 0.4 * s, 0.55 + 0.6 * s])
+ENDSUB
+
+' The legs of player p's authored worker while the scrub clip kneels: the
+' kneel at rest; on the move the feet step under the low hips by the way
+' walked, each held where it stands for CRAWL_D of a cycle, thigh and shin
+' by two-bone IK with the knee forward, up and out, the foot flat.
+SUB Crawl(p AS INTEGER, w AS MAP, moved AS DOUBLE, amp AS DOUBLE)
+    IF mix_w[p][4] < 0.001 THEN EXITSUB
+    DIM b AS ARRAY = w{"bones"}
+    IF moved < 0.5 THEN crawl_u[p] = crawl_u[p] + moved / CRAWL_C
+    crawl_u[p] = crawl_u[p] - FLOOR(crawl_u[p])
+    DIM ck AS DOUBLE = CLAMP(amp / GAIT_FULL, 0, 1)
+    DIM leg AS INTEGER = 0
+    IF ck < 0.001 THEN
+        FOR leg = 0 TO 5
+            SCENE.SET(CINT(b[11 + leg]), "quaternion", kneel_q[leg])
+        NEXT leg
+        EXITSUB
+    ENDIF
+    DIM mb AS ARRAY = SCENE.GET(CINT(bodies[p]), "worldmatrix")
+    DIM bx AS ARRAY = Unit([mb[0], mb[1], mb[2]])
+    DIM by AS ARRAY = Unit([mb[4], mb[5], mb[6]])
+    DIM bz AS ARRAY = Unit([mb[8], mb[9], mb[10]])
+    DIM org AS ARRAY = [mb[12], mb[13], mb[14]]
+    DIM mh AS ARRAY = SCENE.GET(CINT(b[1]), "worldmatrix")
+    DIM rh AS ARRAY = [Unit([mh[0], mh[1], mh[2]]), Unit([mh[4], mh[5], mh[6]]), Unit([mh[8], mh[9], mh[10]])]
+    DIM l1 AS DOUBLE = leg_len[0]
+    DIM l2 AS DOUBLE = leg_len[1]
+    FOR leg = 0 TO 1
+        DIM out_s AS DOUBLE = IIF(leg = 0, -1, 1)
+        DIM s AS DOUBLE = crawl_u[p] + 0.5 * leg
+        s = s - FLOOR(s)
+        DIM ahead AS DOUBLE = 0
+        DIM up_by AS DOUBLE = 0
+        IF s < CRAWL_D THEN
+            ahead = CRAWL_C * CRAWL_D * (0.5 - s / CRAWL_D)
+        ELSE
+            DIM q AS DOUBLE = (s - CRAWL_D) / (1 - CRAWL_D)
+            ahead = CRAWL_C * CRAWL_D * (q - 0.5)
+            up_by = CRAWL_LIFT * SIN(MATH.PI * q)
+        ENDIF
+        ' the worker faces -z: the foot's place in the body's frame
+        DIM foot AS ARRAY = org + bx * (out_s * 0.13) + by * (0.1 + up_by) - bz * (0.12 + ahead)
+        DIM hip AS ARRAY = BonePlace(w, 11 + 3 * leg)
+        DIM span AS ARRAY = foot - hip
+        DIM d AS DOUBLE = CLAMP(SQR(DOT(span, span)), ABS(l1 - l2) + 0.01, (l1 + l2) * 0.999)
+        DIM u AS ARRAY = Unit(span)
+        DIM pole AS ARRAY = by * 0.5 - bz * 0.6 + bx * (out_s * 0.6)
+        pole = pole - u * DOT(pole, u)
+        IF DOT(pole, pole) < 0.000001 THEN pole = by + 0
+        DIM along AS DOUBLE = (l1 * l1 - l2 * l2 + d * d) / (2 * d)
+        DIM knee AS ARRAY = hip + u * along + Unit(pole) * SQR(MAX([l1 * l1 - along * along, 0]))
+        foot = hip + u * d
+        DIM rt AS ARRAY = Frame(Unit(hip - knee), bx)
+        DIM rs AS ARRAY = Frame(Unit(knee - foot), bx)
+        SCENE.SET(CINT(b[11 + 3 * leg]), "quaternion", Nlerp(kneel_q[3 * leg], LocalQuat(rh, rt), ck))
+        SCENE.SET(CINT(b[12 + 3 * leg]), "quaternion", Nlerp(kneel_q[3 * leg + 1], LocalQuat(rt, rs), ck))
+        SCENE.SET(CINT(b[13 + 3 * leg]), "quaternion", Nlerp(kneel_q[3 * leg + 2], LocalQuat(rs, [bx, by, bz]), ck))
+    NEXT leg
+ENDSUB
+
+' The clips of player p's authored worker for this frame: the shares
+' idle, walk, run, carry, work and build eased toward the state (the gait
+' by speed, carry instead of walk and run when the load is nearly full, the
+' tool's work clip while it is used or, with a short tool, while he stands
+' (he kneels by it), build in build mode), the gaits at the
+' place of the way walked, the work clip in time with the scrub of the arm,
+' idle and build with the scene clock.
+SUB PlayMix(p AS INTEGER, w AS MAP, tool$ AS STRING, dt AS DOUBLE, moved AS DOUBLE, amp AS DOUBLE, run_amt AS DOUBLE, work_k AS DOUBLE, fill AS DOUBLE)
+    DIM loaded AS BOOLEAN = fill >= LOADED_AT
+    DIM kneel AS DOUBLE = IIF(ToolLength(tool$) < 0.7, 1.0, 0.0)
+    ' a short tool keeps him low while he moves on with it: the legs shuffle (Crawl)
+    DIM gait AS DOUBLE = CLAMP(amp / GAIT_FULL, 0, 1) * (1 - work_k * kneel)
+    DIM want AS ARRAY = ZEROS([6])
+    IF loaded THEN
+        want[3] = gait
+    ELSE
+        want[1] = gait * (1 - run_amt)
+        want[2] = gait * run_amt
+    ENDIF
+    want[5] = (1 - gait) * (1 - work_k) * building[p]
+    want[4] = (1 - gait) * work_k + (1 - gait) * (1 - work_k) * (1 - building[p]) * kneel
+    want[0] = MAX([1 - SUM(want), 0])
+    DIM mw AS ARRAY = mix_w[p]
+    mw = mw + (want - mw) * CLAMP(dt * MIX_RATE, 0, 1)
+    mix_still[p] = IIF(MAX(ABS(want - mw)) < 0.002, 1, 0)
+    IF mix_still[p] = 1 THEN mw = want + 0
+    mix_w[p] = mw
+    DIM stride AS DOUBLE = IIF(loaded, EKASSET.STRIDE("carry"), EKASSET.STRIDE("walk") * (1 - run_amt) + EKASSET.STRIDE("run") * run_amt)
+    IF moved < 0.5 THEN gait_u[p] = gait_u[p] + moved / stride
+    gait_u[p] = gait_u[p] - FLOOR(gait_u[p])
+    DIM work$ AS STRING = IIF(tool$ = "vacuum", "vacuum", IIF(ToolLength(tool$) < 0.7, "scrub", "sweep"))
+    DIM names AS ARRAY = ["idle", "walk", "run", "carry", work$, "build"]
+    DIM clips AS MAP = worker_tp{"clips"}
+    DIM anims AS ARRAY = []
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO 5
+        IF mw[k] > 0.001 THEN
+            DIM c AS MAP = clips{names[k]}
+            DIM dur AS DOUBLE = c{"duration"}
+            IF k = 0 ORELSE k = 5 THEN
+                anims = APPEND(anims, [{"clip": c{"code"}, "weight": mw[k], "offset": p * 1.3}])
+            ELSE
+                DIM u AS DOUBLE = IIF(k = 4, use_t[p] * StrokeRate(tool$) / (2 * MATH.PI), gait_u[p])
+                anims = APPEND(anims, [{"clip": IIF(k = 4 ANDALSO kneel > 0, crawl_clip, c{"code"}), "weight": mw[k], "speed": 0, "offset": (u - FLOOR(u)) * dur}])
+            ENDIF
+        ENDIF
+    NEXT k
+    SCENE.SET(CINT(w{"bones"}[0]), "position", [0, 0, 0])
+    SCENE.SET(CINT(w{"top"}), "animations", anims)
+ENDSUB
+
+' The forward swing of the left upper arm the gait clips of player p show
+' now, by their shares.
+FUNC ClipSwing(p AS INTEGER) AS DOUBLE
+    DIM mw AS ARRAY = mix_w[p]
+    DIM at AS INTEGER = INT(gait_u[p] * SWING_N) MOD SWING_N
+    RETURN mw[1] * swings{"walk"}[at] + mw[2] * swings{"run"}[at] + mw[3] * swings{"carry"}[at]
+ENDFUNC
+
+' The right arm of the rig from the spine bone, as it stands now, to a
+' tool whose working end is tool_len below the hand on goal: {"arm",
+' "fore", "hand"} as turns relative to their parents, and "sink", how far
+' the hips must go down for arm and tool to reach the goal. The tool leans
+' from the hand toward the goal, its head across the reach; the elbow
+' points out and back.
+FUNC ArmIK(spine AS INTEGER, goal AS ARRAY, fw AS ARRAY, side AS ARRAY, tool_len AS DOUBLE) AS MAP
+    DIM m AS ARRAY = SCENE.GET(spine, "worldmatrix")
+    DIM cx AS ARRAY = [m[0], m[1], m[2]]
+    DIM cy AS ARRAY = [m[4], m[5], m[6]]
+    DIM cz AS ARRAY = [m[8], m[9], m[10]]
+    DIM sh AS ARRAY = [m[12], m[13], m[14]] + cx * 0.235 + cy * 0.33
+    DIM rs AS ARRAY = [Unit(cx), Unit(cy), Unit(cz)]
+    DIM up_len AS DOUBLE = 0.27
+    DIM fore_len AS DOUBLE = 0.24
+    DIM span AS DOUBLE = (up_len + fore_len) * 0.97 + tool_len
+    ' lower the shoulder until arm and tool span the way to the goal
+    DIM hd AS DOUBLE = SQR((sh[0] - goal[0]) ^ 2 + (sh[2] - goal[2]) ^ 2)
+    DIM vd AS DOUBLE = sh[1] - goal[1]
+    DIM sink AS DOUBLE = 0
+    IF hd < span THEN
+        sink = CLAMP(vd - SQR(span * span - hd * hd), 0, MAX_SINK)
+    ELSE
+        sink = MAX_SINK
+    ENDIF
+    sh[1] = sh[1] - sink
+    ' the wrist: on the circle where a sphere of a bent arm round the
+    ' shoulder meets one of tool_len round the goal, up and out to the side
+    DIM to_goal AS ARRAY = goal - sh
+    DIM dist AS DOUBLE = SQR(DOT(to_goal, to_goal))
+    DIM ax AS ARRAY = Unit(to_goal)
+    DIM arm_r AS DOUBLE = CLAMP(dist - tool_len, 0.4, 0.97 * (up_len + fore_len))
+    arm_r = MAX([arm_r, MIN([(up_len + fore_len) * 0.99, tool_len - dist + 0.01])])
+    DIM along AS DOUBLE = (arm_r * arm_r - tool_len * tool_len + dist * dist) / (2 * MAX([dist, 0.001]))
+    DIM ring AS DOUBLE = SQR(MAX([arm_r * arm_r - along * along, 0]))
+    DIM lift AS ARRAY = [0.0, 1.0, 0.0] + side * 0.8
+    lift = lift - ax * DOT(lift, ax)
+    IF DOT(lift, lift) < 0.000001 THEN lift = fw + 0
+    lift = Unit(lift)
+    DIM wrist AS ARRAY = sh + ax * along + lift * ring
+    DIM flat AS ARRAY = [to_goal[0], 0.0, to_goal[2]]
+    IF DOT(flat, flat) < 0.000001 THEN flat = fw + 0
+    DIM across AS ARRAY = Unit(CrossV(Unit(flat), [0.0, 1.0, 0.0]))
+    DIM rt AS ARRAY = Frame(Unit(wrist - goal), across)
+    ' the head sits 0.02 behind the hand's axis
+    wrist = wrist + rt[2] * 0.02
+    DIM to_w AS ARRAY = wrist - sh
+    DIM dw AS DOUBLE = MIN([SQR(DOT(to_w, to_w)), (up_len + fore_len) * 0.999])
+    DIM uw AS ARRAY = Unit(to_w)
+    DIM x1 AS DOUBLE = (up_len * up_len - fore_len * fore_len + dw * dw) / (2 * MAX([dw, 0.001]))
+    DIM h1 AS DOUBLE = SQR(MAX([up_len * up_len - x1 * x1, 0]))
+    DIM pole AS ARRAY = side * 0.7 - fw * 0.5 - [0.0, 0.2, 0.0]
+    pole = pole - uw * DOT(pole, uw)
+    IF DOT(pole, pole) < 0.000001 THEN pole = side + 0
+    DIM elbow AS ARRAY = sh + uw * x1 + Unit(pole) * h1
+    wrist = sh + uw * dw
+    DIM ra AS ARRAY = Frame(Unit(sh - elbow), across)
+    DIM rf AS ARRAY = Frame(Unit(elbow - wrist), across)
+    RETURN {"arm": LocalQuat(rs, ra), "fore": LocalQuat(ra, rf), "hand": LocalQuat(rf, rt), "sink": sink}
+ENDFUNC
+
+' Axes [x, y, z] of a bone whose y points along y_dir and whose x lies as
+' near x_ref as it can.
+FUNC Frame(y_dir AS ARRAY, x_ref AS ARRAY) AS ARRAY
+    DIM x AS ARRAY = x_ref - y_dir * DOT(x_ref, y_dir)
+    IF DOT(x, x) < 0.000001 THEN x = CrossV(y_dir, [0.0, 0.0, 1.0])
+    x = Unit(x)
+    RETURN [x, y_dir, CrossV(x, y_dir)]
+ENDFUNC
+
+' The turn of a child with axes child, below a parent with axes parent.
+FUNC LocalQuat(parent AS ARRAY, child AS ARRAY) AS ARRAY
+    DIM px AS ARRAY = parent[0]
+    DIM py AS ARRAY = parent[1]
+    DIM pz AS ARRAY = parent[2]
+    DIM c0 AS ARRAY = child[0]
+    DIM c1 AS ARRAY = child[1]
+    DIM c2 AS ARRAY = child[2]
+    RETURN Quat([DOT(px, c0), DOT(py, c0), DOT(pz, c0)], [DOT(px, c1), DOT(py, c1), DOT(pz, c1)], [DOT(px, c2), DOT(py, c2), DOT(pz, c2)])
+ENDFUNC
+
+' The quaternion of "rotation" [x, y, z] in degrees (Rx * Ry * Rz).
+FUNC QuatEuler(x AS DOUBLE, y AS DOUBLE, z AS DOUBLE) AS ARRAY
+    DIM hx AS DOUBLE = RADIANS(x) / 2
+    DIM hy AS DOUBLE = RADIANS(y) / 2
+    DIM hz AS DOUBLE = RADIANS(z) / 2
+    RETURN QMul(QMul([SIN(hx), 0.0, 0.0, COS(hx)], [0.0, SIN(hy), 0.0, COS(hy)]), [0.0, 0.0, SIN(hz), COS(hz)])
+ENDFUNC
+
+FUNC QMul(a AS ARRAY, b AS ARRAY) AS ARRAY
+    RETURN [a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0], a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]]
+ENDFUNC
+
+FUNC Nlerp(a AS ARRAY, b AS ARRAY, t AS DOUBLE) AS ARRAY
+    DIM bb AS ARRAY = IIF(DOT(a, b) < 0, b * -1, b)
+    DIM r AS ARRAY = a * (1 - t) + bb * t
+    RETURN r / SQR(DOT(r, r))
+ENDFUNC
+
+' The working end of player p's tool as drawn: LENGTH below the tool bone.
+EXPORT FUNC TOOL_HEAD(p AS INTEGER) AS ARRAY
+    DIM m AS ARRAY = SCENE.GET(CINT(workers[p]{"bones"}[10]), "worldmatrix")
+    RETURN [m[12], m[13], m[14]] - [m[4], m[5], m[6]] * ToolLength(TOOL_MODEL(p))
+ENDFUNC
+
+' The forward turn of the thigh and the bend of the knee that bring the
+' ankle straight below the hip at the height given (metres, hip joint to ankle).
+FUNC LegBend(reach_y AS DOUBLE) AS ARRAY
+    DIM l1 AS DOUBLE = 0.42
+    DIM l2 AS DOUBLE = 0.4
+    DIM h AS DOUBLE = CLAMP(reach_y, 0.3, l1 + l2 - 0.0001)
+    DIM knee AS DOUBLE = DEGREES(ACOS(CLAMP((h * h - l1 * l1 - l2 * l2) / (2 * l1 * l2), -1, 1)))
+    DIM hip AS DOUBLE = DEGREES(ACOS(CLAMP((l1 * l1 + h * h - l2 * l2) / (2 * l1 * h), -1, 1)))
+    RETURN [hip, knee]
+ENDFUNC
+
+' The camera place want, turned round the head by up to 40 degrees or
+' raised, when a depot body is closer to it than ESCAPE_CLEAR and the worker
+' stands clear: of the tries with an open view from pivot, the one farthest
+' from the depot bodies, a turn like the last one first among equals; want
+' as it is when no try gets 0.2 m farther away.
+FUNC Escape(head AS ARRAY, pivot AS ARRAY, want AS ARRAY) AS ARRAY
+    IF EKVIEW.BOX_GAP(pivot) < CAM_CLEAR THEN RETURN want
+    DIM gap0 AS DOUBLE = EKVIEW.BOX_GAP(want)
+    IF gap0 >= ESCAPE_CLEAR THEN RETURN want
+    DIM off AS ARRAY = want - head
+    DIM best AS ARRAY = want
+    DIM best_score AS DOUBLE = gap0 + 0.2
+    DIM best_turn AS DOUBLE = esc_turn
+    DIM tries AS ARRAY = [[20, 0], [-20, 0], [30, 0], [-30, 0], [40, 0], [-40, 0], [0, 0.5], [0, 1.0]]
+    DIM t AS VARIANT
+    FOR EACH t IN tries
+        DIM ca AS DOUBLE = COS(RADIANS(t[0]))
+        DIM sa AS DOUBLE = SIN(RADIANS(t[0]))
+        DIM cand AS ARRAY = head + [off[0] * ca + off[2] * sa, off[1] + t[1], off[2] * ca - off[0] * sa]
+        DIM g AS DOUBLE = MIN([EKVIEW.BOX_GAP(cand), ESCAPE_CLEAR]) - IIF(t[0] * esc_turn > 0, 0, 0.05)
+        IF g > best_score ANDALSO EKVIEW.ROOM(pivot, cand) >= 0.9 THEN
+            best = cand
+            best_score = g
+            best_turn = IIF(t[0] = 0, esc_turn, t[0])
+        ENDIF
+    NEXT t
+    esc_turn = best_turn
+    RETURN best
+ENDFUNC
+
+' p pulled along the line from pivot until it keeps CAM_CLEAR from every
+' depot body; p as it is when the pivot itself stands closer.
+FUNC Clear(pivot AS ARRAY, p AS ARRAY) AS ARRAY
+    IF EKVIEW.BOX_GAP(pivot) < CAM_CLEAR ORELSE EKVIEW.BOX_GAP(p) >= CAM_CLEAR THEN RETURN p
+    DIM t AS DOUBLE = 1
+    DO WHILE t > 0.25 ANDALSO EKVIEW.BOX_GAP(pivot + (p - pivot) * t) < CAM_CLEAR
+        t = t - 0.075
+    LOOP
+    RETURN pivot + (p - pivot) * t
+ENDFUNC
+
+' The camera of player p: behind and over the shoulder of the worker, or at
+' the eyes with only the tool in the picture.
+EXPORT SUB VIEW(p AS INTEGER, view$ AS STRING, dt AS DOUBLE)
+    DIM pos AS ARRAY = SCENE.GET(CINT(nodes[p]), "position") + [0, lifts[p], 0]
+    DIM yaw AS DOUBLE = yaws[p]
+    DIM pitch AS DOUBLE = pitches[p]
+    DIM fx AS DOUBLE = -SIN(yaw)
+    DIM fz AS DOUBLE = -COS(yaw)
+    DIM rx AS DOUBLE = COS(yaw)
+    DIM rz AS DOUBLE = -SIN(yaw)
+    DIM look AS ARRAY = [fx * COS(pitch), SIN(pitch), fz * COS(pitch)]
+    DIM w AS MAP = workers[p]
+    DIM snap AS BOOLEAN = view$ <> cam_view$
+    cam_view$ = view$
+    IF view$ = "tool" THEN
+        SCENE.SET(w{"mesh"}, "visible", FALSE)
+        DIM u AS DOUBLE = use_amt[p]
+        DIM tool$ AS STRING = TOOL_MODEL(p)
+        ' short tools are used on the knees: the eyes go down while working
+        DIM kneel AS DOUBLE = u * IIF(ToolLength(tool$) < 0.7, 0.62, 0.18)
+        DIM bob AS DOUBLE = 0.025 * amps[p] * ABS(SIN(phases[p]))
+        DIM at AS ARRAY = [pos[0], pos[1] + 1.62 - kneel + bob, pos[2]]
+        cam_pos = at
+        cam_look = at + look * 4
+        ray_dir = look + 0
+        ' while the tool works the eyes go to its working end, which the aim
+        ' keeps within reach; otherwise they look where the player looks
+        IF p = 0 ANDALSO (target{"hit"} ?? FALSE) ANDALSO u > 0 THEN
+            DIM to_end AS ARRAY = Unit([target{"x"}, target{"y"} ?? 0, target{"z"}] - at)
+            cam_look = at + Unit(look * (1 - u) + to_end * u) * 4
+        ENDIF
+        ray_from = [pos[0], pos[1] + 1.62 + bob, pos[2]]
+        SCENE.SET(eye, "position", cam_pos)
+        SCENE.SET(eye, "lookat", cam_look)
+        IF tool$ <> first_tool_name$ THEN
+            SCENE.SET(first_tool, "geometry", EKMODEL.TOOL_GEOMETRY(tool$))
+            first_tool_name$ = tool$
+        ENDIF
+        HeldTool(p, at, Unit(cam_look - at), [rx, 0, rz], tool$, u)
+        EXITSUB
+    ENDIF
+    SCENE.SET(w{"mesh"}, "visible", TRUE)
+    SCENE.SET(first_tool, "visible", FALSE)
+    SCENE.SET(first_arm, "visible", FALSE)
+    DIM head AS ARRAY = [pos[0], pos[1] + 1.5, pos[2]]
+    ' the camera rises as the player looks down, and stays behind the worker
+    DIM dist AS DOUBLE = 3.6
+    DIM elev AS DOUBLE = CLAMP(0.3 - pitch * 0.5, 0.12, 0.55)
+    DIM want AS ARRAY = head - [fx, 0, fz] * (dist * COS(elev)) + [0, dist * SIN(elev), 0] + [rx, 0, rz] * 0.62
+    DIM chest AS ARRAY = [pos[0], pos[1] + 0.9, pos[2]] + [rx, 0, rz] * 0.3
+    DIM pivot AS ARRAY = chest
+    ' pull in only when the view is blocked along its whole width: a post or
+    ' a rail that one of the side rays passes is left in the picture. When
+    ' blocked (a roof, a wall), a flatter place and the other shoulder are
+    ' tried first and the one with the most room is kept
+    DIM side AS ARRAY = [rx, 0, rz] * 0.35
+    DIM room AS DOUBLE = Room3(chest, want, side)
+    IF room < 0.9 THEN
+        DIM tries AS ARRAY = [[0.12, 0.62], [elev, -0.62], [0.12, -0.62]]
+        DIM t AS VARIANT
+        FOR EACH t IN tries
+            DIM alt AS ARRAY = head - [fx, 0, fz] * (dist * COS(t[0])) + [0, dist * SIN(t[0]), 0] + [rx, 0, rz] * t[1]
+            DIM alt_chest AS ARRAY = [pos[0], pos[1] + 0.9, pos[2]] + [rx, 0, rz] * (0.3 * SGN(t[1]))
+            DIM alt_room AS DOUBLE = Room3(alt_chest, alt, side)
+            IF alt_room > room + 0.1 THEN
+                want = alt
+                pivot = alt_chest
+                room = alt_room
+            ENDIF
+        NEXT t
+    ENDIF
+    ' with less than 1.5 m left, a close place over the shoulder with more room, at
+    ' head height, higher as the player looks down, instead of one behind the back;
+    ' the shoulder of the last frame keeps it while the other is not clearly roomier
+    IF room * dist < 1.5 THEN
+        DIM best_room AS DOUBLE = -1
+        DIM best_side AS DOUBLE = shoulder_side
+        DIM s_try AS VARIANT
+        FOR EACH s_try IN [[0.55, 0.22 + MIN([MAX([-pitch, 0]) * 0.9, 0.5])], [-0.55, 0.22 + MIN([MAX([-pitch, 0]) * 0.9, 0.5])], [0.55, 0.22], [-0.55, 0.22]]
+            DIM shoulder AS ARRAY = head + [rx, 0, rz] * s_try[0] + [0, s_try[1], 0]
+            IF NOT EKVIEW.IN_BOX(shoulder) THEN
+                DIM close AS ARRAY = shoulder - [fx, 0, fz] * 1.2
+                DIM s_room AS DOUBLE = EKVIEW.ROOM(shoulder, close)
+                DIM s_score AS DOUBLE = s_room + IIF(s_try[0] * shoulder_side > 0, 0.15, 0)
+                IF s_score > best_room + 0.05 THEN
+                    best_room = s_score
+                    best_side = SGN(s_try[0])
+                    want = shoulder + (close - shoulder) * MAX([s_room - 0.08, 0])
+                    pivot = shoulder
+                ENDIF
+            ENDIF
+        NEXT s_try
+        shoulder_side = best_side
+        room = 1
+    ENDIF
+    IF room < 1 THEN want = pivot + (want - pivot) * room
+    IF want[1] < 0.6 THEN want[1] = 0.6
+    want = Clear(pivot, Escape(head, pivot, want))
+    DIM aim_at AS ARRAY = head + look * 6 + [rx, 0, rz] * 0.3
+    DIM share AS DOUBLE = 1 - EXP(-dt * 9)
+    IF snap THEN share = 1
+    ' round the head, not through it: bearing, distance and height ease apart
+    DIM off_now AS ARRAY = cam_pos - head
+    DIM off_want AS ARRAY = want - head
+    DIM bear AS DOUBLE = ATAN2(off_now[0], off_now[2])
+    DIM turn AS DOUBLE = ATAN2(off_want[0], off_want[2]) - bear
+    IF turn > MATH.PI THEN turn = turn - 2 * MATH.PI
+    IF turn < -MATH.PI THEN turn = turn + 2 * MATH.PI
+    DIM reach_now AS DOUBLE = SQR(off_now[0] * off_now[0] + off_now[2] * off_now[2])
+    DIM reach_h AS DOUBLE = reach_now + (SQR(off_want[0] * off_want[0] + off_want[2] * off_want[2]) - reach_now) * share
+    bear = bear + turn * share
+    cam_pos = head + [SIN(bear) * reach_h, off_now[1] + (off_want[1] - off_now[1]) * share, COS(bear) * reach_h]
+    ' a camera that would pass through a depot on its way cuts to the new place
+    IF EKVIEW.BOX_ROOM(pivot, cam_pos) < 1 THEN cam_pos = want + 0
+    cam_pos = EKVIEW.KEEP_IN(Clear(pivot, cam_pos))
+    cam_look = cam_look + (aim_at - cam_look) * share
+    aim_look = cam_look + 0
+    ' the picture looks down no steeper than VIEW_PITCH_MIN and keeps
+    ' the helmet inside its top; the aim ray keeps the look of the player
+    DIM to_look AS ARRAY = cam_look - cam_pos
+    DIM top AS ARRAY = head + [0, 0.35, 0] - cam_pos
+    DIM look_h AS DOUBLE = MAX([SQR(to_look[0] * to_look[0] + to_look[2] * to_look[2]), 0.001])
+    DIM view_pitch AS DOUBLE = ATAN2(to_look[1], look_h)
+    DIM low_pitch AS DOUBLE = MAX([ATAN2(top[1], MAX([SQR(top[0] * top[0] + top[2] * top[2]), 0.001])) - RADIANS(HALF_FOV - 4), VIEW_PITCH_MIN])
+    IF view_pitch < low_pitch THEN cam_look = cam_pos + [to_look[0], look_h * TAN(low_pitch), to_look[2]]
+    DIM off AS ARRAY = cam_pos - head
+    DIM off_d AS DOUBLE = SQR(off[0] * off[0] + off[1] * off[1] + off[2] * off[2])
+    DIM seen_look AS ARRAY = cam_look - cam_pos
+    cam_seen = {"distance": off_d, "elev": ASIN(CLAMP(off[1] / MAX([off_d, 0.000001]), -1, 1)), "pitch": ATAN2(seen_look[1], MAX([SQR(seen_look[0] * seen_look[0] + seen_look[2] * seen_look[2]), 0.001]))}
+    SCENE.SET(eye, "position", cam_pos)
+    SCENE.SET(eye, "lookat", cam_look)
+ENDSUB
+
+EXPORT FUNC EYE_RAY() AS MAP
+    DIM d AS ARRAY = aim_look - cam_pos
+    DIM size AS DOUBLE = SQR(d[0] * d[0] + d[1] * d[1] + d[2] * d[2])
+    IF cam_view$ = "tool" THEN RETURN {"origin": ray_from + 0, "direction": ray_dir + 0}
+    RETURN {"origin": cam_pos + 0, "direction": d / size}
+ENDFUNC
+
+' Where a point of the world lands in the picture of the camera as last
+' placed: [x, y, in_front], from the centre in half picture heights, y up,
+' x from -aspect to aspect; in_front is FALSE behind the camera.
+EXPORT FUNC SCREEN_POINT(pt AS ARRAY) AS ARRAY
+    DIM fwd AS ARRAY = Unit(cam_look - cam_pos)
+    DIM right AS ARRAY = Unit(CROSS(fwd, [0, 1, 0]))
+    DIM up AS ARRAY = CROSS(right, fwd)
+    DIM v AS ARRAY = pt - cam_pos
+    DIM depth AS DOUBLE = DOT(v, fwd)
+    IF depth <= 0.01 THEN RETURN [0, 0, FALSE]
+    DIM k AS DOUBLE = 1 / (depth * TAN(RADIANS(HALF_FOV)))
+    RETURN [DOT(v, right) * k, DOT(v, up) * k, TRUE]
+ENDFUNC
+
+' Where the tool should touch the ground in the tool view: the aim of the
+' frame before, from EKLOOP.
+DIM target AS MAP = {"hit": FALSE}
+DIM ARM_LEN AS DOUBLE = 0.58
+DIM ray_dir AS ARRAY = [0.0, -1.0, 0.0]
+DIM targets AS MAP = {}
+
+EXPORT SUB TARGET_OF(p AS INTEGER, aim AS MAP)
+    targets{STR$(p)} = aim
+ENDSUB
+
+EXPORT SUB TARGET(aim AS MAP)
+    target = aim
+    targets{"0"} = aim
+ENDSUB
+
+' From the grip to the working end, in metres.
+FUNC ToolLength(tool$ AS STRING) AS DOUBLE
+    RETURN EKTOOL.LENGTH(tool$)
+ENDFUNC
+
+EXPORT FUNC SCRUB_REACH(tool$ AS STRING) AS DOUBLE
+    IF ToolLength(tool$) < 0.7 THEN RETURN SCRUB_M
+    RETURN IIF(tool$ = "vacuum", NOZZLE_M, SWEEP_M)
+ENDFUNC
+
+FUNC StrokeRate(tool$ AS STRING) AS DOUBLE
+    RETURN IIF(ToolLength(tool$) < 0.7, SCRUB_RATE, SWEEP_RATE)
+ENDFUNC
+
+' The quaternion [x, y, z, w] of the turn whose columns are the axes ax, ay, az.
+FUNC Quat(ax AS ARRAY, ay AS ARRAY, az AS ARRAY) AS ARRAY
+    DIM tr AS DOUBLE = ax[0] + ay[1] + az[2]
+    DIM s AS DOUBLE = 0
+    IF tr > 0 THEN
+        s = SQR(tr + 1) * 2
+        RETURN [(ay[2] - az[1]) / s, (az[0] - ax[2]) / s, (ax[1] - ay[0]) / s, s / 4]
+    ENDIF
+    IF ax[0] > ay[1] ANDALSO ax[0] > az[2] THEN
+        s = SQR(1 + ax[0] - ay[1] - az[2]) * 2
+        RETURN [s / 4, (ay[0] + ax[1]) / s, (az[0] + ax[2]) / s, (ay[2] - az[1]) / s]
+    ENDIF
+    IF ay[1] > az[2] THEN
+        s = SQR(1 + ay[1] - ax[0] - az[2]) * 2
+        RETURN [(ay[0] + ax[1]) / s, s / 4, (az[1] + ay[2]) / s, (az[0] - ax[2]) / s]
+    ENDIF
+    s = SQR(1 + az[2] - ax[0] - ay[1]) * 2
+    RETURN [(az[0] + ax[2]) / s, (az[1] + ay[2]) / s, s / 4, (ax[1] - ay[0]) / s]
+ENDFUNC
+
+FUNC Unit(v AS ARRAY) AS ARRAY
+    DIM n AS DOUBLE = SQR(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
+    IF n < 0.000001 THEN RETURN [0.0, 1.0, 0.0]
+    RETURN v / n
+ENDFUNC
+
+FUNC CrossV(a AS ARRAY, b AS ARRAY) AS ARRAY
+    RETURN [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+ENDFUNC
+
+' The tool in the first person: the shoulder low on the right of the eyes,
+' the arm reaching from it, the working end on the aimed ground, scrubbing
+' across while the tool is used. The aim lies within ARM_REACH, so arm and
+' tool reach it at their own length.
+SUB HeldTool(p AS INTEGER, at AS ARRAY, look AS ARRAY, right AS ARRAY, tool$ AS STRING, u AS DOUBLE)
+    DIM up AS ARRAY = CrossV(right, look)
+    DIM shoulder AS ARRAY = at + right * 0.3 - up * 0.36 + look * 0.02
+    DIM goal AS ARRAY = at + look * 1.4 - up * 0.6
+    IF target{"hit"} ?? FALSE THEN goal = [target{"x"}, (target{"y"} ?? 0) + 0.02, target{"z"}]
+    DIM flat AS ARRAY = Unit([look[0], 0, look[2]])
+    DIM side AS ARRAY = Unit([right[0], 0, right[2]])
+    DIM t AS DOUBLE = use_t[p] * StrokeRate(tool$)
+    goal = goal + side * (MAX([0.09, SCRUB_REACH(tool$)]) * SIN(t) * u) + flat * (0.04 * COS(t * 2) * u)
+    ' the hand stays in front of the shoulder, at most an arm away
+    goal[1] = goal[1] + 0.08 * (1 - u)
+    DIM span AS ARRAY = goal - shoulder
+    DIM d AS DOUBLE = SQR(span[0] * span[0] + span[1] * span[1] + span[2] * span[2])
+    DIM a AS ARRAY = Unit(span)
+    DIM len0 AS DOUBLE = ToolLength(tool$)
+    ' a goal beyond the arm draws the shoulder after it, as a lean
+    DIM lean_in AS DOUBLE = CLAMP(d - len0 - ARM_LEN, 0, 0.4)
+    shoulder = shoulder + a * lean_in
+    d = d - lean_in
+    DIM reach AS DOUBLE = CLAMP(d - len0, 0.22, ARM_LEN)
+    DIM hand AS ARRAY = shoulder + a * reach
+    first_tip = hand + a * len0
+    ' tool axes: working end along -y, working face along -z, toward the ground
+    DIM ty AS ARRAY = a * -1
+    DIM wup AS ARRAY = [0.0, 1.0, 0.0]
+    DIM tz AS ARRAY = Unit(wup - ty * (wup[0] * ty[0] + wup[1] * ty[1] + wup[2] * ty[2]))
+    IF ABS(ty[1]) > 0.98 THEN tz = flat * -1
+    DIM tx AS ARRAY = CrossV(ty, tz)
+    SCENE.SET(first_tool, "position", hand)
+    SCENE.SET(first_tool, "quaternion", Quat(tx, ty, tz))
+    SCENE.SET(first_tool, "scale", [1, 1, 1])
+    SCENE.SET(first_tool, "visible", TRUE)
+    ' the arm runs from the hand back past the shoulder, out of the picture
+    DIM back AS ARRAY = shoulder - a * 0.25 - up * 0.1
+    DIM sleeve AS ARRAY = back - hand
+    DIM ay AS ARRAY = Unit(sleeve)
+    DIM az AS ARRAY = Unit(CrossV(right, ay))
+    DIM ax AS ARRAY = CrossV(ay, az)
+    SCENE.SET(first_arm, "position", hand)
+    SCENE.SET(first_arm, "quaternion", Quat(ax, ay, az))
+    SCENE.SET(first_arm, "visible", TRUE)
+ENDSUB
+
+' The working end of the tool in the first person, in the world, as last drawn.
+EXPORT FUNC FIRST_TIP() AS ARRAY
+    RETURN first_tip + 0
+ENDFUNC
+
+' The first-person tool and arm nodes, [tool, arm].
+EXPORT FUNC FIRST_NODES() AS ARRAY
+    RETURN [first_tool, first_arm]
+ENDFUNC
+
+' The third-person camera as last placed: {"distance" from the head,
+' "elev" above it and "pitch" of its view, in radians}.
+EXPORT FUNC CAMERA_SEEN() AS MAP
+    RETURN {"distance": cam_seen{"distance"}, "elev": cam_seen{"elev"}, "pitch": cam_seen{"pitch"} ?? 0.0}
+ENDFUNC
+
+' The share of the way from a to b that is free, the best of three rays
+' side by side; a depot body on the middle one bounds it whatever the
+' side rays see.
+FUNC Room3(a AS ARRAY, b AS ARRAY, side AS ARRAY) AS DOUBLE
+    DIM mid AS DOUBLE = EKVIEW.ROOM(a, b)
+    IF mid >= 1 THEN RETURN mid
+    RETURN MIN([MAX([mid, EKVIEW.ROOM(a + side, b + side), EKVIEW.ROOM(a - side, b - side)]), EKVIEW.BOX_ROOM(a, b)])
+ENDFUNC
+
+' How far from the feet the tool of player p works the ground, by
+' EKTOOL.ARM_REACH.
+EXPORT FUNC ARM_REACH(p AS INTEGER) AS DOUBLE
+    RETURN EKTOOL.ARM_REACH(p)
+ENDFUNC

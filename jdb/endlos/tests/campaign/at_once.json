@@ -1,0 +1,7 @@
+{
+  "id": "at_once", "title": "Probe", "mechanics": ["sorter", "compactor", "fill", "regrow", "hidden"],
+  "entries": [
+    {"id": "check-mini", "file": "tasks/check-mini.json", "unlock": {"stars": 0}},
+    {"id": "check-b", "file": "tasks/check-b.json", "unlock": {"stars": 1}}
+  ]
+}

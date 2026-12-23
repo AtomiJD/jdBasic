@@ -1,0 +1,8 @@
+{
+  "id": "unlock_falls", "title": "Probe", "mechanics": ["sorter", "compactor", "fill", "regrow", "hidden"],
+  "entries": [
+    {"id": "check-mini", "file": "tasks/check-mini.json", "unlock": {"stars": 0}},
+    {"id": "camp-02", "file": "tasks/campaign/camp-02.json", "unlock": {"stars": 2}},
+    {"id": "camp-03", "file": "tasks/campaign/camp-03.json", "unlock": {"stars": 1}}
+  ]
+}

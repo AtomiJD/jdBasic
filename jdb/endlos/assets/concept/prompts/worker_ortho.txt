@@ -1,0 +1,5 @@
+Use the attached character sheet as the design. Redraw this same worker as a clean orthographic model sheet for a 3D modeller: exactly three views in one row, FRONT, LEFT SIDE (facing left), BACK, all at exactly the same scale and aligned on the same ground line and the same top line, no perspective, flat even lighting with simple two-tone toon shading and clean dark outlines, plain flat light grey background.
+Pose: relaxed A-pose, arms hanging about 20 degrees away from the body so the arm, glove and torso silhouettes do not overlap, palms facing the thighs, feet a little apart.
+Keep: yellow hard hat with brim and centre ridge, short brown hair, friendly face with brown eyes and a soft smile, blue work shirt with rolled sleeves, orange hi-vis vest with two horizontal silver reflective bands and vertical bands over the shoulders, grey work gloves with cuffs, dark blue cargo work trousers with side pockets, brown leather work boots with thick soles.
+Proportions: chunky and appealing, about 5 heads tall including the hat, slightly big hands and boots.
+No text, no labels, no measurement lines.

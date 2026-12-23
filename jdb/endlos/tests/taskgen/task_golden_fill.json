@@ -1,0 +1,37 @@
+{
+  "id": "check-b",
+  "title": "Prüfaufgabe B: Blumenbeet anlegen",
+  "mode": "fill",
+  "field": {"cells": [64, 64], "cell_size": 0.25, "origin": [-8, -8], "total": 24000, "distribution": "rings", "seed": 7, "max_height": 0.45, "finds": 4},
+  "materials": [
+    {"id": "soil",    "name": "Gartenerde",   "value": 0.02, "color": [92, 64, 44],   "share": 0.7, "mass": 0.5},
+    {"id": "compost", "name": "Kompost",      "value": 0.03, "color": [60, 44, 30],   "share": 0.2, "mass": 0.4},
+    {"id": "mulch",   "name": "Rindenmulch",  "value": 0.04, "color": [140, 96, 60],  "share": 0.1, "mass": 0.15},
+    {"id": "sack",    "name": "Erdsack",                      "color": [200, 186, 150], "share": 0, "units": 25}
+  ],
+  "tool": {"name": "Handschaufel", "radius": 0.2, "rate": 8, "capacity": 30, "reach": 2.5},
+  "spawn": [[-7, 0], [-7, 1.5], [-7, -1.5], [-7, 3]],
+  "depots": [
+    {"id": "soil-yard",    "name": "Erdlager",    "position": [-10, 0, 0],  "size": [3, 2, 4], "stock": 30000},
+    {"id": "compost-heap", "name": "Kompostplatz", "position": [10, 0, -6], "size": [2, 2, 2]}
+  ],
+  "parts": [
+    {"id": "spreader", "name": "Streuer",       "kind": "collector", "price": 25, "footprint": [2, 2], "radius": 1.5, "rate": 30, "unlock": "up-spreader"},
+    {"id": "chute",    "name": "Rutsche",       "kind": "belt",      "price": 2,   "footprint": [1, 1], "speed": 0.8, "capacity": 8, "unlock": "up-spreader"},
+    {"id": "sieve",    "name": "Mulchsieb",     "kind": "sorter",    "price": 60,  "footprint": [1, 2], "rate": 40, "filter": "mulch", "unlock": "up-sieve"},
+    {"id": "bagger",   "name": "Sackabfüller",  "kind": "compactor", "price": 50,  "footprint": [2, 2], "input": "soil", "output": "sack", "ratio": 25, "rate": 30, "bonus": 1.2, "unlock": "up-bagger"}
+  ],
+  "refund": 0.6,
+  "upgrades": [
+    {"id": "up-spade",    "name": "Spaten",            "price": 15,  "sets": {"tool.name": "Spaten", "tool.radius": 0.45, "tool.rate": 30, "tool.capacity": 150}},
+    {"id": "up-barrow",   "name": "Schubkarre",        "price": 60,  "requires": "up-spade", "sets": {"tool.capacity": 600, "tool.reach": 3.5}},
+    {"id": "up-spreader", "name": "Streuer bauen",     "price": 60,  "requires": "up-spade"},
+    {"id": "up-sieve",    "name": "Mulchsieb bauen",   "price": 100, "requires": "up-spreader"},
+    {"id": "up-bagger",   "name": "Sackabfüller bauen", "price": 150, "requires": "up-sieve", "sets": {"parts.spreader.rate": 45}}
+  ],
+  "build": {"margin": 5},
+  "economy": {"tier_bonus": 1.4},
+  "goals": {"stars": [14, 21], "length": "medium"},
+  "look": {"preset": "golden", "floor_kind": "tiles", "ground": [118, 150, 84], "sky": [200, 222, 240], "fog": [214, 226, 232]},
+  "sound": {"wind": 0.2, "birds": 0.35, "tools": {"Handschaufel": "shovel", "Spaten": "shovel"}}
+}

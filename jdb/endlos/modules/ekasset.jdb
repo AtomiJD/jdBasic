@@ -1,0 +1,341 @@
+' ekasset.jdb - authored glTF assets for endlos: loads a .glb made by the
+' scripts in assets/blender, gives it the game's toon look (material, outline,
+' shadows) and controls the clips of the worker. Holds no game state.
+'
+'   DIM tp AS MAP = EKASSET.LOAD_WORKER(path$)          once per file
+'   DIM w AS MAP = EKASSET.WORKER(parent, tp, tool$, pal)  a worker below parent
+'       answers {"root", "mesh", "bones", "tool", "top", ...} like EKMODEL.WORKER,
+'       bones in EKMODEL.BONES() order, so EKWALK can pose it
+'   EKASSET.WORKER_TOOL(w, tool$)                       swap the held tool
+'   EKASSET.PLAY(w, [{"clip": "walk", "weight": 1, "speed": 1}, ...])
+'   EKASSET.ARM(w, "code")  clips leave the right arm and the tool to the game
+'   EKASSET.ARM(w, "clip")  clips move the whole body
+'   EKASSET.CLIPS(tp)       the clip names
+'   EKASSET.STRIDE(name$)   metres moved per cycle of a gait clip
+'   DIM m AS INTEGER = EKASSET.LOAD_MODEL(path$, opts)  any other .glb, toon-dressed
+'
+' A worker file holds a mesh "body", meshes "tool_<name>" and the bones of
+' EKMODEL. Each vertex carries its colour region in u and its tone in v (see
+' worker_regions.json); a palette recolours the regions. The tools are joined
+' to the body so a worker is one mesh with one material.
+'
+' The tool hand and IK: in "code" mode every clip is played as a copy without
+' the tracks of arm_r, fore_r, hand_r and tool (and without scale tracks and
+' position tracks other than the hips'). The clip poses legs, spine, head and
+' left arm; EKWALK's two-bone IK then writes the right arm from the clip-posed
+' spine each frame, as on the code worker. The work clips (sweep, vacuum,
+' scrub) are authored with the right shoulder at EKTOOL's SHOULDER height
+' (1.08 for long tools, 0.64 for short ones) and ARM_LENGTH 0.58, so the IK
+' target stays within reach. In "clip" mode the clip drives the whole body.
+
+EXPORT MODULE EKASSET
+
+DIM BONE_NAMES AS ARRAY = ["root", "hips", "spine", "head", "arm_l", "fore_l", "hand_l", "arm_r", "fore_r", "hand_r", "tool", "thigh_l", "shin_l", "foot_l", "thigh_r", "shin_r", "foot_r", "pack"]
+' bones the game drives per frame in "code" arm mode, and always the pack
+DIM CODE_BONES AS ARRAY = ["arm_r", "fore_r", "hand_r", "tool"]
+DIM GAME_BONES AS ARRAY = ["pack"]
+DIM TOOL_NAMES AS ARRAY = ["broom", "vacuum", "shovel", "toothbrush"]
+DIM OUTLINE_TINT AS ARRAY = [34, 30, 46]
+
+FUNC LastName$(path$ AS STRING) AS STRING
+    DIM parts AS ARRAY = SPLIT(path$, "/")
+    RETURN parts[LEN(parts) - 1]
+ENDFUNC
+
+' A copy of clip without the tracks of the bones in drop, without scale
+' tracks and without position tracks other than the hips'.
+FUNC Stripped(clip AS INTEGER, drop AS ARRAY) AS INTEGER
+    DIM kept AS ARRAY = []
+    DIM t AS VARIANT
+    FOR EACH t IN SCENE.GET(clip, "tracks")
+        DIM bone$ AS STRING = LastName$(t{"node"})
+        DIM keep AS BOOLEAN = FIND_IN_ARRAY(drop, bone$) < 0
+        IF t{"property"} = "scale" THEN keep = FALSE
+        IF t{"property"} = "position" ANDALSO bone$ <> "hips" THEN keep = FALSE
+        IF keep THEN kept = APPEND(kept, [t])
+    NEXT t
+    RETURN SCENE.CREATE("clip", {"name": SCENE.GET(clip, "name"), "tracks": kept})
+ENDFUNC
+
+EXPORT FUNC TOON_WORKER() AS INTEGER
+    RETURN SCENE.CREATE("toon", {"color": [255, 255, 255], "shadecolor": [140, 140, 190], "steps": 3, "edge": 0.04, "rim": 0.25, "rimcolor": [255, 246, 226], "highlight": 0.5, "highlightsize": 0.28})
+ENDFUNC
+
+DIM worker_cache AS MAP = {}
+
+EXPORT FUNC LOAD_WORKER(path$ AS STRING) AS MAP
+    IF TYPEOF(worker_cache{path$}) <> "NONE" THEN RETURN worker_cache{path$}
+    DIM t0 AS DOUBLE = TICK()
+    DIM top AS INTEGER = SCENE.LOAD(path$)
+    DIM load_ms AS DOUBLE = TICK() - t0
+    DIM body AS INTEGER = SCENE.FIND(top, "body")
+    DIM skin_bones AS ARRAY = SCENE.GET(body, "bones")
+    ' the path of each EKMODEL bone below the top node
+    DIM paths AS ARRAY = []
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(BONE_NAMES) - 1
+        DIM found$ AS STRING = ""
+        DIM b AS VARIANT
+        FOR EACH b IN skin_bones
+            IF SCENE.GET(CINT(b), "name") = BONE_NAMES[k] THEN found$ = SCENE.GET(CINT(b), "path")
+        NEXT b
+        IF found$ = "" THEN THROW "EKASSET: " + path$ + " has no bone " + BONE_NAMES[k]
+        paths = APPEND(paths, [found$])
+    NEXT k
+    ' the tools leave the tree; their arrays are joined to the body's on demand
+    DIM tools AS MAP = {}
+    DIM tn AS VARIANT
+    FOR EACH tn IN TOOL_NAMES
+        DIM tm AS INTEGER = SCENE.FIND(top, "tool_" + tn)
+        IF tm <> 0 THEN
+            tools{tn} = {"geo": SCENE.GET(tm, "geometry"), "bones": SCENE.GET(tm, "bones")}
+            SCENE.REMOVE(top, tm)
+        ENDIF
+    NEXT tn
+    DIM clips AS MAP = {}
+    DIM a AS VARIANT
+    FOR EACH a IN SCENE.GET(top, "animations")
+        DIM raw AS INTEGER = a{"clip"}
+        DIM nm$ AS STRING = SCENE.GET(raw, "name")
+        clips{nm$} = {"raw": raw, "code": Stripped(raw, APPEND(CODE_BONES, GAME_BONES)), "clip": Stripped(raw, GAME_BONES), "duration": SCENE.GET(raw, "duration")}
+    NEXT a
+    SCENE.SET(top, "animations", [])
+    DIM regions AS MAP = {}
+    DIM reg_path$ AS STRING = LEFT$(path$, LEN(path$) - 4) + "_regions.json"
+    IF FILE.EXISTS(reg_path$) THEN regions = JSON.PARSE(TXTREADER$(reg_path$))
+    DIM tp AS MAP = {"path": path$, "top": top, "body": body, "body_geo": SCENE.GET(body, "geometry"), "skin_bones": skin_bones, "paths": paths, "tools": tools, "clips": clips, "regions": regions, "geos": {}, "material": TOON_WORKER(), "load_ms": load_ms}
+    worker_cache{path$} = tp
+    RETURN tp
+ENDFUNC
+
+EXPORT FUNC CLIPS(tp AS MAP) AS ARRAY
+    RETURN MAP.KEYS(tp{"clips"})
+ENDFUNC
+
+' Metres a gait clip moves the figure in one cycle; 0 for the others.
+EXPORT FUNC STRIDE(name$ AS STRING) AS DOUBLE
+    IF name$ = "walk" ORELSE name$ = "carry" THEN RETURN 1.5
+    IF name$ = "run" THEN RETURN 2.6
+    RETURN 0
+ENDFUNC
+
+' The colours of the body (and tool) for a palette: each region's palette
+' colour times its multiplier, or its fixed colour, times the vertex's tone.
+FUNC Recolour(uvs AS ARRAY, tp AS MAP, pal AS MAP) AS ARRAY
+    DIM n AS INTEGER = LEN(uvs) / 2
+    DIM regs AS ARRAY = tp{"regions"}{"regions"}
+    DIM cells AS INTEGER = tp{"regions"}{"u_cells"}
+    DIM scale AS DOUBLE = tp{"regions"}{"tone_scale"}
+    DIM rgb AS ARRAY = ZEROS([LEN(regs) * 3])
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(regs) - 1
+        DIM c AS ARRAY = regs[k]{"rgb"}
+        DIM key$ AS STRING = regs[k]{"key"}
+        IF key$ <> "" ANDALSO TYPEOF(pal{key$}) = "ARRAY" THEN c = pal{key$} * regs[k]{"mul"}
+        rgb[k * 3] = c[0]
+        rgb[k * 3 + 1] = c[1]
+        rgb[k * 3 + 2] = c[2]
+    NEXT k
+    DIM grid AS ARRAY = RESHAPE(uvs, [n, 2])
+    DIM reg AS ARRAY = FLOOR(SLICE(grid, 1, 0) * cells)
+    ' glTF stores v flipped and SCENE.LOAD flips it back: v is the tone / scale
+    DIM tone AS ARRAY = SLICE(grid, 1, 1) * scale
+    DIM r AS ARRAY = CLAMP(rgb[reg * 3] * tone, 0, 255)
+    DIM g AS ARRAY = CLAMP(rgb[reg * 3 + 1] * tone, 0, 255)
+    DIM b AS ARRAY = CLAMP(rgb[reg * 3 + 2] * tone, 0, 255)
+    RETURN FLATTEN(TRANSPOSE(STACK(0, r, g, b)))
+ENDFUNC
+
+' The body joined with a tool into one skinned geometry, for a palette.
+FUNC JoinedGeometry(tp AS MAP, tool$ AS STRING, pal AS MAP) AS INTEGER
+    DIM key$ AS STRING = tool$ + "|" + JSON.STRINGIFY$(pal)
+    IF TYPEOF(tp{"geos"}{key$}) <> "NONE" THEN RETURN tp{"geos"}{key$}
+    DIM bg AS INTEGER = tp{"body_geo"}
+    DIM pos AS ARRAY = SCENE.GET(bg, "positions")
+    DIM nrm AS ARRAY = SCENE.GET(bg, "normals")
+    DIM uvs AS ARRAY = SCENE.GET(bg, "uvs")
+    DIM idx AS ARRAY = SCENE.GET(bg, "indices")
+    DIM jo AS ARRAY = SCENE.GET(bg, "joints")
+    DIM jw AS ARRAY = SCENE.GET(bg, "jointweights")
+    IF TYPEOF(tp{"tools"}{tool$}) <> "NONE" THEN
+        DIM tg AS INTEGER = tp{"tools"}{tool$}{"geo"}
+        ' tool joints name places in the tool mesh's bones; map them to the body's
+        DIM tb AS ARRAY = tp{"tools"}{tool$}{"bones"}
+        DIM remap AS ARRAY = ZEROS([LEN(tb)])
+        DIM k AS INTEGER = 0
+        FOR k = 0 TO LEN(tb) - 1
+            remap[k] = FIND_IN_ARRAY(tp{"skin_bones"}, tb[k])
+        NEXT k
+        DIM nv AS INTEGER = LEN(pos) / 3
+        pos = APPEND(pos, SCENE.GET(tg, "positions"))
+        nrm = APPEND(nrm, SCENE.GET(tg, "normals"))
+        uvs = APPEND(uvs, SCENE.GET(tg, "uvs"))
+        idx = APPEND(idx, SCENE.GET(tg, "indices") + nv)
+        jo = APPEND(jo, remap[SCENE.GET(tg, "joints")])
+        jw = APPEND(jw, SCENE.GET(tg, "jointweights"))
+    ENDIF
+    DIM cols AS ARRAY = []
+    IF MAP.SIZE(tp{"regions"}) > 0 THEN
+        cols = Recolour(uvs, tp, pal)
+    ELSE
+        cols = SCENE.GET(bg, "colors")
+    ENDIF
+    DIM g AS INTEGER = SCENE.CREATE("geometry", {"positions": pos, "normals": nrm, "uvs": uvs, "colors": cols, "indices": idx, "joints": jo, "jointweights": jw})
+    tp{"geos"}{key$} = g
+    RETURN g
+ENDFUNC
+
+' A worker below parent, holding tool$, coloured by pal (EKMODEL palette keys:
+' skin, hair, helmet, shirt, vest, trousers, glove, boot, accent, wood; a key
+' left out keeps the authored colour).
+EXPORT FUNC WORKER(parent AS INTEGER, tp AS MAP, tool$ AS STRING, pal AS MAP) AS MAP
+    DIM top AS INTEGER = SCENE.CLONE(tp{"top"})
+    SCENE.ADD(parent, top)
+    DIM mesh AS INTEGER = SCENE.FIND(top, "body")
+    SCENE.SET(mesh, "geometry", JoinedGeometry(tp, tool$, pal))
+    SCENE.SET(mesh, "material", tp{"material"})
+    SCENE.SET(mesh, "outline", 1.6)
+    SCENE.SET(mesh, "outlinecolor", OUTLINE_TINT)
+    SCENE.SET(mesh, "castshadow", TRUE)
+    SCENE.SET(mesh, "receiveshadow", TRUE)
+    DIM bones AS ARRAY = ZEROS([LEN(BONE_NAMES)])
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(BONE_NAMES) - 1
+        bones[k] = SCENE.FIND(top, tp{"paths"}[k])
+    NEXT k
+    RETURN {"root": CINT(bones[0]), "mesh": mesh, "bones": bones, "tool": tool$, "top": top, "tp": tp, "pal": pal, "arm": "code", "playing": []}
+ENDFUNC
+
+EXPORT SUB WORKER_TOOL(w AS MAP, tool$ AS STRING)
+    IF w{"tool"} = tool$ THEN EXITSUB
+    SCENE.SET(w{"mesh"}, "geometry", JoinedGeometry(w{"tp"}, tool$, w{"pal"}))
+    w{"tool"} = tool$
+ENDSUB
+
+' Plays clips by name: each entry {"clip": name, "weight", "speed", "offset",
+' "start", "loop", "fadein"} as SCENE takes them.
+EXPORT SUB PLAY(w AS MAP, mix AS ARRAY)
+    w{"playing"} = mix
+    DIM anims AS ARRAY = []
+    DIM entry AS VARIANT
+    FOR EACH entry IN mix
+        DIM c AS MAP = w{"tp"}{"clips"}{entry{"clip"}}
+        DIM a AS MAP = {"clip": c{w{"arm"}}, "weight": entry{"weight"} ?? 1, "speed": entry{"speed"} ?? 1, "offset": entry{"offset"} ?? 0, "start": entry{"start"} ?? 0, "loop": entry{"loop"} ?? TRUE}
+        IF TYPEOF(entry{"fadein"}) <> "NONE" THEN a{"fadein"} = entry{"fadein"}
+        anims = APPEND(anims, [a])
+    NEXT entry
+    SCENE.SET(w{"top"}, "animations", anims)
+ENDSUB
+
+EXPORT SUB ARM(w AS MAP, mode$ AS STRING)
+    IF mode$ <> "code" ANDALSO mode$ <> "clip" THEN THROW "EKASSET.ARM: code or clip, not " + mode$
+    w{"arm"} = mode$
+    PLAY(w, w{"playing"})
+ENDSUB
+
+' ---------------------------------------------------------------- models
+
+' Any other authored .glb: every mesh gets the toon look. opts: "outline"
+' (pixels, 1.2), "textures" {mesh name: {"map": file, "normalmap": file,
+' "repeat": [u, v], "normalscale": n}}, "shadecolor".
+EXPORT FUNC LOAD_MODEL(path$ AS STRING, opts AS MAP) AS INTEGER
+    DIM top AS INTEGER = SCENE.LOAD(path$)
+    DIM d AS MAP = SCENE.DUMP(top)
+    DressNode(top, d, opts)
+    RETURN top
+ENDFUNC
+
+SUB DressNode(top AS INTEGER, d AS MAP, opts AS MAP)
+    IF d{"kind"} = "mesh" THEN
+        DIM m AS INTEGER = SCENE.FIND(top, d{"path"})
+        DIM props AS MAP = {"color": [255, 255, 255], "shadecolor": opts{"shadecolor"} ?? [150, 150, 196], "steps": 3, "edge": 0.04, "rim": 0.22, "rimcolor": [255, 246, 226]}
+        DIM tx AS MAP = opts{"textures"} ?? {}
+        DIM nm$ AS STRING = d{"name"}
+        DIM t AS VARIANT
+        FOR EACH t IN MAP.KEYS(tx)
+            IF LEFT$(nm$, LEN(t)) = t THEN
+                DIM spec AS MAP = tx{t}
+                DIM rep AS ARRAY = spec{"repeat"} ?? [1, 1]
+                IF TYPEOF(spec{"map"}) = "STRING" THEN props{"map"} = SCENE.CREATE("texture", {"file": spec{"map"}, "repeat": rep})
+                IF TYPEOF(spec{"normalmap"}) = "STRING" THEN props{"normalmap"} = SCENE.CREATE("texture", {"file": spec{"normalmap"}, "repeat": rep})
+                IF TYPEOF(spec{"normalscale"}) <> "NONE" THEN props{"normalscale"} = spec{"normalscale"}
+            ENDIF
+        NEXT t
+        SCENE.SET(m, "material", SCENE.CREATE("toon", props))
+        SCENE.SET(m, "outline", opts{"outline"} ?? 1.2)
+        SCENE.SET(m, "outlinecolor", OUTLINE_TINT)
+        SCENE.SET(m, "castshadow", TRUE)
+        SCENE.SET(m, "receiveshadow", TRUE)
+    ENDIF
+    DIM c AS VARIANT
+    FOR EACH c IN d{"children"} ?? []
+        DressNode(top, c, opts)
+    NEXT c
+ENDSUB
+
+' ---------------------------------------------------------------- depot
+
+' An authored depot for task depot d (position, size), turned as
+' EKMODEL.Depot turns it: the back wall away from the field centre. The
+' model is built for size [3, 2, 3]; other sizes scale it. The name goes on
+' the three blank sign faces as one mesh of letters. opts as LOAD_MODEL, and
+' "material": a material for the whole depot (the yard's, to light it alike).
+' Answers the group node.
+EXPORT FUNC DEPOT(parent AS INTEGER, path$ AS STRING, d AS MAP, title$ AS STRING, opts AS MAP) AS INTEGER
+    DIM cx AS DOUBLE = d{"position"}[0]
+    DIM cz AS DOUBLE = d{"position"}[2]
+    DIM sx AS DOUBLE = d{"size"}[0]
+    DIM sh AS DOUBLE = MAX([d{"size"}[1], 2.2])
+    DIM sz AS DOUBLE = d{"size"}[2]
+    DIM back AS DOUBLE = IIF(cx < 0, -1, 1)
+    DIM grp AS INTEGER = SCENE.CREATE("group", {"name": "depot_" + (d{"id"} ?? ""), "position": [cx, 0, cz]})
+    SCENE.ADD(parent, grp)
+    DIM top AS INTEGER = LOAD_MODEL(path$, opts)
+    SCENE.SET(top, "rotation", [0, IIF(back < 0, 0, 180), 0])
+    SCENE.SET(top, "scale", [sx / 3, sh / 2.2, sz / 3])
+    IF TYPEOF(opts{"material"}) <> "NONE" THEN SetMaterial(top, SCENE.DUMP(top), opts{"material"})
+    SCENE.ADD(grp, top)
+    IF title$ = "" THEN RETURN grp
+    ' the letters in the depot's frame, as EKMODEL.Depot places them in the world
+    DIM letters AS INTEGER = SCENE.MODEL("text", {"text": title$, "size": 0.42, "depth": 0.04, "align": "center", "segments": 3})
+    DIM flat AS ARRAY = SCENE.GET(letters, "positions")
+    DIM nv AS INTEGER = LEN(flat) \ 3
+    DIM lp AS ARRAY = RESHAPE(flat, [nv, 3])
+    DIM ln AS ARRAY = RESHAPE(SCENE.GET(letters, "normals"), [nv, 3])
+    DIM li AS ARRAY = SCENE.GET(letters, "indices")
+    DIM sw AS DOUBLE = MIN([sz + 0.4, 3.6])
+    DIM apo AS DOUBLE = sw / (2 * SQR(3)) + 0.07
+    DIM yc AS DOUBLE = sh + 1.38 - 0.14
+    DIM face0 AS DOUBLE = IIF(back < 0, 90, -90)
+    DIM pos AS ARRAY = []
+    DIM nrm AS ARRAY = []
+    DIM idx AS ARRAY = []
+    DIM f AS INTEGER
+    FOR f = 0 TO 2
+        DIM fy AS DOUBLE = RADIANS(face0 + f * 120)
+        DIM cs AS DOUBLE = COS(fy)
+        DIM sn AS DOUBLE = SIN(fy)
+        DIM lx AS ARRAY = SLICE(lp, 1, 0)
+        DIM ly AS ARRAY = SLICE(lp, 1, 1)
+        DIM lz AS ARRAY = SLICE(lp, 1, 2)
+        pos = APPEND(pos, FLATTEN(TRANSPOSE(STACK(0, lx * cs + lz * sn + apo * sn, ly + yc, lz * cs - lx * sn + apo * cs))))
+        DIM nx AS ARRAY = SLICE(ln, 1, 0)
+        DIM nz AS ARRAY = SLICE(ln, 1, 2)
+        nrm = APPEND(nrm, FLATTEN(TRANSPOSE(STACK(0, nx * cs + nz * sn, SLICE(ln, 1, 1), nz * cs - nx * sn))))
+        idx = APPEND(idx, li + f * nv)
+    NEXT f
+    DIM geo AS INTEGER = SCENE.CREATE("geometry", {"positions": pos, "normals": nrm, "indices": idx})
+    DIM ink AS INTEGER = SCENE.CREATE("toon", {"color": [255, 250, 238], "shadecolor": [190, 180, 200], "steps": 3, "edge": 0.04})
+    ' the letters stand in the world frame, not turned with the model
+    DIM words AS INTEGER = SCENE.CREATE("mesh", {"name": "depot_sign", "geometry": geo, "material": ink, "castshadow": TRUE})
+    SCENE.ADD(grp, words)
+    RETURN grp
+ENDFUNC
+
+SUB SetMaterial(top AS INTEGER, d AS MAP, mat AS INTEGER)
+    IF d{"kind"} = "mesh" THEN SCENE.SET(SCENE.FIND(top, d{"path"}), "material", mat)
+    DIM c AS VARIANT
+    FOR EACH c IN d{"children"} ?? []
+        SetMaterial(top, c, mat)
+    NEXT c
+ENDSUB

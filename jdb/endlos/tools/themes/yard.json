@@ -1,0 +1,42 @@
+{
+  "id": "yard",
+  "modes": ["clear"],
+  "texts": {
+    "clear": {
+      "titles": ["Der Hof nach dem Herbststurm", "Laub vom Hof rechen", "Ordnung auf dem Bauernhof", "Der Innenhof muss sauber werden", "Herbst im Hinterhof"],
+      "descriptions": ["Der Sturm hat Laub und Zweige über den ganzen Hof verteilt. Bring alles zur Sammelstelle, bevor der Regen kommt.", "Die Nachbarn kommen am Wochenende zu Besuch. Bis dahin soll der Hof blitzblank sein.", "Jeder Haufen bringt ein paar Münzen. Mit dem Geld wird aus dem Rechen bald ein Laubsauger."]
+    }
+  },
+  "distributions": ["noise", "patches"],
+  "presets": ["clear", "golden", "overcast"],
+  "setting": "outdoor",
+  "floors": [{"kind": "tiles", "color": [[206, 210, 214], [224, 226, 230]]}, {"kind": "planks", "color": [[86, 62, 42], [104, 76, 52]]}],
+  "rules": ["", "hidden", "regrow"],
+  "raw": [
+    {"role": "main", "id": "leaves", "name": "Laub", "color": [[170, 100, 30], [210, 150, 60]], "mass": 0.05,
+     "tier1": {"id": "leaf-bale", "name": "Laubballen", "color": [[150, 96, 40], [180, 120, 60]]},
+     "tier2": {"id": "compost-block", "name": "Kompostblock", "color": [[80, 60, 40], [110, 80, 54]]}},
+    {"role": "main", "id": "grass-cuttings", "name": "Grasschnitt", "color": [[110, 104, 60], [135, 126, 80]], "mass": 0.08,
+     "tier1": {"id": "hay-bale", "name": "Heuballen", "color": [[180, 170, 90], [210, 196, 120]]},
+     "tier2": {"id": "hay-stack", "name": "Heuschober", "color": [[160, 150, 80], [190, 176, 100]]}},
+    {"role": "minor", "id": "twigs", "name": "Zweige", "color": [[70, 48, 30], [95, 68, 44]], "mass": 0.1},
+    {"role": "minor", "id": "pebbles", "name": "Kiesel", "color": [[110, 110, 110], [150, 146, 140]], "mass": 0.6}
+  ],
+  "tools": [
+    [{"name": "Rechen", "family": "brush"}, {"name": "Handfeger", "family": "brush"}],
+    [{"name": "Reisigbesen", "family": "broom"}, {"name": "Laubrechen", "family": "broom"}],
+    [{"name": "Laubbläser", "family": "broom"}, {"name": "Kehrmaschine", "family": "broom"}]
+  ],
+  "depots": [{"id": "compost-heap", "name": "Komposthaufen"}, {"id": "green-bin", "name": "Grüne Tonne"}, {"id": "trailer", "name": "Anhänger"}],
+  "parts": {
+    "collector": [{"id": "leaf-vac", "name": "Laubsauger"}, {"id": "sweeper", "name": "Kehrwalze"}],
+    "belt": [{"id": "belt", "name": "Förderband"}],
+    "sorter": [{"id": "sieve", "name": "Rüttelsieb"}],
+    "compactor": [{"id": "baler", "name": "Ballenpresse"}],
+    "stacker": [{"id": "stacker", "name": "Stapelpresse"}]
+  },
+  "market": ["Bessere Preise beim Gärtner", "Vertrag mit der Gärtnerei"],
+  "look": {"ground": [[100, 96, 80], [130, 120, 100]], "sky": [[180, 196, 214], [214, 220, 228]], "fog": [[200, 200, 196], [222, 216, 206]]},
+  "sound": {"wind": [0.15, 0.35], "birds": [0.2, 0.5]},
+  "max_height": [0.4, 0.7]
+}

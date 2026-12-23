@@ -1,0 +1,5 @@
+{
+  "id": "bad", "title": "Kaputt", "mode": "clear",
+  "field": {"cells": [16, 16], "cell_size": 0.5, "total": 2000, "distribution": "uniform", "seed": 3},
+  "materials": [{"id": "leaves", "value": 0.05, "color": [196, 120, 40], "share": 0.85}, {"id": "twigs", "value": 0.08, "color": [104, 74, 50], "share": 0.15}],
+  "tool": {"name": "Rechen", "radius": 0.6, "rate": 60, "capacity": 120}

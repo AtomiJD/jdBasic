@@ -1,0 +1,37 @@
+{
+  "id": "camp-08",
+  "title": "Der Strand nach der Flut",
+  "description": "Die Flut hat Seetang und Muscheln an den Strand gespült. Morgen kommen die ersten Badegäste.",
+  "mode": "clear",
+  "field": {"cells":[80,80],"cell_size":0.25,"total":51200,"distribution":"noise","seed":801987,"max_height":0.4191},
+  "materials": [
+    {"id":"sand-drift","name":"Flugsand","value":0.05149,"color":[210,178,127],"share":0.7681,"mass":0.6},
+    {"id":"shells","name":"Muscheln","value":0.1483,"color":[232,219,209],"share":0.2319,"mass":0.2},
+    {"id":"sandbag","name":"Sandsack","value":3.089,"color":[188,168,118],"share":0,"units":40},
+    {"id":"sand-wall","name":"Sandmauer","value":36.25,"color":[172,152,106],"share":0,"units":320}
+  ],
+  "tool": {"name":"Harke","radius":0.2168,"rate":18.96,"capacity":307.7,"reach":3},
+  "depots": [
+    {"id":"dune-cart","name":"Dünenkarren","position":[-12.5,0,3.4],"size":[3,2,3]}
+  ],
+  "parts": [
+    {"id":"beach-cleaner","name":"Strandsauger","kind":"collector","price":38,"footprint":[2,2],"radius":2.764,"reach":6,"rate":37.92,"unlock":"up-collector"},
+    {"id":"boardwalk","name":"Laufband","kind":"belt","price":2,"footprint":[1,1],"speed":4.171,"capacity":10,"unlock":"up-collector"},
+    {"id":"shell-sieve","name":"Muschelsieb","kind":"sorter","price":57,"footprint":[2,1],"rate":56.88,"filter":"shells","unlock":"up-collector"},
+    {"id":"baler","name":"Ballenpresse","kind":"compactor","price":127,"footprint":[2,2],"input":"sand-drift","output":"sandbag","ratio":40,"rate":56.88,"unlock":"up-collector"},
+    {"id":"stacker","name":"Stapler","kind":"compactor","price":425,"footprint":[3,2],"input":"sandbag","output":"sand-wall","ratio":8,"rate":1.422,"unlock":"up-stacker"}
+  ],
+  "refund": 0.5,
+  "upgrades": [
+    {"id":"up-tool-1","name":"Schaufel","price":69,"sets":{"tool.name":"Schaufel","tool.radius":0.542,"tool.rate":20.97,"tool.capacity":408.3,"tool.reach":3.5}},
+    {"id":"up-tool-2","name":"Strandreiniger","price":303,"requires":"up-tool-1","sets":{"tool.name":"Strandreiniger","tool.radius":0.8672,"tool.rate":22.82,"tool.capacity":444.4,"tool.reach":4}},
+    {"id":"up-collector","name":"Strandsauger bauen","price":82,"requires":"up-tool-1"},
+    {"id":"up-stacker","name":"Stapler bauen","price":227,"requires":"up-collector"},
+    {"id":"up-market","name":"Vertrag mit der Kurverwaltung","price":379,"requires":"up-collector","sets":{"materials.sandbag.value":4.016}}
+  ],
+  "rule": "regrow",
+  "rule_params": {"rate":0.001,"cap":-1},
+  "goals": {"stars":[39,58],"length":"long"},
+  "look": {"preset":"clear","setting":"outdoor","floor_kind":"planks","ground":[207,193,156],"sky":[163,199,233],"fog":[218,229,238],"floor":[93,72,52]},
+  "sound": {"wind":0.3251,"birds":0.4129,"tools":{"Harke":"brush","Schaufel":"shovel","Strandreiniger":"broom"}}
+}

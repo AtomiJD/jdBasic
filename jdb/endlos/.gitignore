@@ -1,0 +1,6 @@
+tests/out/
+*.jsws
+cache/
+assets/textures/src/
+!assets/models/
+tests/ref/

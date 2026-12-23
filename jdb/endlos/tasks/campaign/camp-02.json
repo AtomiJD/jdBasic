@@ -1,0 +1,30 @@
+{
+  "id": "camp-02",
+  "title": "Der Dachboden der Großmutter",
+  "description": "Der Speicher soll ein Atelier werden. Zuerst muss der ganze Staub hinaus.",
+  "mode": "clear",
+  "field": {"cells":[56,56],"cell_size":0.25,"total":25088,"distribution":"patches","seed":365563,"max_height":0.3243},
+  "materials": [
+    {"id":"dust","name":"Staub","value":0.1216,"color":[176,166,146],"share":0.796,"mass":0.02},
+    {"id":"cobwebs","name":"Spinnweben","value":0.2608,"color":[219,219,223],"share":0.204,"mass":0.002}
+  ],
+  "tool": {"name":"Staubpinsel","radius":0.1953,"rate":9.292,"capacity":234.4,"reach":3},
+  "depots": [
+    {"id":"bin-bag","name":"Müllsack","position":[-9.5,0,2.883],"size":[3,2,3]},
+    {"id":"skip","name":"Mulde","position":[9.5,0,-2.883],"size":[3,2,3]}
+  ],
+  "parts": [
+    {"id":"vacuum-bot","name":"Saugroboter","kind":"collector","price":64,"footprint":[2,2],"radius":1.935,"reach":6,"rate":23.23,"unlock":"up-collector"},
+    {"id":"chute","name":"Rutsche","kind":"belt","price":2,"footprint":[1,1],"speed":2.555,"capacity":10,"unlock":"up-collector"}
+  ],
+  "refund": 0.5,
+  "upgrades": [
+    {"id":"up-tool-1","name":"Besen","price":71,"sets":{"tool.name":"Besen","tool.radius":0.4883,"tool.rate":21.93,"tool.capacity":663.9,"tool.reach":3.5}},
+    {"id":"up-tool-2","name":"Industriesauger","price":301,"requires":"up-tool-1","sets":{"tool.name":"Industriesauger","tool.radius":0.7812,"tool.rate":39.35,"tool.capacity":1191,"tool.reach":4}},
+    {"id":"up-collector","name":"Saugroboter bauen","price":183,"requires":"up-tool-1"}
+  ],
+  "rule": "",
+  "goals": {"stars":[11,16],"length":"short"},
+  "look": {"preset":"golden","setting":"indoor","floor_kind":"planks","ground":[138,114,89],"sky":[175,165,155],"fog":[194,184,172],"floor":[85,67,50]},
+  "sound": {"wind":0.1299,"birds":0.0468,"tools":{"Staubpinsel":"brush","Besen":"broom","Industriesauger":"broom"}}
+}

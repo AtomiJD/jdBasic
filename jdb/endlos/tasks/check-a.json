@@ -1,0 +1,38 @@
+{
+  "id": "check-a",
+  "title": "Prüfaufgabe A: Staubfläche leeren",
+  "mode": "clear",
+  "field": {"cells": [128, 128], "cell_size": 0.25, "total": 200000, "distribution": "noise", "seed": 1, "max_height": 0.6},
+  "materials": [
+    {"id": "dust",   "name": "Staub",      "value": 0.01, "color": [190, 180, 160], "share": 0.9, "mass": 0.02},
+    {"id": "pebble", "name": "Kiesel",     "value": 0.05, "color": [110, 110, 120], "share": 0.1, "mass": 0.6},
+    {"id": "bale",   "name": "Staubballen", "value": 2.0, "color": [150, 140, 120], "share": 0, "units": 100},
+    {"id": "brick",  "name": "Pressziegel",               "color": [120, 104, 86],  "share": 0, "units": 400}
+  ],
+  "tool": {"name": "Zahnbürste", "radius": 0.15, "rate": 5, "capacity": 50, "reach": 3},
+  "spawn": [[-0.5, 2], [-0.5, 3.5], [-0.5, 0.5], [-0.5, 5]],
+  "depots": [
+    {"id": "depot", "name": "Annahme", "position": [2, 0, 2], "size": [3, 2, 3]}
+  ],
+  "parts": [
+    {"id": "collector", "name": "Sammler",   "kind": "collector", "price": 150, "footprint": [2, 2], "radius": 2, "rate": 40, "unlock": "up-collector"},
+    {"id": "belt",      "name": "Band",      "kind": "belt",      "price": 2,   "footprint": [1, 1], "speed": 1.0, "capacity": 10, "unlock": "up-collector"},
+    {"id": "sorter",    "name": "Sortierer", "kind": "sorter",    "price": 400, "footprint": [2, 1], "rate": 60, "filter": "pebble", "unlock": "up-sorter"},
+    {"id": "press",     "name": "Presse",    "kind": "compactor", "price": 900, "footprint": [2, 2], "input": "dust", "output": "bale", "ratio": 100, "rate": 60, "unlock": "up-press"},
+    {"id": "stacker",   "name": "Blockpresse", "kind": "compactor", "price": 2500, "footprint": [3, 2], "input": "bale", "output": "brick", "ratio": 4, "rate": 2, "unlock": "up-stacker"}
+  ],
+  "refund": 0.5,
+  "upgrades": [
+    {"id": "up-broom",     "name": "Besen",          "price": 20,   "sets": {"tool.radius": 0.6, "tool.rate": 40, "tool.capacity": 400, "tool.name": "Besen"}},
+    {"id": "up-collector", "name": "Sammler bauen",  "price": 150,  "requires": "up-broom"},
+    {"id": "up-sorter",    "name": "Sortierer bauen", "price": 400, "requires": "up-collector"},
+    {"id": "up-press",     "name": "Presse bauen",   "price": 900,  "requires": "up-sorter"},
+    {"id": "up-stacker",   "name": "Blockpresse bauen", "price": 2500, "requires": "up-press"},
+    {"id": "up-market",    "name": "Bessere Preise", "price": 3000, "requires": "up-press", "sets": {"materials.bale.value": 2.6, "economy.tier_bonus": 1.8}},
+    {"id": "up-fast-belt", "name": "Schnelle Bänder", "price": 600, "requires": "up-collector", "sets": {"parts.belt.speed": 2.0, "parts.collector.rate": 60}}
+  ],
+  "rule": "hidden",
+  "goals": {"stars": [109, 164], "length": "long"},
+  "look": {"preset": "golden", "floor_kind": "planks", "floor": [104, 82, 62], "ground": [96, 92, 84], "sky": [186, 204, 222], "fog": [200, 205, 210]},
+  "sound": {"wind": 0.15, "birds": 0.1, "tools": {"Zahnbürste": "brush", "Besen": "broom"}}
+}

@@ -1,0 +1,3 @@
+DIM act AS MAP = {"left": TRUE}
+DIM want AS INTEGER = act{"left"} ?? FALSE
+PRINT JSON.STRINGIFY$({"v": want})

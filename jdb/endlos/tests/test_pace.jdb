@@ -1,0 +1,30 @@
+' test_pace.jdb - the generated tasks played live: each of tasks/gen/*.json
+' for 3 minutes with the sweep plan in EKHEAD (EKPACE.RUN). Money and
+' progress rise, and the player never stands still for more than 5 s
+' (no step and no change in the field, the load or the money). Prints the
+' measured pace lines of each task.
+'
+'   cd jdb/endlos && jdBasic tests/test_pace.jdb
+
+IMPORT TESTKIT, EKTASK, EKPACE
+
+DIM STILL_MAX AS INTEGER = 300
+DIM files AS ARRAY = FILE.LIST("tasks/gen/*.json")
+TESTKIT.ISTRUE(LEN(files) >= 6, "six generated tasks or more: " + STR$(LEN(files)))
+DIM entry AS VARIANT
+FOR EACH entry IN files
+    DIM path$ AS STRING = "tasks/gen/" + PATH.BASENAME$(entry)
+    TESTKIT.SUITE(path$)
+    DIM r AS MAP = EKTASK.LOAD(path$)
+    TESTKIT.ISTRUE(r{"ok"}, "loads")
+    IF NOT r{"ok"} THEN CONTINUEFOR
+    DIM m AS MAP = EKPACE.RUN(r{"task"}, {"frames": 10800, "plan": "sweep"})
+    DIM ln$ AS STRING
+    FOR EACH ln$ IN EKPACE.LINES(m)
+        PRINT ln$
+    NEXT ln$
+    TESTKIT.ISTRUE(m{"progress_end"} > m{"progress_start"}, "progress rises: " + STR$(m{"progress_start"}) + " -> " + STR$(m{"progress_end"}))
+    TESTKIT.ISTRUE(m{"earned"} > 0, "money rises: " + STR$(m{"earned"}) + " earned in 3 min")
+    TESTKIT.ISTRUE(m{"longest_still"} <= STILL_MAX, "never still for more than 5 s: longest " + STR$(m{"longest_still"}) + " frames from frame " + STR$(m{"still_at"}))
+NEXT entry
+PRINT TESTKIT.REPORT()

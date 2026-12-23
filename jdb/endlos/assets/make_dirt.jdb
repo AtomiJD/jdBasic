@@ -1,0 +1,128 @@
+' Writes assets/dirt_detail.png (the colour picture, near white so that it
+' only grains the dirt's own colour) and assets/dirt_normal.png (the relief,
+' laid at another scale), both 256x256 and tiling, and assets/crumb.png
+' (64x64, an irregular lit chunk on transparent). Run from jdb/endlos.
+DIM N AS INTEGER = 256
+DIM rng AS INTEGER = RNG.NEW(41)
+DIM idx AS ARRAY = IOTA(N * N, 0)
+DIM px AS ARRAY = idx MOD N
+DIM py AS ARRAY = INT(idx / N)
+
+' Periodic value noise with lx by ly lattice cells over the picture.
+FUNC Noise(lx AS INTEGER, ly AS INTEGER) AS ARRAY
+    DIM lat AS ARRAY = RNG.FILL(rng, lx * ly)
+    DIM fx AS ARRAY = px * lx / N
+    DIM fy AS ARRAY = py * ly / N
+    DIM x0 AS ARRAY = INT(fx)
+    DIM y0 AS ARRAY = INT(fy)
+    DIM tx AS ARRAY = fx - x0
+    DIM ty AS ARRAY = fy - y0
+    tx = tx * tx * (3 - 2 * tx)
+    ty = ty * ty * (3 - 2 * ty)
+    DIM x1 AS ARRAY = (x0 + 1) MOD lx
+    DIM y1 AS ARRAY = (y0 + 1) MOD ly
+    DIM a AS ARRAY = lat[y0 * lx + x0] * (1 - tx) + lat[y0 * lx + x1] * tx
+    DIM b AS ARRAY = lat[y1 * lx + x0] * (1 - tx) + lat[y1 * lx + x1] * tx
+    RETURN a * (1 - ty) + b * ty
+ENDFUNC
+
+' Wrapped offset from c to the pixel coordinate v, -N/2..N/2.
+FUNC Wrap(v AS ARRAY, c AS DOUBLE) AS ARRAY
+    RETURN ((v - c + N * 1.5) MOD N) - N / 2
+ENDFUNC
+
+' the colour picture: fine grain, soft clumps, streaks along u, a few fine
+' cracks and small pebbles that stand up (lit top left, shadow bottom right)
+DIM grain AS ARRAY = Noise(128, 128) * 0.4 + Noise(64, 64) * 0.35 + Noise(32, 32) * 0.25
+DIM clump AS ARRAY = Noise(12, 12)
+DIM streak AS ARRAY = Noise(3, 40) * 0.6 + Noise(6, 80) * 0.4
+DIM web AS ARRAY = Noise(9, 9) * 0.65 + Noise(23, 23) * 0.35
+DIM crack AS ARRAY = CLAMP(1 - ABS(web - 0.5) / 0.008, 0, 1) * CLAMP((Noise(14, 14) - 0.58) * 5, 0, 1)
+DIM peb AS ARRAY = ZEROS([N * N])
+DIM ptone AS ARRAY = ZEROS([N * N])
+DIM pwarm AS ARRAY = ZEROS([N * N])
+DIM pshadow AS ARRAY = ZEROS([N * N])
+DIM n_peb AS INTEGER = 150
+DIM pr AS ARRAY = RNG.FILL(rng, n_peb * 6)
+DIM k AS INTEGER = 0
+FOR k = 0 TO n_peb - 1
+    DIM rad AS DOUBLE = 0.9 + pr[k * 6 + 2] ^ 2 * 2.0
+    DIM squash AS DOUBLE = 0.7 + pr[k * 6 + 3] * 0.6
+    DIM dx AS ARRAY = Wrap(px, pr[k * 6] * N)
+    DIM dy AS ARRAY = Wrap(py, pr[k * 6 + 1] * N) * squash
+    DIM d2 AS ARRAY = (dx * dx + dy * dy) / (rad * rad)
+    DIM dome AS ARRAY = SQR(CLAMP(1 - d2, 0, 1))
+    DIM sx AS ARRAY = dx - rad * 0.55
+    DIM sy AS ARRAY = dy - rad * 0.55
+    pshadow = MAX(STACK(0, pshadow, CLAMP(1 - (sx * sx + sy * sy) / (rad * rad * 1.3), 0, 1) * (dome <= 0)), 0)
+    DIM lit AS ARRAY = 0.82 + 0.16 * dome - 0.16 * (dx + dy) / rad
+    DIM tone AS DOUBLE = 0.78 + pr[k * 6 + 4] * 0.28
+    ptone = IIF(dome > peb, lit * tone, ptone)
+    pwarm = IIF(dome > peb, pr[k * 6 + 5], pwarm)
+    peb = IIF(dome > peb, dome, peb)
+NEXT k
+DIM shade AS ARRAY = 0.68 + 0.3 * grain + 0.08 * clump + 0.16 * streak - 0.22 * crack - 0.18 * pshadow
+DIM on_peb AS ARRAY = peb > 0.05
+shade = IIF(on_peb, ptone, shade)
+shade = CLAMP(shade, 0.45, 1.15)
+DIM warm AS ARRAY = IIF(on_peb, pwarm - 0.5, 0) * 0.12
+DIM col_r AS ARRAY = CLAMP(shade * (1 + warm) * 222, 0, 255)
+DIM col_g AS ARRAY = CLAMP(shade * 218, 0, 255)
+DIM col_b AS ARRAY = CLAMP(shade * (1 - warm) * 212, 0, 255)
+PRINT "detail mean "; MEAN(col_r) / 255; " "; MEAN(col_g) / 255; " "; MEAN(col_b) / 255
+
+' the relief picture, laid at another scale: its own grain, streaks along
+' v, cracks and lumps, so the two pictures never repeat together
+DIM hf AS ARRAY = (Noise(128, 128) * 0.5 + Noise(48, 48) * 0.5) * 0.5 + (Noise(40, 3) * 0.6 + Noise(80, 6) * 0.4) * 0.35
+DIM web2 AS ARRAY = Noise(7, 7) * 0.6 + Noise(19, 19) * 0.4
+hf = hf - CLAMP(1 - ABS(web2 - 0.5) / 0.01, 0, 1) * CLAMP((Noise(11, 11) - 0.6) * 5, 0, 1) * 0.12
+DIM lumps AS ARRAY = Noise(24, 24)
+hf = hf + CLAMP(lumps - 0.62, 0, 1) * 1.6
+DIM hm AS ARRAY = RESHAPE(hf, [N, N])
+DIM gx AS ARRAY = FLATTEN(ROTATE(hm, [0, 1]) - ROTATE(hm, [0, -1]))
+DIM gy AS ARRAY = FLATTEN(ROTATE(hm, [1, 0]) - ROTATE(hm, [-1, 0]))
+DIM nx AS ARRAY = gx * 2.2
+DIM ny AS ARRAY = gy * 2.2
+DIM nl AS ARRAY = SQR(nx * nx + ny * ny + 1)
+
+FUNC Chunk$(kind$ AS STRING, body$ AS STRING) AS STRING
+    RETURN PACK$(">i", LEN(body$)) + kind$ + body$ + PACK$(">i", CODEC.CRC32(kind$ + body$))
+ENDFUNC
+
+' a PNG of size w x w from channel arrays (3 or 4 of them, 0..255)
+SUB WritePng(path$ AS STRING, w AS INTEGER, chans AS ARRAY)
+    DIM nc AS INTEGER = LEN(chans)
+    DIM bytes AS ARRAY = CHR$(INT(CLAMP(chans[0], 0, 255)))
+    DIM c AS INTEGER = 0
+    DIM inter AS ARRAY = bytes
+    FOR c = 1 TO nc - 1
+        inter = inter + CHR$(INT(CLAMP(chans[c], 0, 255)))
+    NEXT c
+    DIM raw$ AS STRING = ""
+    DIM y AS INTEGER = 0
+    FOR y = 0 TO w - 1
+        raw$ = raw$ + CHR$(0) + JOIN(SLICE(RESHAPE(inter, [w, w]), 0, y), "")
+    NEXT y
+    DIM png$ AS STRING = CHR$(137) + "PNG" + CHR$(13) + CHR$(10) + CHR$(26) + CHR$(10)
+    png$ = png$ + Chunk$("IHDR", PACK$(">iibbbbb", w, w, 8, IIF(nc = 4, 6, 2), 0, 0, 0))
+    png$ = png$ + Chunk$("IDAT", CODEC.DEFLATE$(raw$, 9, "zlib"))
+    png$ = png$ + Chunk$("IEND", "")
+    BINWRITER PATH.ABS$(path$), png$
+    PRINT path$; " "; IMAGE.SIZE(PATH.ABS$(path$))
+ENDSUB
+
+WritePng("assets/dirt_detail.png", N, [col_r, col_g, col_b])
+WritePng("assets/dirt_normal.png", N, [(nx / nl + 1) * 127.5, (ny / nl + 1) * 127.5, (1 / nl + 1) * 127.5])
+
+' crumb: a lumpy outline from a few angular harmonics, lit from the top left
+DIM M AS INTEGER = 64
+DIM cid AS ARRAY = IOTA(M * M, 0)
+DIM cx AS ARRAY = ((cid MOD M) + 0.5 - M / 2) / (M / 2)
+DIM cy AS ARRAY = (INT(cid / M) + 0.5 - M / 2) / (M / 2)
+DIM ang AS ARRAY = ATAN2(cy, cx)
+DIM rr AS ARRAY = SQR(cx * cx + cy * cy)
+DIM edge AS ARRAY = 0.68 + 0.12 * SIN(ang * 2 + 0.7) + 0.08 * SIN(ang * 3 + 2.1) + 0.06 * SIN(ang * 5 + 4.4)
+DIM alpha AS ARRAY = CLAMP((edge - rr) * M / 2 + 0.5, 0, 1)
+DIM lit AS ARRAY = CLAMP(0.78 - 0.32 * (cx + cy) / 1.4 - 0.12 * rr / edge, 0.4, 1)
+DIM tone AS ARRAY = lit * 255
+WritePng("assets/crumb.png", M, [tone, tone, tone, alpha * 255])

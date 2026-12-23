@@ -1,0 +1,39 @@
+{
+  "id": "showcase-snow",
+  "title": "Schnee räumen: der Werkhof nach dem Sturm",
+  "mode": "clear",
+  "field": {"cells": [160, 160], "cell_size": 0.25, "total": 400000, "distribution": "patches", "seed": 21, "max_height": 0.9, "finds": 8},
+  "materials": [
+    {"id": "powder-snow", "name": "Pulverschnee",  "value": 0.01, "color": [236, 240, 246], "share": 0.85, "mass": 0.05},
+    {"id": "road-grit",   "name": "Streusplitt",   "value": 0.03, "color": [128, 118, 104], "share": 0.15, "mass": 0.6},
+    {"id": "snowball",    "name": "Schneeball",    "value": 0.75, "color": [222, 230, 240], "share": 0, "units": 50},
+    {"id": "ice-block",   "name": "Eisblock",                     "color": [170, 210, 236], "share": 0, "units": 400}
+  ],
+  "tool": {"name": "Handfeger", "radius": 0.25, "rate": 40, "capacity": 150, "reach": 3},
+  "depots": [
+    {"id": "melt-pit",  "name": "Schmelzgrube", "position": [-23, 0, 0],  "size": [4, 2, 4]},
+    {"id": "ice-store", "name": "Eislager",     "position": [23, 0, 10],  "size": [3, 2, 3]}
+  ],
+  "parts": [
+    {"id": "plough",     "name": "Räumschild",   "kind": "collector", "price": 180,  "footprint": [2, 2], "radius": 3, "rate": 60, "unlock": "up-plough"},
+    {"id": "conveyor",   "name": "Förderband",   "kind": "belt",      "price": 2,    "footprint": [1, 1], "speed": 1.2, "capacity": 12, "unlock": "up-plough"},
+    {"id": "grit-sieve", "name": "Splittsieb",   "kind": "sorter",    "price": 450,  "footprint": [2, 1], "rate": 60, "filter": "road-grit", "unlock": "up-sieve"},
+    {"id": "baller",     "name": "Ballformer",   "kind": "compactor", "price": 1000, "footprint": [2, 2], "input": "powder-snow", "output": "snowball", "ratio": 50, "rate": 60, "unlock": "up-baller"},
+    {"id": "ice-press",  "name": "Eispresse",    "kind": "compactor", "price": 2200, "footprint": [3, 2], "input": "snowball", "output": "ice-block", "ratio": 8, "rate": 4, "unlock": "up-ice-press"}
+  ],
+  "refund": 0.5,
+  "upgrades": [
+    {"id": "up-shovel",    "name": "Schneeschieber",  "price": 25,   "sets": {"tool.name": "Schneeschieber", "tool.radius": 0.6, "tool.rate": 120, "tool.capacity": 600}},
+    {"id": "up-blower",    "name": "Schneefräse",     "price": 800,  "requires": "up-shovel", "sets": {"tool.name": "Schneefräse", "tool.radius": 1.0, "tool.rate": 300, "tool.capacity": 1500}},
+    {"id": "up-plough",    "name": "Räumschild bauen", "price": 200, "requires": "up-shovel"},
+    {"id": "up-sieve",     "name": "Splittsieb bauen", "price": 500, "requires": "up-plough"},
+    {"id": "up-baller",    "name": "Ballformer bauen", "price": 1200, "requires": "up-sieve"},
+    {"id": "up-ice-press", "name": "Eispresse bauen",  "price": 2500, "requires": "up-baller"},
+    {"id": "up-market",    "name": "Eis für die Eisbahn", "price": 3500, "requires": "up-ice-press", "sets": {"economy.tier_bonus": 2.0}}
+  ],
+  "rule": "hidden",
+  "build": {"margin": 6},
+  "goals": {"stars": [63, 95], "length": "long"},
+  "look": {"preset": "winter", "floor_kind": "tiles", "floor": [70, 76, 86], "ground": [214, 220, 228], "sky": [168, 182, 200], "fog": [220, 226, 234]},
+  "sound": {"wind": 0.5, "birds": 0, "tools": {"Handfeger": "brush", "Schneeschieber": "shovel", "Schneefräse": "shovel"}}
+}

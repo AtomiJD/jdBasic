@@ -1,0 +1,36 @@
+{
+  "id": "camp-07",
+  "title": "Erde für den Rosengarten",
+  "description": "Kompost und Mulch kommen obendrauf. Mit dem Geld kaufst du dir eine Schubkarre.",
+  "mode": "fill",
+  "field": {"cells":[64,64],"cell_size":0.25,"total":32768,"distribution":"rings","seed":170950,"max_height":0.406},
+  "materials": [
+    {"id":"soil","name":"Gartenerde","value":0.112,"color":[102,72,51],"share":0.806,"mass":0.5},
+    {"id":"mulch","name":"Rindenmulch","value":0.3459,"color":[140,98,63],"share":0.194,"mass":0.15},
+    {"id":"soil-sack","name":"Erdsack","value":16.8,"color":[192,178,142],"share":0,"units":100},
+    {"id":"soil-pallet","name":"Erdpalette","value":98.56,"color":[180,160,130],"share":0,"units":400}
+  ],
+  "tool": {"name":"Pflanzkelle","radius":0.1555,"rate":12.14,"capacity":257.9,"reach":3},
+  "depots": [
+    {"id":"soil-yard","name":"Erdlager","position":[-10.5,0,0.4355],"size":[3,2,3]}
+  ],
+  "parts": [
+    {"id":"sprayer","name":"Erdwerfer","kind":"collector","price":87,"footprint":[2,2],"radius":2.211,"reach":6,"rate":24.28,"unlock":"up-collector"},
+    {"id":"chute","name":"Rutsche","kind":"belt","price":2,"footprint":[1,1],"speed":2.671,"capacity":10,"unlock":"up-collector"},
+    {"id":"mulch-sieve","name":"Mulchsieb","kind":"sorter","price":77,"footprint":[2,1],"rate":36.42,"filter":"mulch","unlock":"up-collector"},
+    {"id":"bagger","name":"Sackabfüller","kind":"compactor","price":185,"footprint":[2,2],"input":"soil","output":"soil-sack","ratio":100,"rate":36.42,"unlock":"up-collector"},
+    {"id":"palletiser","name":"Palettierer","kind":"compactor","price":621,"footprint":[3,2],"input":"soil-sack","output":"soil-pallet","ratio":4,"rate":1,"unlock":"up-stacker"}
+  ],
+  "refund": 0.5,
+  "upgrades": [
+    {"id":"up-tool-1","name":"Gartenschaufel","price":80,"sets":{"tool.name":"Gartenschaufel","tool.radius":0.3888,"tool.rate":21.69,"tool.capacity":552.9,"tool.reach":3.5}},
+    {"id":"up-tool-2","name":"Schubkarre","price":412,"requires":"up-tool-1","sets":{"tool.name":"Schubkarre","tool.radius":0.622,"tool.rate":28.23,"tool.capacity":719.7,"tool.reach":4}},
+    {"id":"up-collector","name":"Erdwerfer bauen","price":269,"requires":"up-tool-1"},
+    {"id":"up-stacker","name":"Palettierer bauen","price":309,"requires":"up-collector"},
+    {"id":"up-market","name":"Wochenmarkt","price":516,"requires":"up-collector","sets":{"materials.soil-sack.value":21.84}}
+  ],
+  "rule": "",
+  "goals": {"stars":[19,29],"length":"medium"},
+  "look": {"preset":"overcast","setting":"outdoor","floor_kind":"tiles","ground":[123,153,90],"sky":[213,227,242],"fog":[209,222,229]},
+  "sound": {"wind":0.1662,"birds":0.5718,"tools":{"Pflanzkelle":"shovel","Gartenschaufel":"shovel","Schubkarre":"shovel"}}
+}

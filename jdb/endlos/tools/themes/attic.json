@@ -1,0 +1,42 @@
+{
+  "id": "attic",
+  "modes": ["clear"],
+  "texts": {
+    "clear": {
+      "titles": ["Der Dachboden der Großmutter", "Staub unter dem Dach", "Entrümpelung auf dem Speicher", "Der vergessene Dachboden"],
+      "descriptions": ["Seit Jahren war niemand mehr hier oben. Unter dem Staub warten vielleicht noch Schätze.", "Der Speicher soll ein Atelier werden. Zuerst muss der ganze Staub hinaus.", "Spinnweben, Staub und alte Federn: Bring alles nach unten, Stück für Stück."]
+    }
+  },
+  "distributions": ["noise", "patches", "rings"],
+  "presets": ["clear", "golden", "overcast"],
+  "setting": "indoor",
+  "floors": [{"kind": "planks", "color": [[84, 66, 50], [100, 80, 62]]}, {"kind": "carpet", "color": [[80, 64, 72], [92, 76, 84]]}],
+  "rules": ["", "hidden"],
+  "raw": [
+    {"role": "main", "id": "dust", "name": "Staub", "color": [[170, 160, 140], [200, 190, 170]], "mass": 0.02,
+     "tier1": {"id": "dust-bag", "name": "Staubbeutel", "color": [[150, 140, 120], [176, 166, 146]]},
+     "tier2": {"id": "dust-brick", "name": "Staubziegel", "color": [[120, 110, 96], [146, 134, 116]]}},
+    {"role": "main", "id": "lint", "name": "Flusen", "color": [[128, 118, 108], [150, 138, 124]], "mass": 0.01,
+     "tier1": {"id": "lint-ball", "name": "Flusenball", "color": [[170, 166, 170], [196, 190, 196]]},
+     "tier2": {"id": "felt-sheet", "name": "Filzplatte", "color": [[130, 120, 130], [160, 150, 160]]}},
+    {"role": "minor", "id": "feathers", "name": "Federn", "color": [[220, 216, 206], [240, 236, 226]], "mass": 0.005},
+    {"role": "minor", "id": "cobwebs", "name": "Spinnweben", "color": [[200, 200, 204], [226, 226, 230]], "mass": 0.002}
+  ],
+  "tools": [
+    [{"name": "Staubpinsel", "family": "brush"}, {"name": "Handfeger", "family": "brush"}],
+    [{"name": "Besen", "family": "broom"}, {"name": "Mopp", "family": "broom"}],
+    [{"name": "Staubsauger", "family": "broom"}, {"name": "Industriesauger", "family": "broom"}]
+  ],
+  "depots": [{"id": "hatch", "name": "Bodenluke"}, {"id": "skip", "name": "Mulde"}, {"id": "bin-bag", "name": "Müllsack"}],
+  "parts": {
+    "collector": [{"id": "vacuum-bot", "name": "Saugroboter"}, {"id": "suction", "name": "Absaugrohr"}],
+    "belt": [{"id": "chute", "name": "Rutsche"}],
+    "sorter": [{"id": "sifter", "name": "Federsieb"}],
+    "compactor": [{"id": "bagger", "name": "Beutelpresse"}],
+    "stacker": [{"id": "brick-press", "name": "Ziegelpresse"}]
+  },
+  "market": ["Antiquitätenhändler", "Flohmarktstand"],
+  "look": {"ground": [[110, 90, 70], [140, 116, 90]], "sky": [[170, 160, 150], [200, 190, 176]], "fog": [[180, 170, 160], [210, 200, 186]]},
+  "sound": {"wind": [0.05, 0.2], "birds": [0, 0.1]},
+  "max_height": [0.3, 0.5]
+}

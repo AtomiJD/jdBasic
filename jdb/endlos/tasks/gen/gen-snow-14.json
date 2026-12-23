@@ -1,0 +1,37 @@
+{
+  "id": "gen-snow-14",
+  "title": "Freie Wege zum Weihnachtsmarkt",
+  "description": "Aus Schnee werden Schneebälle, aus Schneebällen Eisblöcke für die Eisbahn.",
+  "mode": "clear",
+  "field": {"cells":[64,64],"cell_size":0.25,"total":32768,"distribution":"noise","seed":722899,"max_height":0.784},
+  "materials": [
+    {"id":"powder-snow","name":"Pulverschnee","value":0.1097,"color":[243,246,251],"share":0.8037,"mass":0.05},
+    {"id":"road-grit","name":"Streusplitt","value":0.2653,"color":[118,108,97],"share":0.1963,"mass":0.6},
+    {"id":"snowball","name":"Schneeball","value":8.228,"color":[221,229,238],"share":0,"units":50},
+    {"id":"ice-block","name":"Eisblock","value":60.34,"color":[165,204,232],"share":0,"units":250}
+  ],
+  "tool": {"name":"Kinderschaufel","radius":0.203,"rate":12.14,"capacity":234.3,"reach":3},
+  "depots": [
+    {"id":"snow-pile","name":"Schneeberg","position":[-10.5,0,-0.995],"size":[3,2,3]},
+    {"id":"ice-store","name":"Eislager","position":[10.5,0,0.995],"size":[3,2,3]}
+  ],
+  "parts": [
+    {"id":"snow-vac","name":"Schneesauger","kind":"collector","price":78,"footprint":[2,2],"radius":2.211,"reach":6,"rate":24.28,"unlock":"up-collector"},
+    {"id":"conveyor","name":"Förderband","kind":"belt","price":2,"footprint":[1,1],"speed":2.671,"capacity":10,"unlock":"up-collector"},
+    {"id":"grit-sieve","name":"Splittsieb","kind":"sorter","price":69,"footprint":[2,1],"rate":36.42,"filter":"road-grit","unlock":"up-collector"},
+    {"id":"baller","name":"Ballformer","kind":"compactor","price":181,"footprint":[2,2],"input":"powder-snow","output":"snowball","ratio":50,"rate":36.42,"unlock":"up-collector"},
+    {"id":"ice-press","name":"Eispresse","kind":"compactor","price":607,"footprint":[3,2],"input":"snowball","output":"ice-block","ratio":5,"rate":1,"unlock":"up-stacker"}
+  ],
+  "refund": 0.5,
+  "upgrades": [
+    {"id":"up-tool-1","name":"Schneeschaufel","price":92,"sets":{"tool.name":"Schneeschaufel","tool.radius":0.5075,"tool.rate":20.28,"tool.capacity":469.6,"tool.reach":3.5}},
+    {"id":"up-tool-2","name":"Schneefräse","price":368,"requires":"up-tool-1","sets":{"tool.name":"Schneefräse","tool.radius":0.812,"tool.rate":26.77,"tool.capacity":619.8,"tool.reach":4}},
+    {"id":"up-collector","name":"Schneesauger bauen","price":219,"requires":"up-tool-1"},
+    {"id":"up-stacker","name":"Eispresse bauen","price":276,"requires":"up-collector"},
+    {"id":"up-market","name":"Vertrag mit dem Skigebiet","price":459,"requires":"up-collector","sets":{"materials.snowball.value":10.7}}
+  ],
+  "rule": "",
+  "goals": {"stars":[19,28],"length":"medium"},
+  "look": {"preset":"winter","setting":"outdoor","floor_kind":"tiles","ground":[215,220,229],"sky":[185,196,211],"fog":[221,227,236],"floor":[69,73,79]},
+  "sound": {"wind":0.4379,"birds":0.04485,"tools":{"Kinderschaufel":"shovel","Schneeschaufel":"shovel","Schneefräse":"shovel"}}
+}

@@ -1,0 +1,99 @@
+' bot_long.jdb - EKBOT on the real check tasks, too slow for test_bot:
+'   check-a   the broom bought with the toothbrush's money, radius 0.6
+'   check-b   the hand plan with the shop fills the bed to 100 %
+'   check-b   depot -> chute -> spreader, earning with no further input
+'             at the rate of chute and spreader
+' Prints the frames each plan needed.
+'
+'   cd jdb/endlos && jdBasic tests/bot_long.jdb
+
+IMPORT TESTKIT, EKSCRIPT, EKCMD, EKFIELD, EKECON, EKBUILD, EKHEAD, EKBOT
+
+DIM LIMIT AS INTEGER = 400000
+DIM frames_of AS MAP = {}
+
+FUNC Play() AS MAP
+    EKBOT.SEE(EKHEAD.VIEW())
+    DIM act AS MAP = EKBOT.ACT(EKHEAD.FRAME() + 1)
+    EKHEAD.FEED(act)
+    EKHEAD.PLAY()
+    RETURN act
+ENDFUNC
+
+FUNC PlayUntilDone() AS INTEGER
+    DIM f0 AS INTEGER = EKHEAD.FRAME()
+    DIM act AS MAP
+    DO WHILE NOT EKBOT.STATUS(){"done"} ANDALSO EKHEAD.FRAME() - f0 < LIMIT
+        act = Play()
+    LOOP
+    RETURN EKHEAD.FRAME() - f0
+ENDFUNC
+
+FUNC PartOfKind$(kind$ AS STRING)
+    DIM pt AS VARIANT
+    FOR EACH pt IN EKCMD.TASK(){"parts"}
+        IF pt{"kind"} = kind$ THEN RETURN pt{"id"}
+    NEXT pt
+    RETURN ""
+ENDFUNC
+
+FUNC Applied() AS INTEGER
+    DIM n AS INTEGER = 0
+    DIM a AS VARIANT
+    FOR EACH a IN EKHEAD.LAST(){"applied"}
+        n = n + 1
+    NEXT a
+    RETURN n
+ENDFUNC
+
+TESTKIT.SUITE("check-a: the broom from the shop")
+EKHEAD.INIT(EKSCRIPT.TASK("tasks/check-a.json"), 1)
+EKBOT.PLAN("finish", {"only": ["up-broom"]})
+DIM f0 AS INTEGER = 0
+DIM act AS MAP
+DO WHILE NOT EKECON.OWNED("up-broom") ANDALSO EKHEAD.FRAME() - f0 < LIMIT
+    act = Play()
+LOOP
+frames_of{"check-a broom"} = EKHEAD.FRAME()
+TESTKIT.ISTRUE(EKECON.OWNED("up-broom"), "the broom is bought")
+TESTKIT.NEAR(EKCMD.PLAYER(0){"tool"}{"radius"}, 0.6, 0.000001, "radius = 0.6")
+
+TESTKIT.SUITE("check-b: the hand plan and the shop fill the bed")
+EKHEAD.INIT(EKSCRIPT.TASK("tasks/check-b.json"), 1)
+EKBOT.PLAN("finish", {})
+frames_of{"check-b finish"} = PlayUntilDone()
+TESTKIT.ISTRUE(EKCMD.STATUS(){"finished"}, "the bed is laid")
+TESTKIT.NEAR(EKFIELD.PROGRESS(), 1, 0.000001, "progress 100 %")
+
+TESTKIT.SUITE("check-b: depot, chute, spreader")
+EKHEAD.INIT(EKSCRIPT.TASK("tasks/check-b.json"), 1)
+EKBOT.PLAN("factory", {})
+frames_of{"check-b factory"} = PlayUntilDone()
+DIM st AS MAP = EKBOT.STATUS()
+TESTKIT.ISTRUE(MAP.EXISTS(st{"marks"}, "earns"), "the spreader earns: " + st{"note"})
+DIM spreader AS MAP = EKECON.PART(PartOfKind$("collector"))
+DIM chute AS MAP = EKECON.PART(PartOfKind$("belt"))
+DIM rate AS DOUBLE = MIN([spreader{"rate"}, chute{"capacity"} * chute{"speed"}])
+DIM k AS INTEGER
+DIM idle_cmds AS INTEGER = 0
+FOR k = 1 TO 120
+    EKHEAD.FEED({})
+    EKHEAD.PLAY()
+    idle_cmds = idle_cmds + Applied()
+NEXT k
+DIM got0 AS ARRAY = EKECON.STATS(){"delivered"}
+DIM prog0 AS DOUBLE = EKFIELD.PROGRESS()
+DIM window AS INTEGER = 1800
+FOR k = 1 TO window
+    EKHEAD.FEED({})
+    EKHEAD.PLAY()
+    idle_cmds = idle_cmds + Applied()
+NEXT k
+DIM placed AS DOUBLE = SUM(EKECON.STATS(){"delivered"} - got0)
+PRINT "spreader over "; window; " frames: placed "; placed; ", expected "; rate * window / 60
+TESTKIT.EQ(idle_cmds, 0, "no input, no command")
+TESTKIT.ISTRUE(EKFIELD.PROGRESS() > prog0, "the bed grows by itself")
+TESTKIT.NEAR(placed, rate * window / 60, rate * window / 60 * 0.05, "placed at the rate of chute and spreader")
+
+PRINT "frames per plan: "; JSON.STRINGIFY$(frames_of)
+PRINT TESTKIT.REPORT()

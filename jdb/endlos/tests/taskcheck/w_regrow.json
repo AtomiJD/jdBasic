@@ -1,0 +1,24 @@
+{
+  "id": "regrow-fast",
+  "title": "Mini-Aufgabe: Laub vom Weg rechen",
+  "mode": "clear",
+  "field": {"cells": [16, 16], "cell_size": 0.5, "total": 2000, "distribution": "patches", "seed": 3, "max_height": 0.4},
+  "materials": [
+    {"id": "leaves", "name": "Laub",  "value": 0.05, "color": [196, 120, 40], "share": 0.85},
+    {"id": "twigs",  "name": "Zweige", "value": 0.08, "color": [104, 74, 50], "share": 0.15}
+  ],
+  "tool": {"name": "Rechen", "radius": 0.75, "rate": 360, "capacity": 300, "reach": 3},
+  "spawn": [[4, 0]],
+  "depots": [
+    {"id": "compost-bin", "name": "Komposter", "position": [6, 0, 0], "size": [2, 2, 2]}
+  ],
+  "parts": [
+    {"id": "collector", "name": "Laubsauger", "kind": "collector", "price": 25, "footprint": [1, 1], "radius": 1.5, "rate": 20, "unlock": "up-blower"},
+    {"id": "belt",      "name": "Band",       "kind": "belt",      "price": 1,  "footprint": [1, 1], "speed": 1.0}
+  ],
+  "upgrades": [
+    {"id": "up-blower", "name": "Laubsauger bauen", "price": 30}
+  ],
+  "rule": "regrow", "rule_params": {"rate": 0.2},
+  "look": {"ground": [120, 112, 96], "sky": [210, 196, 170], "fog": [220, 210, 190]}
+}

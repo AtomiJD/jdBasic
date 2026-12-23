@@ -1,0 +1,42 @@
+{
+  "id": "snow",
+  "modes": ["clear"],
+  "texts": {
+    "clear": {
+      "titles": ["Schnee räumen am Bahnhof", "Der Parkplatz nach dem Schneesturm", "Winterdienst im Dorf", "Freie Wege zum Weihnachtsmarkt"],
+      "descriptions": ["Über Nacht ist ein halber Meter Neuschnee gefallen. Die ersten Busse kommen um sieben.", "Der Weihnachtsmarkt öffnet heute. Bis dahin müssen alle Wege frei sein.", "Aus Schnee werden Schneebälle, aus Schneebällen Eisblöcke für die Eisbahn."]
+    }
+  },
+  "distributions": ["noise", "patches"],
+  "presets": ["winter"],
+  "setting": "outdoor",
+  "floors": [{"kind": "tiles", "color": [[62, 66, 72], [80, 84, 90]]}],
+  "rules": ["", "hidden", "regrow"],
+  "raw": [
+    {"role": "main", "id": "powder-snow", "name": "Pulverschnee", "color": [[230, 236, 244], [246, 248, 252]], "mass": 0.05,
+     "tier1": {"id": "snowball", "name": "Schneeball", "color": [[220, 228, 238], [236, 240, 246]]},
+     "tier2": {"id": "ice-block", "name": "Eisblock", "color": [[160, 200, 230], [186, 220, 240]]}},
+    {"role": "main", "id": "wet-snow", "name": "Nassschnee", "color": [[200, 210, 220], [220, 228, 236]], "mass": 0.2,
+     "tier1": {"id": "snow-brick", "name": "Schneeziegel", "color": [[200, 212, 226], [220, 230, 240]]},
+     "tier2": {"id": "igloo-block", "name": "Iglublock", "color": [[180, 206, 230], [200, 222, 240]]}},
+    {"role": "minor", "id": "road-grit", "name": "Streusplitt", "color": [[110, 100, 90], [140, 128, 114]], "mass": 0.6},
+    {"role": "minor", "id": "ice-chips", "name": "Eissplitter", "color": [[140, 180, 215], [165, 200, 230]], "mass": 0.3}
+  ],
+  "tools": [
+    [{"name": "Handfeger", "family": "brush"}, {"name": "Kinderschaufel", "family": "shovel"}],
+    [{"name": "Schneeschieber", "family": "shovel"}, {"name": "Schneeschaufel", "family": "shovel"}],
+    [{"name": "Schneefräse", "family": "shovel"}, {"name": "Räumschild", "family": "shovel"}]
+  ],
+  "depots": [{"id": "melt-pit", "name": "Schmelzgrube"}, {"id": "ice-store", "name": "Eislager"}, {"id": "snow-pile", "name": "Schneeberg"}],
+  "parts": {
+    "collector": [{"id": "plough", "name": "Schneepflug"}, {"id": "snow-vac", "name": "Schneesauger"}],
+    "belt": [{"id": "conveyor", "name": "Förderband"}],
+    "sorter": [{"id": "grit-sieve", "name": "Splittsieb"}],
+    "compactor": [{"id": "baller", "name": "Ballformer"}],
+    "stacker": [{"id": "ice-press", "name": "Eispresse"}]
+  },
+  "market": ["Eis für die Eisbahn", "Vertrag mit dem Skigebiet"],
+  "look": {"ground": [[210, 216, 226], [230, 234, 240]], "sky": [[160, 176, 196], [190, 200, 214]], "fog": [[214, 222, 232], [232, 236, 242]]},
+  "sound": {"wind": [0.35, 0.6], "birds": [0, 0.05]},
+  "max_height": [0.6, 0.9]
+}

@@ -1,0 +1,10 @@
+{
+  "id": "rules-tiny",
+  "title": "Regeltest: ein Zug",
+  "mode": "clear",
+  "field": {"cells": [2, 2], "cell_size": 0.5, "total": 4, "distribution": "uniform", "seed": 1},
+  "materials": [{"id": "dust", "value": 1.0, "color": [190, 180, 160], "share": 1}],
+  "tool": {"name": "Schaufel", "radius": 2, "rate": 600, "capacity": 100},
+  "depots": [{"id": "depot", "position": [3, 0, 0], "size": [2, 2, 2]}],
+  "spawn": [[0, 0]]
+}

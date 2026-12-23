@@ -1,0 +1,678 @@
+' test_cmd.jdb - the command layer: every refusal path leaves the world
+' bit-identical and the log as it was, every command kind changes what it
+' should and conserves the field units, the log of a run replays to the
+' same WORLD_HASH and a single changed command does not, the task ends at
+' full progress. Measures APPLY + TICK per frame and WORLD_HASH.
+'
+'   cd jdb/endlos && jdBasic tests/test_cmd.jdb
+
+IMPORT TESTKIT, EKTASK, EKFIELD, EKECON, EKFAB, EKBUILD, EKCMD, EKSCRIPT
+
+DIM RULES$ AS STRING = "tests/data/rules.json"
+DIM FILL$ AS STRING = "tests/data/rules_fill.json"
+DIM TINY$ AS STRING = "tests/data/tiny.json"
+DIM EPS AS DOUBLE = 1e-9
+
+DIM t AS MAP = EKSCRIPT.TASK(RULES$)
+DIM units AS ARRAY = []
+EKCMD.CHECKPOINTS(0)
+
+FUNC Cmd(kind$ AS STRING, p AS INTEGER, fno AS INTEGER) AS MAP
+    RETURN {"cmd": kind$, "player": p, "frame": fno}
+ENDFUNC
+
+FUNC With(c AS MAP, key$ AS STRING, v AS VARIANT) AS MAP
+    c{key$} = v
+    RETURN c
+ENDFUNC
+
+FUNC Walk(p AS INTEGER, fno AS INTEGER, x AS DOUBLE, z AS DOUBLE) AS MAP
+    RETURN {"cmd": "walk", "player": p, "frame": fno, "pos": [x, 0, z], "yaw": 0.0, "pitch": 0.0}
+ENDFUNC
+
+FUNC Work(p AS INTEGER, fno AS INTEGER, x AS DOUBLE, z AS DOUBLE) AS MAP
+    RETURN {"cmd": "use_tool", "player": p, "frame": fno, "x": x, "z": z}
+ENDFUNC
+
+FUNC Rm(fno AS INTEGER, u AS INTEGER, v AS INTEGER) AS MAP
+    RETURN {"cmd": "remove", "player": 0, "frame": fno, "u": u, "v": v}
+ENDFUNC
+
+FUNC Build(fno AS INTEGER, part$ AS STRING, u AS INTEGER, v AS INTEGER, rot AS INTEGER) AS MAP
+    RETURN {"cmd": "build", "player": 0, "frame": fno, "part": part$, "u": u, "v": v, "rot": rot}
+ENDFUNC
+
+' Field units over field, inventories, factory and everything paid.
+FUNC WorldUnits(players AS INTEGER) AS DOUBLE
+    DIM p AS INTEGER
+    DIM total AS DOUBLE = SUM(EKFIELD.AMOUNT()) + DOT(EKFAB.TOTAL(), units) + DOT(EKECON.STATS(){"delivered"}, units)
+    FOR p = 0 TO players - 1
+        total = total + DOT(EKECON.INVENTORY(p), units)
+    NEXT p
+    RETURN total
+ENDFUNC
+
+' A command for frame f first ends the frames before it, refused or not;
+' the world is compared after that tick.
+SUB Refused(c AS MAP, want$ AS STRING, what$ AS STRING)
+    DIM fv AS VARIANT = c{"frame"}
+    IF ISNUM(fv) THEN
+        IF fv = INT(fv) ANDALSO fv - 1 - EKCMD.STATUS(){"frame"} <= 3600 THEN EKCMD.TICK(fv - 1)
+    ENDIF
+    DIM before$ AS STRING = EKCMD.CANON$(EKCMD.STATE())
+    DIM n0 AS INTEGER = EKCMD.LOG_SIZE()
+    TESTKIT.EQ(EKCMD.APPLY(c), want$, what$)
+    TESTKIT.ISTRUE(EKCMD.CANON$(EKCMD.STATE()) = before$, what$ + ": every snapshot unchanged")
+    TESTKIT.EQ(EKCMD.LOG_SIZE(), n0, what$ + ": log unchanged")
+ENDSUB
+
+SUB Accepted(c AS MAP, what$ AS STRING)
+    DIM n0 AS INTEGER = EKCMD.LOG_SIZE()
+    TESTKIT.EQ(EKCMD.APPLY(c), "", what$)
+    TESTKIT.EQ(EKCMD.LOG_SIZE(), n0 + 1, what$ + ": logged")
+ENDSUB
+
+FUNC Kinds(entries AS ARRAY) AS MAP
+    DIM ev AS VARIANT
+    DIM seen AS MAP = {}
+    FOR EACH ev IN entries
+        seen{ev{"cmd"}} = TRUE
+    NEXT ev
+    RETURN seen
+ENDFUNC
+
+' ---------------------------------------------------------------- INIT
+TESTKIT.SUITE("INIT and prebuilt")
+EKCMD.INIT(t, 2)
+units = EKFIELD.UNITS()
+DIM fresh$ AS STRING = EKCMD.WORLD_HASH()
+DIM st AS MAP = EKCMD.STATUS()
+TESTKIT.EQ(st{"frame"}, 0, "a fresh world stands at frame 0")
+TESTKIT.EQ(st{"players"}, 2, "two players")
+TESTKIT.EQ(LEN(st{"prebuilt_errors"}), 0, "every prebuilt part placed")
+TESTKIT.EQ(LEN(EKBUILD.PARTS()), 5, "the prebuilt collector and its four belts stand")
+TESTKIT.EQ(EKECON.MONEY(), 0, "prebuilt parts cost nothing")
+DIM lg AS ARRAY = EKCMD.LOG()
+TESTKIT.EQ(LEN(lg), 5, "prebuilt parts are logged")
+TESTKIT.EQ(lg[0]{"player"}, -1, "as commands of the system player")
+TESTKIT.EQ(lg[0]{"frame"}, 0, "at frame 0")
+TESTKIT.EQ(lg[1]{"part"}, "belt", "in task order")
+TESTKIT.NEAR(WorldUnits(2), 2000, EPS, "the world holds the field total")
+EKCMD.INIT(t, 2)
+TESTKIT.EQ(EKCMD.WORLD_HASH(), fresh$, "INIT twice gives the same world")
+DIM reseeded AS MAP = JSON.PARSE(JSON.STRINGIFY$(t))
+reseeded{"field"}{"seed"} = 8
+EKCMD.INIT(reseeded, 2)
+TESTKIT.NE(EKCMD.WORLD_HASH(), fresh$, "another seed gives another world")
+EKCMD.INIT(t, 1)
+TESTKIT.NE(EKCMD.WORLD_HASH(), fresh$, "another number of players gives another world")
+DIM broken AS MAP = JSON.PARSE(JSON.STRINGIFY$(t))
+broken{"prebuilt"} = [{"part": "belt", "u": 1, "v": 1, "rot": 0}, {"part": "belt", "u": 1, "v": 1, "rot": 0}, {"part": "belt", "u": 99, "v": 1, "rot": 0}, {"part": "crane", "u": 2, "v": 2, "rot": 0}, {"part": "belt", "u": 2, "v": 2, "rot": 7}]
+EKCMD.INIT(broken, 1)
+DIM errs AS ARRAY = EKCMD.STATUS(){"prebuilt_errors"}
+TESTKIT.EQ(LEN(errs), 4, "four of five prebuilt entries do not fit")
+TESTKIT.EQ(errs[0], "belt at 1,1: build failed", "a second part on the same cell")
+TESTKIT.EQ(errs[1], "belt at 99,1: build failed", "a part outside the grid")
+TESTKIT.EQ(errs[2], "crane at 2,2: unknown part: crane", "a part the catalog lacks")
+TESTKIT.EQ(errs[3], "belt at 2,2: rot out of range: 7", "a rotation outside 0..3")
+TESTKIT.EQ(EKCMD.LOG_SIZE(), 1, "only the fitting prebuilt part is logged")
+
+TESTKIT.SUITE("spawn points")
+EKCMD.INIT(t, 2)
+TESTKIT.EQARRAY(EKCMD.PLAYER(0){"pos"}, [0, 0, 0], "player 0 stands on the task's first spawn point")
+TESTKIT.EQARRAY(EKCMD.PLAYER(1){"pos"}, [1, 0, 0], "player 1 on the second, [x, z] as [x, 0, z]")
+DIM mini_t AS MAP = EKSCRIPT.TASK("tasks/check-mini.json")
+EKCMD.INIT(mini_t, 3)
+DIM spots AS ARRAY = EKTASK.SPAWN(mini_t)
+DIM pno AS INTEGER
+FOR pno = 0 TO 2
+    TESTKIT.EQARRAY(EKCMD.PLAYER(pno){"pos"}, [spots[pno][0], 0, spots[pno][1]], "without stated points player " + STR$(pno) + " stands where EKTASK.SPAWN puts him")
+NEXT pno
+DIM bare AS MAP = JSON.PARSE(JSON.STRINGIFY$(mini_t))
+MAP.DELETE(bare, "spawn")
+EKCMD.INIT(bare, 2)
+TESTKIT.EQARRAY(EKCMD.PLAYER(1){"pos"}, [spots[1][0], 0, spots[1][1]], "a task map without spawn gets the same points")
+DIM many$ AS STRING = ""
+TRY
+    EKCMD.INIT(mini_t, 5)
+CATCH
+    many$ = ERRMSG$
+ENDTRY
+TESTKIT.ISTRUE(INSTR(many$, "spawn points for 4 players, not 5") >= 0, "more players than spawn points is an error: " + many$)
+
+' ---------------------------------------------------------- refusals
+TESTKIT.SUITE("refusals leave every snapshot bit-identical")
+EKCMD.INIT(t, 2)
+Accepted(Work(0, 5, 0.2, 0.2), "a first accepted command at frame 5")
+Refused({}, "missing field: cmd", "an empty map")
+Refused({"cmd": 5, "player": 0, "frame": 5}, "wrong type: cmd must be a string", "cmd is a number")
+Refused(Cmd("fly", 0, 5), "unknown cmd: fly", "an unknown command")
+Refused({"cmd": "walk", "frame": 5}, "missing field: player", "no player")
+Refused(Cmd("walk", 0, 5) , "missing field: pos", "walk without pos")
+Refused(With(Cmd("walk", 0, 5), "player", "0"), "wrong type: player must be an integer", "player as text")
+Refused(With(Cmd("walk", 0, 5), "player", 0.5), "wrong type: player must be an integer", "player 0.5")
+Refused(With(Cmd("walk", 0, 5), "player", TRUE), "wrong type: player must be an integer", "player TRUE")
+Refused(Walk(2, 5, 0, 0), "player out of range: 2", "player 2 of two")
+Refused(Walk(-2, 5, 0, 0), "player out of range: -2", "player -2")
+Refused(Walk(-1, 5, 0, 0), "system player -1 only builds prebuilt parts", "the system player walks")
+Refused(With(Build(5, "belt", 0, 0, 0), "player", -1), "system player -1 only builds prebuilt parts", "the system player builds after INIT")
+Refused({"cmd": "walk", "player": 0}, "missing field: frame", "no frame")
+Refused(Walk(0, -1, 0, 0), "frame out of range: -1", "frame -1")
+Refused(With(Walk(0, 5, 0, 0), "frame", 5.5), "wrong type: frame must be an integer", "frame 5.5")
+Refused(Walk(0, 4, 0, 0), "frame going backwards: 4 < 5", "a frame before the last command")
+EKCMD.TICK(6)
+Refused(Walk(0, 6, 0, 0), "frame already ticked: 6 <= 6", "a frame that is ticked")
+Refused(Walk(0, 3608, 0, 0), "frame too far ahead: 3608 > 3607", "a frame more than a minute ahead")
+TESTKIT.EQ(EKCMD.STATUS(){"frame"}, 6, "a refused frame far ahead ticks nothing")
+Accepted(Walk(0, 7, 0, 0), "the next frame is open")
+Refused(With(Walk(0, 7, 0, 0), "pos", [1, 2]), "wrong type: pos must be [x, y, z]", "pos with two numbers")
+Refused(With(Walk(0, 7, 0, 0), "pos", ["a", 0, 0]), "wrong type: pos must be [x, y, z]", "pos with text")
+Refused(With(Walk(0, 7, 0, 0), "pos", 3), "wrong type: pos must be [x, y, z]", "pos a number")
+Refused(With(Walk(0, 7, 0, 0), "yaw", "north"), "wrong type: yaw must be a number", "yaw as text")
+Refused(With(Walk(0, 7, 0, 0), "pitch", 1e301), "wrong type: pitch must be a number", "pitch not finite")
+Refused(With(Cmd("use_tool", 0, 7), "x", 0), "missing field: z", "use_tool without z")
+Refused(Work(0, 7, 3.01, 0), "out of reach: 3.01 m > 3 m", "use_tool just beyond reach")
+Refused(Work(0, 7, -2.2, -2.2), "out of reach: 3.11 m > 3 m", "use_tool beyond reach on the diagonal")
+Accepted(Work(0, 7, 3, 0), "use_tool exactly at reach")
+Refused(Cmd("deliver", 0, 7), "missing field: depot", "deliver without depot")
+Refused(With(Cmd("deliver", 0, 7), "depot", "moon"), "unknown depot: moon", "an unknown depot")
+Refused(With(Cmd("deliver", 0, 7), "depot", "depot"), "not in depot zone: depot", "deliver far from the depot")
+Accepted(Walk(0, 8, 4.4, 0), "walk to just outside the zone")
+Refused(With(Cmd("deliver", 0, 8), "depot", "depot"), "not in depot zone: depot", "deliver 0.1 m outside the zone")
+Refused(With(Cmd("buy", 0, 8), "upgrade", "up-moon"), "unknown upgrade: up-moon", "an unknown upgrade")
+Refused(With(Cmd("buy", 0, 8), "upgrade", "up-broom"), "price", "an upgrade without the money")
+Refused(With(Cmd("buy", 0, 8), "upgrade", "up-collector"), "requires up-broom", "an upgrade before its requirement")
+Refused(Build(8, "crane", 0, 0, 0), "unknown part: crane", "an unknown part")
+Refused(Build(8, "belt", 0, 0, 4), "rot out of range: 4", "rot 4")
+Refused(Build(8, "belt", 0, 0, -1), "rot out of range: -1", "rot -1")
+Refused(With(Build(8, "belt", 0, 0, 0), "u", "a"), "wrong type: u must be an integer", "u as text")
+Refused(With(Build(8, "belt", 0, 0, 0), "v", 1.5), "wrong type: v must be an integer", "v 1.5")
+Refused(Build(8, "belt", 0, 0, 0), "locked", "a locked part")
+Refused(Build(8, "belt", 8, 8, 0), "occupied", "a cell under the prebuilt collector")
+Refused(Build(8, "belt", 15, 10, 0), "depot", "a cell of the depot")
+Refused(Build(8, "belt", 20, 0, 0), "outside", "a cell beyond the grid")
+Refused(Build(8, "belt", -1, 0, 0), "outside", "a cell before the grid")
+Refused(With(Cmd("remove", 0, 8), "u", 0), "missing field: v", "remove without v")
+Refused(Rm(8, 0, 0), "nothing to remove", "remove on an empty cell")
+TESTKIT.EQ(LEN(EKCMD.EVENTS(8)) > 0, TRUE, "refusals of discrete commands show up as events")
+TESTKIT.EQ(EKCMD.EVENTS(8)[0]{"kind"}, "refused", "of kind refused")
+TESTKIT.EQ(EKCMD.EVENTS(8)[0]{"data"}{"reason"}, "not in depot zone: depot", "the event carries the reason as data")
+TESTKIT.EQ(EKCMD.EVENTS(8)[0]{"data"}{"cmd"}, "deliver", "and the command")
+Refused(Cmd("buy", 0, 8), "missing field: upgrade", "buy without upgrade")
+Refused(With(Cmd("buy", 0, 8), "upgrade", 3), "wrong type: upgrade must be a string", "upgrade a number")
+Refused(With(Cmd("deliver", 0, 8), "depot", 1), "wrong type: depot must be a string", "depot a number")
+Refused(With(Build(8, "belt", 0, 0, 0), "part", ["belt"]), "wrong type: part must be a string", "part an array")
+Refused(With(Build(8, "belt", 0, 0, 0), "rot", 0.5), "wrong type: rot must be an integer", "rot 0.5")
+
+TESTKIT.SUITE("a build refused for money")
+EKCMD.INIT(t, 1)
+DIM seed_money AS DOUBLE = EKECON.EARN([50, 0, 0])
+Accepted(With(Cmd("buy", 0, 1), "upgrade", "up-broom"), "buy up-broom")
+Accepted(With(Cmd("buy", 0, 1), "upgrade", "up-collector"), "buy up-collector, money is 0 now")
+TESTKIT.EQ(EKECON.MONEY(), 0, "nothing left")
+Refused(Build(2, "belt", 3, 3, 0), "money", "a belt without the money")
+TESTKIT.EQ(EKCMD.EVENTS(2)[0]{"text"}, "refused: money", "the event says refused: money")
+TESTKIT.EQ(EKCMD.EVENT_TEXT$(EKCMD.EVENTS(2)[0]), "Zu wenig Geld", "and the player reads Zu wenig Geld")
+TESTKIT.EQ(EKCMD.EVENTS(2)[0]{"player"}, 0, "for the player who tried")
+Refused(Build(2, "belt", 15, 10, 0), "depot", "the place is checked before the money")
+Refused(Build(2, "belt", 8, 8, 0), "occupied", "occupied before the money")
+Refused(Build(2, "sorter", 8, 8, 0), "occupied", "occupied before locked")
+Refused(Build(2, "sorter", 3, 3, 0), "locked", "locked before the money")
+
+TESTKIT.SUITE("a command ends the frames before it")
+EKCMD.INIT(t, 1)
+Accepted(Walk(0, 50, 0, 0), "a walk in frame 50 of a fresh world")
+TESTKIT.EQ(EKCMD.STATUS(){"frame"}, 49, "ticks frames 1 to 49 first")
+DIM ahead$ AS STRING = EKCMD.WORLD_HASH()
+EKCMD.INIT(t, 1)
+EKCMD.TICK(49)
+Accepted(Walk(0, 50, 0, 0), "the same walk after TICK(49)")
+TESTKIT.EQ(EKCMD.WORLD_HASH(), ahead$, "gives the same world")
+
+' -------------------------------------------------- tool and inventory
+TESTKIT.SUITE("use_tool and inventory")
+EKCMD.INIT(t, 2)
+DIM v0 AS INTEGER = EKFIELD.VERSION()
+Accepted(Work(0, 1, 0.3, 0.3), "use_tool on the field")
+DIM inv AS ARRAY = EKECON.INVENTORY(0)
+TESTKIT.NEAR(SUM(inv), 30 / 60 * (0.9 + 0.1), EPS, "one frame takes rate * DT units")
+TESTKIT.NEAR(inv[0] / SUM(inv), 0.9, EPS, "split by share")
+TESTKIT.ISTRUE(EKFIELD.VERSION() > v0, "the field changed")
+TESTKIT.NEAR(WorldUnits(2), 2000, EPS, "conserved after use_tool")
+TESTKIT.EQ(SUM(EKECON.INVENTORY(1)), 0, "player 1's inventory untouched")
+Accepted(Walk(0, 2, 6, 0), "walk to the depot")
+Refused(Work(0, 2, 7, 0.5), "nothing to work here", "use_tool where the field has nothing")
+DIM fullinv AS ARRAY = [50, 0, 0]
+EKECON.SET_INVENTORY(1, fullinv)
+DIM base AS DOUBLE = SUM(EKFIELD.AMOUNT())
+Refused(Work(1, 2, 1, 0), "inventory full", "use_tool with a full inventory")
+EKECON.SET_INVENTORY(1, [0, 0, 0])
+TESTKIT.NEAR(SUM(EKFIELD.AMOUNT()), base, 0, "the field is untouched by the refusals")
+
+' ------------------------------------------------- deliver, buy, build
+TESTKIT.SUITE("deliver, buy, build and remove")
+EKCMD.INIT(t, 1)
+FOR fno = 1 TO 40
+    DIM w$ AS STRING = EKCMD.APPLY(Work(0, fno, -1 + (fno MOD 20) * 0.1, 0.4))
+NEXT fno
+DIM carried AS ARRAY = EKECON.INVENTORY(0)
+Accepted(Walk(0, 41, 6, 0), "walk into the depot")
+DIM m0 AS DOUBLE = EKECON.MONEY()
+Accepted(With(Cmd("deliver", 0, 41), "depot", "depot"), "deliver in the zone")
+TESTKIT.EQ(SUM(EKECON.INVENTORY(0)), 0, "the inventory is empty after delivering")
+TESTKIT.NEAR(EKECON.MONEY() - m0, carried[0] * 1 + carried[1] * 2, EPS, "money grows by units times value")
+TESTKIT.EQ(EKCMD.EVENTS(41)[0]{"kind"}, "delivered", "a delivered event")
+TESTKIT.ISTRUE(STARTSWITH(EKCMD.EVENTS(41)[0]{"text"}, "delivered ") ANDALSO INSTR(EKCMD.EVENTS(41)[0]{"text"}, " dust") >= 0, "naming units and materials: " + EKCMD.EVENTS(41)[0]{"text"})
+TESTKIT.NEAR(WorldUnits(1), 2000, EPS, "conserved after delivering")
+Accepted(Walk(0, 42, 4.5, 1.5), "walk onto the corner of the zone")
+Accepted(With(Cmd("deliver", 0, 42), "depot", "depot"), "the zone's edge counts as inside")
+Accepted(With(Cmd("buy", 0, 42), "upgrade", "up-broom"), "buy up-broom")
+TESTKIT.EQ(EKCMD.PLAYER(0){"tool"}{"radius"}, 1.0, "the tool radius after up-broom")
+TESTKIT.EQ(EKCMD.EVENTS(42)[0]{"kind"}, "bought", "a bought event")
+Refused(With(Cmd("buy", 0, 42), "upgrade", "up-broom"), "owned", "buying it twice")
+EKCMD.TICK(539)
+Accepted(With(Cmd("buy", 0, 540), "upgrade", "up-collector"), "buy up-collector with the factory's income")
+DIM m1 AS DOUBLE = EKECON.MONEY()
+Accepted(Build(540, "belt", 3, 3, 0), "build a belt")
+TESTKIT.NEAR(EKECON.MONEY(), m1 - 2, EPS, "money drops by the price")
+TESTKIT.EQ(EKCMD.EVENTS(540)[1]{"text"}, "built belt", "a built event")
+TESTKIT.EQ(EKCMD.EVENT_TEXT$(EKCMD.EVENTS(540)[1]), "Gebaut: Band", "Gebaut: Band for the player")
+Refused(Build(540, "belt", 3, 3, 1), "occupied", "a second belt on the same cell")
+Accepted(Build(540, "belt", 0, 0, 0), "a belt in the grid's corner")
+Accepted(Build(540, "belt", 19, 19, 0), "a belt in the opposite corner")
+Accepted(Rm(540, 3, 3), "remove the belt")
+TESTKIT.NEAR(EKECON.MONEY(), m1 - 2 - 2 - 2 + 1, EPS, "half the price comes back")
+Refused(Rm(540, 3, 3), "nothing to remove", "removing it twice")
+Refused(Rm(540, 15, 10), "nothing to remove", "a depot cell holds no part")
+EKCMD.TICK(569)
+DIM before_inv AS ARRAY = EKECON.INVENTORY(0)
+DIM fab0 AS DOUBLE = SUM(EKFAB.TOTAL())
+Accepted(Rm(570, 9, 9), "remove the prebuilt collector by its far cell")
+DIM gone AS MAP = EKCMD.EVENTS(570)[0]
+TESTKIT.EQ(gone{"data"}{"part"}, "collector", "a removed event for the collector")
+TESTKIT.ISTRUE(SUM(gone{"data"}{"load"}) > 0, "it held a load of " + STR$(SUM(gone{"data"}{"load"})))
+TESTKIT.NEAR(SUM(EKECON.INVENTORY(0)), SUM(before_inv) + SUM(gone{"data"}{"load"}), EPS, "its load goes to the inventory")
+TESTKIT.NEAR(fab0 - SUM(EKFAB.TOTAL()), SUM(gone{"data"}{"load"}), EPS, "and leaves the factory")
+TESTKIT.NEAR(WorldUnits(1), 2000, EPS, "conserved after removing")
+
+TESTKIT.SUITE("remove with a full inventory spills")
+EKCMD.INIT(t, 1)
+EKCMD.TICK(29)
+EKECON.SET_INVENTORY(0, [49, 0, 0])
+DIM field0 AS DOUBLE = SUM(EKFIELD.AMOUNT())
+DIM world0 AS DOUBLE = WorldUnits(1)
+Accepted(Rm(30, 8, 8), "remove the collector")
+DIM held_load AS ARRAY = EKCMD.EVENTS(30)[0]{"data"}{"load"}
+TESTKIT.ISTRUE(SUM(held_load) > 1, "the collector held " + STR$(SUM(held_load)))
+TESTKIT.NEAR(SUM(EKECON.INVENTORY(0)), 50, EPS, "the inventory fills to capacity")
+TESTKIT.NEAR(SUM(EKFIELD.AMOUNT()) - field0, SUM(held_load) - 1, EPS, "the rest goes back into the field")
+TESTKIT.NEAR(WorldUnits(1), world0, EPS, "conserved")
+
+' --------------------------------------------------------- the factory
+TESTKIT.SUITE("TICK")
+EKCMD.INIT(t, 1)
+DIM h0$ AS STRING = EKCMD.WORLD_HASH()
+EKCMD.TICK(0)
+TESTKIT.EQ(EKCMD.WORLD_HASH(), h0$, "TICK(0) changes nothing")
+EKCMD.TICK(300)
+TESTKIT.EQ(EKCMD.STATUS(){"frame"}, 300, "TICK(300) catches up all 300 frames")
+TESTKIT.ISTRUE(EKECON.MONEY() > 0, "the factory earned " + STR$(EKECON.MONEY()))
+TESTKIT.NEAR(EKECON.MONEY(), EKECON.STATS(){"earned"}, EPS, "all of it booked as earned")
+TESTKIT.EQ(EKCMD.EVENT_TEXT$(EKCMD.EVENTS(300)[0]), "Die Fabrik hat " + REPLACE$(STR$(EKECON.MONEY()), ".", ",") + ",00 verdient", "the income event for the player")
+DIM h30$ AS STRING = EKCMD.WORLD_HASH()
+EKCMD.TICK(20)
+TESTKIT.EQ(EKCMD.WORLD_HASH(), h30$, "a TICK behind the world changes nothing")
+TESTKIT.NEAR(WorldUnits(1), 2000, EPS, "conserved over ticks")
+EKCMD.INIT(t, 1)
+FOR fno = 1 TO 300
+    EKCMD.TICK(fno)
+NEXT fno
+TESTKIT.EQ(EKCMD.WORLD_HASH(), h30$, "300 single ticks equal one TICK(300)")
+
+' ----------------------------------------------------------- replay
+TESTKIT.SUITE("replay")
+DIM script AS ARRAY = EKSCRIPT.SCRIPT()
+EKCMD.INIT(t, 2)
+DIM bad AS ARRAY = EKSCRIPT.RUN(script, 1, EKSCRIPT.LAST())
+TESTKIT.EQ(LEN(bad), 0, "the script runs without a refusal " + JOIN(bad, "; "))
+DIM straight$ AS STRING = EKCMD.WORLD_HASH()
+DIM full AS ARRAY = EKCMD.LOG()
+DIM seen AS MAP = Kinds(full)
+FOR EACH kind$ IN ["walk", "use_tool", "deliver", "buy", "build", "remove"]
+    TESTKIT.ISTRUE(MAP.EXISTS(seen, kind$), "the log holds a " + kind$)
+NEXT kind$
+TESTKIT.EQ(LEN(full), LEN(script) + 5, "the log holds the script and the prebuilt parts")
+TESTKIT.NEAR(WorldUnits(2), 2000, EPS, "conserved over the scripted run")
+TESTKIT.EQ(EKCMD.REPLAY(t, 2, full, EKSCRIPT.LAST()), "", "every logged command is accepted again")
+TESTKIT.EQ(EKCMD.WORLD_HASH(), straight$, "the replayed log gives the same WORLD_HASH")
+TESTKIT.EQ(EKCMD.CANON$(EKCMD.LOG()), EKCMD.CANON$(full), "and the same log")
+TESTKIT.EQ(EKCMD.REPLAY(t, 2, full, EKSCRIPT.LAST()), "", "a second replay")
+TESTKIT.EQ(EKCMD.WORLD_HASH(), straight$, "gives it again")
+DIM changed AS ARRAY = JSON.PARSE(JSON.STRINGIFY$(full))
+DIM kno AS INTEGER = 2
+DO WHILE changed[kno]{"cmd"} <> "use_tool"
+    kno = kno + 1
+LOOP
+changed[kno]{"x"} = changed[kno]{"x"} + 0.25
+TESTKIT.EQ(EKCMD.REPLAY(t, 2, changed, EKSCRIPT.LAST()), "", "a changed use_tool is still valid")
+TESTKIT.NE(EKCMD.WORLD_HASH(), straight$, "one changed use_tool gives another hash")
+changed = JSON.PARSE(JSON.STRINGIFY$(full))
+kno = LEN(changed) - 1
+DO WHILE changed[kno]{"cmd"} <> "walk"
+    kno = kno - 1
+LOOP
+changed[kno]{"yaw"} = changed[kno]{"yaw"} + 0.001
+DIM r$ AS STRING = EKCMD.REPLAY(t, 2, changed, EKSCRIPT.LAST())
+TESTKIT.NE(EKCMD.WORLD_HASH(), straight$, "the last walk with another yaw gives another hash")
+TESTKIT.EQ(EKCMD.REPLAY(t, 2, full, EKSCRIPT.LAST() - 1), "", "a replay one frame short")
+TESTKIT.NE(EKCMD.WORLD_HASH(), straight$, "is another world")
+DIM mutated AS ARRAY = EKCMD.LOG()
+mutated[0]{"part"} = "sorter"
+TESTKIT.EQ(EKCMD.CANON$(EKCMD.LOG()) = EKCMD.CANON$(mutated), FALSE, "LOG answers a copy")
+DIM skewed AS ARRAY = JSON.PARSE(JSON.STRINGIFY$(full))
+kno = 2
+DO WHILE skewed[kno]{"cmd"} <> "buy"
+    kno = kno + 1
+LOOP
+skewed[kno]{"upgrade"} = "up-sorter"
+r$ = EKCMD.REPLAY(t, 2, skewed, EKSCRIPT.LAST())
+TESTKIT.ISTRUE(INSTR(r$, "buy): requires up-collector") >= 0, "REPLAY names the first refused entry: " + r$)
+
+' ------------------------------------------------------------ finish
+TESTKIT.SUITE("finished")
+DIM tiny AS MAP = EKSCRIPT.TASK(TINY$)
+EKCMD.INIT(tiny, 1)
+TESTKIT.EQ(EKCMD.STATUS(){"finished"}, FALSE, "not finished at the start")
+Accepted(Work(0, 3, 0, 0), "one stroke clears the whole field")
+TESTKIT.NEAR(EKFIELD.PROGRESS(), 1, EPS, "progress 1")
+TESTKIT.EQ(EKCMD.STATUS(){"finished"}, TRUE, "the task is finished")
+TESTKIT.EQ(EKCMD.STATUS(){"finished_frame"}, 3, "in frame 3")
+TESTKIT.EQ(EKCMD.EVENTS(3)[0]{"kind"}, "complete", "a complete event")
+Refused(Walk(0, 4, 1, 1), "finished", "a walk after the end")
+Refused(Work(0, 4, 0, 0), "finished", "use_tool after the end")
+Refused(With(Cmd("deliver", 0, 4), "depot", "depot"), "finished", "deliver after the end")
+Refused(With(Cmd("buy", 0, 4), "upgrade", "x"), "finished", "buy after the end")
+Refused(Build(4, "belt", 0, 0, 0), "finished", "build after the end")
+Refused(Rm(4, 0, 0), "finished", "remove after the end")
+DIM hf$ AS STRING = EKCMD.WORLD_HASH()
+EKCMD.TICK(100)
+DIM st100 AS MAP = EKCMD.SNAPSHOT()
+TESTKIT.EQ(st100{"ticked"}, 100, "the clock goes on after the end")
+TESTKIT.EQ(EKCMD.REPLAY(tiny, 1, EKCMD.LOG(), 100), "", "the finished run replays")
+TESTKIT.EQ(EKCMD.STATUS(){"finished_frame"}, 3, "and finishes in the same frame")
+
+' --------------------------------------------- the same code for fill
+TESTKIT.SUITE("fill mode through the same commands")
+DIM tfill AS MAP = EKSCRIPT.TASK(FILL$)
+EKCMD.INIT(tfill, 1)
+Refused(Work(0, 1, 0, 0), "nothing to work here", "an empty inventory places nothing")
+Accepted(Walk(0, 1, 6, 0), "walk into the depot")
+Accepted(With(Cmd("deliver", 0, 1), "depot", "depot"), "the depot fills the inventory")
+EKCMD.TICK(1)
+TESTKIT.NEAR(SUM(EKECON.INVENTORY(0)), 50, EPS, "up to capacity")
+Accepted(Walk(0, 2, 0, 0), "walk back")
+Accepted(Work(0, 2, 0, 0), "use_tool places material")
+EKCMD.TICK(2)
+TESTKIT.ISTRUE(EKFIELD.PROGRESS() > 0, "progress grows")
+DIM fill$ AS STRING = EKCMD.WORLD_HASH()
+TESTKIT.EQ(EKCMD.REPLAY(tfill, 1, EKCMD.LOG(), 2), "", "the fill run replays")
+TESTKIT.EQ(EKCMD.WORLD_HASH(), fill$, "to the same hash")
+
+' ------------------------------------------------------- checkpoints
+TESTKIT.SUITE("checkpoints")
+EKCMD.CHECKPOINTS(60)
+TESTKIT.EQ(EKCMD.CHECKPOINT_EVERY(), 60, "every 60 frames")
+EKCMD.INIT(t, 2)
+TESTKIT.EQ(EKCMD.CHECKPOINT(){"frame"}, 0, "INIT takes a checkpoint at frame 0")
+TESTKIT.EQ(EKCMD.LOG_SIZE(), 0, "the prebuilt parts are in it, not in the log")
+bad = EKSCRIPT.RUN(script, 1, EKSCRIPT.LAST())
+TESTKIT.EQ(LEN(bad), 0, "the script runs with checkpoints " + JOIN(bad, "; "))
+TESTKIT.EQ(EKCMD.WORLD_HASH(), straight$, "checkpoints do not change the world")
+DIM cp AS MAP = EKCMD.CHECKPOINT()
+TESTKIT.EQ(cp{"frame"}, 540, "the newest checkpoint is at frame 540")
+TESTKIT.EQ(EKCMD.STATUS(){"checkpoint_frame"}, 540, "STATUS names it")
+TESTKIT.ISTRUE(EKCMD.LOG_SIZE() > 0 ANDALSO EKCMD.LOG()[0]{"frame"} > 540, "the log holds only the commands after it")
+EKCMD.INIT(t, 2)
+bad = EKSCRIPT.RUN(script, 1, 540)
+TESTKIT.EQ(EKCMD.CANON$(cp{"state"}), EKCMD.CANON$(EKCMD.STATE()), "the checkpoint is the state of its frame")
+EKCMD.INIT(t, 2)
+bad = EKSCRIPT.RUN(script, 1, 75)
+DIM tail AS ARRAY = EKCMD.LOG()
+TESTKIT.EQ(EKCMD.CHECKPOINT(){"frame"}, 60, "at frame 75 the checkpoint is from 60")
+TESTKIT.ISTRUE(LEN(tail) > 0 ANDALSO tail[0]{"frame"} > 60, "the log starts after it")
+DIM at75$ AS STRING = EKCMD.WORLD_HASH()
+DIM cp60 AS MAP = EKCMD.CHECKPOINT()
+EKCMD.INIT(t, 2)
+EKCMD.SET_CHECKPOINT(cp60)
+TESTKIT.EQ(EKCMD.CHECKPOINT(){"frame"}, 60, "SET_CHECKPOINT puts a checkpoint back")
+EKCMD.RESTORE(cp60{"state"}{"cmd"})
+EKFIELD.RESTORE(cp60{"state"}{"field"})
+EKECON.RESTORE(cp60{"state"}{"econ"})
+EKFAB.RESTORE(cp60{"state"}{"fab"})
+EKBUILD.RESTORE(cp60{"state"}{"build"})
+TESTKIT.EQ(EKCMD.REPLAY_TAIL(tail, 75), "", "the tail plays on the restored checkpoint")
+TESTKIT.EQ(EKCMD.WORLD_HASH(), at75$, "to the same world")
+EKCMD.SET_CHECKPOINT({})
+TESTKIT.EQ(MAP.SIZE(EKCMD.CHECKPOINT()), 0, "SET_CHECKPOINT({}) clears it")
+EKCMD.CHECKPOINTS(0)
+EKCMD.INIT(t, 2)
+TESTKIT.EQ(MAP.SIZE(EKCMD.CHECKPOINT()), 0, "CHECKPOINTS(0) takes none")
+TESTKIT.EQ(EKCMD.LOG_SIZE(), 5, "and keeps the whole log")
+
+' ----------------------------------------------------- player texts
+TESTKIT.SUITE("player texts")
+EKCMD.INIT(t, 1)
+FUNC Ev(kind$ AS STRING, data AS MAP) AS MAP
+    RETURN {"frame": 1, "player": 0, "kind": kind$, "text": "", "data": data}
+ENDFUNC
+FUNC Why$(reason$ AS STRING)
+    RETURN EKCMD.EVENT_TEXT$(Ev("refused", {"cmd": "build", "reason": reason$}))
+ENDFUNC
+TESTKIT.EQ(EKCMD.EVENT_TEXT$(Ev("delivered", {"depot": "depot", "paid": [37, 4, 0], "gain": 0.365})), "Abgeliefert: 37 Staub, 4 Kiesel (+0,37)", "a delivery names materials and money")
+TESTKIT.EQ(EKCMD.EVENT_TEXT$(Ev("delivered", {"depot": "depot", "paid": [1234.4, 0, 0], "gain": 1234.5})), "Abgeliefert: 1.234 Staub (+1.234,50)", "thousands with a dot, decimals with a comma")
+TESTKIT.EQ(EKCMD.EVENT_TEXT$(Ev("delivered", {"depot": "depot", "paid": [0, 0, 2], "gain": 300})), "Abgeliefert: 2 Staubballen (+300,00)", "a material by its name")
+TESTKIT.EQ(EKCMD.EVENT_TEXT$(Ev("bought", {"upgrade": "up-broom"})), "Gekauft: Besen", "an upgrade by its name")
+TESTKIT.EQ(EKCMD.EVENT_TEXT$(Ev("built", {"part": "collector", "u": 1, "v": 1, "rot": 0})), "Gebaut: Sammler", "a part by its name")
+TESTKIT.EQ(EKCMD.EVENT_TEXT$(Ev("removed", {"part": "belt", "u": 1, "v": 1, "load": [0, 0, 0], "refund": 1})), "Abgebaut: Band", "a removed part")
+TESTKIT.EQ(EKCMD.EVENT_TEXT$(Ev("income", {"gain": 11})), "Die Fabrik hat 11,00 verdient", "the factory's income")
+TESTKIT.EQ(EKCMD.EVENT_TEXT$(Ev("complete", {"progress": 1})), "Aufgabe erledigt!", "the end")
+TESTKIT.EQ(Why$("money"), "Zu wenig Geld", "money")
+TESTKIT.EQ(Why$("price"), "Zu wenig Geld", "price")
+TESTKIT.EQ(Why$("locked"), "Noch nicht freigeschaltet", "locked")
+TESTKIT.EQ(Why$("occupied"), "Der Platz ist belegt", "occupied")
+TESTKIT.EQ(Why$("outside"), "Außerhalb der Baufläche", "outside")
+TESTKIT.EQ(Why$("depot"), "Hier steht eine Annahme", "depot")
+TESTKIT.EQ(Why$("owned"), "Schon gekauft", "owned")
+TESTKIT.EQ(Why$("requires up-collector"), "Erst Sammler bauen kaufen", "requires names the upgrade")
+TESTKIT.EQ(Why$("not in depot zone: north"), "Zu weit weg von: Nordlager", "the depot by its name")
+TESTKIT.EQ(Why$("nothing to remove"), "Hier steht nichts", "nothing to remove")
+TESTKIT.EQ(Why$("finished"), "Die Aufgabe ist schon erledigt", "finished")
+TESTKIT.EQ(Why$("unknown upgrade: up-moon"), "Dieses Upgrade gibt es nicht", "an unknown upgrade")
+TESTKIT.EQ(Why$("missing field: depot"), "Geht nicht: missing field: depot", "a reason without a text shows itself")
+Accepted(Walk(0, 1, 6, 0), "walk into the depot")
+Refused(With(Cmd("buy", 0, 1), "upgrade", "up-broom"), "price", "a real refusal")
+TESTKIT.EQ(EKCMD.EVENT_TEXT$(EKCMD.EVENTS(1)[0]), "Zu wenig Geld", "reads the same from EVENTS")
+
+' ------------------------------------------------------------ hashing
+TESTKIT.SUITE("canonical JSON")
+TESTKIT.EQ(EKCMD.CANON$({"b": 1, "a": [1, 2], "c": {"z": 1, "y": "q"}}), EKCMD.CANON$({"c": {"y": "q", "z": 1}, "a": [1, 2], "b": 1}), "key order does not matter")
+TESTKIT.EQ(EKCMD.CANON$({"b": 1, "a": 2}), "{""a"":2,""b"":1}", "keys sorted")
+TESTKIT.EQ(EKCMD.CANON$([{"b": 1, "a": 2}, 3]), "[{""a"":2,""b"":1},3]", "maps inside arrays sorted too")
+TESTKIT.EQ(EKCMD.CANON$(["{x", 1]), "[""{x"",1]", "a brace inside a text")
+TESTKIT.EQ(EKCMD.CANON$({}), "{}", "an empty map")
+TESTKIT.EQ(EKCMD.CANON$([]), "[]", "an empty array")
+TESTKIT.NE(EKCMD.CANON$({"a": 1}), EKCMD.CANON$({"a": 1.5}), "values count")
+
+TESTKIT.SUITE("doubles survive JSON exactly")
+DIM gen AS INTEGER = RNG.NEW(42)
+DIM xs AS ARRAY = (RNG.FILL(gen, 10000) - 0.5) * 2000
+xs = xs * IIF(IOTA(10000, 0) MOD 3 = 0, 1e-7, 1)
+xs = xs * IIF(IOTA(10000, 0) MOD 7 = 0, 1e9, 1)
+RNG.FREE(gen)
+DIM ys AS ARRAY = JSON.PARSE(JSON.STRINGIFY$(xs))
+TESTKIT.EQ(SUM(IIF(xs = ys, 0, 1)), 0, "10000 doubles of many magnitudes come back bit-identical")
+TESTKIT.EQ(JSON.STRINGIFY$(ys), JSON.STRINGIFY$(xs), "and print the same")
+
+' ------------------------------------------------------- measurements
+TESTKIT.SUITE("measurements")
+EKCMD.INIT(t, 1)
+DIM t0 AS DOUBLE = TICK()
+FOR fno = 1 TO 1000
+    DIM a$ AS STRING = EKCMD.APPLY(Walk(0, fno, 0.001 * (fno MOD 50), 0))
+    a$ = EKCMD.APPLY(Work(0, fno, -1.5 + (fno MOD 30) * 0.1, -1 + (fno MOD 20) * 0.1))
+    EKCMD.TICK(fno)
+NEXT fno
+DIM per_frame AS DOUBLE = (TICK() - t0) / 1000
+PRINT "APPLY walk + APPLY use_tool + TICK, 16x16 field: "; ROUND(per_frame, 4); " ms per frame"
+t0 = TICK()
+FOR ino = 1 TO 100
+    a$ = EKCMD.WORLD_HASH()
+NEXT ino
+PRINT "WORLD_HASH 16x16, log "; EKCMD.LOG_SIZE(); ": "; ROUND((TICK() - t0) / 100, 4); " ms"
+t0 = TICK()
+r$ = EKCMD.REPLAY(t, 1, EKCMD.LOG(), 1000)
+PRINT "REPLAY of 1000 frames ("; EKCMD.LOG_SIZE(); " commands): "; ROUND(TICK() - t0, 1); " ms"
+DIM big AS MAP = JSON.PARSE(JSON.STRINGIFY$(t))
+big{"field"}{"cells"} = [128, 128]
+big{"field"}{"cell_size"} = 0.25
+big{"field"}{"origin"} = [-16, -16]
+EKCMD.INIT(big, 1)
+t0 = TICK()
+FOR fno = 1 TO 200
+    a$ = EKCMD.APPLY(Work(0, fno, -1.5 + (fno MOD 30) * 0.1, -1 + (fno MOD 20) * 0.1))
+    EKCMD.TICK(fno)
+NEXT fno
+PRINT "APPLY use_tool + TICK, 128x128 field: "; ROUND((TICK() - t0) / 200, 4); " ms per frame"
+DIM probe AS ARRAY = [0, 0, 0]
+t0 = TICK()
+FOR fno = 1 TO 200
+    probe = EKFIELD.WORK(0.5, 0.5, 0.6, 0.0001, [0, 0, 0], 50)
+NEXT fno
+PRINT "  of which one EKFIELD.WORK on 128x128: "; ROUND((TICK() - t0) / 200, 4); " ms"
+t0 = TICK()
+FOR fno = 201 TO 1200
+    a$ = EKCMD.APPLY(Walk(0, fno, 0.001 * (fno MOD 50), 0))
+NEXT fno
+PRINT "APPLY walk alone (the command layer's own cost): "; ROUND((TICK() - t0) / 1000, 4); " ms"
+t0 = TICK()
+FOR ino = 1 TO 20
+    a$ = EKCMD.WORLD_HASH()
+NEXT ino
+PRINT "WORLD_HASH 128x128: "; ROUND((TICK() - t0) / 20, 3); " ms"
+TESTKIT.ISTRUE(per_frame < 8, "APPLY + TICK stays far inside the 8 ms frame budget")
+
+' ------------------------------------------------------------- WOULD_DELIVER
+TESTKIT.SUITE("WOULD_DELIVER: clear mode")
+DIM wd AS MAP = EKSCRIPT.TASK(RULES$)
+wd{"spawn"} = [[6, 0], [0, 0]]
+EKCMD.INIT(wd, 2)
+DIM wh$ AS STRING = EKCMD.WORLD_HASH()
+TESTKIT.ISFALSE(EKCMD.WOULD_DELIVER(0, "depot"), "spawned inside a zone with nothing: no deliver")
+TESTKIT.ISFALSE(EKCMD.WOULD_DELIVER(1, "depot"), "outside the zone: no deliver")
+TESTKIT.ISFALSE(EKCMD.WOULD_DELIVER(0, "nowhere"), "an unknown depot: no deliver")
+TESTKIT.ISFALSE(EKCMD.WOULD_DELIVER(5, "depot"), "an unknown player: no deliver")
+TESTKIT.EQ(EKCMD.APPLY(Work(1, 1, 0, 0)), "", "player 1 takes from the field")
+TESTKIT.ISFALSE(EKCMD.WOULD_DELIVER(1, "depot"), "with a load, but outside the zone: no deliver")
+TESTKIT.EQ(EKCMD.APPLY(Walk(1, 2, 6, 0.5)), "", "and walks in")
+wh$ = EKCMD.WORLD_HASH()
+DIM wlog AS INTEGER = EKCMD.LOG_SIZE()
+TESTKIT.ISTRUE(EKCMD.WOULD_DELIVER(1, "depot"), "a load inside the zone: deliver")
+TESTKIT.EQ(EKCMD.WORLD_HASH(), wh$, "asking changes nothing")
+TESTKIT.EQ(EKCMD.LOG_SIZE(), wlog, "and logs nothing")
+TESTKIT.EQ(EKCMD.APPLY(With(Cmd("deliver", 1, 3), "depot", "depot")), "", "the deliver is taken")
+TESTKIT.EQ(SUM(EKECON.INVENTORY(1)), 0, "the load is gone")
+TESTKIT.ISFALSE(EKCMD.WOULD_DELIVER(1, "depot"), "then there is nothing more to deliver")
+
+TESTKIT.SUITE("WOULD_DELIVER: fill mode")
+DIM wf AS MAP = EKSCRIPT.TASK("tests/data/rules_fill.json")
+wf{"spawn"} = [[6, 0], [0, -7]]
+wf{"depots"}[1]{"stock"} = 3
+EKCMD.INIT(wf, 2)
+wh$ = EKCMD.WORLD_HASH()
+DIM wledger$ AS STRING = JSON.STRINGIFY$(EKFIELD.LEDGER())
+TESTKIT.ISTRUE(EKCMD.WOULD_DELIVER(0, "depot"), "spawned inside a zone with an empty load: deliver (fills it)")
+TESTKIT.EQ(EKCMD.WORLD_HASH(), wh$, "asking draws no stock and changes nothing")
+TESTKIT.EQ(JSON.STRINGIFY$(EKFIELD.LEDGER()), wledger$, "nothing booked as issued or paid")
+TESTKIT.ISTRUE(EKCMD.WOULD_DELIVER(1, "north"), "a stock smaller than the room: deliver")
+DIM preview AS MAP = EKFIELD.SETTLE_PREVIEW("p1", EKECON.INVENTORY(1), EKECON.TOOL(1){"capacity"}, "north")
+TESTKIT.EQ(EKCMD.APPLY(With(Cmd("deliver", 1, 1), "depot", "north")), "", "player 1 takes what is left")
+TESTKIT.EQ(JSON.STRINGIFY$(EKECON.INVENTORY(1)), JSON.STRINGIFY$(preview{"load"}), "the load is what the preview said")
+TESTKIT.NEAR(SUM(EKECON.INVENTORY(1)), 3, EPS, "the whole small stock")
+TESTKIT.ISFALSE(EKCMD.WOULD_DELIVER(1, "north"), "an empty stock with nothing placed: no deliver")
+TESTKIT.EQ(EKCMD.APPLY(With(Cmd("deliver", 0, 2), "depot", "depot")), "", "the deliver is taken")
+TESTKIT.NEAR(SUM(EKECON.INVENTORY(0)), EKECON.TOOL(0){"capacity"}, EPS, "the load is full")
+TESTKIT.ISFALSE(EKCMD.WOULD_DELIVER(0, "depot"), "a full load with nothing placed: no deliver")
+TESTKIT.EQ(EKCMD.APPLY(Walk(0, 3, 4.6, 0)), "", "player 0 steps to the zone's edge")
+TESTKIT.EQ(EKCMD.APPLY(Work(0, 4, 3.5, 0)), "", "and places some")
+wh$ = EKCMD.WORLD_HASH()
+wledger$ = JSON.STRINGIFY$(EKFIELD.LEDGER())
+TESTKIT.ISTRUE(EKCMD.WOULD_DELIVER(0, "depot"), "placed units unpaid and room in the load: deliver")
+TESTKIT.EQ(EKCMD.WORLD_HASH(), wh$, "asking with units placed changes nothing")
+TESTKIT.EQ(JSON.STRINGIFY$(EKFIELD.LEDGER()), wledger$, "and books nothing as paid")
+TESTKIT.EQ(EKCMD.APPLY(Walk(0, 5, 0, -7)), "", "player 0 walks to the empty depot")
+TESTKIT.ISTRUE(EKCMD.WOULD_DELIVER(0, "north"), "placed units unpaid at a depot with nothing to hand out: deliver")
+DIM before_money AS DOUBLE = EKECON.MONEY()
+DIM held_before AS ARRAY = EKECON.INVENTORY(0)
+TESTKIT.EQ(EKCMD.APPLY(With(Cmd("deliver", 0, 6), "depot", "north")), "", "the deliver is taken")
+TESTKIT.ISTRUE(EKECON.MONEY() > before_money, "and pays for what was placed")
+TESTKIT.EQ(JSON.STRINGIFY$(EKECON.INVENTORY(0)), JSON.STRINGIFY$(held_before), "the load stays, the stock is empty")
+TESTKIT.ISFALSE(EKCMD.WOULD_DELIVER(0, "north"), "then there is nothing more to deliver")
+
+TESTKIT.SUITE("ZONE_AT is the deliver rule")
+DIM zone_tasks AS ARRAY = ["tasks/check-a.json", "tasks/check-b.json", "tasks/check-mini.json", "tasks/showcase-snow.json"]
+DIM zt AS VARIANT
+FOR EACH zt IN zone_tasks
+    DIM zone_task AS MAP = EKSCRIPT.TASK(zt)
+    EKCMD.INIT(zone_task, 1)
+    DIM zf AS INTEGER = 1
+    DIM n_points AS INTEGER = 0
+    DIM n_inside AS INTEGER = 0
+    DIM wrong$ AS STRING = ""
+    DIM zd AS VARIANT
+    FOR EACH zd IN zone_task{"depots"}
+        DIM hx AS DOUBLE = zd{"size"}[0] / 2
+        DIM hz AS DOUBLE = zd{"size"}[2] / 2
+        DIM xs AS ARRAY = [-hx - 0.5, -hx - EPS, -hx, -hx + EPS, -hx / 2, 0, hx / 2, hx - EPS, hx, hx + EPS, hx + 0.5]
+        DIM zs AS ARRAY = [-hz - 0.5, -hz - EPS, -hz, -hz + EPS, -hz / 2, 0, hz / 2, hz - EPS, hz, hz + EPS, hz + 0.5]
+        DIM ox AS VARIANT
+        DIM oz AS VARIANT
+        FOR EACH ox IN xs
+            FOR EACH oz IN zs
+                DIM px AS DOUBLE = zd{"position"}[0] + ox
+                DIM pz AS DOUBLE = zd{"position"}[2] + oz
+                DIM walked$ AS STRING = EKCMD.APPLY({"cmd": "walk", "player": 0, "frame": zf, "pos": [px, 0.0, pz], "yaw": 0.0, "pitch": 0.0})
+                DIM named$ AS STRING = EKCMD.ZONE_AT(px, pz)
+                DIM said$ AS STRING = EKCMD.APPLY({"cmd": "deliver", "player": 0, "frame": zf, "depot": zd{"id"}})
+                DIM taken AS INTEGER = NOT STARTSWITH(said$, "not in depot zone")
+                n_points = n_points + 1
+                IF taken THEN n_inside = n_inside + 1
+                IF walked$ <> "" ORELSE (taken ANDALSO named$ = "") ORELSE (NOT taken ANDALSO named$ = zd{"id"}) THEN wrong$ = wrong$ + " " + zd{"id"} + "@" + STR$(px) + "," + STR$(pz) + "(" + walked$ + said$ + ")"
+                IF named$ <> "" ANDALSO named$ <> zd{"id"} THEN
+                    IF STARTSWITH(EKCMD.APPLY({"cmd": "deliver", "player": 0, "frame": zf, "depot": named$}), "not in depot zone") THEN wrong$ = wrong$ + " " + named$ + "@" + STR$(px) + "," + STR$(pz)
+                ENDIF
+            NEXT oz
+        NEXT ox
+        EKCMD.TICK(zf)
+        zf = zf + 1
+    NEXT zd
+    TESTKIT.EQ(wrong$, "", zt + ": ZONE_AT and deliver agree on " + STR$(n_points) + " points around " + STR$(LEN(zone_task{"depots"})) + " depots, edges included")
+    TESTKIT.EQ(n_inside, LEN(zone_task{"depots"}) * 49, zt + ": 7 x 7 of the 11 x 11 points of each are inside, the edges among them")
+NEXT zt
+EKCMD.INIT(EKSCRIPT.TASK(TINY$), 1)
+TESTKIT.EQ(EKCMD.ZONE_AT(1000, 1000), "", "far away no zone")
+DIM two_depots AS MAP = EKSCRIPT.TASK(TINY$)
+two_depots{"depots"} = [{"id": "west", "position": [3, 0, 0], "size": [2, 2, 2]}, {"id": "east", "position": [4, 0, 0], "size": [2, 2, 2]}]
+EKCMD.INIT(two_depots, 1)
+DIM ov AS VARIANT
+DIM ov_frame AS INTEGER = 1
+FOR EACH ov IN [[2.5, "west"], [3.5, "west"], [4.0, "west"], [4.0001, "east"], [4.5, "east"], [5.0, "east"], [5.0001, ""]]
+    DIM ov_walk$ AS STRING = EKCMD.APPLY({"cmd": "walk", "player": 0, "frame": ov_frame, "pos": [ov[0], 0.0, 0.5], "yaw": 0.0, "pitch": 0.0})
+    TESTKIT.EQ(EKCMD.ZONE_AT(ov[0], 0.5), ov[1], "overlapping depots: at x = " + STR$(ov[0]) + " ZONE_AT names " + IIF(ov[1] = "", "none", ov[1]))
+    DIM ov_west$ AS STRING = EKCMD.APPLY({"cmd": "deliver", "player": 0, "frame": ov_frame, "depot": "west"})
+    DIM ov_east$ AS STRING = EKCMD.APPLY({"cmd": "deliver", "player": 0, "frame": ov_frame, "depot": "east"})
+    TESTKIT.EQARRAY([STARTSWITH(ov_west$, "not in depot zone"), STARTSWITH(ov_east$, "not in depot zone")], [ov[1] <> "west", ov[1] <> "east"], "  and a deliver is accepted there only at that depot")
+    EKCMD.TICK(ov_frame)
+    ov_frame = ov_frame + 1
+NEXT ov
+
+PRINT TESTKIT.REPORT()

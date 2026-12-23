@@ -1,0 +1,43 @@
+{
+  "id": "garage",
+  "modes": ["clear"],
+  "texts": {
+    "clear": {
+      "titles": ["Die alte Werkstatt", "Späne in der Garage", "Die Garage wird wieder frei", "Feierabend in der Schreinerei"],
+      "descriptions": ["Sägespäne und Metallschrott bedecken den Boden. Das Auto soll heute Abend wieder hinein.", "Die Werkstatt war jahrelang voll. Jetzt wird Platz für eine neue Werkbank geschaffen.", "Aus Spänen werden Briketts, aus Schrott wird Geld. Fang klein an."]
+    }
+  },
+  "distributions": ["patches", "rings"],
+  "main_share": [0.55, 0.7],
+  "presets": ["clear", "overcast"],
+  "setting": "indoor",
+  "floors": [{"kind": "tiles"}, {"kind": "tiles", "color": [[92, 96, 100], [110, 114, 118]]}],
+  "rules": ["", "hidden", "regrow"],
+  "raw": [
+    {"role": "main", "id": "sawdust", "name": "Sägespäne", "color": [[200, 170, 120], [226, 196, 146]], "mass": 0.08,
+     "tier1": {"id": "pellet-bag", "name": "Pelletsack", "color": [[170, 140, 96], [196, 166, 120]]},
+     "tier2": {"id": "briquette", "name": "Brikett", "color": [[110, 86, 60], [136, 110, 80]]}},
+    {"role": "main", "id": "oil-grit", "name": "Ölbinder", "color": [[96, 78, 58], [120, 98, 74]], "mass": 0.4,
+     "tier1": {"id": "grit-bag", "name": "Bindersack", "color": [[100, 92, 80], [126, 118, 104]]},
+     "tier2": {"id": "grit-pallet", "name": "Binderpalette", "color": [[90, 84, 72], [116, 108, 96]]}},
+    {"role": "minor", "id": "scrap", "name": "Metallschrott", "color": [[126, 122, 118], [160, 156, 150]], "mass": 0.8},
+    {"role": "minor", "id": "screws", "name": "Schrauben", "color": [[150, 150, 156], [186, 186, 190]], "mass": 0.5}
+  ],
+  "tools": [
+    [{"name": "Handfeger", "family": "brush"}, {"name": "Kehrblech", "family": "brush"}],
+    [{"name": "Werkstattbesen", "family": "broom"}, {"name": "Schaufel", "family": "shovel"}],
+    [{"name": "Nasssauger", "family": "broom"}, {"name": "Kehrsaugmaschine", "family": "broom"}]
+  ],
+  "depots": [{"id": "skip", "name": "Container"}, {"id": "scrap-dealer", "name": "Schrotthändler"}, {"id": "stove", "name": "Ofen"}],
+  "parts": {
+    "collector": [{"id": "extractor", "name": "Absauganlage"}, {"id": "chip-vac", "name": "Spänesauger"}],
+    "belt": [{"id": "roller", "name": "Rollbahn"}],
+    "sorter": [{"id": "magnet", "name": "Magnetabscheider"}],
+    "compactor": [{"id": "pelletiser", "name": "Pelletpresse"}],
+    "stacker": [{"id": "briquetter", "name": "Brikettpresse"}]
+  },
+  "market": ["Abnehmer im Gewerbegebiet", "Bessere Schrottpreise"],
+  "look": {"ground": [[120, 120, 120], [150, 148, 144]], "sky": [[170, 176, 186], [200, 204, 210]], "fog": [[190, 190, 192], [214, 212, 210]]},
+  "sound": {"wind": [0, 0.15], "birds": [0, 0.15]},
+  "max_height": [0.3, 0.6]
+}

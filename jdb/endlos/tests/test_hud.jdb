@@ -1,0 +1,423 @@
+' test_hud.jdb - the logic of the overlay without a picture: German numbers
+' and money, what an upgrade changes, the chain it needs, the state of its
+' card, the reasons, the milestones, line breaking and the lens colours.
+IMPORT TESTKIT
+IMPORT EKTASK
+IMPORT EKCMD
+IMPORT EKECON
+IMPORT EKHUD
+IMPORT EKMODEL
+IMPORT EKINPUT
+IMPORT EKFAB
+IMPORT EKHEAD
+IMPORT EKBOT
+IMPORT EKBUILD
+IMPORT EKSCRIPT
+
+DIM r AS MAP = EKTASK.LOAD("tasks/check-a.json")
+TESTKIT.ISTRUE(r{"ok"}, "check-a loads")
+DIM t AS MAP = r{"task"}
+EKCMD.INIT(t, 1)
+
+FUNC Ups(id$ AS STRING) AS MAP
+    DIM u AS VARIANT
+    FOR EACH u IN t{"upgrades"}
+        IF u{"id"} = id$ THEN RETURN u
+    NEXT u
+    RETURN {}
+ENDFUNC
+
+FUNC Has(lines AS ARRAY, s$ AS STRING) AS INTEGER
+    DIM ln AS VARIANT
+    FOR EACH ln IN lines
+        IF ln = s$ THEN RETURN TRUE
+    NEXT ln
+    RETURN FALSE
+ENDFUNC
+
+TESTKIT.SUITE("German numbers and money")
+TESTKIT.EQ(EKHUD.DE_NUM$(1234.5, 2), "1.234,50", "thousands with a dot, decimals with a comma")
+TESTKIT.EQ(EKHUD.DE_NUM$(-3, 0), "-3", "negative whole")
+TESTKIT.EQ(EKHUD.DE_NUM$(1234567.891, 2), "1.234.567,89", "two groups")
+TESTKIT.EQ(EKHUD.DE_NUM$(0.004, 2), "0,00", "rounded to zero has no sign")
+TESTKIT.EQ(EKHUD.MONEY$(1234567.891), "1.234.567,89 €", "money with the euro after the amount")
+TESTKIT.EQ(EKHUD.MONEY$(0.05), "0,05 €", "cents")
+TESTKIT.EQ(EKHUD.MONEY$(-1.5), "-1,50 €", "a negative amount")
+TESTKIT.EQ(EKHUD.AMOUNT$(8.4), "8,4", "a load with one decimal")
+TESTKIT.EQ(EKHUD.AMOUNT$(50), "50", "a whole load")
+TESTKIT.EQ(EKHUD.AMOUNT$(1234.4), "1.234", "from 100 on whole")
+DIM ev AS MAP = {"kind": "income", "data": {"gain": 1234.5}}
+TESTKIT.ISTRUE(INSTR(EKCMD.EVENT_TEXT$(ev), EKHUD.DE_NUM$(1234.5, 2)) >= 0, "the same digits as the event texts of EKCMD")
+
+TESTKIT.SUITE("what an upgrade changes")
+DIM now0 AS MAP = EKHUD.NOW_VALUES(t)
+DIM fx AS ARRAY = EKHUD.EFFECT_LINES(t, Ups("up-broom"), now0, FALSE)
+TESTKIT.ISTRUE(Has(fx, "Radius 0,15 → 0,60 m"), "radius from the tool to the set value")
+TESTKIT.ISTRUE(Has(fx, "Tempo 5 → 40 /s"), "rate")
+TESTKIT.ISTRUE(Has(fx, "Ladung 50 → 400"), "capacity")
+TESTKIT.ISTRUE(Has(fx, "Werkzeug Zahnbürste → Besen"), "the tool's name")
+TESTKIT.EQ(LEN(fx), 4, "a line per set")
+fx = EKHUD.EFFECT_LINES(t, Ups("up-broom"), now0, TRUE)
+TESTKIT.ISTRUE(Has(fx, "Radius 0,6 m"), "an owned upgrade shows what it set")
+fx = EKHUD.EFFECT_LINES(t, Ups("up-collector"), now0, FALSE)
+TESTKIT.ISTRUE(Has(fx, "Schaltet frei: Sammler, Band"), "an upgrade without sets names the parts it unlocks")
+fx = EKHUD.EFFECT_LINES(t, Ups("up-fast-belt"), now0, FALSE)
+TESTKIT.ISTRUE(Has(fx, "Band: Bandtempo 1,0 → 2,0 m/s"), "a part's property with the part's name")
+TESTKIT.ISTRUE(Has(fx, "Sammler: Tempo 40 → 60 /s"), "a second part")
+fx = EKHUD.EFFECT_LINES(t, Ups("up-market"), now0, FALSE)
+TESTKIT.ISTRUE(Has(fx, "Staubballen: Wert 2,00 → 2,60 €"), "a material's value in money")
+TESTKIT.ISTRUE(Has(fx, "Stufenbonus 1,5 → 1,8 ×"), "an economy value from the task with its defaults")
+
+TESTKIT.SUITE("the chain an upgrade needs and its card")
+TESTKIT.EQARRAY(EKHUD.REQUIRES_CHAIN(t, "up-press"), ["Besen", "Sammler bauen", "Sortierer bauen"], "the first to buy first")
+TESTKIT.EQ(LEN(EKHUD.REQUIRES_CHAIN(t, "up-broom")), 0, "the root needs nothing")
+TESTKIT.EQ(EKHUD.CARD_STATE$("", FALSE), "ready", "can be bought")
+TESTKIT.EQ(EKHUD.CARD_STATE$("owned", TRUE), "owned", "owned")
+TESTKIT.EQ(EKHUD.CARD_STATE$("price", FALSE), "money", "only the money is missing")
+TESTKIT.EQ(EKHUD.CARD_STATE$("requires up-broom", FALSE), "locked", "a missing upgrade locks it")
+DIM shop AS ARRAY = EKECON.UPGRADES()
+TESTKIT.EQ(EKHUD.CARD_STATE$(shop[0]{"reason"}, shop[0]{"owned"}), "money", "at the start of check-a the broom waits only for money")
+TESTKIT.EQ(EKHUD.CARD_STATE$(shop[1]{"reason"}, shop[1]{"owned"}), "locked", "the collector waits for the broom")
+TESTKIT.EQ(EKHUD.REASON$(shop[1]{"reason"}), "Erst Besen kaufen", "the reason with the upgrade's name")
+TESTKIT.EQ(EKHUD.REASON$("price"), "Zu wenig Geld", "money")
+TESTKIT.EQ(EKHUD.REASON$("outside"), "Außerhalb der Baufläche", "a build refusal")
+TESTKIT.EQ(EKHUD.REASON$(""), "", "no reason, no text")
+
+TESTKIT.SUITE("milestones and lines")
+TESTKIT.EQ(EKHUD.MILESTONE(0.2, 0.3), 0.25, "a quarter passed")
+TESTKIT.EQ(EKHUD.MILESTONE(0.3, 0.4), 0, "none between")
+TESTKIT.EQ(EKHUD.MILESTONE(0.2, 0.8), 0.75, "the highest of several")
+TESTKIT.EQ(EKHUD.MILESTONE(0.99, 1), 1, "the end")
+TESTKIT.EQ(EKHUD.MILESTONE(0.25, 0.26), 0, "a milestone counts once")
+TESTKIT.EQARRAY(EKHUD.WRAP_LINES("Schaltet frei: Sammler, Band", 16), ["Schaltet frei:", "Sammler, Band"], "breaks at blanks")
+TESTKIT.EQARRAY(EKHUD.WRAP_LINES("Größenänderung", 5), ["Größenänderung"], "a long word stays whole")
+
+TESTKIT.SUITE("lens colours")
+DIM want AS ARRAY = [17, 21, 30, 236, 240, 248, 92, 214, 124]
+DIM x AS ARRAY = EKHUD.LENS_RGB(want, 1.05, "aces") / 255 * 1.05
+DIM shown AS ARRAY = x * (2.51 * x + 0.03) / (x * (2.43 * x + 0.59) + 0.14) * 255
+TESTKIT.ISTRUE(MAX(ABS(shown - want) * IIF(want <= 200, 1, 0)) < 0.6, "ACES shows every colour it can reach as given")
+TESTKIT.ISTRUE(MIN(shown - 200) > 0 ORELSE MIN(IIF(want > 200, shown, 255)) > 200, "a brighter one as bright as the lens can")
+TESTKIT.ISTRUE(MAX(EKHUD.LENS_RGB([255, 255, 255], 1.05, "aces")) <= 255, "white stays a colour")
+TESTKIT.EQARRAY(EKHUD.LENS_RGB([10, 128, 250], 1, ""), [10, 128, 250], "no tone mapping, no change")
+
+' -------------------------------------------------------------------------
+TESTKIT.SUITE("stars from goals.stars")
+TESTKIT.EQ(EKHUD.STARS(5, [12, 20]), 3, "within the first threshold: three")
+TESTKIT.EQ(EKHUD.STARS(15, [12, 20]), 2, "within the second: two")
+TESTKIT.EQ(EKHUD.STARS(25, [12, 20]), 1, "slower: one for finishing")
+TESTKIT.EQ(EKHUD.STARS(12, [12, 20]), 3, "on the threshold counts as within")
+TESTKIT.EQ(EKHUD.STARS(5, []), 0, "no thresholds: no rating")
+
+' -------------------------------------------------------------------------
+TESTKIT.SUITE("the pause stands the overlay still")
+EKMODEL.SETUP(t)
+EKINPUT.INIT(t)
+DIM eye AS INTEGER = SCENE.CREATE("perspective", {"fov": 55, "aspect": 16 / 9})
+EKHUD.INIT(eye, t, 16 / 9, 55)
+DIM dt AS DOUBLE = 1 / 60
+DIM i AS INTEGER = 0
+FOR i = 1 TO 5
+    EKHUD.UPDATE(dt, {"money": 0, "progress": 0})
+NEXT i
+EKHUD.TOAST("", [{"material": 0, "count": 10, "value": 2, "earned": 20}])
+FOR i = 1 TO 12
+    EKHUD.UPDATE(dt, {"money": 100, "progress": 0})
+NEXT i
+DIM before AS MAP = EKHUD.TWEENS()
+TESTKIT.ISTRUE(before{"money"} > 0 ANDALSO before{"money"} < 100, "the money is counting up: " + STR$(before{"money"}))
+TESTKIT.EQ(LEN(before{"toast_ages"}), 1, "one message shows")
+EKHUD.POSE({"pause": TRUE})
+FOR i = 1 TO 90
+    EKHUD.UPDATE(dt, {"money": 100, "progress": 0})
+NEXT i
+DIM held AS MAP = EKHUD.TWEENS()
+TESTKIT.EQ(held{"money"}, before{"money"}, "paused for 1.5 s the count-up stands")
+TESTKIT.EQARRAY(held{"toast_ages"}, before{"toast_ages"}, "and the message keeps its age")
+TESTKIT.EQ(held{"float_age"}, before{"float_age"}, "and the float")
+EKHUD.POSE({})
+FOR i = 1 TO 60
+    EKHUD.UPDATE(dt, {"money": 100, "progress": 0})
+NEXT i
+DIM after AS MAP = EKHUD.TWEENS()
+TESTKIT.EQ(after{"money"}, 100, "after the pause it counts on to the end")
+TESTKIT.ISTRUE(after{"toast_ages"}[0] > before{"toast_ages"}[0] + 0.9, "and the message ages again")
+
+
+' -------------------------------------------------------------------------
+TESTKIT.SUITE("the crosshair and the aim card: hidden for camera shots, on the aim in third person")
+EKHUD.UPDATE(dt, {"money": 100, "progress": 0})
+TESTKIT.ISTRUE(EKHUD.TWEENS(){"crosshair"}, "the crosshair shows by default")
+EKHUD.CROSSHAIR(FALSE)
+EKHUD.TOAST("", [{"material": 0, "count": 10, "value": 2, "earned": 20}])
+DIM money_before AS DOUBLE = EKHUD.TWEENS(){"money"}
+FOR i = 1 TO 30
+    EKHUD.UPDATE(dt, {"money": 300, "progress": 0})
+NEXT i
+DIM hidden_tw AS MAP = EKHUD.TWEENS()
+TESTKIT.ISTRUE(NOT hidden_tw{"crosshair"}, "CROSSHAIR(FALSE) hides it")
+TESTKIT.ISTRUE(hidden_tw{"money"} > money_before, "the money still counts up: " + STR$(hidden_tw{"money"}))
+TESTKIT.ISTRUE(LEN(hidden_tw{"toast_ages"}) >= 1, "and the message still shows")
+EKHUD.POSE({"pause": TRUE})
+EKHUD.UPDATE(dt, {"money": 300, "progress": 0})
+EKHUD.POSE({})
+EKHUD.UPDATE(dt, {"money": 300, "progress": 0})
+TESTKIT.ISTRUE(NOT EKHUD.TWEENS(){"crosshair"}, "it stays hidden after a pause")
+' the aim card follows the aim too: it goes with the crosshair, at once
+DIM cross_dep AS INTEGER = EKFAB.DEPOTS()[0]
+EKHUD.POSE({"card": cross_dep})
+EKHUD.UPDATE(dt, {"money": 300, "progress": 0})
+TESTKIT.EQ(EKHUD.TWEENS(){"card"}, -1, "CROSSHAIR(FALSE) hides the aim card as well")
+TESTKIT.ISTRUE(LEN(EKHUD.TWEENS(){"toast_ages"}) >= 1, "while the message stays")
+EKHUD.CROSSHAIR(TRUE)
+EKHUD.UPDATE(dt, {"money": 300, "progress": 0})
+TESTKIT.EQ(EKHUD.TWEENS(){"card"}, cross_dep, "CROSSHAIR(TRUE) brings the card back")
+EKHUD.CROSSHAIR(FALSE)
+EKHUD.UPDATE(dt, {"money": 300, "progress": 0})
+TESTKIT.EQ(EKHUD.TWEENS(){"card"}, -1, "and hiding again takes it away on the same frame")
+EKHUD.POSE({})
+EKHUD.CROSSHAIR(TRUE)
+EKHUD.UPDATE(dt, {"money": 300, "progress": 0})
+TESTKIT.ISTRUE(EKHUD.TWEENS(){"crosshair"}, "CROSSHAIR(TRUE) shows it again")
+EKHUD.POSE({"pause": TRUE})
+EKHUD.UPDATE(dt, {"money": 300, "progress": 0})
+TESTKIT.ISTRUE(NOT EKHUD.TWEENS(){"crosshair"}, "the pause still hides it")
+EKHUD.POSE({})
+' third person: the crosshair stands on the screen point of the aim hit
+DIM side_aim AS MAP = {"hit": TRUE, "u": -1, "v": -1, "sx": 0.5, "sy": -0.25}
+EKHUD.UPDATE(dt, {"money": 300, "progress": 0, "view": "worker", "aim": side_aim})
+DIM xt AS MAP = EKHUD.TWEENS()
+TESTKIT.ISTRUE(xt{"crosshair"}, "with a screen point it shows")
+TESTKIT.NEAR(SUM(ABS(xt{"crosshair_at"} - [0.5 * 16 / 9, -0.25])), 0, 0.000001, "on that point in overlay units: " + JSON.STRINGIFY$(xt{"crosshair_at"}))
+EKHUD.UPDATE(dt, {"money": 300, "progress": 0, "view": "worker", "aim": {"hit": FALSE, "u": -1, "v": -1, "sx": 0.5, "sy": -0.25}})
+TESTKIT.ISTRUE(NOT EKHUD.TWEENS(){"crosshair"}, "and hides while the aim meets nothing")
+EKHUD.UPDATE(dt, {"money": 300, "progress": 0, "view": "tool", "aim": side_aim})
+xt = EKHUD.TWEENS()
+TESTKIT.ISTRUE(xt{"crosshair"} ANDALSO SUM(ABS(xt{"crosshair_at"})) = 0, "in the tool view it stays at the centre")
+EKHUD.UPDATE(dt, {"money": 300, "progress": 0, "view": "tool", "aim": {"hit": FALSE, "u": -1, "v": -1, "sx": 0.5, "sy": -0.25}})
+TESTKIT.ISTRUE(EKHUD.TWEENS(){"crosshair"}, "and shows there even when the aim meets nothing")
+EKHUD.UPDATE(dt, {"money": 300, "progress": 0, "view": "worker", "aim": {"hit": FALSE, "u": -1, "v": -1}})
+xt = EKHUD.TWEENS()
+TESTKIT.ISTRUE(xt{"crosshair"} ANDALSO SUM(ABS(xt{"crosshair_at"})) = 0, "without a screen point it stays at the centre")
+' beyond the tool's reach the crosshair is dimmed, where it stands; a point
+' off the screen hides it
+EKHUD.UPDATE(dt, {"money": 300, "progress": 0, "view": "worker", "aim": {"hit": TRUE, "u": -1, "v": -1, "sx": 0.5, "sy": -0.25, "shown": TRUE, "in_reach": FALSE}})
+xt = EKHUD.TWEENS()
+TESTKIT.ISTRUE(xt{"crosshair"} ANDALSO xt{"crosshair_dim"}, "beyond reach it shows dimmed")
+TESTKIT.NEAR(SUM(ABS(xt{"crosshair_at"} - [0.5 * 16 / 9, -0.25])), 0, 0.000001, "on the aim's point")
+EKHUD.UPDATE(dt, {"money": 300, "progress": 0, "view": "worker", "aim": {"hit": TRUE, "u": -1, "v": -1, "sx": 0.5, "sy": -0.25, "shown": TRUE, "in_reach": TRUE}})
+TESTKIT.ISTRUE(EKHUD.TWEENS(){"crosshair"} ANDALSO NOT EKHUD.TWEENS(){"crosshair_dim"}, "within reach it is bright again")
+EKHUD.UPDATE(dt, {"money": 300, "progress": 0, "view": "tool", "aim": {"hit": TRUE, "u": -1, "v": -1, "sx": 0.5, "sy": -0.25, "in_reach": FALSE}})
+xt = EKHUD.TWEENS()
+TESTKIT.ISTRUE(xt{"crosshair"} ANDALSO xt{"crosshair_dim"} ANDALSO SUM(ABS(xt{"crosshair_at"})) = 0, "in the tool view it dims at the centre")
+EKHUD.UPDATE(dt, {"money": 300, "progress": 0, "view": "worker", "aim": {"hit": TRUE, "u": -1, "v": -1, "sx": 1.4, "sy": 0.2, "shown": FALSE, "in_reach": TRUE}})
+TESTKIT.ISTRUE(NOT EKHUD.TWEENS(){"crosshair"}, "a point off the screen hides it")
+EKHUD.UPDATE(dt, {"money": 300, "progress": 0, "view": "worker", "aim": {"hit": TRUE, "u": -1, "v": -1}})
+TESTKIT.ISTRUE(EKHUD.TWEENS(){"crosshair"} ANDALSO NOT EKHUD.TWEENS(){"crosshair_dim"}, "an aim without these keys shows it bright")
+EKHUD.CROSSHAIR(FALSE)
+EKHUD.INIT(eye, t, 16 / 9, 55)
+EKHUD.UPDATE(dt, {"money": 0, "progress": 0})
+TESTKIT.ISTRUE(EKHUD.TWEENS(){"crosshair"}, "INIT shows it again")
+
+
+' -------------------------------------------------------------------------
+TESTKIT.SUITE("the aim card and the overview")
+DIM dep AS INTEGER = EKFAB.DEPOTS()[0]
+TESTKIT.EQARRAY(EKHUD.INCOME_RATES(), [0, 0], "no income before two samples")
+EKHUD.POSE({"card": dep})
+EKHUD.UPDATE(dt, {"money": 100, "progress": 0})
+TESTKIT.EQ(EKHUD.TWEENS(){"card"}, dep, "a card shows for the station aimed at")
+EKHUD.UPDATE(dt, {"money": 100, "progress": 0, "build_mode": TRUE})
+EKHUD.UPDATE(0.5, {"money": 100, "progress": 0, "build_mode": TRUE})
+TESTKIT.EQ(EKHUD.TWEENS(){"card"}, -1, "none while building")
+EKHUD.POSE({"card": dep, "overview": TRUE})
+EKHUD.UPDATE(0.5, {"money": 100, "progress": 0})
+TESTKIT.EQ(EKHUD.TWEENS(){"card"}, -1, "none while the overview is open")
+EKHUD.POSE({"card": dep, "pause": TRUE})
+EKHUD.UPDATE(dt, {"money": 100, "progress": 0})
+TESTKIT.EQ(EKHUD.TWEENS(){"card"}, -1, "none in the pause")
+EKHUD.POSE({"card": 999})
+EKHUD.UPDATE(dt, {"money": 100, "progress": 0})
+TESTKIT.EQ(EKHUD.TWEENS(){"card"}, -1, "none for a station that is not there")
+EKHUD.POSE({})
+FOR i = 1 TO 200
+    EKHUD.UPDATE(dt, {"money": 100, "progress": 0})
+NEXT i
+TESTKIT.EQARRAY(EKHUD.INCOME_RATES(), [0, 0], "nothing earned, nothing per minute")
+
+
+' -------------------------------------------------------------------------
+TESTKIT.SUITE("units a player reads")
+DIM tm AS MAP = JSON.PARSE(JSON.STRINGIFY$(t))
+DIM tm_mats AS ARRAY = tm{"materials"}
+DIM tm_mat AS MAP
+FOR i = 0 TO LEN(tm_mats) - 1
+    tm_mat = tm_mats[i]
+    IF MAP.EXISTS(tm_mat, "mass") THEN MAP.DELETE(tm_mat, "mass")
+NEXT i
+EKHUD.INIT(eye, tm, 16 / 9, 55)
+TESTKIT.EQ(EKHUD.QUANTITY$(0, 1233), "1.233 Einh.", "dust without a mass: field units")
+TESTKIT.EQ(EKHUD.QUANTITY$(2, 6), "6", "a bale is a piece and counted")
+TESTKIT.EQ(EKHUD.FLOW_LINE$([0.5, 0, 0.1, 0]), "Staub 30 Einh./min, Staubballen 6/min", "a flow by material, the largest first")
+TESTKIT.EQ(EKHUD.FLOW_LINE$([0, 0, 0, 0]), "nichts", "no flow")
+TESTKIT.EQ(EKHUD.FLOW_AMOUNT$([0.5, 0.1, 0.1, 0]), "6 Stk. + 36 Einh.", "pieces and loose material apart")
+tm{"materials"}[0]{"mass"} = 0.05
+EKHUD.INIT(eye, tm, 16 / 9, 55)
+TESTKIT.EQ(EKHUD.QUANTITY$(0, 1233), "61,7 kg", "with a mass of 0.05 kg per unit: kg")
+TESTKIT.EQ(EKHUD.FLOW_LINE$([0.5, 0, 0.1, 0]), "Staub 1,5 kg/min, Staubballen 6/min", "a flow in kg")
+TESTKIT.EQ(EKHUD.FLOW_AMOUNT$([0.5, 0.1, 0.1, 0]), "6 Stk. + 36 Einh.", "kg only when every loose material has a mass")
+tm{"materials"}[1]{"mass"} = 0.2
+EKHUD.INIT(eye, tm, 16 / 9, 55)
+TESTKIT.EQ(EKHUD.FLOW_AMOUNT$([0.5, 0.1, 0.1, 0]), "6 Stk. + 2,7 kg", "then the kg add up: 1.5 + 1.2")
+
+' -------------------------------------------------------------------------
+TESTKIT.SUITE("the overview in a real run: a bot builds a chain, then sweeps by hand")
+DIM run_t AS MAP = JSON.PARSE(JSON.STRINGIFY$(t))
+run_t{"economy"}{"start_money"} = 6500
+EKHEAD.INIT(run_t, 1)
+EKHUD.INIT(eye, run_t, 16 / 9, 55)
+
+SUB PlayFrames(n AS INTEGER, by_bot AS INTEGER)
+    DIM f AS INTEGER = 0
+    FOR f = 1 TO n
+        IF by_bot THEN
+            EKBOT.SEE(EKHEAD.VIEW())
+            EKHEAD.FEED(EKBOT.ACT(EKHEAD.FRAME() + 1))
+        ELSE
+            EKHEAD.FEED({})
+        ENDIF
+        EKHEAD.PLAY()
+        EKHUD.UPDATE(1 / 60, {"money": EKECON.MONEY(), "progress": 0})
+    NEXT f
+ENDSUB
+
+' The sum of STATUS over the stations of part$, over span s: [rate_out, out_mat].
+FUNC KindSum(part$ AS STRING, span AS DOUBLE) AS ARRAY
+    DIM total AS DOUBLE = 0
+    DIM mats AS ARRAY = ZEROS([LEN(run_t{"materials"})]) + 0.0
+    DIM sx AS VARIANT
+    FOR EACH sx IN EKFAB.STATIONS()
+        DIM one AS MAP = EKFAB.STATUS(sx{"id"}, span)
+        IF one{"part"} = part$ ANDALSO one{"kind"} <> "depot" THEN
+            total = total + one{"rate_out"}
+            mats = mats + one{"out_mat"}
+        ENDIF
+    NEXT sx
+    RETURN [total, mats]
+ENDFUNC
+
+EKBOT.PLAN("factory", {"buy": ["up-broom"]})
+DIM guard AS INTEGER = 0
+DO WHILE NOT EKBOT.STATUS(){"done"} ANDALSO guard < 600
+    PlayFrames(10, TRUE)
+    guard = guard + 1
+LOOP
+TESTKIT.ISTRUE(MAP.EXISTS(EKBOT.STATUS(){"marks"}, "earns"), "the bot's chain earns: " + EKBOT.STATUS(){"note"})
+EKBOT.PLAN("sweep", {"start": 0.5})
+DIM sums_ok AS INTEGER = 0
+DIM kinds_ok AS INTEGER = 0
+DIM kinds_seen AS INTEGER = 0
+DIM hand_seen AS DOUBLE = 0
+DIM factory_seen AS DOUBLE = 0
+DIM worst_gap AS DOUBLE = 0
+DIM worst_dep AS DOUBLE = 0
+DIM worst_press AS DOUBLE = 0
+DIM lap AS INTEGER = 0
+FOR lap = 1 TO 6
+    IF lap = 3 THEN
+        DIM bought$ AS STRING = EKCMD.APPLY({"cmd": "buy", "player": 0, "frame": EKHEAD.FRAME() + 1, "upgrade": "up-market"})
+        TESTKIT.EQ(bought$, "", "the market upgrade raises the value of a bale mid-run")
+    ENDIF
+    PlayFrames(1800, TRUE)
+    DIM win AS MAP = EKHUD.INCOME_WINDOW()
+    DIM gap AS DOUBLE = ABS(win{"factory"} + win{"hand"} - win{"earned"})
+    worst_gap = MAX([worst_gap, gap])
+    IF win{"span"} = 30 ANDALSO gap < 0.000001 THEN sums_ok = sums_ok + 1
+    hand_seen = hand_seen + win{"hand"}
+    DIM dep_money AS DOUBLE = 0
+    DIM dp AS VARIANT
+    FOR EACH dp IN EKFAB.DEPOTS()
+        dep_money = dep_money + SUM(EKFAB.STATUS(dp, win{"span"}){"out_mat"} * EKECON.VALUES()) * win{"span"}
+    NEXT dp
+    worst_dep = MAX([worst_dep, ABS(dep_money - win{"factory"})])
+    factory_seen = factory_seen + win{"factory"}
+    DIM span AS DOUBLE = EKHUD.OVERVIEW_SPAN()
+    DIM dep_bales AS DOUBLE = 0
+    FOR EACH dp IN EKFAB.DEPOTS()
+        dep_bales = dep_bales + EKFAB.STATUS(dp, win{"span"}){"in_mat"}[2] * 60
+    NEXT dp
+    DIM rw AS VARIANT
+    FOR EACH rw IN EKFAB.SUMMARY(span)
+        IF rw{"part"} = "press" THEN worst_press = MAX([worst_press, ABS(rw{"out_mat"}[2] * 60 - dep_bales)])
+        DIM ks AS ARRAY = KindSum(rw{"part"}, span)
+        kinds_seen = kinds_seen + 1
+        IF ABS(rw{"rate_out"} - ks[0]) < 0.000000001 ANDALSO SUM(ABS(rw{"out_mat"} - ks[1])) < 0.000000001 THEN kinds_ok = kinds_ok + 1
+    NEXT rw
+    PRINT "  at "; lap * 30; " s: earned "; ROUND(win{"earned"}, 2); " = factory "; ROUND(win{"factory"}, 2); " + hand "; ROUND(win{"hand"}, 2); "  per minute "; EKHUD.INCOME_RATES()
+NEXT lap
+TESTKIT.EQ(sums_ok, 6, "every 30 s of 3 minutes: factory + hand = earned over the window (worst gap " + STR$(worst_gap) + ")")
+TESTKIT.ISTRUE(hand_seen > 0 ANDALSO factory_seen > 0, "both earned: hand " + STR$(hand_seen) + ", factory " + STR$(factory_seen))
+TESTKIT.EQ(kinds_ok, kinds_seen, "every machine kind's rate is the sum of its stations' STATUS over the same span (" + STR$(kinds_seen) + " rows)")
+TESTKIT.EQ(EKHUD.OVERVIEW_SPAN(), 30, "the overview reads the machines over the 30 s of the income")
+TESTKIT.ISTRUE(worst_press <= 2.5, "the press row of the overview makes the bales per minute its depot takes: worst gap " + STR$(worst_press) + " per minute")
+TESTKIT.ISTRUE(worst_dep <= 2.6 * 2 + 0.5, "the factory money of each window matches what its depots paid out, within two bales: " + STR$(worst_dep))
+PlayFrames(60 * 32, FALSE)
+DIM idle AS ARRAY = EKHUD.INCOME_RATES()
+TESTKIT.EQ(idle[1], 0, "no deliveries for 32 s: nothing by hand")
+TESTKIT.ISTRUE(idle[0] > 0, "while the factory earns on: " + STR$(idle[0]))
+DIM staged AS DOUBLE = EKECON.EARN([10.0, 0.0, 0.0, 0.0])
+PlayFrames(120, FALSE)
+DIM after_earn AS MAP = EKHUD.INCOME_WINDOW()
+TESTKIT.EQ(after_earn{"hand"}, 0, "money from no delivery is not counted as by hand")
+TESTKIT.NEAR(after_earn{"earned"} - after_earn{"factory"} - after_earn{"hand"}, staged, 0.000001, "it stays apart")
+DIM col_part AS MAP = {}
+DIM pp AS VARIANT
+FOR EACH pp IN EKBUILD.PARTS()
+    IF pp{"kind"} = "collector" THEN col_part = pp
+NEXT pp
+DIM col_station AS INTEGER = EKBUILD.STATION_AT(col_part{"u"}, col_part{"v"})
+FOR i = 1 TO 4
+    EKHUD.UPDATE(dt, {"money": 100, "progress": 0, "aim": {"hit": TRUE, "u": col_part{"u"}, "v": col_part{"v"}}})
+NEXT i
+TESTKIT.ISTRUE(col_station >= 0, "the collector has a station")
+TESTKIT.EQ(EKHUD.TWEENS(){"card"}, col_station, "the aim the loop hands over in the state picks the card, with no eye ray to look along")
+FOR i = 1 TO 30
+    EKHUD.UPDATE(dt, {"money": 100, "progress": 0, "aim": {"hit": FALSE}})
+NEXT i
+TESTKIT.EQ(EKHUD.TWEENS(){"card"}, -1, "an aim at nothing lets the card go")
+
+
+' -------------------------------------------------------------------------
+TESTKIT.SUITE("the overview in a real run on the yard: the prebuilt chain runs dry")
+' The yard's collector clears its radius in seconds and its chain then hands
+' on what it holds and stands, while the bot sweeps by hand. Over every
+' window the overview shows factory money exactly when its machines moved
+' something over the same span.
+DIM yard_t AS MAP = EKSCRIPT.TASK("tests/data/view_yard.json")
+EKHEAD.INIT(yard_t, 1)
+EKHUD.INIT(eye, yard_t, 16 / 9, 55)
+EKBOT.PLAN("sweep", {})
+DIM yard_sums AS INTEGER = 0
+DIM yard_agree AS INTEGER = 0
+DIM yard_hand AS DOUBLE = 0
+DIM yard_dry AS INTEGER = 0
+FOR lap = 1 TO 6
+    PlayFrames(1800, TRUE)
+    DIM yw AS MAP = EKHUD.INCOME_WINDOW()
+    IF ABS(yw{"factory"} + yw{"hand"} - yw{"earned"}) < 0.000001 THEN yard_sums = yard_sums + 1
+    yard_hand = yard_hand + yw{"hand"}
+    DIM moving AS DOUBLE = 0
+    DIM yr AS VARIANT
+    FOR EACH yr IN EKFAB.SUMMARY(EKHUD.OVERVIEW_SPAN())
+        moving = moving + yr{"rate_out"}
+    NEXT yr
+    IF (yw{"factory"} > 0) = (moving > 0) THEN yard_agree = yard_agree + 1
+    IF yw{"factory"} = 0 ANDALSO moving = 0 THEN yard_dry = yard_dry + 1
+    PRINT "  yard at "; lap * 30; " s: earned "; ROUND(yw{"earned"}, 2); " = factory "; ROUND(yw{"factory"}, 2); " + hand "; ROUND(yw{"hand"}, 2); ", machines move "; ROUND(moving * 60, 1); " units/min"
+NEXT lap
+TESTKIT.EQ(yard_sums, 6, "every 30 s: factory + hand = earned")
+TESTKIT.ISTRUE(yard_hand > 0, "the bot earns by hand: " + STR$(yard_hand))
+TESTKIT.EQ(yard_agree, 6, "factory money in a window exactly when the machines moved in it")
+TESTKIT.ISTRUE(yard_dry >= 1, "after the chain ran dry a window with neither")
+
+TESTKIT.REPORT()

@@ -1,0 +1,117 @@
+' campaign.jdb - checks a campaign the way taskcheck checks a task.
+'
+'   cd jdb/endlos && jdBasic tools/campaign.jdb [tasks/campaign.json]
+'
+' For every entry: the task file loads, its id is the entry's id, and
+' taskcheck's pacing (TASKPACE.REPORT) finds no warnings and gives the task
+' star thresholds. Then over the whole list:
+' - difficulty rises: the hand finish with tool upgrades never falls by
+'   more than PACE_SLACK from one entry to the next (generated tasks of one
+'   length are tuned to nearly the same finish);
+' - every mechanic is introduced before it is required: an entry brings at
+'   most one mechanic no earlier entry had, and new mechanics come in the
+'   order of the campaign's "mechanics" list, every one of them in the end;
+' - every unlock can be reached: unlock.stars is at most two stars for each
+'   earlier entry, and at most what the earlier entries can give together.
+' Prints a table of the entries and "OK" (exit 0), or every error (exit 1).
+IMPORT EKTASK, EKCAMPAIGN, TASKPACE
+
+' The average stars an earlier entry may be asked for.
+DIM STARS_PER_ENTRY AS DOUBLE = 2
+' How much shorter an entry's hand finish may be than the one before.
+DIM PACE_SLACK AS DOUBLE = 0.02
+
+DIM argv AS ARRAY = OS.ARGS()
+DIM path$ AS STRING = "tasks/campaign.json"
+IF LEN(argv) > 1 THEN path$ = argv[1]
+DIM r AS MAP = EKCAMPAIGN.LOAD(path$)
+IF NOT r{"ok"} THEN
+    PRINT "INVALID " + path$ + ": " + r{"error"}
+    END 1
+ENDIF
+DIM c AS MAP = r{"campaign"}
+DIM entries AS ARRAY = c{"entries"}
+DIM order AS ARRAY = c{"mechanics"}
+DIM errors AS ARRAY = []
+DIM k AS INTEGER = 0
+DIM j AS INTEGER = 0
+DIM ent AS MAP
+DIM where$ AS STRING = ""
+DIM loaded AS MAP
+DIM t AS MAP
+DIM rep AS MAP
+DIM quiet$ AS STRING = ""
+DIM mech AS ARRAY
+DIM fresh AS ARRAY
+DIM seen AS ARRAY = []
+DIM introduced AS INTEGER = 0
+DIM last_hand AS DOUBLE = -1
+DIM can_give AS INTEGER = 0
+DIM max_stars AS INTEGER = 0
+DIM hand AS DOUBLE = 0
+DIM row$ AS STRING = ""
+
+PRINT c{"title"} + "  [" + c{"id"} + "], " + STR$(LEN(entries)) + " entries, mechanics in the order " + JOIN(order, ", ")
+PRINT
+PRINT "  #  " + RPAD$("id", 22) + RPAD$("length", 8) + LPAD$("cells", 6) + LPAD$("hand min", 10) + LPAD$("stars", 13) + LPAD$("unlock", 8) + "  mechanics (new in capitals)"
+FOR k = 0 TO LEN(entries) - 1
+    ent = entries[k]
+    where$ = "entries[" + STR$(k) + "] " + ent{"id"}
+    loaded = EKTASK.LOAD(ent{"file"})
+    IF NOT loaded{"ok"} THEN
+        errors = APPEND(errors, where$ + ": " + ent{"file"} + ": " + loaded{"error"})
+        CONTINUEFOR
+    ENDIF
+    t = loaded{"task"}
+    IF t{"id"} <> ent{"id"} THEN errors = APPEND(errors, where$ + ": the file " + ent{"file"} + " holds the task " + t{"id"})
+    OUTPUT.CAPTURE_BEGIN
+    rep = TASKPACE.REPORT(t)
+    quiet$ = OUTPUT.CAPTURE_END$()
+    FOR j = 0 TO LEN(rep{"warns"}) - 1
+        errors = APPEND(errors, where$ + ": taskcheck warns: " + rep{"warns"}[j])
+    NEXT j
+    IF LEN(t{"goals"}{"stars"}) = 0 THEN errors = APPEND(errors, where$ + ": no goals.stars (taskcheck suggests " + JSON.STRINGIFY$(rep{"stars"}) + ")")
+    hand = rep{"hand_min"}
+    IF hand < last_hand * (1 - PACE_SLACK) THEN errors = APPEND(errors, where$ + ": hand finish " + FORMAT$("{:.1f}", hand) + " min is more than " + STR$(CINT(PACE_SLACK * 100)) + " % shorter than the entry before (" + FORMAT$("{:.1f}", last_hand) + " min)")
+    last_hand = hand
+
+    mech = EKCAMPAIGN.MECHANICS(t)
+    fresh = []
+    FOR j = 0 TO LEN(mech) - 1
+        IF NOT (mech[j] IN seen) THEN fresh = APPEND(fresh, mech[j])
+    NEXT j
+    IF LEN(fresh) > 1 THEN errors = APPEND(errors, where$ + ": introduces " + JOIN(fresh, " and ") + " at once")
+    FOR j = 0 TO LEN(fresh) - 1
+        IF NOT (fresh[j] IN order) THEN
+            errors = APPEND(errors, where$ + ": brings " + fresh[j] + ", which the campaign's mechanics do not list")
+        ELSEIF introduced >= LEN(order) ORELSE order[introduced] <> fresh[j] THEN
+            errors = APPEND(errors, where$ + ": introduces " + fresh[j] + " before " + JOIN(TAKE(INDEXOF(order, fresh[j]) - introduced, DROP(introduced, order)), ", "))
+            introduced = CINT(MAX([introduced, INDEXOF(order, fresh[j]) + 1]))
+        ELSE
+            introduced = introduced + 1
+        ENDIF
+        seen = APPEND(seen, fresh[j])
+    NEXT j
+
+    IF ent{"unlock"}{"stars"} > STARS_PER_ENTRY * k THEN errors = APPEND(errors, where$ + ": unlock.stars " + STR$(ent{"unlock"}{"stars"}) + " asks more than " + STR$(STARS_PER_ENTRY) + " stars for each of the " + STR$(k) + " entries before")
+    IF ent{"unlock"}{"stars"} > can_give THEN errors = APPEND(errors, where$ + ": unlock.stars " + STR$(ent{"unlock"}{"stars"}) + " is more than the entries before can give (" + STR$(can_give) + ")")
+    max_stars = 1 + LEN(t{"goals"}{"stars"})
+    can_give = can_give + max_stars
+
+    row$ = ""
+    FOR j = 0 TO LEN(mech) - 1
+        row$ = row$ + IIF(mech[j] IN fresh, UCASE$(mech[j]), mech[j]) + " "
+    NEXT j
+    PRINT LPAD$(STR$(k + 1), 3) + "  " + RPAD$(ent{"id"}, 22) + RPAD$(t{"goals"}{"length"}, 8) + LPAD$(STR$(t{"field"}{"cells"}[0]), 6) + LPAD$(FORMAT$("{:.1f}", hand), 10) + LPAD$(JSON.STRINGIFY$(t{"goals"}{"stars"}), 13) + LPAD$(STR$(ent{"unlock"}{"stars"}), 8) + "  " + IIF(row$ = "", "-", TRIM$(row$))
+NEXT k
+PRINT
+IF LEN(seen) < LEN(order) THEN errors = APPEND(errors, "mechanics: no entry introduces " + JOIN(FILTER(LAMBDA m -> NOT (m IN seen), order), ", "))
+IF LEN(errors) = 0 THEN
+    PRINT "OK, " + STR$(LEN(entries)) + " entries, " + STR$(can_give) + " stars in all"
+    END 0
+ENDIF
+PRINT "ERRORS (" + STR$(LEN(errors)) + ")"
+FOR k = 0 TO LEN(errors) - 1
+    PRINT "  " + errors[k]
+NEXT k
+END 1

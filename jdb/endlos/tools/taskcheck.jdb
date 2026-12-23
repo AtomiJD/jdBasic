@@ -1,0 +1,244 @@
+' taskcheck.jdb - checks a task file and reports what its author needs to
+' judge it: the resolved materials, the upgrade tree, how each part is
+' unlocked, what the field can earn, a rough pace with the hand tool, and
+' warnings for likely design mistakes.
+'
+'   cd jdb/endlos && jdBasic tools/taskcheck.jdb tasks/check-mini.json
+'
+' Exit code 0 valid, 1 invalid (the error as "block.field: reason", with the
+' line and column of that place in the file when it can be found), 2 valid
+' with warnings.
+'
+' The pace is an estimate for one player with the task's own tool and no
+' upgrades: work time is the larger of total / rate (the tool is never
+' idle) and covered area / (2 * radius * 3 m/s) (one sweep over every cell
+' that holds work); every trip walks to the nearest depot and back at 3 m/s,
+' less the tool's reach, from the average place of the work. A second line
+' plays the same trips but buys tool upgrades (any upgrade with a tool.*
+' path, and what it requires) as soon as the money covers them, the start
+' money (economy.start_money) included.
+'
+' Warnings, each with its numbers:
+' - an upgrade whose price with everything it requires exceeds what the
+'   whole field yields fully compacted after all upgrades plus the start money;
+' - a collector that at the best spot (its radius over the densest part of
+'   the start field) holds less than its price in value, or a compactor
+'   whose gain over all the field units of its input chain is below its price;
+' - a depot far from the work: half the work lies farther than half the
+'   field diagonal (at least NEAR_ENOUGH m) from every depot;
+' - a capacity below one stroke, rate / 60 frames in load units, for the
+'   tool as given and after all upgrades;
+' - fill mode: depots that all have a stock, together less than the total.
+' - rule regrow (clear): more than half of a swath cleared across the middle
+'   of the field is dirty again after one sweep (at most REGROW_LOOK s).
+IMPORT EKTASK, TASKPACE
+
+FUNC Join$(base$ AS STRING, key$ AS STRING) AS STRING
+    IF base$ = "" THEN RETURN key$
+    RETURN base$ + "." + key$
+ENDFUNC
+
+FUNC IsBlank(c$ AS STRING) AS BOOLEAN
+    RETURN c$ = " " ORELSE c$ = CHR$(9) ORELSE c$ = CHR$(10) ORELSE c$ = CHR$(13)
+ENDFUNC
+
+FUNC IsScalar(c$ AS STRING) AS BOOLEAN
+    DIM a AS INTEGER = ASC(c$)
+    RETURN (a >= 48 ANDALSO a <= 57) ORELSE (a >= 97 ANDALSO a <= 122) ORELSE (a >= 65 ANDALSO a <= 90) ORELSE c$ = "-" ORELSE c$ = "+" ORELSE c$ = "."
+ENDFUNC
+
+' {"paths": map path -> "line L, column C", "issue": ""}. The paths read as
+' EKTASK names them (materials[1].share, upgrades[0].sets.tool.rate); the
+' issue is the first place where the text breaks JSON, "" when none.
+FUNC ScanJson(text$ AS STRING) AS MAP
+    DIM chars AS ARRAY = -text$
+    DIM quote$ AS STRING = CHR$(34)
+    DIM found AS MAP = {}
+    DIM issue$ AS STRING = ""
+    DIM kinds AS ARRAY = ZEROS([256])
+    DIM idxs AS ARRAY = ZEROS([256])
+    DIM opened AS ARRAY = SPLIT(REPEAT$(",", 255), ",")
+    DIM bases AS ARRAY = SPLIT(REPEAT$(",", 255), ",")
+    DIM keys AS ARRAY = SPLIT(REPEAT$(",", 255), ",")
+    DIM d AS INTEGER = -1
+    DIM ln AS INTEGER = 1
+    DIM cn AS INTEGER = 1
+    DIM in_string AS BOOLEAN = FALSE
+    DIM escaped AS BOOLEAN = FALSE
+    DIM is_key AS BOOLEAN = FALSE
+    DIM expect_key AS BOOLEAN = FALSE
+    DIM after_value AS BOOLEAN = FALSE
+    DIM in_scalar AS BOOLEAN = FALSE
+    DIM pending AS BOOLEAN = FALSE
+    DIM root_closed AS BOOLEAN = FALSE
+    DIM buf$ AS STRING = ""
+    DIM str_at$ AS STRING = ""
+    DIM here$ AS STRING = ""
+    DIM child$ AS STRING = ""
+    DIM path$ AS STRING = ""
+    DIM c$ AS STRING = ""
+    DIM i AS INTEGER = 0
+    FOR i = 0 TO LEN(chars) - 1
+        c$ = chars[i]
+        here$ = "line " + STR$(ln) + ", column " + STR$(cn)
+        IF in_string THEN
+            IF escaped THEN
+                escaped = FALSE
+            ELSEIF c$ = "\" THEN
+                escaped = TRUE
+            ELSEIF c$ = quote$ THEN
+                in_string = FALSE
+                IF is_key THEN
+                    path$ = Join$(bases[d], buf$)
+                    IF MAP.EXISTS(found, path$) THEN
+                        IF issue$ = "" THEN issue$ = str_at$ + ": the key " + buf$ + " appears twice"
+                    ELSE
+                        found{path$} = str_at$
+                    ENDIF
+                    keys[d] = buf$
+                    expect_key = FALSE
+                ELSE
+                    after_value = TRUE
+                ENDIF
+            ELSEIF is_key THEN
+                buf$ = buf$ + c$
+            ENDIF
+        ELSE
+            IF in_scalar ANDALSO NOT IsScalar(c$) THEN
+                in_scalar = FALSE
+                after_value = TRUE
+            ENDIF
+            IF root_closed ANDALSO NOT IsBlank(c$) ANDALSO issue$ = "" THEN issue$ = here$ + ": text after the closing brace"
+            IF pending ANDALSO NOT IsBlank(c$) ANDALSO c$ <> "]" THEN
+                path$ = bases[d] + "[" + STR$(idxs[d]) + "]"
+                IF NOT MAP.EXISTS(found, path$) THEN found{path$} = here$
+                pending = FALSE
+            ENDIF
+            IF c$ = quote$ ORELSE c$ = "{" ORELSE c$ = "[" ORELSE (IsScalar(c$) ANDALSO NOT in_scalar) THEN
+                IF after_value ANDALSO issue$ = "" THEN issue$ = here$ + ": a comma is missing before this"
+                after_value = FALSE
+            ENDIF
+            IF c$ = quote$ THEN
+                in_string = TRUE
+                is_key = FALSE
+                IF d >= 0 THEN is_key = kinds[d] = 0 ANDALSO expect_key
+                buf$ = ""
+                str_at$ = here$
+            ELSEIF c$ = "{" ORELSE c$ = "[" THEN
+                child$ = ""
+                IF d >= 0 THEN
+                    IF kinds[d] = 0 THEN
+                        child$ = Join$(bases[d], keys[d])
+                    ELSE
+                        child$ = bases[d] + "[" + STR$(idxs[d]) + "]"
+                    ENDIF
+                ENDIF
+                d = d + 1
+                bases[d] = child$
+                opened[d] = here$
+                kinds[d] = IIF(c$ = "{", 0, 1)
+                idxs[d] = 0
+                keys[d] = ""
+                expect_key = c$ = "{"
+                pending = c$ = "["
+            ELSEIF c$ = "}" ORELSE c$ = "]" THEN
+                pending = FALSE
+                expect_key = FALSE
+                after_value = TRUE
+                IF d < 0 THEN
+                    IF issue$ = "" THEN issue$ = here$ + ": a closing bracket has no opening one"
+                ELSE
+                    d = d - 1
+                    IF d < 0 THEN root_closed = TRUE
+                ENDIF
+            ELSEIF c$ = "," THEN
+                after_value = FALSE
+                IF d >= 0 THEN
+                    IF kinds[d] = 0 THEN
+                        expect_key = TRUE
+                    ELSE
+                        idxs[d] = idxs[d] + 1
+                        pending = TRUE
+                    ENDIF
+                ENDIF
+            ELSEIF c$ = ":" THEN
+                after_value = FALSE
+            ELSEIF IsScalar(c$) THEN
+                in_scalar = TRUE
+            ENDIF
+        ENDIF
+        IF c$ = CHR$(10) THEN
+            ln = ln + 1
+            cn = 1
+        ELSE
+            cn = cn + 1
+        ENDIF
+    NEXT i
+    IF in_string ANDALSO issue$ = "" THEN issue$ = str_at$ + ": this string is not closed"
+    IF d >= 0 ANDALSO issue$ = "" THEN issue$ = opened[d] + ": this bracket is not closed"
+    RETURN {"paths": found, "issue": issue$}
+ENDFUNC
+
+' The place of the error's path in the file, or of the nearest enclosing
+' key that is there (a missing key is reported at its block); "" when none.
+FUNC Locate$(err$ AS STRING, found AS MAP) AS STRING
+    DIM cut AS INTEGER = INSTR(err$, ": ")
+    IF cut < 0 THEN RETURN ""
+    DIM p$ AS STRING = LEFT$(err$, cut)
+    cut = INSTR(p$, " (")
+    IF cut >= 0 THEN p$ = LEFT$(p$, cut)
+    DIM pc AS ARRAY
+    DIM k AS INTEGER = 0
+    DO WHILE p$ <> ""
+        IF MAP.EXISTS(found, p$) THEN RETURN found{p$}
+        pc = -p$
+        cut = -1
+        FOR k = 0 TO LEN(pc) - 1
+            IF pc[k] = "." ORELSE pc[k] = "[" THEN cut = k
+        NEXT k
+        IF cut <= 0 THEN RETURN ""
+        p$ = LEFT$(p$, cut)
+    LOOP
+    RETURN ""
+ENDFUNC
+
+' --- main ---
+
+DIM argv AS ARRAY = OS.ARGS()
+IF LEN(argv) < 2 THEN
+    PRINT "usage: jdBasic tools/taskcheck.jdb <task.json>   (run from jdb/endlos)"
+    END 1
+ENDIF
+DIM path$ AS STRING = argv[1]
+DIM r AS MAP = EKTASK.LOAD(path$)
+IF NOT r{"ok"} THEN
+    DIM fault$ AS STRING = r{"error"}
+    DIM where$ AS STRING = ""
+    IF NOT STARTSWITH(fault$, "file:") THEN
+        DIM scanned AS MAP = ScanJson(TXTREADER$(path$))
+        IF STARTSWITH(fault$, "json:") THEN
+            where$ = scanned{"issue"}
+        ELSE
+            where$ = Locate$(fault$, scanned{"paths"})
+        ENDIF
+    ENDIF
+    PRINT "INVALID " + path$
+    PRINT "  " + fault$
+    IF where$ <> "" THEN PRINT "  at " + where$
+    END 1
+ENDIF
+
+DIM t AS MAP = r{"task"}
+DIM rep AS MAP = TASKPACE.REPORT(t)
+DIM warns AS ARRAY = rep{"warns"}
+DIM k AS INTEGER = 0
+
+IF LEN(warns) = 0 THEN
+    PRINT "OK, no warnings"
+    END 0
+ENDIF
+PRINT "WARNINGS ("; LEN(warns); ")"
+FOR k = 0 TO LEN(warns) - 1
+    PRINT "  - " + warns[k]
+NEXT k
+END 2

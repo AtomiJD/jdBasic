@@ -1,0 +1,3 @@
+Convert this seamless tileable texture into its grayscale height map, aligned 1:1 with every pixel of the input image, same size, same framing, no shift, no crop.
+White is the highest surface, black the deepest. Encode only physical relief: gaps, grooves and seams between parts are dark; raised surfaces are light; nail heads and bolts are slightly raised; fine painted grain or colour variation is only a very gentle relief. Ignore colour and painted shading, do not bake light or shadow into the height.
+Smooth, clean, noise-free gradients. The height map must tile seamlessly across all four edges exactly as the input does. Output only the grayscale height map.

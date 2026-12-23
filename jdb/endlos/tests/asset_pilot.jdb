@@ -1,0 +1,355 @@
+' asset_pilot.jdb - the authored assets (assets/models, assets/textures) next to
+' the code-built ones, in the game's own attic scene and light, and measured.
+' Pictures go to tests/out/asset_pilot/, the numbers to
+' tests/out/asset_pilot/numbers.json. Runs without a window.
+'
+'   cd jdb/endlos && jdBasic tests/asset_pilot.jdb
+'
+' Sheets:
+'   worker_<pose>.png   code worker left, authored worker right, four views
+'   worker_attic.png    both on the depot pad in the attic, game camera
+'   depot_<view>.png    code depot left, authored depot right, same camera
+'   floor_<view>.png    code floor left, plank texture right, same camera
+' Numbers: draw calls and triangles of the attic with 4 workers of each kind,
+' load time of each .glb, bytes of each texture, the work stance shoulder
+' heights against EKTOOL, and the check that a code-written arm holds while a
+' clip plays.
+
+IMPORT EKLOOP, EKVIEW, EKMODEL, EKASSET
+
+DIM OUT$ AS STRING = PATH.ABS$("tests/out/asset_pilot") + "/"
+IF NOT FILE.EXISTS("tests/out") THEN MKDIR "tests/out"
+IF NOT FILE.EXISTS("tests/out/asset_pilot") THEN MKDIR "tests/out/asset_pilot"
+DIM TASK$ AS STRING = "tests/data/view_attic.json"
+DIM WORKER_GLB$ AS STRING = "assets/models/worker.glb"
+DIM DEPOT_GLB$ AS STRING = "assets/models/depot_attic.glb"
+DIM PLANKS$ AS STRING = "assets/textures/attic_planks"
+DIM W AS INTEGER = 960
+DIM H AS INTEGER = 540
+DIM numbers AS MAP = {}
+DIM fails AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what$ AS STRING)
+    PRINT IIF(ok, "  ok   ", "  FAIL "); what$
+    IF NOT ok THEN fails = fails + 1
+ENDSUB
+
+FUNC WorldPos(node AS INTEGER) AS ARRAY
+    DIM m AS ARRAY = SCENE.GET(node, "worldmatrix")
+    RETURN [m[12], m[13], m[14]]
+ENDFUNC
+
+' Lays picture files out in a grid of cols columns as one PNG, drawn by SCENE.
+SUB Sheet(files AS ARRAY, cols AS INTEGER, cw AS INTEGER, ch AS INTEGER, out$ AS STRING)
+    DIM rows AS INTEGER = (LEN(files) + cols - 1) \ cols
+    DIM sw AS DOUBLE = cols * cw
+    DIM sh AS DOUBLE = rows * ch
+    DIM s AS INTEGER = SCENE.CREATE("scene", {"background": [24, 24, 28]})
+    DIM cam AS INTEGER = SCENE.CREATE("orthographic", {"left": 0, "right": sw, "bottom": -sh, "top": 0, "near": 0.1, "far": 10, "position": [0, 0, 5]})
+    SCENE.ADD(s, cam)
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(files) - 1
+        DIM tex AS INTEGER = SCENE.CREATE("texture", {"file": files[k], "mipmaps": FALSE})
+        SCENE.ADD(s, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": cw - 4, "height": ch - 4}), "material": SCENE.CREATE("basic", {"map": tex}), "position": [(k MOD cols) * cw + cw / 2, -((k \ cols) * ch + ch / 2), 0]}))
+    NEXT k
+    SCENE.SNAPSHOT(s, cam, out$, sw, sh)
+    PRINT "  sheet "; out$
+ENDSUB
+
+SUB Shot(cam_pos AS ARRAY, look AS ARRAY, path$ AS STRING)
+    DIM cam AS INTEGER = EKVIEW.CAMERA()
+    SCENE.SET(cam, "position", cam_pos)
+    SCENE.SET(cam, "lookat", look)
+    SCENE.SNAPSHOT(EKVIEW.SCENE_ROOT(), cam, path$, W, H)
+ENDSUB
+
+FUNC Setup(path$ AS STRING, players AS INTEGER) AS MAP
+    DIM s AS MAP = EKLOOP.SETUP(path$, {"players": players})
+    IF NOT s{"ok"} THEN
+        PRINT "setup failed: "; s{"error"}
+        END 1
+    ENDIF
+    RETURN s
+ENDFUNC
+
+' ---------------------------------------------------------------- load times
+
+PRINT "load"
+DIM t0 AS DOUBLE = TICK()
+DIM probe AS INTEGER = SCENE.LOAD(WORKER_GLB$)
+numbers{"load_ms_worker_glb"} = ROUND(TICK() - t0, 2)
+t0 = TICK()
+probe = SCENE.LOAD(DEPOT_GLB$)
+numbers{"load_ms_depot_glb"} = ROUND(TICK() - t0, 2)
+DIM tp AS MAP = EKASSET.LOAD_WORKER(WORKER_GLB$)
+numbers{"load_ms_worker_prepared"} = tp{"load_ms"}
+numbers{"bytes_worker_glb"} = FILE.SIZE(WORKER_GLB$)
+numbers{"bytes_depot_glb"} = FILE.SIZE(DEPOT_GLB$)
+PRINT "  "; numbers
+
+' ---------------------------------------------------------------- worker in a studio
+
+PRINT "worker"
+SUB StudioLights(world AS INTEGER, atm AS MAP)
+    SCENE.ADD(world, SCENE.CREATE("hemisphere", {"color": atm{"hemi"}, "groundcolor": atm{"hemi_ground"}, "intensity": atm{"hemi_i"}}))
+    SCENE.ADD(world, SCENE.CREATE("directional", {"color": atm{"sun"}, "intensity": atm{"sun_i"}, "position": [-2.6, 4.6, -3.2], "target": [0, 0, 0], "castshadow": TRUE, "shadowsize": 2048, "shadowbox": 5, "shadowfar": 30, "shadowsoft": atm{"shadowsoft"} ?? 1}))
+    SCENE.ADD(world, SCENE.CREATE("directional", {"color": atm{"fill"}, "intensity": atm{"fill_i"}, "position": [3, 3, 3], "target": [0, 0, 0]}))
+    SCENE.ADD(world, SCENE.CREATE("directional", {"color": atm{"rim"}, "intensity": atm{"rim_i"}, "position": [2, 4, 8], "target": [0, 0, 0]}))
+ENDSUB
+
+DIM task AS MAP = JSON.PARSE(TXTREADER$(TASK$))
+EKMODEL.SETUP(task)
+DIM atm AS MAP = EKMODEL.ATMOS()
+DIM studio AS INTEGER = SCENE.CREATE("scene", {"background": [66, 58, 52]})
+StudioLights(studio, atm)
+SCENE.ADD(studio, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box", {"width": 8, "height": 0.1, "depth": 8}), "material": SCENE.CREATE("toon", {"color": [150, 112, 80], "steps": 3}), "position": [0, -0.05, 0], "receiveshadow": TRUE}))
+DIM gl AS INTEGER = SCENE.CREATE("group", {"position": [-0.5, 0, 0]})
+DIM gr AS INTEGER = SCENE.CREATE("group", {"position": [0.5, 0, 0]})
+SCENE.ADD(studio, gl)
+SCENE.ADD(studio, gr)
+DIM wc AS MAP = EKMODEL.WORKER(gl, "broom", 0)
+DIM wa AS MAP = EKASSET.WORKER(gr, tp, "broom", {})
+DIM eye AS INTEGER = SCENE.CREATE("perspective", {"fov": 30, "antialias": "msaa", "bloom": atm{"bloom"}, "position": [0, 1.1, -4.6]})
+SCENE.ADD(studio, eye)
+
+' heights: the hat top of each body (bounds of the geometry at rest)
+DIM bc AS ARRAY = SCENE.GET(SCENE.GET(wc{"mesh"}, "geometry"), "bounds")
+DIM ba AS ARRAY = SCENE.GET(tp{"body_geo"}, "bounds")
+numbers{"hat_top_code"} = ROUND(bc[4], 3)
+numbers{"hat_top_authored"} = ROUND(ba[4], 3)
+Check(ABS(ba[4] - bc[4]) < 0.04, "hat top " + STR$(ROUND(ba[4], 3)) + " against the code worker's " + STR$(ROUND(bc[4], 3)))
+
+SUB Turnaround(pose$ AS STRING, t AS DOUBLE)
+    IF pose$ = "rest" THEN
+        EKASSET.PLAY(wa, [])
+    ELSE
+        EKASSET.ARM(wa, "clip")
+        EKASSET.PLAY(wa, [{"clip": pose$}])
+    ENDIF
+    SCENE.TIME(t)
+    DIM views AS ARRAY = [[0, 1.1, -4.6], [3.2, 1.6, -3.4], [4.6, 1.1, 0], [0, 1.2, 4.6]]
+    DIM shots AS ARRAY = []
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO 3
+        SCENE.SET(eye, "position", views[k])
+        SCENE.SET(eye, "lookat", [0, 0.9, 0])
+        DIM f$ AS STRING = OUT$ + "tmp_" + pose$ + STR$(k) + ".png"
+        SCENE.SNAPSHOT(studio, eye, f$, 800, 600)
+        shots = APPEND(shots, [f$])
+    NEXT k
+    Sheet(shots, 2, 800, 600, OUT$ + "worker_" + pose$ + ".png")
+    DIM f2 AS VARIANT
+    FOR EACH f2 IN shots
+        KILL f2
+    NEXT f2
+ENDSUB
+Turnaround("rest", 0)
+DIM pose AS VARIANT
+FOR EACH pose IN ["idle", "walk", "run", "sweep", "vacuum", "scrub", "carry", "build"]
+    Turnaround(pose, 0.3)
+NEXT pose
+' a face close-up of both
+EKASSET.PLAY(wa, [])
+SCENE.TIME(0)
+SCENE.SET(eye, "position", [0, 1.62, -1.5])
+SCENE.SET(eye, "lookat", [0, 1.55, 0])
+SCENE.SNAPSHOT(studio, eye, OUT$ + "worker_faces.png", 1200, 600)
+
+' the work stance: shoulder height of the clips against EKTOOL.SHOULDER
+' (1.62 - 0.18 - 0.36 = 1.08 for long tools, 1.62 - 0.62 - 0.36 = 0.64 short)
+DIM arm_r AS INTEGER = CINT(wa{"bones"}[7])
+DIM hand_r AS INTEGER = CINT(wa{"bones"}[9])
+DIM stance AS MAP = {"sweep": 1.08, "vacuum": 1.08, "scrub": 0.64}
+DIM clip_name AS VARIANT
+FOR EACH clip_name IN MAP.KEYS(stance)
+    EKASSET.PLAY(wa, [{"clip": clip_name}])
+    DIM ys AS ARRAY = []
+    DIM t AS DOUBLE
+    FOR t = 0 TO 0.95 STEP 0.05
+        SCENE.TIME(t)
+        ys = APPEND(ys, [WorldPos(arm_r)[1]])
+    NEXT t
+    numbers{"shoulder_" + clip_name} = {"mean": ROUND(MEAN(ys), 3), "min": ROUND(MIN(ys), 3), "max": ROUND(MAX(ys), 3), "ektool": stance{clip_name}}
+    Check(ABS(MEAN(ys) - stance{clip_name}) < 0.03, clip_name + " shoulder " + STR$(ROUND(MEAN(ys), 3)) + " against EKTOOL " + STR$(stance{clip_name}))
+NEXT clip_name
+
+' the arm scheme: in "code" mode a clip plays, the game writes the right arm
+EKASSET.ARM(wa, "code")
+EKASSET.PLAY(wa, [{"clip": "sweep"}])
+DIM q_set AS ARRAY = [0.5, 0.0, 0.0, 0.8660254]
+SCENE.SET(arm_r, "quaternion", q_set)
+SCENE.TIME(0.37)
+DIM q_got AS ARRAY = SCENE.GET(arm_r, "quaternion")
+Check(MAX(ABS(q_got - q_set)) < 0.0001, "code mode: the arm written by the game holds under the sweep clip")
+DIM hand_a AS ARRAY = WorldPos(hand_r)
+SCENE.SET(arm_r, "quaternion", [0.0, 0.0, 0.0, 1.0])
+SCENE.TIME(0.12)
+Check(DISTANCE(WorldPos(hand_r), hand_a) > 0.05, "code mode: moving the arm moves the hand (" + STR$(ROUND(DISTANCE(WorldPos(hand_r), hand_a), 3)) + " m)")
+EKASSET.ARM(wa, "clip")
+SCENE.TIME(0.37)
+Check(MAX(ABS(SCENE.GET(arm_r, "quaternion") - q_set)) > 0.001, "clip mode: the clip drives the arm again")
+EKASSET.ARM(wa, "code")
+EKASSET.PLAY(wa, [])
+
+' ---------------------------------------------------------------- the attic
+
+PRINT "attic, code"
+DIM depot AS MAP = task{"depots"}[0]
+DIM dcx AS DOUBLE = depot{"position"}[0]
+DIM dcz AS DOUBLE = depot{"position"}[2]
+DIM views AS MAP = {"field": [[dcx + 6.4, 2.9, dcz + 4.6], [dcx - 0.3, 1.3, dcz]], "side": [[dcx + 2.4, 2.2, dcz + 5.8], [dcx - 0.4, 1.4, dcz]], "close": [[dcx + 2.6, 1.6, dcz + 0.5], [dcx - 1.2, 0.95, dcz]], "sign": [[dcx + 5.0, 3.6, dcz - 2.4], [dcx, 3.3, dcz]]}
+
+SUB AtticShots(tag$ AS STRING)
+    DIM v AS VARIANT
+    FOR EACH v IN MAP.KEYS(views)
+        Shot(views{v}[0], views{v}[1], OUT$ + "tmp_depot_" + v + "_" + tag$ + ".png")
+    NEXT v
+ENDSUB
+
+FUNC Stats() AS MAP
+    DIM s AS MAP = EKLOOP.SHOOT(OUT$ + "tmp_stats.png", 640, 360)
+    KILL OUT$ + "tmp_stats.png"
+    RETURN {"draw_calls": s{"draw_calls"}, "triangles": s{"triangles"}}
+ENDFUNC
+
+DIM s AS MAP = Setup(TASK$, 1)
+DIM boxes AS ARRAY = EKVIEW.DEPOT_BOXES()
+numbers{"depot_boxes"} = boxes
+EKLOOP.SHOOT(OUT$ + "attic_game_camera_code.png", W, H)
+DIM base1 AS MAP = Stats()
+AtticShots("code")
+
+' the game's own worker count: four code workers
+s = Setup(TASK$, 4)
+DIM base4 AS MAP = Stats()
+
+' the authored depot: the same task with its depot taken out of the yard, the
+' authored one standing in its place
+PRINT "attic, authored"
+DIM moved AS MAP = JSON.PARSE(TXTREADER$(TASK$))
+moved{"depots"}[0]{"position"} = [dcx, 0, 13.5]
+DIM moved$ AS STRING = OUT$ + "view_attic_no_depot.json"
+TXTWRITER moved$, JSON.STRINGIFY$(moved)
+s = Setup(moved$, 1)
+DIM no_depot AS MAP = Stats()
+DIM yard_mat AS INTEGER = SCENE.GET(SCENE.FIND(EKVIEW.SCENE_ROOT(), "yard"), "material")
+DIM dg AS INTEGER = EKASSET.DEPOT(EKVIEW.SCENE_ROOT(), DEPOT_GLB$, depot, "MULDE", {"material": yard_mat, "outline": 1.2})
+DIM with_depot AS MAP = Stats()
+numbers{"depot_cost"} = {"draw_calls": with_depot{"draw_calls"} - no_depot{"draw_calls"}, "triangles": with_depot{"triangles"} - no_depot{"triangles"}}
+' four authored workers on the pad, measured from the game camera before the
+' comparison views move it
+DIM k AS INTEGER
+DIM extra AS ARRAY = []
+DIM groups AS ARRAY = []
+FOR k = 0 TO 3
+    DIM g AS INTEGER = SCENE.CREATE("group", {"position": [dcx + 2.2 + 0.7 * k, 0, dcz + 1.6 - 0.5 * k], "rotation": [0, -60, 0]})
+    SCENE.ADD(EKVIEW.SCENE_ROOT(), g)
+    groups = APPEND(groups, g)
+    extra = APPEND(extra, [EKASSET.WORKER(g, tp, IIF(k MOD 2 = 0, "broom", "vacuum"), {})])
+NEXT k
+DIM with4 AS MAP = Stats()
+DIM code_one AS MAP = {"draw_calls": (base4{"draw_calls"} - base1{"draw_calls"}) / 3, "triangles": (base4{"triangles"} - base1{"triangles"}) / 3}
+DIM glb_one AS MAP = {"draw_calls": (with4{"draw_calls"} - with_depot{"draw_calls"}) / 4, "triangles": (with4{"triangles"} - with_depot{"triangles"}) / 4}
+numbers{"attic_1_code_worker"} = base1
+numbers{"attic_4_code_workers"} = base4
+numbers{"per_worker_code"} = code_one
+numbers{"per_worker_authored"} = glb_one
+numbers{"attic_4_authored_workers_authored_depot"} = {"draw_calls": with4{"draw_calls"} - code_one{"draw_calls"} + 0, "triangles": with4{"triangles"} - code_one{"triangles"}}
+Check(with4{"draw_calls"} - code_one{"draw_calls"} <= 30, "attic with 4 authored workers and the authored depot within 30 draw calls: " + STR$(with4{"draw_calls"} - code_one{"draw_calls"}))
+' the comparison stills show the depot without them; they come back for worker_attic.png
+FOR k = 0 TO 3
+    SCENE.REMOVE(EKVIEW.SCENE_ROOT(), groups[k])
+NEXT k
+EKLOOP.SHOOT(OUT$ + "attic_game_camera_authored.png", W, H)
+AtticShots("glb")
+FOR k = 0 TO 3
+    SCENE.ADD(EKVIEW.SCENE_ROOT(), groups[k])
+NEXT k
+Shot([dcx + 6.0, 2.4, dcz + 3.4], [dcx + 2.8, 0.9, dcz + 0.6], OUT$ + "worker_attic.png")
+
+DIM sheet_views AS VARIANT
+FOR EACH sheet_views IN MAP.KEYS(views)
+    Sheet([OUT$ + "tmp_depot_" + sheet_views + "_code.png", OUT$ + "tmp_depot_" + sheet_views + "_glb.png"], 2, W, H, OUT$ + "depot_" + sheet_views + ".png")
+    KILL OUT$ + "tmp_depot_" + sheet_views + "_code.png"
+    KILL OUT$ + "tmp_depot_" + sheet_views + "_glb.png"
+NEXT sheet_views
+
+' ---------------------------------------------------------------- the floor
+
+PRINT "floor"
+s = Setup(TASK$, 1)
+DIM fviews AS MAP = {"game": [[dcx + 7.5, 4.2, dcz + 6.5], [dcx + 2.5, 0, dcz + 1.5]], "close": [[dcx + 3.2, 1.3, dcz + 3.6], [dcx + 2.0, 0, dcz + 1.6]]}
+DIM fv AS VARIANT
+FOR EACH fv IN MAP.KEYS(fviews)
+    Shot(fviews{fv}[0], fviews{fv}[1], OUT$ + "tmp_floor_" + fv + "_code.png")
+NEXT fv
+' the planks under the dirt: a patch laid just over the room floor, beside
+' and under the depot, where the field's dirt does not reach
+' one tile of planks is 8 boards of 0.24 m, as the code floor lays them
+DIM rep AS DOUBLE = 8 / 1.92
+DIM tc AS INTEGER = SCENE.CREATE("texture", {"file": PATH.ABS$(PLANKS$ + "_color.png"), "repeat": [rep, rep]})
+DIM tn AS INTEGER = SCENE.CREATE("texture", {"file": PATH.ABS$(PLANKS$ + "_normal.png"), "repeat": [rep, rep]})
+DIM fm AS INTEGER = SCENE.CREATE("toon", {"color": [255, 255, 255], "map": tc, "normalmap": tn, "shadecolor": [150, 150, 196], "steps": 3, "edge": 0.04})
+DIM patch AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 8, "height": 8}), "material": fm, "rotation": [-90, 0, 0], "position": [dcx + 2.0, 0.003, dcz + 1.0], "receiveshadow": TRUE})
+SCENE.ADD(EKVIEW.SCENE_ROOT(), patch)
+FOR EACH fv IN MAP.KEYS(fviews)
+    Shot(fviews{fv}[0], fviews{fv}[1], OUT$ + "tmp_floor_" + fv + "_tex.png")
+    Sheet([OUT$ + "tmp_floor_" + fv + "_code.png", OUT$ + "tmp_floor_" + fv + "_tex.png"], 2, W, H, OUT$ + "floor_" + fv + ".png")
+    KILL OUT$ + "tmp_floor_" + fv + "_code.png"
+    KILL OUT$ + "tmp_floor_" + fv + "_tex.png"
+NEXT fv
+GarageShots()
+DIM tex_bytes AS MAP = {}
+DIM tf AS VARIANT
+FOR EACH tf IN FILE.LIST("assets/textures/*.png")
+    tex_bytes{PATH.BASENAME$(tf)} = FILE.SIZE("assets/textures/" + PATH.BASENAME$(tf))
+NEXT tf
+numbers{"texture_bytes"} = tex_bytes
+
+' sheets kept from an earlier round in before/, each beside its current one
+DIM before_name AS VARIANT
+FOR EACH before_name IN ["worker_faces", "worker_rest", "worker_carry", "worker_attic"]
+    DIM before$ AS STRING = OUT$ + "before/" + before_name + ".png"
+    IF FILE.EXISTS(before$) THEN
+        DIM before_size AS ARRAY = IMAGE.SIZE(before$)
+        Sheet([before$, OUT$ + before_name + ".png"], 2, before_size[0], before_size[1], OUT$ + "compare_" + before_name + ".png")
+    ENDIF
+NEXT before_name
+
+TXTWRITER OUT$ + "numbers.json", JSON.STRINGIFY$(numbers)
+PRINT JSON.STRINGIFY$(numbers)
+PRINT IIF(fails = 0, "all checks passed", STR$(fails) + " checks failed")
+
+' The garage: the same task on tiles (EKMODEL builds a garage for it), the
+' concrete slab on the floor and the block wall on the back wall.
+SUB GarageShots()
+    PRINT "garage"
+    DIM g AS MAP = JSON.PARSE(TXTREADER$(TASK$))
+    g{"look"}{"floor_kind"} = "tiles"
+    DIM gpath$ AS STRING = OUT$ + "view_garage.json"
+    TXTWRITER gpath$, JSON.STRINGIFY$(g)
+    DIM sg AS MAP = Setup(gpath$, 1)
+    DIM box AS ARRAY = EKVIEW.ROOM_INFO(){"box"}
+    DIM wx AS DOUBLE = box[0]
+    numbers{"garage_room_box"} = box
+    DIM gv AS MAP = {"game": [[dcx + 7.5, 4.2, dcz + 6.5], [dcx + 1.0, 0.8, dcz + 1.5]], "close": [[wx + 3.6, 1.4, dcz + 4.4], [wx + 0.3, 0.9, dcz + 5.6]]}
+    DIM v AS VARIANT
+    FOR EACH v IN MAP.KEYS(gv)
+        Shot(gv{v}[0], gv{v}[1], OUT$ + "tmp_garage_" + v + "_code.png")
+    NEXT v
+    ' concrete: one tile is two slabs of 1.5 m; blocks: one tile is 1.2 m
+    DIM cc AS INTEGER = SCENE.CREATE("texture", {"file": PATH.ABS$("assets/textures/garage_concrete_color.png"), "repeat": [8 / 3, 8 / 3]})
+    DIM cn AS INTEGER = SCENE.CREATE("texture", {"file": PATH.ABS$("assets/textures/garage_concrete_normal.png"), "repeat": [8 / 3, 8 / 3]})
+    DIM cm AS INTEGER = SCENE.CREATE("toon", {"color": [255, 255, 255], "map": cc, "normalmap": cn, "shadecolor": [150, 150, 196], "steps": 3, "edge": 0.04})
+    SCENE.ADD(EKVIEW.SCENE_ROOT(), SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 8, "height": 8}), "material": cm, "rotation": [-90, 0, 0], "position": [wx + 4.1, 0.003, dcz + 4.0], "receiveshadow": TRUE}))
+    DIM bcol AS INTEGER = SCENE.CREATE("texture", {"file": PATH.ABS$("assets/textures/garage_blockwall_color.png"), "repeat": [8 / 1.2, 3 / 1.2]})
+    DIM bnrm AS INTEGER = SCENE.CREATE("texture", {"file": PATH.ABS$("assets/textures/garage_blockwall_normal.png"), "repeat": [8 / 1.2, 3 / 1.2]})
+    DIM bm AS INTEGER = SCENE.CREATE("toon", {"color": [255, 255, 255], "map": bcol, "normalmap": bnrm, "shadecolor": [150, 150, 196], "steps": 3, "edge": 0.04})
+    SCENE.ADD(EKVIEW.SCENE_ROOT(), SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 8, "height": 3}), "material": bm, "rotation": [0, 90, 0], "position": [wx + 0.16, 1.5, dcz + 6.2], "receiveshadow": TRUE}))
+    FOR EACH v IN MAP.KEYS(gv)
+        Shot(gv{v}[0], gv{v}[1], OUT$ + "tmp_garage_" + v + "_tex.png")
+        Sheet([OUT$ + "tmp_garage_" + v + "_code.png", OUT$ + "tmp_garage_" + v + "_tex.png"], 2, W, H, OUT$ + "garage_" + v + ".png")
+        KILL OUT$ + "tmp_garage_" + v + "_code.png"
+        KILL OUT$ + "tmp_garage_" + v + "_tex.png"
+    NEXT v
+ENDSUB

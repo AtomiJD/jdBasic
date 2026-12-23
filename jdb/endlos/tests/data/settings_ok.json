@@ -1,0 +1,7 @@
+{
+  "language": "de",
+  "mouse": {"sensitivity": 2, "invert_y": true},
+  "pad": {"sensitivity": 1.5, "deadzone": 0.2, "curve": 2, "buttons": {"jump": ["button13"]}},
+  "toggle": {"run": true, "tool": false},
+  "keys": {"jump": ["J"], "part_next": ["E"], "part_prev": ["Q"], "shop_buy": ["Return"]}
+}

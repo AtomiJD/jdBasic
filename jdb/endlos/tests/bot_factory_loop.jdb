@@ -1,0 +1,143 @@
+' bot_factory_loop.jdb - EKBOT builds a factory on the yard in the view's
+' own loop: EKLOOP without a window, TAPE in bot mode fed by EKBOT.ACT, the
+' worker's camera and aim of EKWALK and EKVIEW, the parts solid to the
+' walker. The plan "factory" with the chain ["collector"] lays a collector
+' where the field asks most and belts from it to the depot, by keys and the
+' mouse only; no command is refused. Then the input lets go and the chain
+' runs alone: the dust it hands to the depot per minute, which is what the
+' new collector sends off, and money from the factory only.
+'
+'   cd jdb/endlos && jdBasic tests/bot_factory_loop.jdb
+
+IMPORT TESTKIT, EKLOOP, EKWALK, EKCMD, EKINPUT, EKECON, EKBUILD, EKFAB, EKBOT
+
+DIM TASK$ AS STRING = "tests/out/bot_factory_loop_task.json"
+DIM LIMIT AS INTEGER = 6000
+DIM SETTLE_S AS INTEGER = 30
+DIM MEASURE_S AS INTEGER = 60
+
+DIM held_keys AS ARRAY = []
+DIM held_left AS INTEGER = FALSE
+DIM held_right AS INTEGER = FALSE
+DIM mouse_at AS ARRAY = [0, 0]
+DIM refused AS ARRAY = []
+DIM built AS ARRAY = []
+
+' The bot's input for the next frame, handed to TAPE as changes.
+SUB Feed(act AS MAP)
+    DIM k$ AS STRING
+    DIM keys AS ARRAY = act{"keys"} ?? []
+    FOR EACH k$ IN held_keys
+        IF FIND_IN_ARRAY(keys, k$) < 0 THEN TAPE.KEY(k$, FALSE)
+    NEXT k$
+    FOR EACH k$ IN keys
+        IF FIND_IN_ARRAY(held_keys, k$) < 0 THEN TAPE.KEY(k$, TRUE)
+    NEXT k$
+    held_keys = keys + ""
+    DIM m AS ARRAY = act{"mouse"} ?? mouse_at
+    IF INT(m[0]) <> mouse_at[0] ORELSE INT(m[1]) <> mouse_at[1] THEN
+        mouse_at = [INT(m[0]), INT(m[1])]
+        TAPE.MOUSE(mouse_at[0], mouse_at[1])
+    ENDIF
+    DIM want_left AS INTEGER = act{"left"} ?? FALSE
+    DIM want_right AS INTEGER = act{"right"} ?? FALSE
+    IF want_left <> held_left THEN TAPE.BUTTON(1, CBOOL(want_left))
+    IF want_right <> held_right THEN TAPE.BUTTON(3, CBOOL(want_right))
+    held_left = want_left
+    held_right = want_right
+ENDSUB
+
+' One frame of the loop; the refusals and builds of the frame are kept.
+SUB Frame()
+    DIM more AS INTEGER = TAPE.FRAME()
+    EKLOOP.STEP_FRAME()
+    DIM ev AS VARIANT
+    FOR EACH ev IN EKCMD.EVENTS(EKLOOP.FRAME_NUMBER())
+        IF ev{"kind"} = "refused" THEN refused = APPEND(refused, [ev])
+        IF ev{"kind"} = "built" THEN built = APPEND(built, [ev])
+    NEXT ev
+ENDSUB
+
+' The yard with money for a collector and its belts.
+SUB WriteTask()
+    DIM t AS MAP = JSON.PARSE(TXTREADER$("tests/data/view_yard.json"))
+    t{"economy"} = {"start_money": 400}
+    IF NOT FILE.ISDIR("tests/out") THEN MKDIR "tests/out"
+    TXTWRITER TASK$, JSON.STRINGIFY$(t)
+ENDSUB
+
+FUNC MaterialIndex(id$ AS STRING) AS INTEGER
+    DIM ms AS ARRAY = EKCMD.TASK(){"materials"}
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(ms) - 1
+        IF ms[k]{"id"} = id$ THEN RETURN k
+    NEXT k
+    RETURN -1
+ENDFUNC
+
+TESTKIT.SUITE("the bot builds a collector and belts to the depot on the yard by keys and the mouse")
+WriteTask()
+DIM s AS MAP = EKLOOP.SETUP(TASK$, {"players": 1})
+TESTKIT.ISTRUE(s{"ok"}, "the loop starts on the yard: " + (s{"error"} ?? ""))
+IF TAPE.INFO(){"mode"} <> "off" THEN
+    DIM made AS INTEGER = TAPE.STOP()
+ENDIF
+TAPE.BOT()
+DIM parts0 AS INTEGER = LEN(EKBUILD.PARTS())
+DIM stations0 AS ARRAY = EKFAB.STATIONS()
+EKBOT.PLAN("factory", {"chain": ["collector"]})
+DIM t0 AS DOUBLE = TICK()
+DO WHILE NOT EKBOT.STATUS(){"done"} ANDALSO EKLOOP.FRAME_NUMBER() < LIMIT
+    EKBOT.SEE({"aim": EKLOOP.AIM_NOW(), "pose": EKWALK.POSE(0), "ui": EKINPUT.UI(0)})
+    Feed(EKBOT.ACT(EKLOOP.FRAME_NUMBER() + 1))
+    Frame()
+LOOP
+DIM st AS MAP = EKBOT.STATUS()
+DIM lay AS MAP = st{"layout"}
+PRINT "factory plan: "; EKLOOP.FRAME_NUMBER(); " frames, "; ROUND((TICK() - t0) / MAX([EKLOOP.FRAME_NUMBER(), 1]), 3); " ms per frame; note "; st{"note"}; "; marks "; JSON.STRINGIFY$(st{"marks"})
+TESTKIT.ISTRUE(st{"done"} ANDALSO MAP.EXISTS(st{"marks"}, "built"), "the plan lays the chain out within " + STR$(LIMIT) + " frames: " + st{"note"})
+TESTKIT.EQ(LEN(refused), 0, "no command is refused: " + JSON.STRINGIFY$(refused))
+DIM machines AS ARRAY = lay{"machines"} ?? []
+TESTKIT.EQ(LEN(machines), 1, "the layout holds one machine")
+DIM n_belts AS INTEGER = lay{"belts"} ?? -1
+PRINT "layout: "; JSON.STRINGIFY$(machines); ", "; n_belts; " belts, cost "; lay{"cost"}
+TESTKIT.EQ(LEN(EKBUILD.PARTS()) - parts0, 1 + n_belts, "the collector and every belt of the layout stand")
+DIM new_collector AS INTEGER = -1
+IF LEN(machines) = 1 THEN new_collector = EKBUILD.STATION_AT(machines[0]{"u"}, machines[0]{"v"})
+TESTKIT.ISTRUE(new_collector >= 0, "a station stands on the collector's cell")
+DIM sx AS VARIANT
+DIM is_new AS INTEGER = TRUE
+FOR EACH sx IN stations0
+    IF sx{"id"} = new_collector THEN is_new = FALSE
+NEXT sx
+TESTKIT.ISTRUE(is_new, "that station is the bot's, not the yard's")
+
+TESTKIT.SUITE("with no input the new chain hands dust to the depot")
+Feed({})
+DIM pose0 AS MAP = EKWALK.POSE(0)
+DIM k AS INTEGER = 0
+FOR k = 1 TO SETTLE_S * 60
+    Frame()
+NEXT k
+DIM dust AS INTEGER = MaterialIndex("fine")
+DIM paid0 AS ARRAY = EKFAB.PAID_TOTAL() + 0.0
+DIM earned0 AS DOUBLE = EKECON.STATS(){"earned"}
+DIM out_units AS DOUBLE = 0
+FOR k = 1 TO MEASURE_S * 60
+    Frame()
+    IF k MOD 600 = 0 ANDALSO new_collector >= 0 THEN out_units = out_units + SUM(EKFAB.STATUS(new_collector, 10){"out_mat"}) * 10
+NEXT k
+DIM paid AS ARRAY = EKFAB.PAID_TOTAL() - paid0
+DIM per_min AS DOUBLE = paid[dust] * 60 / MEASURE_S
+DIM sent_min AS DOUBLE = out_units * 60 / MEASURE_S
+DIM factory_money AS DOUBLE = SUM(paid * EKECON.VALUES())
+DIM earned AS DOUBLE = EKECON.STATS(){"earned"} - earned0
+PRINT "delivery with no input over "; MEASURE_S; " s: "; ROUND(per_min, 1); " units of dust per minute into the depot, "; ROUND(sent_min, 1); " sent off by the new collector, "; ROUND(earned * 60 / MEASURE_S, 2); " euro per minute"
+TESTKIT.ISTRUE(per_min > 0, "dust reaches the depot: " + STR$(per_min) + " per minute")
+TESTKIT.NEAR(per_min, sent_min, MAX([0.1 * sent_min, 1]), "the depot gets what the new collector sends off")
+TESTKIT.NEAR(earned, factory_money, 0.000001, "all money is the factory's: nobody delivers by hand")
+DIM pose1 AS MAP = EKWALK.POSE(0)
+TESTKIT.NEAR(ABS(pose1{"pos"}[0] - pose0{"pos"}[0]) + ABS(pose1{"pos"}[2] - pose0{"pos"}[2]), 0, 0.05, "the worker stands still")
+DIM used AS INTEGER = TAPE.STOP()
+
+PRINT TESTKIT.REPORT()

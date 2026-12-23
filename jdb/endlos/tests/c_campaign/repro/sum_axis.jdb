@@ -1,0 +1,5 @@
+FUNC Held(s AS MAP) AS ARRAY
+    DIM sg AS ARRAY = s{"seg"}
+    RETURN SUM(sg, 0)
+ENDFUNC
+PRINT Held({"seg": [[1, 2], [3, 4]]})

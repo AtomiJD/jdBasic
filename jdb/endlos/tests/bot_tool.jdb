@@ -1,0 +1,176 @@
+' bot_tool.jdb - the tool view on check-a through keys and the mouse fed to
+' TAPE in bot mode. The view key switches to the tool view; tilted down, the
+' crosshair lands on the dirt within reach; holding the left button takes
+' dirt from the cell under the crosshair into the load while puffs and crumbs
+' rise where the drawn tool's working end is; tilted up while working, the
+' aim stays within the reach and no cell beyond it loses dirt. A picture of
+' the working tool at tests/out/bot_tool.png. On the tallest pile of gen-yard-13
+' (tests/data/pile_yard.json, spawned on it) the drawn worker stands on the
+' dirt and the tool's working end stays on the surface: at rest, sweeping, and
+' in the tool view.
+'
+'   cd jdb/endlos && jdBasic tests/bot_tool.jdb
+
+IMPORT TESTKIT, EKLOOP, EKWALK, EKINPUT, EKFIELD, EKVIEW, EKECON, EKTOOL
+
+DIM TASK$ AS STRING = "tasks/check-a.json"
+DIM SHOT$ AS STRING = PATH.ABS$("tests/out/bot_tool.png")
+DIM PILE$ AS STRING = "tests/data/pile_yard.json"
+
+SUB Frames(n AS INTEGER)
+    DIM f AS INTEGER = 0
+    FOR f = 1 TO n
+        DIM more AS INTEGER = TAPE.FRAME()
+        EKLOOP.STEP_FRAME()
+    NEXT f
+ENDSUB
+
+FUNC Key$(action$ AS STRING) AS STRING
+    RETURN EKINPUT.BINDINGS_TABLE(){action$}[0]
+ENDFUNC
+
+SUB Tap(action$ AS STRING)
+    TAPE.KEY(Key$(action$), TRUE)
+    Frames(1)
+    TAPE.KEY(Key$(action$), FALSE)
+    Frames(1)
+ENDSUB
+
+SUB Hold(action$ AS STRING, n AS INTEGER)
+    TAPE.KEY(Key$(action$), TRUE)
+    Frames(n)
+    TAPE.KEY(Key$(action$), FALSE)
+    Frames(1)
+ENDSUB
+
+FUNC FlatDist(a AS ARRAY, b AS ARRAY) AS DOUBLE
+    RETURN SQR((a[0] - b[0]) ^ 2 + (a[2] - b[2]) ^ 2)
+ENDFUNC
+
+DIM s AS MAP = EKLOOP.SETUP(TASK$, {"players": 1})
+IF NOT s{"ok"} THEN THROW "bot_tool: " + s{"error"}
+IF TAPE.INFO(){"mode"} <> "off" THEN
+    DIM made AS INTEGER = TAPE.STOP()
+ENDIF
+TAPE.BOT()
+Frames(2)
+DIM reach AS DOUBLE = EKTOOL.REACH(0)
+DIM radius AS DOUBLE = EKECON.TOOL(0){"radius"}
+
+TESTKIT.SUITE("the view key switches to the tool view")
+Tap("view")
+TESTKIT.EQ(EKINPUT.UI(0){"view"}, "tool", "the view is the tool view")
+Hold("tilt_down", 12)
+DIM a AS MAP = EKLOOP.AIM_NOW()
+DIM pos AS ARRAY = EKWALK.POSE(0){"pos"}
+TESTKIT.ISTRUE(a{"hit"}, "tilted down, the crosshair lands on the ground")
+TESTKIT.ISTRUE(FlatDist([a{"x"}, 0, a{"z"}], pos) <= reach + 0.000001, "the aim lies within the reach of " + STR$(ROUND(reach, 3)) + " m")
+
+TESTKIT.SUITE("holding the tool on dirt")
+DIM before AS DOUBLE = EKFIELD.AMOUNT_AT(a{"x"}, a{"z"})
+DIM load0 AS DOUBLE = SUM(EKECON.INVENTORY(0))
+TESTKIT.ISTRUE(before > 0, "the cell under the crosshair holds dirt (" + STR$(before) + ")")
+TAPE.BUTTON(1, TRUE)
+Frames(30)
+DIM eff AS MAP = EKVIEW.EFFECTS()
+DIM tip AS ARRAY = EKWALK.FIRST_TIP()
+DIM a2 AS MAP = EKLOOP.AIM_NOW()
+DIM after AS DOUBLE = EKFIELD.AMOUNT_AT(a{"x"}, a{"z"})
+PRINT "cell "; before; " -> "; after; ", load "; load0; " -> "; SUM(EKECON.INVENTORY(0)); ", puffs at "; eff{"at"}; ", tip "; tip
+TESTKIT.ISTRUE(after < before, "the cell under the crosshair loses dirt")
+TESTKIT.ISTRUE(SUM(EKECON.INVENTORY(0)) > load0, "the load grows")
+TESTKIT.ISTRUE(eff{"puff"} ANDALSO eff{"crumbs"}, "puffs and crumbs rise while the tool works")
+TESTKIT.ISTRUE(FlatDist(eff{"at"}, [a2{"x"}, 0, a2{"z"}]) < 0.000001, "they rise at the aim")
+DIM gap AS DOUBLE = SQR(SUM((eff{"at"} - tip) ^ 2))
+TESTKIT.ISTRUE(gap < 0.25, "the drawn tool's working end is at the puffs (" + STR$(ROUND(gap, 3)) + " m)")
+IF FILE.EXISTS(SHOT$) THEN KILL SHOT$
+DIM st AS MAP = EKLOOP.SHOOT(SHOT$, 960, 540)
+TESTKIT.ISTRUE(FILE.EXISTS(SHOT$), "the working tool is drawn to " + SHOT$)
+TESTKIT.EQ(st{"warning_count"} ?? 0, 0, "SCENE.STATS warns of nothing")
+TAPE.BUTTON(1, FALSE)
+Frames(2)
+TESTKIT.ISFALSE(EKVIEW.EFFECTS(){"puff"}, "the puffs stop with the button")
+
+TESTKIT.SUITE("the reach holds while the crosshair goes far")
+DIM fd AS ARRAY = EKFIELD.DIMS()
+DIM am0 AS ARRAY = FLATTEN(EKFIELD.AMOUNT()) + 0
+DIM worst AS DOUBLE = 0
+DIM hits AS INTEGER = 0
+TAPE.BUTTON(1, TRUE)
+TAPE.KEY(Key$("tilt_up"), TRUE)
+DIM k AS INTEGER = 0
+FOR k = 1 TO 24
+    Frames(1)
+    DIM ak AS MAP = EKLOOP.AIM_NOW()
+    IF ak{"hit"} THEN
+        hits = hits + 1
+        worst = MAX([worst, FlatDist([ak{"x"}, 0, ak{"z"}], EKWALK.POSE(0){"pos"})])
+    ENDIF
+NEXT k
+TAPE.KEY(Key$("tilt_up"), FALSE)
+TAPE.BUTTON(1, FALSE)
+Frames(1)
+PRINT "tilted up 24 frames: "; hits; " aims on the ground, the farthest "; ROUND(worst, 4); " m, reach "; ROUND(reach, 4); " m"
+TESTKIT.ISTRUE(hits > 0, "the aim stays on the ground")
+TESTKIT.ISTRUE(worst <= reach + 0.000001, "no aim beyond the reach")
+DIM am1 AS ARRAY = FLATTEN(EKFIELD.AMOUNT()) + 0
+DIM lost AS ARRAY = FILTER(LAMBDA i -> am1[i] < am0[i] - 0.000001, IOTA(LEN(am0), 0))
+DIM far AS DOUBLE = 0
+DIM i AS VARIANT
+FOR EACH i IN lost
+    DIM cc AS ARRAY = EKFIELD.CELL_CENTER(INT(i / fd[1]), i MOD fd[1])
+    far = MAX([far, FlatDist([cc[0], 0, cc[1]], pos)])
+NEXT i
+DIM bound AS DOUBLE = reach + radius + fd[2] * 0.7072
+PRINT LEN(lost); " cells lost dirt, the farthest "; ROUND(far, 3); " m from the feet, bound "; ROUND(bound, 3)
+TESTKIT.ISTRUE(LEN(lost) > 0, "the tool worked while tilting")
+TESTKIT.ISTRUE(far <= bound, "no cell beyond reach and radius lost dirt")
+
+
+TESTKIT.SUITE("the tool on the tallest pile of gen-yard-13 (0.57 m)")
+DIM stop_a AS INTEGER = TAPE.STOP()
+DIM sp AS MAP = EKLOOP.SETUP(PILE$, {"players": 1})
+IF NOT sp{"ok"} THEN THROW "bot_tool: " + sp{"error"}
+TAPE.BOT()
+Frames(60)
+TESTKIT.ISTRUE(EKWALK.LIFT(0) > 0.5, "the drawn worker stands on the pile (" + STR$(ROUND(EKWALK.LIFT(0), 3)) + " m up)")
+DIM th AS ARRAY = EKWALK.TOOL_HEAD(0)
+DIM rest_gap AS DOUBLE = th[1] - EKFIELD.HEIGHT_AT(th[0], th[2])
+TESTKIT.ISTRUE(ABS(rest_gap) <= 0.05, "standing, the tool rests on the pile (" + STR$(ROUND(rest_gap, 3)) + " m)")
+TAPE.BUTTON(1, TRUE)
+DIM worst_tp AS DOUBLE = 0
+DIM wk AS INTEGER = 0
+FOR wk = 1 TO 30
+    Frames(1)
+    IF wk > 10 THEN
+        th = EKWALK.TOOL_HEAD(0)
+        worst_tp = MAX([worst_tp, ABS(th[1] - EKFIELD.HEIGHT_AT(th[0], th[2]))])
+    ENDIF
+NEXT wk
+DIM ap AS MAP = EKLOOP.AIM_NOW()
+TAPE.BUTTON(1, FALSE)
+Frames(1)
+TESTKIT.ISTRUE(ap{"hit"} ANDALSO FlatDist([ap{"x"}, 0, ap{"z"}], th) < 0.3, "sweeping, the tool works at the aim")
+TESTKIT.ISTRUE(worst_tp <= 0.05, "sweeping, its working end stays on the surface (" + STR$(ROUND(worst_tp, 3)) + " m at worst)")
+Tap("view")
+Hold("tilt_down", 12)
+TAPE.BUTTON(1, TRUE)
+DIM worst_fp AS DOUBLE = 0
+FOR wk = 1 TO 30
+    Frames(1)
+    IF wk > 10 THEN
+        DIM ft AS ARRAY = EKWALK.FIRST_TIP()
+        worst_fp = MAX([worst_fp, ABS(ft[1] - EKFIELD.HEIGHT_AT(ft[0], ft[2]))])
+    ENDIF
+NEXT wk
+TAPE.BUTTON(1, FALSE)
+Frames(1)
+TESTKIT.ISTRUE(worst_fp <= 0.05, "in the tool view the working end stays on the surface (" + STR$(ROUND(worst_fp, 3)) + " m at worst)")
+DIM dummy AS INTEGER = TAPE.STOP()
+DIM failed AS DOUBLE = 0
+TRY
+    failed = TESTKIT.REPORT()
+CATCH
+    END 1
+ENDTRY
+END 0

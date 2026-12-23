@@ -1,0 +1,350 @@
+' test_sound.jdb - EKSOUND without a device: every generator written to a
+' WAV under tests/out and measured, the space and voice rules, the mixer
+' through the engine in PULL mode, and the cost of FRAME.
+'
+'   cd jdb/endlos && jdBasic tests/test_sound.jdb
+IMPORT TESTKIT, EKTASK, EKSOUND
+
+IF NOT FILE.EXISTS("tests/out") THEN MKDIR "tests/out"
+
+DIM RATE AS INTEGER = 22050
+
+FUNC PeakOf(x AS ARRAY) AS DOUBLE
+    RETURN MAX(ABS(x))
+ENDFUNC
+
+FUNC Rms(x AS ARRAY) AS DOUBLE
+    RETURN SQR(MEAN(x * x))
+ENDFUNC
+
+FUNC Crossings(x AS ARRAY) AS INTEGER
+    RETURN SUM((DROP(1, x) >= 0) <> (DROP(-1, x) >= 0))
+ENDFUNC
+
+' The RMS of the first difference over the RMS: higher is brighter.
+FUNC Bright(x AS ARRAY) AS DOUBLE
+    DIM d AS ARRAY = DROP(1, x) - DROP(-1, x)
+    RETURN Rms(d) / Rms(x)
+ENDFUNC
+
+FUNC FileName$(name$ AS STRING, variant$ AS STRING) AS STRING
+    IF variant$ = "" THEN RETURN "tests/out/sound_" + name$ + ".wav"
+    RETURN "tests/out/sound_" + name$ + "_" + variant$ + ".wav"
+ENDFUNC
+
+' The left and right channels of an interleaved stereo render.
+FUNC Channel(r AS ARRAY, side AS INTEGER) AS ARRAY
+    RETURN SLICE(RESHAPE(r, [LEN(r) / 2, 2]), 1, side)
+ENDFUNC
+
+FUNC Station(id AS INTEGER, kind$ AS STRING, x AS DOUBLE, z AS DOUBLE) AS MAP
+    RETURN {"id": id, "kind": kind$, "part": kind$, "x": x, "z": z, "rot": 0, "busy": 1.0, "blocked": FALSE}
+ENDFUNC
+
+' The level of each track over the next 50 ms. SOUND.LEVELS holds the peak
+' since it was last read, so it is read once before the render.
+FUNC Levels() AS ARRAY
+    DIM held AS ARRAY = SOUND.LEVELS()
+    DIM out AS ARRAY = SOUND.RENDER(2205)
+    RETURN SOUND.LEVELS()
+ENDFUNC
+
+FUNC KindOf(k AS INTEGER) AS STRING
+    RETURN ["collector", "belt", "sorter", "compactor", "depot"][k MOD 5]
+ENDFUNC
+
+FUNC Unknown(name$ AS STRING) AS INTEGER
+    DIM x AS ARRAY = EKSOUND.RENDER(name$, "", 1)
+    RETURN LEN(x)
+ENDFUNC
+
+FUNC Quiet(t AS MAP) AS MAP
+    DIM q AS MAP = JSON.PARSE(JSON.STRINGIFY$(t))
+    q{"sound"} = {"volume": 1.0, "music": FALSE, "wind": 0.0, "birds": 0.0, "tools": {}}
+    RETURN q
+ENDFUNC
+
+DIM SECONDS AS MAP = {"footstep": 0.2, "scrub": 1.0, "tick": 0.06, "full": 0.45, "chime": 1.2, "place": 0.25, "rotate": 0.14, "remove": 0.3, "refused": 0.3, "fanfare": 1.05, "milestone": 0.8, "complete": 2.0, "hum": 1.0, "wind": 2.0, "bird": 0.4, "music": 8.0}
+DIM COIN_SECONDS AS ARRAY = [0.4, 0.55, 0.75, 1.05]
+
+DIM catalog AS ARRAY = EKSOUND.SOUNDS()
+DIM k AS INTEGER = 0
+DIM x AS ARRAY
+DIM y AS ARRAY
+DIM name$ AS STRING = ""
+DIM variant$ AS STRING = ""
+DIM label$ AS STRING = ""
+DIM want AS INTEGER = 0
+DIM steps AS ARRAY
+DIM wav AS MAP
+DIM written AS ARRAY = []
+
+TESTKIT.SUITE("every generator: a WAV that is not silent, does not clip, has its length and repeats for a seed")
+FOR k = 0 TO LEN(catalog) - 1
+    name$ = catalog[k][0]
+    variant$ = catalog[k][1]
+    label$ = TRIM$(name$ + " " + variant$)
+    x = EKSOUND.RENDER(name$, variant$, 7)
+    IF name$ = "coins" THEN
+        want = ROUND(COIN_SECONDS[VAL(variant$) - 1] * RATE)
+    ELSE
+        want = ROUND(SECONDS{name$} * RATE)
+    ENDIF
+    TESTKIT.EQ(LEN(x), want, label$ + ": " + STR$(want) + " samples")
+    TESTKIT.ISTRUE(Rms(x) > 0.02, label$ + ": not silent (rms " + STR$(ROUND(Rms(x), 3)) + ")")
+    TESTKIT.ISTRUE(PeakOf(x) < 1, label$ + ": peak below 1 (" + STR$(ROUND(PeakOf(x), 3)) + ")")
+    y = EKSOUND.RENDER(name$, variant$, 7)
+    TESTKIT.EQ(MAX(ABS(x - y)), 0, label$ + ": the same seed gives the same samples")
+    IF catalog[k][2] = 1 THEN
+        steps = ABS(DROP(1, x) - DROP(-1, x))
+        TESTKIT.ISTRUE(ABS(x[0] - x[LEN(x) - 1]) <= MAX(steps) + 0.000001, label$ + ": the loop seam jumps no more than a step inside")
+    ELSE
+        TESTKIT.ISTRUE(ABS(x[0]) < 0.01 ANDALSO ABS(x[LEN(x) - 1]) < 0.01, label$ + ": starts and ends at rest")
+    ENDIF
+    TESTKIT.ISTRUE(WAV.WRITE(FileName$(name$, variant$), x, RATE, 1), label$ + ": written")
+    wav = WAV.READ(FileName$(name$, variant$))
+    TESTKIT.EQ(wav{"frames"}, want, label$ + ": the WAV holds every sample")
+    written = APPEND(written, FileName$(name$, variant$))
+NEXT k
+TESTKIT.EQ(LEN(written), 32, "32 sounds written")
+
+TESTKIT.SUITE("generators follow their parameters")
+TESTKIT.ISTRUE(MAX(ABS(EKSOUND.RENDER("footstep", "dirt", 7) - EKSOUND.RENDER("footstep", "dirt", 8))) > 0.01, "another seed gives another footstep")
+TESTKIT.ISTRUE(Bright(EKSOUND.RENDER("footstep", "clean", 7)) > 1.5 * Bright(EKSOUND.RENDER("footstep", "dirt", 7)), "a clean floor sounds brighter than dirt")
+TESTKIT.ISTRUE(Bright(EKSOUND.RENDER("scrub", "brush", 7)) > Bright(EKSOUND.RENDER("scrub", "broom", 7)) ANDALSO Bright(EKSOUND.RENDER("scrub", "broom", 7)) > Bright(EKSOUND.RENDER("scrub", "shovel", 7)), "brush, broom, shovel from bright to dull")
+DIM c0 AS INTEGER = Crossings(EKSOUND.RENDER("chime", "0", 7))
+DIM c1 AS INTEGER = Crossings(EKSOUND.RENDER("chime", "1", 7))
+DIM c3 AS INTEGER = Crossings(EKSOUND.RENDER("chime", "3", 7))
+TESTKIT.ISTRUE(c0 < c1 ANDALSO c1 < c3, "the chime rises with the tier")
+TESTKIT.ISTRUE(LEN(EKSOUND.RENDER("coins", "4", 7)) > LEN(EKSOUND.RENDER("coins", "1", 7)), "more money, a longer cascade")
+TESTKIT.ISTRUE(PeakOf(EKSOUND.RENDER("refused", "", 7)) <= 0.300001, "refused is soft (peak 0.3)")
+TESTKIT.ISTRUE(Rms(EKSOUND.RENDER("music", "arp", 7)) > 0.05, "the music arpeggio plays")
+TESTKIT.THROWS(Unknown@, "nothing", "an unknown sound is refused")
+
+TESTKIT.SUITE("space: distance and pan")
+DIM ear AS MAP = {"x": 0.0, "z": 0.0, "yaw": 0.0}
+TESTKIT.NEAR(EKSOUND.SPATIAL(ear, 0, 0)[0], 1, 0.000001, "at the listener the gain is 1")
+TESTKIT.NEAR(EKSOUND.SPATIAL(ear, 5, 0)[0], 0.5, 0.000001, "at 5 m the gain is 1/2")
+TESTKIT.NEAR(EKSOUND.SPATIAL(ear, 0, 10)[0], 0.2, 0.000001, "at 10 m the gain is 1/5")
+TESTKIT.EQ(EKSOUND.SPATIAL(ear, 41, 0)[0], 0, "beyond 40 m nothing is heard")
+DIM gains AS ARRAY = []
+FOR k = 0 TO 40
+    gains = APPEND(gains, EKSOUND.SPATIAL(ear, k, 0)[0])
+NEXT k
+TESTKIT.ISTRUE(ALL(DROP(1, gains) < DROP(-1, gains)), "the gain falls with every metre")
+TESTKIT.NEAR(EKSOUND.SPATIAL(ear, 0, -5)[1], 0.5, 0.000001, "straight ahead (-z at yaw 0) is centred")
+TESTKIT.NEAR(EKSOUND.SPATIAL(ear, 5, 0)[1], 0.9, 0.000001, "+x is on the right at yaw 0")
+TESTKIT.NEAR(EKSOUND.SPATIAL(ear, -5, 0)[1], 0.1, 0.000001, "-x is on the left")
+DIM turned AS MAP = {"x": 0.0, "z": 0.0, "yaw": MATH.PI / 2}
+TESTKIT.NEAR(EKSOUND.SPATIAL(turned, 0, -5)[1], 0.9, 0.000001, "facing -x, -z is on the right")
+TESTKIT.NEAR(EKSOUND.SPATIAL(turned, -5, 0)[1], 0.5, 0.000001, "facing -x, -x is ahead")
+
+TESTKIT.SUITE("machines: the loudest of each kind, a depot is silent")
+DIM many AS ARRAY = []
+FOR k = 0 TO 11
+    many = APPEND(many, Station(k, ["collector", "belt", "sorter", "compactor"][k MOD 4], 2.0 + 3 * k, 0.0))
+NEXT k
+many = APPEND(many, Station(12, "depot", 0.5, 0.0))
+DIM plan AS ARRAY = EKSOUND.PLAN_MACHINES(ear, many)
+TESTKIT.EQ(LEN(plan), 4, "twelve machines of four kinds, four voices")
+DIM ids AS ARRAY = []
+FOR k = 0 TO LEN(plan) - 1
+    ids = APPEND(ids, plan[k]{"id"})
+NEXT k
+TESTKIT.EQARRAY(SORT(ids), [0, 1, 2, 3], "the nearest of each kind")
+TESTKIT.ISTRUE(plan[0]{"gain"} >= plan[1]{"gain"} ANDALSO plan[1]{"gain"} >= plan[2]{"gain"} ANDALSO plan[2]{"gain"} >= plan[3]{"gain"}, "loudest first")
+TESTKIT.EQ(LEN(EKSOUND.PLAN_MACHINES(ear, [Station(0, "collector", 60, 0)])), 0, "a machine beyond hearing takes no voice")
+DIM pair AS ARRAY = EKSOUND.PLAN_MACHINES(ear, [Station(5, "compactor", 9, 0), Station(6, "compactor", 2, 0)])
+TESTKIT.ISTRUE(LEN(pair) = 1 ANDALSO pair[0]{"id"} = 6, "two compactors share one voice, the nearer one")
+DIM idle AS MAP = Station(0, "sorter", 3, 0)
+idle{"busy"} = 0.0
+TESTKIT.ISTRUE(EKSOUND.PLAN_MACHINES(ear, [idle])[0]{"gain"} < EKSOUND.PLAN_MACHINES(ear, [Station(0, "sorter", 3, 0)])[0]{"gain"}, "an idle machine is quieter than a busy one")
+
+TESTKIT.SUITE("disabled: every call is a no-op")
+DIM task AS MAP = EKTASK.LOAD("tasks/check-b.json"){"task"}
+EKSOUND.INIT(task, 0)
+TESTKIT.EQ(EKSOUND.ACTIVE(), 0, "INIT with 0 stays silent")
+EKSOUND.FRAME(0, ear, [{"frame": 0, "player": 0, "kind": "bought", "data": {"upgrade": "up-spade"}}], many, [])
+EKSOUND.CUE("rotate")
+EKSOUND.SHUTDOWN()
+TESTKIT.EQ(EKSOUND.ACTIVE(), 0, "FRAME, CUE and SHUTDOWN do nothing")
+EKSOUND.INIT(EKTASK.LOAD("tasks/check-a.json"){"task"}, 0)
+TESTKIT.EQ(EKSOUND.FAMILY("Zahnbürste"), 0, "check-a: the toothbrush sounds like a brush")
+TESTKIT.EQ(EKSOUND.FAMILY("Besen"), 1, "the Besen like a broom")
+TESTKIT.EQ(EKSOUND.FAMILY("Spaten"), 1, "a tool not named sounds like a broom")
+EKSOUND.INIT(EKTASK.LOAD("tasks/showcase-snow.json"){"task"}, 0)
+TESTKIT.EQ(EKSOUND.FAMILY("Schneefräse"), 2, "showcase-snow: the snow blower like a shovel")
+
+TESTKIT.SUITE("the mixer in PULL mode")
+DIM r AS ARRAY
+DIM lv AS ARRAY
+DIM t0 AS DOUBLE = TICK()
+EKSOUND.INIT(Quiet(task), 1, "PULL")
+DIM init_ms AS DOUBLE = TICK() - t0
+TESTKIT.EQ(EKSOUND.ACTIVE(), 1, "INIT starts the engine without a device")
+TESTKIT.ISTRUE(init_ms < 10000, "INIT renders every sound in " + STR$(ROUND(init_ms)) + " ms (bound 10000)")
+r = SOUND.RENDER(4410)
+TESTKIT.ISTRUE(PeakOf(r) < 0.000001, "nothing plays before anything happens")
+
+EKSOUND.FRAME(0, ear, [], [Station(1, "compactor", 1.0, 0.0)], [])
+r = SOUND.RENDER(44100)
+DIM near_peak AS DOUBLE = PeakOf(r)
+TESTKIT.ISTRUE(near_peak > 0.05, "a compactor at 1 m is heard (" + STR$(ROUND(near_peak, 3)) + ")")
+TESTKIT.ISTRUE(PeakOf(Channel(r, 1)) > 2 * PeakOf(Channel(r, 0)), "a machine on the right is louder on the right")
+EKSOUND.FRAME(6, ear, [], [Station(1, "compactor", 15.0, 0.0)], [])
+r = SOUND.RENDER(44100)
+DIM far_peak AS DOUBLE = PeakOf(r)
+DIM g_near AS DOUBLE = EKSOUND.SPATIAL(ear, 1, 0)[0]
+DIM g_far AS DOUBLE = EKSOUND.SPATIAL(ear, 15, 0)[0]
+TESTKIT.NEAR(far_peak / near_peak, g_far / g_near, 0.1 * g_far / g_near, "moved to 15 m the same voice falls by the gain ratio (" + STR$(ROUND(far_peak / near_peak, 3)) + ")")
+TESTKIT.EQARRAY(EKSOUND.VOICES(), [-1, -1, -1, 1], "the station keeps the compactor track when it moves")
+
+EKSOUND.FRAME(12, ear, [], many, [])
+DIM v AS ARRAY = EKSOUND.VOICES()
+TESTKIT.EQARRAY(v, [0, 1, 2, 3], "each kind's track plays its nearest station")
+r = SOUND.RENDER(4410)
+lv = SOUND.LEVELS()
+TESTKIT.ISTRUE(ALL(TAKE(4, DROP(8, lv)) > 0), "tracks 8 to 11 sound")
+EKSOUND.FRAME(18, ear, [], [], [])
+TESTKIT.EQARRAY(EKSOUND.VOICES(), [-1, -1, -1, -1], "no machines, no voices")
+r = SOUND.RENDER(22050)
+TESTKIT.ISTRUE(PeakOf(DROP(11025, r)) < 0.000001, "and the machines fall silent")
+
+EKSOUND.FRAME(19, ear, [{"frame": 19, "player": 0, "kind": "delivered", "data": {"depot": "pit", "paid": [10, 0, 0, 0], "gain": 12.5}}], [], [])
+lv = Levels()
+TESTKIT.ISTRUE(lv[4] > 0, "a delivery rings the chime")
+TESTKIT.ISTRUE(lv[5] > 0, "and drops coins")
+EKSOUND.FRAME(20, ear, [{"frame": 20, "player": 0, "kind": "refused", "data": {"cmd": "build", "reason": "money"}}], [], [])
+TESTKIT.ISTRUE(Levels()[6] > 0, "a refused build sounds")
+r = SOUND.RENDER(44100)
+EKSOUND.FRAME(20, ear, [{"frame": 20, "player": 0, "kind": "refused", "data": {"cmd": "deliver", "reason": "not in depot zone: pit"}}], [], [])
+TESTKIT.EQ(Levels()[6], 0, "a refused delivery the loop sent on its own does not")
+EKSOUND.FRAME(21, ear, [{"frame": 21, "player": 0, "kind": "built", "data": {"part": "chute"}}], [], [])
+TESTKIT.ISTRUE(Levels()[6] > 0, "building sounds on the build track")
+EKSOUND.FRAME(22, ear, [{"frame": 22, "player": 0, "kind": "bought", "data": {"upgrade": "up-spade"}}], [], [])
+TESTKIT.ISTRUE(Levels()[7] > 0, "an upgrade plays the fanfare")
+r = SOUND.RENDER(88200)
+EKSOUND.FRAME(23, ear, [], [], [], 0.3)
+TESTKIT.ISTRUE(Levels()[7] > 0, "25 % plays a milestone")
+r = SOUND.RENDER(44100)
+EKSOUND.FRAME(24, ear, [], [], [], 0.3)
+TESTKIT.EQ(Levels()[7], 0, "once")
+r = SOUND.RENDER(44100)
+EKSOUND.FRAME(25, ear, [{"frame": 25, "player": -1, "kind": "income", "data": {"gain": 0.4}}], [], [])
+TESTKIT.ISTRUE(Levels()[5] > 0, "factory income drops a coin")
+r = SOUND.RENDER(44100)
+EKSOUND.FRAME(85, ear, [{"frame": 85, "player": -1, "kind": "income", "data": {"gain": 0.4}}], [], [])
+TESTKIT.EQ(Levels()[5], 0, "but not every second")
+r = SOUND.RENDER(44100)
+EKSOUND.FRAME(325, ear, [{"frame": 325, "player": -1, "kind": "income", "data": {"gain": 0.4}}], [], [])
+TESTKIT.ISTRUE(Levels()[5] > 0, "again after five seconds")
+
+DIM walker AS MAP = {"pos": [1.0, 0.0, 0.0], "moving": TRUE, "using_tool": FALSE, "surface": "dirt"}
+r = SOUND.RENDER(44100)
+FOR k = 30 TO 60
+    EKSOUND.FRAME(k, ear, [], [], [walker])
+NEXT k
+TESTKIT.ISTRUE(Levels()[0] > 0, "walking on dirt makes footsteps")
+DIM worker AS MAP = {"pos": [1.0, 0.0, 0.0], "moving": FALSE, "using_tool": TRUE, "surface": "dirt", "tool": "Handschaufel", "intensity": 0.6}
+EKSOUND.FRAME(61, ear, [], [], [worker])
+TESTKIT.ISTRUE(Levels()[2] > 0, "the tool loop runs while the tool moves material")
+worker{"using_tool"} = FALSE
+EKSOUND.FRAME(62, ear, [], [], [worker])
+r = SOUND.RENDER(22050)
+TESTKIT.EQ(Levels()[2], 0, "and stops with it")
+worker{"using_tool"} = TRUE
+worker{"intensity"} = 1.0
+EKSOUND.FRAME(63, ear, [], [], [worker])
+lv = SOUND.LEVELS()
+r = SOUND.RENDER(44100)
+DIM loud AS DOUBLE = SOUND.LEVELS()[2]
+worker{"intensity"} = 0.1
+EKSOUND.FRAME(64, ear, [], [], [worker])
+r = SOUND.RENDER(44100)
+TESTKIT.ISTRUE(SOUND.LEVELS()[2] < 0.5 * loud, "the loop follows the amount moved")
+worker{"intensity"} = 0.0
+EKSOUND.FRAME(65, ear, [], [], [worker])
+r = SOUND.RENDER(22050)
+TESTKIT.EQ(Levels()[2], 0, "nothing moved, no loop")
+worker{"full"} = TRUE
+r = SOUND.RENDER(22050)
+EKSOUND.FRAME(66, ear, [], [], [worker])
+TESTKIT.ISTRUE(Levels()[6] > 0, "a full inventory sounds once")
+r = SOUND.RENDER(22050)
+EKSOUND.FRAME(67, ear, [], [], [worker])
+TESTKIT.EQ(Levels()[6], 0, "and not again while it stays full")
+r = SOUND.RENDER(22050)
+EKSOUND.CUE("rotate")
+TESTKIT.ISTRUE(Levels()[6] > 0, "CUE plays a sound without an event")
+TESTKIT.ISTRUE(EKSOUND.NEEDS_STATIONS(6) ANDALSO NOT EKSOUND.NEEDS_STATIONS(7), "stations are needed every sixth frame")
+
+TESTKIT.SUITE("cost of FRAME")
+DIM crowd AS ARRAY = []
+FOR k = 0 TO 29
+    crowd = APPEND(crowd, Station(k, KindOf(k), 3.0 * (k MOD 6), 3.0 * FLOOR(k / 6)))
+NEXT k
+DIM four AS ARRAY = []
+FOR k = 0 TO 3
+    four = APPEND(four, {"pos": [1.0 * k, 0.0, 2.0], "moving": TRUE, "using_tool": k = 0, "surface": IIF(k MOD 2 = 0, "dirt", "clean"), "tool": "Spaten", "intensity": 0.8})
+NEXT k
+DIM frames AS INTEGER = 600
+DIM costs AS ARRAY = ZEROS([frames])
+DIM moving_ear AS MAP = {"x": 0.0, "z": 0.0, "yaw": 0.0}
+DIM t1 AS DOUBLE = 0
+FOR k = 0 TO frames - 1
+    moving_ear{"x"} = 0.02 * k
+    t1 = TICK()
+    EKSOUND.FRAME(100 + k, moving_ear, [], crowd, four, 0.5)
+    costs[k] = TICK() - t1
+NEXT k
+DIM mean_ms AS DOUBLE = MEDIAN(costs)
+DIM planning AS ARRAY = FILTER(LAMBDA i -> (100 + i) MOD 6 = 0, IOTA(frames, 0))
+DIM plan_ms AS DOUBLE = MEDIAN(costs[planning])
+DIM sorted AS ARRAY = SORT(costs)
+PRINT "  FRAME with 30 stations and 4 players: median " + STR$(ROUND(mean_ms, 4)) + " ms, mean " + STR$(ROUND(MEAN(costs), 4)) + " ms, max " + STR$(ROUND(MAX(costs), 4)) + " ms" + ", planning frames " + STR$(ROUND(plan_ms, 4)) + " ms, 99th percentile " + STR$(ROUND(sorted[FLOOR(0.99 * frames)], 4)) + " ms"
+TESTKIT.ISTRUE(plan_ms < 0.5, "a frame that plans the machine voices costs " + STR$(ROUND(plan_ms, 4)) + " ms, median (bound 0.5)")
+TESTKIT.ISTRUE(mean_ms < 0.5, "FRAME costs " + STR$(ROUND(mean_ms, 4)) + " ms, median (bound 0.5)")
+DIM cases AS ARRAY = [ _
+    ["delivered", {"depot": "pit", "paid": [1, 0, 0, 0], "gain": 0.5}], _
+    ["delivered", {"depot": "pit", "paid": [0, 0, 0, 5], "gain": 150}], _
+    ["income", {"gain": 3}], _
+    ["built", {"part": "chute"}], _
+    ["removed", {"part": "chute"}], _
+    ["refused", {"cmd": "build", "reason": "money"}], _
+    ["bought", {"upgrade": "up-spade"}], _
+    ["complete", {"progress": 1}]]
+DIM event_ms AS ARRAY = ZEROS([LEN(cases)])
+DIM event_runs AS ARRAY = ZEROS([5])
+DIM ev_run AS INTEGER = 0
+FOR k = 0 TO LEN(cases) - 1
+    FOR ev_run = 0 TO 4
+        t1 = TICK()
+        EKSOUND.FRAME(1001 + k * 5 + ev_run, moving_ear, [{"frame": 1001 + k * 5 + ev_run, "player": 0, "kind": cases[k][0], "data": cases[k][1]}], [], four, 0.5)
+        event_runs[ev_run] = TICK() - t1
+    NEXT ev_run
+    event_ms[k] = MEDIAN(event_runs)
+    PRINT "  FRAME with a " + cases[k][0] + " event: " + STR$(ROUND(event_ms[k], 4)) + " ms (median of 5)"
+NEXT k
+TESTKIT.ISTRUE(MEAN(event_ms) < 1, "a frame with an event costs " + STR$(ROUND(MEAN(event_ms), 4)) + " ms on average (bound 1)")
+TESTKIT.ISTRUE(MAX(event_ms) < 4, "and at most " + STR$(ROUND(MAX(event_ms), 4)) + " ms when it loads a long sample (bound 4)")
+EKSOUND.INIT(task, 0)
+FOR ev_run = 0 TO 4
+    t1 = TICK()
+    FOR k = 0 TO frames - 1
+        EKSOUND.FRAME(k, moving_ear, [], crowd, four, 0.5)
+    NEXT k
+    event_runs[ev_run] = (TICK() - t1) / frames
+NEXT ev_run
+TESTKIT.ISTRUE(MEDIAN(event_runs) < 0.02, "disabled FRAME costs " + STR$(ROUND(MEDIAN(event_runs), 5)) + " ms, median (bound 0.02)")
+
+EKSOUND.SHUTDOWN()
+EKSOUND.INIT(Quiet(task), 1, "PULL")
+TESTKIT.EQ(EKSOUND.ACTIVE(), 1, "INIT after SHUTDOWN starts again")
+EKSOUND.FRAME(0, ear, [], [], [], 0.6)
+TESTKIT.EQ(Levels()[7], 0, "a game restored at 60 % plays no old milestones")
+EKSOUND.FRAME(1, ear, [], [], [], 0.8)
+TESTKIT.ISTRUE(Levels()[7] > 0, "but the next one")
+EKSOUND.SHUTDOWN()
+TESTKIT.EQ(EKSOUND.ACTIVE(), 0, "SHUTDOWN stops")
+
+PRINT TESTKIT.REPORT()

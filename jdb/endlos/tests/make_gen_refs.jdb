@@ -1,0 +1,32 @@
+' The reference stills of the six generated tasks from EKLOOP's stills run:
+' tests/ref/gen_<theme>.png is its overview, gen_<theme>_close.png its tool
+' view. The other stills of each run stay in tests/out/gen_refs/<theme>/.
+'   cd jdb/endlos && jdBasic tests/make_gen_refs.jdb [out_dir]
+IMPORT EKLOOP
+
+DIM REF$ AS STRING = PATH.ABS$("tests/ref")
+DIM args AS ARRAY = OS.ARGS()
+IF LEN(args) > 0 THEN
+    IF FILE.ISDIR(args[LEN(args) - 1]) THEN REF$ = args[LEN(args) - 1]
+ENDIF
+IF NOT FILE.ISDIR(REF$) THEN MKDIR REF$
+DIM RUNS$ AS STRING = PATH.ABS$("tests/out/gen_refs")
+IF NOT FILE.ISDIR(RUNS$) THEN MKDIR RUNS$
+
+DIM task$ AS VARIANT
+FOR EACH task$ IN FILE.LIST("tasks/gen/gen-*.json")
+    DIM name$ AS STRING = PATH.BASENAME$(task$)
+    DIM theme$ AS STRING = SPLIT(name$, "-")[1]
+    DIM dir$ AS STRING = RUNS$ + "/" + theme$
+    IF NOT FILE.ISDIR(dir$) THEN MKDIR dir$
+    DIM r AS MAP = EKLOOP.RUN("tasks/gen/" + name$, "stills", {"out": dir$})
+    IF NOT r{"ok"} THEN THROW name$ + ": " + (r{"error"} ?? "")
+    IF NOT FILE.COPY(dir$ + "/overview.png", REF$ + "/gen_" + theme$ + ".png", TRUE) THEN THROW name$ + ": no overview"
+    IF NOT FILE.COPY(dir$ + "/tool.png", REF$ + "/gen_" + theme$ + "_close.png", TRUE) THEN THROW name$ + ": no tool view"
+    DIM warn AS INTEGER = 0
+    DIM st AS VARIANT
+    FOR EACH st IN r{"stats"} ?? []
+        warn = warn + (st{"warning_count"} ?? 0)
+    NEXT st
+    PRINT theme$; ": "; LEN(r{"stats"} ?? []); " stills, warnings "; warn
+NEXT task$

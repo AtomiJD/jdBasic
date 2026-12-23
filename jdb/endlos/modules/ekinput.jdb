@@ -1,0 +1,884 @@
+' ekinput.jdb - keys, mouse and gamepad to movement intent and commands.
+' The only module that reads input; keys and mouse as TAPE hands them out
+' (GFX.KEYSTATE, GFX.MOUSEBUTTON, GFX.MOUSEX/Y after TAPE.FRAME), so a
+' recorded or a bot run sees exactly what a player did. It keeps the
+' presentation state of each player (build mode, part, rotation, view,
+' shop) and never applies a command: the loop hands them to EKCMD.
+'
+'   EKINPUT.LOAD_SETTINGS("settings.json")   ' "" or the first error; no file = defaults
+'   EKINPUT.INIT(task)
+'   DIM got AS MAP = EKINPUT.POLL(frame, 0, {"hit": TRUE, "x": x, "z": z, "u": u, "v": v})
+'   got{"intent"}     forward, strafe (-1..1), turn, tilt (radians this frame,
+'                     turn > 0 turns right, tilt > 0 looks up), jump (pressed
+'                     this frame), run
+'   got{"commands"}   command maps for EKCMD.APPLY, in order
+'   got{"ui"}         build_mode, part, rot, view, shop, cursor, drag, hint,
+'                     run, tool_on, upgrades, parts, pause, pause_cursor (0..2),
+'                     pause_pick ("" or resume, settings, quit, for one frame),
+'                     end, end_cursor (0..1), end_pick ("" or continue, new,
+'                     for one frame), overview
+'
+' Keys act on the frame they go down; holding them repeats nothing. A key or
+' button pressed and let go between two frames still acts once (INIT hooks
+' ON "KEYDOWN" and ON "MOUSEDOWN"). The left button works the tool every
+' frame it is held; in build mode it places a part once per click, and a
+' belt is dragged as a straight line from the cell under the press to the
+' cell under the release. A click on the frame that changes the mode, the
+' part, the view or the shop acts one frame later, in the new mode. The
+' right button held turns and tilts with the mouse. On a frame the shop is
+' open (or opens or closes) nothing of the world acts: digits and the pad's
+' A buy, the d-pad moves the shop's cursor, a button held from the shop
+' does nothing until it is let go. F (the pad's Start) toggles the
+' overview, not in the shop, the pause or the end screen; opening the shop
+' closes it. Escape closes the shop, else the overview, else stops a
+' belt drag, else leaves build mode, else opens the pause menu. While the
+' menu is open nothing else acts: shop_up and shop_down, W/S, Up/Down and
+' the d-pad move its cursor over resume, settings, quit; shop_buy (Enter,
+' the pad's A) or a click picks the row under it, 1..3 pick a row; resume
+' and Escape close the menu. The frame after EKCMD reports the task
+' finished the end screen opens over everything, once: Left/Right, Up/Down,
+' A/D, W/S and the d-pad move between continue and new, 1 and 2 pick, Enter,
+' a click or the pad's A confirm; continue closes it for good, and nothing
+' else acts while it is open.
+'
+' Gamepad (SDL joystick order of an Xbox-style pad, JOY.*): left stick
+' walks, right stick turns and tilts, right trigger uses the tool or builds,
+' left trigger toggles build mode, shoulders cycle the parts, A rotates (in
+' the shop: buys), B removes, X switches the view, Y opens the shop, Back is
+' Escape, the left stick's press runs, the right stick's jumps, the d-pad
+' moves the shop's cursor. TAPE does not carry a pad: in a TAPE replay or
+' bot run the pad is what PAD_FEED gave, never the device.
+'
+' settings.json (every key optional, the defaults below):
+'   {"language": "de",
+'    "mouse": {"sensitivity": 1, "invert_y": false},
+'    "pad": {"enabled": true, "id": 0, "sensitivity": 1, "invert_y": false,
+'            "deadzone": 0.15, "curve": 1.6, "trigger": 0.3,
+'            "buttons": {"<action>": ["a", "rt", ...]}},
+'    "toggle": {"run": false, "tool": false},
+'    "keys": {"<action>": ["W", ...]}}
+' keys and pad.buttons replace the inputs of the actions they name. A key
+' or pad input may serve two actions only when one acts in the shop alone
+' (shop_up, shop_down, shop_buy) and the other outside it alone
+' (build_mode, rotate, remove, part_prev, part_next).
+
+EXPORT MODULE EKINPUT
+IMPORT EKECON, EKCMD
+
+DIM DT AS DOUBLE = 1 / 60
+DIM TURN_SPEED AS DOUBLE = 2.4
+DIM TILT_SPEED AS DOUBLE = 1.6
+DIM MOUSE_TURN AS DOUBLE = 0.006
+DIM MOUSE_TILT AS DOUBLE = 0.004
+DIM PAD_TURN AS DOUBLE = 2.6
+DIM PAD_TILT AS DOUBLE = 1.7
+DIM PAD_POLL_EVERY AS INTEGER = 120
+
+' Action -> the keys that trigger it (SDL key names, any of them).
+DIM DEFAULT_KEYS AS MAP = {"forward": ["W"], "back": ["S"], "left": ["A"], "right": ["D"], "turn_left": ["Left"], "turn_right": ["Right"], "tilt_up": ["Up"], "tilt_down": ["Down"], "jump": ["Space"], "run": ["Left Shift", "Right Shift"], "build_mode": ["B"], "rotate": ["R"], "remove": ["X"], "view": ["V"], "shop": ["U"], "back_out": ["Escape"], "overview": ["F"], "slot1": ["1"], "slot2": ["2"], "slot3": ["3"], "slot4": ["4"], "slot5": ["5"], "slot6": ["6"], "slot7": ["7"], "slot8": ["8"], "slot9": ["9"], "part_prev": [], "part_next": [], "shop_up": [], "shop_down": [], "shop_buy": ["Return"]}
+' Action -> pad inputs: buttons a b x y back guide start ls rs lb rb,
+' button11..button15, the d-pad up right down left, the triggers lt rt.
+DIM DEFAULT_PAD AS MAP = {"use": ["rt"], "build_mode": ["lt"], "rotate": ["a"], "shop_buy": ["a"], "remove": ["b"], "view": ["x"], "shop": ["y"], "back_out": ["back"], "overview": ["start"], "run": ["ls"], "jump": ["rs"], "part_prev": ["lb"], "part_next": ["rb"], "shop_up": ["up"], "shop_down": ["down"]}
+DIM PAD_BUTTONS AS ARRAY = ["a", "b", "x", "y", "back", "guide", "start", "ls", "rs", "lb", "rb", "button11", "button12", "button13", "button14", "button15"]
+DIM PAD_OTHER AS ARRAY = ["up", "right", "down", "left", "lt", "rt"]
+DIM SHOP_ONLY AS ARRAY = ["shop_up", "shop_down", "shop_buy"]
+DIM WORLD_ONLY AS ARRAY = ["build_mode", "rotate", "remove", "part_prev", "part_next", "overview"]
+DIM PAUSE_ROWS AS ARRAY = ["resume", "settings", "quit"]
+DIM END_ROWS AS ARRAY = ["continue", "new"]
+DIM DPAD AS ARRAY = ["up", "down", "left", "right"]
+DIM LANGUAGES AS ARRAY = ["de"]
+DIM BUTTONS AS MAP = {"use": 1, "look": 3}
+
+DIM BINDINGS AS MAP = {}
+DIM PAD_BINDINGS AS MAP = {}
+DIM settings AS MAP = {}
+DIM mouse_sens AS DOUBLE = 1
+DIM mouse_flip AS DOUBLE = 1
+DIM pad_sens AS DOUBLE = 1
+DIM pad_flip AS DOUBLE = 1
+DIM dead_zone AS DOUBLE = 0.15
+DIM curve_power AS DOUBLE = 1.6
+DIM trigger_at AS DOUBLE = 0.3
+DIM pad_on AS INTEGER = TRUE
+DIM pad_id AS INTEGER = 0
+DIM run_toggles AS INTEGER = FALSE
+DIM tool_toggles AS INTEGER = FALSE
+
+DIM part_ids AS ARRAY = []
+DIM part_kinds AS ARRAY = []
+DIM upgrade_ids AS ARRAY = []
+DIM sheets AS MAP = {}
+DIM sheet_size AS INTEGER = 0
+DIM key_taps AS MAP = {}
+DIM button_taps AS MAP = {}
+DIM pad_fed AS MAP = {}
+DIM pad_polls AS INTEGER = 0
+DIM pads_seen AS INTEGER = 0
+
+FUNC Copy(v AS VARIANT) AS VARIANT
+    RETURN JSON.PARSE(JSON.STRINGIFY$(v))
+ENDFUNC
+
+FUNC Defaults() AS MAP
+    RETURN {"language": "de", "mouse": {"sensitivity": 1.0, "invert_y": FALSE}, "pad": {"enabled": TRUE, "id": 0, "sensitivity": 1.0, "invert_y": FALSE, "deadzone": 0.15, "curve": 1.6, "trigger": 0.3, "buttons": Copy(DEFAULT_PAD)}, "toggle": {"run": FALSE, "tool": FALSE}, "keys": Copy(DEFAULT_KEYS)}
+ENDFUNC
+
+SUB Adopt(s AS MAP)
+    settings = Copy(s)
+    BINDINGS = Copy(s{"keys"})
+    PAD_BINDINGS = Copy(s{"pad"}{"buttons"})
+    mouse_sens = s{"mouse"}{"sensitivity"}
+    mouse_flip = IIF(s{"mouse"}{"invert_y"}, -1, 1)
+    pad_sens = s{"pad"}{"sensitivity"}
+    pad_flip = IIF(s{"pad"}{"invert_y"}, -1, 1)
+    dead_zone = s{"pad"}{"deadzone"}
+    curve_power = s{"pad"}{"curve"}
+    trigger_at = s{"pad"}{"trigger"}
+    pad_on = s{"pad"}{"enabled"}
+    pad_id = s{"pad"}{"id"}
+    run_toggles = s{"toggle"}{"run"}
+    tool_toggles = s{"toggle"}{"tool"}
+ENDSUB
+
+Adopt(Defaults())
+
+EXPORT SUB INIT(t AS MAP)
+    DIM p AS VARIANT
+    DIM u AS VARIANT
+    part_ids = []
+    part_kinds = []
+    FOR EACH p IN t{"parts"}
+        part_ids = APPEND(part_ids, p{"id"})
+        part_kinds = APPEND(part_kinds, p{"kind"})
+    NEXT p
+    upgrade_ids = []
+    FOR EACH u IN t{"upgrades"}
+        upgrade_ids = APPEND(upgrade_ids, u{"id"})
+    NEXT u
+    sheets = {}
+    key_taps = {}
+    button_taps = {}
+    pad_fed = {}
+    pad_polls = 0
+    ON "KEYDOWN" CALL KeyWentDown@
+    ON "MOUSEDOWN" CALL ButtonWentDown@
+ENDSUB
+
+SUB KeyWentDown(info AS ARRAY)
+    IF LEN(info) = 0 THEN EXITSUB
+    IF NOT ISMAP(info[0]) THEN EXITSUB
+    IF info[0]{"repeat"} ?? FALSE THEN EXITSUB
+    key_taps{UCASE$(info[0]{"key"} ?? "")} = TRUE
+ENDSUB
+
+SUB ButtonWentDown(info AS ARRAY)
+    IF LEN(info) = 0 THEN EXITSUB
+    IF NOT ISMAP(info[0]) THEN EXITSUB
+    button_taps{STR$(info[0]{"button"} ?? 0)} = TRUE
+ENDSUB
+
+' ------------------------------------------------------------- settings
+
+FUNC IsNumber(v AS VARIANT) AS INTEGER
+    RETURN ISNUM(v) ANDALSO NOT ISBOOL(v)
+ENDFUNC
+
+FUNC Unknown$(m AS MAP, allowed AS ARRAY, where$ AS STRING) AS STRING
+    DIM k$ AS STRING
+    FOR EACH k$ IN MAP.KEYS(m)
+        IF FIND_IN_ARRAY(allowed, k$) < 0 THEN RETURN where$ + ": unknown key " + CHR$(34) + k$ + CHR$(34)
+    NEXT k$
+    RETURN ""
+ENDFUNC
+
+FUNC Number$(m AS MAP, key$ AS STRING, lo AS DOUBLE, hi AS DOUBLE, where$ AS STRING) AS STRING
+    IF NOT MAP.EXISTS(m, key$) THEN RETURN ""
+    DIM v AS VARIANT = m{key$}
+    IF NOT IsNumber(v) THEN RETURN where$ + "." + key$ + ": a number from " + STR$(lo) + " to " + STR$(hi)
+    IF v < lo ORELSE v > hi THEN RETURN where$ + "." + key$ + ": a number from " + STR$(lo) + " to " + STR$(hi) + ", not " + STR$(v)
+    RETURN ""
+ENDFUNC
+
+FUNC Flag$(m AS MAP, key$ AS STRING, where$ AS STRING) AS STRING
+    IF NOT MAP.EXISTS(m, key$) THEN RETURN ""
+    IF NOT ISBOOL(m{key$}) THEN RETURN where$ + "." + key$ + ": true or false"
+    RETURN ""
+ENDFUNC
+
+' Each action's inputs are a list of names; a name serves one action, or a
+' shop-only and a world-only action. names: "" = any name; else the list of
+' allowed names.
+FUNC Table$(table AS MAP, actions AS ARRAY, names AS ARRAY, where$ AS STRING) AS STRING
+    DIM q$ AS STRING = CHR$(34)
+    DIM action$ AS STRING
+    DIM owner AS MAP = {}
+    FOR EACH action$ IN MAP.KEYS(table)
+        IF FIND_IN_ARRAY(actions, action$) < 0 THEN RETURN where$ + "." + action$ + ": unknown action"
+        DIM inputs AS VARIANT = table{action$}
+        IF NOT ISARR(inputs) THEN RETURN where$ + "." + action$ + ": a list of names"
+        DIM name AS VARIANT
+        FOR EACH name IN inputs
+            IF NOT ISSTR(name) THEN RETURN where$ + "." + action$ + ": a list of names"
+            IF TRIM$(name) = "" THEN RETURN where$ + "." + action$ + ": an empty name"
+            IF LEN(names) > 0 ANDALSO FIND_IN_ARRAY(names, LCASE$(name)) < 0 THEN RETURN where$ + "." + action$ + ": " + q$ + name + q$ + " is not a pad input"
+            DIM norm$ AS STRING = UCASE$(name)
+            IF MAP.EXISTS(owner, norm$) THEN
+                DIM other$ AS STRING = owner{norm$}
+                DIM apart AS INTEGER = (FIND_IN_ARRAY(SHOP_ONLY, other$) >= 0 ANDALSO FIND_IN_ARRAY(WORLD_ONLY, action$) >= 0) ORELSE (FIND_IN_ARRAY(WORLD_ONLY, other$) >= 0 ANDALSO FIND_IN_ARRAY(SHOP_ONLY, action$) >= 0)
+                IF other$ = action$ THEN RETURN where$ + "." + action$ + ": " + q$ + name + q$ + " twice"
+                IF NOT apart THEN RETURN where$ + ": " + q$ + name + q$ + " is bound to " + other$ + " and " + action$
+            ELSE
+                owner{norm$} = action$
+            ENDIF
+        NEXT name
+    NEXT action$
+    RETURN ""
+ENDFUNC
+
+' The key names TAPE does not know, checked only while no TAPE mode is on
+' (TAPE.KEY lets go a key; an up key stays up).
+FUNC BadKey$(table AS MAP) AS STRING
+    IF TAPE.INFO(){"mode"} <> "off" THEN RETURN ""
+    DIM q$ AS STRING = CHR$(34)
+    DIM bad$ AS STRING = ""
+    DIM action$ AS STRING
+    DIM name AS VARIANT
+    TAPE.BOT()
+    FOR EACH action$ IN MAP.KEYS(table)
+        FOR EACH name IN table{action$}
+            IF bad$ = "" THEN
+                TRY
+                    TAPE.KEY(name, FALSE)
+                CATCH
+                    bad$ = "keys." + action$ + ": " + q$ + name + q$ + " is not a key"
+                ENDTRY
+            ENDIF
+        NEXT name
+    NEXT action$
+    DIM made AS INTEGER = TAPE.STOP()
+    RETURN bad$
+ENDFUNC
+
+' The separators ":" and "," outside strings; JSON.PARSE keeps only the last
+' of two equal keys and raises no error, so the text and what was parsed must
+' have as many.
+FUNC Separators(s$ AS STRING) AS INTEGER
+    DIM chars AS ARRAY = -s$
+    DIM quote$ AS STRING = CHR$(34)
+    DIM in_text AS INTEGER = FALSE
+    DIM escaped AS INTEGER = FALSE
+    DIM seps AS INTEGER = 0
+    DIM c$ AS STRING
+    FOR EACH c$ IN chars
+        IF in_text THEN
+            IF escaped THEN
+                escaped = FALSE
+            ELSEIF c$ = "\" THEN
+                escaped = TRUE
+            ELSEIF c$ = quote$ THEN
+                in_text = FALSE
+            ENDIF
+        ELSEIF c$ = quote$ THEN
+            in_text = TRUE
+        ELSEIF c$ = ":" ORELSE c$ = "," THEN
+            seps = seps + 1
+        ENDIF
+    NEXT c$
+    RETURN seps
+ENDFUNC
+
+' Checks a settings map (every key optional) and makes it the active one
+' over the defaults. "" or the first error; on an error nothing changes.
+EXPORT FUNC SET_SETTINGS(given AS MAP) AS STRING
+    DIM q$ AS STRING = CHR$(34)
+    DIM err$ AS STRING = Unknown$(given, ["language", "mouse", "pad", "toggle", "keys"], "settings")
+    IF err$ <> "" THEN RETURN err$
+    DIM s AS MAP = Defaults()
+    IF MAP.EXISTS(given, "language") THEN
+        IF NOT ISSTR(given{"language"}) THEN RETURN "language: a text such as " + q$ + "de" + q$
+        IF FIND_IN_ARRAY(LANGUAGES, given{"language"}) < 0 THEN RETURN "language: " + q$ + given{"language"} + q$ + " is not available (" + JOIN(LANGUAGES, ", ") + ")"
+        s{"language"} = given{"language"}
+    ENDIF
+    DIM part$ AS STRING
+    FOR EACH part$ IN ["mouse", "pad", "toggle", "keys"]
+        IF MAP.EXISTS(given, part$) ANDALSO NOT ISMAP(given{part$}) THEN RETURN part$ + ": an object"
+    NEXT part$
+    IF MAP.EXISTS(given, "mouse") THEN
+        DIM mouse AS MAP = given{"mouse"}
+        err$ = Unknown$(mouse, ["sensitivity", "invert_y"], "mouse")
+        IF err$ = "" THEN err$ = Number$(mouse, "sensitivity", 0.05, 10, "mouse")
+        IF err$ = "" THEN err$ = Flag$(mouse, "invert_y", "mouse")
+        IF err$ <> "" THEN RETURN err$
+        MAP.MERGE(s{"mouse"}, mouse)
+    ENDIF
+    IF MAP.EXISTS(given, "pad") THEN
+        DIM pad AS MAP = given{"pad"}
+        err$ = Unknown$(pad, ["enabled", "id", "sensitivity", "invert_y", "deadzone", "curve", "trigger", "buttons"], "pad")
+        IF err$ = "" THEN err$ = Flag$(pad, "enabled", "pad")
+        IF err$ = "" THEN err$ = Number$(pad, "id", 0, 15, "pad")
+        IF err$ = "" ANDALSO MAP.EXISTS(pad, "id") THEN
+            IF pad{"id"} <> INT(pad{"id"}) THEN err$ = "pad.id: a whole number from 0 to 15"
+        ENDIF
+        IF err$ = "" THEN err$ = Number$(pad, "sensitivity", 0.05, 10, "pad")
+        IF err$ = "" THEN err$ = Flag$(pad, "invert_y", "pad")
+        IF err$ = "" THEN err$ = Number$(pad, "deadzone", 0, 0.9, "pad")
+        IF err$ = "" THEN err$ = Number$(pad, "curve", 1, 4, "pad")
+        IF err$ = "" THEN err$ = Number$(pad, "trigger", -0.9, 0.95, "pad")
+        IF err$ = "" ANDALSO MAP.EXISTS(pad, "buttons") ANDALSO NOT ISMAP(pad{"buttons"}) THEN err$ = "pad.buttons: an object"
+        IF err$ <> "" THEN RETURN err$
+        DIM pad_now AS MAP = s{"pad"}
+        DIM k$ AS STRING
+        FOR EACH k$ IN MAP.KEYS(pad)
+            IF k$ <> "buttons" THEN pad_now{k$} = pad{k$}
+        NEXT k$
+        IF MAP.EXISTS(pad, "buttons") THEN
+            DIM buttons_now AS MAP = pad_now{"buttons"}
+            DIM b$ AS STRING
+            FOR EACH b$ IN MAP.KEYS(pad{"buttons"})
+                IF FIND_IN_ARRAY(APPEND(MAP.KEYS(DEFAULT_KEYS), "use"), b$) < 0 THEN RETURN "pad.buttons." + b$ + ": unknown action"
+                buttons_now{b$} = pad{"buttons"}{b$}
+            NEXT b$
+            pad_now{"buttons"} = buttons_now
+        ENDIF
+        s{"pad"} = pad_now
+    ENDIF
+    IF MAP.EXISTS(given, "toggle") THEN
+        DIM tg AS MAP = given{"toggle"}
+        err$ = Unknown$(tg, ["run", "tool"], "toggle")
+        IF err$ = "" THEN err$ = Flag$(tg, "run", "toggle")
+        IF err$ = "" THEN err$ = Flag$(tg, "tool", "toggle")
+        IF err$ <> "" THEN RETURN err$
+        MAP.MERGE(s{"toggle"}, tg)
+    ENDIF
+    IF MAP.EXISTS(given, "keys") THEN
+        DIM keys_now AS MAP = s{"keys"}
+        DIM a$ AS STRING
+        FOR EACH a$ IN MAP.KEYS(given{"keys"})
+            IF NOT MAP.EXISTS(DEFAULT_KEYS, a$) THEN RETURN "keys." + a$ + ": unknown action"
+            keys_now{a$} = given{"keys"}{a$}
+        NEXT a$
+        s{"keys"} = keys_now
+    ENDIF
+    err$ = Table$(s{"keys"}, MAP.KEYS(DEFAULT_KEYS), [], "keys")
+    IF err$ = "" THEN err$ = Table$(s{"pad"}{"buttons"}, APPEND(MAP.KEYS(DEFAULT_KEYS), "use"), APPEND(PAD_BUTTONS, PAD_OTHER), "pad.buttons")
+    IF err$ = "" THEN err$ = BadKey$(s{"keys"})
+    IF err$ <> "" THEN RETURN err$
+    Adopt(s)
+    RETURN ""
+ENDFUNC
+
+' Reads settings.json: a missing file gives the defaults; "" or the first
+' error, and on an error the settings stay as they were.
+EXPORT FUNC LOAD_SETTINGS(path$ AS STRING) AS STRING
+    IF NOT FILE.EXISTS(path$) THEN RETURN SET_SETTINGS({})
+    DIM text$ AS STRING = ""
+    TRY
+        text$ = TXTREADER$(path$)
+    CATCH
+        RETURN "settings: cannot read " + path$
+    ENDTRY
+    DIM s$ AS STRING = TRIM$(text$)
+    IF LEFT$(s$, 1) <> "{" ORELSE RIGHT$(s$, 1) <> "}" THEN RETURN "settings: the file is not one JSON object"
+    DIM parsed AS VARIANT
+    TRY
+        parsed = JSON.PARSE(s$)
+    CATCH
+        RETURN "settings: not JSON: " + ERRMSG$
+    ENDTRY
+    IF NOT ISMAP(parsed) THEN RETURN "settings: the file is not one JSON object"
+    IF Separators(s$) <> Separators(JSON.STRINGIFY$(parsed)) THEN RETURN "settings: the text does not parse whole (a missing comma or a repeated key)"
+    RETURN SET_SETTINGS(parsed)
+ENDFUNC
+
+' The settings in use, every key filled in (to keep beside a tape).
+EXPORT FUNC SETTINGS() AS MAP
+    RETURN Copy(settings)
+ENDFUNC
+
+' ------------------------------------------------------------- devices
+
+FUNC Fresh() AS MAP
+    DIM action$ AS STRING
+    DIM prev AS MAP = {}
+    FOR EACH action$ IN MAP.KEYS(BINDINGS)
+        prev{action$} = FALSE
+    NEXT action$
+    RETURN {"build_mode": FALSE, "part": "", "rot": 0, "view": "worker", "shop": FALSE, "cursor": 0, "prev": prev, "use": FALSE, "look": FALSE, "anchor": [0, 0], "drag": [], "hint": "", "run_on": FALSE, "tool_on": FALSE, "held_from_shop": FALSE, "buffered": FALSE, "pause": FALSE, "pause_cursor": 0, "pause_pick": "", "end": FALSE, "end_done": FALSE, "end_cursor": 0, "end_pick": "", "overview": FALSE, "dpad": {}}
+ENDFUNC
+
+FUNC Sheet(player AS INTEGER) AS MAP
+    DIM key$ AS STRING = "p" + STR$(player)
+    IF NOT MAP.EXISTS(sheets, key$) THEN sheets{key$} = Fresh()
+    DIM s AS MAP = sheets{key$}
+    IF sheet_size = 0 THEN sheet_size = MAP.SIZE(Fresh())
+    IF MAP.SIZE(s) < sheet_size THEN
+        DIM blank AS MAP = Fresh()
+        DIM field$ AS STRING
+        FOR EACH field$ IN MAP.KEYS(blank)
+            IF NOT MAP.EXISTS(s, field$) THEN s{field$} = blank{field$}
+        NEXT field$
+    ENDIF
+    IF MAP.SIZE(s{"prev"}) = MAP.SIZE(BINDINGS) THEN RETURN s
+    DIM prev AS MAP = s{"prev"}
+    DIM action$ AS STRING
+    FOR EACH action$ IN MAP.KEYS(BINDINGS)
+        IF NOT MAP.EXISTS(prev, action$) THEN prev{action$} = FALSE
+    NEXT action$
+    s{"prev"} = prev
+    RETURN s
+ENDFUNC
+
+FUNC Neutral() AS MAP
+    RETURN {"move": [0.0, 0.0], "look": [0.0, 0.0], "held": []}
+ENDFUNC
+
+' The pad of this frame: in a TAPE replay or bot run what PAD_FEED gave,
+' else the device (JOY.COUNT, which opens the pads anew, every
+' PAD_POLL_EVERY reads).
+FUNC ReadPad() AS MAP
+    IF NOT pad_on THEN RETURN Neutral()
+    DIM mode$ AS STRING = TAPE.INFO(){"mode"}
+    IF mode$ = "replay" ORELSE mode$ = "bot" THEN
+        IF MAP.SIZE(pad_fed) = 0 THEN RETURN Neutral()
+        RETURN Copy(pad_fed)
+    ENDIF
+    IF pad_polls MOD PAD_POLL_EVERY = 0 THEN pads_seen = JOY.COUNT()
+    pad_polls = pad_polls + 1
+    IF pad_id >= pads_seen THEN RETURN Neutral()
+    DIM held AS ARRAY = []
+    DIM k AS INTEGER
+    FOR k = 0 TO LEN(PAD_BUTTONS) - 1
+        IF JOY.BUTTON(pad_id, k) THEN held = APPEND(held, PAD_BUTTONS[k])
+    NEXT k
+    DIM hat AS INTEGER = JOY.HAT(pad_id, 0)
+    IF (hat BAND 1) <> 0 THEN held = APPEND(held, "up")
+    IF (hat BAND 2) <> 0 THEN held = APPEND(held, "right")
+    IF (hat BAND 4) <> 0 THEN held = APPEND(held, "down")
+    IF (hat BAND 8) <> 0 THEN held = APPEND(held, "left")
+    IF JOY.AXIS(pad_id, 4) > trigger_at THEN held = APPEND(held, "lt")
+    IF JOY.AXIS(pad_id, 5) > trigger_at THEN held = APPEND(held, "rt")
+    RETURN {"move": [JOY.AXIS(pad_id, 0), JOY.AXIS(pad_id, 1)], "look": [JOY.AXIS(pad_id, 2), JOY.AXIS(pad_id, 3)], "held": held}
+ENDFUNC
+
+' The pad state for the frames to come while TAPE replays or runs a bot:
+' {"move": [x, y], "look": [x, y], "held": ["a", "rt", ...]}, sticks -1..1
+' with y down; {} is a pad at rest.
+EXPORT SUB PAD_FEED(pad AS MAP)
+    pad_fed = Copy(pad)
+ENDSUB
+
+' The raw input of this frame, as TAPE hands it out: keys per action (a key
+' pressed and let go since the last frame counts as down, and as tapped),
+' the buttons, the mouse and the pad.
+EXPORT FUNC READ_DEVICES() AS MAP
+    DIM action$ AS STRING
+    DIM name$ AS STRING
+    DIM keys AS MAP = {}
+    DIM taps AS MAP = {}
+    FOR EACH action$ IN MAP.KEYS(BINDINGS)
+        DIM down AS INTEGER = FALSE
+        DIM tapped AS INTEGER = FALSE
+        FOR EACH name$ IN BINDINGS{action$}
+            IF GFX.KEYSTATE(name$) THEN down = TRUE
+            IF MAP.EXISTS(key_taps, UCASE$(name$)) THEN tapped = TRUE
+        NEXT name$
+        keys{action$} = down ORELSE tapped
+        IF tapped THEN taps{action$} = TRUE
+    NEXT action$
+    DIM use_down AS INTEGER = GFX.MOUSEBUTTON(BUTTONS{"use"}) ORELSE MAP.EXISTS(button_taps, STR$(BUTTONS{"use"}))
+    DIM look_down AS INTEGER = GFX.MOUSEBUTTON(BUTTONS{"look"})
+    key_taps = {}
+    button_taps = {}
+    RETURN {"keys": keys, "taps": taps, "use": use_down, "look": look_down, "mouse": [GFX.MOUSEX(), GFX.MOUSEY()], "pad": ReadPad()}
+ENDFUNC
+
+' A stick past the dead zone, rescaled to 0..1 and bent by the curve, in
+' its own direction.
+EXPORT FUNC STICK(xy AS ARRAY) AS ARRAY
+    DIM x AS DOUBLE = CLAMP(xy[0] * 1.0, -1, 1)
+    DIM y AS DOUBLE = CLAMP(xy[1] * 1.0, -1, 1)
+    DIM size AS DOUBLE = SQR(x * x + y * y)
+    IF size <= dead_zone ORELSE size = 0 THEN RETURN [0.0, 0.0]
+    DIM reach AS DOUBLE = MIN([1, (size - dead_zone) / (1 - dead_zone)]) ^ curve_power
+    RETURN [x / size * reach, y / size * reach]
+ENDFUNC
+
+FUNC Command(kind$ AS STRING, player AS INTEGER, frame AS INTEGER) AS MAP
+    RETURN {"cmd": kind$, "player": player, "frame": frame}
+ENDFUNC
+
+' Build commands for a belt dragged from (u0, v0) to (u1, v1): a straight
+' line along the longer axis, flowing from the first cell to the last.
+EXPORT FUNC BELT_LINE(part$ AS STRING, u0 AS INTEGER, v0 AS INTEGER, u1 AS INTEGER, v1 AS INTEGER, rot AS INTEGER, player AS INTEGER, frame AS INTEGER) AS ARRAY
+    DIM k AS INTEGER
+    DIM du AS INTEGER = u1 - u0
+    DIM dv AS INTEGER = v1 - v0
+    DIM n AS INTEGER = MAX([ABS(du), ABS(dv)])
+    DIM su AS INTEGER = 0
+    DIM sv AS INTEGER = 0
+    DIM way AS INTEGER = rot
+    IF n > 0 ANDALSO ABS(du) >= ABS(dv) THEN
+        su = SGN(du)
+        way = IIF(du > 0, 0, 2)
+    ELSEIF n > 0 THEN
+        sv = SGN(dv)
+        way = IIF(dv > 0, 1, 3)
+    ENDIF
+    DIM out AS ARRAY = []
+    FOR k = 0 TO n
+        DIM c AS MAP = Command("build", player, frame)
+        c{"part"} = part$
+        c{"u"} = u0 + k * su
+        c{"v"} = v0 + k * sv
+        c{"rot"} = way
+        out = APPEND(out, [c])
+    NEXT k
+    RETURN out
+ENDFUNC
+
+FUNC Slot(pressed AS MAP) AS INTEGER
+    DIM n AS INTEGER
+    FOR n = 1 TO 9
+        IF pressed{"slot" + STR$(n)} THEN RETURN n
+    NEXT n
+    RETURN 0
+ENDFUNC
+
+' The next unlocked part after the current one in direction way (1 or -1),
+' "" when none is unlocked.
+FUNC NextPart$(current$ AS STRING, way AS INTEGER) AS STRING
+    DIM n AS INTEGER = LEN(part_ids)
+    IF n = 0 THEN RETURN ""
+    DIM at AS INTEGER = FIND_IN_ARRAY(part_ids, current$)
+    IF at < 0 THEN at = IIF(way > 0, -1, 0)
+    DIM k AS INTEGER
+    FOR k = 1 TO n
+        DIM i AS INTEGER = ((at + way * k) MOD n + n) MOD n
+        IF EKECON.UNLOCKED(part_ids[i]) THEN RETURN part_ids[i]
+    NEXT k
+    RETURN ""
+ENDFUNC
+
+FUNC PadHeld(held AS MAP, action$ AS STRING) AS INTEGER
+    DIM name$ AS STRING
+    IF NOT MAP.EXISTS(PAD_BINDINGS, action$) THEN RETURN FALSE
+    FOR EACH name$ IN PAD_BINDINGS{action$}
+        IF MAP.EXISTS(held, LCASE$(name$)) THEN RETURN TRUE
+    NEXT name$
+    RETURN FALSE
+ENDFUNC
+
+' Turns one frame of raw input (READ_DEVICES' map; "taps" and "pad" may be
+' left out) into intent, commands and UI state. POLL is READ_DEVICES then
+' this; tests and other front ends call it directly.
+EXPORT FUNC TRANSLATE(frame AS INTEGER, player AS INTEGER, dev AS MAP, aim AS MAP) AS MAP
+    DIM action$ AS STRING
+    DIM name$ AS STRING
+    DIM s AS MAP = Sheet(player)
+    DIM pad AS MAP = dev{"pad"} ?? Neutral()
+    DIM held AS MAP = {}
+    FOR EACH name$ IN pad{"held"} ?? []
+        held{LCASE$(name$)} = TRUE
+    NEXT name$
+    DIM given AS MAP = dev{"keys"} ?? {}
+    DIM taps AS MAP = dev{"taps"} ?? {}
+    DIM prev AS MAP = s{"prev"}
+    DIM keys AS MAP = {}
+    DIM pressed AS MAP = {}
+    FOR EACH action$ IN MAP.KEYS(BINDINGS)
+        keys{action$} = (given{action$} ?? FALSE) ORELSE PadHeld(held, action$)
+        pressed{action$} = (keys{action$} ANDALSO NOT prev{action$}) ORELSE (taps{action$} ?? FALSE)
+    NEXT action$
+    DIM hit AS INTEGER = aim{"hit"} ?? FALSE
+    DIM cmds AS ARRAY = []
+    s{"hint"} = ""
+
+    ' looking: keys, the mouse with the right button, the right stick
+    DIM turn AS DOUBLE = (IIF(keys{"turn_right"}, 1, 0) - IIF(keys{"turn_left"}, 1, 0)) * TURN_SPEED * DT
+    DIM tilt AS DOUBLE = (IIF(keys{"tilt_up"}, 1, 0) - IIF(keys{"tilt_down"}, 1, 0)) * TILT_SPEED * DT
+    DIM mouse AS ARRAY = dev{"mouse"} ?? [0, 0]
+    IF dev{"look"} ?? FALSE THEN
+        IF s{"look"} THEN
+            turn = turn + (mouse[0] - s{"anchor"}[0]) * MOUSE_TURN * mouse_sens
+            tilt = tilt - (mouse[1] - s{"anchor"}[1]) * MOUSE_TILT * mouse_sens * mouse_flip
+        ENDIF
+        s{"anchor"} = [mouse[0], mouse[1]]
+    ENDIF
+    DIM look AS ARRAY = STICK(pad{"look"} ?? [0, 0])
+    turn = turn + look[0] * PAD_TURN * pad_sens * DT
+    tilt = tilt - look[1] * PAD_TILT * pad_sens * pad_flip * DT
+
+    ' the end screen: it opens when the task is finished and stays until
+    ' continue; while it is open only its two buttons act
+    s{"pause_pick"} = ""
+    s{"end_pick"} = ""
+    DIM pointer AS INTEGER = (dev{"use"} ?? FALSE) ORELSE PadHeld(held, "use")
+    DIM tapped AS INTEGER = pointer ANDALSO NOT s{"use"}
+    DIM was_pad AS MAP = s{"dpad"}
+    DIM pad_now AS MAP = {}
+    DIM pad_hit AS MAP = {}
+    FOR EACH name$ IN DPAD
+        pad_now{name$} = MAP.EXISTS(held, name$)
+        pad_hit{name$} = pad_now{name$} ANDALSO NOT (was_pad{name$} ?? FALSE)
+    NEXT name$
+    s{"dpad"} = pad_now
+    IF NOT s{"end"} ANDALSO NOT s{"end_done"} ANDALSO EKCMD.FINISHED() THEN
+        s{"end"} = TRUE
+        s{"end_cursor"} = 0
+        s{"pause"} = FALSE
+        s{"shop"} = FALSE
+        s{"overview"} = FALSE
+        s{"drag"} = []
+        RETURN Frozen(s, player, keys, pointer, dev)
+    ENDIF
+    IF s{"end"} THEN
+        DIM to_left AS INTEGER = pressed{"turn_left"} ORELSE pressed{"left"} ORELSE pressed{"tilt_up"} ORELSE pressed{"forward"} ORELSE pressed{"shop_up"} ORELSE pad_hit{"left"} ORELSE pad_hit{"up"}
+        DIM to_right AS INTEGER = pressed{"turn_right"} ORELSE pressed{"right"} ORELSE pressed{"tilt_down"} ORELSE pressed{"back"} ORELSE pressed{"shop_down"} ORELSE pad_hit{"right"} ORELSE pad_hit{"down"}
+        IF to_left THEN s{"end_cursor"} = 0
+        IF to_right THEN s{"end_cursor"} = 1
+        DIM choice AS INTEGER = -1
+        IF pressed{"slot1"} THEN
+            choice = 0
+        ELSEIF pressed{"slot2"} THEN
+            choice = 1
+        ELSEIF pressed{"shop_buy"} ORELSE tapped THEN
+            choice = s{"end_cursor"}
+        ENDIF
+        IF choice >= 0 THEN
+            s{"end_cursor"} = choice
+            s{"end_pick"} = END_ROWS[choice]
+            IF choice = 0 THEN
+                s{"end"} = FALSE
+                s{"end_done"} = TRUE
+            ENDIF
+        ENDIF
+        RETURN Frozen(s, player, keys, pointer, dev)
+    ENDIF
+
+    ' the pause menu: Escape with nothing open opens it, Escape closes it;
+    ' while it is open only its rows act
+    DIM opens AS INTEGER = pressed{"back_out"} ANDALSO NOT s{"pause"} ANDALSO NOT s{"shop"} ANDALSO NOT pressed{"shop"} ANDALSO NOT s{"overview"} ANDALSO LEN(s{"drag"}) = 0 ANDALSO NOT s{"build_mode"}
+    IF s{"pause"} ORELSE opens THEN
+        IF opens THEN
+            s{"pause"} = TRUE
+            s{"pause_cursor"} = 0
+        ELSEIF pressed{"back_out"} THEN
+            s{"pause"} = FALSE
+        ELSE
+            IF pressed{"shop_up"} ORELSE pressed{"forward"} ORELSE pressed{"tilt_up"} THEN s{"pause_cursor"} = MAX([0, s{"pause_cursor"} - 1])
+            IF pressed{"shop_down"} ORELSE pressed{"back"} ORELSE pressed{"tilt_down"} THEN s{"pause_cursor"} = MIN([LEN(PAUSE_ROWS) - 1, s{"pause_cursor"} + 1])
+            DIM row AS INTEGER = -1
+            DIM k AS INTEGER
+            FOR k = 1 TO LEN(PAUSE_ROWS)
+                IF row < 0 ANDALSO pressed{"slot" + STR$(k)} THEN row = k - 1
+            NEXT k
+            IF row < 0 ANDALSO (pressed{"shop_buy"} ORELSE tapped) THEN row = s{"pause_cursor"}
+            IF row >= 0 THEN
+                s{"pause_cursor"} = row
+                s{"pause_pick"} = PAUSE_ROWS[row]
+                IF row = 0 THEN s{"pause"} = FALSE
+            ENDIF
+        ENDIF
+        RETURN Frozen(s, player, keys, pointer, dev)
+    ENDIF
+
+    ' modes: shop, view, Escape, then (outside the shop) build mode and part
+    DIM was_shop AS INTEGER = s{"shop"}
+    DIM was_build AS INTEGER = s{"build_mode"}
+    DIM was_part$ AS STRING = s{"part"}
+    DIM was_view$ AS STRING = s{"view"}
+    IF pressed{"shop"} THEN s{"shop"} = NOT s{"shop"}
+    IF s{"shop"} THEN s{"overview"} = FALSE
+    IF pressed{"overview"} ANDALSO NOT was_shop ANDALSO NOT s{"shop"} THEN s{"overview"} = NOT s{"overview"}
+    IF pressed{"view"} THEN s{"view"} = IIF(s{"view"} = "worker", "tool", "worker")
+    IF pressed{"back_out"} ANDALSO was_shop = s{"shop"} THEN
+        IF s{"shop"} THEN
+            s{"shop"} = FALSE
+        ELSEIF s{"overview"} THEN
+            s{"overview"} = FALSE
+        ELSEIF LEN(s{"drag"}) > 0 THEN
+            s{"drag"} = []
+        ELSEIF s{"build_mode"} THEN
+            s{"build_mode"} = FALSE
+        ENDIF
+    ENDIF
+    DIM in_shop AS INTEGER = was_shop ANDALSO s{"shop"}
+    DIM in_world AS INTEGER = NOT was_shop ANDALSO NOT s{"shop"}
+    DIM n AS INTEGER = Slot(pressed)
+
+    IF in_shop THEN
+        IF pressed{"shop_up"} THEN s{"cursor"} = MAX([0, s{"cursor"} - 1])
+        IF pressed{"shop_down"} THEN s{"cursor"} = MIN([MAX([0, LEN(upgrade_ids) - 1]), s{"cursor"} + 1])
+        DIM pick AS INTEGER = 0
+        IF n > 0 THEN
+            IF n <= LEN(upgrade_ids) THEN
+                pick = n
+            ELSE
+                s{"hint"} = "no upgrade " + STR$(n)
+            ENDIF
+        ELSEIF pressed{"shop_buy"} ANDALSO LEN(upgrade_ids) > 0 THEN
+            pick = s{"cursor"} + 1
+        ENDIF
+        IF pick > 0 THEN
+            DIM b AS MAP = Command("buy", player, frame)
+            b{"upgrade"} = upgrade_ids[pick - 1]
+            cmds = APPEND(cmds, [b])
+        ENDIF
+    ELSEIF in_world THEN
+        IF pressed{"build_mode"} THEN
+            s{"build_mode"} = NOT s{"build_mode"}
+            s{"drag"} = []
+        ENDIF
+        IF n > 0 THEN
+            IF n > LEN(part_ids) THEN
+                s{"hint"} = "no part " + STR$(n)
+            ELSEIF NOT EKECON.UNLOCKED(part_ids[n - 1]) THEN
+                s{"hint"} = "locked: " + part_ids[n - 1]
+            ELSE
+                s{"part"} = part_ids[n - 1]
+                s{"build_mode"} = TRUE
+            ENDIF
+        ELSEIF pressed{"part_next"} ORELSE pressed{"part_prev"} THEN
+            DIM next$ AS STRING = NextPart$(s{"part"}, IIF(pressed{"part_next"}, 1, -1))
+            IF next$ = "" THEN
+                s{"hint"} = "no part unlocked"
+            ELSE
+                s{"part"} = next$
+                s{"build_mode"} = TRUE
+            ENDIF
+        ENDIF
+    ENDIF
+    IF s{"build_mode"} ORELSE s{"shop"} THEN s{"tool_on"} = FALSE
+    IF s{"shop"} THEN s{"drag"} = []
+
+    ' the left button (or the pad's use): a click on a frame that changed the
+    ' mode waits one frame; a button held from the shop waits for its release
+    DIM down AS INTEGER = (dev{"use"} ?? FALSE) ORELSE PadHeld(held, "use")
+    IF s{"shop"} ANDALSO down THEN s{"held_from_shop"} = TRUE
+    IF NOT down THEN s{"held_from_shop"} = FALSE
+    DIM working AS INTEGER = down ANDALSO NOT s{"held_from_shop"}
+    DIM click AS INTEGER = (working ANDALSO NOT s{"use"}) ORELSE s{"buffered"}
+    s{"buffered"} = FALSE
+    DIM switched AS INTEGER = was_shop <> s{"shop"} ORELSE was_build <> s{"build_mode"} ORELSE was_part$ <> s{"part"} ORELSE was_view$ <> s{"view"}
+    IF switched ANDALSO click ANDALSO NOT s{"shop"} THEN
+        s{"buffered"} = TRUE
+        click = FALSE
+    ENDIF
+
+    IF in_world THEN
+        IF pressed{"rotate"} THEN s{"rot"} = (s{"rot"} + 1) MOD 4
+        IF pressed{"remove"} ANDALSO s{"build_mode"} ANDALSO hit THEN
+            DIM r AS MAP = Command("remove", player, frame)
+            r{"u"} = aim{"u"}
+            r{"v"} = aim{"v"}
+            cmds = APPEND(cmds, [r])
+        ENDIF
+        IF NOT s{"build_mode"} THEN
+            DIM tool AS INTEGER = working ORELSE click
+            IF tool_toggles THEN
+                IF click THEN s{"tool_on"} = NOT s{"tool_on"}
+                tool = s{"tool_on"}
+            ENDIF
+            IF tool ANDALSO hit ANDALSO NOT switched THEN
+                DIM w AS MAP = Command("use_tool", player, frame)
+                w{"x"} = aim{"x"}
+                w{"z"} = aim{"z"}
+                cmds = APPEND(cmds, [w])
+            ENDIF
+        ELSEIF s{"part"} = "" THEN
+            IF click THEN s{"hint"} = "choose a part with 1..9"
+        ELSEIF part_kinds[FIND_IN_ARRAY(part_ids, s{"part"})] = "belt" THEN
+            IF click ANDALSO hit THEN s{"drag"} = [aim{"u"}, aim{"v"}, aim{"u"}, aim{"v"}]
+            IF hit ANDALSO (working ORELSE s{"use"}) ANDALSO LEN(s{"drag"}) = 4 THEN s{"drag"} = [s{"drag"}[0], s{"drag"}[1], aim{"u"}, aim{"v"}]
+            IF NOT working ANDALSO LEN(s{"drag"}) = 4 ANDALSO NOT s{"buffered"} THEN
+                DIM d AS ARRAY = s{"drag"}
+                cmds = APPEND(cmds, BELT_LINE(s{"part"}, d[0], d[1], d[2], d[3], s{"rot"}, player, frame))
+                s{"drag"} = []
+            ENDIF
+        ELSEIF click ANDALSO hit THEN
+            DIM c AS MAP = Command("build", player, frame)
+            c{"part"} = s{"part"}
+            c{"u"} = aim{"u"}
+            c{"v"} = aim{"v"}
+            c{"rot"} = s{"rot"}
+            cmds = APPEND(cmds, [c])
+        ENDIF
+    ENDIF
+
+    ' walking: keys and the left stick
+    DIM move AS ARRAY = STICK(pad{"move"} ?? [0, 0])
+    DIM forward AS DOUBLE = CLAMP(IIF(keys{"forward"}, 1, 0) - IIF(keys{"back"}, 1, 0) - move[1], -1, 1)
+    DIM strafe AS DOUBLE = CLAMP(IIF(keys{"right"}, 1, 0) - IIF(keys{"left"}, 1, 0) + move[0], -1, 1)
+    DIM running AS BOOLEAN = keys{"run"}
+    IF run_toggles THEN
+        IF pressed{"run"} THEN s{"run_on"} = NOT s{"run_on"}
+        running = s{"run_on"}
+    ENDIF
+
+    s{"prev"} = keys
+    s{"use"} = working
+    s{"look"} = dev{"look"} ?? FALSE
+    sheets{"p" + STR$(player)} = s
+    DIM intent AS MAP = {"forward": forward, "strafe": strafe, "turn": turn, "tilt": tilt, "jump": pressed{"jump"}, "run": running}
+    RETURN {"intent": intent, "commands": cmds, "ui": UI(player)}
+ENDFUNC
+
+' A frame in a menu: nothing of the world acts, the keys and the button
+' are taken as seen, so nothing held acts once the menu closes.
+FUNC Frozen(s AS MAP, player AS INTEGER, keys AS MAP, pointer AS INTEGER, dev AS MAP) AS MAP
+    s{"prev"} = keys
+    s{"use"} = pointer
+    s{"held_from_shop"} = pointer
+    s{"buffered"} = FALSE
+    s{"look"} = dev{"look"} ?? FALSE
+    sheets{"p" + STR$(player)} = s
+    DIM still AS MAP = {"forward": 0.0, "strafe": 0.0, "turn": 0.0, "tilt": 0.0, "jump": FALSE, "run": FALSE}
+    RETURN {"intent": still, "commands": [], "ui": UI(player)}
+ENDFUNC
+
+EXPORT FUNC POLL(frame AS INTEGER, player AS INTEGER, aim AS MAP) AS MAP
+    RETURN TRANSLATE(frame, player, READ_DEVICES(), aim)
+ENDFUNC
+
+EXPORT FUNC UI(player AS INTEGER) AS MAP
+    DIM s AS MAP = Sheet(player)
+    RETURN {"build_mode": s{"build_mode"}, "part": s{"part"}, "rot": s{"rot"}, "view": s{"view"}, "shop": s{"shop"}, "cursor": s{"cursor"}, "drag": Copy(s{"drag"}), "hint": s{"hint"}, "run": s{"run_on"}, "tool_on": s{"tool_on"}, "upgrades": Copy(upgrade_ids), "parts": Copy(part_ids), "pause": s{"pause"}, "pause_cursor": s{"pause_cursor"}, "pause_pick": s{"pause_pick"}, "end": s{"end"}, "end_cursor": s{"end_cursor"}, "end_pick": s{"end_pick"}, "overview": s{"overview"}}
+ENDFUNC
+
+' The presentation state of every player (keys seen last frame, build
+' mode, part, rotation, view, shop, drag, mouse anchor), for a loop that
+' saves and resumes itself.
+EXPORT FUNC SNAPSHOT() AS MAP
+    RETURN Copy(sheets)
+ENDFUNC
+
+EXPORT SUB RESTORE(s AS MAP)
+    sheets = Copy(s)
+ENDSUB
+
+' The key binding table, for a help overlay or rebinding.
+EXPORT FUNC BINDINGS_TABLE() AS MAP
+    RETURN Copy(BINDINGS)
+ENDFUNC
+
+' The pad binding table.
+EXPORT FUNC PAD_TABLE() AS MAP
+    RETURN Copy(PAD_BINDINGS)
+ENDFUNC
+
+' Gives action$ new keys, checked as settings are; throws the error.
+EXPORT SUB REBIND(action$ AS STRING, keys AS ARRAY)
+    IF NOT MAP.EXISTS(DEFAULT_KEYS, action$) THEN THROW "EKINPUT.REBIND: unknown action " + action$
+    DIM s AS MAP = Copy(settings)
+    DIM keys_now AS MAP = s{"keys"}
+    keys_now{action$} = Copy(keys)
+    s{"keys"} = keys_now
+    DIM err$ AS STRING = SET_SETTINGS(s)
+    IF err$ <> "" THEN THROW "EKINPUT.REBIND: " + err$
+ENDSUB
+
+' Turning speeds (with the sensitivities of the settings) and the frame
+' time the intent is computed with.
+EXPORT FUNC TUNING() AS MAP
+    RETURN {"dt": DT, "turn_speed": TURN_SPEED, "tilt_speed": TILT_SPEED, "mouse_turn": MOUSE_TURN * mouse_sens, "mouse_tilt": MOUSE_TILT * mouse_sens, "mouse_invert_y": mouse_flip < 0, "pad_turn": PAD_TURN * pad_sens, "pad_tilt": PAD_TILT * pad_sens, "pad_invert_y": pad_flip < 0, "deadzone": dead_zone, "curve": curve_power}
+ENDFUNC

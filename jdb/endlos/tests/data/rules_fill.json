@@ -1,0 +1,35 @@
+{
+  "id": "rules-fill",
+  "title": "Regeltest: fuellen",
+  "mode": "fill",
+  "field": {"cells": [16, 16], "cell_size": 0.5, "total": 2000, "distribution": "noise", "seed": 7},
+  "materials": [
+    {"id": "dust",   "name": "Staub", "value": 1.0, "color": [190, 180, 160], "share": 0.9},
+    {"id": "pebble", "name": "Kiesel", "value": 2.0, "color": [110, 110, 120], "share": 0.1},
+    {"id": "bale",   "name": "Staubballen", "value": 150, "color": [150, 140, 120], "share": 0, "units": 100}
+  ],
+  "tool": {"name": "Zahnbuerste", "radius": 0.6, "rate": 30, "capacity": 50, "reach": 3},
+  "depots": [
+    {"id": "depot", "name": "Annahme", "position": [6, 0, 0], "size": [3, 2, 3]},
+    {"id": "north", "name": "Nordlager", "position": [0, 0, -7], "size": [2, 2, 2]}
+  ],
+  "parts": [
+    {"id": "collector", "name": "Sammler", "kind": "collector", "price": 25, "footprint": [2, 2], "radius": 2, "rate": 40, "capacity": 30, "unlock": "up-collector"},
+    {"id": "belt",      "name": "Band", "kind": "belt",      "price": 2,  "footprint": [1, 1], "speed": 1.0, "unlock": "up-collector"},
+    {"id": "sorter",    "name": "Sortierer", "kind": "sorter",    "price": 40, "footprint": [2, 1], "rate": 60, "filter": "pebble", "unlock": "up-sorter"}
+  ],
+  "refund": 0.5,
+  "upgrades": [
+    {"id": "up-broom",     "name": "Besen", "price": 20, "sets": {"tool.radius": 1.0, "tool.rate": 80, "tool.capacity": 100}},
+    {"id": "up-collector", "name": "Sammler bauen", "price": 30, "requires": "up-broom", "sets": {"parts.collector.rate": 60}},
+    {"id": "up-sorter",    "name": "Sortierer bauen", "price": 400, "requires": "up-collector"}
+  ],
+  "spawn": [[0, 0], [1, 0]],
+  "prebuilt": [
+    {"part": "collector", "u": 8, "v": 8, "rot": 0},
+    {"part": "belt", "u": 10, "v": 9, "rot": 0},
+    {"part": "belt", "u": 11, "v": 9, "rot": 0},
+    {"part": "belt", "u": 12, "v": 9, "rot": 0},
+    {"part": "belt", "u": 13, "v": 9, "rot": 0}
+  ]
+}

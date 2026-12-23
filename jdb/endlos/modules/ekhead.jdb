@@ -1,0 +1,567 @@
+' ekhead.jdb - a headless stand-in for the view's game loop, for tests that
+' play through the input. Frame order as EKLOOP.STEP_FRAME: the input of
+' every local player (TAPE.FRAME, then EKINPUT.POLL for player 0 and
+' EKINPUT.TRANSLATE with a second device for the others), intent to pose,
+' a walk command per player whose pose changed, the delivers of players who
+' walked into a depot, the delivers every 15th frame of players standing in
+' one (each only when EKCMD.WOULD_DELIVER says it changes anything), the
+' other commands in player order, EKCMD.TICK, then the aim of every player
+' for the next frame, held within the tool's reach outside build mode as
+' the view's loop holds it, then the lift of every drawn body (EKWALK.LIFT),
+' which the eyes and the worker's shoulder take for the next frame. A
+' kinematic walker stands in for PHYSICS: a capsule of WALKER metres that
+' machines, the depots' back walls and an indoor room's stops
+' (EKMODEL.ROOM_INFO, the boxes the view makes static bodies of) stop (it
+' slides along them) and that
+' climbs onto the deck of a belt it touches and drops off its edge along
+' the curves the view's figure takes, measured at walking speed (UP_Y,
+' DOWN_Y, shares of the deck height; while it climbs it walks at SLOW_K of
+' its pace). Dirt carries no collider in the view, so the walker stands on
+' the floor (y = 0) over it. The dirt surface (EKFIELD.HEIGHT_AT) under the
+' eye ray stands in for SCENE.PICK.
+'
+'   EKHEAD.INIT(task, 2)                  ' EKCMD, EKINPUT and TAPE.BOT
+'   EKHEAD.FEED({"keys": ["W"], "left": TRUE, "right": TRUE, "mouse": [12, 0]})
+'   EKHEAD.FEED_PLAYER(1, {"keys": ["S"]})   ' a second device for player 1
+'   EKHEAD.PLAY()                         ' one frame
+'   PRINT EKHEAD.AIM(0)                   ' {"hit", "x", "z", "u", "v"} for the next frame
+'
+' Player 0's keys and buttons go through TAPE, so they are what GFX reads.
+' TAPE is one keyboard and one mouse; every other player is a device of
+' its own (a pad in a real game) whose keys EKINPUT gets as a device map.
+'
+' Walking: forward and strafe of the intent at 3 m/s (5.2 m/s running),
+' at once and without inertia. Turning: turn > 0 turns right, tilt > 0
+' looks up, both in radians of this frame as EKINPUT gives them; the view
+' faces [-SIN(yaw), 0, -COS(yaw)]. The eye stands EYE metres above the
+' player's position.
+
+EXPORT MODULE EKHEAD
+IMPORT EKCMD, EKINPUT, EKBUILD, EKTOOL, EKFIELD, EKMODEL
+
+DIM DT AS DOUBLE = 1 / 60
+DIM WALK_SPEED AS DOUBLE = 3.0
+DIM RUN_SPEED AS DOUBLE = 5.2
+DIM EYE AS DOUBLE = 1.6
+DIM PITCH_MIN AS DOUBLE = -1.25
+DIM PITCH_MAX AS DOUBLE = 0.55
+DIM DELIVER_EVERY AS INTEGER = 15
+DIM MOVED AS DOUBLE = 0.00001
+DIM BUTTON_USE AS INTEGER = 1
+DIM BUTTON_LOOK AS INTEGER = 3
+DIM WALKER AS DOUBLE = 0.32
+DIM BELT_SHRINK AS DOUBLE = 0.02
+DIM DECK_NEAR AS DOUBLE = 0.5
+DIM DECK_FAR AS DOUBLE = 10.0
+DIM SKIN AS DOUBLE = 0.02
+DIM TOUCH_IN AS DOUBLE = 0.0063
+DIM UP_D AS ARRAY = [0.0, 0.0063, 0.0563, 0.1063, 0.1321, 0.1633, 0.1992, 0.2395, 0.284, 0.32]
+DIM UP_Y AS ARRAY = [0.0, 0.2222, 0.5056, 0.6794, 0.7531, 0.8216, 0.8844, 0.9378, 0.9788, 1.0]
+DIM DOWN_E AS ARRAY = [0.0, 0.0011, 0.0511, 0.1011, 0.1511, 0.2011, 0.2511, 0.3011, 0.3511]
+DIM DOWN_Y AS ARRAY = [1.0, 0.9997, 0.9584, 0.9497, 0.8253, 0.8169, 0.5559, 0.3122, 0.0]
+DIM SLOW_D AS ARRAY = [0.0563, 0.1063, 0.1321, 0.1633, 0.1992, 0.2395, 0.284, 0.3316, 0.3811]
+DIM SLOW_K AS ARRAY = [1.0, 0.516, 0.624, 0.718, 0.806, 0.89, 0.952, 0.99, 1.0]
+DIM WALL_THICK AS DOUBLE = 0.4
+DIM SURFACE_PASSES AS INTEGER = 2
+DIM WORKER_NEAR AS DOUBLE = 0.3
+DIM WORKER_LEVEL AS DOUBLE = -0.05
+DIM FOOT_SIDE AS DOUBLE = 0.14
+DIM LIFT_RATE AS DOUBLE = 12
+DIM LIFT_SNAP AS DOUBLE = 0.0005
+
+DIM task AS MAP = {}
+DIM n_players AS INTEGER = 1
+DIM at_frame AS INTEGER = 0
+DIM poses AS ARRAY = []
+DIM sent AS ARRAY = []
+DIM aims AS ARRAY = []
+DIM lifts AS ARRAY = []
+DIM inside AS ARRAY = []
+DIM devices AS ARRAY = []
+DIM held_keys AS ARRAY = []
+DIM held_left AS INTEGER = 0
+DIM held_right AS INTEGER = 0
+DIM mouse_at AS ARRAY = [0, 0]
+DIM last AS MAP = {}
+DIM stops AS ARRAY = []
+DIM room_key$ AS STRING = ""
+
+FUNC Copy(v AS VARIANT) AS VARIANT
+    RETURN JSON.PARSE(JSON.STRINGIFY$(v))
+ENDFUNC
+
+SUB StartTape()
+    IF TAPE.INFO(){"mode"} <> "off" THEN
+        DIM made AS INTEGER = TAPE.STOP()
+    ENDIF
+    TAPE.BOT()
+    held_keys = []
+    held_left = 0
+    held_right = 0
+    mouse_at = [0, 0]
+ENDSUB
+
+' The stops of the task's room as the view builds them, [x0, y0, z0, x1, y1,
+' z1] each; none outdoors. The room is built once per task and build area.
+SUB ReadRoom()
+    DIM key$ AS STRING = JSON.STRINGIFY$([task, EKBUILD.ORIGIN(), EKBUILD.SIZE()])
+    IF key$ = room_key$ ANDALSO (LEN(stops) = 0 ORELSE MAP.SIZE(EKMODEL.ROOM_INFO()) > 0) THEN EXITSUB
+    EKMODEL.SETUP(task)
+    stops = []
+    IF EKMODEL.SETTING$() = "indoor" THEN
+        DIM y AS MAP = EKMODEL.YARD(task, EKBUILD.ORIGIN(), EKBUILD.SIZE())
+        stops = EKMODEL.ROOM_INFO(){"stops"} ?? []
+    ENDIF
+    room_key$ = key$
+ENDSUB
+
+' A device with nothing pressed.
+FUNC Idle() AS MAP
+    DIM keys AS MAP = {}
+    DIM action$ AS STRING
+    FOR EACH action$ IN MAP.KEYS(EKINPUT.BINDINGS_TABLE())
+        keys{action$} = FALSE
+    NEXT action$
+    RETURN {"keys": keys, "use": FALSE, "look": FALSE, "mouse": [0, 0]}
+ENDFUNC
+
+' The depot whose zone holds (x, z), "" when none: EKCMD's rule.
+EXPORT FUNC DEPOT_AT$(x AS DOUBLE, z AS DOUBLE)
+    RETURN EKCMD.ZONE_AT(x, z)
+ENDFUNC
+
+' The ground point ahead of a pose: where the ray from high metres over the
+' feet, along yaw and pitch, meets the dirt surface EKFIELD.HEIGHT_AT, found
+' as EKVIEW.AIM finds it: the floor, then SURFACE_PASSES times the height
+' found at the last point. With high = EYE it is the middle of the screen.
+FUNC GroundAim(pose AS MAP, high AS DOUBLE) AS MAP
+    DIM pos AS ARRAY = pose{"pos"}
+    DIM yaw AS DOUBLE = pose{"yaw"}
+    DIM pitch AS DOUBLE = pose{"pitch"}
+    DIM dy AS DOUBLE = SIN(pitch)
+    IF dy > -0.000001 THEN RETURN {"hit": FALSE, "x": 0.0, "z": 0.0, "u": -1, "v": -1}
+    DIM ground AS DOUBLE = 0.0
+    DIM x AS DOUBLE = 0.0
+    DIM z AS DOUBLE = 0.0
+    DIM k AS INTEGER
+    FOR k = 0 TO SURFACE_PASSES
+        IF k > 0 THEN ground = EKFIELD.HEIGHT_AT(x, z)
+        DIM reach AS DOUBLE = MAX([0.0, pos[1] + high - ground]) / -dy * COS(pitch)
+        x = pos[0] - SIN(yaw) * reach
+        z = pos[2] - COS(yaw) * reach
+    NEXT k
+    DIM cell AS ARRAY = EKBUILD.CELL_AT(x, z)
+    RETURN {"hit": cell[0] >= 0, "x": x, "z": z, "y": ground, "u": cell[0], "v": cell[1]}
+ENDFUNC
+
+' The tool aim of the worker view (EKLOOP's WorkerAim): the camera's point
+' while it lies WORKER_NEAR or more in front of the feet and within reach,
+' else, looking down, the point the worker's own ray meets: from the
+' shoulder of the working stance along yaw, tilted by pitch.
+FUNC WorkerAim(pose AS MAP, cam AS MAP, reach AS DOUBLE) AS MAP
+    DIM fx AS DOUBLE = -SIN(pose{"yaw"})
+    DIM fz AS DOUBLE = -COS(pose{"yaw"})
+    IF cam{"hit"} THEN
+        DIM dx AS DOUBLE = cam{"x"} - pose{"pos"}[0]
+        DIM dz AS DOUBLE = cam{"z"} - pose{"pos"}[2]
+        IF dx * fx + dz * fz >= WORKER_NEAR ANDALSO SQR(dx * dx + dz * dz) <= reach THEN RETURN cam
+    ENDIF
+    IF pose{"pitch"} >= WORKER_LEVEL THEN RETURN cam
+    DIM own AS MAP = GroundAim(pose, lifts[0] + EKTOOL.SHOULDER(0))
+    IF own{"hit"} THEN RETURN own
+    RETURN cam
+ENDFUNC
+
+' The aim of player p for the next frame as the view's loop makes it: the
+' worker ray for player 0 in the worker view, then AIM_WITHIN EKTOOL.REACH
+' outside build mode.
+' The height of the field's surface as the view draws it at (x, z)
+' (EKVIEW.GROUND_AT): a point less than 2 cm beyond the field's border
+' counts as on its edge, farther out is 0.
+FUNC GroundAt(x AS DOUBLE, z AS DOUBLE) AS DOUBLE
+    DIM dims AS ARRAY = EKFIELD.DIMS()
+    DIM fx0 AS DOUBLE = dims[3]
+    DIM fz0 AS DOUBLE = dims[4]
+    DIM fx1 AS DOUBLE = fx0 + dims[0] * dims[2] - 0.000001
+    DIM fz1 AS DOUBLE = fz0 + dims[1] * dims[2] - 0.000001
+    IF x < fx0 - 0.02 ORELSE z < fz0 - 0.02 ORELSE x > fx1 + 0.02 ORELSE z > fz1 + 0.02 THEN RETURN 0
+    RETURN EKFIELD.HEIGHT_AT(CLAMP(x, fx0, fx1), CLAMP(z, fz0, fz1))
+ENDFUNC
+
+' The lift of player p's drawn body after this frame, as EKWALK.ANIMATE
+' eases it: towards the highest surface under the middle and the two feet
+' (FOOT_SIDE along the right), above the figure, at LIFT_RATE per second.
+FUNC Lifted(p AS INTEGER) AS DOUBLE
+    DIM pose AS MAP = poses[p]
+    DIM pos AS ARRAY = pose{"pos"}
+    DIM fs AS ARRAY = [COS(pose{"yaw"}), 0.0, -SIN(pose{"yaw"})] * FOOT_SIDE
+    DIM under AS DOUBLE = MAX([GroundAt(pos[0], pos[2]), GroundAt(pos[0] + fs[0], pos[2] + fs[2]), GroundAt(pos[0] - fs[0], pos[2] - fs[2])])
+    DIM lift_to AS DOUBLE = MAX([under - pos[1], 0.0])
+    DIM lift AS DOUBLE = lifts[p] + (lift_to - lifts[p]) * CLAMP(DT * LIFT_RATE, 0, 1)
+    IF ABS(lift - lift_to) < LIFT_SNAP THEN lift = lift_to
+    RETURN lift
+ENDFUNC
+
+FUNC AimOf(p AS INTEGER) AS MAP
+    DIM ui AS MAP = EKINPUT.UI(p)
+    DIM a AS MAP = GroundAim(poses[p], EYE + lifts[p])
+    IF ui{"build_mode"} ?? FALSE THEN RETURN a
+    DIM reach AS DOUBLE = EKTOOL.REACH(p)
+    IF p = 0 ANDALSO (ui{"view"} ?? "worker") = "worker" THEN a = WorkerAim(poses[p], a, reach)
+    IF NOT a{"hit"} THEN RETURN a
+    DIM pos AS ARRAY = poses[p]{"pos"}
+    DIM dx AS DOUBLE = a{"x"} - pos[0]
+    DIM dz AS DOUBLE = a{"z"} - pos[2]
+    DIM d AS DOUBLE = SQR(dx * dx + dz * dz)
+    IF d <= reach THEN RETURN a
+    DIM x AS DOUBLE = pos[0] + dx * reach / d
+    DIM z AS DOUBLE = pos[2] + dz * reach / d
+    DIM cell AS ARRAY = EKBUILD.CELL_AT(x, z)
+    RETURN {"hit": TRUE, "x": x, "z": z, "y": EKFIELD.HEIGHT_AT(x, z), "u": cell[0], "v": cell[1]}
+ENDFUNC
+
+' TRUE when a machine covers cell (u, v), FALSE for a belt and for no
+' part: belts are low, a walker steps over them.
+FUNC Machine(u AS INTEGER, v AS INTEGER) AS INTEGER
+    DIM kind$ AS STRING = EKBUILD.KIND_AT(u, v)
+    RETURN kind$ <> "" ANDALSO kind$ <> "belt"
+ENDFUNC
+
+' The distance from (x, z) to the box [x0, x1] x [z0, z1] is less than r.
+FUNC Touches(x AS DOUBLE, z AS DOUBLE, r AS DOUBLE, x0 AS DOUBLE, z0 AS DOUBLE, x1 AS DOUBLE, z1 AS DOUBLE) AS INTEGER
+    DIM ex AS DOUBLE = x - CLAMP(x, x0, x1)
+    DIM ez AS DOUBLE = z - CLAMP(z, z0, z1)
+    RETURN ex * ex + ez * ez < r * r
+ENDFUNC
+
+' The value of the curve through the points (xs, ys) at v, held at its ends.
+FUNC Curve(xs AS ARRAY, ys AS ARRAY, v AS DOUBLE) AS DOUBLE
+    IF v <= xs[0] THEN RETURN ys[0]
+    DIM k AS INTEGER
+    FOR k = 1 TO LEN(xs) - 1
+        IF v <= xs[k] THEN RETURN ys[k - 1] + (ys[k] - ys[k - 1]) * (v - xs[k - 1]) / (xs[k] - xs[k - 1])
+    NEXT k
+    RETURN ys[LEN(ys) - 1]
+ENDFUNC
+
+' How far (x, z) lies outside the nearest belt collider, a box of the cell
+' less BELT_SHRINK on each side; below 0 inside one, DECK_FAR with none
+' within DECK_NEAR.
+FUNC DeckGap(x AS DOUBLE, z AS DOUBLE) AS DOUBLE
+    DIM org AS ARRAY = EKBUILD.ORIGIN()
+    DIM size AS ARRAY = EKBUILD.SIZE()
+    DIM best AS DOUBLE = DECK_FAR
+    DIM u AS INTEGER
+    DIM v AS INTEGER
+    FOR u = MAX([0, FLOOR(x - DECK_NEAR - org[0])]) TO MIN([size[0] - 1, FLOOR(x + DECK_NEAR - org[0])])
+        FOR v = MAX([0, FLOOR(z - DECK_NEAR - org[1])]) TO MIN([size[1] - 1, FLOOR(z + DECK_NEAR - org[1])])
+            IF EKBUILD.KIND_AT(u, v) = "belt" THEN
+                DIM x0 AS DOUBLE = org[0] + u + BELT_SHRINK
+                DIM x1 AS DOUBLE = org[0] + u + 1 - BELT_SHRINK
+                DIM z0 AS DOUBLE = org[1] + v + BELT_SHRINK
+                DIM z1 AS DOUBLE = org[1] + v + 1 - BELT_SHRINK
+                DIM ex AS DOUBLE = MAX([x0 - x, 0.0, x - x1])
+                DIM ez AS DOUBLE = MAX([z0 - z, 0.0, z - z1])
+                DIM gap AS DOUBLE
+                IF ex > 0 ORELSE ez > 0 THEN
+                    gap = SQR(ex * ex + ez * ez)
+                ELSE
+                    gap = -MIN([x - x0, x1 - x, z - z0, z1 - z])
+                ENDIF
+                best = MIN([best, gap])
+            ENDIF
+        NEXT v
+    NEXT u
+    RETURN best
+ENDFUNC
+
+' The height the walker climbs to at gap from a deck while it reaches over
+' the edge.
+FUNC Climbed(gap AS DOUBLE) AS DOUBLE
+    RETURN EKMODEL.BELT_HEIGHT() * Curve(UP_D, UP_Y, WALKER - gap)
+ENDFUNC
+
+' The walker's height at gap from a deck after standing at y0: up the
+' climb, or down the drop off the edge, never faster than the figure.
+FUNC DeckHeight(gap AS DOUBLE, y0 AS DOUBLE) AS DOUBLE
+    DIM up AS DOUBLE = Climbed(gap)
+    IF up >= y0 THEN RETURN up
+    RETURN MIN([y0, EKMODEL.BELT_HEIGHT() * Curve(DOWN_E, DOWN_Y, gap)])
+ENDFUNC
+
+' A walker standing at (x, z) touches a cell of a machine or a depot's
+' back wall or a stop of the room, the static boxes of the view; belts it
+' steps over.
+EXPORT FUNC BLOCKED(x AS DOUBLE, z AS DOUBLE) AS INTEGER
+    DIM org AS ARRAY = EKBUILD.ORIGIN()
+    DIM size AS ARRAY = EKBUILD.SIZE()
+    DIM u AS INTEGER
+    DIM v AS INTEGER
+    FOR u = MAX([0, FLOOR(x - WALKER - org[0])]) TO MIN([size[0] - 1, FLOOR(x + WALKER - org[0])])
+        FOR v = MAX([0, FLOOR(z - WALKER - org[1])]) TO MIN([size[1] - 1, FLOOR(z + WALKER - org[1])])
+            IF Machine(u, v) THEN
+                IF Touches(x, z, WALKER, org[0] + u, org[1] + v, org[0] + u + 1, org[1] + v + 1) THEN RETURN TRUE
+            ENDIF
+        NEXT v
+    NEXT u
+    DIM d AS VARIANT
+    FOR EACH d IN task{"depots"}
+        DIM back AS DOUBLE = IIF(d{"position"}[0] < 0, -1, 1)
+        DIM wx AS DOUBLE = d{"position"}[0] + back * (d{"size"}[0] / 2 + 0.15)
+        DIM wz AS DOUBLE = d{"position"}[2]
+        IF Touches(x, z, WALKER, wx - WALL_THICK / 2, wz - d{"size"}[2] / 2, wx + WALL_THICK / 2, wz + d{"size"}[2] / 2) THEN RETURN TRUE
+    NEXT d
+    DIM b AS VARIANT
+    FOR EACH b IN stops
+        IF Touches(x, z, WALKER, b[0], b[2], b[3], b[5]) THEN RETURN TRUE
+    NEXT b
+    RETURN FALSE
+ENDFUNC
+
+' The move from (x0, z0) to (x1, z1) as a figure makes it: whole, else
+' along one axis, else none. A walker that stands in something may move.
+FUNC Moved(x0 AS DOUBLE, z0 AS DOUBLE, x1 AS DOUBLE, z1 AS DOUBLE) AS ARRAY
+    IF NOT BLOCKED(x1, z1) ORELSE BLOCKED(x0, z0) THEN RETURN [x1, z1]
+    IF NOT BLOCKED(x1, z0) THEN RETURN [x1, z0]
+    IF NOT BLOCKED(x0, z1) THEN RETURN [x0, z1]
+    RETURN [x0, z0]
+ENDFUNC
+
+FUNC Drive(pose AS MAP, intent AS MAP) AS MAP
+    DIM yaw AS DOUBLE = pose{"yaw"} - intent{"turn"}
+    DIM pitch AS DOUBLE = CLAMP(pose{"pitch"} + intent{"tilt"}, PITCH_MIN, PITCH_MAX)
+    DIM f AS DOUBLE = intent{"forward"}
+    DIM s AS DOUBLE = intent{"strafe"}
+    DIM size AS DOUBLE = SQR(f * f + s * s)
+    IF size > 1 THEN
+        f = f / size
+        s = s / size
+    ENDIF
+    DIM speed AS DOUBLE = IIF(intent{"run"}, RUN_SPEED, WALK_SPEED) * DT
+    DIM pos AS ARRAY = pose{"pos"} + 0.0
+    DIM gap0 AS DOUBLE = DeckGap(pos[0], pos[2])
+    IF f <> 0 ORELSE s <> 0 THEN
+        DIM mx AS DOUBLE = (-SIN(yaw) * f + COS(yaw) * s) * speed
+        DIM mz AS DOUBLE = (-COS(yaw) * f - SIN(yaw) * s) * speed
+        IF pos[1] > 0 ANDALSO pos[1] < EKMODEL.BELT_HEIGHT() ANDALSO ABS(pos[1] - Climbed(gap0)) < 0.000001 THEN
+            DIM pace AS DOUBLE = Curve(SLOW_D, SLOW_K, WALKER - gap0)
+            mx = mx * pace
+            mz = mz * pace
+        ELSEIF pos[1] = 0 THEN
+            DIM reach_in AS DOUBLE = WALKER - DeckGap(pos[0] + mx, pos[2] + mz)
+            IF reach_in > -SKIN ANDALSO reach_in < TOUCH_IN ANDALSO reach_in > WALKER - gap0 THEN
+                DIM grow AS DOUBLE = 1 + (TOUCH_IN - reach_in) / SQR(mx * mx + mz * mz)
+                mx = mx * grow
+                mz = mz * grow
+            ENDIF
+        ENDIF
+        DIM dest AS ARRAY = Moved(pos[0], pos[2], pos[0] + mx, pos[2] + mz)
+        pos[0] = dest[0]
+        pos[2] = dest[1]
+    ENDIF
+    pos[1] = DeckHeight(DeckGap(pos[0], pos[2]), pos[1])
+    RETURN {"pos": pos, "yaw": yaw, "pitch": pitch}
+ENDFUNC
+
+' Camera, aim and depot zone of every player from the world.
+SUB PosesFromWorld()
+    DIM p AS INTEGER
+    poses = []
+    sent = []
+    aims = []
+    lifts = ZEROS([n_players])
+    inside = []
+    devices = []
+    FOR p = 0 TO n_players - 1
+        DIM pl AS MAP = EKCMD.PLAYER(p)
+        DIM pose AS MAP = {"pos": pl{"pos"} + 0.0, "yaw": pl{"yaw"} * 1.0, "pitch": pl{"pitch"} * 1.0}
+        poses = APPEND(poses, [pose])
+        sent = APPEND(sent, [[pose{"pos"}[0], pose{"pos"}[1], pose{"pos"}[2], pose{"yaw"}]])
+        aims = APPEND(aims, [GroundAim(pose, EYE)])
+        inside = APPEND(inside, DEPOT_AT$(pose{"pos"}[0], pose{"pos"}[2]))
+        devices = APPEND(devices, [Idle()])
+    NEXT p
+ENDSUB
+
+EXPORT SUB INIT(t AS MAP, players AS INTEGER)
+    task = t
+    n_players = MAX([players, 1])
+    EKCMD.INIT(t, n_players)
+    EKINPUT.INIT(t)
+    ReadRoom()
+    StartTape()
+    at_frame = 0
+    PosesFromWorld()
+    last = {}
+ENDSUB
+
+' Hands player 0's input of the next frame to TAPE: the keys held (by
+' name), the left and right buttons and the mouse position. What is not
+' listed is let go.
+EXPORT SUB FEED(act AS MAP)
+    DIM k$ AS STRING
+    DIM keys AS ARRAY = act{"keys"} ?? []
+    FOR EACH k$ IN held_keys
+        IF FIND_IN_ARRAY(keys, k$) < 0 THEN TAPE.KEY(k$, FALSE)
+    NEXT k$
+    FOR EACH k$ IN keys
+        IF FIND_IN_ARRAY(held_keys, k$) < 0 THEN TAPE.KEY(k$, TRUE)
+    NEXT k$
+    held_keys = Copy(keys)
+    DIM m AS ARRAY = act{"mouse"} ?? mouse_at
+    IF INT(m[0]) <> mouse_at[0] ORELSE INT(m[1]) <> mouse_at[1] THEN
+        mouse_at = [INT(m[0]), INT(m[1])]
+        TAPE.MOUSE(mouse_at[0], mouse_at[1])
+    ENDIF
+    DIM want_left AS INTEGER = IIF(act{"left"} ?? FALSE, 1, 0)
+    DIM want_right AS INTEGER = IIF(act{"right"} ?? FALSE, 1, 0)
+    IF want_left <> held_left THEN TAPE.BUTTON(BUTTON_USE, CBOOL(want_left))
+    IF want_right <> held_right THEN TAPE.BUTTON(BUTTON_LOOK, CBOOL(want_right))
+    held_left = want_left
+    held_right = want_right
+ENDSUB
+
+' The input of player p for the next frame, in the same form as FEED;
+' player 0 goes through TAPE, the others are a device map each.
+EXPORT SUB FEED_PLAYER(p AS INTEGER, act AS MAP)
+    IF p = 0 THEN
+        FEED(act)
+        EXITSUB
+    ENDIF
+    DIM names AS ARRAY = act{"keys"} ?? []
+    DIM table AS MAP = EKINPUT.BINDINGS_TABLE()
+    DIM keys AS MAP = {}
+    DIM action$ AS STRING
+    DIM name$ AS STRING
+    FOR EACH action$ IN MAP.KEYS(table)
+        DIM down AS INTEGER = FALSE
+        FOR EACH name$ IN table{action$}
+            IF FIND_IN_ARRAY(names, name$) >= 0 THEN down = TRUE
+        NEXT name$
+        keys{action$} = down
+    NEXT action$
+    DIM m AS ARRAY = act{"mouse"} ?? [0, 0]
+    devices[p] = {"keys": keys, "use": CBOOL(act{"left"} ?? FALSE), "look": CBOOL(act{"right"} ?? FALSE), "mouse": [INT(m[0]), INT(m[1])]}
+ENDSUB
+
+' One frame in the order of EKLOOP.STEP_FRAME.
+EXPORT SUB PLAY()
+    DIM p AS INTEGER
+    at_frame = at_frame + 1
+    DIM began AS INTEGER = TAPE.FRAME()
+    DIM cmds AS ARRAY = []
+    DIM intents AS ARRAY = []
+    DIM uis AS ARRAY = []
+    FOR p = 0 TO n_players - 1
+        DIM got AS MAP
+        IF p = 0 THEN
+            got = EKINPUT.POLL(at_frame, 0, aims[0])
+        ELSE
+            got = EKINPUT.TRANSLATE(at_frame, p, devices[p], aims[p])
+        ENDIF
+        poses[p] = Drive(poses[p], got{"intent"})
+        cmds = APPEND(cmds, got{"commands"})
+        intents = APPEND(intents, [got{"intent"}])
+        uis = APPEND(uis, [got{"ui"}])
+    NEXT p
+    DIM done AS ARRAY = []
+    FOR p = 0 TO n_players - 1
+        DIM pose AS MAP = poses[p]
+        DIM pos AS ARRAY = pose{"pos"}
+        DIM was AS ARRAY = sent[p]
+        IF ABS(pos[0] - was[0]) + ABS(pos[1] - was[1]) + ABS(pos[2] - was[2]) + ABS(pose{"yaw"} - was[3]) > MOVED THEN
+            DIM walk AS MAP = {"cmd": "walk", "player": p, "frame": at_frame, "pos": pos + 0.0, "yaw": pose{"yaw"}, "pitch": pose{"pitch"}}
+            done = APPEND(done, [{"cmd": walk, "result": EKCMD.APPLY(walk)}])
+            sent[p] = [pos[0], pos[1], pos[2], pose{"yaw"}]
+        ENDIF
+    NEXT p
+    DIM zones AS ARRAY = []
+    FOR p = 0 TO n_players - 1
+        DIM zone$ AS STRING = DEPOT_AT$(poses[p]{"pos"}[0], poses[p]{"pos"}[2])
+        IF zone$ <> "" ANDALSO zone$ <> inside[p] ANDALSO EKCMD.WOULD_DELIVER(p, zone$) THEN cmds = APPEND(cmds, [{"cmd": "deliver", "player": p, "frame": at_frame, "depot": zone$}])
+        inside[p] = zone$
+    NEXT p
+    FOR p = 0 TO n_players - 1
+        IF inside[p] <> "" ANDALSO at_frame MOD DELIVER_EVERY = 0 ANDALSO EKCMD.WOULD_DELIVER(p, inside[p]) THEN cmds = APPEND(cmds, [{"cmd": "deliver", "player": p, "frame": at_frame, "depot": inside[p]}])
+    NEXT p
+    DIM c AS VARIANT
+    FOR EACH c IN cmds
+        done = APPEND(done, [{"cmd": c, "result": EKCMD.APPLY(c)}])
+    NEXT c
+    EKCMD.TICK(at_frame)
+    FOR p = 0 TO n_players - 1
+        aims[p] = AimOf(p)
+    NEXT p
+    FOR p = 0 TO n_players - 1
+        lifts[p] = Lifted(p)
+    NEXT p
+    last = {"frame": at_frame, "intents": intents, "intent": intents[0], "applied": done, "ui": uis[0], "uis": uis}
+ENDSUB
+
+EXPORT FUNC FRAME() AS INTEGER
+    RETURN at_frame
+ENDFUNC
+
+' The ground point under the middle of player p's screen, as the next input gets it.
+EXPORT FUNC AIM(p AS INTEGER = 0) AS MAP
+    RETURN Copy(aims[p])
+ENDFUNC
+
+' The camera pose of player p: position, yaw and pitch as the screen shows them.
+' How far the drawn body of player p stands above the walker, on the dirt
+' (EKWALK.LIFT); the eye and the worker's shoulder look from that height.
+EXPORT FUNC LIFT(p AS INTEGER = 0) AS DOUBLE
+    RETURN lifts[p]
+ENDFUNC
+
+EXPORT FUNC POSE(p AS INTEGER = 0) AS MAP
+    RETURN Copy(poses[p])
+ENDFUNC
+
+' What the last PLAY did: intents, every command applied with its result, UI.
+EXPORT FUNC LAST() AS MAP
+    RETURN Copy(last)
+ENDFUNC
+
+' What player p sees besides the world: the crosshair, the camera and the HUD.
+EXPORT FUNC VIEW(p AS INTEGER = 0) AS MAP
+    RETURN {"aim": Copy(aims[p]), "pose": Copy(poses[p]), "ui": EKINPUT.UI(p), "frame": at_frame, "player": p}
+ENDFUNC
+
+' The loop's own state, to resume a saved game exactly where it stood.
+EXPORT FUNC SNAPSHOT() AS MAP
+    RETURN Copy({"frame": at_frame, "poses": poses, "sent": sent, "aims": aims, "lifts": lifts, "inside": inside, "devices": devices, "keys": held_keys, "left": held_left, "right": held_right, "mouse": mouse_at, "input": EKINPUT.SNAPSHOT()})
+ENDFUNC
+
+' After EKCMD.INIT and EKSAVE.READ: the loop as SNAPSHOT left it. TAPE
+' starts again, so the keys held then are pressed again by the next FEED.
+EXPORT SUB RESTORE(s AS MAP)
+    DIM c AS MAP = Copy(s)
+    task = EKCMD.TASK()
+    n_players = EKCMD.PLAYERS()
+    EKINPUT.INIT(task)
+    EKINPUT.RESTORE(c{"input"})
+    ReadRoom()
+    StartTape()
+    at_frame = c{"frame"}
+    poses = c{"poses"}
+    sent = c{"sent"}
+    aims = c{"aims"}
+    lifts = c{"lifts"} ?? ZEROS([n_players])
+    inside = c{"inside"}
+    devices = c{"devices"}
+    last = {}
+ENDSUB
+
+' After EKSAVE.READ without a snapshot of the loop: the camera and the
+' frame from the world, keys and buttons up.
+EXPORT SUB FROM_WORLD()
+    task = EKCMD.TASK()
+    n_players = EKCMD.PLAYERS()
+    EKINPUT.INIT(task)
+    ReadRoom()
+    StartTape()
+    at_frame = EKCMD.STATUS(){"frame"}
+    PosesFromWorld()
+    last = {}
+ENDSUB

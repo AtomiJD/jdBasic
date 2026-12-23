@@ -1,0 +1,828 @@
+' ektask.jdb - the task data set: load a task file, check it, fill defaults.
+'
+'   DIM r AS MAP = EKTASK.LOAD("tasks/check-a.json")
+'   IF NOT r{"ok"} THEN PRINT r{"error"}        ' "materials[1].share: must be between 0 and 1"
+'   DIM t AS MAP = r{"task"}
+'   DIM k AS INTEGER = EKTASK.MATERIAL_INDEX(t, "sand")
+'   DIM press AS MAP = EKTASK.PART(t, "press")
+'   DIM far AS DOUBLE = EKTASK.REACH_LIMIT()    ' 8: the most a collector's "reach" may be
+'
+' A task is one JSON object. SCHEMA checks types, required keys and refuses
+' undeclared keys (a typo is named: "tool.raduis: not declared"); CHECK adds
+' what a schema cannot say: two cells at least, shares that sum to 1, ids
+' that are unique and referenced ids that exist, no cycle in "requires" or
+' in the compactor chain, compactor units that match the ratio, compacted
+' values that pay, depots, prebuilt parts and spawn points inside the build
+' area (a spawn point not in a depot zone), upgrade
+' paths that name a value. Every error reads "block.field: reason".
+'
+' LOAD fills every optional value, so no caller tests for a missing key:
+' description "" - parts, upgrades, prebuilt [] - rule "" - rule_params.rate
+' 0.05 and cap -1 - goals.stars [] (no rating) and length "medium" -
+' refund 0.5 - build.margin 6 - economy.tier_bonus 1.5 - economy.start_money
+' 0 - field.origin the corner that centres the field - field.max_height 0.6
+' - field.finds 6 - tool.reach 3 - materials[k].units 1 - a compacted
+' material's mass ratio x its input's (kg per unit; no mass stays absent) -
+' depots[k].stock -1 (unlimited) -
+' upgrades[k].requires "" and sets {} - parts[k].unlock "" -
+' look {} with preset "clear", floor_kind "tiles" and setting "outdoor" (hills
+' stays absent) -
+' sound.volume 0.8, music TRUE, wind 0.2, birds 0.2, tools {} - spawn, see
+' SPAWN.
+'
+' Value progression: a material made by a compactor may leave out "value";
+' it becomes value(input) * ratio * bonus, where bonus is the compactor's
+' "bonus" or economy.tier_bonus. LOAD writes the resolved "value", the
+' "tier" (0 raw, 1 compacted once, ...) and "derived" (TRUE when the value
+' was computed) into every material. DERIVE_VALUES does the same on a task
+' map whose values or bonus changed (EKECON calls it after an upgrade).
+
+EXPORT MODULE EKTASK
+IMPORT SCHEMA
+
+DIM MODES AS ARRAY = ["clear", "fill"]
+DIM DISTRIBUTIONS AS ARRAY = ["noise", "uniform", "rings", "patches"]
+DIM KINDS AS ARRAY = ["collector", "belt", "sorter", "compactor"]
+DIM RULES AS ARRAY = ["", "hidden", "regrow"]
+DIM TOOL_FAMILIES AS ARRAY = ["brush", "broom", "shovel"]
+DIM LOOK_PRESETS AS ARRAY = ["clear", "golden", "overcast", "winter"]
+DIM FLOOR_KINDS AS ARRAY = ["tiles", "planks", "carpet"]
+DIM SETTINGS AS ARRAY = ["indoor", "outdoor"]
+DIM LENGTHS AS ARRAY = ["short", "medium", "long"]
+DIM TOOL_PATHS AS ARRAY = ["radius", "rate", "capacity", "reach"]
+DIM PART_PATHS AS ARRAY = ["price", "radius", "reach", "rate", "speed", "capacity", "bonus"]
+' The farthest a collector's nozzle reaches, metres: the frame cost of looking
+' for dirt grows with the square of it.
+DIM MAX_REACH AS DOUBLE = 8
+DIM SHARE_EPS AS DOUBLE = 0.000000001
+DIM SPAWN_PLAYERS AS INTEGER = 4
+DIM SPAWN_GAP AS DOUBLE = 1
+DIM SPAWN_STEP AS DOUBLE = 1.5
+
+DIM task_schema AS MAP = {}
+DIM schema_ready AS BOOLEAN = FALSE
+
+FUNC TaskSchema() AS MAP
+    IF schema_ready THEN RETURN task_schema
+    DIM material AS MAP = {"type": "map", "fields": {"id": "string!", "name": "string", "value": "number", "color": "number[]!", "share": "number!", "units": "number", "mass": "number", "tier": "integer", "derived": "boolean"}}
+    DIM depot AS MAP = {"type": "map", "fields": {"id": "string!", "name": "string", "position": "number[]!", "size": "number[]!", "stock": "number"}}
+    ' SCHEMA reads a plain field map that holds a key "kind" as a built schema,
+    ' so the part fields go through SCHEMA.NEW first.
+    DIM part AS MAP = {"type": "map", "fields": SCHEMA.NEW({"id": "string!", "name": "string", "kind": {"type": "string", "required": TRUE, "enum": KINDS}, "price": "number!", "footprint": "number[]!", "radius": "number", "reach": "number", "rate": "number", "speed": "number", "capacity": "number", "filter": "string", "input": "string", "output": "string", "ratio": "number", "bonus": "number", "unlock": "string"})}
+    DIM upgrade AS MAP = {"type": "map", "fields": {"id": "string!", "name": "string", "price": "number!", "requires": "string", "sets": "map"}}
+    DIM prebuilt AS MAP = {"type": "map", "fields": {"part": "string!", "u": "integer!", "v": "integer!", "rot": "integer"}}
+    task_schema = SCHEMA.NEW({ _
+        "id": "string!", _
+        "title": "string!", _
+        "description": "string", _
+        "mode": {"type": "string", "required": TRUE, "enum": MODES}, _
+        "field": {"type": "map", "required": TRUE, "fields": {"cells": "number[]!", "cell_size": "number!", "total": "number!", "distribution": {"type": "string", "required": TRUE, "enum": DISTRIBUTIONS}, "seed": "integer!", "origin": "number[]", "max_height": "number", "finds": "integer"}}, _
+        "materials": {"type": "array", "required": TRUE, "items": material}, _
+        "tool": {"type": "map", "required": TRUE, "fields": {"name": "string!", "radius": "number!", "rate": "number!", "capacity": "number!", "reach": "number"}}, _
+        "depots": {"type": "array", "required": TRUE, "items": depot}, _
+        "parts": {"type": "array", "items": part}, _
+        "refund": "number", _
+        "upgrades": {"type": "array", "items": upgrade}, _
+        "prebuilt": {"type": "array", "items": prebuilt}, _
+        "rule": "string", _
+        "rule_params": {"type": "map", "fields": {"rate": "number", "cap": "number"}}, _
+        "goals": {"type": "map", "fields": {"stars": "number[]", "length": {"type": "string", "enum": LENGTHS}}}, _
+        "build": {"type": "map", "fields": {"margin": "number"}}, _
+        "economy": {"type": "map", "fields": {"tier_bonus": "number", "start_money": "number"}}, _
+        "look": "map", _
+        "spawn": {"type": "array", "items": "number[]"}, _
+        "sound": {"type": "map", "fields": {"volume": "number", "music": "boolean", "wind": "number", "birds": "number", "tools": "map"}} _
+    })
+    schema_ready = TRUE
+    RETURN task_schema
+ENDFUNC
+
+' {"ok": TRUE, "task": t} with every default filled, or {"ok": FALSE, "error": fault$}.
+EXPORT FUNC LOAD(path$ AS STRING) AS MAP
+    DIM text$ AS STRING = ""
+    TRY
+        text$ = TXTREADER$(path$)
+    CATCH
+        RETURN {"ok": FALSE, "error": "file: cannot read " + path$}
+    ENDTRY
+    DIM err$ AS STRING = JsonShape$(text$)
+    IF err$ <> "" THEN RETURN {"ok": FALSE, "error": err$}
+    DIM parsed AS VARIANT
+    TRY
+        parsed = JSON.PARSE(text$)
+    CATCH
+        RETURN {"ok": FALSE, "error": "json: the text does not parse whole (a missing comma or a repeated key)"}
+    ENDTRY
+    IF TYPEOF(parsed) <> "OBJECT" THEN RETURN {"ok": FALSE, "error": "json: the file is not one JSON object"}
+    IF JsonScan(text$)[1] <> JsonScan(JSON.STRINGIFY$(parsed))[1] THEN RETURN {"ok": FALSE, "error": "json: the text does not parse whole (a missing comma or a repeated key)"}
+    DIM t AS MAP = parsed
+    err$ = CHECK(t)
+    IF err$ <> "" THEN RETURN {"ok": FALSE, "error": err$}
+    RETURN {"ok": TRUE, "task": FILL_DEFAULTS(t)}
+ENDFUNC
+
+' JSON.PARSE keeps only the last of two equal keys and raises no error, so
+' LOAD checks the outline here, which names the fault, and after the parse
+' compares the separators of the file with those of what was parsed.
+FUNC JsonShape$(text$ AS STRING) AS STRING
+    DIM s$ AS STRING = TRIM$(text$)
+    IF LEN(s$) = 0 THEN RETURN "json: the file is empty"
+    IF LEFT$(s$, 1) <> "{" ORELSE RIGHT$(s$, 1) <> "}" THEN RETURN "json: the file is not one JSON object"
+    DIM status AS INTEGER = JsonScan(s$)[0]
+    IF status = 1 THEN RETURN "json: a closing bracket has no opening one"
+    IF status = 2 THEN RETURN "json: text after the closing brace"
+    IF status = 3 THEN RETURN "json: a string is not closed"
+    IF status = 4 THEN RETURN "json: brackets are not balanced"
+    RETURN ""
+ENDFUNC
+
+' [status, separators]: status 0 when the brackets outside strings close in
+' order (1 a stray closing bracket, 2 text after the end, 3 an open string,
+' 4 unbalanced), separators the count of ":" and "," outside strings.
+FUNC JsonScan(s$ AS STRING) AS ARRAY
+    DIM chars AS ARRAY = -s$
+    DIM quote$ AS STRING = CHR$(34)
+    DIM in_string AS BOOLEAN = FALSE
+    DIM escaped AS BOOLEAN = FALSE
+    DIM depth AS INTEGER = 0
+    DIM seps AS INTEGER = 0
+    DIM i AS INTEGER = 0
+    DIM c$ AS STRING = ""
+    FOR i = 0 TO LEN(chars) - 1
+        c$ = chars[i]
+        IF in_string THEN
+            IF escaped THEN
+                escaped = FALSE
+            ELSEIF c$ = "\" THEN
+                escaped = TRUE
+            ELSEIF c$ = quote$ THEN
+                in_string = FALSE
+            ENDIF
+        ELSEIF c$ = quote$ THEN
+            in_string = TRUE
+        ELSEIF c$ = ":" ORELSE c$ = "," THEN
+            seps = seps + 1
+        ELSEIF c$ = "{" ORELSE c$ = "[" THEN
+            depth = depth + 1
+        ELSEIF c$ = "}" ORELSE c$ = "]" THEN
+            depth = depth - 1
+            IF depth < 0 THEN RETURN [1, seps]
+            IF depth = 0 ANDALSO i < LEN(chars) - 1 THEN RETURN [2, seps]
+        ENDIF
+    NEXT i
+    IF in_string THEN RETURN [3, seps]
+    IF depth <> 0 THEN RETURN [4, seps]
+    RETURN [0, seps]
+ENDFUNC
+
+' "" when the task is valid, else the first error.
+EXPORT FUNC CHECK(t AS MAP) AS STRING
+    DIM r AS MAP = SCHEMA.CHECK(TaskSchema(), t, {"strict": TRUE})
+    IF NOT r{"ok"} THEN RETURN r{"errors"}[0]
+    DIM fault$ AS STRING = CheckField$(t)
+    IF fault$ = "" THEN fault$ = CheckMaterials$(t)
+    IF fault$ = "" THEN fault$ = CheckTool$(t)
+    IF fault$ = "" THEN fault$ = CheckEconomy$(t)
+    IF fault$ = "" THEN fault$ = CheckUpgrades$(t)
+    IF fault$ = "" THEN fault$ = CheckParts$(t)
+    IF fault$ = "" THEN fault$ = CheckValues$(t)
+    IF fault$ = "" THEN fault$ = CheckDepots$(t)
+    IF fault$ = "" THEN fault$ = CheckPrebuilt$(t)
+    IF fault$ = "" THEN fault$ = CheckSpawn$(t)
+    IF fault$ = "" THEN fault$ = CheckSound$(t)
+    IF fault$ = "" THEN fault$ = CheckLook$(t)
+    IF fault$ = "" ANDALSO NOT ((t{"rule"} ?? "") IN RULES) THEN fault$ = "rule: unknown rule " + t{"rule"} + " (known: " + JOIN(DROP(1, RULES), ", ") + ")"
+    IF fault$ = "" THEN fault$ = CheckRuleParams$(t)
+    IF fault$ = "" THEN fault$ = CheckGoals$(t)
+    RETURN fault$
+ENDFUNC
+
+FUNC IsWhole(v AS DOUBLE) AS BOOLEAN
+    RETURN v = FLOOR(v)
+ENDFUNC
+
+FUNC Fmt$(v AS DOUBLE) AS STRING
+    RETURN STR$(ROUND(v, 9))
+ENDFUNC
+
+FUNC At$(block$ AS STRING, k AS INTEGER, key$ AS STRING) AS STRING
+    RETURN block$ + "[" + STR$(k) + "]." + key$
+ENDFUNC
+
+FUNC CheckField$(t AS MAP) AS STRING
+    DIM f AS MAP = t{"field"}
+    DIM cells AS ARRAY = f{"cells"}
+    IF LEN(cells) <> 2 THEN RETURN "field.cells: must be two integers >= 2"
+    IF NOT (IsWhole(cells[0]) ANDALSO IsWhole(cells[1]) ANDALSO cells[0] >= 2 ANDALSO cells[1] >= 2) THEN RETURN "field.cells: must be two integers >= 2"
+    IF f{"cell_size"} <= 0 THEN RETURN "field.cell_size: must be > 0"
+    IF f{"total"} <= 0 ORELSE NOT IsWhole(f{"total"}) THEN RETURN "field.total: must be a whole number > 0"
+    IF MAP.EXISTS(f, "origin") ANDALSO LEN(f{"origin"}) <> 2 THEN RETURN "field.origin: must be two numbers [x0, z0]"
+    IF (f{"max_height"} ?? 1) <= 0 THEN RETURN "field.max_height: must be > 0"
+    IF (f{"finds"} ?? 0) < 0 THEN RETURN "field.finds: must be >= 0"
+    IF (f{"finds"} ?? 0) > cells[0] * cells[1] THEN RETURN "field.finds: more finds than cells"
+    RETURN ""
+ENDFUNC
+
+FUNC CheckMaterials$(t AS MAP) AS STRING
+    DIM ms AS ARRAY = t{"materials"}
+    IF LEN(ms) = 0 THEN RETURN "materials: needs at least one material"
+    DIM ids AS ARRAY = []
+    DIM total AS DOUBLE = 0
+    DIM k AS INTEGER = 0
+    DIM m AS MAP
+    DIM c AS ARRAY
+    FOR k = 0 TO LEN(ms) - 1
+        m = ms[k]
+        IF m{"id"} = "" THEN RETURN At$("materials", k, "id") + ": must not be empty"
+        IF m{"id"} IN ids THEN RETURN At$("materials", k, "id") + ": duplicate id " + m{"id"}
+        ids = APPEND(ids, m{"id"})
+        IF MAP.EXISTS(m, "value") ANDALSO m{"value"} < 0 THEN RETURN At$("materials", k, "value") + ": must be >= 0"
+        c = m{"color"}
+        IF LEN(c) <> 3 THEN RETURN At$("materials", k, "color") + ": must be three numbers 0..255"
+        IF MIN(c) < 0 ORELSE MAX(c) > 255 THEN RETURN At$("materials", k, "color") + ": must be three numbers 0..255"
+        IF m{"share"} < 0 ORELSE m{"share"} > 1 THEN RETURN At$("materials", k, "share") + ": must be between 0 and 1"
+        IF (m{"units"} ?? 1) <= 0 THEN RETURN At$("materials", k, "units") + ": must be > 0"
+        IF MAP.EXISTS(m, "mass") ANDALSO m{"mass"} <= 0 THEN RETURN At$("materials", k, "mass") + ": must be > 0 (kg per unit)"
+        total = total + m{"share"}
+    NEXT k
+    IF ABS(total - 1) > SHARE_EPS THEN RETURN "materials: shares must sum to 1, got " + Fmt$(total)
+    RETURN ""
+ENDFUNC
+
+FUNC CheckTool$(t AS MAP) AS STRING
+    DIM tl AS MAP = t{"tool"}
+    IF tl{"name"} = "" THEN RETURN "tool.name: must not be empty"
+    IF tl{"radius"} <= 0 THEN RETURN "tool.radius: must be > 0"
+    IF tl{"rate"} < 0 THEN RETURN "tool.rate: must be >= 0"
+    IF tl{"capacity"} <= 0 THEN RETURN "tool.capacity: must be > 0"
+    IF (tl{"reach"} ?? 3) <= 0 THEN RETURN "tool.reach: must be > 0"
+    DIM refund AS DOUBLE = t{"refund"} ?? 0.5
+    IF refund < 0 ORELSE refund > 1 THEN RETURN "refund: must be between 0 and 1"
+    IF MAP.EXISTS(t, "build") ANDALSO (t{"build"}{"margin"} ?? 6) < 0 THEN RETURN "build.margin: must be >= 0"
+    RETURN ""
+ENDFUNC
+
+FUNC CheckEconomy$(t AS MAP) AS STRING
+    IF NOT MAP.EXISTS(t, "economy") THEN RETURN ""
+    IF (t{"economy"}{"tier_bonus"} ?? 1.5) < 1 THEN RETURN "economy.tier_bonus: must be >= 1"
+    IF (t{"economy"}{"start_money"} ?? 0) < 0 THEN RETURN "economy.start_money: must be >= 0"
+    RETURN ""
+ENDFUNC
+
+FUNC Ids(items AS ARRAY, key$ AS STRING) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(items) - 1
+        out = APPEND(out, items[k]{key$})
+    NEXT k
+    RETURN out
+ENDFUNC
+
+' The kind of part id$, "" when there is none.
+FUNC PartKind$(t AS MAP, id$ AS STRING) AS STRING
+    DIM p AS VARIANT
+    FOR EACH p IN t{"parts"} ?? []
+        IF p{"id"} = id$ THEN RETURN p{"kind"}
+    NEXT p
+    RETURN ""
+ENDFUNC
+
+FUNC CheckUpgrades$(t AS MAP) AS STRING
+    DIM ups AS ARRAY = t{"upgrades"} ?? []
+    DIM ids AS ARRAY = []
+    DIM k AS INTEGER = 0
+    DIM u AS MAP
+    FOR k = 0 TO LEN(ups) - 1
+        u = ups[k]
+        IF u{"id"} IN ids THEN RETURN At$("upgrades", k, "id") + ": duplicate id " + u{"id"}
+        ids = APPEND(ids, u{"id"})
+        IF u{"price"} < 0 THEN RETURN At$("upgrades", k, "price") + ": must be >= 0"
+    NEXT k
+    DIM req$ AS STRING = ""
+    FOR k = 0 TO LEN(ups) - 1
+        req$ = ups[k]{"requires"} ?? ""
+        IF req$ <> "" ANDALSO NOT (req$ IN ids) THEN RETURN At$("upgrades", k, "requires") + ": unknown upgrade " + req$
+    NEXT k
+    DIM chain$ AS STRING = ""
+    DIM cur$ AS STRING = ""
+    DIM hops AS INTEGER = 0
+    FOR k = 0 TO LEN(ups) - 1
+        cur$ = ups[k]{"id"}
+        chain$ = cur$
+        FOR hops = 1 TO LEN(ups)
+            cur$ = ups[INDEXOF(ids, cur$)]{"requires"} ?? ""
+            IF cur$ = "" THEN EXITFOR
+            chain$ = chain$ + " -> " + cur$
+            IF cur$ = ups[k]{"id"} THEN RETURN At$("upgrades", k, "requires") + ": cycle " + chain$
+        NEXT hops
+    NEXT k
+    DIM fault$ AS STRING = ""
+    FOR k = 0 TO LEN(ups) - 1
+        fault$ = CheckSets$(t, ups[k]{"sets"} ?? {}, At$("upgrades", k, "sets"))
+        IF fault$ <> "" THEN RETURN fault$
+    NEXT k
+    RETURN ""
+ENDFUNC
+
+FUNC CheckSets$(t AS MAP, sets AS MAP, where$ AS STRING) AS STRING
+    DIM paths AS ARRAY = MAP.KEYS(sets)
+    DIM k AS INTEGER = 0
+    DIM p$ AS STRING = ""
+    DIM bits AS ARRAY
+    DIM v AS VARIANT
+    DIM pids AS ARRAY = Ids(t{"parts"} ?? [], "id")
+    DIM mids AS ARRAY = Ids(t{"materials"}, "id")
+    FOR k = 0 TO LEN(paths) - 1
+        p$ = paths[k]
+        bits = SPLIT(p$, ".")
+        v = sets{p$}
+        IF p$ = "tool.name" THEN
+            IF TYPEOF(v) <> "STRING" ORELSE v = "" THEN RETURN where$ + "." + p$ + ": must be a text"
+        ELSEIF LEN(bits) = 2 ANDALSO bits[0] = "tool" ANDALSO bits[1] IN TOOL_PATHS THEN
+            IF NOT ISNUM(v) THEN RETURN where$ + "." + p$ + ": must be a number"
+            IF v < 0 ORELSE (v = 0 ANDALSO bits[1] <> "rate") THEN RETURN where$ + "." + p$ + ": must be > 0"
+        ELSEIF LEN(bits) = 3 ANDALSO bits[0] = "parts" ANDALSO bits[2] IN PART_PATHS THEN
+            IF NOT (bits[1] IN pids) THEN RETURN where$ + "." + p$ + ": unknown part " + bits[1]
+            IF NOT ISNUM(v) ORELSE v < 0 THEN RETURN where$ + "." + p$ + ": must be a number >= 0"
+            IF bits[2] = "reach" ANDALSO PartKind$(t, bits[1]) <> "collector" THEN RETURN where$ + "." + p$ + ": only a collector has a reach"
+            IF bits[2] = "reach" ANDALSO v > MAX_REACH THEN RETURN where$ + "." + p$ + ": at most " + STR$(MAX_REACH) + " m"
+        ELSEIF LEN(bits) = 3 ANDALSO bits[0] = "materials" ANDALSO bits[2] = "value" THEN
+            IF NOT (bits[1] IN mids) THEN RETURN where$ + "." + p$ + ": unknown material " + bits[1]
+            IF NOT ISNUM(v) ORELSE v < 0 THEN RETURN where$ + "." + p$ + ": must be a number >= 0"
+        ELSEIF p$ = "economy.tier_bonus" THEN
+            IF NOT ISNUM(v) ORELSE v < 1 THEN RETURN where$ + "." + p$ + ": must be a number >= 1"
+        ELSE
+            RETURN where$ + ": unknown path " + p$
+        ENDIF
+    NEXT k
+    RETURN ""
+ENDFUNC
+
+FUNC CheckParts$(t AS MAP) AS STRING
+    DIM ps AS ARRAY = t{"parts"} ?? []
+    DIM uids AS ARRAY = Ids(t{"upgrades"} ?? [], "id")
+    DIM mids AS ARRAY = Ids(t{"materials"}, "id")
+    DIM ids AS ARRAY = []
+    DIM k AS INTEGER = 0
+    DIM p AS MAP
+    DIM kind$ AS STRING = ""
+    DIM fp AS ARRAY
+    DIM fault$ AS STRING = ""
+    FOR k = 0 TO LEN(ps) - 1
+        p = ps[k]
+        kind$ = p{"kind"}
+        IF p{"id"} IN ids THEN RETURN At$("parts", k, "id") + ": duplicate id " + p{"id"}
+        ids = APPEND(ids, p{"id"})
+        IF p{"price"} < 0 THEN RETURN At$("parts", k, "price") + ": must be >= 0"
+        fp = p{"footprint"}
+        IF LEN(fp) <> 2 THEN RETURN At$("parts", k, "footprint") + ": must be two integers >= 1"
+        IF NOT (IsWhole(fp[0]) ANDALSO IsWhole(fp[1]) ANDALSO fp[0] >= 1 ANDALSO fp[1] >= 1) THEN RETURN At$("parts", k, "footprint") + ": must be two integers >= 1"
+        IF (p{"unlock"} ?? "") <> "" ANDALSO NOT (p{"unlock"} IN uids) THEN RETURN At$("parts", k, "unlock") + ": unknown upgrade " + p{"unlock"}
+        fault$ = NeedPositive$(p, k, "rate", kind$ <> "belt")
+        IF fault$ = "" ANDALSO kind$ = "collector" THEN fault$ = NeedPositive$(p, k, "radius", TRUE)
+        IF fault$ = "" ANDALSO MAP.EXISTS(p, "reach") THEN
+            IF kind$ <> "collector" THEN RETURN At$("parts", k, "reach") + ": only a collector has a reach"
+            IF p{"reach"} < p{"radius"} THEN RETURN At$("parts", k, "reach") + ": must be >= the radius"
+            IF p{"reach"} > MAX_REACH THEN RETURN At$("parts", k, "reach") + ": at most " + STR$(MAX_REACH) + " m"
+        ENDIF
+        IF fault$ = "" ANDALSO kind$ = "belt" THEN fault$ = NeedPositive$(p, k, "speed", TRUE)
+        IF fault$ = "" THEN fault$ = NeedPositive$(p, k, "capacity", FALSE)
+        IF fault$ <> "" THEN RETURN fault$
+        IF kind$ = "sorter" THEN
+            IF NOT MAP.EXISTS(p, "filter") THEN RETURN At$("parts", k, "filter") + ": required for a sorter"
+            IF NOT (p{"filter"} IN mids) THEN RETURN At$("parts", k, "filter") + ": unknown material " + p{"filter"}
+        ENDIF
+        IF kind$ = "compactor" THEN
+            IF NOT MAP.EXISTS(p, "input") THEN RETURN At$("parts", k, "input") + ": required for a compactor"
+            IF NOT MAP.EXISTS(p, "output") THEN RETURN At$("parts", k, "output") + ": required for a compactor"
+            IF NOT MAP.EXISTS(p, "ratio") THEN RETURN At$("parts", k, "ratio") + ": required for a compactor"
+            IF NOT (p{"input"} IN mids) THEN RETURN At$("parts", k, "input") + ": unknown material " + p{"input"}
+            IF NOT (p{"output"} IN mids) THEN RETURN At$("parts", k, "output") + ": unknown material " + p{"output"}
+            IF p{"input"} = p{"output"} THEN RETURN At$("parts", k, "output") + ": must differ from the input"
+            IF p{"ratio"} < 2 ORELSE NOT IsWhole(p{"ratio"}) THEN RETURN At$("parts", k, "ratio") + ": must be a whole number >= 2"
+            IF (p{"bonus"} ?? 1) < 1 THEN RETURN At$("parts", k, "bonus") + ": must be >= 1"
+        ENDIF
+    NEXT k
+    RETURN ""
+ENDFUNC
+
+FUNC NeedPositive$(p AS MAP, k AS INTEGER, key$ AS STRING, needed AS BOOLEAN) AS STRING
+    IF NOT MAP.EXISTS(p, key$) THEN
+        IF needed THEN RETURN At$("parts", k, key$) + ": required for a " + p{"kind"}
+        RETURN ""
+    ENDIF
+    IF p{key$} <= 0 THEN RETURN At$("parts", k, key$) + ": must be > 0"
+    RETURN ""
+ENDFUNC
+
+' Compactor chain: no cycle, units match the ratio, every material without
+' a value is made by a compactor, and a stated value pays for its inputs.
+FUNC CheckValues$(t AS MAP) AS STRING
+    DIM ms AS ARRAY = t{"materials"}
+    DIM mids AS ARRAY = Ids(ms, "id")
+    DIM ps AS ARRAY = Compactors(t)
+    DIM k AS INTEGER = 0
+    DIM p AS MAP
+    DIM fault$ AS STRING = CompactorCycle$(t)
+    IF fault$ <> "" THEN RETURN fault$
+    DIM pk AS INTEGER = 0
+    DIM ui AS DOUBLE = 0
+    DIM uo AS DOUBLE = 0
+    DIM all_parts AS ARRAY = t{"parts"} ?? []
+    FOR k = 0 TO LEN(ps) - 1
+        p = ps[k]
+        pk = INDEXOF(Ids(all_parts, "id"), p{"id"})
+        ui = ms[INDEXOF(mids, p{"input"})]{"units"} ?? 1
+        uo = ms[INDEXOF(mids, p{"output"})]{"units"} ?? 1
+        IF ABS(uo - p{"ratio"} * ui) > SHARE_EPS * uo THEN RETURN At$("parts", pk, "ratio") + ": units of " + p{"output"} + " (" + Fmt$(uo) + ") must be ratio x units of " + p{"input"} + " (" + Fmt$(p{"ratio"}) + " x " + Fmt$(ui) + ")"
+    NEXT k
+    FOR k = 0 TO LEN(ms) - 1
+        IF NOT MAP.EXISTS(ms[k], "value") ANDALSO MakerOf(ps, ms[k]{"id"}) < 0 THEN RETURN At$("materials", k, "value") + ": required (no compactor makes " + ms[k]{"id"} + ")"
+    NEXT k
+    DIM derived AS MAP = DERIVE_VALUES(t)
+    DIM dms AS ARRAY = derived{"materials"}
+    DIM vin AS DOUBLE = 0
+    DIM mo AS INTEGER = 0
+    FOR k = 0 TO LEN(ps) - 1
+        p = ps[k]
+        vin = dms[INDEXOF(mids, p{"input"})]{"value"}
+        mo = INDEXOF(mids, p{"output"})
+        IF dms[mo]{"value"} < p{"ratio"} * vin * (1 - SHARE_EPS) THEN RETURN At$("materials", mo, "value") + ": below ratio x input value"
+    NEXT k
+    RETURN ""
+ENDFUNC
+
+FUNC Compactors(t AS MAP) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM ps AS ARRAY = t{"parts"} ?? []
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(ps) - 1
+        IF ps[k]{"kind"} = "compactor" THEN out = APPEND(out, ps[k])
+    NEXT k
+    RETURN out
+ENDFUNC
+
+' Index of the first compactor whose output is id$, -1 when none.
+FUNC MakerOf(cs AS ARRAY, id$ AS STRING) AS INTEGER
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(cs) - 1
+        IF cs[k]{"output"} = id$ THEN RETURN k
+    NEXT k
+    RETURN -1
+ENDFUNC
+
+FUNC CompactorCycle$(t AS MAP) AS STRING
+    DIM cs AS ARRAY = Compactors(t)
+    DIM ms AS ARRAY = t{"materials"}
+    DIM mids AS ARRAY = Ids(ms, "id")
+    DIM k AS INTEGER = 0
+    DIM hops AS INTEGER = 0
+    DIM cur$ AS STRING = ""
+    DIM chain$ AS STRING = ""
+    DIM m AS INTEGER = 0
+    FOR k = 0 TO LEN(ms) - 1
+        cur$ = ms[k]{"id"}
+        chain$ = cur$
+        FOR hops = 1 TO LEN(cs)
+            m = MakerOf(cs, cur$)
+            IF m < 0 THEN EXITFOR
+            cur$ = cs[m]{"input"}
+            chain$ = cur$ + " -> " + chain$
+            IF cur$ = ms[k]{"id"} THEN RETURN At$("materials", k, "id") + ": compactor cycle " + chain$
+        NEXT hops
+    NEXT k
+    RETURN ""
+ENDFUNC
+
+' The farthest a collector's nozzle may reach, metres.
+EXPORT FUNC REACH_LIMIT() AS DOUBLE
+    RETURN MAX_REACH
+ENDFUNC
+
+' A copy of t whose materials carry the resolved "value", "tier" and
+' "derived". A material made by a compactor whose value is not stated (or
+' whose "derived" is TRUE from an earlier run) is computed from its input.
+' The task must be free of compactor cycles (CHECK guarantees it).
+EXPORT FUNC DERIVE_VALUES(t AS MAP) AS MAP
+    DIM out AS MAP = JSON.PARSE(JSON.STRINGIFY$(t))
+    DIM ms AS ARRAY = out{"materials"}
+    DIM cs AS ARRAY = Compactors(out)
+    DIM mids AS ARRAY = Ids(ms, "id")
+    DIM bonus AS DOUBLE = 1.5
+    IF MAP.EXISTS(out, "economy") THEN bonus = out{"economy"}{"tier_bonus"} ?? 1.5
+    DIM n AS INTEGER = LEN(ms)
+    DIM done AS ARRAY = ZEROS([n])
+    DIM k AS INTEGER = 0
+    DIM pass AS INTEGER = 0
+    DIM c AS INTEGER = 0
+    DIM i AS INTEGER = 0
+    DIM m AS MAP
+    DIM derive AS BOOLEAN = FALSE
+    FOR k = 0 TO n - 1
+        m = ms[k]
+        derive = (NOT MAP.EXISTS(m, "value")) ORELSE (m{"derived"} ?? FALSE)
+        m{"derived"} = derive ANDALSO MakerOf(cs, m{"id"}) >= 0
+        IF MakerOf(cs, m{"id"}) < 0 THEN
+            m{"tier"} = 0
+            done[k] = 1
+        ENDIF
+    NEXT k
+    FOR pass = 1 TO n
+        FOR k = 0 TO n - 1
+            IF done[k] = 0 THEN
+                m = ms[k]
+                c = MakerOf(cs, m{"id"})
+                i = INDEXOF(mids, cs[c]{"input"})
+                IF done[i] = 1 THEN
+                    m{"tier"} = ms[i]{"tier"} + 1
+                    IF m{"derived"} THEN m{"value"} = ms[i]{"value"} * cs[c]{"ratio"} * (cs[c]{"bonus"} ?? bonus)
+                    IF NOT MAP.EXISTS(m, "mass") ANDALSO MAP.EXISTS(ms[i], "mass") THEN m{"mass"} = ms[i]{"mass"} * cs[c]{"ratio"}
+                    done[k] = 1
+                ENDIF
+            ENDIF
+        NEXT k
+    NEXT pass
+    RETURN out
+ENDFUNC
+
+FUNC CheckDepots$(t AS MAP) AS STRING
+    DIM ds AS ARRAY = t{"depots"}
+    IF LEN(ds) = 0 THEN RETURN "depots: needs at least one depot"
+    DIM area AS ARRAY = BUILD_AREA(t)
+    DIM ids AS ARRAY = []
+    DIM k AS INTEGER = 0
+    DIM d AS MAP
+    DIM p AS ARRAY
+    DIM s AS ARRAY
+    FOR k = 0 TO LEN(ds) - 1
+        d = ds[k]
+        IF d{"id"} IN ids THEN RETURN At$("depots", k, "id") + ": duplicate id " + d{"id"}
+        ids = APPEND(ids, d{"id"})
+        p = d{"position"}
+        s = d{"size"}
+        IF LEN(p) <> 3 THEN RETURN At$("depots", k, "position") + ": must be three numbers [x, y, z]"
+        IF LEN(s) <> 3 ORELSE MIN(s) <= 0 THEN RETURN At$("depots", k, "size") + ": must be three numbers > 0"
+        IF p[0] - s[0] / 2 < area[0] ORELSE p[0] + s[0] / 2 > area[2] ORELSE p[2] - s[2] / 2 < area[1] ORELSE p[2] + s[2] / 2 > area[3] THEN
+            RETURN At$("depots", k, "position") + ": zone lies outside the build area x " + Fmt$(area[0]) + ".." + Fmt$(area[2]) + ", z " + Fmt$(area[1]) + ".." + Fmt$(area[3])
+        ENDIF
+        IF MAP.EXISTS(d, "stock") ANDALSO d{"stock"} < 0 ANDALSO d{"stock"} <> -1 THEN RETURN At$("depots", k, "stock") + ": must be >= 0 or -1 (unlimited)"
+    NEXT k
+    RETURN ""
+ENDFUNC
+
+' The build grid as EKBUILD lays it: [bx0, bz0, nu, nv]. Cells of 1 m over
+' the field rectangle plus build.margin on every side: bx0 = x0 - margin,
+' bz0 = z0 - margin, nu = CEIL(nx * cell_size + 2 * margin), nv likewise;
+' cell (u, v) has its lower corner at (bx0 + u, bz0 + v).
+EXPORT FUNC BUILD_GRID(t AS MAP) AS ARRAY
+    DIM f AS MAP = t{"field"}
+    DIM o AS ARRAY = ORIGIN(t)
+    DIM margin AS DOUBLE = 6
+    IF MAP.EXISTS(t, "build") THEN margin = t{"build"}{"margin"} ?? 6
+    RETURN [o[0] - margin, o[1] - margin, CEIL(f{"cells"}[0] * f{"cell_size"} + 2 * margin), CEIL(f{"cells"}[1] * f{"cell_size"} + 2 * margin)]
+ENDFUNC
+
+' [x_min, z_min, x_max, z_max] the build grid covers.
+EXPORT FUNC BUILD_AREA(t AS MAP) AS ARRAY
+    DIM g AS ARRAY = BUILD_GRID(t)
+    RETURN [g[0], g[1], g[0] + g[2], g[1] + g[3]]
+ENDFUNC
+
+' [[x, z], ...] for at least SPAWN_PLAYERS players: the stated spawn points,
+' then the missing ones beside the first. Without "spawn" the first point
+' lies SPAWN_GAP beyond the first depot's zone on the side that faces the
+' field centre; the others stand SPAWN_STEP apart sideways (0, +1.5, -1.5,
+' +3 m). Sideways is z when the depot faces the field along x, else x.
+EXPORT FUNC SPAWN(t AS MAP) AS ARRAY
+    DIM stated AS ARRAY = t{"spawn"} ?? []
+    DIM d AS MAP = t{"depots"}[0]
+    DIM p AS ARRAY = d{"position"}
+    DIM s AS ARRAY = d{"size"}
+    DIM o AS ARRAY = ORIGIN(t)
+    DIM f AS MAP = t{"field"}
+    DIM dx AS DOUBLE = o[0] + f{"cells"}[0] * f{"cell_size"} / 2 - p[0]
+    DIM dz AS DOUBLE = o[1] + f{"cells"}[1] * f{"cell_size"} / 2 - p[2]
+    DIM base AS ARRAY
+    DIM side AS ARRAY
+    IF ABS(dx) >= ABS(dz) THEN
+        base = [p[0] + IIF(dx < 0, -1.0, 1.0) * (s[0] / 2 + SPAWN_GAP), p[2] + 0.0]
+        side = [0.0, 1.0]
+    ELSE
+        base = [p[0] + 0.0, p[2] + IIF(dz < 0, -1.0, 1.0) * (s[2] / 2 + SPAWN_GAP)]
+        side = [1.0, 0.0]
+    ENDIF
+    IF LEN(stated) > 0 THEN base = stated[0] + 0.0
+    DIM pts AS ARRAY = ZEROS([MAX([LEN(stated), SPAWN_PLAYERS]), 2]) + 0.0
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(stated) - 1
+        pts[k] = stated[k] + 0.0
+    NEXT k
+    DIM j AS INTEGER = 0
+    DIM off AS DOUBLE = 0
+    FOR j = LEN(stated) TO SPAWN_PLAYERS - 1
+        off = SPAWN_STEP * CEIL(j / 2) * IIF(j MOD 2 = 1, 1.0, -1.0)
+        pts[j] = base + side * off
+    NEXT j
+    RETURN pts
+ENDFUNC
+
+' goals.stars: at most two thresholds in minutes, each above 0, ascending.
+FUNC CheckGoals$(t AS MAP) AS STRING
+    DIM g AS MAP = t{"goals"} ?? {}
+    DIM st AS ARRAY = g{"stars"} ?? []
+    DIM k AS INTEGER = 0
+    IF LEN(st) > 2 THEN RETURN "goals.stars: at most 2 thresholds (minutes for the second and the third star), got " + STR$(LEN(st))
+    FOR k = 0 TO LEN(st) - 1
+        IF st[k] <= 0 THEN RETURN "goals.stars[" + STR$(k) + "]: must be above 0 minutes, got " + STR$(st[k])
+        IF k > 0 ANDALSO st[k] <= st[k - 1] THEN RETURN "goals.stars[" + STR$(k) + "]: must be above goals.stars[" + STR$(k - 1) + "] (" + STR$(st[k - 1]) + "), the thresholds ascend; got " + STR$(st[k])
+    NEXT k
+    RETURN ""
+ENDFUNC
+
+FUNC CheckRuleParams$(t AS MAP) AS STRING
+    DIM rp AS MAP = t{"rule_params"} ?? {}
+    IF (rp{"rate"} ?? 0.05) <= 0 ORELSE (rp{"rate"} ?? 0.05) > 1 THEN RETURN "rule_params.rate: must be above 0 and at most 1"
+    IF (rp{"cap"} ?? -1) < 0 ANDALSO (rp{"cap"} ?? -1) <> -1 THEN RETURN "rule_params.cap: must be -1 (no cap) or >= 0"
+    RETURN ""
+ENDFUNC
+
+FUNC CheckLook$(t AS MAP) AS STRING
+    DIM lk AS MAP = t{"look"} ?? {}
+    IF MAP.EXISTS(lk, "preset") ANDALSO (NOT ISSTR(lk{"preset"}) ORELSE NOT (lk{"preset"} IN LOOK_PRESETS)) THEN RETURN "look.preset: not one of " + JOIN(LOOK_PRESETS, ", ")
+    IF MAP.EXISTS(lk, "floor_kind") ANDALSO (NOT ISSTR(lk{"floor_kind"}) ORELSE NOT (lk{"floor_kind"} IN FLOOR_KINDS)) THEN RETURN "look.floor_kind: not one of " + JOIN(FLOOR_KINDS, ", ")
+    IF MAP.EXISTS(lk, "setting") ANDALSO (NOT ISSTR(lk{"setting"}) ORELSE NOT (lk{"setting"} IN SETTINGS)) THEN RETURN "look.setting: not one of " + JOIN(SETTINGS, ", ")
+    IF NOT MAP.EXISTS(lk, "hills") THEN RETURN ""
+    DIM hills AS VARIANT = lk{"hills"}
+    IF NOT ISARR(hills) THEN RETURN "look.hills: must be [r, g, b], three numbers between 0 and 1"
+    IF LEN(hills) <> 3 THEN RETURN "look.hills: must be [r, g, b], three numbers between 0 and 1"
+    DIM c AS VARIANT
+    FOR EACH c IN hills
+        IF NOT ISNUM(c) THEN RETURN "look.hills: must be [r, g, b], three numbers between 0 and 1"
+        IF c < 0 ORELSE c > 1 THEN RETURN "look.hills: must be [r, g, b], three numbers between 0 and 1"
+    NEXT c
+    RETURN ""
+ENDFUNC
+
+FUNC CheckSound$(t AS MAP) AS STRING
+    DIM s AS MAP = t{"sound"} ?? {}
+    DIM key$ AS STRING = ""
+    FOR EACH key$ IN ["volume", "wind", "birds"]
+        IF (s{key$} ?? 0) < 0 ORELSE (s{key$} ?? 0) > 1 THEN RETURN "sound." + key$ + ": must be between 0 and 1"
+    NEXT key$
+    DIM tools AS MAP = s{"tools"} ?? {}
+    DIM names AS ARRAY = [t{"tool"}{"name"}]
+    DIM u AS VARIANT
+    FOR EACH u IN t{"upgrades"} ?? []
+        IF MAP.EXISTS(u{"sets"} ?? {}, "tool.name") THEN names = APPEND(names, u{"sets"}{"tool.name"})
+    NEXT u
+    FOR EACH key$ IN MAP.KEYS(tools)
+        IF NOT ISSTR(tools{key$}) ORELSE NOT (tools{key$} IN TOOL_FAMILIES) THEN RETURN "sound.tools." + key$ + ": must be one of " + JOIN(TOOL_FAMILIES, ", ")
+        IF NOT (key$ IN names) THEN RETURN "sound.tools." + key$ + ": no tool has this name"
+    NEXT key$
+    RETURN ""
+ENDFUNC
+
+FUNC CheckSpawn$(t AS MAP) AS STRING
+    DIM stated AS ARRAY = t{"spawn"} ?? []
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(stated) - 1
+        IF LEN(stated[k]) <> 2 THEN RETURN "spawn[" + STR$(k) + "]: must be two numbers [x, z]"
+    NEXT k
+    DIM pts AS ARRAY = SPAWN(t)
+    DIM area AS ARRAY = BUILD_AREA(t)
+    DIM ds AS ARRAY = t{"depots"}
+    DIM where$ AS STRING = ""
+    DIM q AS ARRAY
+    DIM j AS INTEGER = 0
+    DIM p AS ARRAY
+    DIM s AS ARRAY
+    FOR k = 0 TO LEN(pts) - 1
+        q = pts[k]
+        where$ = "spawn[" + STR$(k) + "]"
+        IF k >= LEN(stated) THEN where$ = where$ + " (filled)"
+        IF q[0] < area[0] ORELSE q[0] > area[2] ORELSE q[1] < area[1] ORELSE q[1] > area[3] THEN
+            RETURN where$ + ": outside the build area x " + Fmt$(area[0]) + ".." + Fmt$(area[2]) + ", z " + Fmt$(area[1]) + ".." + Fmt$(area[3])
+        ENDIF
+        FOR j = 0 TO LEN(ds) - 1
+            p = ds[j]{"position"}
+            s = ds[j]{"size"}
+            IF ABS(q[0] - p[0]) < s[0] / 2 ANDALSO ABS(q[1] - p[2]) < s[2] / 2 THEN RETURN where$ + ": inside the zone of depot " + ds[j]{"id"}
+        NEXT j
+    NEXT k
+    RETURN ""
+ENDFUNC
+
+' [x0, z0]: the stated field.origin or the corner that centres the field.
+EXPORT FUNC ORIGIN(t AS MAP) AS ARRAY
+    DIM f AS MAP = t{"field"}
+    IF MAP.EXISTS(f, "origin") THEN RETURN f{"origin"} + 0
+    RETURN [-f{"cells"}[0] * f{"cell_size"} / 2, -f{"cells"}[1] * f{"cell_size"} / 2]
+ENDFUNC
+
+FUNC CheckPrebuilt$(t AS MAP) AS STRING
+    DIM pb AS ARRAY = t{"prebuilt"} ?? []
+    DIM pids AS ARRAY = Ids(t{"parts"} ?? [], "id")
+    DIM grid AS ARRAY = BUILD_GRID(t)
+    DIM nu AS INTEGER = grid[2]
+    DIM nv AS INTEGER = grid[3]
+    DIM k AS INTEGER = 0
+    DIM b AS MAP
+    FOR k = 0 TO LEN(pb) - 1
+        b = pb[k]
+        IF NOT (b{"part"} IN pids) THEN RETURN At$("prebuilt", k, "part") + ": unknown part " + b{"part"}
+        IF b{"u"} < 0 ORELSE b{"u"} >= nu THEN RETURN At$("prebuilt", k, "u") + ": outside the build grid 0.." + STR$(nu - 1)
+        IF b{"v"} < 0 ORELSE b{"v"} >= nv THEN RETURN At$("prebuilt", k, "v") + ": outside the build grid 0.." + STR$(nv - 1)
+        IF (b{"rot"} ?? 0) < 0 ORELSE (b{"rot"} ?? 0) > 3 THEN RETURN At$("prebuilt", k, "rot") + ": must be 0..3"
+    NEXT k
+    RETURN ""
+ENDFUNC
+
+' A copy of a valid task with every optional value filled and the values
+' of the materials resolved.
+EXPORT FUNC FILL_DEFAULTS(t AS MAP) AS MAP
+    DIM out AS MAP = JSON.PARSE(JSON.STRINGIFY$(t))
+    IF NOT MAP.EXISTS(out, "parts") THEN out{"parts"} = []
+    IF NOT MAP.EXISTS(out, "upgrades") THEN out{"upgrades"} = []
+    IF NOT MAP.EXISTS(out, "prebuilt") THEN out{"prebuilt"} = []
+    IF NOT MAP.EXISTS(out, "description") THEN out{"description"} = ""
+    IF NOT MAP.EXISTS(out, "rule") THEN out{"rule"} = ""
+    IF NOT MAP.EXISTS(out, "rule_params") THEN out{"rule_params"} = {}
+    IF NOT MAP.EXISTS(out{"rule_params"}, "rate") THEN out{"rule_params"}{"rate"} = 0.05
+    IF NOT MAP.EXISTS(out{"rule_params"}, "cap") THEN out{"rule_params"}{"cap"} = -1
+    IF NOT MAP.EXISTS(out, "goals") THEN out{"goals"} = {}
+    IF NOT MAP.EXISTS(out{"goals"}, "stars") THEN out{"goals"}{"stars"} = []
+    IF NOT MAP.EXISTS(out{"goals"}, "length") THEN out{"goals"}{"length"} = "medium"
+    IF NOT MAP.EXISTS(out, "refund") THEN out{"refund"} = 0.5
+    IF NOT MAP.EXISTS(out, "look") THEN out{"look"} = {}
+    IF NOT MAP.EXISTS(out{"look"}, "preset") THEN out{"look"}{"preset"} = "clear"
+    IF NOT MAP.EXISTS(out{"look"}, "floor_kind") THEN out{"look"}{"floor_kind"} = "tiles"
+    IF NOT MAP.EXISTS(out{"look"}, "setting") THEN out{"look"}{"setting"} = "outdoor"
+    IF NOT MAP.EXISTS(out, "sound") THEN out{"sound"} = {}
+    DIM snd AS MAP = out{"sound"}
+    IF NOT MAP.EXISTS(snd, "volume") THEN snd{"volume"} = 0.8
+    IF NOT MAP.EXISTS(snd, "music") THEN snd{"music"} = TRUE
+    IF NOT MAP.EXISTS(snd, "wind") THEN snd{"wind"} = 0.2
+    IF NOT MAP.EXISTS(snd, "birds") THEN snd{"birds"} = 0.2
+    IF NOT MAP.EXISTS(snd, "tools") THEN snd{"tools"} = {}
+    out{"spawn"} = SPAWN(out)
+    IF NOT MAP.EXISTS(out, "build") THEN out{"build"} = {}
+    IF NOT MAP.EXISTS(out{"build"}, "margin") THEN out{"build"}{"margin"} = 6
+    IF NOT MAP.EXISTS(out, "economy") THEN out{"economy"} = {}
+    IF NOT MAP.EXISTS(out{"economy"}, "tier_bonus") THEN out{"economy"}{"tier_bonus"} = 1.5
+    IF NOT MAP.EXISTS(out{"economy"}, "start_money") THEN out{"economy"}{"start_money"} = 0
+    DIM f AS MAP = out{"field"}
+    f{"origin"} = ORIGIN(out)
+    IF NOT MAP.EXISTS(f, "max_height") THEN f{"max_height"} = 0.6
+    IF NOT MAP.EXISTS(f, "finds") THEN f{"finds"} = 6
+    DIM tl AS MAP = out{"tool"}
+    IF NOT MAP.EXISTS(tl, "reach") THEN tl{"reach"} = 3
+    DIM k AS INTEGER = 0
+    DIM m AS MAP
+    FOR k = 0 TO LEN(out{"materials"}) - 1
+        m = out{"materials"}[k]
+        IF NOT MAP.EXISTS(m, "units") THEN m{"units"} = 1
+        IF NOT MAP.EXISTS(m, "name") THEN m{"name"} = m{"id"}
+    NEXT k
+    FOR k = 0 TO LEN(out{"depots"}) - 1
+        m = out{"depots"}[k]
+        IF NOT MAP.EXISTS(m, "stock") THEN m{"stock"} = -1
+    NEXT k
+    FOR k = 0 TO LEN(out{"upgrades"}) - 1
+        m = out{"upgrades"}[k]
+        IF NOT MAP.EXISTS(m, "requires") THEN m{"requires"} = ""
+        IF NOT MAP.EXISTS(m, "sets") THEN m{"sets"} = {}
+        IF NOT MAP.EXISTS(m, "name") THEN m{"name"} = m{"id"}
+    NEXT k
+    FOR k = 0 TO LEN(out{"parts"}) - 1
+        m = out{"parts"}[k]
+        IF NOT MAP.EXISTS(m, "unlock") THEN m{"unlock"} = ""
+        IF NOT MAP.EXISTS(m, "name") THEN m{"name"} = m{"id"}
+    NEXT k
+    FOR k = 0 TO LEN(out{"prebuilt"}) - 1
+        m = out{"prebuilt"}[k]
+        IF NOT MAP.EXISTS(m, "rot") THEN m{"rot"} = 0
+    NEXT k
+    RETURN DERIVE_VALUES(out)
+ENDFUNC
+
+EXPORT FUNC MATERIAL_INDEX(t AS MAP, id$ AS STRING) AS INTEGER
+    RETURN INDEXOF(Ids(t{"materials"}, "id"), id$)
+ENDFUNC
+
+EXPORT FUNC PART(t AS MAP, id$ AS STRING) AS MAP
+    DIM k AS INTEGER = INDEXOF(Ids(t{"parts"} ?? [], "id"), id$)
+    IF k < 0 THEN RETURN {}
+    RETURN JSON.PARSE(JSON.STRINGIFY$(t{"parts"}[k]))
+ENDFUNC
+
+EXPORT FUNC UPGRADE(t AS MAP, id$ AS STRING) AS MAP
+    DIM k AS INTEGER = INDEXOF(Ids(t{"upgrades"} ?? [], "id"), id$)
+    IF k < 0 THEN RETURN {}
+    RETURN JSON.PARSE(JSON.STRINGIFY$(t{"upgrades"}[k]))
+ENDFUNC
+
+EXPORT FUNC DEPOT(t AS MAP, id$ AS STRING) AS MAP
+    DIM k AS INTEGER = INDEXOF(Ids(t{"depots"}, "id"), id$)
+    IF k < 0 THEN RETURN {}
+    RETURN JSON.PARSE(JSON.STRINGIFY$(t{"depots"}[k]))
+ENDFUNC

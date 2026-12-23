@@ -1,0 +1,46 @@
+' ekdepot.jdb - who stands in which depot, by the rule a deliver is checked
+' by: the centre of the figure inside a depot's box (EKCMD.ZONE_AT). EKLOOP
+' hands each figure's position to TRACK every world step, before it asks
+' ARRIVALS() and sends the deliver commands.
+'
+'   EKDEPOT.INIT(t, figures)     figures: the figure handle of each player (0: none)
+'   EKDEPOT.TRACK(p, x, z)       where player p's figure stands now
+'   DIM got AS ARRAY = EKDEPOT.ARRIVALS()   [[player, depot_id$], ...] since the last call
+'   DIM id$ AS STRING = EKDEPOT.INSIDE(p)   the depot the player stands in, "" when none
+
+EXPORT MODULE EKDEPOT
+
+IMPORT EKCMD
+
+DIM tracked AS ARRAY = []
+DIM arrived AS ARRAY = []
+DIM inside AS MAP = {}
+
+EXPORT SUB INIT(t AS MAP, figures AS ARRAY)
+    tracked = ZEROS([LEN(figures)])
+    arrived = []
+    inside = {}
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(figures) - 1
+        IF figures[k] <> 0 THEN tracked[k] = 1
+    NEXT k
+ENDSUB
+
+EXPORT SUB TRACK(p AS INTEGER, x AS DOUBLE, z AS DOUBLE)
+    IF p < 0 ORELSE p >= LEN(tracked) THEN EXITSUB
+    IF tracked[p] = 0 THEN EXITSUB
+    DIM now$ AS STRING = EKCMD.ZONE_AT(x, z)
+    DIM was$ AS STRING = inside{STR$(p)} ?? ""
+    IF now$ <> "" ANDALSO now$ <> was$ THEN arrived = APPEND(arrived, [[p, now$]])
+    inside{STR$(p)} = now$
+ENDSUB
+
+EXPORT FUNC ARRIVALS() AS ARRAY
+    DIM out AS ARRAY = arrived
+    arrived = []
+    RETURN out
+ENDFUNC
+
+EXPORT FUNC INSIDE(p AS INTEGER) AS STRING
+    RETURN inside{STR$(p)} ?? ""
+ENDFUNC
