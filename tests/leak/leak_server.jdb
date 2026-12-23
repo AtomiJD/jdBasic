@@ -14,7 +14,14 @@
 '
 ' httpwait parks in HTTP.SERVER.WAIT while a second process, this program
 ' started with the pattern client, sends the requests; the client never
-' starts a process itself.
+' starts a process itself. The client gets the port as a third argument:
+'
+'   jdBasic leak_server.jdb client <requests per third> <port>
+'
+' The server listens on the first free port from JDB_LEAK_PORT on (18930
+' when it is not set), trying 32 ports; when all of them are taken it prints
+' "port taken" and ends with 1. JDB_LEAK_TIMEOUT (seconds) bounds the
+' client: it stops sending when the time is up.
 
 OPTION "EXPLICIT"
 
@@ -60,28 +67,43 @@ ENDFUNC
 DIM cli AS ARRAY = OS.ARGS()
 DIM pattern$ AS STRING = "httpget"
 DIM rounds AS INTEGER = 20000
-IF LEN(cli) >= 2 THEN
+DIM port AS INTEGER = 18930
+DIM port_env$ AS STRING = GETENV$("JDB_LEAK_PORT")
+IF port_env$ <> "" THEN port = CINT(VAL(port_env$))
+IF LEN(cli) >= 4 ANDALSO cli[LEN(cli) - 3] = "client" THEN
+    pattern$ = "client"
+    rounds = CINT(VAL(cli[LEN(cli) - 2]))
+    port = CINT(VAL(cli[LEN(cli) - 1]))
+ELSEIF LEN(cli) >= 2 THEN
     pattern$ = cli[LEN(cli) - 2]
     rounds = CINT(VAL(cli[LEN(cli) - 1]))
 ENDIF
 DIM per_third AS INTEGER = CINT(rounds / 20)
 IF per_third < 10 THEN per_third = 10
 
-DIM port AS INTEGER = 18930
-DIM base$ AS STRING = "http://127.0.0.1:" + STR$(port)
+DIM limit_env$ AS STRING = GETENV$("JDB_LEAK_TIMEOUT")
+DIM limit_ms AS DOUBLE = 180000
+IF limit_env$ <> "" THEN limit_ms = VAL(limit_env$) * 1000
 
-' The client of httpwait: rounds is the number of requests per third.
+' The client of httpwait: rounds is the number of requests per third. It
+' stops early when its time is up, so it never outlives the check.
 IF pattern$ = "client" THEN
-    DIM c_got$ AS STRING = HTTP.GET$(base$ + "/store")
+    DIM c_base$ AS STRING = "http://127.0.0.1:" + STR$(port)
+    DIM c_start AS DOUBLE = TICK()
+    DIM c_got$ AS STRING = HTTP.GET$(c_base$ + "/store")
     DIM c_third AS INTEGER
     DIM c_k AS INTEGER
     FOR c_third = 1 TO 3
         FOR c_k = 1 TO rounds
-            c_got$ = HTTP.GET$(base$ + "/store")
+            c_got$ = HTTP.GET$(c_base$ + "/store")
+            IF TICK() - c_start > limit_ms THEN
+                PRINT "client: time is up"
+                END 1
+            ENDIF
         NEXT c_k
-        c_got$ = HTTP.GET$(base$ + "/mark")
+        c_got$ = HTTP.GET$(c_base$ + "/mark")
     NEXT c_third
-    c_got$ = HTTP.GET$(base$ + "/done")
+    c_got$ = HTTP.GET$(c_base$ + "/done")
     END 0
 ENDIF
 
@@ -95,10 +117,20 @@ HTTP.SERVER.ON_POST("/echo", Echo@)
 HTTP.SERVER.ON_GET("/store", Store@)
 HTTP.SERVER.ON_GET("/mark", Mark@)
 HTTP.SERVER.ON_GET("/done", Done@)
-IF NOT HTTP.SERVER.START(port) THEN
-    PRINT "port "; port; " is taken"
+' START binds exclusively, so a port another check listens on answers FALSE
+' and the next one is tried.
+DIM first_port AS INTEGER = port
+DIM bound AS BOOLEAN = HTTP.SERVER.START(port)
+DO WHILE NOT bound ANDALSO port < first_port + 31
+    port = port + 1
+    bound = HTTP.SERVER.START(port)
+LOOP
+IF NOT bound THEN
+    PRINT "port taken: "; first_port; " to "; port
     END 1
 ENDIF
+PRINT "PORT "; port
+DIM base$ AS STRING = "http://127.0.0.1:" + STR$(port)
 
 ' The requests and the readings happen inside one FUNC call: like a server
 ' parked in HTTP.SERVER.WAIT, the program reaches no loop pass at its top
@@ -129,8 +161,8 @@ ENDFUNC
 DIM marks$ AS STRING = ""
 IF pattern$ = "httpwait" THEN
     DIM me AS ARRAY = OS.ARGS()
-    DIM client_args AS ARRAY = ["client", STR$(per_third)]
-    IF OS.FEATURE("INTERPRETER") THEN client_args = [me[0], "client", STR$(per_third)]
+    DIM client_args AS ARRAY = ["client", STR$(per_third), STR$(port)]
+    IF OS.FEATURE("INTERPRETER") THEN client_args = [me[0], "client", STR$(per_third), STR$(port)]
     DIM client AS INTEGER = OS.SPAWN(OS.SELF$(), client_args)
     HTTP.SERVER.WAIT
     DIM ended AS INTEGER = OS.WAIT(client, 60000)

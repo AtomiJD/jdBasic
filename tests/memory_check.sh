@@ -43,14 +43,15 @@ fi
 
 failed=0
 
+work="$(mktemp -d)"
+
 echo "== leak check"
-if ! bash tests/leak_check.sh > tmp_memcheck_leak.log 2>&1; then
-    grep -E "NEW-LEAK|NO-OUTPUT|RESULT|failed" tmp_memcheck_leak.log
+if ! bash tests/leak_check.sh > "$work/leak.log" 2>&1; then
+    grep -E "NEW-LEAK|NO-OUTPUT|TIMEOUT|PORT-TAKEN|RESULT|failed" "$work/leak.log"
     failed=1
 else
-    tail -1 tmp_memcheck_leak.log
+    tail -1 "$work/leak.log"
 fi
-rm -f tmp_memcheck_leak.log
 
 tests=(
     tests/regression/test_rc_*.jdb
@@ -66,7 +67,6 @@ tests=(
 )
 
 echo "== ownership regressions, plain and under JDB_RC_POISON"
-work="$(mktemp -d)"
 for t in "${tests[@]}"; do
     [ -f "$t" ] || continue
     name="$(basename "${t%.jdb}")"
