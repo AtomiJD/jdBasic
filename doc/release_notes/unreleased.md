@@ -163,6 +163,7 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
   another program, the file is read-only) on both backends; the compiled
   `KILL` raised nothing before and left the file in place. A hidden file,
   such as Excel's `~$` owner file, is deleted like any other.
+  On Linux and macOS a link to a directory is deleted, the directory stays.
 
 - **Compiled, Windows: OUTPUT.CAPTURE while other programs capture**
   (#1802): the capture file gets a name no other process holds, so a capture

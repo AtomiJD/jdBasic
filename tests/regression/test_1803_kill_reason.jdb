@@ -64,5 +64,22 @@ said$ = KillError$(owner$)
 Check(said$ = "", "KILL deletes the hidden owner file: " + said$)
 Check(NOT FILE.EXISTS(owner$), "the hidden owner file is gone")
 
+DIM folder$ AS STRING = PATH.JOIN$(work$, "folder")
+DIM inside$ AS STRING = PATH.JOIN$(folder$, "keep.txt")
+MKDIR folder$
+TXTWRITER inside$, "keep"
+said$ = KillError$(folder$)
+Check(INSTR(said$, "it is a directory") >= 0, "KILL of a directory says it is a directory: " + said$)
+
+IF NOT on_windows THEN
+    DIM link$ AS STRING = PATH.JOIN$(work$, "folder_link")
+    DIM r4 AS MAP = OS.EXEC("ln", ["-s", folder$, link$])
+    Check(FILE.EXISTS(link$), "the link to the directory is there")
+    said$ = KillError$(link$)
+    Check(said$ = "", "KILL deletes a link to a directory: " + said$)
+    Check(NOT FILE.EXISTS(link$), "the link is gone")
+ENDIF
+Check(FILE.EXISTS(inside$), "the directory and its file are still there")
+
 PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
 IF failed > 0 THEN END 1
