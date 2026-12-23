@@ -291,6 +291,10 @@ extern "C" {
 static JdRTImpl* g_primary_rt = nullptr;
 static std::thread::id g_primary_thread;
 
+// TRUE on a thread jdrt_async_spawn started for an ASYNC FUNC: its bridge
+// VM runs a task and refuses the builtins of the program's thread.
+static thread_local bool tls_runs_task = false;
+
 // Deliberately leaked: a thread_local with a non-trivial destructor is torn
 // down inside DLL unload, where the VM's own statics may already be gone.
 // A worker's bridge state lives as long as its thread and the process ends
@@ -299,7 +303,9 @@ static JdRTImpl* thread_rt() {
     static thread_local JdRTImpl* tls = nullptr;
     if (!tls) {
         tls = new JdRTImpl();
+        tls->vm.runs_task = tls_runs_task;
         setup_all_builtins(tls->vm);
+        if (tls_runs_task) tls->vm.refuse_thread_bound();
         // Events raised on a worker still reach the program's handlers.
         if (g_primary_rt && g_primary_rt->user_event_dispatch)
             tls->vm.user_event_dispatch = g_primary_rt->vm.user_event_dispatch;
@@ -1626,6 +1632,7 @@ JDRT_API int64_t jdrt_async_spawn(JdRT handle, void* fn_ptr,
 
         task->thread = std::thread([fn_ptr, args_copy, tags_copy, set_tags, get_ret_tag, take_err, rtag, task]() {
             double r = 0.0;
+            tls_runs_task = true;
             try {
                 if (set_tags && !tags_copy.empty())
                     ((void(*)(const int32_t*))set_tags)(tags_copy.data());
@@ -2825,8 +2832,10 @@ static bool call_compiled_fn(const std::string& name, const std::vector<Value>& 
         bool saved;
         ~PrimaryRestore() { tls_use_primary = saved; }
     } primary_restore{ saved_primary };
-    tls_use_primary = g_primary_rt != nullptr;
-    JdRTImpl* rt = g_primary_rt ? g_primary_rt : thread_rt();
+    // A task's thread keeps its own state, whose builtins refuse those of
+    // the program's thread.
+    tls_use_primary = g_primary_rt != nullptr && !tls_runs_task;
+    JdRTImpl* rt = tls_use_primary ? g_primary_rt : thread_rt();
     std::vector<int64_t> bits;
     std::vector<int32_t> tags;
     std::vector<std::string> keep;

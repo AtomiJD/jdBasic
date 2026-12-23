@@ -154,6 +154,10 @@ public:
     // the VM of an ASYNC FUNC replaces each with an error.
     int thread_bound_depth = 0;
     std::vector<std::string> thread_bound_names;
+    // Replaces every builtin in thread_bound_names with one that raises
+    // "<NAME>: cannot be called in an ASYNC FUNC, ...". The VM of a task
+    // calls it after its builtins are set up.
+    void refuse_thread_bound();
 
     // Output callback - if set, all VM output goes here instead of std::cout.
     // The host (Console) sets this to route output to the workspace buffer.

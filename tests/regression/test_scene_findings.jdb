@@ -326,17 +326,13 @@ SUB TestFonts()
 ENDSUB
 
 SUB TestSecondThread()
-    IF OS.FEATURE("INTERPRETER") THEN
-        PRINT "interpreted, an ASYNC FUNC has no SCENE: the checks of a second thread are left out"
-        RETURN
-    ENDIF
     DIM top AS INTEGER = SCENE.CREATE("group", {"name": "mine"})
     DIM pending AS VARIANT = CreateElsewhere$()
     DIM said$ AS STRING = AWAIT pending
-    Raises(said$, "SCENE.CREATE", "SCENE is used from one thread", "SCENE.CREATE on a second thread is refused while the first holds objects")
+    Raises(said$, "SCENE.CREATE", "cannot be called in an ASYNC FUNC", "SCENE.CREATE in an ASYNC FUNC is refused")
     pending = ReadElsewhere$(top)
     said$ = AWAIT pending
-    Raises(said$, "SCENE.GET", "SCENE is used from one thread", "SCENE.GET on a second thread is refused")
+    Raises(said$, "SCENE.GET", "cannot be called in an ASYNC FUNC", "SCENE.GET in an ASYNC FUNC is refused")
     DIM readName$ AS STRING = SCENE.GET(top, "name")
     Check(readName$ = "mine", "the first thread reads its object as before")
     DIM another AS INTEGER = SCENE.CREATE("group")
@@ -349,7 +345,7 @@ SUB TestSecondThread()
     more = TAPE.FRAME()
     pending = KeyElsewhere$()
     said$ = AWAIT pending
-    Raises(said$, "TAPE.KEY", "a tape is used from one thread", "TAPE.KEY on a second thread is refused while a mode is on")
+    Raises(said$, "TAPE.KEY", "cannot be called in an ASYNC FUNC", "TAPE.KEY in an ASYNC FUNC is refused")
     TAPE.KEY("A", TRUE)
     more = TAPE.FRAME()
     Check(more ANDALSO GFX.KEYSTATE("A"), "the thread that started the mode feeds a key as before")
@@ -470,14 +466,10 @@ SUB TestGltfPaths()
 ENDSUB
 
 SUB TestClockElsewhere()
-    IF OS.FEATURE("INTERPRETER") THEN
-        PRINT "interpreted, an ASYNC FUNC has no SCENE: the clock of a second thread is left out"
-        RETURN
-    ENDIF
     DIM top AS INTEGER = SCENE.CREATE("group")
     DIM pending AS VARIANT = TimeElsewhere$()
     DIM said$ AS STRING = AWAIT pending
-    NoError(said$, "SCENE.TIME on a second thread answers the time while the first holds objects")
+    Raises(said$, "SCENE.TIME", "cannot be called in an ASYNC FUNC", "SCENE.TIME in an ASYNC FUNC is refused")
     SCENE.FREE(top)
 ENDSUB
 

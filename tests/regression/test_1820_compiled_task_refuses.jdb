@@ -1,0 +1,170 @@
+' The builtins that belong to the program's thread (the window, the mouse,
+' the keyboard and the screen) refuse to run in an ASYNC FUNC with the same
+' message on both backends: "<NAME>: cannot be called in an ASYNC FUNC, as it
+' belongs to the program's thread", which TRY catches with ERR = 1. A call
+' made from a FUNC or a SUB the task calls refuses too, and the task still
+' runs the builtins that do not belong to the program's thread. No window is
+' opened: a refused call never reaches one.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+' A check of one backend only: a failure counts, a pass counts nothing, so
+' the RESULTS line is the same on both backends.
+SUB CheckCompiled(ok AS BOOLEAN, label AS STRING)
+    IF NOT ok THEN
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+FUNC Refusal(fn AS STRING) AS STRING
+    RETURN fn + ": cannot be called in an ASYNC FUNC, as it belongs to the program's thread"
+ENDFUNC
+
+ASYNC FUNC MouseInTask() AS STRING
+    TRY
+        DIM x AS INTEGER = MOUSEX() + 1
+        RETURN "ran " + STR$(x)
+    CATCH
+        RETURN ERRMSG$ + " | " + STR$(ERR)
+    ENDTRY
+ENDFUNC
+
+ASYNC FUNC ClearInTask() AS STRING
+    TRY
+        CLS
+        RETURN "ran"
+    CATCH
+        RETURN ERRMSG$ + " | " + STR$(ERR)
+    ENDTRY
+ENDFUNC
+
+FUNC KeyOf() AS STRING
+    RETURN INKEY$()
+ENDFUNC
+
+ASYNC FUNC KeyThroughFunc() AS STRING
+    TRY
+        DIM k$ AS STRING = KeyOf()
+        RETURN "ran"
+    CATCH
+        RETURN ERRMSG$ + " | " + STR$(ERR)
+    ENDTRY
+ENDFUNC
+
+SUB ClearScreen()
+    CLS
+ENDSUB
+
+ASYNC FUNC ClearThroughSub() AS STRING
+    TRY
+        ClearScreen()
+        RETURN "ran"
+    CATCH
+        RETURN ERRMSG$ + " | " + STR$(ERR)
+    ENDTRY
+ENDFUNC
+
+ASYNC FUNC KeyStateInTask(keyName AS STRING) AS STRING
+    TRY
+        DIM down AS BOOLEAN = GFX.KEYSTATE(keyName)
+        RETURN "ran"
+    CATCH
+        RETURN ERRMSG$ + " | " + STR$(ERR)
+    ENDTRY
+ENDFUNC
+
+SUB ReadMouse()
+    DIM m AS INTEGER = MOUSEX()
+ENDSUB
+
+ASYNC FUNC MouseThroughRef() AS STRING
+    TRY
+        DIM refs AS ARRAY = [ReadMouse@]
+        DIM hook AS VARIANT
+        hook = refs[0]
+        hook()
+        RETURN "ran"
+    CATCH
+        RETURN ERRMSG$ + " | " + STR$(ERR)
+    ENDTRY
+ENDFUNC
+
+ASYNC FUNC ServerInTask() AS STRING
+    TRY
+        DIM up AS BOOLEAN = HTTP.SERVER.START(0)
+        RETURN "ran"
+    CATCH
+        RETURN ERRMSG$ + " | " + STR$(ERR)
+    ENDTRY
+ENDFUNC
+
+ASYNC FUNC PlainInTask(word AS STRING) AS STRING
+    TRY
+        RETURN UCASE$(word) + STR$(LEN(word))
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+ENDFUNC
+
+DIM said$ AS STRING
+DIM t AS VARIANT
+
+t = ClearInTask()
+said$ = AWAIT t
+Check(said$ = Refusal("CLS") + " | 1", "CLS in an ASYNC FUNC refuses with ERR 1, got " + said$)
+
+t = KeyThroughFunc()
+said$ = AWAIT t
+Check(said$ = Refusal("INKEY$") + " | 1", "INKEY$ in a FUNC an ASYNC FUNC calls refuses, got " + said$)
+
+t = ClearThroughSub()
+said$ = AWAIT t
+Check(said$ = Refusal("CLS") + " | 1", "CLS in a SUB an ASYNC FUNC calls refuses, got " + said$)
+
+t = PlainInTask("abc")
+said$ = AWAIT t
+Check(said$ = "ABC3", "an ASYNC FUNC runs builtins that do not belong to the program's thread, got " + said$)
+
+IF OS.FEATURE("HTTP") THEN
+    t = ServerInTask()
+    said$ = AWAIT t
+    Check(said$ = "HTTP.SERVER.START: cannot run in an ASYNC FUNC, as the server outlives the task; start it in the program | 1", "HTTP.SERVER.START in an ASYNC FUNC refuses, got " + said$)
+ENDIF
+
+IF OS.FEATURE("GFX") THEN
+    ' Interpreted, a task does not call a reference held in a local variable
+    IF NOT OS.FEATURE("INTERPRETER") THEN
+        t = MouseThroughRef()
+        said$ = AWAIT t
+        CheckCompiled(said$ = Refusal("MOUSEX") + " | 1", "MOUSEX in a SUB an ASYNC FUNC calls through a reference refuses, got " + said$)
+    ENDIF
+    t = MouseInTask()
+    said$ = AWAIT t
+    Check(said$ = Refusal("MOUSEX") + " | 1", "MOUSEX in an expression in an ASYNC FUNC refuses, got " + said$)
+    t = KeyStateInTask("A")
+    said$ = AWAIT t
+    Check(said$ = Refusal("GFX.KEYSTATE") + " | 1", "GFX.KEYSTATE with a parameter in an ASYNC FUNC refuses, got " + said$)
+    ' A refused task leaves the builtins of the program's own thread as they were
+    DIM mainSaid$ AS STRING = "ran"
+    TRY
+        DIM x AS INTEGER = MOUSEX()
+    CATCH
+        mainSaid$ = ERRMSG$
+    ENDTRY
+    Check(mainSaid$ = "ran", "MOUSEX still runs in the program after the tasks, got " + mainSaid$)
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

@@ -41,6 +41,14 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
 
 ## Fixed
 
+- **A compiled ASYNC FUNC refuses the program's thread builtins** (#1820):
+  windows and screen, `CLS`, `INKEY$`, `WAITKEY$`, GFX, SCENE, TAPE, GUI,
+  forms and dialogs, sound and MIDI, COM, Python and `HTTP.SERVER.START`
+  raise the interpreter's message in a compiled task too, also in a FUNC it
+  calls through a reference. Compiled `SCENE.*` and `TAPE.*` no longer let a
+  task own a scene or a tape: they belong to the program's thread on both
+  backends.
+
 - **A url with user:password@ is refused; a closed stream lets go of its
   file** (#1834, #1825): every HTTP client call refuses a url with a
   `user:password@` (or a `token@`) before the host, with an error that shows
