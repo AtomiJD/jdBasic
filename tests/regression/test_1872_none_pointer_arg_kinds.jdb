@@ -1,0 +1,167 @@
+' NONE handed to a builtin where a text is taken reads as the empty text,
+' where an array is read as an array without cells. A builtin that writes
+' its array argument in place (PUSH, FILLV, COPYV) raises on NONE, as the
+' interpreter raises. A loop that hands NONE to a text or an array
+' builtin does not grow the heap.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+DIM m AS MAP = {"a": 1}
+DIM v AS VARIANT = m{"missing"}
+
+FUNC NoneAns() AS VARIANT
+    RETURN NONE
+ENDFUNC
+
+FUNC SortedLen(x AS VARIANT) AS INTEGER
+    RETURN LEN(SORT(x))
+ENDFUNC
+
+FUNC UpperOf(x AS VARIANT) AS STRING
+    RETURN UCASE$(x)
+ENDFUNC
+
+FUNC FillRaises(x AS VARIANT) AS BOOLEAN
+    TRY
+        FILLV x, 1
+    CATCH
+        RETURN INSTR(ERRMSG$, "FILLV") >= 0
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+
+FUNC PushRaises(x AS VARIANT) AS BOOLEAN
+    TRY
+        PUSH x, 1
+    CATCH
+        RETURN INSTR(ERRMSG$, "PUSH") >= 0
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+
+FUNC CopyRaises(x AS VARIANT) AS BOOLEAN
+    TRY
+        COPYV x, [1, 2]
+    CATCH
+        RETURN INSTR(ERRMSG$, "COPYV") >= 0
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+
+SUB ReadParam(x AS VARIANT)
+    Check(UCASE$(x) = "", "UCASE$ of a VARIANT SUB parameter holding NONE is the empty text")
+    Check(LEN(SORT(x)) = 0, "SORT of a VARIANT SUB parameter holding NONE has no cells")
+    Check(JOIN(x, ",") = "", "JOIN of a VARIANT SUB parameter holding NONE is the empty text")
+ENDSUB
+
+' A text parameter takes NONE as the empty text.
+Check(UCASE$(v) = "", "UCASE$ of a VARIANT holding NONE is the empty text")
+Check(UCASE$(m{"missing"}) = "", "UCASE$ of a missing key is the empty text")
+Check(LEFT$(NoneAns(), 2) = "", "LEFT$ of a FUNC answering NONE is the empty text")
+Check(LEN(UpperOf(v)) = 0, "UCASE$ inside a FUNC of its NONE parameter is the empty text")
+Check(STARTSWITH(v, "N") = FALSE, "STARTSWITH of NONE does not see the text NONE")
+
+' An array parameter the builtin reads takes NONE as an array without cells.
+Check(LEN(SORT(v)) = 0, "SORT of a VARIANT holding NONE has no cells")
+Check(LEN(SORT(m{"missing"})) = 0, "SORT of a missing key has no cells")
+Check(LEN(REVERSE(v)) = 0, "REVERSE of NONE has no cells")
+Check(LEN(UNIQUE(v)) = 0, "UNIQUE of NONE has no cells")
+Check(JOIN(v, ",") = "", "JOIN of NONE is the empty text")
+Check(JOIN(m{"missing"}, "-") = "", "JOIN of a missing key is the empty text")
+Check(SortedLen(v) = 0, "SORT inside a FUNC of its NONE parameter has no cells")
+Check(SortedLen(NoneAns()) = 0, "SORT of a FUNC answer NONE handed on has no cells")
+DIM sorted AS ARRAY = SORT(v)
+Check(LEN(sorted) = 0, "the answer of SORT of NONE kept in a variable has no cells")
+PUSH sorted, 4
+Check(LEN(sorted) = 1, "the answer of SORT of NONE takes a PUSH")
+ReadParam(v)
+ReadParam(m{"missing"})
+
+' A builtin that writes its array argument in place raises on NONE.
+Check(FillRaises(v), "FILLV on a VARIANT holding NONE raises")
+Check(FillRaises(m{"missing"}), "FILLV on a missing key raises")
+Check(PushRaises(v), "PUSH on a VARIANT holding NONE raises")
+Check(PushRaises(m{"missing"}), "PUSH on a missing key raises")
+Check(CopyRaises(v), "COPYV into a VARIANT holding NONE raises")
+Check(CopyRaises(NoneAns()), "COPYV into a FUNC answer NONE raises")
+DIM raised AS BOOLEAN = FALSE
+TRY
+    DIM filled AS ARRAY = FILLV(v, 1)
+CATCH
+    raised = TRUE
+ENDTRY
+Check(raised, "FILLV of NONE as a function raises")
+raised = FALSE
+TRY
+    DIM copied AS ARRAY = COPYV(m{"missing"}, [1])
+CATCH
+    raised = TRUE
+ENDTRY
+Check(raised, "COPYV of a missing key as a function raises")
+DIM present AS ARRAY = [1, 2, 3]
+FILLV present, 7
+Check(JOIN(present, ",") = "7,7,7", "FILLV on an array still fills it")
+COPYV present, [1, 2]
+Check(JOIN(present, ",") = "1,2,1", "COPYV on an array still copies into it")
+
+' NONE handed to a text or an array builtin in a loop keeps no memory.
+' JDB_RC_POISON=1 keeps every freed container, so the heap grows there.
+DIM i AS INTEGER
+DIM acc AS INTEGER = 0
+DIM h0 AS INTEGER
+DIM poisoned AS BOOLEAN = GETENV$("JDB_RC_POISON") <> ""
+FOR i = 1 TO 2000
+    acc = acc + LEN(UCASE$(v)) + LEN(SORT(v)) + LEN(JOIN(v, ","))
+NEXT i
+h0 = SYS.HEAP()
+FOR i = 1 TO 200000
+    acc = acc + LEN(UCASE$(v))
+NEXT i
+Check(poisoned OR SYS.HEAP() - h0 < 65536, "a loop of UCASE$ of NONE does not grow the heap")
+h0 = SYS.HEAP()
+FOR i = 1 TO 200000
+    acc = acc + LEN(SORT(v))
+NEXT i
+Check(poisoned OR SYS.HEAP() - h0 < 65536, "a loop of SORT of NONE does not grow the heap")
+h0 = SYS.HEAP()
+FOR i = 1 TO 200000
+    acc = acc + LEN(JOIN(v, ","))
+NEXT i
+Check(poisoned OR SYS.HEAP() - h0 < 65536, "a loop of JOIN of NONE does not grow the heap")
+h0 = SYS.HEAP()
+FOR i = 1 TO 200000
+    acc = acc + SortedLen(m{"missing"})
+NEXT i
+Check(poisoned OR SYS.HEAP() - h0 < 65536, "a loop of a FUNC sorting a missing key does not grow the heap")
+Check(acc = 0, "every read of NONE had no cells and no characters")
+DIM parts AS ARRAY = ["a", "b"]
+DIM joined AS INTEGER = 0
+FOR i = 1 TO 2000
+    joined = joined + LEN(JOIN(parts, v)) + LEN(PATH.NORMALIZE$(v))
+NEXT i
+h0 = SYS.HEAP()
+FOR i = 1 TO 200000
+    joined = joined + LEN(JOIN(parts, v))
+NEXT i
+Check(poisoned OR SYS.HEAP() - h0 < 65536, "a loop of JOIN with NONE as the delimiter does not grow the heap")
+h0 = SYS.HEAP()
+FOR i = 1 TO 200000
+    joined = joined + LEN(PATH.NORMALIZE$(v))
+NEXT i
+Check(poisoned OR SYS.HEAP() - h0 < 65536, "a loop of PATH.NORMALIZE$ of NONE does not grow the heap")
+Check(JOIN(parts, v) = "ab", "JOIN with NONE as the delimiter joins with the empty text")
+Check(PATH.NORMALIZE$(v) = PATH.NORMALIZE$(""), "PATH.NORMALIZE$ of NONE is that of the empty text")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

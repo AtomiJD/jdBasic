@@ -617,10 +617,18 @@ private:
     LLVMTypeRef void_type;
 
     // Runtime function declarations (looked up by name)
+    // What a pointer parameter of a runtime binding takes, as its C
+    // declaration says: a text, an array it reads, an array it writes in
+    // place and answers, or a pointer of another kind.
+    enum class PtrParam : uint8_t { Other, Text, Array, ArrayWritten };
     struct RuntimeFunc {
         LLVMValueRef fn;
         LLVMTypeRef fn_type;
         int return_tag;  // 0=i64, 1=f64, 2=str, -1=void
+        std::vector<PtrParam> ptr_params = {};  // one per parameter
+        PtrParam ptr_param(size_t i) const {
+            return i < ptr_params.size() ? ptr_params[i] : PtrParam::Other;
+        }
     };
     std::unordered_map<std::string, RuntimeFunc> runtime_funcs;
 
@@ -1191,7 +1199,8 @@ private:
     std::unordered_set<std::string> lambda_own_params;
     bool calls_through_param(const std::string& name);
     LLVMValueRef runtime_ptr_arg(TypedValue tv, LLVMValueRef* fresh_arr = nullptr,
-                                 LLVMValueRef* fresh_str = nullptr);
+                                 LLVMValueRef* fresh_str = nullptr,
+                                 PtrParam kind = PtrParam::Text);
     // A VM value read where only a scalar fits becomes the native value it
     // holds: a VM text a bridge text (fresh_ptr set, give it back with
     // drop_read_temp), any other VM value its number. Native values pass.
@@ -1343,7 +1352,8 @@ private:
     LLVMValueRef text_into_date(LLVMValueRef text);
     LLVMValueRef runtime_into_date(TypedValue tv);
     // Coerce a TypedValue to the expected LLVM type (prevents type mismatches)
-    LLVMValueRef coerce_to(TypedValue tv, LLVMTypeRef target);
+    // A pointer target takes NONE as the empty value of the kind given.
+    LLVMValueRef coerce_to(TypedValue tv, LLVMTypeRef target, PtrParam kind = PtrParam::Text);
     LLVMValueRef codegen_array_size(const Expr& e);
     LLVMValueRef codegen_filled(const Expr& shape, double fill, const std::string& name);
     // The text STR$ gives a number, truth value or date, as a fresh owned
@@ -1380,10 +1390,11 @@ private:
     // Turn a runtime-tagged value into a string pointer, so a slot declared
     // AS STRING keeps its type instead of being retagged by the assignment.
     LLVMValueRef runtime_to_str(LLVMValueRef bits, LLVMValueRef rtag, const char* none_text = "NONE");
-    // A fresh zeroed block as large as an array header: NONE where a pointer
-    // parameter is expected reads as the empty text and as an empty array,
-    // and a caller that frees what it was handed frees heap memory.
-    LLVMValueRef none_pointer_arg();
+    // NONE where a pointer of the given kind is expected: the literal empty
+    // text, never freed; for an array a zeroed array header in this call's
+    // frame, which the call only reads and nobody frees; a null pointer for
+    // any other kind.
+    LLVMValueRef none_pointer_arg(PtrParam kind);
     LLVMValueRef runtime_slot_text(const TypedValue& v);
     LLVMValueRef slot_text_is_made(LLVMValueRef rtag);
     // A value of any kind as the bits and the tag of a runtime-tagged slot.

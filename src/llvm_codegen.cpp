@@ -561,8 +561,24 @@ void LLVMCodegen::declare_runtime_functions() {
     // Helper to register a runtime function
     // Reuses existing LLVM function declaration if the C name was already added
     std::unordered_map<std::string, std::pair<LLVMValueRef, LLVMTypeRef>> declared;
+    // A pointer parameter is written as the kind its C declaration takes:
+    // txt_p for a char*, arr_p for a JdbArray* the binding reads, arr_w_p
+    // for one it writes in place and answers, i8_ptr_type for any other
+    // pointer. The markers never reach the IR: reg() declares each as a
+    // pointer and keeps the kind beside it.
+    LLVMTypeRef txt_p = LLVMStructCreateNamed(ctx, "jdb.param.text");
+    LLVMTypeRef arr_p = LLVMStructCreateNamed(ctx, "jdb.param.array");
+    LLVMTypeRef arr_w_p = LLVMStructCreateNamed(ctx, "jdb.param.array_written");
     auto reg = [&](const std::string& name, const std::string& jdb_name,
                    LLVMTypeRef ret, std::vector<LLVMTypeRef> params, int ret_tag) {
+        std::vector<PtrParam> kinds(params.size(), PtrParam::Other);
+        for (size_t i = 0; i < params.size(); i++) {
+            if (params[i] == txt_p) kinds[i] = PtrParam::Text;
+            else if (params[i] == arr_p) kinds[i] = PtrParam::Array;
+            else if (params[i] == arr_w_p) kinds[i] = PtrParam::ArrayWritten;
+            else continue;
+            params[i] = i8_ptr_type;
+        }
         LLVMTypeRef ft = LLVMFunctionType(ret, params.empty() ? nullptr : params.data(),
                                            (unsigned)params.size(), 0);
         LLVMValueRef fn;
@@ -574,32 +590,32 @@ void LLVMCodegen::declare_runtime_functions() {
             fn = LLVMAddFunction(module, name.c_str(), ft);
             declared[name] = {fn, ft};
         }
-        runtime_funcs[jdb_name] = { fn, ft, ret_tag };
+        runtime_funcs[jdb_name] = { fn, ft, ret_tag, kinds };
         // An old name's runtime function also serves its new name, unless
         // the new name is registered on its own (before or after).
         if (const NameAlias* a = jdb_name_alias(jdb_name)) {
             auto& slot = runtime_funcs[a->new_name];
-            if (!slot.fn) slot = { fn, ft, ret_tag };
+            if (!slot.fn) slot = { fn, ft, ret_tag, kinds };
         }
     };
 
     // I/O
     reg("jdb_print_int",    "__print_int",    void_type, {i64_type}, -1);
     reg("jdb_print_double", "__print_double",  void_type, {f64_type}, -1);
-    reg("jdb_print_str",    "__print_str",     void_type, {i8_ptr_type}, -1);
+    reg("jdb_print_str",    "__print_str",     void_type, {txt_p}, -1);
     reg("jdb_print_bool",   "__print_bool",    void_type, {i64_type}, -1);
     reg("jdb_print_nl",     "__print_nl",      void_type, {}, -1);
     reg("jdb_print_space",  "__print_space",   void_type, {}, -1);
     reg("jdb_str_bool",     "__str_bool",      i8_ptr_type, {i64_type}, JD_TAG_STR);
-    reg("jdb_str_str",      "__str_str",       i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
+    reg("jdb_str_str",      "__str_str",       i8_ptr_type, {txt_p}, JD_TAG_STR);
     reg("jdb_map_str",      "__map_str",       i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
 
     // String operations
-    reg("jdb_str_concat",   "__str_concat",    i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_STR);
-    reg("jdb_str_own",      "__str_own",       i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
-    reg("jdb_str_drop",     "__str_drop",      void_type,   {i8_ptr_type}, -1);
-    reg("jdb_str_drop_later", "__str_drop_later", void_type, {i8_ptr_type}, -1);
-    reg("jdrt_str_free",    "__jdrt_str_free", void_type,   {i8_ptr_type}, -1);
+    reg("jdb_str_concat",   "__str_concat",    i8_ptr_type, {txt_p, txt_p}, JD_TAG_STR);
+    reg("jdb_str_own",      "__str_own",       i8_ptr_type, {txt_p}, JD_TAG_STR);
+    reg("jdb_str_drop",     "__str_drop",      void_type,   {txt_p}, -1);
+    reg("jdb_str_drop_later", "__str_drop_later", void_type, {txt_p}, -1);
+    reg("jdrt_str_free",    "__jdrt_str_free", void_type,   {txt_p}, -1);
     reg("jdrt_free_flat_array", "__jdrt_free_flat_array", void_type, {i8_ptr_type}, -1);
     reg("jdb_end_program",  "__end_program",   void_type,   {i64_type}, -1);
     reg("jdb_int_to_str",   "__int_to_str",    i8_ptr_type, {i64_type}, JD_TAG_STR);
@@ -630,14 +646,14 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_atan2",  "ATAN2",  f64_type, {f64_type, f64_type}, JD_TAG_F64);
     reg("jdb_round",  "ROUND",  f64_type, {f64_type}, JD_TAG_F64);
     reg("jdb_round_p","__round_p", f64_type, {f64_type, f64_type}, JD_TAG_F64);
-    reg("jdb_array_round_p", "__arr_round_p", i8_ptr_type, {i8_ptr_type, f64_type}, JD_TAG_ARR);
-    reg("jdb_reshape", "__reshape", i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_replace", "__arr_replace", i8_ptr_type, {i8_ptr_type, i8_ptr_type, i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_rotate", "__arr_rotate", i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_shift", "__arr_shift", i8_ptr_type, {i8_ptr_type, i8_ptr_type, f64_type}, JD_TAG_ARR);
-    reg("jdb_array_slice", "__arr_slice", i8_ptr_type, {i8_ptr_type, i64_type, i64_type}, JD_TAG_ARR);
-    reg("jdb_array_slice_band", "__arr_slice_band", i8_ptr_type, {i8_ptr_type, i64_type, i64_type, i64_type}, JD_TAG_ARR);
-    reg("jdb_join_arr","JOIN",     i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_STR);
+    reg("jdb_array_round_p", "__arr_round_p", i8_ptr_type, {arr_p, f64_type}, JD_TAG_ARR);
+    reg("jdb_reshape", "__reshape", i8_ptr_type, {arr_p, arr_p}, JD_TAG_ARR);
+    reg("jdb_array_replace", "__arr_replace", i8_ptr_type, {arr_p, txt_p, txt_p}, JD_TAG_ARR);
+    reg("jdb_array_rotate", "__arr_rotate", i8_ptr_type, {arr_p, arr_p}, JD_TAG_ARR);
+    reg("jdb_array_shift", "__arr_shift", i8_ptr_type, {arr_p, arr_p, f64_type}, JD_TAG_ARR);
+    reg("jdb_array_slice", "__arr_slice", i8_ptr_type, {arr_p, i64_type, i64_type}, JD_TAG_ARR);
+    reg("jdb_array_slice_band", "__arr_slice_band", i8_ptr_type, {arr_p, i64_type, i64_type, i64_type}, JD_TAG_ARR);
+    reg("jdb_join_arr","JOIN",     i8_ptr_type, {arr_p, txt_p}, JD_TAG_STR);
     reg("jdb_trunc",  "TRUNC",  f64_type, {f64_type}, JD_TAG_F64);
     reg("jdb_sign_i", "SIGN",   i64_type, {f64_type}, JD_TAG_I64);
     reg("jdb_sign_i", "SGN",    i64_type, {f64_type}, JD_TAG_I64);
@@ -653,7 +669,7 @@ void LLVMCodegen::declare_runtime_functions() {
 
     // Math (special)
     reg("jdb_int",    "INT",    i64_type, {f64_type}, JD_TAG_I64);
-    reg("jdb_val",    "VAL",    f64_type, {i8_ptr_type}, JD_TAG_F64);
+    reg("jdb_val",    "VAL",    f64_type, {txt_p}, JD_TAG_F64);
     reg("jdb_rnd",    "RND",    f64_type, {f64_type}, JD_TAG_F64);
     reg("jdb_rnd",    "RANDOM", f64_type, {f64_type}, JD_TAG_F64);
     reg("jdb_random2","__random2", f64_type, {f64_type, f64_type}, JD_TAG_F64);
@@ -684,158 +700,158 @@ void LLVMCodegen::declare_runtime_functions() {
     // Arrays (JdbArray* is opaque pointer = i8_ptr_type)
     reg("jdb_array_new",  "__array_new",  i8_ptr_type, {i64_type}, JD_TAG_ARR);
     reg("jdb_array_new_2d", "__array_new_2d", i8_ptr_type, {i64_type, i64_type, f64_type}, JD_TAG_ARR);
-    reg("jdb_array_set",  "__array_set",  void_type, {i8_ptr_type, i64_type, f64_type}, -1);
+    reg("jdb_array_set",  "__array_set",  void_type, {arr_w_p, i64_type, f64_type}, -1);
     reg("jdb_array_drop_unstored", "__array_drop_unstored", void_type,
-        {i8_ptr_type, i64_type, i8_ptr_type}, -1);
+        {arr_w_p, i64_type, arr_w_p}, -1);
     reg("jdb_array_set_tagged", "__array_set_tagged", void_type,
-        {i8_ptr_type, i64_type, f64_type, i32_type}, -1);
+        {arr_w_p, i64_type, f64_type, i32_type}, -1);
     reg("jdb_array_set_tagged_handed", "__array_set_tagged_handed", void_type,
-        {i8_ptr_type, i64_type, f64_type, i32_type, i32_type}, -1);
-    reg("jdb_array_get",  "__array_get",  f64_type, {i8_ptr_type, i64_type}, JD_TAG_F64);
-    reg("jdb_array_step_write", "__array_step_write", i8_ptr_type, {i8_ptr_type, i64_type}, JD_TAG_ARR);
+        {arr_w_p, i64_type, f64_type, i32_type, i32_type}, -1);
+    reg("jdb_array_get",  "__array_get",  f64_type, {arr_p, i64_type}, JD_TAG_F64);
+    reg("jdb_array_step_write", "__array_step_write", i8_ptr_type, {arr_w_p, i64_type}, JD_TAG_ARR);
     // Unary `-"abc"` → string char-split array (UTF-8 aware).
-    reg("jdb_str_to_chars", "__str_to_chars", i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
+    reg("jdb_str_to_chars", "__str_to_chars", i8_ptr_type, {txt_p}, JD_TAG_ARR);
     // Fancy/vector indexing helper: arr[indices_array] → new array.
-    reg("jdb_array_gather", "__array_gather", i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_F64);
+    reg("jdb_array_gather", "__array_gather", i8_ptr_type, {arr_p, arr_p}, JD_TAG_F64);
     reg("jdb_array_gather_tagged", "__array_gather_tagged", i8_ptr_type,
-        {i64_type, i32_type, i8_ptr_type}, JD_TAG_F64);
-    reg("jdb_array_len",  "LEN",          i64_type, {i8_ptr_type}, JD_TAG_I64);
+        {i64_type, i32_type, arr_p}, JD_TAG_F64);
+    reg("jdb_array_len",  "LEN",          i64_type, {arr_p}, JD_TAG_I64);
     reg("jdb_iota",       "IOTA",         i8_ptr_type, {i64_type}, JD_TAG_ARR);
     reg("jdb_iota3",      "__iota3",      i8_ptr_type, {f64_type, f64_type, f64_type}, JD_TAG_ARR);
-    reg("jdb_array_pop",    "__arr_pop",     f64_type,    {i8_ptr_type}, JD_TAG_F64);
-    reg("jdb_array_pop_tagged", "__arr_pop_tagged", i64_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_RUNTIME);
-    reg("jdb_array_pop_str","__arr_pop_str", i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
+    reg("jdb_array_pop",    "__arr_pop",     f64_type,    {arr_w_p}, JD_TAG_F64);
+    reg("jdb_array_pop_tagged", "__arr_pop_tagged", i64_type, {arr_w_p, i8_ptr_type}, JD_TAG_RUNTIME);
+    reg("jdb_array_pop_str","__arr_pop_str", i8_ptr_type, {arr_w_p}, JD_TAG_STR);
     reg("jdb_zeros",      "ZEROS",        i8_ptr_type, {i64_type}, JD_TAG_ARR);
     reg("jdb_ones",       "ONES",         i8_ptr_type, {i64_type}, JD_TAG_ARR);
     reg("jdb_filled",     "__filled",     i8_ptr_type, {i64_type, i32_type, f64_type}, JD_TAG_ARR);
-    reg("jdb_mean",       "MEAN",         f64_type, {i8_ptr_type}, JD_TAG_F64);
-    reg("jdb_stdev",      "STDEV",        f64_type, {i8_ptr_type}, JD_TAG_F64);
-    reg("jdb_array_median","MEDIAN",      f64_type, {i8_ptr_type}, JD_TAG_F64);
-    reg("jdb_array_variance","VARIANCE",  f64_type, {i8_ptr_type}, JD_TAG_F64);
-    reg("jdb_array_sum",  "SUM",          f64_type, {i8_ptr_type}, JD_TAG_F64);
-    reg("jdb_array_product","PRODUCT",    f64_type, {i8_ptr_type}, JD_TAG_F64);
+    reg("jdb_mean",       "MEAN",         f64_type, {arr_p}, JD_TAG_F64);
+    reg("jdb_stdev",      "STDEV",        f64_type, {arr_p}, JD_TAG_F64);
+    reg("jdb_array_median","MEDIAN",      f64_type, {arr_p}, JD_TAG_F64);
+    reg("jdb_array_variance","VARIANCE",  f64_type, {arr_p}, JD_TAG_F64);
+    reg("jdb_array_sum",  "SUM",          f64_type, {arr_p}, JD_TAG_F64);
+    reg("jdb_array_product","PRODUCT",    f64_type, {arr_p}, JD_TAG_F64);
     reg("jdb_reduce_tagged","__reduce_tagged", f64_type, {i64_type, i32_type, i32_type}, JD_TAG_F64);
     reg("jdb_array_reduce_axis", "__arr_reduce_axis", i8_ptr_type,
-        {i8_ptr_type, i64_type, i32_type}, JD_TAG_ARR);
-    reg("jdb_array_min",  "__arr_min",    f64_type, {i8_ptr_type}, JD_TAG_F64);
-    reg("jdb_array_max",  "__arr_max",    f64_type, {i8_ptr_type}, JD_TAG_F64);
-    reg("jdb_array_sum_int", "__arr_sum_int", i64_type, {i8_ptr_type}, JD_TAG_I64);
-    reg("jdb_array_min_int", "__arr_min_int", i64_type, {i8_ptr_type}, JD_TAG_I64);
-    reg("jdb_array_max_int", "__arr_max_int", i64_type, {i8_ptr_type}, JD_TAG_I64);
+        {arr_p, i64_type, i32_type}, JD_TAG_ARR);
+    reg("jdb_array_min",  "__arr_min",    f64_type, {arr_p}, JD_TAG_F64);
+    reg("jdb_array_max",  "__arr_max",    f64_type, {arr_p}, JD_TAG_F64);
+    reg("jdb_array_sum_int", "__arr_sum_int", i64_type, {arr_p}, JD_TAG_I64);
+    reg("jdb_array_min_int", "__arr_min_int", i64_type, {arr_p}, JD_TAG_I64);
+    reg("jdb_array_max_int", "__arr_max_int", i64_type, {arr_p}, JD_TAG_I64);
     // Backed by i64, but tagged BOOL so PRINT/STR$ render TRUE/FALSE the way
     // the interpreter does rather than 1/0.
-    reg("jdb_array_any",  "ANY",          i64_type, {i8_ptr_type}, JD_TAG_BOOL);
-    reg("jdb_array_all",  "ALL",          i64_type, {i8_ptr_type}, JD_TAG_BOOL);
-    reg("jdb_array_dot",  "DOT",          f64_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_F64);
+    reg("jdb_array_any",  "ANY",          i64_type, {arr_p}, JD_TAG_BOOL);
+    reg("jdb_array_all",  "ALL",          i64_type, {arr_p}, JD_TAG_BOOL);
+    reg("jdb_array_dot",  "DOT",          f64_type, {arr_p, arr_p}, JD_TAG_F64);
     // Unary array math: bypass the function-pointer-callback applier so
     // the compiler can inline + vectorise the inner loop.
-    reg("jdb_array_sin",   "__arr_sin",   i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_cos",   "__arr_cos",   i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_tan",   "__arr_tan",   i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_asin",  "__arr_asin",  i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_acos",  "__arr_acos",  i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_atan",  "__arr_atan",  i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_sinh",  "__arr_sinh",  i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_cosh",  "__arr_cosh",  i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_tanh",  "__arr_tanh",  i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_exp",   "__arr_exp",   i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_log",   "__arr_log",   i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_log10", "__arr_log10", i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_sqr",   "__arr_sqr",   i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_abs",   "__arr_abs",   i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_floor", "__arr_floor", i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_ceil",  "__arr_ceil",  i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_round", "__arr_round", i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_trunc", "__arr_trunc", i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_reverse","REVERSE",    i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_sort", "SORT",         i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_sort_dir", "__SORT_DIR", i8_ptr_type, {i8_ptr_type, f64_type}, JD_TAG_ARR);
-    reg("jdb_array_append","APPEND",      i8_ptr_type, {i8_ptr_type, f64_type}, JD_TAG_ARR);
-    reg("jdb_array_append_arr","__append_arr", i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_fillv", "FILLV",       i8_ptr_type, {i8_ptr_type, f64_type}, JD_TAG_ARR);
-    reg("jdb_array_copyv", "COPYV",       i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_ARR);
+    reg("jdb_array_sin",   "__arr_sin",   i8_ptr_type, {arr_p}, JD_TAG_ARR);
+    reg("jdb_array_cos",   "__arr_cos",   i8_ptr_type, {arr_p}, JD_TAG_ARR);
+    reg("jdb_array_tan",   "__arr_tan",   i8_ptr_type, {arr_p}, JD_TAG_ARR);
+    reg("jdb_array_asin",  "__arr_asin",  i8_ptr_type, {arr_p}, JD_TAG_ARR);
+    reg("jdb_array_acos",  "__arr_acos",  i8_ptr_type, {arr_p}, JD_TAG_ARR);
+    reg("jdb_array_atan",  "__arr_atan",  i8_ptr_type, {arr_p}, JD_TAG_ARR);
+    reg("jdb_array_sinh",  "__arr_sinh",  i8_ptr_type, {arr_p}, JD_TAG_ARR);
+    reg("jdb_array_cosh",  "__arr_cosh",  i8_ptr_type, {arr_p}, JD_TAG_ARR);
+    reg("jdb_array_tanh",  "__arr_tanh",  i8_ptr_type, {arr_p}, JD_TAG_ARR);
+    reg("jdb_array_exp",   "__arr_exp",   i8_ptr_type, {arr_p}, JD_TAG_ARR);
+    reg("jdb_array_log",   "__arr_log",   i8_ptr_type, {arr_p}, JD_TAG_ARR);
+    reg("jdb_array_log10", "__arr_log10", i8_ptr_type, {arr_p}, JD_TAG_ARR);
+    reg("jdb_array_sqr",   "__arr_sqr",   i8_ptr_type, {arr_p}, JD_TAG_ARR);
+    reg("jdb_array_abs",   "__arr_abs",   i8_ptr_type, {arr_p}, JD_TAG_ARR);
+    reg("jdb_array_floor", "__arr_floor", i8_ptr_type, {arr_p}, JD_TAG_ARR);
+    reg("jdb_array_ceil",  "__arr_ceil",  i8_ptr_type, {arr_p}, JD_TAG_ARR);
+    reg("jdb_array_round", "__arr_round", i8_ptr_type, {arr_p}, JD_TAG_ARR);
+    reg("jdb_array_trunc", "__arr_trunc", i8_ptr_type, {arr_p}, JD_TAG_ARR);
+    reg("jdb_array_reverse","REVERSE",    i8_ptr_type, {arr_p}, JD_TAG_ARR);
+    reg("jdb_array_sort", "SORT",         i8_ptr_type, {arr_p}, JD_TAG_ARR);
+    reg("jdb_array_sort_dir", "__SORT_DIR", i8_ptr_type, {arr_p, f64_type}, JD_TAG_ARR);
+    reg("jdb_array_append","APPEND",      i8_ptr_type, {arr_p, f64_type}, JD_TAG_ARR);
+    reg("jdb_array_append_arr","__append_arr", i8_ptr_type, {arr_p, arr_p}, JD_TAG_ARR);
+    reg("jdb_array_fillv", "FILLV",       i8_ptr_type, {arr_w_p, f64_type}, JD_TAG_ARR);
+    reg("jdb_array_copyv", "COPYV",       i8_ptr_type, {arr_w_p, arr_p}, JD_TAG_ARR);
     // Tagged variants - preserve per-element JdTag so arr[i] reads return
     // the right RUNTIME-tag for downstream coerce_to / TYPEOF / FMT$.
     reg("jdb_array_append_tagged","__arr_append_tagged",
-        i8_ptr_type, {i8_ptr_type, f64_type, i32_type}, -1);
+        i8_ptr_type, {arr_p, f64_type, i32_type}, -1);
     reg("jdb_array_push", "__arr_push",
-        i8_ptr_type, {i8_ptr_type, f64_type, i32_type}, JD_TAG_ARR);
+        i8_ptr_type, {arr_w_p, f64_type, i32_type}, JD_TAG_ARR);
     // Whole numbers into and out of cells: past 2^53 the cell keeps 64 bits.
-    reg("jdb_array_push_int", "__arr_push_int", i8_ptr_type, {i8_ptr_type, i64_type}, JD_TAG_ARR);
-    reg("jdb_array_append_int", "__arr_append_int", i8_ptr_type, {i8_ptr_type, i64_type}, JD_TAG_ARR);
-    reg("jdb_array_lit_append_int", "__arr_lit_append_int", i8_ptr_type, {i8_ptr_type, i64_type}, JD_TAG_ARR);
-    reg("jdb_array_set_int", "__array_set_int", void_type, {i8_ptr_type, i64_type, i64_type}, -1);
-    reg("jdb_array_get_int", "__array_get_int", i64_type, {i8_ptr_type, i64_type}, JD_TAG_I64);
+    reg("jdb_array_push_int", "__arr_push_int", i8_ptr_type, {arr_w_p, i64_type}, JD_TAG_ARR);
+    reg("jdb_array_append_int", "__arr_append_int", i8_ptr_type, {arr_p, i64_type}, JD_TAG_ARR);
+    reg("jdb_array_lit_append_int", "__arr_lit_append_int", i8_ptr_type, {arr_w_p, i64_type}, JD_TAG_ARR);
+    reg("jdb_array_set_int", "__array_set_int", void_type, {arr_w_p, i64_type, i64_type}, -1);
+    reg("jdb_array_get_int", "__array_get_int", i64_type, {arr_p, i64_type}, JD_TAG_I64);
     reg("jdb_tagged_arr_push", "__tagged_arr_push",
         i8_ptr_type, {i64_type, i32_type, f64_type, i32_type}, -1);
     reg("jdb_array_get_tagged","__arr_get_tagged",
-        f64_type, {i8_ptr_type, i64_type, i8_ptr_type}, -1);
-    reg("jdb_array_count","COUNT",        i64_type, {i8_ptr_type, f64_type}, JD_TAG_I64);
-    reg("jdb_array_indexof","INDEXOF",    i64_type, {i8_ptr_type, f64_type}, JD_TAG_I64);
-    reg("jdb_array_indexof_str","__indexof_str", i64_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_I64);
-    reg("jdb_array_count_str","__count_str", i64_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_I64);
-    reg("jdb_array_has_str","__arr_has_str", i64_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_I64);
-    reg("jdb_array_has_num","__arr_has_num", i64_type, {i8_ptr_type, f64_type}, JD_TAG_I64);
-    reg("jdb_array_unique","UNIQUE",      i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_unique_str","__unique_str", i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_cumsum","CUMSUM",      i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_cumprod","CUMPROD",    i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
+        f64_type, {arr_p, i64_type, i8_ptr_type}, -1);
+    reg("jdb_array_count","COUNT",        i64_type, {arr_p, f64_type}, JD_TAG_I64);
+    reg("jdb_array_indexof","INDEXOF",    i64_type, {arr_p, f64_type}, JD_TAG_I64);
+    reg("jdb_array_indexof_str","__indexof_str", i64_type, {arr_p, txt_p}, JD_TAG_I64);
+    reg("jdb_array_count_str","__count_str", i64_type, {arr_p, txt_p}, JD_TAG_I64);
+    reg("jdb_array_has_str","__arr_has_str", i64_type, {arr_p, txt_p}, JD_TAG_I64);
+    reg("jdb_array_has_num","__arr_has_num", i64_type, {arr_p, f64_type}, JD_TAG_I64);
+    reg("jdb_array_unique","UNIQUE",      i8_ptr_type, {arr_p}, JD_TAG_ARR);
+    reg("jdb_array_unique_str","__unique_str", i8_ptr_type, {arr_p}, JD_TAG_ARR);
+    reg("jdb_array_cumsum","CUMSUM",      i8_ptr_type, {arr_p}, JD_TAG_ARR);
+    reg("jdb_array_cumprod","CUMPROD",    i8_ptr_type, {arr_p}, JD_TAG_ARR);
     // TAKE / DROP - interpreter signature is (n, arr); the (arr, n) variant
     // jdb_array_take / jdb_array_drop stays for any internal callers.
-    reg("jdb_take_n",     "TAKE",         i8_ptr_type, {i64_type, i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_drop_n",     "DROP",         i8_ptr_type, {i64_type, i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_diff", "DIFF",         i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_flatten","FLATTEN",    i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_shuffle","SHUFFLE",    i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
+    reg("jdb_take_n",     "TAKE",         i8_ptr_type, {i64_type, arr_p}, JD_TAG_ARR);
+    reg("jdb_drop_n",     "DROP",         i8_ptr_type, {i64_type, arr_p}, JD_TAG_ARR);
+    reg("jdb_array_diff", "DIFF",         i8_ptr_type, {arr_p, arr_p}, JD_TAG_ARR);
+    reg("jdb_array_flatten","FLATTEN",    i8_ptr_type, {arr_p}, JD_TAG_ARR);
+    reg("jdb_array_shuffle","SHUFFLE",    i8_ptr_type, {arr_p}, JD_TAG_ARR);
     reg("jdb_array_insert", "__arr_insert", i8_ptr_type,
-        {i8_ptr_type, f64_type, i64_type, i32_type}, JD_TAG_ARR);
+        {arr_p, f64_type, i64_type, i32_type}, JD_TAG_ARR);
     reg("jdb_linspace",   "LINSPACE",     i8_ptr_type, {f64_type, f64_type, i64_type}, JD_TAG_ARR);
     reg("jdb_range",      "RANGE",        i8_ptr_type, {i64_type, i64_type, i64_type}, JD_TAG_ARR);
-    reg("jdb_grade",      "GRADE",        i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
+    reg("jdb_grade",      "GRADE",        i8_ptr_type, {arr_p}, JD_TAG_ARR);
 
     // Array arithmetic (native, no VM bridge needed)
-    reg("jdb_array_binop",       "__arr_binop",       i8_ptr_type, {i8_ptr_type, i8_ptr_type, i32_type}, JD_TAG_ARR);
-    reg("jdb_array_scalar_op",   "__arr_scalar_op",   i8_ptr_type, {i8_ptr_type, f64_type, i32_type, i32_type}, JD_TAG_ARR);
-    reg("jdb_array_cmp_scalar",  "__arr_cmp_scalar",  i8_ptr_type, {i8_ptr_type, f64_type, i32_type}, JD_TAG_ARR);
-    reg("jdb_array_cmp_scalar_str","__arr_cmp_scalar_str", i8_ptr_type, {i8_ptr_type, i8_ptr_type, i32_type}, JD_TAG_ARR);
-    reg("jdb_array_cmp_arr",     "__arr_cmp_arr",     i8_ptr_type, {i8_ptr_type, i8_ptr_type, i32_type}, JD_TAG_ARR);
-    reg("jdb_array_set_nested",  "__arr_set_nested",  void_type, {i8_ptr_type}, -1);
-    reg("jdb_array_set_string_elems", "__arr_set_string_elems", void_type, {i8_ptr_type}, -1);
-    reg("jdb_array_set_bool_elems", "__arr_set_bool_elems", void_type, {i8_ptr_type}, -1);
-    reg("jdb_array_set_date_elems", "__arr_set_date_elems", void_type, {i8_ptr_type}, -1);
-    reg("jdb_array_classify_elem", "__arr_classify", i32_type, {i8_ptr_type, f64_type}, JD_TAG_STR);
-    reg("jdb_str_repeat", "__str_repeat", i8_ptr_type, {i8_ptr_type, i64_type}, JD_TAG_STR);
-    reg("jdb_setlocale",  "SETLOCALE",    void_type, {i8_ptr_type}, -1);
+    reg("jdb_array_binop",       "__arr_binop",       i8_ptr_type, {arr_p, arr_p, i32_type}, JD_TAG_ARR);
+    reg("jdb_array_scalar_op",   "__arr_scalar_op",   i8_ptr_type, {arr_p, f64_type, i32_type, i32_type}, JD_TAG_ARR);
+    reg("jdb_array_cmp_scalar",  "__arr_cmp_scalar",  i8_ptr_type, {arr_p, f64_type, i32_type}, JD_TAG_ARR);
+    reg("jdb_array_cmp_scalar_str","__arr_cmp_scalar_str", i8_ptr_type, {arr_p, txt_p, i32_type}, JD_TAG_ARR);
+    reg("jdb_array_cmp_arr",     "__arr_cmp_arr",     i8_ptr_type, {arr_p, arr_p, i32_type}, JD_TAG_ARR);
+    reg("jdb_array_set_nested",  "__arr_set_nested",  void_type, {arr_w_p}, -1);
+    reg("jdb_array_set_string_elems", "__arr_set_string_elems", void_type, {arr_w_p}, -1);
+    reg("jdb_array_set_bool_elems", "__arr_set_bool_elems", void_type, {arr_w_p}, -1);
+    reg("jdb_array_set_date_elems", "__arr_set_date_elems", void_type, {arr_w_p}, -1);
+    reg("jdb_array_classify_elem", "__arr_classify", i32_type, {arr_p, f64_type}, JD_TAG_STR);
+    reg("jdb_str_repeat", "__str_repeat", i8_ptr_type, {txt_p, i64_type}, JD_TAG_STR);
+    reg("jdb_setlocale",  "SETLOCALE",    void_type, {txt_p}, -1);
     // Maps / Objects
     reg("jdb_map_new",    "__map_new",    i8_ptr_type, {}, JD_TAG_NATIVE_MAP);
-    reg("jdb_map_set_f64","__map_set_f64",void_type,   {i8_ptr_type, i8_ptr_type, f64_type}, -1);
-    reg("jdb_map_set_str","__map_set_str",void_type,   {i8_ptr_type, i8_ptr_type, i8_ptr_type}, -1);
-    reg("jdb_map_set_tagged","__map_set_tagged",void_type, {i8_ptr_type, i8_ptr_type, f64_type, i32_type}, -1);
-    reg("jdb_map_set_int","__map_set_int",void_type, {i8_ptr_type, i8_ptr_type, i64_type}, -1);
-    reg("jdb_map_set_bits","__map_set_bits",void_type, {i8_ptr_type, i8_ptr_type, i64_type, i32_type}, -1);
+    reg("jdb_map_set_f64","__map_set_f64",void_type,   {i8_ptr_type, txt_p, f64_type}, -1);
+    reg("jdb_map_set_str","__map_set_str",void_type,   {i8_ptr_type, txt_p, txt_p}, -1);
+    reg("jdb_map_set_tagged","__map_set_tagged",void_type, {i8_ptr_type, txt_p, f64_type, i32_type}, -1);
+    reg("jdb_map_set_int","__map_set_int",void_type, {i8_ptr_type, txt_p, i64_type}, -1);
+    reg("jdb_map_set_bits","__map_set_bits",void_type, {i8_ptr_type, txt_p, i64_type, i32_type}, -1);
     reg("jdb_slot_map_for_write", "__slot_map_for_write", i8_ptr_type, {f64_type}, JD_TAG_NATIVE_MAP);
     reg("jdb_index_number", "__index_number", i8_ptr_type, {f64_type}, JD_TAG_ARR);
     reg("jdb_udt_base", "__udt_base", i8_ptr_type, {i64_type, f64_type}, JD_TAG_ARR);
-    reg("jdb_array_cell_is_vm", "__arr_cell_is_vm", i32_type, {i8_ptr_type, i64_type}, JD_TAG_I64);
-    reg("jdb_array_cell_takes_chain", "__arr_cell_takes_chain", i32_type, {i8_ptr_type, i64_type}, JD_TAG_I64);
-    reg("jdb_map_value_takes_chain", "__map_value_takes_chain", i32_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_I64);
+    reg("jdb_array_cell_is_vm", "__arr_cell_is_vm", i32_type, {arr_p, i64_type}, JD_TAG_I64);
+    reg("jdb_array_cell_takes_chain", "__arr_cell_takes_chain", i32_type, {arr_p, i64_type}, JD_TAG_I64);
+    reg("jdb_map_value_takes_chain", "__map_value_takes_chain", i32_type, {i8_ptr_type, txt_p}, JD_TAG_I64);
     reg("jdb_chain_cell_tag", "__chain_cell_tag", i32_type, {i8_ptr_type, i32_type, i64_type, i32_type}, JD_TAG_I64);
-    reg("jdb_array_cell_row", "__arr_cell_row", i8_ptr_type, {i8_ptr_type, i64_type, f64_type}, JD_TAG_ARR);
-    reg("jdb_array_cell_map", "__arr_cell_map", i8_ptr_type, {i8_ptr_type, i64_type, f64_type}, JD_TAG_NATIVE_MAP);
+    reg("jdb_array_cell_row", "__arr_cell_row", i8_ptr_type, {arr_p, i64_type, f64_type}, JD_TAG_ARR);
+    reg("jdb_array_cell_map", "__arr_cell_map", i8_ptr_type, {arr_p, i64_type, f64_type}, JD_TAG_NATIVE_MAP);
     reg("jdb_tagged_key_set", "__tagged_key_set", void_type,
-        {i64_type, i32_type, i8_ptr_type, i64_type, i32_type}, -1);
-    reg("jdb_map_get_f64","__map_get_f64",f64_type,    {i8_ptr_type, i8_ptr_type}, JD_TAG_F64);
-    reg("jdb_map_get_whole","__map_get_whole",i32_type, {i8_ptr_type, i8_ptr_type, i8_ptr_type}, JD_TAG_I64);
-    reg("jdb_map_get_str","__map_get_str",i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_STR);
-    reg("jdb_map_has",    "__map_has",    i64_type,    {i8_ptr_type, i8_ptr_type}, JD_TAG_I64);
-    reg("jdb_map_is_none", "__map_is_none", i64_type,  {i8_ptr_type, i8_ptr_type}, JD_TAG_I64);
-    reg("jdb_map_delete", "__map_delete", i64_type,    {i8_ptr_type, i8_ptr_type}, JD_TAG_I64);
+        {i64_type, i32_type, txt_p, i64_type, i32_type}, -1);
+    reg("jdb_map_get_f64","__map_get_f64",f64_type,    {i8_ptr_type, txt_p}, JD_TAG_F64);
+    reg("jdb_map_get_whole","__map_get_whole",i32_type, {i8_ptr_type, txt_p, i8_ptr_type}, JD_TAG_I64);
+    reg("jdb_map_get_str","__map_get_str",i8_ptr_type, {i8_ptr_type, txt_p}, JD_TAG_STR);
+    reg("jdb_map_has",    "__map_has",    i64_type,    {i8_ptr_type, txt_p}, JD_TAG_I64);
+    reg("jdb_map_is_none", "__map_is_none", i64_type,  {i8_ptr_type, txt_p}, JD_TAG_I64);
+    reg("jdb_map_delete", "__map_delete", i64_type,    {i8_ptr_type, txt_p}, JD_TAG_I64);
     reg("jdb_map_free_tree", "__map_free_tree", void_type, {i8_ptr_type}, -1);
     reg("jdb_map_merge", "__map_merge", void_type, {i64_type, i32_type, i64_type, i32_type}, -1);
     reg("jdb_map_clear", "__map_clear", void_type, {i64_type, i32_type}, -1);
     reg("jdb_map_set_origin", "__map_set_origin", void_type, {i8_ptr_type, i64_type}, -1);
-    reg("jdb_udt_get_map", "__udt_get_map", i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_NATIVE_MAP);
-    reg("jdb_udt_get_arr", "__udt_get_arr", i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_ARR);
+    reg("jdb_udt_get_map", "__udt_get_map", i8_ptr_type, {i8_ptr_type, txt_p}, JD_TAG_NATIVE_MAP);
+    reg("jdb_udt_get_arr", "__udt_get_arr", i8_ptr_type, {i8_ptr_type, txt_p}, JD_TAG_ARR);
     reg("jdb_rc_new",     "__rc_new",     i8_ptr_type, {i8_ptr_type, i32_type}, -1);
     reg("jdb_rc_new_rows", "__rc_new_rows", i8_ptr_type, {i8_ptr_type}, -1);
     reg("jdb_rc_new_flat", "__rc_new_flat", i8_ptr_type, {i8_ptr_type}, -1);
@@ -849,7 +865,7 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_rc_lend_texts", "__rc_lend_texts", void_type, {i64_type, i32_type}, -1);
     reg("jdb_rc_claim_texts", "__rc_claim_texts", void_type, {i64_type}, -1);
     reg("jdb_rc_take_cells", "__rc_take_cells", void_type, {i64_type}, -1);
-    reg("jdb_rc_take_cells_handed", "__rc_take_cells_handed", void_type, {i64_type, i8_ptr_type}, -1);
+    reg("jdb_rc_take_cells_handed", "__rc_take_cells_handed", void_type, {i64_type, txt_p}, -1);
     reg("jdb_rc_own_row_cells", "__rc_own_row_cells", void_type, {i64_type}, -1);
     reg("jdb_rc_adopt",   "__rc_adopt",   void_type, {i64_type, i64_type}, -1);
     reg("jdb_rc_adopt_cell", "__rc_adopt_cell", void_type, {i64_type, i64_type, i64_type}, -1);
@@ -859,35 +875,35 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_rc_assign",  "__rc_assign",  void_type, {i64_type, i64_type, i32_type}, -1);
     reg("jdb_rc_mark",    "__rc_mark",    i64_type, {}, -1);
     reg("jdb_rc_drain",   "__rc_drain",   void_type, {i64_type, i32_type}, -1);
-    reg("jdb_array_lit_append", "__arr_lit_append", i8_ptr_type, {i8_ptr_type, f64_type}, JD_TAG_ARR);
+    reg("jdb_array_lit_append", "__arr_lit_append", i8_ptr_type, {arr_w_p, f64_type}, JD_TAG_ARR);
     reg("jdb_array_lit_append_tagged", "__arr_lit_append_tagged",
-        i8_ptr_type, {i8_ptr_type, f64_type, i32_type}, JD_TAG_ARR);
+        i8_ptr_type, {arr_w_p, f64_type, i32_type}, JD_TAG_ARR);
     reg("jdb_map_count",  "__map_count",  i64_type,    {i8_ptr_type}, JD_TAG_I64);
     reg("jdb_map_keys",   "__map_keys",   i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_map_get_obj","__map_get_obj",i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_NATIVE_MAP);
+    reg("jdb_map_get_obj","__map_get_obj",i8_ptr_type, {i8_ptr_type, txt_p}, JD_TAG_NATIVE_MAP);
     // The same step inside an assignment chain, where a missing entry is an
     // error rather than a NONE to carry on with.
-    reg("jdb_map_get_obj_for_write","__map_step_write",i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_NATIVE_MAP);
-    reg("jdb_str_sub",    "__str_sub",    i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_STR);
-    reg("jdb_str_slice",  "__str_slice",  i8_ptr_type, {i8_ptr_type, i64_type, i32_type}, JD_TAG_STR);
+    reg("jdb_map_get_obj_for_write","__map_step_write",i8_ptr_type, {i8_ptr_type, txt_p}, JD_TAG_NATIVE_MAP);
+    reg("jdb_str_sub",    "__str_sub",    i8_ptr_type, {txt_p, txt_p}, JD_TAG_STR);
+    reg("jdb_str_slice",  "__str_slice",  i8_ptr_type, {txt_p, i64_type, i32_type}, JD_TAG_STR);
     // Native generic vectorization helpers (avoid VM bridge overhead)
-    reg("jdb_array_apply_ff",   "__arr_apply_ff",   i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_apply_ss",   "__arr_apply_ss",   i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_apply_ifs",  "__arr_apply_ifs",  i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_apply_sfi",  "__arr_apply_sfi",  i8_ptr_type, {i8_ptr_type, i64_type, i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_apply_sfii", "__arr_apply_sfii", i8_ptr_type, {i8_ptr_type, i64_type, i64_type, i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_len_shape",   "__arr_len_shape",   i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_matmul",            "__matmul",          i8_ptr_type, {i8_ptr_type, i8_ptr_type, i32_type}, JD_TAG_ARR);
-    reg("jdb_transpose",         "__transpose",       i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
+    reg("jdb_array_apply_ff",   "__arr_apply_ff",   i8_ptr_type, {arr_p, i8_ptr_type}, JD_TAG_ARR);
+    reg("jdb_array_apply_ss",   "__arr_apply_ss",   i8_ptr_type, {arr_p, i8_ptr_type}, JD_TAG_ARR);
+    reg("jdb_array_apply_ifs",  "__arr_apply_ifs",  i8_ptr_type, {arr_p, i8_ptr_type}, JD_TAG_ARR);
+    reg("jdb_array_apply_sfi",  "__arr_apply_sfi",  i8_ptr_type, {arr_p, i64_type, i8_ptr_type}, JD_TAG_ARR);
+    reg("jdb_array_apply_sfii", "__arr_apply_sfii", i8_ptr_type, {arr_p, i64_type, i64_type, i8_ptr_type}, JD_TAG_ARR);
+    reg("jdb_array_len_shape",   "__arr_len_shape",   i8_ptr_type, {arr_p}, JD_TAG_ARR);
+    reg("jdb_matmul",            "__matmul",          i8_ptr_type, {arr_p, arr_p, i32_type}, JD_TAG_ARR);
+    reg("jdb_transpose",         "__transpose",       i8_ptr_type, {arr_p}, JD_TAG_ARR);
     reg("jdb_rc_cell_out",       "__rc_cell_out",     void_type,   {i64_type}, -1);
-    reg("jdb_print_array_elem",  "__print_arr_elem",  void_type, {i8_ptr_type, i64_type}, -1);
-    reg("jdb_array_str_concat",  "__arr_str_concat",  i8_ptr_type, {i8_ptr_type, i8_ptr_type, i32_type}, JD_TAG_ARR);
-    reg("jdb_trace",             "__trace",           void_type, {i8_ptr_type, i64_type}, -1);
+    reg("jdb_print_array_elem",  "__print_arr_elem",  void_type, {arr_p, i64_type}, -1);
+    reg("jdb_array_str_concat",  "__arr_str_concat",  i8_ptr_type, {arr_p, txt_p, i32_type}, JD_TAG_ARR);
+    reg("jdb_trace",             "__trace",           void_type, {txt_p, i64_type}, -1);
 
     // Exception state - THROW stores msg/code, CATCH reads via ERRMSG$/ERR.
-    reg("jdb_err_set",       "__err_set",   void_type,   {i8_ptr_type, i64_type}, -1);
+    reg("jdb_err_set",       "__err_set",   void_type,   {txt_p, i64_type}, -1);
     reg("jdb_err_clear",     "__err_clear", void_type,   {}, -1);
-    reg("jdb_err_set_if_clear", "__err_set_ifclear", void_type, {i8_ptr_type, i64_type}, -1);
+    reg("jdb_err_set_if_clear", "__err_set_ifclear", void_type, {txt_p, i64_type}, -1);
     reg("jdb_input_line",    "__input_line", i8_ptr_type, {}, JD_TAG_STR);
     reg("jdb_err_msg",          "ERRMSG$",  i8_ptr_type, {}, JD_TAG_STR);
     // ERR → user-visible reader (with shadow fallback). The raw-code
@@ -904,7 +920,7 @@ void LLVMCodegen::declare_runtime_functions() {
     // TRY ... FINALLY without CATCH keeps the caught error in its frame
     // while FINALLY runs and sets it again afterwards.
     reg("jdb_err_hold",      "__err_hold",    void_type, {i8_ptr_type, i8_ptr_type, i8_ptr_type}, -1);
-    reg("jdb_err_pass_on",   "__err_pass_on", void_type, {i8_ptr_type, i64_type, i64_type}, -1);
+    reg("jdb_err_pass_on",   "__err_pass_on", void_type, {txt_p, i64_type, i64_type}, -1);
     // Hands the pending error of the calling thread over and clears it.
     reg("jdb_err_take",      "__err_take",    i64_type,  {i8_ptr_type, i64_type}, -1);
 
@@ -927,113 +943,113 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_recursion_depth",    "__rec_depth",   i64_type, {}, JD_TAG_I64);
 
     // Event system
-    reg("jdb_event_on",       "__event_on",      void_type, {i8_ptr_type, i8_ptr_type}, -1);
-    reg("jdb_event_raise_str","__event_raise_s", void_type, {i8_ptr_type, i8_ptr_type}, -1);
-    reg("jdb_event_raise_arr","__event_raise_a", void_type, {i8_ptr_type, i8_ptr_type}, -1);
+    reg("jdb_event_on",       "__event_on",      void_type, {txt_p, i8_ptr_type}, -1);
+    reg("jdb_event_raise_str","__event_raise_s", void_type, {txt_p, txt_p}, -1);
+    reg("jdb_event_raise_arr","__event_raise_a", void_type, {txt_p, arr_p}, -1);
 
     // Native-mode event dispatch trampoline (jdb_runtime.cpp). Each
     // ON "X" CALL H statement emits a jdrt_register_event_handler call;
     // the trampoline (jdrt_dispatch_event) is wired to the bridge once
     // at startup via jdrt_set_event_dispatcher.
     reg("jdrt_register_event_handler", "__jdrt_reg_evh",
-        void_type, {i8_ptr_type, i8_ptr_type}, -1);
+        void_type, {txt_p, i8_ptr_type}, -1);
     reg("jdrt_register_compiled_fn", "__jdrt_reg_cfn",
-        void_type, {i8_ptr_type, i8_ptr_type, i8_ptr_type}, -1);
+        void_type, {i8_ptr_type, txt_p, i8_ptr_type}, -1);
     reg("jdrt_dispatch_event", "__jdrt_dispatch_evt",
-        void_type, {i8_ptr_type, i8_ptr_type, i8_ptr_type, i32_type}, -1);
+        void_type, {txt_p, i8_ptr_type, i8_ptr_type, i32_type}, -1);
     reg("jdrt_set_event_dispatcher", "__jdrt_set_evt_disp",
         void_type, {i8_ptr_type, i8_ptr_type}, -1);
 
     // OS.FEATURE - query whether a build feature is present in this binary
-    reg("jdb_os_feature",     "OS.FEATURE",      i64_type, {i8_ptr_type}, JD_TAG_BOOL);
+    reg("jdb_os_feature",     "OS.FEATURE",      i64_type, {txt_p}, JD_TAG_BOOL);
 
     // OS
     reg("jdb_set_args",   "__set_args",   void_type, {i32_type, i8_ptr_type}, -1);
     reg("jdb_os_args",    "OS.ARGS",      i8_ptr_type, {}, JD_TAG_ARR);
-    reg("jdb_array_get_str", "__array_get_str", i8_ptr_type, {i8_ptr_type, i64_type}, JD_TAG_STR);
+    reg("jdb_array_get_str", "__array_get_str", i8_ptr_type, {arr_p, i64_type}, JD_TAG_STR);
     reg("jdb_val_ptr",    "__val_ptr",    f64_type, {f64_type}, JD_TAG_F64);
 
     // FORMAT$ (1-4 args)
-    reg("jdb_format1", "__format1", i8_ptr_type, {i8_ptr_type, f64_type}, JD_TAG_STR);
-    reg("jdb_format2", "__format2", i8_ptr_type, {i8_ptr_type, f64_type, f64_type}, JD_TAG_STR);
-    reg("jdb_format3", "__format3", i8_ptr_type, {i8_ptr_type, f64_type, f64_type, f64_type}, JD_TAG_STR);
-    reg("jdb_format4", "__format4", i8_ptr_type, {i8_ptr_type, f64_type, f64_type, f64_type, f64_type}, JD_TAG_STR);
-    reg("jdb_format1_t", "__format1_t", i8_ptr_type, {i8_ptr_type, i8_ptr_type, i64_type}, JD_TAG_STR);
-    reg("jdb_format2_t", "__format2_t", i8_ptr_type, {i8_ptr_type, i8_ptr_type, i64_type, i64_type}, JD_TAG_STR);
-    reg("jdb_format3_t", "__format3_t", i8_ptr_type, {i8_ptr_type, i8_ptr_type, i64_type, i64_type, i64_type}, JD_TAG_STR);
-    reg("jdb_format4_t", "__format4_t", i8_ptr_type, {i8_ptr_type, i8_ptr_type, i64_type, i64_type, i64_type, i64_type}, JD_TAG_STR);
+    reg("jdb_format1", "__format1", i8_ptr_type, {txt_p, f64_type}, JD_TAG_STR);
+    reg("jdb_format2", "__format2", i8_ptr_type, {txt_p, f64_type, f64_type}, JD_TAG_STR);
+    reg("jdb_format3", "__format3", i8_ptr_type, {txt_p, f64_type, f64_type, f64_type}, JD_TAG_STR);
+    reg("jdb_format4", "__format4", i8_ptr_type, {txt_p, f64_type, f64_type, f64_type, f64_type}, JD_TAG_STR);
+    reg("jdb_format1_t", "__format1_t", i8_ptr_type, {txt_p, txt_p, i64_type}, JD_TAG_STR);
+    reg("jdb_format2_t", "__format2_t", i8_ptr_type, {txt_p, txt_p, i64_type, i64_type}, JD_TAG_STR);
+    reg("jdb_format3_t", "__format3_t", i8_ptr_type, {txt_p, txt_p, i64_type, i64_type, i64_type}, JD_TAG_STR);
+    reg("jdb_format4_t", "__format4_t", i8_ptr_type, {txt_p, txt_p, i64_type, i64_type, i64_type, i64_type}, JD_TAG_STR);
     // Hand the VM-bridge handle over to jdb_runtime.obj so format-tagged
     // 'h' args (VM handles) can call into jdrt_val_to_f64 / val_to_str.
     reg("jdb_runtime_set_handle", "__runtime_set_handle", void_type, {i8_ptr_type}, JD_TAG_F64);
 
     // String builtins
-    reg("jdb_len_str",  "LEN$",     i64_type, {i8_ptr_type}, JD_TAG_I64);
-    reg("jdb_mid_lax",  "MID$",     i8_ptr_type, {i8_ptr_type, i64_type, i64_type}, JD_TAG_STR);
-    reg("jdb_mid",      "MID",      i8_ptr_type, {i8_ptr_type, i64_type, i64_type}, JD_TAG_STR);
-    reg("jdb_left",     "LEFT$",    i8_ptr_type, {i8_ptr_type, i64_type}, JD_TAG_STR);
-    reg("jdb_left",     "LEFT",     i8_ptr_type, {i8_ptr_type, i64_type}, JD_TAG_STR);
-    reg("jdb_right",    "RIGHT$",   i8_ptr_type, {i8_ptr_type, i64_type}, JD_TAG_STR);
-    reg("jdb_right",    "RIGHT",    i8_ptr_type, {i8_ptr_type, i64_type}, JD_TAG_STR);
-    reg("jdb_upper",    "UPPER$",   i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
-    reg("jdb_lower",    "LOWER$",   i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
-    reg("jdb_trim",     "TRIM$",    i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
+    reg("jdb_len_str",  "LEN$",     i64_type, {txt_p}, JD_TAG_I64);
+    reg("jdb_mid_lax",  "MID$",     i8_ptr_type, {txt_p, i64_type, i64_type}, JD_TAG_STR);
+    reg("jdb_mid",      "MID",      i8_ptr_type, {txt_p, i64_type, i64_type}, JD_TAG_STR);
+    reg("jdb_left",     "LEFT$",    i8_ptr_type, {txt_p, i64_type}, JD_TAG_STR);
+    reg("jdb_left",     "LEFT",     i8_ptr_type, {txt_p, i64_type}, JD_TAG_STR);
+    reg("jdb_right",    "RIGHT$",   i8_ptr_type, {txt_p, i64_type}, JD_TAG_STR);
+    reg("jdb_right",    "RIGHT",    i8_ptr_type, {txt_p, i64_type}, JD_TAG_STR);
+    reg("jdb_upper",    "UPPER$",   i8_ptr_type, {txt_p}, JD_TAG_STR);
+    reg("jdb_lower",    "LOWER$",   i8_ptr_type, {txt_p}, JD_TAG_STR);
+    reg("jdb_trim",     "TRIM$",    i8_ptr_type, {txt_p}, JD_TAG_STR);
     reg("jdb_chr",      "CHR$",     i8_ptr_type, {i64_type}, JD_TAG_STR);
     reg("jdb_chr",      "CHR",      i8_ptr_type, {i64_type}, JD_TAG_STR);
-    reg("jdb_asc",      "ASC",      i64_type, {i8_ptr_type}, JD_TAG_I64);
-    reg("jdb_instr",    "INSTR",    i64_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_I64);
-    reg("jdb_lenw",     "LENW",     i64_type, {i8_ptr_type}, JD_TAG_I64);
-    reg("jdb_midw",     "MIDW$",    i8_ptr_type, {i8_ptr_type, i64_type, i64_type}, JD_TAG_STR);
-    reg("jdb_leftw",    "LEFTW$",   i8_ptr_type, {i8_ptr_type, i64_type}, JD_TAG_STR);
-    reg("jdb_rightw",   "RIGHTW$",  i8_ptr_type, {i8_ptr_type, i64_type}, JD_TAG_STR);
-    reg("jdb_instrw",   "INSTRW",   i64_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_I64);
-    reg("jdb_replace",  "REPLACE$", i8_ptr_type, {i8_ptr_type, i8_ptr_type, i8_ptr_type}, JD_TAG_STR);
+    reg("jdb_asc",      "ASC",      i64_type, {txt_p}, JD_TAG_I64);
+    reg("jdb_instr",    "INSTR",    i64_type, {txt_p, txt_p}, JD_TAG_I64);
+    reg("jdb_lenw",     "LENW",     i64_type, {txt_p}, JD_TAG_I64);
+    reg("jdb_midw",     "MIDW$",    i8_ptr_type, {txt_p, i64_type, i64_type}, JD_TAG_STR);
+    reg("jdb_leftw",    "LEFTW$",   i8_ptr_type, {txt_p, i64_type}, JD_TAG_STR);
+    reg("jdb_rightw",   "RIGHTW$",  i8_ptr_type, {txt_p, i64_type}, JD_TAG_STR);
+    reg("jdb_instrw",   "INSTRW",   i64_type, {txt_p, txt_p}, JD_TAG_I64);
+    reg("jdb_replace",  "REPLACE$", i8_ptr_type, {txt_p, txt_p, txt_p}, JD_TAG_STR);
     reg("jdb_str",      "STR$",     i8_ptr_type, {f64_type}, JD_TAG_STR);
-    reg("jdb_array_str","__str_arr",i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
+    reg("jdb_array_str","__str_arr",i8_ptr_type, {arr_p}, JD_TAG_ARR);
     reg("jdb_str",      "STR",      i8_ptr_type, {f64_type}, JD_TAG_STR);
     reg("jdb_space",    "SPACE$",   i8_ptr_type, {i64_type}, JD_TAG_STR);
-    reg("jdb_str_eq",   "__str_eq",  i64_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_I64);
-    reg("jdb_str_cmp",  "__str_cmp", i64_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_I64);
+    reg("jdb_str_eq",   "__str_eq",  i64_type, {txt_p, txt_p}, JD_TAG_I64);
+    reg("jdb_str_cmp",  "__str_cmp", i64_type, {txt_p, txt_p}, JD_TAG_I64);
     reg("jdb_dyn_cmp",  "__dyn_cmp", i64_type, {i64_type, i32_type, i64_type, i32_type}, JD_TAG_I64);
     reg("jdb_dyn_truth", "__dyn_truth", i64_type, {i64_type, i32_type}, JD_TAG_I64);
-    reg("jdb_bit_operand", "__bit_operand", void_type, {i64_type, i32_type, i8_ptr_type}, -1);
+    reg("jdb_bit_operand", "__bit_operand", void_type, {i64_type, i32_type, txt_p}, -1);
     reg("jdb_dyn_arith", "__dyn_arith", i64_type, {i64_type, i32_type, i64_type, i32_type, i32_type, i8_ptr_type}, JD_TAG_I64);
     reg("jdb_dyn_cmp_arr", "__dyn_cmp_arr", i64_type, {i64_type, i32_type, i64_type, i32_type, i32_type, i8_ptr_type}, JD_TAG_I64);
     reg("jdb_dyn_logic", "__dyn_logic", i64_type, {i64_type, i32_type, i64_type, i32_type, i32_type, i8_ptr_type}, JD_TAG_I64);
-    reg("jdb_str_ne",   "__str_ne",  i64_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_I64);
-    reg("jdb_ltrim",    "LTRIM$",   i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
-    reg("jdb_rtrim",    "RTRIM$",   i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
-    reg("jdb_startswith","STARTSWITH", i64_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_BOOL);
-    reg("jdb_endswith", "ENDSWITH", i64_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_BOOL);
+    reg("jdb_str_ne",   "__str_ne",  i64_type, {txt_p, txt_p}, JD_TAG_I64);
+    reg("jdb_ltrim",    "LTRIM$",   i8_ptr_type, {txt_p}, JD_TAG_STR);
+    reg("jdb_rtrim",    "RTRIM$",   i8_ptr_type, {txt_p}, JD_TAG_STR);
+    reg("jdb_startswith","STARTSWITH", i64_type, {txt_p, txt_p}, JD_TAG_BOOL);
+    reg("jdb_endswith", "ENDSWITH", i64_type, {txt_p, txt_p}, JD_TAG_BOOL);
     reg("jdb_hex",      "HEX$",    i8_ptr_type, {i64_type}, JD_TAG_STR);
     reg("jdb_bin",      "BIN$",    i8_ptr_type, {i64_type}, JD_TAG_STR);
     reg("jdb_oct",      "OCT$",    i8_ptr_type, {i64_type}, JD_TAG_STR);
-    reg("jdb_insert_str","INSERT$", i8_ptr_type, {i8_ptr_type, i8_ptr_type, i64_type}, JD_TAG_STR);
+    reg("jdb_insert_str","INSERT$", i8_ptr_type, {txt_p, txt_p, i64_type}, JD_TAG_STR);
     // Aliases
-    reg("jdb_upper",    "UCASE$",  i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
-    reg("jdb_upper",    "UCASE",   i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
-    reg("jdb_lower",    "LCASE$",  i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
-    reg("jdb_lower",    "LCASE",   i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
+    reg("jdb_upper",    "UCASE$",  i8_ptr_type, {txt_p}, JD_TAG_STR);
+    reg("jdb_upper",    "UCASE",   i8_ptr_type, {txt_p}, JD_TAG_STR);
+    reg("jdb_lower",    "LCASE$",  i8_ptr_type, {txt_p}, JD_TAG_STR);
+    reg("jdb_lower",    "LCASE",   i8_ptr_type, {txt_p}, JD_TAG_STR);
 
     // File I/O
-    reg("jdb_txtreader",       "TXTREADER$",  i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
+    reg("jdb_txtreader",       "TXTREADER$",  i8_ptr_type, {txt_p}, JD_TAG_STR);
     // 3-arg TXTWRITER: 2-arg calls pad 0 → no append, 3-arg picks append
-    reg("jdb_txtwriter3",      "TXTWRITER",   void_type, {i8_ptr_type, i8_ptr_type, i64_type}, -1);
+    reg("jdb_txtwriter3",      "TXTWRITER",   void_type, {txt_p, txt_p, i64_type}, -1);
     // Codepage-aware variants. The codegen routes TXTREADER$/TXTWRITER calls
     // here when an encoding arg is present (see the upper-rewrite block in
     // codegen_call). Underscore prefix keeps them out of the user namespace.
-    reg("jdb_txtreader_enc",   "__TXTREADER_ENC", i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_STR);
+    reg("jdb_txtreader_enc",   "__TXTREADER_ENC", i8_ptr_type, {txt_p, txt_p}, JD_TAG_STR);
     reg("jdb_txtwriter_enc",   "__TXTWRITER_ENC", void_type,
-        {i8_ptr_type, i8_ptr_type, i64_type, i8_ptr_type}, -1);
+        {txt_p, txt_p, i64_type, txt_p}, -1);
     reg("jdb_pwd",             "PWD",         i8_ptr_type, {}, JD_TAG_STR);
-    reg("jdb_cd",              "CD",          i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
-    reg("jdb_mkdir_native",    "MKDIR",       void_type, {i8_ptr_type}, -1);
-    reg("jdb_rmdir",           "RMDIR",       void_type, {i8_ptr_type}, -1);
-    reg("jdb_kill",            "KILL",        void_type, {i8_ptr_type}, -1);
-    reg("jdb_file_exists",     "FILE.EXISTS", i64_type, {i8_ptr_type}, JD_TAG_BOOL);
-    reg("jdb_file_size",       "FILE.SIZE",   i64_type, {i8_ptr_type}, JD_TAG_I64);
-    reg("jdb_file_isdir",      "FILE.ISDIR",  i64_type, {i8_ptr_type}, JD_TAG_BOOL);
-    reg("jdb_path_dirname",    "PATH.DIRNAME$",   i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
-    reg("jdb_path_normalize",  "PATH.NORMALIZE$", i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
+    reg("jdb_cd",              "CD",          i8_ptr_type, {txt_p}, JD_TAG_STR);
+    reg("jdb_mkdir_native",    "MKDIR",       void_type, {txt_p}, -1);
+    reg("jdb_rmdir",           "RMDIR",       void_type, {txt_p}, -1);
+    reg("jdb_kill",            "KILL",        void_type, {txt_p}, -1);
+    reg("jdb_file_exists",     "FILE.EXISTS", i64_type, {txt_p}, JD_TAG_BOOL);
+    reg("jdb_file_size",       "FILE.SIZE",   i64_type, {txt_p}, JD_TAG_I64);
+    reg("jdb_file_isdir",      "FILE.ISDIR",  i64_type, {txt_p}, JD_TAG_BOOL);
+    reg("jdb_path_dirname",    "PATH.DIRNAME$",   i8_ptr_type, {txt_p}, JD_TAG_STR);
+    reg("jdb_path_normalize",  "PATH.NORMALIZE$", i8_ptr_type, {txt_p}, JD_TAG_STR);
 
     // Date/Time
     // NOW is a date, NOW_EPOCH the same instant as a plain number that a
@@ -1050,22 +1066,22 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_second",      "SECOND",      i64_type, {f64_type}, JD_TAG_I64);
     reg("jdb_weekday",     "WEEKDAY",     i64_type, {f64_type}, JD_TAG_I64);
     // String-based date accessors (for ISO strings from CVDATE/DATEADD)
-    reg("jdb_year_str",    "__year_str",   i64_type, {i8_ptr_type}, JD_TAG_I64);
-    reg("jdb_month_str",   "__month_str",  i64_type, {i8_ptr_type}, JD_TAG_I64);
-    reg("jdb_day_str",     "__day_str",    i64_type, {i8_ptr_type}, JD_TAG_I64);
-    reg("jdb_hour_str",    "__hour_str",   i64_type, {i8_ptr_type}, JD_TAG_I64);
-    reg("jdb_minute_str",  "__minute_str", i64_type, {i8_ptr_type}, JD_TAG_I64);
-    reg("jdb_second_str",  "__second_str", i64_type, {i8_ptr_type}, JD_TAG_I64);
-    reg("jdb_format_date", "FORMAT_DATE", i8_ptr_type, {i8_ptr_type, i8_ptr_type, f64_type}, JD_TAG_STR);
-    reg("jdb_format_date_num", "__format_date_num", i8_ptr_type, {f64_type, i8_ptr_type, f64_type}, JD_TAG_STR);
-    reg("jdb_format_date_vec", "__format_date_vec", i8_ptr_type, {i8_ptr_type, i8_ptr_type, f64_type}, JD_TAG_ARR);
+    reg("jdb_year_str",    "__year_str",   i64_type, {txt_p}, JD_TAG_I64);
+    reg("jdb_month_str",   "__month_str",  i64_type, {txt_p}, JD_TAG_I64);
+    reg("jdb_day_str",     "__day_str",    i64_type, {txt_p}, JD_TAG_I64);
+    reg("jdb_hour_str",    "__hour_str",   i64_type, {txt_p}, JD_TAG_I64);
+    reg("jdb_minute_str",  "__minute_str", i64_type, {txt_p}, JD_TAG_I64);
+    reg("jdb_second_str",  "__second_str", i64_type, {txt_p}, JD_TAG_I64);
+    reg("jdb_format_date", "FORMAT_DATE", i8_ptr_type, {txt_p, txt_p, f64_type}, JD_TAG_STR);
+    reg("jdb_format_date_num", "__format_date_num", i8_ptr_type, {f64_type, txt_p, f64_type}, JD_TAG_STR);
+    reg("jdb_format_date_vec", "__format_date_vec", i8_ptr_type, {arr_p, txt_p, f64_type}, JD_TAG_ARR);
 
     // System
-    reg("jdb_getenv",  "GETENV$",  i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
-    reg("jdb_setenv",  "SETENV",   void_type,   {i8_ptr_type, i8_ptr_type}, -1);
-    reg("jdb_mktemp",  "MKTEMP$",  i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
+    reg("jdb_getenv",  "GETENV$",  i8_ptr_type, {txt_p}, JD_TAG_STR);
+    reg("jdb_setenv",  "SETENV",   void_type,   {txt_p, txt_p}, -1);
+    reg("jdb_mktemp",  "MKTEMP$",  i8_ptr_type, {txt_p}, JD_TAG_STR);
     reg("jdb_iif",     "IIF",      f64_type, {i64_type, f64_type, f64_type}, JD_TAG_F64);
-    reg("jdb_array_iif", "__arr_iif", i8_ptr_type, {i8_ptr_type, i64_type, i32_type, i64_type, i32_type}, JD_TAG_ARR);
+    reg("jdb_array_iif", "__arr_iif", i8_ptr_type, {arr_p, i64_type, i32_type, i64_type, i32_type}, JD_TAG_ARR);
     reg("jdb_isnum",   "ISNUM",    i64_type, {f64_type}, JD_TAG_BOOL);
 
     // Bit rotation (2-arg, implicit 64-bit width; 3-arg falls back to VM bridge)
@@ -1074,55 +1090,55 @@ void LLVMCodegen::declare_runtime_functions() {
     // GCD/LCM - variadic in VM, 2-arg native form reachable via VM bridge
 
     // String padding (jdb_str_repeat already declared above as __str_repeat)
-    reg("jdb_str_repeat", "REPEAT$",  i8_ptr_type, {i8_ptr_type, i64_type}, JD_TAG_STR);
+    reg("jdb_str_repeat", "REPEAT$",  i8_ptr_type, {txt_p, i64_type}, JD_TAG_STR);
     // 3-arg bindings; 2-arg calls pad null for pad and jdb_lpad treats null as " "
-    reg("jdb_lpad",       "LPAD$",    i8_ptr_type, {i8_ptr_type, i64_type, i8_ptr_type}, JD_TAG_STR);
-    reg("jdb_rpad",       "RPAD$",    i8_ptr_type, {i8_ptr_type, i64_type, i8_ptr_type}, JD_TAG_STR);
+    reg("jdb_lpad",       "LPAD$",    i8_ptr_type, {txt_p, i64_type, txt_p}, JD_TAG_STR);
+    reg("jdb_rpad",       "RPAD$",    i8_ptr_type, {txt_p, i64_type, txt_p}, JD_TAG_STR);
 
     // Codec
-    reg("jdb_base64_encode", "CODEC.BASE64_ENCODE$", i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
-    reg("jdb_base64_decode", "CODEC.BASE64_DECODE$", i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
+    reg("jdb_base64_encode", "CODEC.BASE64_ENCODE$", i8_ptr_type, {txt_p}, JD_TAG_STR);
+    reg("jdb_base64_decode", "CODEC.BASE64_DECODE$", i8_ptr_type, {txt_p}, JD_TAG_STR);
     reg("jdb_uuid",          "CODEC.UUID$",          i8_ptr_type, {}, JD_TAG_STR);
-    reg("jdb_sha256",        "CODEC.SHA256$",        i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
+    reg("jdb_sha256",        "CODEC.SHA256$",        i8_ptr_type, {txt_p}, JD_TAG_STR);
     // 3-arg binding; a 2-arg call pads null and the runtime defaults to SHA256
-    reg("jdb_hmac_sha256",   "CODEC.HMAC$",          i8_ptr_type, {i8_ptr_type, i8_ptr_type, i8_ptr_type}, JD_TAG_STR);
+    reg("jdb_hmac_sha256",   "CODEC.HMAC$",          i8_ptr_type, {txt_p, txt_p, txt_p}, JD_TAG_STR);
     reg("jdb_randombytes",   "CODEC.RANDOMBYTES$",   i8_ptr_type, {i64_type}, JD_TAG_STR);
-    reg("jdb_pbkdf2",        "CODEC.PBKDF2$",        i8_ptr_type, {i8_ptr_type, i8_ptr_type, i64_type, i64_type}, JD_TAG_STR);
+    reg("jdb_pbkdf2",        "CODEC.PBKDF2$",        i8_ptr_type, {txt_p, txt_p, i64_type, i64_type}, JD_TAG_STR);
 
     // UDT (User-Defined Types)
-    reg("jdb_udt_new",     "__udt_new",     i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
+    reg("jdb_udt_new",     "__udt_new",     i8_ptr_type, {txt_p}, JD_TAG_ARR);
     reg("jdb_udt_free",    "__udt_free",    void_type,   {i8_ptr_type}, -1);
     reg("jdb_udt_free_later", "__udt_free_later", void_type, {i8_ptr_type}, -1);
-    reg("jdb_udt_set_f64", "__udt_set_f64", void_type, {i8_ptr_type, i8_ptr_type, f64_type}, -1);
-    reg("jdb_udt_get_f64", "__udt_get_f64", f64_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_F64);
-    reg("jdb_udt_set_i64", "__udt_set_i64", void_type, {i8_ptr_type, i8_ptr_type, i64_type}, -1);
-    reg("jdb_udt_get_i64", "__udt_get_i64", i64_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_I64);
-    reg("jdb_udt_set_str", "__udt_set_str", void_type, {i8_ptr_type, i8_ptr_type, i8_ptr_type}, -1);
-    reg("jdb_udt_get_str", "__udt_get_str", i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_STR);
+    reg("jdb_udt_set_f64", "__udt_set_f64", void_type, {i8_ptr_type, txt_p, f64_type}, -1);
+    reg("jdb_udt_get_f64", "__udt_get_f64", f64_type, {i8_ptr_type, txt_p}, JD_TAG_F64);
+    reg("jdb_udt_set_i64", "__udt_set_i64", void_type, {i8_ptr_type, txt_p, i64_type}, -1);
+    reg("jdb_udt_get_i64", "__udt_get_i64", i64_type, {i8_ptr_type, txt_p}, JD_TAG_I64);
+    reg("jdb_udt_set_str", "__udt_set_str", void_type, {i8_ptr_type, txt_p, txt_p}, -1);
+    reg("jdb_udt_get_str", "__udt_get_str", i8_ptr_type, {i8_ptr_type, txt_p}, JD_TAG_STR);
     reg("jdb_output_capture_begin", "OUTPUT.CAPTURE_BEGIN", void_type, {}, -1);
     reg("jdb_output_capture_end",   "OUTPUT.CAPTURE_END$",  i8_ptr_type, {}, JD_TAG_STR);
     reg("jdb_output_capture_peek",  "OUTPUT.CAPTURE_PEEK$", i8_ptr_type, {}, JD_TAG_STR);
-    reg("jdb_udt_set_obj", "__udt_set_obj", void_type, {i8_ptr_type, i8_ptr_type, i8_ptr_type}, -1);
-    reg("jdb_udt_layout", "__udt_layout", void_type, {i8_ptr_type, i8_ptr_type}, -1);
-    reg("jdb_udt_get_obj", "__udt_get_obj", i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_udt_obj_for_write", "__udt_obj_for_write", i8_ptr_type, {i8_ptr_type, i8_ptr_type, i8_ptr_type}, JD_TAG_ARR);
+    reg("jdb_udt_set_obj", "__udt_set_obj", void_type, {i8_ptr_type, txt_p, i8_ptr_type}, -1);
+    reg("jdb_udt_layout", "__udt_layout", void_type, {i8_ptr_type, txt_p}, -1);
+    reg("jdb_udt_get_obj", "__udt_get_obj", i8_ptr_type, {i8_ptr_type, txt_p}, JD_TAG_ARR);
+    reg("jdb_udt_obj_for_write", "__udt_obj_for_write", i8_ptr_type, {i8_ptr_type, txt_p, i8_ptr_type}, JD_TAG_ARR);
     reg("jdb_udt_get_tagged", "__udt_get_tagged", i32_type,
-        {i64_type, i32_type, i8_ptr_type, i8_ptr_type, i32_type, i8_ptr_type}, JD_TAG_I64);
+        {i64_type, i32_type, txt_p, txt_p, i32_type, i8_ptr_type}, JD_TAG_I64);
     reg("jdb_udt_has_member", "__udt_has_member", i32_type,
-        { i64_type, i32_type, i8_ptr_type }, JD_TAG_I64);
+        { i64_type, i32_type, txt_p }, JD_TAG_I64);
     reg("jdb_udt_is_instance", "__udt_is_instance", i32_type,
         { i64_type, i32_type }, JD_TAG_I64);
     reg("jdb_udt_get_own", "__udt_get_own", i32_type,
-        { i64_type, i32_type, i8_ptr_type, i8_ptr_type, i8_ptr_type }, JD_TAG_I64);
+        { i64_type, i32_type, txt_p, txt_p, i8_ptr_type }, JD_TAG_I64);
     reg("jdb_udt_set_tagged", "__udt_set_tagged", void_type,
-        {i64_type, i32_type, i8_ptr_type, i8_ptr_type, i64_type, i32_type}, -1);
+        {i64_type, i32_type, txt_p, txt_p, i64_type, i32_type}, -1);
     reg("jdb_udt_method_of", "__udt_method_of", i32_type,
-        {i64_type, i32_type, i8_ptr_type, i8_ptr_type}, JD_TAG_I64);
+        {i64_type, i32_type, txt_p, txt_p}, JD_TAG_I64);
 
     // Higher-order functions (take function pointers)
     // jdb_select_fn(fn_ptr, array) -> array
-    reg("jdb_select_fn", "__select_fn", i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_pipe_fn", "__pipe_fn", i8_ptr_type, {i8_ptr_type, i8_ptr_type, i32_type}, JD_TAG_ARR);
+    reg("jdb_select_fn", "__select_fn", i8_ptr_type, {i8_ptr_type, arr_p}, JD_TAG_ARR);
+    reg("jdb_pipe_fn", "__pipe_fn", i8_ptr_type, {i8_ptr_type, arr_p, i32_type}, JD_TAG_ARR);
     // The element a higher-order loop hands to a lambda, and the tag of its answer.
     reg("jdb_hof_elem_tag", "__hof_elem_tag", i32_type, {}, JD_TAG_I64);
     reg("jdb_hof_elem_bits", "__hof_elem_bits", i64_type, {}, JD_TAG_I64);
@@ -1139,7 +1155,7 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_closure_enter", "__closure_enter", i8_ptr_type, {i8_ptr_type}, JD_TAG_I64);
     reg("jdb_closure_leave", "__closure_leave", void_type, {}, -1);
     reg("jdb_closure_free", "__closure_free", void_type, {i8_ptr_type}, -1);
-    reg("jdb_funcref_name_add", "__funcref_name_add", void_type, {i8_ptr_type, i8_ptr_type}, -1);
+    reg("jdb_funcref_name_add", "__funcref_name_add", void_type, {i8_ptr_type, txt_p}, -1);
     reg("jdb_funcref_text", "__funcref_text", i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
     reg("jdb_take_runtime_call", "__take_runtime_call", i32_type, {}, JD_TAG_I64);
     // How many arguments an indirect call passed, read by a FUNC wrapper.
@@ -1148,55 +1164,55 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_closure_get", "__closure_get", i64_type, {i32_type}, JD_TAG_I64);
     reg("jdb_closure_get_tag", "__closure_get_tag", i32_type, {i32_type}, JD_TAG_I64);
     // jdb_filter_fn(fn_ptr, array) -> array
-    reg("jdb_filter_fn", "__filter_fn", i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_take_while_fn", "__take_while_fn", i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_drop_while_fn", "__drop_while_fn", i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_ARR);
+    reg("jdb_filter_fn", "__filter_fn", i8_ptr_type, {i8_ptr_type, arr_p}, JD_TAG_ARR);
+    reg("jdb_take_while_fn", "__take_while_fn", i8_ptr_type, {i8_ptr_type, arr_p}, JD_TAG_ARR);
+    reg("jdb_drop_while_fn", "__drop_while_fn", i8_ptr_type, {i8_ptr_type, arr_p}, JD_TAG_ARR);
     // jdb_reduce_tagged_fn(fn_ptr, array, init, init_tag) -> double
-    reg("jdb_reduce_tagged_fn", "__reduce_fn", f64_type, {i8_ptr_type, i8_ptr_type, f64_type, i32_type, i32_type}, JD_TAG_F64);
+    reg("jdb_reduce_tagged_fn", "__reduce_fn", f64_type, {i8_ptr_type, arr_p, f64_type, i32_type, i32_type}, JD_TAG_F64);
     // jdb_reduce_first_fn(fn_ptr, array) -> double, the first cell is the start
-    reg("jdb_reduce_first_fn", "__reduce_first_fn", f64_type, {i8_ptr_type, i8_ptr_type, i32_type}, JD_TAG_F64);
+    reg("jdb_reduce_first_fn", "__reduce_first_fn", f64_type, {i8_ptr_type, arr_p, i32_type}, JD_TAG_F64);
     // jdb_outer_fn(a, b, op_fn) -> 2D table; op is a double(double,double) funcref
-    reg("jdb_outer_fn", "__outer_fn", i8_ptr_type, {i8_ptr_type, i8_ptr_type, i8_ptr_type}, JD_TAG_ARR);
+    reg("jdb_outer_fn", "__outer_fn", i8_ptr_type, {arr_p, arr_p, i8_ptr_type}, JD_TAG_ARR);
     // jdb_agg_fn(reducer_fn, keys, values, reduced_tag) -> [[key, reduced], ...]
-    reg("jdb_agg_fn", "__agg_fn", i8_ptr_type, {i8_ptr_type, i8_ptr_type, i8_ptr_type, i32_type}, JD_TAG_ARR);
+    reg("jdb_agg_fn", "__agg_fn", i8_ptr_type, {i8_ptr_type, arr_p, arr_p, i32_type}, JD_TAG_ARR);
 
     // VM Bridge (for builtins not in the static runtime)
     reg("jdrt_init",     "__jdrt_init",     i8_ptr_type, {}, -1);
     reg("jdrt_shutdown", "__jdrt_shutdown", void_type, {i8_ptr_type}, -1);
     // Typed calls: args as i64[], tags as i32[]
     reg("jdrt_call_typed_f64",  "__jdrt_call_typed_f64",  f64_type,
-        {i8_ptr_type, i8_ptr_type, i8_ptr_type, i8_ptr_type, i32_type}, JD_TAG_F64);
+        {i8_ptr_type, txt_p, i8_ptr_type, i8_ptr_type, i32_type}, JD_TAG_F64);
     reg("jdrt_call_typed_str",  "__jdrt_call_typed_str",  i8_ptr_type,
-        {i8_ptr_type, i8_ptr_type, i8_ptr_type, i8_ptr_type, i32_type}, JD_TAG_STR);
+        {i8_ptr_type, txt_p, i8_ptr_type, i8_ptr_type, i32_type}, JD_TAG_STR);
     reg("jdrt_call_typed_void", "__jdrt_call_typed_void", void_type,
-        {i8_ptr_type, i8_ptr_type, i8_ptr_type, i8_ptr_type, i32_type}, -1);
+        {i8_ptr_type, txt_p, i8_ptr_type, i8_ptr_type, i32_type}, -1);
     reg("jdrt_call_typed_obj",  "__jdrt_call_typed_obj",  i64_type,
-        {i8_ptr_type, i8_ptr_type, i8_ptr_type, i8_ptr_type, i32_type}, JD_TAG_I64);
+        {i8_ptr_type, txt_p, i8_ptr_type, i8_ptr_type, i32_type}, JD_TAG_I64);
     reg("jdrt_call_typed_arr",  "__jdrt_call_typed_arr",  i8_ptr_type,
-        {i8_ptr_type, i8_ptr_type, i8_ptr_type, i8_ptr_type, i32_type}, JD_TAG_ARR);
+        {i8_ptr_type, txt_p, i8_ptr_type, i8_ptr_type, i32_type}, JD_TAG_ARR);
     reg("jdrt_call_typed_tagged", "__jdrt_call_typed_tagged", i64_type,
-        {i8_ptr_type, i8_ptr_type, i8_ptr_type, i8_ptr_type, i32_type, i8_ptr_type},
+        {i8_ptr_type, txt_p, i8_ptr_type, i8_ptr_type, i32_type, i8_ptr_type},
         JD_TAG_RUNTIME);
     reg("jdrt_call_typed_native", "__jdrt_call_typed_native", i64_type,
-        {i8_ptr_type, i8_ptr_type, i8_ptr_type, i8_ptr_type, i32_type, i8_ptr_type},
+        {i8_ptr_type, txt_p, i8_ptr_type, i8_ptr_type, i32_type, i8_ptr_type},
         JD_TAG_RUNTIME);
     // Field access on VM Value handles (objects from JSON.PARSE$, MAP.* etc.)
     reg("jdrt_obj_get_f64", "__jdrt_obj_get_f64", f64_type,
-        {i8_ptr_type, i64_type, i8_ptr_type}, JD_TAG_F64);
+        {i8_ptr_type, i64_type, txt_p}, JD_TAG_F64);
     reg("jdrt_obj_get_whole", "__jdrt_obj_get_whole", i32_type,
-        {i8_ptr_type, i64_type, i8_ptr_type, i8_ptr_type}, JD_TAG_I64);
+        {i8_ptr_type, i64_type, txt_p, i8_ptr_type}, JD_TAG_I64);
     reg("jdrt_obj_get_str", "__jdrt_obj_get_str", i8_ptr_type,
-        {i8_ptr_type, i64_type, i8_ptr_type}, JD_TAG_STR);
+        {i8_ptr_type, i64_type, txt_p}, JD_TAG_STR);
     reg("jdrt_obj_get_obj", "__jdrt_obj_get_obj", i64_type,
-        {i8_ptr_type, i64_type, i8_ptr_type}, JD_TAG_I64);
+        {i8_ptr_type, i64_type, txt_p}, JD_TAG_I64);
     reg("jdrt_obj_get_arr", "__jdrt_obj_get_arr", i8_ptr_type,
-        {i8_ptr_type, i64_type, i8_ptr_type}, JD_TAG_ARR);
+        {i8_ptr_type, i64_type, txt_p}, JD_TAG_ARR);
     reg("jdrt_obj_is_none", "__jdrt_obj_is_none", i64_type,
-        {i8_ptr_type, i64_type, i8_ptr_type}, JD_TAG_I64);
+        {i8_ptr_type, i64_type, txt_p}, JD_TAG_I64);
     reg("jdrt_obj_exists",  "__jdrt_obj_exists",  i64_type,
-        {i8_ptr_type, i64_type, i8_ptr_type}, JD_TAG_I64);
+        {i8_ptr_type, i64_type, txt_p}, JD_TAG_I64);
     reg("jdrt_obj_delete",  "__jdrt_obj_delete",  i64_type,
-        {i8_ptr_type, i64_type, i8_ptr_type}, JD_TAG_I64);
+        {i8_ptr_type, i64_type, txt_p}, JD_TAG_I64);
     reg("jdrt_handle_to_hof_array", "__jdrt_handle_to_hof_array", i8_ptr_type,
         {i8_ptr_type, i64_type}, JD_TAG_ARR);
     reg("jdrt_free_hof_array", "__jdrt_free_hof_array", void_type,
@@ -1236,23 +1252,23 @@ void LLVMCodegen::declare_runtime_functions() {
         {i8_ptr_type, i64_type}, JD_TAG_I64);
     // Tagged value getters: return tag (i32), write val to i64* out param.
     reg("jdb_map_get_tagged",  "__map_get_tagged",  i32_type,
-        {i8_ptr_type, i8_ptr_type, i8_ptr_type}, JD_TAG_I64);
+        {i8_ptr_type, txt_p, i8_ptr_type}, JD_TAG_I64);
     reg("jdrt_obj_get_tagged", "__jdrt_obj_get_tagged", i32_type,
-        {i8_ptr_type, i64_type, i8_ptr_type, i8_ptr_type}, JD_TAG_I64);
+        {i8_ptr_type, i64_type, txt_p, i8_ptr_type}, JD_TAG_I64);
     reg("jdrt_obj_set_tagged", "__jdrt_obj_set_tagged", void_type,
-        {i8_ptr_type, i64_type, i8_ptr_type, i64_type, i32_type}, -1);
+        {i8_ptr_type, i64_type, txt_p, i64_type, i32_type}, -1);
     reg("jdrt_release_value", "__jdrt_release_value", void_type,
         {i8_ptr_type, i64_type}, -1);
     // Unified tagged dispatchers (handle both native map + VM handles)
     reg("jdrt_tagged_get",     "__jdrt_tagged_get",     i32_type,
-        {i8_ptr_type, i64_type, i32_type, i8_ptr_type, i8_ptr_type}, JD_TAG_I64);
+        {i8_ptr_type, i64_type, i32_type, txt_p, i8_ptr_type}, JD_TAG_I64);
     // Members of runtime objects (COM properties and methods, VM fields).
     reg("jdrt_member_get",  "__jdrt_member_get",  i32_type,
-        {i8_ptr_type, i64_type, i32_type, i8_ptr_type, i8_ptr_type}, JD_TAG_I64);
+        {i8_ptr_type, i64_type, i32_type, txt_p, i8_ptr_type}, JD_TAG_I64);
     reg("jdrt_member_set",  "__jdrt_member_set",  void_type,
-        {i8_ptr_type, i64_type, i32_type, i8_ptr_type, i64_type, i32_type}, -1);
+        {i8_ptr_type, i64_type, i32_type, txt_p, i64_type, i32_type}, -1);
     reg("jdrt_member_call", "__jdrt_member_call", i32_type,
-        {i8_ptr_type, i64_type, i32_type, i8_ptr_type, i8_ptr_type, i8_ptr_type,
+        {i8_ptr_type, i64_type, i32_type, txt_p, i8_ptr_type, i8_ptr_type,
          i32_type, i8_ptr_type}, JD_TAG_I64);
     reg("jdrt_tagged_arr_get", "__jdrt_tagged_arr_get", i32_type,
         {i8_ptr_type, i64_type, i32_type, i64_type, i8_ptr_type}, JD_TAG_I64);
@@ -1293,49 +1309,49 @@ void LLVMCodegen::declare_runtime_functions() {
     // A date is epoch seconds tagged JD_TAG_DATE, as it is in the VM, so the
     // name a program calls answers one. The __*_iso forms are the ISO-string
     // versions, which still serve text coming from a file or a map field.
-    reg("jdb_dateadd_num",  "DATEADD",  f64_type, {i8_ptr_type, f64_type, f64_type}, JD_TAG_DATE);
-    reg("jdb_datediff_num", "DATEDIFF", f64_type, {i8_ptr_type, f64_type, f64_type}, JD_TAG_F64);
-    reg("jdb_cvdate_to_num", "CVDATE",  f64_type, {i8_ptr_type}, JD_TAG_DATE);
-    reg("jdb_cvdate_to_num", "CDATE",   f64_type, {i8_ptr_type}, JD_TAG_DATE);
-    reg("jdb_dateadd",  "__dateadd_iso",  i8_ptr_type, {i8_ptr_type, f64_type, i8_ptr_type}, JD_TAG_STR);
-    reg("jdb_datediff", "__datediff_iso", f64_type,    {i8_ptr_type, i8_ptr_type, i8_ptr_type}, JD_TAG_F64);
-    reg("jdb_cvdate",   "__cvdate_iso",   i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
-    reg("jdb_datediff_vec", "__datediff_vec", i8_ptr_type, {i8_ptr_type, i8_ptr_type, i8_ptr_type}, JD_TAG_ARR);
+    reg("jdb_dateadd_num",  "DATEADD",  f64_type, {txt_p, f64_type, f64_type}, JD_TAG_DATE);
+    reg("jdb_datediff_num", "DATEDIFF", f64_type, {txt_p, f64_type, f64_type}, JD_TAG_F64);
+    reg("jdb_cvdate_to_num", "CVDATE",  f64_type, {txt_p}, JD_TAG_DATE);
+    reg("jdb_cvdate_to_num", "CDATE",   f64_type, {txt_p}, JD_TAG_DATE);
+    reg("jdb_dateadd",  "__dateadd_iso",  i8_ptr_type, {txt_p, f64_type, txt_p}, JD_TAG_STR);
+    reg("jdb_datediff", "__datediff_iso", f64_type,    {txt_p, txt_p, txt_p}, JD_TAG_F64);
+    reg("jdb_cvdate",   "__cvdate_iso",   i8_ptr_type, {txt_p}, JD_TAG_STR);
+    reg("jdb_datediff_vec", "__datediff_vec", i8_ptr_type, {txt_p, txt_p, arr_p}, JD_TAG_ARR);
     reg("jdb_cvdate_num", "__cvdate_num", i8_ptr_type, {f64_type}, JD_TAG_STR);
-    reg("jdb_cvdate_arr", "__cvdate_arr", i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
+    reg("jdb_cvdate_arr", "__cvdate_arr", i8_ptr_type, {arr_p}, JD_TAG_ARR);
 
     // Regex
     // REGEX.MATCH answers the captured groups when the pattern has any, and
     // a truth value when it has none, so it goes through the VM bridge like
     // the legacy REGEX_MATCH. Registered as a plain boolean native call it
     // answered 1 where the interpreter handed back the groups.
-    reg("jdb_regex_replace", "REGEX.REPLACE",  i8_ptr_type, {i8_ptr_type, i8_ptr_type, i8_ptr_type}, JD_TAG_STR);
-    reg("jdb_regex_replace_text_first", "REGEX_REPLACE$", i8_ptr_type, {i8_ptr_type, i8_ptr_type, i8_ptr_type}, JD_TAG_STR);
-    reg("jdb_regex_findall", "REGEX.FINDALL",  i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_ARR);
+    reg("jdb_regex_replace", "REGEX.REPLACE",  i8_ptr_type, {txt_p, txt_p, txt_p}, JD_TAG_STR);
+    reg("jdb_regex_replace_text_first", "REGEX_REPLACE$", i8_ptr_type, {txt_p, txt_p, txt_p}, JD_TAG_STR);
+    reg("jdb_regex_findall", "REGEX.FINDALL",  i8_ptr_type, {txt_p, txt_p}, JD_TAG_ARR);
 
     // TYPEOF (compile-time tag)
     reg("jdb_typeof_tag", "__typeof_tag", i8_ptr_type, {i64_type}, JD_TAG_STR);
     reg("jdb_typeof_f64", "__typeof_f64", i8_ptr_type, {f64_type}, JD_TAG_STR);
-    reg("jdb_typeof_str", "__typeof_str", i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
+    reg("jdb_typeof_str", "__typeof_str", i8_ptr_type, {txt_p}, JD_TAG_STR);
     reg("jdb_typeof_val", "__typeof_val", i8_ptr_type, {i64_type, i64_type}, JD_TAG_STR);
     reg("jdb_val_is_udt", "__val_is_udt", i64_type, {i64_type, i64_type}, JD_TAG_I64);
     reg("jdb_val_is_array", "__val_is_array", i32_type, {i64_type, i32_type}, JD_TAG_I64);
 
     // FRMV$ (format array)
-    reg("jdb_frmv", "__arr_text", i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
-    reg("jdb_frmv_matrix", "FRMV$", i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
+    reg("jdb_frmv", "__arr_text", i8_ptr_type, {arr_p}, JD_TAG_STR);
+    reg("jdb_frmv_matrix", "FRMV$", i8_ptr_type, {arr_p}, JD_TAG_STR);
 
     // Misc
     reg("jdb_cdbl",     "CDBL",       f64_type, {f64_type}, JD_TAG_F64);
     reg("jdb_cint",     "CINT",       i64_type, {f64_type}, JD_TAG_I64);
     reg("jdb_clng",     "CLNG",       i64_type, {f64_type}, JD_TAG_I64);
     reg("jdb_csng",     "CSNG",       f64_type, {f64_type}, JD_TAG_F64);
-    reg("jdb_conv_str", "__CONV_STR", f64_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_F64);
+    reg("jdb_conv_str", "__CONV_STR", f64_type, {txt_p, txt_p}, JD_TAG_F64);
     reg("jdb_cbool",    "CBOOL",      i64_type, {f64_type}, JD_TAG_BOOL);
     reg("jdb_tostr",    "TOSTR",      i8_ptr_type, {f64_type}, JD_TAG_STR);
     reg("jdb_cstr",     "CSTR",       i8_ptr_type, {f64_type}, JD_TAG_STR);
-    reg("jdb_tonum",    "TONUM",      f64_type, {i8_ptr_type}, JD_TAG_F64);
-    reg("jdb_byteat",   "BYTEAT",     i64_type, {i8_ptr_type, i64_type}, JD_TAG_I64);
+    reg("jdb_tonum",    "TONUM",      f64_type, {txt_p}, JD_TAG_F64);
+    reg("jdb_byteat",   "BYTEAT",     i64_type, {txt_p, i64_type}, JD_TAG_I64);
     reg("jdb_os_getos", "OS.GETOS",   i8_ptr_type, {}, JD_TAG_STR);
     reg("jdb_os_getos", "OS.GETOS$",  i8_ptr_type, {}, JD_TAG_STR);
     reg("jdb_os_hostname","OS.HOSTNAME$", i8_ptr_type, {}, JD_TAG_STR);
@@ -18872,16 +18888,13 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                     // into garbage-formatted doubles.
                     if (leaf_hint == 2) {
                         TypedValue s{ coerce_to(r, i8_ptr_type), JD_TAG_STR };
-                        // An absent cell reads as the text NONE, not as the
-                        // number it would format to.
+                        // An absent cell reads as the text NONE. coerce_to
+                        // hands NONE as the literal empty text, which nobody
+                        // frees.
                         {
                             LLVMValueRef is_none = LLVMBuildICmp(builder, LLVMIntEQ, r.runtime_tag,
                                 LLVMConstInt(i32_type, JD_TAG_NONE, 0), "rd_isnone");
                             LLVMValueRef none_txt = LLVMBuildGlobalStringPtr(builder, "NONE", ".none_txt");
-                            LLVMValueRef unused = LLVMBuildSelect(builder, is_none, s.val,
-                                LLVMConstNull(i8_ptr_type), "rd_none_unused");
-                            auto& dropf = runtime_funcs["__str_drop"];
-                            LLVMBuildCall2(builder, dropf.fn_type, dropf.fn, &unused, 1, "");
                             s.val = LLVMBuildSelect(builder, is_none, none_txt, s.val, "rd_none_sel");
                         }
                         if (std::getenv("JDB_NO_STROWN")) return s;
@@ -27015,7 +27028,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
         TypedValue a = codegen_expr(*expr.args[0]);
         TypedValue d = codegen_expr(*expr.args[1]);
         auto& f = runtime_funcs["__SORT_DIR"];
-        LLVMValueRef sargs[] = { coerce_to(a, i8_ptr_type), coerce_to(d, f64_type) };
+        LLVMValueRef sargs[] = { coerce_to(a, i8_ptr_type, f.ptr_param(0)), coerce_to(d, f64_type) };
         // A new array over the source's cells.
         TypedValue out{ LLVMBuildCall2(builder, f.fn_type, f.fn, sargs, 2, "sortdir"), JD_TAG_ARR };
         out.fresh_container = true;
@@ -27559,7 +27572,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
             std::vector<LLVMTypeRef> pts(nargs);
             LLVMGetParamTypes(sfn.fn_type, pts.data());
             std::vector<LLVMValueRef> sargs(nargs);
-            for (int i = 0; i < nargs; i++) sargs[i] = coerce_to(arg_cache[i], pts[i]);
+            for (int i = 0; i < nargs; i++) sargs[i] = coerce_to(arg_cache[i], pts[i], sfn.ptr_param(i));
             LLVMValueRef sres = LLVMBuildCall2(builder, sfn.fn_type, sfn.fn,
                                                sargs.data(), nargs, "ew_s");
             LLVMValueRef sbits = sfn.return_tag == JD_TAG_F64 ? pun_f64_to_i64(sres)
@@ -28455,13 +28468,32 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
             // the tagged path; coerce_to handles the resulting RUNTIME tag.
             // Already evaluated exactly once up top with this param's hint.
             TypedValue av = arg_cache[i];
+            const PtrParam pk = rf.ptr_param(i);
+            // An array the builtin writes in place has to be there: NONE
+            // raises, as the interpreter raises.
+            if (pk == PtrParam::ArrayWritten && av.tag == JD_TAG_RUNTIME && av.runtime_tag) {
+                LLVMValueRef is_none = LLVMBuildICmp(builder, LLVMIntEQ, av.runtime_tag,
+                    LLVMConstInt(i32_type, JD_TAG_NONE, 0), "warg_isnone");
+                LLVMBasicBlockRef bb_err = LLVMAppendBasicBlockInContext(ctx, current_fn, "warg.none");
+                LLVMBasicBlockRef bb_ok = LLVMAppendBasicBlockInContext(ctx, current_fn, "warg.ok");
+                LLVMBuildCondBr(builder, is_none, bb_err, bb_ok);
+                LLVMPositionBuilderAtEnd(builder, bb_err);
+                std::string msg = upper + ": argument " + std::to_string(i + 1) + " must be an array";
+                auto& es = runtime_funcs["__err_set"];
+                LLVMValueRef eargs[] = { LLVMBuildGlobalStringPtr(builder, msg.c_str(), ".warg"),
+                                         LLVMConstInt(i64_type, 11, 0) };
+                LLVMBuildCall2(builder, es.fn_type, es.fn, eargs, 2, "");
+                emit_err_line(expr.line);
+                emit_raise_exit();
+                LLVMPositionBuilderAtEnd(builder, bb_ok);
+            }
             if (param_types[i] == i8_ptr_type && av.tag == JD_TAG_RUNTIME && av.runtime_tag) {
                 LLVMValueRef fa = nullptr, fs = nullptr;
-                args.push_back(runtime_ptr_arg(av, &fa, &fs));
+                args.push_back(runtime_ptr_arg(av, &fa, &fs, pk));
                 if (fa) converted_arrs.push_back(fa);
                 if (fs) converted_strs.push_back(fs);
             } else
-                args.push_back(coerce_to(av, param_types[i]));
+                args.push_back(coerce_to(av, param_types[i], pk));
         }
         // Pad any unsupplied parameters with type-appropriate defaults so the
         // call is well-formed. -1 is the "rest of string / open length"
@@ -29225,14 +29257,18 @@ void LLVMCodegen::drop_map_key_text(LLVMValueRef key, LLVMValueRef made) {
     LLVMPositionBuilderAtEnd(builder, done_bb);
 }
 
-LLVMValueRef LLVMCodegen::none_pointer_arg() {
-    LLVMTypeRef size_ty = i64_type;
-    LLVMValueRef fn = LLVMGetNamedFunction(module, "calloc");
-    LLVMTypeRef params[] = { size_ty, size_ty };
-    LLVMTypeRef ft = LLVMFunctionType(i8_ptr_type, params, 2, 0);
-    if (!fn) fn = LLVMAddFunction(module, "calloc", ft);
-    LLVMValueRef a[] = { LLVMConstInt(size_ty, 1, 0), LLVMConstInt(size_ty, 64, 0) };
-    return LLVMBuildCall2(builder, ft, fn, a, 2, "none_ptr_arg");
+LLVMValueRef LLVMCodegen::none_pointer_arg(PtrParam kind) {
+    if (kind == PtrParam::Text)
+        return LLVMBuildGlobalStringPtr(builder, "", ".none_text");
+    if (kind == PtrParam::Other) return LLVMConstNull(i8_ptr_type);
+    // An array header with no cells, zeroed on every pass: data null,
+    // length 0, no flags, no tags, no parent. 64 bytes hold the header.
+    LLVMTypeRef hdr_ty = LLVMArrayType(LLVMInt8TypeInContext(ctx), 64);
+    LLVMValueRef hdr = scratch_alloca(hdr_ty, "none_arr");
+    LLVMSetAlignment(hdr, 8);
+    LLVMBuildMemSet(builder, hdr, LLVMConstInt(LLVMInt8TypeInContext(ctx), 0, 0),
+                    LLVMConstInt(i64_type, 64, 0), 8);
+    return hdr;
 }
 
 // A runtime-tagged value carries its type at run time, so the string case is
@@ -32507,7 +32543,7 @@ LLVMValueRef LLVMCodegen::runtime_into_date(TypedValue tv) {
     return phi;
 }
 
-LLVMValueRef LLVMCodegen::coerce_to(TypedValue tv, LLVMTypeRef target) {
+LLVMValueRef LLVMCodegen::coerce_to(TypedValue tv, LLVMTypeRef target, PtrParam kind) {
     // Runtime-tagged value (tag 7): branch on runtime tag to pick the
     // right conversion. Three cases matter:
     //   STR (2)        - pun i64 back to char* (or VAL→f64)
@@ -32619,9 +32655,8 @@ LLVMValueRef LLVMCodegen::coerce_to(TypedValue tv, LLVMTypeRef target) {
             LLVMBuildBr(builder, bb_merge);
             LLVMBasicBlockRef bb_vmh_end = LLVMGetInsertBlock(builder);
 
-            // NONE handed to a pointer parameter is the empty value of either
-            // kind the parameter may take: zeroed bytes read as the empty text
-            // (a text slot never holds NONE) and as an array without cells.
+            // NONE handed to a pointer is the empty value of the kind the
+            // pointer takes: a text slot never holds NONE.
             LLVMPositionBuilderAtEnd(builder, bb_other);
             LLVMValueRef is_none_s = LLVMBuildICmp(builder, LLVMIntEQ, tv.runtime_tag,
                 LLVMConstInt(i32_type, JD_TAG_NONE, 0), "str_isnone");
@@ -32629,7 +32664,7 @@ LLVMValueRef LLVMCodegen::coerce_to(TypedValue tv, LLVMTypeRef target) {
             LLVMBasicBlockRef bb_some_s = LLVMAppendBasicBlock(current_fn, "dyn.some");
             LLVMBuildCondBr(builder, is_none_s, bb_none_s, bb_some_s);
             LLVMPositionBuilderAtEnd(builder, bb_none_s);
-            LLVMValueRef none_s = none_pointer_arg();
+            LLVMValueRef none_s = none_pointer_arg(kind);
             LLVMBuildBr(builder, bb_merge);
             LLVMBasicBlockRef bb_none_s_end = LLVMGetInsertBlock(builder);
 
@@ -33022,13 +33057,14 @@ LLVMValueRef LLVMCodegen::emit_reduce_by_kind(const std::string& upper, const Ty
         i64_type, "red_truth64");
 }
 
-LLVMValueRef LLVMCodegen::runtime_ptr_arg(TypedValue tv, LLVMValueRef* fresh_arr, LLVMValueRef* fresh_str) {
+LLVMValueRef LLVMCodegen::runtime_ptr_arg(TypedValue tv, LLVMValueRef* fresh_arr, LLVMValueRef* fresh_str,
+                                          PtrParam ptr_kind) {
     auto* conv = get_runtime_func("__jdrt_handle_to_hof_array");
     auto* vts = get_runtime_func("__jdrt_val_to_str");
     auto* vk = get_runtime_func("__jdrt_val_kind");
     if (fresh_arr) *fresh_arr = nullptr;
     if (fresh_str) *fresh_str = nullptr;
-    if (!conv || !vts || !vk) return coerce_to(tv, i8_ptr_type);
+    if (!conv || !vts || !vk) return coerce_to(tv, i8_ptr_type, ptr_kind);
     LLVMValueRef is_vmh = LLVMBuildICmp(builder, LLVMIntEQ, tv.runtime_tag,
         LLVMConstInt(i32_type, JD_TAG_VM_HANDLE, 0), "rpa_isvmh");
     LLVMBasicBlockRef bb_vm = LLVMAppendBasicBlockInContext(ctx, current_fn, "rpa.vm");
@@ -33060,7 +33096,7 @@ LLVMValueRef LLVMCodegen::runtime_ptr_arg(TypedValue tv, LLVMValueRef* fresh_arr
     LLVMBuildBr(builder, bb_join);
 
     LLVMPositionBuilderAtEnd(builder, bb_nat);
-    LLVMValueRef as_nat = coerce_to(tv, i8_ptr_type);
+    LLVMValueRef as_nat = coerce_to(tv, i8_ptr_type, ptr_kind);
     LLVMBasicBlockRef bb_nat_end = LLVMGetInsertBlock(builder);
     LLVMBuildBr(builder, bb_join);
 
@@ -33229,8 +33265,10 @@ LLVMCodegen::TypedValue LLVMCodegen::coerce_to_tag(TypedValue tv, int target_tag
     // A date wants the f64 conversion and then says it is a date.
     if (jd_is_f64_tag(target_tag)) return { coerce_to(tv, f64_type), target_tag };
     if (target_tag == JD_TAG_I64) return { coerce_to(tv, i64_type), JD_TAG_I64 };
-    if (target_tag == JD_TAG_STR || target_tag == JD_TAG_ARR || target_tag == JD_TAG_NATIVE_MAP)
-        return { coerce_to(tv, i8_ptr_type), target_tag };
+    if (target_tag == JD_TAG_STR)
+        return { coerce_to(tv, i8_ptr_type, PtrParam::Text), target_tag };
+    if (target_tag == JD_TAG_ARR || target_tag == JD_TAG_NATIVE_MAP)
+        return { coerce_to(tv, i8_ptr_type, PtrParam::Other), target_tag };
     return tv;
 }
 
