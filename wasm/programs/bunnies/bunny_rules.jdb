@@ -1,0 +1,933 @@
+' The rules of the game without any picture or sound: the state of a game,
+' conditions and effects, levels, things, shop, quests and battle. All numbers
+' and ids come from the data files.
+OPTION "EXPLICIT"
+EXPORT MODULE BUNNY_RULES
+
+EXPORT DIM S AS MAP = {}          ' the running game, saved as it is
+EXPORT DIM D AS MAP = {}          ' the data files by name
+EXPORT DIM NEWS AS ARRAY = []     ' what the player should be told, [kind, id, number]
+
+EXPORT SUB SETDATA(name$, content)
+    D{name$} = content
+ENDSUB
+
+EXPORT FUNC COPIED(v)
+    RETURN JSON.PARSE(JSON.STRINGIFY$({"v": v})){"v"}
+ENDFUNC
+
+FUNC Has(list, v) AS BOOLEAN
+    RETURN FIND_IN_ARRAY(list, v) >= 0
+ENDFUNC
+
+' ---- a new game ----
+
+EXPORT SUB NEWGAME(first)
+    S = COPIED(first)
+    DIM party = S{"party"}
+    S{"party"} = []
+    DIM id$ = ""
+    FOR EACH id$ IN party
+        JOINPARTY(id$)
+    NEXT id$
+    NEWS = []
+ENDSUB
+
+EXPORT SUB LOADSTATE(saved)
+    S = saved
+    NEWS = []
+ENDSUB
+
+' ---- heroines ----
+
+EXPORT FUNC MEMBER(id$)
+    DIM h = NONE
+    FOR EACH h IN S{"party"}
+        IF h{"id"} = id$ THEN RETURN h
+    NEXT h
+    RETURN NONE
+ENDFUNC
+
+EXPORT SUB JOINPARTY(id$)
+    IF NOT ISNONE(MEMBER(id$)) THEN EXITSUB
+    DIM h = {"id": id$, "level": 1, "xp": 0, "points": 0, "traits": [], "learned": COPIED(D{"heroes"}{id$}{"learned"}), "wear": COPIED(D{"heroes"}{id$}{"wear"})}
+    DIM party = S{"party"}
+    IF LEN(party) > 0 THEN h{"level"} = MAX([1, party[0]{"level"}])
+    h{"points"} = h{"level"} - 1
+    PUSH(party, h)
+    S{"party"} = party
+    RESTORE(h)
+    PUSH(NEWS, ["join", id$, 0])
+ENDSUB
+
+EXPORT SUB RESTORE(h)
+    DIM st = STATS(h)
+    h{"hp"} = st{"hp"}
+    h{"mp"} = st{"mp"}
+ENDSUB
+
+' The values of a heroine with level, traits and everything she wears.
+EXPORT FUNC STATS(h)
+    DIM base = D{"heroes"}{h{"id"}}
+    DIM out = {"luck": 0}
+    DIM key$ = ""
+    DIM t$ = ""
+    DIM worn = NONE
+    FOR EACH key$ IN ["hp", "mp", "atk", "def", "mag", "spd"]
+        out{key$} = INT(base{key$} + base{"grow"}{key$} * (h{"level"} - 1))
+    NEXT key$
+    FOR EACH t$ IN h{"traits"}
+        AddTo(out, D{"rules"}{"traits"}{t$})
+    NEXT t$
+    FOR EACH worn IN MAP.VALUES(h{"wear"})
+        IF worn <> "" THEN AddTo(out, D{"items"}{worn})
+    NEXT worn
+    RETURN out
+ENDFUNC
+
+SUB AddTo(out, more)
+    DIM key$ = ""
+    FOR EACH key$ IN MAP.KEYS(out)
+        IF MAP.EXISTS(more, key$) THEN out{key$} = out{key$} + more{key$}
+    NEXT key$
+ENDSUB
+
+EXPORT FUNC XPNEEDED(level)
+    DIM r = D{"rules"}{"levels"}
+    RETURN INT(r{"first"} * level ^ r{"power"})
+ENDFUNC
+
+EXPORT SUB GIVEXP(h, n)
+    DIM r = D{"rules"}{"levels"}
+    h{"xp"} = h{"xp"} + n
+    DO WHILE h{"level"} < r{"top"} ANDALSO h{"xp"} >= XPNEEDED(h{"level"})
+        h{"xp"} = h{"xp"} - XPNEEDED(h{"level"})
+        h{"level"} = h{"level"} + 1
+        h{"points"} = h{"points"} + r{"points"}
+        RESTORE(h)
+        PUSH(NEWS, ["level", h{"id"}, h{"level"}])
+        IF h{"level"} MOD r{"trait_every"} = 0 THEN PUSH(NEWS, ["trait", h{"id"}, h{"level"}])
+    LOOP
+ENDSUB
+
+EXPORT FUNC SKILL(id$)
+    RETURN D{"skills"}{"skills"}{id$}
+ENDFUNC
+
+' "" when the skill can be learned, otherwise why not: known, points, level, before.
+EXPORT FUNC LEARNBAR$(h, id$)
+    DIM branch = NONE
+    IF Has(h{"learned"}, id$) THEN RETURN "known"
+    FOR EACH branch IN D{"skills"}{h{"id"}}
+        DIM at = FIND_IN_ARRAY(branch, id$)
+        IF at > 0 ANDALSO NOT Has(h{"learned"}, branch[at - 1]) THEN RETURN "before"
+    NEXT branch
+    IF h{"level"} < SKILL(id$){"level"} THEN RETURN "level"
+    IF h{"points"} < 1 THEN RETURN "points"
+    RETURN ""
+ENDFUNC
+
+EXPORT FUNC LEARN(h, id$) AS BOOLEAN
+    IF LEARNBAR$(h, id$) <> "" THEN RETURN FALSE
+    h{"points"} = h{"points"} - 1
+    PUSH(h{"learned"}, id$)
+    RETURN TRUE
+ENDFUNC
+
+' ---- things ----
+
+EXPORT FUNC AMOUNT(id$)
+    RETURN S{"bag"}{id$} ?? 0
+ENDFUNC
+
+EXPORT SUB GIVE(id$, n)
+    DIM now_n = AMOUNT(id$) + n
+    IF now_n > 0 THEN
+        S{"bag"}{id$} = now_n
+    ELSE
+        MAP.DELETE(S{"bag"}, id$)
+    ENDIF
+ENDSUB
+
+' Things of the bag of one kind, "" for all, in the order of the item file.
+EXPORT FUNC BAGLIST(kinds)
+    DIM out = []
+    DIM id$ = ""
+    FOR EACH id$ IN S{"bag"}{"order"} ?? D{"rules"}{"item_order"}
+        IF AMOUNT(id$) > 0 ANDALSO (LEN(kinds) = 0 ORELSE Has(kinds, D{"items"}{id$}{"type"})) THEN PUSH(out, id$)
+    NEXT id$
+    RETURN out
+ENDFUNC
+
+EXPORT FUNC USEFUL(id$, h) AS BOOLEAN
+    DIM item = D{"items"}{id$}
+    DIM st = STATS(h)
+    IF item{"type"} <> "use" ORELSE h{"hp"} <= 0 THEN RETURN FALSE
+    RETURN ((item{"heal"} ?? 0) > 0 ANDALSO h{"hp"} < st{"hp"}) ORELSE ((item{"mp"} ?? 0) > 0 ANDALSO h{"mp"} < st{"mp"})
+ENDFUNC
+
+EXPORT FUNC USEITEM(id$, h) AS BOOLEAN
+    IF AMOUNT(id$) < 1 ORELSE NOT USEFUL(id$, h) THEN RETURN FALSE
+    DIM item = D{"items"}{id$}
+    DIM st = STATS(h)
+    h{"hp"} = MIN([st{"hp"}, h{"hp"} + (item{"heal"} ?? 0)])
+    h{"mp"} = MIN([st{"mp"}, h{"mp"} + (item{"mp"} ?? 0)])
+    GIVE(id$, -1)
+    RETURN TRUE
+ENDFUNC
+
+EXPORT FUNC CANWEAR(id$, h) AS BOOLEAN
+    DIM item = D{"items"}{id$}
+    IF NOT MAP.EXISTS(h{"wear"}, item{"type"}) THEN RETURN FALSE
+    RETURN (item{"who"} ?? h{"id"}) = h{"id"}
+ENDFUNC
+
+EXPORT SUB PUTON(id$, h)
+    IF NOT CANWEAR(id$, h) ORELSE AMOUNT(id$) < 1 THEN EXITSUB
+    TAKEOFF(D{"items"}{id$}{"type"}, h)
+    h{"wear"}{D{"items"}{id$}{"type"}} = id$
+    GIVE(id$, -1)
+    Trimmed(h)
+ENDSUB
+
+EXPORT SUB TAKEOFF(place$, h)
+    DIM worn$ = h{"wear"}{place$}
+    IF worn$ = "" THEN EXITSUB
+    h{"wear"}{place$} = ""
+    GIVE(worn$, 1)
+    Trimmed(h)
+ENDSUB
+
+SUB Trimmed(h)
+    DIM st = STATS(h)
+    h{"hp"} = MIN([h{"hp"}, st{"hp"}])
+    h{"mp"} = MIN([h{"mp"}, st{"mp"}])
+ENDSUB
+
+' How the values change when the thing is worn, only those that change.
+EXPORT FUNC COMPARED(id$, h)
+    DIM before = STATS(h)
+    DIM other = COPIED(h)
+    DIM out = {}
+    DIM key$ = ""
+    IF NOT CANWEAR(id$, h) THEN RETURN out
+    other{"wear"}{D{"items"}{id$}{"type"}} = id$
+    DIM after = STATS(other)
+    FOR EACH key$ IN MAP.KEYS(after)
+        IF after{key$} <> before{key$} THEN out{key$} = after{key$} - before{key$}
+    NEXT key$
+    RETURN out
+ENDFUNC
+
+' ---- the shop ----
+
+' A shop's state is made on the first visit of a day: new goods, a new offer.
+EXPORT FUNC SHOP(id$)
+    DIM made = S{"shops"}{id$}
+    DIM plan = D{"shop"}{id$}
+    IF ISNONE(made) THEN made = {"day": -1, "stock": {}, "back": [], "offer": "", "haggled": 0, "off": 0}
+    IF made{"day"} <> S{"day"} THEN
+        made{"day"} = S{"day"}
+        made{"stock"} = COPIED(plan{"goods"})
+        made{"offer"} = plan{"offers"}[S{"day"} MOD LEN(plan{"offers"})]
+        made{"haggled"} = 0
+        made{"off"} = 0
+        made{"back"} = []
+        S{"shops"}{id$} = made
+    ENDIF
+    RETURN made
+ENDFUNC
+
+EXPORT FUNC BUYPRICE(shop_id$, id$)
+    DIM shop_now = SHOP(shop_id$)
+    DIM p = D{"items"}{id$}{"price"} * (1 - shop_now{"off"})
+    IF shop_now{"offer"} = id$ THEN p = p * (1 - D{"rules"}{"offer"})
+    RETURN MAX([1, CEIL(p)])
+ENDFUNC
+
+EXPORT FUNC SELLPRICE(shop_id$, id$)
+    IF NOT MAP.EXISTS(D{"items"}{id$}, "price") THEN RETURN 0
+    RETURN MAX([1, INT(D{"items"}{id$}{"price"} * D{"shop"}{shop_id$}{"sell"})])
+ENDFUNC
+
+' "" when bought, otherwise why not: gone, coins.
+EXPORT FUNC BUY$(shop_id$, id$)
+    DIM shop_now = SHOP(shop_id$)
+    DIM p = BUYPRICE(shop_id$, id$)
+    IF (shop_now{"stock"}{id$} ?? 0) < 1 THEN RETURN "gone"
+    IF S{"coins"} < p THEN RETURN "coins"
+    S{"coins"} = S{"coins"} - p
+    shop_now{"stock"}{id$} = shop_now{"stock"}{id$} - 1
+    GIVE(id$, 1)
+    CHECKQUESTS()
+    RETURN ""
+ENDFUNC
+
+EXPORT FUNC SELL(shop_id$, id$) AS BOOLEAN
+    DIM p = SELLPRICE(shop_id$, id$)
+    IF AMOUNT(id$) < 1 ORELSE p = 0 THEN RETURN FALSE
+    GIVE(id$, -1)
+    S{"coins"} = S{"coins"} + p
+    PUSH(SHOP(shop_id$){"back"}, [id$, p])
+    RETURN TRUE
+ENDFUNC
+
+' Takes a sold thing back for what the shop paid.
+EXPORT FUNC BUYBACK(shop_id$, k) AS BOOLEAN
+    DIM shop_now = SHOP(shop_id$)
+    DIM one = shop_now{"back"}[k]
+    IF S{"coins"} < one[1] THEN RETURN FALSE
+    S{"coins"} = S{"coins"} - one[1]
+    GIVE(one[0], 1)
+    shop_now{"back"} = APPEND(TAKE(k, shop_now{"back"}), DROP(k + 1, shop_now{"back"}))
+    RETURN TRUE
+ENDFUNC
+
+' Once a day; how near the scales were to the middle, 0 exactly to 1 far off.
+EXPORT FUNC HAGGLE(shop_id$, miss)
+    DIM r = D{"rules"}{"haggle"}
+    DIM shop_now = SHOP(shop_id$)
+    IF shop_now{"haggled"} = 0 THEN
+        shop_now{"haggled"} = 1
+        shop_now{"off"} = ROUND(r{"most"} * MAX([0, 1 - miss * 1.6]) * 20) / 20
+    ENDIF
+    RETURN shop_now{"off"}
+ENDFUNC
+
+' ---- conditions ----
+
+' What a word of a condition stands for.
+EXPORT FUNC VALUEOF(key$)
+    DIM dot = INSTR(key$, ".")
+    DIM kind$ = IIF(dot >= 0, LEFT$(key$, MAX([dot, 0])), key$)
+    DIM id$ = IIF(dot >= 0, MID$(key$, dot + 1), "")
+    SWITCH kind$
+        CASE "flag"
+            RETURN S{"flags"}{id$} ?? 0
+        CASE "item"
+            RETURN AMOUNT(id$)
+        CASE "with"
+            RETURN IIF(ISNONE(MEMBER(id$)), 0, 1)
+        CASE "beaten"
+            RETURN S{"beaten"}{id$} ?? 0
+        CASE "spared"
+            RETURN S{"spared"}{id$} ?? 0
+        CASE "quest"
+            RETURN (S{"quests"}{id$} ?? {"state": "none"}){"state"}
+        CASE "step"
+            RETURN STEPOF$(id$)
+        CASE "night"
+            RETURN IIF(ISNIGHT(), 1, 0)
+        CASE "level"
+            RETURN S{"party"}[0]{"level"}
+        CASE "coins", "map", "lang", "day"
+            RETURN S{kind$} ?? 0
+    ENDSWITCH
+    THROW "unknown word in a condition: " + key$
+ENDFUNC
+
+FUNC Term(text$) AS BOOLEAN
+    DIM mark$ = ""
+    DIM word$ = TRIM$(text$)
+    DIM turned = LEFT$(word$, 1) = "!"
+    DIM out = FALSE
+    IF turned THEN word$ = MID$(word$, 1)
+    FOR EACH mark$ IN [">=", "<", "="]
+        DIM at = INSTR(word$, mark$)
+        IF at >= 0 THEN
+            DIM have = VALUEOF(LEFT$(word$, at))
+            DIM want$ = MID$(word$, at + LEN(mark$))
+            IF mark$ = ">=" THEN out = have >= VAL(want$)
+            IF mark$ = "<" THEN out = have < VAL(want$)
+            IF mark$ = "=" THEN out = IIF(ISNUM(have), STR$(have), "" + have) = want$
+            RETURN out <> turned
+        ENDIF
+    NEXT mark$
+    out = VALUEOF(word$) > 0
+    RETURN out <> turned
+ENDFUNC
+
+' "flag.key & !item.jam & quest.main=active": every part has to hold. " | "
+' between groups means one of them.
+EXPORT FUNC HOLDS(text$) AS BOOLEAN
+    DIM group$ = ""
+    DIM part$ = ""
+    IF TRIM$(text$) = "" THEN RETURN TRUE
+    FOR EACH group$ IN SPLIT(text$, " | ")
+        DIM fits = TRUE
+        FOR EACH part$ IN SPLIT(group$, " & ")
+            IF fits ANDALSO NOT Term(part$) THEN fits = FALSE
+        NEXT part$
+        IF fits THEN RETURN TRUE
+    NEXT group$
+    RETURN FALSE
+ENDFUNC
+
+EXPORT FUNC ISNIGHT() AS BOOLEAN
+    DIM hours = D{"game"}{"night"}
+    DIM h = S{"clock"} / 60
+    RETURN h >= hours[0] ORELSE h < hours[1]
+ENDFUNC
+
+' ---- effects ----
+
+' Carries out one effect. FALSE when it is none of the rules; then the world
+' does it.
+EXPORT FUNC EFFECT(text$) AS BOOLEAN
+    DIM w = SPLIT(text$, " ")
+    DIM n = 1
+    DIM h = NONE
+    IF LEN(w) > 2 THEN n = VAL(w[2])
+    SWITCH w[0]
+        CASE "flag"
+            S{"flags"}{w[1]} = n
+        CASE "add"
+            S{"flags"}{w[1]} = (S{"flags"}{w[1]} ?? 0) + n
+        CASE "give"
+            GIVE(w[1], n)
+            PUSH(NEWS, ["item", w[1], n])
+        CASE "take"
+            GIVE(w[1], -n)
+        CASE "coins"
+            S{"coins"} = MAX([0, S{"coins"} + VAL(w[1])])
+            IF VAL(w[1]) > 0 THEN PUSH(NEWS, ["coins", "", VAL(w[1])])
+        CASE "xp"
+            PUSH(NEWS, ["xp", "", VAL(w[1])])
+            FOR EACH h IN S{"party"}
+                GIVEXP(h, VAL(w[1]))
+            NEXT h
+        CASE "join"
+            JOINPARTY(w[1])
+        CASE "quest"
+            STARTQUEST(w[1])
+        CASE "rest"
+            FOR EACH h IN S{"party"}
+                RESTORE(h)
+            NEXT h
+        CASE "clock"
+            SETCLOCK(VAL(w[1]) * 60)
+        DEFAULT
+            RETURN FALSE
+    ENDSWITCH
+    CHECKQUESTS()
+    RETURN TRUE
+ENDFUNC
+
+' Moves the clock on to a time of day; past midnight a new day begins.
+EXPORT SUB SETCLOCK(minutes)
+    IF minutes <= S{"clock"} THEN S{"day"} = S{"day"} + 1
+    S{"clock"} = minutes MOD 1440
+ENDSUB
+
+EXPORT SUB PASSTIME(minutes)
+    S{"clock"} = S{"clock"} + minutes
+    IF S{"clock"} >= 1440 THEN
+        S{"clock"} = S{"clock"} - 1440
+        S{"day"} = S{"day"} + 1
+    ENDIF
+ENDSUB
+
+' ---- quests ----
+
+EXPORT SUB STARTQUEST(id$)
+    IF MAP.EXISTS(S{"quests"}, id$) THEN EXITSUB
+    S{"quests"}{id$} = {"state": "active", "at": 0}
+    PUSH(NEWS, ["quest", id$, 0])
+    CHECKQUESTS()
+ENDSUB
+
+EXPORT FUNC STEPOF$(id$)
+    DIM q = S{"quests"}{id$}
+    IF ISNONE(q) THEN RETURN "none"
+    IF q{"state"} = "done" THEN RETURN "done"
+    RETURN D{"quests"}{id$}{"steps"}[q{"at"}]{"id"}
+ENDFUNC
+
+' Goes on in every running quest as far as its conditions hold.
+EXPORT SUB CHECKQUESTS()
+    DIM id$ = ""
+    DIM done$ = ""
+    FOR EACH id$ IN MAP.KEYS(S{"quests"})
+        DIM q = S{"quests"}{id$}
+        DIM steps = D{"quests"}{id$}{"steps"}
+        DIM moved = FALSE
+        DO WHILE q{"state"} = "active"
+            IF NOT HOLDS(steps[q{"at"}]{"until"}) THEN EXITDO
+            q{"at"} = q{"at"} + 1
+            moved = TRUE
+            IF q{"at"} >= LEN(steps) THEN q{"state"} = "done"
+        LOOP
+        IF moved ANDALSO q{"state"} = "active" THEN PUSH(NEWS, ["step", id$, q{"at"}])
+        IF moved ANDALSO q{"state"} = "done" THEN
+            PUSH(NEWS, ["done", id$, 0])
+            FOR EACH done$ IN D{"quests"}{id$}{"do"}
+                DIM known = EFFECT(done$)
+            NEXT done$
+        ENDIF
+    NEXT id$
+ENDSUB
+
+' The news since the last call.
+EXPORT FUNC TAKENEWS()
+    DIM out = NEWS
+    NEWS = []
+    RETURN out
+ENDFUNC
+
+' ---- battle ----
+
+FUNC FoeUnit(id$, level)
+    DIM f = D{"foes"}{id$}
+    DIM up = 1 + f{"grow"} * (level - 1)
+    RETURN {"side": "foe", "id": id$, "level": level, "hp": INT(f{"hp"} * up), "max": INT(f{"hp"} * up), "mp": 0, "maxmp": 0, "atk": f{"atk"} * up, "def": f{"def"} * up, _
+            "mag": f{"mag"} * up, "spd": f{"spd"}, "luck": 0, "weak": f{"weak"}, "boss": f{"boss"} ?? FALSE, "states": {}, "phase": 1, "next": "", "out": "", "robbed": FALSE}
+ENDFUNC
+
+' foes is a list of [id, level]. surprise is "hero" or "foe" for who acts first
+' alone in the first round, or "".
+EXPORT FUNC NEWFIGHT(foes, surprise$)
+    DIM units = []
+    DIM h = NONE
+    DIM f = NONE
+    FOR EACH h IN S{"party"}
+        DIM st = STATS(h)
+        PUSH(units, {"side": "hero", "id": h{"id"}, "level": h{"level"}, "hp": h{"hp"}, "max": st{"hp"}, "mp": h{"mp"}, "maxmp": st{"mp"}, "atk": st{"atk"}, "def": st{"def"}, _
+                     "mag": st{"mag"}, "spd": st{"spd"}, "luck": st{"luck"}, "weak": "", "boss": FALSE, "states": {}, "phase": 1, "next": "", "out": "", "robbed": FALSE})
+    NEXT h
+    FOR EACH f IN foes
+        PUSH(units, FoeUnit(f[0], f[1]))
+    NEXT f
+    DIM fight = {"units": units, "round": 0, "queue": [], "over": "", "xp": 0, "coins": 0, "things": [], "tries": 0, "surprise": surprise$, "skip": ""}
+    NewRound(fight)
+    RETURN fight
+ENDFUNC
+
+EXPORT FUNC FACTOR(u, key$)
+    DIM out = 1
+    DIM id$ = ""
+    FOR EACH id$ IN MAP.KEYS(u{"states"})
+        out = out * (D{"rules"}{"states"}{id$}{key$} ?? 1)
+    NEXT id$
+    RETURN out
+ENDFUNC
+
+FUNC Marked(u, key$) AS BOOLEAN
+    DIM id$ = ""
+    FOR EACH id$ IN MAP.KEYS(u{"states"})
+        IF D{"rules"}{"states"}{id$}{key$} ?? FALSE THEN RETURN TRUE
+    NEXT id$
+    RETURN FALSE
+ENDFUNC
+
+' Those still standing on a side.
+EXPORT FUNC STANDING(fight, side$)
+    DIM out = []
+    DIM k = 0
+    FOR k = 0 TO LEN(fight{"units"}) - 1
+        DIM u = fight{"units"}[k]
+        IF u{"side"} = side$ ANDALSO u{"hp"} > 0 ANDALSO u{"out"} = "" THEN PUSH(out, k)
+    NEXT k
+    RETURN out
+ENDFUNC
+
+SUB NewRound(fight)
+    DIM order = []
+    DIM k = 0
+    fight{"round"} = fight{"round"} + 1
+    FOR k = 0 TO LEN(fight{"units"}) - 1
+        DIM u = fight{"units"}[k]
+        IF u{"hp"} > 0 ANDALSO u{"out"} = "" THEN
+            DIM late = fight{"round"} = 1 ANDALSO fight{"surprise"} <> "" ANDALSO u{"side"} <> fight{"surprise"}
+            IF NOT late THEN PUSH(order, [u{"spd"} * FACTOR(u, "spd") * (0.9 + RND() * 0.2), k])
+        ENDIF
+    NEXT k
+    DIM ranks = GRADE(SELECT(LAMBDA o -> -o[0], order))
+    fight{"queue"} = SELECT(LAMBDA USE(order) r -> order[r][1], FLATTEN(ranks))
+ENDSUB
+
+' Who acts now, with what happens before the turn: poison, sleep, end of a state.
+' [unit number, events]; -1 when the battle is over.
+EXPORT FUNC NEXTTURN(fight)
+    DIM events = []
+    DO
+        IF CHECKOVER$(fight) <> "" THEN RETURN [-1, events]
+        IF LEN(fight{"queue"}) = 0 THEN NewRound(fight)
+        DIM k = fight{"queue"}[0]
+        fight{"queue"} = DROP(1, fight{"queue"})
+        DIM u = fight{"units"}[k]
+        IF u{"hp"} > 0 ANDALSO u{"out"} = "" THEN
+            IF BeginTurn(fight, k, events) THEN RETURN [k, events]
+        ENDIF
+    LOOP
+ENDFUNC
+
+FUNC BeginTurn(fight, k, events) AS BOOLEAN
+    DIM u = fight{"units"}[k]
+    DIM id$ = ""
+    DIM can = NOT Marked(u, "skip")
+    FOR EACH id$ IN MAP.KEYS(u{"states"})
+        DIM kind = D{"rules"}{"states"}{id$}
+        IF MAP.EXISTS(kind, "tick") THEN
+            DIM n = INT(u{"max"} * ABS(kind{"tick"}) * IIF(u{"boss"}, 0.35, 1)) + 1
+            IF kind{"tick"} < 0 THEN
+                Hurt(fight, k, n, events, id$)
+            ELSE
+                Healed(u, k, n, events)
+            ENDIF
+        ENDIF
+        u{"states"}{id$} = u{"states"}{id$} - 1
+        IF u{"states"}{id$} <= 0 THEN
+            MAP.DELETE(u{"states"}, id$)
+            PUSH(events, {"do": "ends", "to": k, "state": id$})
+        ENDIF
+    NEXT id$
+    IF u{"side"} = "hero" THEN u{"mp"} = MIN([u{"maxmp"}, u{"mp"} + D{"rules"}{"mp_back"}])
+    IF NOT can THEN PUSH(events, {"do": "skips", "to": k})
+    RETURN can ANDALSO u{"hp"} > 0
+ENDFUNC
+
+EXPORT FUNC CHECKOVER$(fight)
+    IF fight{"over"} = "" THEN
+        IF LEN(STANDING(fight, "hero")) = 0 THEN
+            fight{"over"} = "lost"
+        ELSEIF LEN(STANDING(fight, "foe")) = 0 THEN
+            fight{"over"} = "won"
+        ENDIF
+    ENDIF
+    RETURN fight{"over"}
+ENDFUNC
+
+SUB Hurt(fight, k, n, events, how$)
+    DIM u = fight{"units"}[k]
+    u{"hp"} = MAX([0, u{"hp"} - n])
+    PUSH(events, {"do": "hurt", "to": k, "n": n, "how": how$})
+    IF Marked(u, "wakes") ANDALSO how$ <> "poison" THEN MAP.DELETE(u{"states"}, "sleep")
+    IF u{"hp"} = 0 THEN
+        u{"states"} = {}
+        PUSH(events, {"do": "down", "to": k})
+        IF u{"side"} = "foe" THEN Spoils(fight, u, 1)
+    ELSEIF u{"boss"} THEN
+        DIM phase = 1 + INT((1 - u{"hp"} / u{"max"}) * 3)
+        IF phase > u{"phase"} THEN
+            u{"phase"} = phase
+            u{"next"} = "phase"
+            PUSH(events, {"do": "phase", "to": k, "n": phase})
+        ENDIF
+    ENDIF
+ENDSUB
+
+SUB Healed(u, k, n, events)
+    IF u{"hp"} <= 0 THEN EXITSUB
+    DIM got = MIN([n, u{"max"} - u{"hp"}])
+    u{"hp"} = u{"hp"} + got
+    PUSH(events, {"do": "healed", "to": k, "n": got})
+ENDSUB
+
+SUB Spoils(fight, u, share)
+    DIM f = D{"foes"}{u{"id"}}
+    DIM one = NONE
+    DIM up = 1 + f{"grow"} * (u{"level"} - 1)
+    fight{"xp"} = fight{"xp"} + INT(f{"xp"} * up * share)
+    fight{"coins"} = fight{"coins"} + INT(f{"coins"} * up)
+    FOR EACH one IN f{"drop"}
+        IF RND() < one[1] THEN PUSH(fight{"things"}, one[0])
+    NEXT one
+ENDSUB
+
+SUB SetState(u, k, id$, turns, events)
+    IF u{"hp"} <= 0 THEN EXITSUB
+    u{"states"}{id$} = turns
+    PUSH(events, {"do": "state", "to": k, "state": id$})
+ENDSUB
+
+' One blow. bonus is 1, or more for a well-timed key; it lessens what the
+' heroines take when they guard in time.
+SUB Blow(fight, by, k, power, stat$, el$, bonus, events)
+    DIM r = D{"rules"}{"damage"}
+    DIM a = fight{"units"}[by]
+    DIM u = fight{"units"}[k]
+    DIM id$ = ""
+    IF u{"hp"} <= 0 THEN EXITSUB
+    IF Marked(u, "block") THEN
+        FOR EACH id$ IN MAP.KEYS(u{"states"})
+            IF MAP.EXISTS(D{"rules"}{"states"}{id$}, "block") THEN MAP.DELETE(u{"states"}, id$)
+        NEXT id$
+        PUSH(events, {"do": "blocked", "to": k})
+        EXITSUB
+    ENDIF
+    DIM crit = RND() < r{"crit_chance"} + a{"luck"} * r{"luck"}
+    DIM weak = el$ <> "" ANDALSO u{"weak"} = el$
+    DIM n = a{stat$} * FACTOR(a, IIF(stat$ = "mag", "mag", "atk")) * power * (1 + (RND() * 2 - 1) * r{"spread"}) - u{"def"} * FACTOR(u, "def") * r{"shield"}
+    n = MAX([n, a{stat$} * power * 0.15]) * bonus * FACTOR(u, "take")
+    IF crit THEN n = n * r{"crit"}
+    IF weak THEN n = n * r{"weak"}
+    n = MAX([r{"least"}, INT(n + 0.5)])
+    PUSH(events, {"do": "blow", "by": by, "to": k, "crit": crit, "weak": weak})
+    Hurt(fight, k, n, events, "blow")
+    DIM back = 0
+    FOR EACH id$ IN MAP.KEYS(u{"states"})
+        back = back + (D{"rules"}{"states"}{id$}{"back"} ?? 0)
+    NEXT id$
+    IF back > 0 THEN Hurt(fight, by, INT(n * back) + 1, events, "mirror")
+ENDSUB
+
+EXPORT FUNC COST(u, id$)
+    RETURN CEIL(SKILL(id$){"mp"} * FACTOR(u, "mp"))
+ENDFUNC
+
+' The skills a heroine can choose in battle.
+EXPORT FUNC SKILLSOF(u)
+    DIM out = []
+    DIM id$ = ""
+    FOR EACH id$ IN MEMBER(u{"id"}){"learned"}
+        IF SKILL(id$){"kind"} <> "passive" THEN PUSH(out, id$)
+    NEXT id$
+    RETURN out
+ENDFUNC
+
+EXPORT FUNC MUTED(u) AS BOOLEAN
+    RETURN Marked(u, "mute")
+ENDFUNC
+
+EXPORT FUNC SPARABLE(u) AS BOOLEAN
+    RETURN u{"side"} = "foe" ANDALSO NOT u{"boss"} ANDALSO u{"hp"} > 0 ANDALSO u{"hp"} <= u{"max"} * D{"rules"}{"spare_below"}
+ENDFUNC
+
+FUNC TargetsOf(fight, by, to$, k)
+    DIM a = fight{"units"}[by]
+    DIM other$ = IIF(a{"side"} = "hero", "foe", "hero")
+    SWITCH to$
+        CASE "foes"
+            RETURN STANDING(fight, other$)
+        CASE "allies"
+            RETURN STANDING(fight, a{"side"})
+        CASE "self"
+            RETURN [by]
+    ENDSWITCH
+    RETURN [k]
+ENDFUNC
+
+' A heroine's turn: act is {"do": attack skill item guard spare flee, "id", "to"}.
+' Answers what happens, in order.
+EXPORT FUNC ACTION(fight, by, act, bonus)
+    DIM events = []
+    DIM a = fight{"units"}[by]
+    DIM k = act{"to"} ?? by
+    SWITCH act{"do"}
+        CASE "attack"
+            PUSH(events, {"do": "attack", "by": by, "to": k})
+            Blow(fight, by, k, 1, "atk", D{"heroes"}{a{"id"}}{"element"}, bonus, events)
+        CASE "guard"
+            PUSH(events, {"do": "guard", "by": by})
+            a{"states"}{"guard"} = 2
+            a{"mp"} = MIN([a{"maxmp"}, a{"mp"} + D{"rules"}{"mp_back"}])
+        CASE "item"
+            UseInFight(fight, by, act{"id"}, k, events)
+        CASE "spare"
+            PUSH(events, {"do": "spare", "by": by, "to": k})
+            fight{"units"}[k]{"out"} = "spared"
+            S{"spared"}{fight{"units"}[k]{"id"}} = (S{"spared"}{fight{"units"}[k]{"id"}} ?? 0) + 1
+            Spoils(fight, fight{"units"}[k], D{"rules"}{"spare_xp"})
+        CASE "flee"
+            Flee(fight, by, 0, events)
+        CASE "skill"
+            UseSkill(fight, by, act{"id"}, k, bonus, events)
+    ENDSWITCH
+    RETURN events
+ENDFUNC
+
+SUB Flee(fight, by, sure, events)
+    DIM r = D{"rules"}{"flee"}
+    DIM k = 0
+    DIM fast = 0
+    FOR EACH k IN STANDING(fight, "foe")
+        IF fight{"units"}[k]{"boss"} THEN sure = -9
+        fast = MAX([fast, fight{"units"}[k]{"spd"}])
+    NEXT k
+    DIM chance = r{"base"} + (fight{"units"}[by]{"spd"} - fast) * r{"speed"} + fight{"tries"} * r{"again"} + sure
+    fight{"tries"} = fight{"tries"} + 1
+    IF RND() < chance THEN
+        fight{"over"} = "fled"
+        PUSH(events, {"do": "fled", "by": by})
+    ELSE
+        PUSH(events, {"do": "stays", "by": by})
+    ENDIF
+ENDSUB
+
+SUB UseInFight(fight, by, id$, k, events)
+    DIM item = D{"items"}{id$}
+    DIM u = fight{"units"}[k]
+    IF AMOUNT(id$) < 1 THEN EXITSUB
+    GIVE(id$, -1)
+    PUSH(events, {"do": "item", "by": by, "to": k, "id": id$})
+    IF (item{"heal"} ?? 0) > 0 THEN Healed(u, k, item{"heal"}, events)
+    IF (item{"mp"} ?? 0) > 0 THEN
+        u{"mp"} = MIN([u{"maxmp"}, u{"mp"} + item{"mp"}])
+        PUSH(events, {"do": "mp", "to": k, "n": item{"mp"}})
+    ENDIF
+    IF item{"cure"} ?? FALSE THEN Cleansed(u, k, events)
+ENDSUB
+
+SUB Cleansed(u, k, events)
+    DIM id$ = ""
+    FOR EACH id$ IN MAP.KEYS(u{"states"})
+        IF D{"rules"}{"states"}{id$}{"bad"} ?? FALSE THEN
+            MAP.DELETE(u{"states"}, id$)
+            PUSH(events, {"do": "ends", "to": k, "state": id$})
+        ENDIF
+    NEXT id$
+ENDSUB
+
+SUB UseSkill(fight, by, id$, k, bonus, events)
+    DIM sk = SKILL(id$)
+    DIM a = fight{"units"}[by]
+    DIM targets = TargetsOf(fight, by, sk{"to"}, k)
+    DIM t = 0
+    DIM n = 0
+    DIM other = 0
+    a{"mp"} = MAX([0, a{"mp"} - COST(a, id$)])
+    PUSH(events, {"do": "skill", "by": by, "to": IIF(LEN(targets) > 0, targets[0], by), "id": id$, "fx": sk{"fx"}, "all": LEN(targets) > 1})
+    IF sk{"kind"} = "flee" THEN
+        Flee(fight, by, 1, events)
+        EXITSUB
+    ENDIF
+    FOR EACH t IN targets
+        DIM u = fight{"units"}[t]
+        SWITCH sk{"kind"}
+            CASE "hit", "drain", "steal", "fine"
+                DIM before = u{"hp"}
+                FOR n = 1 TO sk{"hits"} ?? 1
+                    Blow(fight, by, t, sk{"power"} * IIF(sk{"kind"} = "fine", 1 + (D{"foes"}{u{"id"}}{"coins"} ?? 0) * 0.03, 1), sk{"stat"}, sk{"el"} ?? "", bonus, events)
+                NEXT n
+                IF sk{"kind"} = "drain" THEN Healed(a, by, INT((before - u{"hp"}) * 0.6), events)
+                IF sk{"kind"} = "steal" ANDALSO NOT u{"robbed"} THEN
+                    DIM drops = D{"foes"}{u{"id"}}{"drop"}
+                    u{"robbed"} = TRUE
+                    IF NOT u{"boss"} ANDALSO LEN(drops) > 0 THEN
+                        PUSH(fight{"things"}, drops[INT(RND() * LEN(drops))][0])
+                        PUSH(events, {"do": "stolen", "by": by, "id": fight{"things"}[LEN(fight{"things"}) - 1]})
+                    ENDIF
+                ENDIF
+            CASE "heal"
+                Healed(u, t, INT(a{"mag"} * sk{"power"} * bonus * (0.95 + RND() * 0.1)), events)
+            CASE "cleanse"
+                Cleansed(u, t, events)
+                Healed(u, t, INT(a{"mag"} * sk{"power"} * bonus), events)
+            CASE "revive"
+                IF u{"hp"} = 0 THEN
+                    u{"hp"} = INT(u{"max"} * sk{"power"})
+                    PUSH(events, {"do": "revived", "to": t, "n": u{"hp"}})
+                ENDIF
+            CASE "mp"
+                u{"mp"} = MIN([u{"maxmp"}, u{"mp"} + sk{"power"}])
+                PUSH(events, {"do": "mp", "to": t, "n": sk{"power"}})
+            CASE "strip"
+                u{"states"} = {}
+                PUSH(events, {"do": "ends", "to": t, "state": ""})
+            CASE "again"
+                fight{"queue"} = APPEND([t], fight{"queue"})
+            CASE "team"
+                FOR EACH other IN STANDING(fight, a{"side"})
+                    Blow(fight, other, t, sk{"power"}, "atk", D{"heroes"}{fight{"units"}[other]{"id"}}{"element"}, bonus, events)
+                NEXT other
+        ENDSWITCH
+        IF MAP.EXISTS(sk, "state") THEN
+            IF RND() < (sk{"chance"} ?? 1) * IIF(u{"boss"} ANDALSO sk{"state"} = "sleep", 0.3, 1) THEN SetState(u, t, sk{"state"}, sk{"turns"} ?? 3, events)
+        ENDIF
+    NEXT t
+ENDSUB
+
+' A foe chooses: what is charged comes first, then by weight.
+EXPORT FUNC FOEMOVE(fight, by)
+    DIM u = fight{"units"}[by]
+    DIM moves = D{"foes"}{u{"id"}}{"moves"}
+    DIM m = NONE
+    DIM total = 0
+    DIM allies = LEN(STANDING(fight, "foe"))
+    IF u{"next"} <> "" ANDALSO u{"next"} <> "phase" THEN
+        FOR EACH m IN moves
+            IF m{"id"} = u{"next"} THEN
+                u{"next"} = ""
+                RETURN m
+            ENDIF
+        NEXT m
+    ENDIF
+    IF u{"next"} = "phase" THEN
+        u{"next"} = ""
+        FOR EACH m IN moves
+            IF m{"kind"} = "call" ANDALSO allies < 3 THEN RETURN m
+        NEXT m
+    ENDIF
+    DIM fits = FILTER(LAMBDA USE(u) q -> (q{"phase"} ?? 1) <= u{"phase"} ANDALSO q{"w"} > 0 ANDALSO NOT (MAP.EXISTS(u{"states"}, "guard") ANDALSO q{"kind"} = "state"), moves)
+    FOR EACH m IN fits
+        total = total + m{"w"}
+    NEXT m
+    DIM dice = RND() * total
+    FOR EACH m IN fits
+        dice = dice - m{"w"}
+        IF dice <= 0 THEN RETURN m
+    NEXT m
+    RETURN fits[0]
+ENDFUNC
+
+' Whom a foe goes for: mostly anyone, sometimes the weakest.
+EXPORT FUNC FOETARGET(fight)
+    DIM heroes = STANDING(fight, "hero")
+    IF RND() < 0.3 THEN
+        DIM life = SELECT(LAMBDA USE(fight) k -> fight{"units"}[k]{"hp"}, heroes)
+        RETURN heroes[FIND_IN_ARRAY(life, MIN(life))]
+    ENDIF
+    RETURN heroes[INT(RND() * LEN(heroes))]
+ENDFUNC
+
+EXPORT FUNC FOEACTION(fight, by, m, k, bonus)
+    DIM events = []
+    DIM u = fight{"units"}[by]
+    DIM t = 0
+    PUSH(events, {"do": "move", "by": by, "to": k, "id": m{"id"}, "all": m{"kind"} = "hit_all"})
+    SWITCH m{"kind"}
+        CASE "hit", "hit_all"
+            FOR EACH t IN IIF(m{"kind"} = "hit", [k], STANDING(fight, "hero"))
+                Blow(fight, by, t, m{"power"}, "atk", "", bonus, events)
+                IF MAP.EXISTS(m, "state") ANDALSO RND() < m{"chance"} ANDALSO NOT MAP.EXISTS(fight{"units"}[t]{"states"}, "guard") THEN SetState(fight{"units"}[t], t, m{"state"}, 3, events)
+            NEXT t
+        CASE "state"
+            SetState(u, by, m{"state"}, 2, events)
+        CASE "charge"
+            u{"next"} = m{"next"}
+            SetState(u, by, "charged", 2, events)
+        CASE "call"
+            DO WHILE LEN(STANDING(fight, "foe")) < 3
+                PUSH(fight{"units"}, FoeUnit(m{"foe"}, u{"level"}))
+                PUSH(events, {"do": "comes", "to": LEN(fight{"units"}) - 1})
+            LOOP
+    ENDSWITCH
+    RETURN events
+ENDFUNC
+
+' Takes over the end of a battle into the game. Answers what was won.
+EXPORT FUNC ENDFIGHT(fight)
+    DIM u = NONE
+    DIM h = NONE
+    DIM id$ = ""
+    FOR EACH u IN fight{"units"}
+        IF u{"side"} = "hero" THEN
+            h = MEMBER(u{"id"})
+            h{"hp"} = MAX([IIF(fight{"over"} = "lost", 0, 1), u{"hp"}])
+            h{"mp"} = u{"mp"}
+        ELSEIF u{"hp"} = 0 ANDALSO fight{"over"} = "won" THEN
+            S{"beaten"}{u{"id"}} = (S{"beaten"}{u{"id"}} ?? 0) + 1
+        ENDIF
+    NEXT u
+    IF fight{"over"} = "won" THEN
+        S{"coins"} = S{"coins"} + fight{"coins"}
+        FOR EACH id$ IN fight{"things"}
+            GIVE(id$, 1)
+        NEXT id$
+        FOR EACH h IN S{"party"}
+            GIVEXP(h, fight{"xp"})
+        NEXT h
+        CHECKQUESTS()
+    ENDIF
+    RETURN {"xp": fight{"xp"}, "coins": fight{"coins"}, "things": fight{"things"}}
+ENDFUNC

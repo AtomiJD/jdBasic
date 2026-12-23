@@ -1,0 +1,617 @@
+' What every part of the game stands on: files, texts, keys, the picture, the
+' letters, figures and frames. Knows nothing of the game itself.
+OPTION "EXPLICIT"
+IMPORT BUNNY_SOUND
+EXPORT MODULE BUNNY_CORE
+
+EXPORT CONST VIEW_W = 640
+EXPORT CONST VIEW_H = 360
+CONST BIG = 2                    ' window pixels for one of the picture
+
+EXPORT DIM NOW_MS = 0            ' time of this frame
+EXPORT DIM SPENT = 0             ' seconds since the last frame
+EXPORT DIM QUIT_ASKED = FALSE
+EXPORT DIM CLICKED = NONE        ' [x, y] of a click in this frame
+EXPORT DIM FAST = FALSE          ' a test plays: no window is shown, no waiting
+EXPORT DIM CALM = FALSE          ' no shaking, no zoom
+DIM home$ = ""
+DIM base$ = ""
+DIM view = -1
+DIM keys = {}                    ' action -> key names
+DIM pads = {}
+DIM pressed = {}
+DIM coming = []
+DIM pad_was = {}
+DIM scene = NONE
+DIM fade = 0
+DIM fade_goal = 0
+DIM fade_speed = 0
+DIM fade_color = [16, 14, 40]
+DIM shake_left = 0
+DIM shake_size = 0
+DIM last_ms = 0
+DIM fast_ms = 0
+
+' ---- files ----
+
+EXPORT SUB SETFOLDERS(program_folder$, own_folder$)
+    base$ = program_folder$
+    home$ = own_folder$
+ENDSUB
+
+' The visitor's own file of this name, otherwise the one of the game.
+EXPORT FUNC FIND$(name$)
+    IF FILE.EXISTS(home$ + name$) THEN RETURN home$ + name$
+    RETURN base$ + name$
+ENDFUNC
+
+EXPORT FUNC ISMINE(name$) AS BOOLEAN
+    RETURN FILE.EXISTS(home$ + name$)
+ENDFUNC
+
+EXPORT FUNC HOME$()
+    RETURN home$
+ENDFUNC
+
+EXPORT FUNC BASE$()
+    RETURN base$
+ENDFUNC
+
+EXPORT FUNC READ(name$)
+    RETURN JSON.PARSE(TXTREADER$(FIND$(name$)))
+ENDFUNC
+
+EXPORT FUNC THERE(name$) AS BOOLEAN
+    RETURN FILE.EXISTS(FIND$(name$))
+ENDFUNC
+
+EXPORT SUB KEEP(name$, content)
+    IF NOT FILE.ISDIR(home$) THEN MKDIR home$
+    TXTWRITER home$ + name$, JSON.STRINGIFY$(content)
+ENDSUB
+
+' ---- texts ----
+
+DIM words = {}
+
+EXPORT SUB SETTEXTS(content)
+    words = content
+ENDSUB
+
+EXPORT FUNC HASTEXT(id$) AS BOOLEAN
+    RETURN MAP.EXISTS(words, id$)
+ENDFUNC
+
+' The text of an id; "[id]" shows that one is missing. {1} {2} are filled in.
+EXPORT FUNC T$(id$, a = "", b = "")
+    DIM out$ = words{id$} ?? "[" + id$ + "]"
+    IF INSTR(out$, "{") < 0 THEN RETURN out$
+    RETURN REPLACE$(REPLACE$(out$, "{1}", "" + a), "{2}", "" + b)
+ENDFUNC
+
+' ---- the window ----
+
+EXPORT SUB OPENWINDOW(title$)
+    SCREEN VIEW_W * BIG, VIEW_H * BIG, title$
+    view = GFX.NEWTARGET(VIEW_W, VIEW_H, FALSE)
+    last_ms = TICK()
+ENDSUB
+
+DIM zoom = 1
+DIM zoom_goal = 1
+DIM zoom_at = [320, 180]
+
+' Moves the picture nearer to a point; 1 is the whole picture.
+EXPORT SUB ZOOMTO(goal, x, y)
+    zoom_goal = IIF(CALM, 1, goal)
+    IF goal > 1 THEN zoom_at = [x, y]
+ENDSUB
+
+EXPORT FUNC SCENEFUNC()
+    RETURN scene
+ENDFUNC
+
+' The picture closes or opens in squares, from the middle outwards.
+EXPORT SUB CURTAIN(share)
+    DIM r = 0
+    DIM c = 0
+    FOR r = 0 TO 11
+        FOR c = 0 TO 19
+            DIM far = (ABS(c - 9.5) / 9.5 + ABS(r - 5.5) / 5.5) / 2
+            DIM size = CLAMP((share * 1.8 - far * 0.8) * 32, 0, 32)
+            IF size >= 1 THEN RECT INT(c * 32 + 16 - size / 2), INT(r * 32 + 16 - size / 2), CEIL(size), CEIL(size), TRUE, 22, 18, 44
+        NEXT c
+    NEXT r
+ENDSUB
+
+EXPORT SUB SETSCENE(f)
+    scene = f
+ENDSUB
+
+' Draws what lies behind a talk or a window: the place where the game is.
+EXPORT SUB DRAWSCENE()
+    IF NOT ISNONE(scene) THEN
+        DIM f = scene
+        f()
+    ENDIF
+ENDSUB
+
+EXPORT SUB STARTFRAME()
+    IF FAST THEN
+        fast_ms = fast_ms + 40
+        NOW_MS = fast_ms
+        SPENT = 0.04
+    ELSE
+        NOW_MS = TICK()
+        SPENT = CLAMP((NOW_MS - last_ms) / 1000, 0, 0.05)
+    ENDIF
+    last_ms = NOW_MS
+    GatherKeys
+    GFX.TARGET view
+ENDSUB
+
+EXPORT SUB ENDFRAME()
+    IF fade <> fade_goal THEN
+        DIM way = IIF(fade_goal > fade, 1, -1)
+        fade = fade + way * fade_speed * SPENT
+        IF (fade - fade_goal) * way > 0 THEN fade = fade_goal
+    ENDIF
+    IF fade > 0 THEN GLASS(0, 0, VIEW_W, VIEW_H, fade_color, fade * 255)
+    GFX.TARGET
+    DIM dx = 0
+    DIM dy = 0
+    IF shake_left > 0 THEN
+        shake_left = shake_left - SPENT
+        dx = ROUND((RND() * 2 - 1) * shake_size) * BIG
+        dy = ROUND((RND() * 2 - 1) * shake_size) * BIG
+        CLS 0, 0, 0
+    ENDIF
+    zoom = zoom + (zoom_goal - zoom) * MIN([1, SPENT * 9])
+    IF zoom < 1.004 THEN
+        GFX.DRAWIMAGE(view, dx, dy, VIEW_W * BIG, VIEW_H * BIG)
+    ELSE
+        DIM part_w = VIEW_W / zoom
+        DIM part_h = VIEW_H / zoom
+        GFX.DRAWIMAGE_REGION(view, INT(CLAMP(zoom_at[0] - part_w / 2, 0, VIEW_W - part_w)), INT(CLAMP(zoom_at[1] - part_h / 2, 0, VIEW_H - part_h)), INT(part_w), INT(part_h), dx, dy, VIEW_W * BIG, VIEW_H * BIG)
+    ENDIF
+    pressed = {}
+    CLICKED = NONE
+    BUNNY_SOUND.UPDATE()
+    SCREENFLIP
+    IF NOT FAST THEN SLEEP MAX([1, 15 - (TICK() - NOW_MS)])
+ENDSUB
+
+EXPORT SUB SNAP(path$)
+    GFX.SAVE_IMAGE(view, path$)
+ENDSUB
+
+EXPORT FUNC VIEWIMAGE()
+    RETURN view
+ENDFUNC
+
+EXPORT SUB FADETO(goal, seconds)
+    fade_goal = goal
+    fade_speed = 1 / MAX([0.01, seconds])
+ENDSUB
+
+EXPORT FUNC FADING() AS BOOLEAN
+    RETURN fade <> fade_goal
+ENDFUNC
+
+' Fades and waits for it, the scene goes on behind.
+EXPORT SUB FADENOW(goal, seconds)
+    FADETO(goal, seconds)
+    DO WHILE FADING() ANDALSO NOT QUIT_ASKED
+        STARTFRAME
+        DRAWSCENE
+        ENDFRAME
+    LOOP
+ENDSUB
+
+EXPORT SUB SHAKE(size, seconds)
+    shake_size = size
+    shake_left = IIF(CALM, 0, seconds)
+ENDSUB
+
+' ---- keys ----
+
+EXPORT SUB SETKEYS(key_table, pad_table)
+    keys = key_table
+    pads = pad_table
+ENDSUB
+
+EXPORT SUB KEYCAME(name$)
+    PUSH(coming, name$)
+ENDSUB
+
+EXPORT SUB CLICKCAME(x, y)
+    CLICKED = [INT(x / BIG), INT(y / BIG)]
+ENDSUB
+
+EXPORT SUB QUITCAME()
+    QUIT_ASKED = TRUE
+ENDSUB
+
+' A test or the pad presses an action.
+EXPORT SUB PRESS(action$)
+    pressed{action$} = TRUE
+ENDSUB
+
+SUB GatherKeys()
+    DIM name$ = ""
+    DIM action$ = ""
+    FOR EACH name$ IN coming
+        FOR EACH action$ IN MAP.KEYS(keys)
+            IF FIND_IN_ARRAY(keys{action$}, name$) >= 0 THEN pressed{action$} = TRUE
+        NEXT action$
+    NEXT name$
+    coming = []
+    IF NOT FAST ANDALSO JOY.COUNT() > 0 THEN
+        FOR EACH action$ IN MAP.KEYS(keys)
+            DIM down = PadDown(action$)
+            IF down ANDALSO NOT (pad_was{action$} ?? FALSE) THEN pressed{action$} = TRUE
+            pad_was{action$} = down
+        NEXT action$
+    ENDIF
+ENDSUB
+
+FUNC PadDown(action$) AS BOOLEAN
+    IF JOY.COUNT() < 1 THEN RETURN FALSE
+    SWITCH action$
+        CASE "left"
+            RETURN JOY.AXIS(0, 0) < -0.4
+        CASE "right"
+            RETURN JOY.AXIS(0, 0) > 0.4
+        CASE "up"
+            RETURN JOY.AXIS(0, 1) < -0.4
+        CASE "down"
+            RETURN JOY.AXIS(0, 1) > 0.4
+    ENDSWITCH
+    IF MAP.EXISTS(pads, action$) THEN RETURN JOY.BUTTON(0, pads{action$})
+    RETURN FALSE
+ENDFUNC
+
+' TRUE once for each press; the press is used up.
+EXPORT FUNC HIT(action$) AS BOOLEAN
+    IF NOT MAP.EXISTS(pressed, action$) THEN RETURN FALSE
+    MAP.DELETE(pressed, action$)
+    RETURN TRUE
+ENDFUNC
+
+EXPORT FUNC HELD(action$) AS BOOLEAN
+    DIM name$ = ""
+    IF FAST THEN RETURN FALSE
+    FOR EACH name$ IN keys{action$}
+        IF GFX.KEYSTATE(name$) THEN RETURN TRUE
+    NEXT name$
+    RETURN PadDown(action$)
+ENDFUNC
+
+' The name of the first key of an action, for hints.
+EXPORT FUNC KEYNAME$(action$)
+    RETURN T$("key." + LCASE$(keys{action$}[0]))
+ENDFUNC
+
+' ---- colours and simple shapes ----
+
+DIM named_colors = {}
+
+EXPORT FUNC RGB(hex$)
+    DIM d = SELECT(LAMBDA h$ -> INSTR("0123456789ABCDEF", h$), -UCASE$(hex$))
+    RETURN [d[0] * 16 + d[1], d[2] * 16 + d[3], d[4] * 16 + d[5]]
+ENDFUNC
+
+EXPORT SUB SETCOLORS(table)
+    DIM id$ = ""
+    FOR EACH id$ IN MAP.KEYS(table)
+        named_colors{id$} = RGB(table{id$})
+    NEXT id$
+ENDSUB
+
+EXPORT FUNC COLOR_OF(id$)
+    RETURN named_colors{id$} ?? [255, 255, 255]
+ENDFUNC
+
+' A see-through area.
+EXPORT SUB GLASS(x, y, w, h, c, strength)
+    GFX.BLEND "BLEND"
+    DRAWCOLOR c[0], c[1], c[2], CLAMP(INT(strength), 0, 255)
+    RECT x, y, w, h, TRUE
+    GFX.BLEND "NONE"
+    DRAWCOLOR 255, 255, 255, 255
+ENDSUB
+
+EXPORT SUB BAR(x, y, w, h, share, c)
+    RECT x, y, w, h, TRUE, 26, 24, 40
+    IF share > 0 THEN
+        RECT x + 1, y + 1, MAX([1, INT((w - 2) * CLAMP(share, 0, 1))]), h - 2, TRUE, c[0], c[1], c[2]
+        GLASS(x + 1, y + 1, MAX([1, INT((w - 2) * CLAMP(share, 0, 1))]), 1, [255, 255, 255], 90)
+    ENDIF
+ENDSUB
+
+' ---- letters ----
+
+CONST LETTER_H = 12
+DIM letters = {}                 ' letter -> [width, points]
+DIM lines_made = {}              ' drawn texts by letters and colour
+DIM lines_age = []
+
+EXPORT SUB SETFONTDATA(table)
+    DIM letter$ = ""
+    DIM k = 0
+    DIM bit = 0
+    FOR EACH letter$ IN MAP.KEYS(table)
+        DIM hex$ = table{letter$}
+        DIM dots = LEFT$(hex$, 1) = "^"
+        DIM points = []
+        IF dots THEN hex$ = MID$(hex$, 1)
+        DIM wide = INT(LEN(hex$) / 2)
+        FOR k = 0 TO wide - 1
+            DIM column = INSTR("0123456789ABCDEF", MID$(hex$, k * 2, 1)) * 16 + INSTR("0123456789ABCDEF", MID$(hex$, k * 2 + 1, 1))
+            FOR bit = 0 TO 7
+                IF (column BAND (1 SHL bit)) <> 0 THEN PUSH(points, [k, bit + 2])
+            NEXT bit
+        NEXT k
+        IF dots THEN
+            PUSH(points, [1, 0])
+            PUSH(points, [3, 0])
+        ENDIF
+        letters{letter$} = [wide, points]
+    NEXT letter$
+ENDSUB
+
+FUNC LetterOf(c$)
+    RETURN letters{c$} ?? letters{"?"}
+ENDFUNC
+
+EXPORT FUNC WIDTHOF(text$)
+    DIM out = 0
+    DIM c$ = ""
+    IF text$ = "" THEN RETURN 0
+    FOR EACH c$ IN -REPLACE$(text$, "*", "")
+        out = out + LetterOf(c$)[0] + 1
+    NEXT c$
+    RETURN out
+ENDFUNC
+
+' A line of text as a picture. Words between stars take the colour "gold".
+FUNC LineImage(text$, c)
+    DIM key$ = text$ + "|" + STR$(c[0]) + "," + STR$(c[1]) + "," + STR$(c[2])
+    IF MAP.EXISTS(lines_made, key$) THEN RETURN lines_made{key$}
+    DIM groups = [[], []]
+    DIM kind = 0
+    DIM x = 0
+    DIM c$ = ""
+    DIM p = NONE
+    FOR EACH c$ IN -text$
+        IF c$ = "*" THEN
+            kind = 1 - kind
+        ELSE
+            DIM one = LetterOf(c$)
+            FOR EACH p IN one[1]
+                PUSH(groups[kind], [x + p[0], p[1]])
+            NEXT p
+            x = x + one[0] + 1
+        ENDIF
+    NEXT c$
+    IF LEN(lines_age) > 260 THEN
+        DIM old$ = lines_age[0]
+        GFX.FREEIMAGE(lines_made{old$}[0])
+        MAP.DELETE(lines_made, old$)
+        lines_age = DROP(1, lines_age)
+    ENDIF
+    DIM img = GFX.NEWTARGET(MAX([1, x + 1]), LETTER_H, FALSE)
+    GFX.TARGET img, TRUE
+    IF c[0] + c[1] + c[2] > 300 THEN
+        Points(APPEND(groups[0], groups[1]), [26, 20, 36], 1)
+    ENDIF
+    Points(groups[0], c, 0)
+    Points(groups[1], IIF(c[0] + c[1] + c[2] > 300, COLOR_OF("gold"), COLOR_OF("mark")), 0)
+    GFX.TARGET view
+    lines_made{key$} = [img, x + 1]
+    PUSH(lines_age, key$)
+    RETURN lines_made{key$}
+ENDFUNC
+
+SUB Points(list, c, shift)
+    IF LEN(list) = 0 THEN EXITSUB
+    DRAWCOLOR c[0], c[1], c[2], 255
+    PSET list + shift
+    DRAWCOLOR 255, 255, 255, 255
+ENDSUB
+
+EXPORT SUB SAY(x, y, text$, c)
+    IF text$ = "" THEN EXITSUB
+    GFX.DRAWIMAGE(LineImage(text$, c)[0], INT(x), INT(y))
+ENDSUB
+
+' The first pixels of a line, for text that appears letter by letter.
+EXPORT SUB SAYPART(x, y, text$, c, wide)
+    IF text$ = "" ORELSE wide < 1 THEN EXITSUB
+    DIM one = LineImage(text$, c)
+    GFX.DRAWIMAGE_REGION(one[0], 0, 0, MIN([wide, one[1]]), LETTER_H, INT(x), INT(y))
+ENDSUB
+
+EXPORT SUB SAYBIG(x, y, text$, c, times)
+    DIM one = LineImage(text$, c)
+    GFX.DRAWIMAGE(one[0], INT(x), INT(y), one[1] * times, LETTER_H * times)
+ENDSUB
+
+EXPORT SUB SAYMID(x, y, text$, c)
+    SAY(x - WIDTHOF(text$) / 2, y, text$, c)
+ENDSUB
+
+EXPORT SUB SAYRIGHT(x, y, text$, c)
+    SAY(x - WIDTHOF(text$), y, text$, c)
+ENDSUB
+
+' Lines no wider than wide. "|" in a text ends a line. A star that is still
+' open at the end of a line goes on in the next.
+EXPORT FUNC WRAPPED(text$, wide)
+    DIM out = []
+    DIM part$ = ""
+    DIM word$ = ""
+    DIM opened = FALSE
+    FOR EACH part$ IN SPLIT(text$, "|")
+        DIM row$ = ""
+        FOR EACH word$ IN SPLIT(part$, " ")
+            IF row$ <> "" ANDALSO WIDTHOF(row$ + " " + word$) > wide THEN
+                PUSH(out, row$)
+                row$ = word$
+            ELSE
+                row$ = IIF(row$ = "", word$, row$ + " " + word$)
+            ENDIF
+        NEXT word$
+        PUSH(out, row$)
+    NEXT part$
+    DIM k = 0
+    FOR k = 0 TO LEN(out) - 1
+        DIM stars = LEN(out[k]) - LEN(REPLACE$(out[k], "*", ""))
+        IF opened THEN out[k] = "*" + out[k]
+        IF stars MOD 2 = 1 THEN opened = NOT opened
+        IF opened THEN out[k] = out[k] + "*"
+    NEXT k
+    RETURN out
+ENDFUNC
+
+' ---- figures ----
+
+DIM sheets = {}
+
+' A sheet of the sprite editor: picture, frame size and clips.
+EXPORT FUNC SHEET(name$)
+    IF MAP.EXISTS(sheets, name$) THEN RETURN sheets{name$}
+    DIM made = {"img": -1, "w": 16, "h": 16, "clips": {}, "name": name$, "n": 1, "turned": -1}
+    IF THERE(name$ + ".png") ANDALSO THERE(name$ + ".json") THEN
+        DIM notes = READ(name$ + ".json")
+        DIM c = NONE
+        made{"img"} = GFX.LOADIMAGE(FIND$(name$ + ".png"))
+        made{"w"} = notes{"frame_w"}
+        made{"h"} = notes{"frame_h"}
+        made{"n"} = notes{"frames"}
+        made{"clips"}{""} = {"steps": notes{"steps"} ?? IOTA(notes{"frames"}, 0), "fps": notes{"fps"} ?? 6, "loop": TRUE}
+        FOR EACH c IN notes{"clips"} ?? []
+            made{"clips"}{c{"name"}} = {"steps": c{"steps"}, "fps": c{"fps"}, "loop": c{"loop"} ?? TRUE}
+        NEXT c
+    ENDIF
+    sheets{name$} = made
+    RETURN made
+ENDFUNC
+
+' The whole sheet mirrored: its last frame is the first one turned round.
+EXPORT FUNC TURNED(name$)
+    DIM sh = SHEET(name$)
+    IF sh{"turned"} < 0 THEN
+        sh{"turned"} = GFX.NEWTARGET(sh{"w"} * sh{"n"}, sh{"h"}, FALSE)
+        GFX.TARGET sh{"turned"}, TRUE
+        GFX.DRAWIMAGE_EX(sh{"img"}, 0, 0, sh{"w"} * sh{"n"}, sh{"h"}, 0, TRUE)
+        GFX.TARGET view
+    ENDIF
+    RETURN sh{"turned"}
+ENDFUNC
+
+EXPORT SUB FORGETSHEETS()
+    DIM one = NONE
+    FOR EACH one IN MAP.VALUES(sheets)
+        IF one{"img"} >= 0 THEN GFX.FREEIMAGE(one{"img"})
+        IF one{"turned"} >= 0 THEN GFX.FREEIMAGE(one{"turned"})
+    NEXT one
+    sheets = {}
+ENDSUB
+
+EXPORT FUNC CLIPOF(sh, clip$)
+    IF MAP.EXISTS(sh{"clips"}, clip$) THEN RETURN sh{"clips"}{clip$}
+    IF MAP.EXISTS(sh{"clips"}, "idle") THEN RETURN sh{"clips"}{"idle"}
+    RETURN sh{"clips"}{""}
+ENDFUNC
+
+' How long a clip lasts, in ms.
+EXPORT FUNC CLIPLENGTH(name$, clip$)
+    DIM sh = SHEET(name$)
+    IF sh{"img"} < 0 THEN RETURN 400
+    DIM c = CLIPOF(sh, clip$)
+    RETURN LEN(c{"steps"}) * 1000 / c{"fps"}
+ENDFUNC
+
+' Draws the picture of a clip after ms, with its upper left corner at x, y.
+EXPORT SUB DRAWCLIP(name$, clip$, ms, x, y, times = 1)
+    DIM sh = SHEET(name$)
+    IF sh{"img"} < 0 THEN
+        RECT INT(x), INT(y), 14, 14, TRUE, 200, 60, 180
+        EXITSUB
+    ENDIF
+    DIM c = CLIPOF(sh, clip$)
+    DIM k = INT(ms * c{"fps"} / 1000)
+    k = IIF(c{"loop"}, k MOD LEN(c{"steps"}), MIN([k, LEN(c{"steps"}) - 1]))
+    GFX.DRAWIMAGE_REGION(sh{"img"}, c{"steps"}[k] * sh{"w"}, 0, sh{"w"}, sh{"h"}, INT(x), INT(y), sh{"w"} * times, sh{"h"} * times)
+ENDSUB
+
+' The same with the feet at x, y: the middle, 4 above the lower edge.
+EXPORT SUB DRAWFEET(name$, clip$, ms, x, y)
+    DIM sh = SHEET(name$)
+    DRAWCLIP(name$, clip$, ms, x - sh{"w"} / 2, y - sh{"h"} + 4)
+ENDSUB
+
+EXPORT SUB ICON(sheet$, id$, x, y, times = 1)
+    DRAWCLIP(sheet$, id$, 0, x, y, times)
+ENDSUB
+
+' ---- frames from the menu tiles ----
+
+DIM panels = {}
+DIM menu_tiles = NONE
+
+' A window, button or paper of any size, made once and kept.
+EXPORT SUB PANEL(style$, x, y, w, h)
+    DIM key$ = style$ + "," + STR$(INT(w)) + "," + STR$(INT(h))
+    IF NOT MAP.EXISTS(panels, key$) THEN panels{key$} = PanelImage(style$, INT(w), INT(h))
+    GFX.DRAWIMAGE(panels{key$}, INT(x), INT(y))
+ENDSUB
+
+FUNC PanelImage(style$, w, h)
+    DIM img = GFX.NEWTARGET(w, h, FALSE)
+    DIM first = 0
+    DIM g = NONE
+    DIM r = 0
+    DIM c = 0
+    IF ISNONE(menu_tiles) ANDALSO THERE("set_menu.png") THEN
+        menu_tiles = READ("set_menu.json")
+        menu_tiles{"img"} = GFX.LOADIMAGE(FIND$("set_menu.png"))
+    ENDIF
+    IF NOT ISNONE(menu_tiles) THEN
+        FOR EACH g IN menu_tiles{"groups"}
+            IF LCASE$(g{"name"}) = LCASE$(style$) THEN first = g{"first"}
+        NEXT g
+    ENDIF
+    GFX.TARGET img, TRUE
+    IF first = 0 THEN
+        RECT 0, 0, w, h, TRUE, 59, 35, 48
+        RECT 1, 1, w - 2, h - 2, TRUE, 238, 228, 203
+    ELSE
+        ' Middle first, then the edges, then the corners.
+        FOR r = 0 TO CEIL(h / 16) - 1
+            FOR c = 0 TO CEIL(w / 16) - 1
+                MenuTile(first + 4, c * 16, r * 16)
+            NEXT c
+        NEXT r
+        FOR c = 1 TO CEIL(w / 16) - 1
+            MenuTile(first + 1, c * 16, 0)
+            MenuTile(first + 7, c * 16, h - 16)
+        NEXT c
+        FOR r = 1 TO CEIL(h / 16) - 1
+            MenuTile(first + 3, 0, r * 16)
+            MenuTile(first + 5, w - 16, r * 16)
+        NEXT r
+        MenuTile(first, 0, 0)
+        MenuTile(first + 2, w - 16, 0)
+        MenuTile(first + 6, 0, h - 16)
+        MenuTile(first + 8, w - 16, h - 16)
+    ENDIF
+    GFX.TARGET view
+    RETURN img
+ENDFUNC
+
+SUB MenuTile(n, x, y)
+    GFX.DRAWIMAGE_REGION(menu_tiles{"img"}, ((n - 1) MOD 16) * 16, INT((n - 1) / 16) * 16, 16, 16, x, y)
+ENDSUB
+

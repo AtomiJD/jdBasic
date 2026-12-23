@@ -1,0 +1,879 @@
+' The windows of the game: bag, skills, journal, map, saving, options, shop,
+' title and workshop.
+OPTION "EXPLICIT"
+IMPORT BUNNY_CORE
+IMPORT BUNNY_RULES
+IMPORT BUNNY_SOUND
+IMPORT BUNNY_WORLD
+IMPORT BUNNY_PLAY
+EXPORT MODULE BUNNY_MENU
+
+EXPORT DIM LEAVE = ""            ' what the main program is asked to do: title, load
+EXPORT DIM SETTINGS = {"language": "", "music": 0.7, "effects": 0.8, "calm": 0}
+
+FUNC T$(id$, a = "", b = "")
+    RETURN BUNNY_CORE.T$(id$, a, b)
+ENDFUNC
+
+FUNC Ink()
+    RETURN BUNNY_CORE.COLOR_OF("ink")
+ENDFUNC
+
+FUNC Pale()
+    RETURN BUNNY_CORE.COLOR_OF("dim")
+ENDFUNC
+
+SUB Sfx(id$)
+    BUNNY_SOUND.SFX(id$, 0.5, 0.7)
+ENDSUB
+
+FUNC ClickedIn(x, y, w, h) AS BOOLEAN
+    DIM c = BUNNY_CORE.CLICKED
+    IF ISNONE(c) THEN RETURN FALSE
+    RETURN c[0] >= x ANDALSO c[0] < x + w ANDALSO c[1] >= y ANDALSO c[1] < y + h
+ENDFUNC
+
+SUB Rows(x, y, rows, c)
+    DIM k = 0
+    FOR k = 0 TO LEN(rows) - 1
+        BUNNY_CORE.SAY(x, y + k * 14, rows[k], c)
+    NEXT k
+ENDSUB
+
+' ---- the book: one page for each part of the menu ----
+
+DIM pages = ["party", "bag", "skills", "quests", "map", "save", "options", "title"]
+
+EXPORT SUB OPENBOOK(first$)
+    DIM page_n = MAX([0, FIND_IN_ARRAY(pages, first$)])
+    DIM st = {"at": 0, "who": 0, "inside": FALSE, "note": "", "col": 0}
+    DIM open_now = TRUE
+    BUNNY_WORLD.FROZEN = TRUE
+    Sfx("page")
+    DO WHILE open_now ANDALSO NOT BUNNY_CORE.QUIT_ASKED ANDALSO LEAVE = ""
+        BUNNY_PLAY.BEGINFRAME()
+        BUNNY_CORE.GLASS(0, 0, 640, 360, [18, 14, 34], 120)
+        DIM was = page_n
+        IF NOT st{"inside"} THEN page_n = BUNNY_PLAY.MOVEDCHOICE(page_n, LEN(pages))
+        BUNNY_CORE.PANEL("window", 20, 40, 122, LEN(pages) * 22 + 24)
+        DIM k = 0
+        FOR k = 0 TO LEN(pages) - 1
+            IF ClickedIn(24, 50 + k * 22, 114, 22) THEN
+                page_n = k
+                st{"inside"} = pages[k] = "title"
+            ENDIF
+            IF k = page_n THEN BUNNY_CORE.GLASS(28, 51 + k * 22, 106, 19, BUNNY_CORE.COLOR_OF("gold"), IIF(st{"inside"}, 60, 130))
+            BUNNY_CORE.SAY(40, 55 + k * 22, T$("menu." + pages[k]), Ink())
+        NEXT k
+        IF was <> page_n THEN
+            Sfx("page")
+            st{"at"} = 0
+            st{"note"} = ""
+        ENDIF
+        BUNNY_CORE.PANEL("window", 150, 20, 470, 320)
+        DIM enter = FALSE
+        IF NOT st{"inside"} ANDALSO (BUNNY_CORE.HIT("ok") ORELSE BUNNY_CORE.HIT("right")) THEN
+            st{"inside"} = TRUE
+            enter = TRUE
+            Sfx("ok")
+        ENDIF
+        IF pages[page_n] = "title" ANDALSO st{"inside"} THEN
+            LEAVE = "title"
+        ELSE
+            DrawPage(pages[page_n], st)
+        ENDIF
+        IF BUNNY_CORE.HIT("back") ORELSE BUNNY_CORE.HIT("menu") THEN
+            Sfx("cancel")
+            IF st{"inside"} THEN
+                st{"inside"} = FALSE
+                st{"note"} = ""
+            ELSE
+                open_now = FALSE
+            ENDIF
+        ENDIF
+        BUNNY_PLAY.FINISHFRAME()
+    LOOP
+    BUNNY_WORLD.FROZEN = FALSE
+ENDSUB
+
+SUB DrawPage(page$, st)
+    SWITCH page$
+        CASE "party"
+            PartyPage(st)
+        CASE "bag"
+            BagPage(st)
+        CASE "skills"
+            SkillPage(st)
+        CASE "quests"
+            QuestPage(st)
+        CASE "map"
+            MapPage()
+        CASE "save"
+            SavePage(st)
+        CASE "options"
+            OptionPage(st)
+    ENDSWITCH
+ENDSUB
+
+FUNC Party()
+    RETURN BUNNY_RULES.S{"party"}
+ENDFUNC
+
+SUB PartyPage(st)
+    DIM k = 0
+    DIM key$ = ""
+    DIM j = 0
+    DIM party = Party()
+    FOR k = 0 TO LEN(party) - 1
+        DIM h = party[k]
+        DIM v = BUNNY_RULES.STATS(h)
+        DIM y = 32 + k * 100
+        BUNNY_CORE.PANEL("paper", 162, y, 446, 96)
+        BUNNY_CORE.PANEL("slot", 170, y + 10, 72, 72)
+        BUNNY_CORE.DRAWCLIP("face_" + h{"id"}, IIF(h{"hp"} < v{"hp"} * 0.3, "sad", "happy"), 0, 174, y + 14)
+        BUNNY_CORE.SAY(254, y + 8, T$("name." + h{"id"}) + ", " + T$("title." + h{"id"}), Ink())
+        BUNNY_CORE.SAYRIGHT(596, y + 8, T$("ui.level") + " " + STR$(h{"level"}), Ink())
+        BUNNY_CORE.BAR(254, y + 24, 150, 9, h{"hp"} / v{"hp"}, BUNNY_CORE.COLOR_OF("good"))
+        BUNNY_CORE.SAY(410, y + 23, STR$(h{"hp"}) + "/" + STR$(v{"hp"}), Ink())
+        BUNNY_CORE.BAR(254, y + 37, 150, 9, h{"mp"} / v{"mp"}, [92, 150, 236])
+        BUNNY_CORE.SAY(410, y + 36, STR$(h{"mp"}) + "/" + STR$(v{"mp"}), Ink())
+        BUNNY_CORE.BAR(254, y + 50, 150, 5, h{"xp"} / BUNNY_RULES.XPNEEDED(h{"level"}), BUNNY_CORE.COLOR_OF("gold"))
+        j = 0
+        FOR EACH key$ IN ["atk", "def", "mag", "spd"]
+            BUNNY_CORE.SAY(470 + (j MOD 2) * 66, y + 24 + INT(j / 2) * 14, LEFTW$(T$("stat." + key$), 5) + " " + STR$(v{key$}), Ink())
+            j = j + 1
+        NEXT key$
+        j = 0
+        FOR EACH key$ IN ["weapon", "armour", "trinket"]
+            BUNNY_CORE.PANEL("slot", 254 + j * 34, y + 60, 30, 30)
+            IF h{"wear"}{key$} <> "" THEN BUNNY_CORE.ICON("icon_items", h{"wear"}{key$}, 257 + j * 34, y + 63)
+            j = j + 1
+        NEXT key$
+        BUNNY_CORE.SAY(366, y + 70, JOIN(SELECT(LAMBDA q$ -> BUNNY_CORE.T$("trait." + q$), h{"traits"}), ", "), Pale())
+    NEXT k
+    st{"inside"} = FALSE
+ENDSUB
+
+' Whom something is for; answers the heroine or NONE.
+FUNC AskWho(fits)
+    DIM names = SELECT(LAMBDA h -> BUNNY_CORE.T$("name." + h{"id"}), fits)
+    IF LEN(fits) = 0 THEN RETURN NONE
+    IF LEN(fits) = 1 THEN RETURN fits[0]
+    DIM n = BUNNY_PLAY.CHOOSE(names, 420, 150, 150)
+    IF n < 0 THEN RETURN NONE
+    RETURN fits[n]
+ENDFUNC
+
+SUB Grid(ids, st, x, y, columns, rows_shown)
+    DIM k = 0
+    DIM first = MAX([0, INT(st{"at"} / columns) - rows_shown + 1]) * columns
+    FOR k = first TO MIN([LEN(ids), first + columns * rows_shown]) - 1
+        DIM cx = x + ((k - first) MOD columns) * 36
+        DIM cy = y + INT((k - first) / columns) * 36
+        BUNNY_CORE.PANEL("slot", cx, cy, 34, 34)
+        IF ClickedIn(cx, cy, 34, 34) THEN
+            IF st{"at"} = k ANDALSO st{"inside"} THEN BUNNY_CORE.PRESS("ok")
+            st{"at"} = k
+            st{"inside"} = TRUE
+        ENDIF
+        IF k = st{"at"} ANDALSO st{"inside"} THEN BUNNY_CORE.GLASS(cx + 2, cy + 2, 30, 30, BUNNY_CORE.COLOR_OF("gold"), 130)
+        BUNNY_CORE.ICON("icon_items", ids[k], cx + 5, cy + 5 - IIF(k = st{"at"} ANDALSO st{"inside"}, 1, 0))
+        DIM n = BUNNY_RULES.AMOUNT(ids[k])
+        IF n > 1 THEN BUNNY_CORE.SAYRIGHT(cx + 32, cy + 22, STR$(n), BUNNY_CORE.COLOR_OF("text"))
+    NEXT k
+    IF st{"inside"} THEN
+        IF BUNNY_CORE.HIT("left") THEN st{"at"} = MAX([0, st{"at"} - 1])
+        IF BUNNY_CORE.HIT("right") THEN st{"at"} = MIN([LEN(ids) - 1, st{"at"} + 1])
+        IF BUNNY_CORE.HIT("up") THEN st{"at"} = IIF(st{"at"} >= columns, st{"at"} - columns, st{"at"})
+        IF BUNNY_CORE.HIT("down") THEN st{"at"} = MIN([LEN(ids) - 1, st{"at"} + columns])
+    ENDIF
+ENDSUB
+
+' What a thing does, in words.
+FUNC Effects$(id$)
+    DIM item = BUNNY_RULES.D{"items"}{id$}
+    DIM out = []
+    DIM key$ = ""
+    IF MAP.EXISTS(item, "heal") THEN PUSH(out, T$("stat.hp") + " +" + STR$(item{"heal"}))
+    FOR EACH key$ IN ["mp", "atk", "def", "mag", "spd", "luck"]
+        IF MAP.EXISTS(item, key$) THEN PUSH(out, T$("stat." + key$) + " +" + STR$(item{key$}))
+    NEXT key$
+    RETURN JOIN(out, ", ")
+ENDFUNC
+
+SUB BagPage(st)
+    DIM ids = BUNNY_RULES.BAGLIST([])
+    BUNNY_CORE.ICON("icon_ui", "coin", 168, 34)
+    BUNNY_CORE.SAY(188, 36, STR$(BUNNY_RULES.S{"coins"}) + " " + T$("ui.coins"), Ink())
+    IF LEN(ids) = 0 THEN
+        BUNNY_CORE.SAY(170, 70, T$("ui.empty"), Pale())
+        EXITSUB
+    ENDIF
+    st{"at"} = CLAMP(st{"at"}, 0, LEN(ids) - 1)
+    Grid(ids, st, 168, 58, 12, 5)
+    DIM id$ = ids[st{"at"}]
+    DIM item = BUNNY_RULES.D{"items"}{id$}
+    BUNNY_CORE.PANEL("paper", 162, 246, 446, 86)
+    BUNNY_CORE.ICON("icon_items", id$, 172, 258, 2)
+    BUNNY_CORE.SAY(232, 256, T$("item." + id$), Ink())
+    Rows(232, 272, BUNNY_CORE.WRAPPED(T$("about." + id$), 360), Ink())
+    BUNNY_CORE.SAY(232, 302, Effects$(id$), BUNNY_CORE.COLOR_OF("mark"))
+    BUNNY_CORE.SAYRIGHT(596, 256, st{"note"}, BUNNY_CORE.COLOR_OF("mark"))
+    IF st{"inside"} ANDALSO BUNNY_CORE.HIT("ok") THEN
+        DIM h = NONE
+        IF item{"type"} = "use" THEN
+            h = AskWho(FILTER(LAMBDA USE(id$) q -> BUNNY_RULES.USEFUL(id$, q), Party()))
+            IF ISNONE(h) THEN
+                Sfx("cancel")
+            ELSEIF BUNNY_RULES.USEITEM(id$, h) THEN
+                Sfx("cast_heal")
+            ENDIF
+        ELSE
+            h = AskWho(FILTER(LAMBDA USE(id$) q -> BUNNY_RULES.CANWEAR(id$, q), Party()))
+            IF NOT ISNONE(h) THEN
+                BUNNY_RULES.PUTON(id$, h)
+                Sfx("ok")
+            ENDIF
+        ENDIF
+    ENDIF
+ENDSUB
+
+SUB SkillPage(st)
+    DIM party = Party()
+    DIM r = 0
+    DIM c = 0
+    st{"who"} = CLAMP(st{"who"}, 0, LEN(party) - 1)
+    st{"col"} = CLAMP(st{"col"}, 0, 4)
+    IF NOT st{"inside"} THEN st{"at"} = 0
+    ' Column 0 chooses the heroine, the others a skill.
+    IF st{"inside"} THEN
+        IF BUNNY_CORE.HIT("left") THEN st{"col"} = MAX([0, st{"col"} - 1])
+        IF BUNNY_CORE.HIT("right") THEN st{"col"} = MIN([4, st{"col"} + 1])
+        IF st{"col"} = 0 THEN
+            st{"who"} = BUNNY_PLAY.MOVEDCHOICE(st{"who"}, LEN(party))
+        ELSE
+            st{"at"} = BUNNY_PLAY.MOVEDCHOICE(st{"at"}, 3)
+        ENDIF
+    ENDIF
+    FOR r = 0 TO LEN(party) - 1
+        IF ClickedIn(162, 32 + r * 58, 64, 56) THEN
+            st{"who"} = r
+            st{"col"} = 0
+            st{"inside"} = TRUE
+        ENDIF
+        BUNNY_CORE.PANEL(IIF(r = st{"who"}, "button on", "button"), 162, 32 + r * 58, 64, 54)
+        BUNNY_CORE.DRAWCLIP("hero_" + party[r]{"id"} + "_walk", IIF(r = st{"who"}, "walk_down", "idle_down"), BUNNY_CORE.NOW_MS, 170, 33 + r * 58)
+    NEXT r
+    DIM h = party[st{"who"}]
+    BUNNY_CORE.SAY(240, 32, T$("name." + h{"id"}), Ink())
+    BUNNY_CORE.SAYRIGHT(600, 32, T$("ui.points", h{"points"}), BUNNY_CORE.COLOR_OF("mark"))
+    FOR r = 0 TO 2
+        BUNNY_CORE.SAY(240, 50 + r * 62, T$("branch." + h{"id"} + "." + STR$(r)), Pale())
+        FOR c = 0 TO 3
+            DIM id$ = BUNNY_RULES.D{"skills"}{h{"id"}}[r][c]
+            DIM x = 240 + c * 92
+            DIM y = 64 + r * 62
+            DIM bar$ = BUNNY_RULES.LEARNBAR$(h, id$)
+            IF c > 0 THEN BUNNY_CORE.GLASS(x - 8, y + 16, 8, 3, IIF(bar$ = "known", BUNNY_CORE.COLOR_OF("gold"), Pale()), 255)
+            BUNNY_CORE.PANEL(IIF(bar$ = "known", "button on", IIF(bar$ = "", "button", "slot")), x, y, 84, 36)
+            Rows(x + 8, y + 5, TAKE(2, BUNNY_CORE.WRAPPED(T$("skill." + id$), 72)), IIF(bar$ = "" ORELSE bar$ = "known", Ink(), Pale()))
+            IF ClickedIn(x, y, 84, 36) THEN
+                IF st{"at"} = r ANDALSO st{"col"} = c + 1 ANDALSO st{"inside"} THEN BUNNY_CORE.PRESS("ok")
+                st{"at"} = r
+                st{"col"} = c + 1
+                st{"inside"} = TRUE
+            ENDIF
+            IF st{"inside"} ANDALSO st{"at"} = r ANDALSO st{"col"} = c + 1 THEN
+                BUNNY_CORE.GLASS(x + 2, y + 2, 80, 32, BUNNY_CORE.COLOR_OF("gold"), 90)
+                BUNNY_CORE.PANEL("paper", 162, 256, 446, 74)
+                BUNNY_CORE.SAY(178, 266, T$("skill." + id$) + "   " + T$("stat.mp") + " " + STR$(BUNNY_RULES.SKILL(id$){"mp"}), Ink())
+                BUNNY_CORE.SAY(178, 284, T$("what." + id$), Ink())
+                DIM state$ = IIF(bar$ = "", T$("ui.learn") + ": " + BUNNY_CORE.KEYNAME$("ok"), IIF(bar$ = "known", T$("ui.known"), T$("ui.need_" + bar$, BUNNY_RULES.SKILL(id$){"level"})))
+                BUNNY_CORE.SAY(178, 304, state$, BUNNY_CORE.COLOR_OF("mark"))
+                IF BUNNY_CORE.HIT("ok") THEN
+                    IF BUNNY_RULES.LEARN(h, id$) THEN
+                        BUNNY_SOUND.JINGLE("j_find")
+                    ELSE
+                        Sfx("locked")
+                    ENDIF
+                ENDIF
+            ENDIF
+        NEXT c
+    NEXT r
+ENDSUB
+
+SUB QuestPage(st)
+    DIM ids = MAP.KEYS(BUNNY_RULES.S{"quests"})
+    DIM k = 0
+    DIM y = 36
+    DIM state$ = ""
+    st{"inside"} = FALSE
+    IF LEN(ids) = 0 THEN BUNNY_CORE.SAY(170, 40, T$("ui.empty"), Pale())
+    FOR EACH state$ IN ["active", "done"]
+        DIM those = FILTER(LAMBDA USE(state$) id$ -> BUNNY_RULES.S{"quests"}{id$}{"state"} = state$ ANDALSO NOT (BUNNY_RULES.D{"quests"}{id$}{"hidden"} ?? FALSE ANDALSO state$ = "active"), ids)
+        IF LEN(those) > 0 THEN
+            BUNNY_CORE.SAY(170, y, T$("ui." + state$), Pale())
+            y = y + 16
+        ENDIF
+        FOR k = 0 TO LEN(those) - 1
+            DIM q = BUNNY_RULES.D{"quests"}{those[k]}
+            BUNNY_CORE.ICON("icon_ui", IIF(state$ = "done", "quest_done", "quest"), 170, y)
+            BUNNY_CORE.SAY(192, y + 2, T$("quest." + those[k]), Ink())
+            IF state$ = "active" THEN
+                DIM one = q{"steps"}[BUNNY_RULES.S{"quests"}{those[k]}{"at"}]
+                DIM extra$ = ""
+                IF MAP.EXISTS(one, "count") THEN extra$ = " *" + STR$(BUNNY_RULES.VALUEOF(one{"count"}[0])) + "/" + STR$(one{"count"}[1]) + "*"
+                BUNNY_CORE.SAY(200, y + 17, T$("quest." + those[k] + "." + one{"id"}) + extra$, BUNNY_CORE.COLOR_OF("mark"))
+                y = y + 16
+            ENDIF
+            y = y + 20
+        NEXT k
+        y = y + 6
+    NEXT state$
+ENDSUB
+
+SUB MapPage()
+    DIM box = BUNNY_WORLD.WHOLEMAP()
+    DIM pw = box[1]
+    DIM ph = box[2]
+    DIM times = MIN([440 / pw, 260 / ph])
+    DIM x = 385 - pw * times / 2
+    DIM y = 180 - ph * times / 2
+    BUNNY_CORE.PANEL("paper", x - 10, y - 10, pw * times + 20, ph * times + 20)
+    GFX.DRAWIMAGE(box[0], INT(x), INT(y), INT(pw * times), INT(ph * times))
+    IF box[3] >= 0 THEN GFX.DRAWIMAGE(box[3], INT(x), INT(y), INT(pw * times), INT(ph * times))
+    IF INT(BUNNY_CORE.NOW_MS / 300) MOD 3 < 2 THEN BUNNY_CORE.ICON("icon_ui", "heart", x + BUNNY_WORLD.PLAYER{"x"} * times - 8, y + BUNNY_WORLD.PLAYER{"y"} * times - 14)
+    BUNNY_CORE.SAYMID(385, 322, T$(BUNNY_WORLD.PLACEINFO(){"text"} ?? BUNNY_WORLD.MAPDATA(){"text"}), Ink())
+ENDSUB
+
+' ---- saving ----
+
+EXPORT SUB SAVEGAME(slot)
+    BUNNY_RULES.S{"x"} = BUNNY_WORLD.PLAYER{"x"}
+    BUNNY_RULES.S{"y"} = BUNNY_WORLD.PLAYER{"y"}
+    BUNNY_RULES.S{"face"} = BUNNY_WORLD.PLAYER{"face"}
+    BUNNY_CORE.KEEP("bunnies_save" + STR$(slot) + ".json", BUNNY_RULES.S)
+ENDSUB
+
+EXPORT FUNC SAVED(slot)
+    DIM name$ = "bunnies_save" + STR$(slot) + ".json"
+    DIM out = NONE
+    IF NOT BUNNY_CORE.ISMINE(name$) THEN RETURN NONE
+    TRY
+        out = BUNNY_CORE.READ(name$)
+    CATCH
+        out = NONE
+    ENDTRY
+    RETURN out
+ENDFUNC
+
+FUNC Slots()
+    RETURN SELECT(LAMBDA k -> SAVED(k), IOTA(BUNNY_RULES.D{"game"}{"slots"}))
+ENDFUNC
+
+FUNC SlotText$(k, s)
+    IF ISNONE(s) THEN RETURN T$("slot.empty", k)
+    RETURN T$("slot.full", k, s{"party"}[0]{"level"}) + ", " + T$("ui.day", s{"day"} + 1)
+ENDFUNC
+
+DIM slot_cache = NONE
+
+SUB DrawSlots(x, y, at, inside)
+    DIM k = 0
+    DIM j = 0
+    IF ISNONE(slot_cache) THEN slot_cache = Slots()
+    FOR k = 0 TO LEN(slot_cache) - 1
+        BUNNY_CORE.PANEL(IIF(k = at ANDALSO inside, "button on", "button"), x, y + k * 72, 440, 64)
+        BUNNY_CORE.SAY(x + 16, y + 12 + k * 72, SlotText$(k + 1, slot_cache[k]), Ink())
+        IF NOT ISNONE(slot_cache[k]) THEN
+            BUNNY_CORE.SAY(x + 16, y + 32 + k * 72, T$("quest.main") + "  " + STR$(slot_cache[k]{"coins"}) + " " + T$("ui.coins"), Pale())
+            FOR j = 0 TO LEN(slot_cache[k]{"party"}) - 1
+                BUNNY_CORE.DRAWCLIP("hero_" + slot_cache[k]{"party"}[j]{"id"} + "_walk", "idle_down", BUNNY_CORE.NOW_MS, x + 290 + j * 44, y + 6 + k * 72)
+            NEXT j
+        ENDIF
+    NEXT k
+ENDSUB
+
+FUNC SlotClicked(x, y)
+    DIM k = 0
+    FOR k = 0 TO BUNNY_RULES.D{"game"}{"slots"} - 1
+        IF ClickedIn(x, y + k * 72, 440, 64) THEN RETURN k
+    NEXT k
+    RETURN -1
+ENDFUNC
+
+SUB SavePage(st)
+    DIM n = BUNNY_RULES.D{"game"}{"slots"}
+    DIM c = SlotClicked(165, 60)
+    IF st{"inside"} THEN st{"at"} = BUNNY_PLAY.MOVEDCHOICE(MIN([st{"at"}, n - 1]), n)
+    IF c >= 0 THEN
+        st{"at"} = c
+        st{"inside"} = TRUE
+    ENDIF
+    BUNNY_CORE.SAY(170, 36, T$("menu.save"), Ink())
+    DrawSlots(165, 60, st{"at"}, st{"inside"})
+    IF st{"inside"} ANDALSO (c >= 0 ORELSE BUNNY_CORE.HIT("ok")) THEN
+        SAVEGAME(st{"at"} + 1)
+        slot_cache = NONE
+        Sfx("save")
+        BUNNY_PLAY.TOAST("icon_ui", "save", T$("news.saved"))
+        st{"inside"} = FALSE
+    ENDIF
+ENDSUB
+
+' ---- options ----
+
+EXPORT SUB USESETTINGS()
+    DIM table = BUNNY_RULES.D{"game"}{"text_files"}
+    IF NOT MAP.EXISTS(table, SETTINGS{"language"}) THEN SETTINGS{"language"} = MAP.KEYS(table)[0]
+    BUNNY_CORE.SETTEXTS(BUNNY_CORE.READ(table{SETTINGS{"language"}}))
+    BUNNY_SOUND.LEVELS(SETTINGS{"music"}, SETTINGS{"effects"})
+ENDSUB
+
+EXPORT SUB LOADSETTINGS()
+    DIM own = {}
+    DIM key$ = ""
+    IF BUNNY_CORE.ISMINE("bunnies_settings.json") THEN own = BUNNY_CORE.READ("bunnies_settings.json")
+    FOR EACH key$ IN MAP.KEYS(own)
+        SETTINGS{key$} = own{key$}
+    NEXT key$
+    BUNNY_CORE.CALM = SETTINGS{"calm"} = 1
+    USESETTINGS
+ENDSUB
+
+SUB OptionPage(st)
+    DIM k = 0
+    DIM keys = ["language", "music", "effects", "calm"]
+    DIM turn = 0
+    IF st{"inside"} THEN
+        st{"at"} = BUNNY_PLAY.MOVEDCHOICE(MIN([st{"at"}, 3]), 4)
+        IF BUNNY_CORE.HIT("left") THEN turn = -1
+        IF BUNNY_CORE.HIT("right") ORELSE BUNNY_CORE.HIT("ok") THEN turn = 1
+    ENDIF
+    FOR k = 0 TO 3
+        DIM y = 44 + k * 40
+        IF ClickedIn(165, y, 440, 34) THEN
+            st{"at"} = k
+            st{"inside"} = TRUE
+            turn = 1
+        ENDIF
+        BUNNY_CORE.PANEL(IIF(k = st{"at"} ANDALSO st{"inside"}, "button on", "button"), 165, y, 440, 34)
+        BUNNY_CORE.SAY(182, y + 11, T$("opt." + keys[k]), Ink())
+        SWITCH keys[k]
+            CASE "language"
+                DIM names = {}
+                DIM one = NONE
+                FOR EACH one IN BUNNY_RULES.D{"game"}{"languages"}
+                    names{one[0]} = one[1]
+                NEXT one
+                BUNNY_CORE.SAYRIGHT(590, y + 11, names{SETTINGS{"language"}}, BUNNY_CORE.COLOR_OF("mark"))
+            CASE "calm"
+                BUNNY_CORE.SAYRIGHT(590, y + 11, T$(IIF(SETTINGS{"calm"} = 1, "opt.on", "opt.off")), BUNNY_CORE.COLOR_OF("mark"))
+            DEFAULT
+                BUNNY_CORE.BAR(440, y + 12, 150, 10, SETTINGS{keys[k]}, BUNNY_CORE.COLOR_OF("gold"))
+        ENDSWITCH
+    NEXT k
+    IF turn <> 0 THEN
+        SWITCH keys[st{"at"}]
+            CASE "language"
+                DIM ids = SELECT(LAMBDA q -> q[0], BUNNY_RULES.D{"game"}{"languages"})
+                SETTINGS{"language"} = ids[(FIND_IN_ARRAY(ids, SETTINGS{"language"}) + turn + LEN(ids)) MOD LEN(ids)]
+            CASE "calm"
+                SETTINGS{"calm"} = 1 - SETTINGS{"calm"}
+            DEFAULT
+                DIM v = ROUND(SETTINGS{keys[st{"at"}]} + turn * 0.1, 1)
+                SETTINGS{keys[st{"at"}]} = IIF(v > 1, 0, MAX([0, v]))
+        ENDSWITCH
+        USESETTINGS
+        BUNNY_CORE.CALM = SETTINGS{"calm"} = 1
+        BUNNY_CORE.KEEP("bunnies_settings.json", SETTINGS)
+        Sfx("move")
+    ENDIF
+ENDSUB
+
+' ---- the shop ----
+
+EXPORT SUB OPENSHOP(shop_id$)
+    DIM kinds = ["buy", "sell", "back", "haggle", "leave"]
+    DIM st = {"at": 0, "inside": FALSE, "note": T$("shop.hello")}
+    DIM kind_n = 0
+    DIM open_now = TRUE
+    DIM plan = BUNNY_RULES.D{"shop"}{shop_id$}
+    IF BUNNY_PLAY.AUTO THEN
+        DIM want$ = ""
+        FOR EACH want$ IN BUNNY_PLAY.AUTO_PICKS
+            IF LEFT$(want$, 4) = "buy:" THEN want$ = BUNNY_RULES.BUY$(shop_id$, MID$(want$, 4))
+        NEXT want$
+        EXITSUB
+    ENDIF
+    DO WHILE open_now ANDALSO NOT BUNNY_CORE.QUIT_ASKED
+        BUNNY_PLAY.BEGINFRAME()
+        BUNNY_CORE.GLASS(0, 0, 640, 360, [18, 14, 34], 110)
+        DIM k = 0
+        IF NOT st{"inside"} THEN kind_n = BUNNY_PLAY.MOVEDCHOICE(kind_n, LEN(kinds))
+        BUNNY_CORE.PANEL("window", 20, 20, 122, 320)
+        BUNNY_CORE.PANEL("slot", 44, 34, 72, 72)
+        BUNNY_CORE.DRAWCLIP("face_" + shop_id$, IIF(st{"note"} = T$("shop.coins"), "angry", "happy"), 0, 48, 38)
+        FOR k = 0 TO LEN(kinds) - 1
+            IF ClickedIn(24, 120 + k * 24, 114, 24) THEN
+                kind_n = k
+                st{"at"} = 0
+                st{"inside"} = FALSE
+                BUNNY_CORE.PRESS("ok")
+            ENDIF
+            IF k = kind_n THEN BUNNY_CORE.GLASS(28, 121 + k * 24, 106, 20, BUNNY_CORE.COLOR_OF("gold"), IIF(st{"inside"}, 60, 130))
+            BUNNY_CORE.SAY(36, 126 + k * 24, T$("shop." + kinds[k]), Ink())
+        NEXT k
+        BUNNY_CORE.ICON("icon_ui", "coin", 36, 304)
+        BUNNY_CORE.SAY(56, 306, STR$(BUNNY_RULES.S{"coins"}), Ink())
+        BUNNY_CORE.PANEL("window", 150, 20, 470, 320)
+        IF NOT st{"inside"} ANDALSO BUNNY_CORE.HIT("ok") THEN
+            Sfx("ok")
+            st{"at"} = 0
+            SWITCH kinds[kind_n]
+                CASE "leave"
+                    open_now = FALSE
+                CASE "haggle"
+                    st{"note"} = Haggled$(shop_id$)
+                DEFAULT
+                    st{"inside"} = TRUE
+            ENDSWITCH
+        ENDIF
+        IF open_now THEN ShopPage(shop_id$, plan, kinds[kind_n], st)
+        IF BUNNY_CORE.HIT("back") THEN
+            Sfx("cancel")
+            IF st{"inside"} THEN
+                st{"inside"} = FALSE
+            ELSE
+                open_now = FALSE
+            ENDIF
+        ENDIF
+        BUNNY_PLAY.FINISHFRAME()
+    LOOP
+ENDSUB
+
+SUB ShopPage(shop_id$, plan, kind$, st)
+    DIM ids = []
+    DIM shop_now = BUNNY_RULES.SHOP(shop_id$)
+    DIM k = 0
+    IF kind$ = "buy" ORELSE kind$ = "haggle" ORELSE kind$ = "leave" THEN ids = MAP.KEYS(plan{"goods"})
+    IF kind$ = "sell" THEN ids = FILTER(LAMBDA id$ -> BUNNY_RULES.D{"items"}{id$}{"type"} <> "key", BUNNY_RULES.BAGLIST([]))
+    IF kind$ = "back" THEN ids = SELECT(LAMBDA q -> q[0], shop_now{"back"})
+    BUNNY_CORE.PANEL("paper", 162, 30, 446, 24)
+    BUNNY_CORE.SAYMID(385, 37, T$("shop.offer", T$("item." + shop_now{"offer"})), BUNNY_CORE.COLOR_OF("mark"))
+    BUNNY_CORE.SAY(170, 322, st{"note"}, BUNNY_CORE.COLOR_OF("mark"))
+    IF LEN(ids) = 0 THEN
+        BUNNY_CORE.SAY(172, 70, T$("ui.empty"), Pale())
+        IF st{"inside"} THEN st{"inside"} = FALSE
+        EXITSUB
+    ENDIF
+    st{"at"} = CLAMP(st{"at"}, 0, LEN(ids) - 1)
+    IF st{"inside"} THEN st{"at"} = BUNNY_PLAY.MOVEDCHOICE(st{"at"}, LEN(ids))
+    DIM first = CLAMP(st{"at"} - 5, 0, MAX([0, LEN(ids) - 9]))
+    FOR k = first TO MIN([LEN(ids), first + 9]) - 1
+        DIM y = 60 + (k - first) * 28
+        DIM p = 0
+        DIM stock = 1
+        SWITCH kind$
+            CASE "sell"
+                p = BUNNY_RULES.SELLPRICE(shop_id$, ids[k])
+            CASE "back"
+                p = shop_now{"back"}[k][1]
+            DEFAULT
+                p = BUNNY_RULES.BUYPRICE(shop_id$, ids[k])
+                stock = shop_now{"stock"}{ids[k]} ?? 0
+        ENDSWITCH
+        IF ClickedIn(162, y, 250, 27) THEN
+            IF st{"at"} = k ANDALSO st{"inside"} THEN BUNNY_CORE.PRESS("ok")
+            st{"at"} = k
+            st{"inside"} = TRUE
+        ENDIF
+        IF k = st{"at"} ANDALSO st{"inside"} THEN BUNNY_CORE.GLASS(164, y, 246, 26, BUNNY_CORE.COLOR_OF("gold"), 110)
+        BUNNY_CORE.ICON("icon_items", ids[k], 168, y + 1)
+        BUNNY_CORE.SAY(198, y + 7, T$("item." + ids[k]), IIF(stock > 0, Ink(), Pale()))
+        IF stock > 0 THEN
+            BUNNY_CORE.SAYRIGHT(384, y + 7, STR$(p), IIF(kind$ = "sell" ORELSE p <= BUNNY_RULES.S{"coins"}, Ink(), BUNNY_CORE.COLOR_OF("mark")))
+            BUNNY_CORE.ICON("icon_ui", "coin", 388, y + 5)
+        ELSE
+            BUNNY_CORE.SAYRIGHT(404, y + 7, T$("shop.gone"), Pale())
+        ENDIF
+    NEXT k
+    ShopDetails(ids[st{"at"}], shop_now, kind$)
+    IF st{"inside"} ANDALSO BUNNY_CORE.HIT("ok") THEN
+        SWITCH kind$
+            CASE "sell"
+                IF BUNNY_RULES.SELL(shop_id$, ids[st{"at"}]) THEN
+                    st{"note"} = T$("shop.sold")
+                    Sfx("sell")
+                ENDIF
+            CASE "back"
+                IF BUNNY_RULES.BUYBACK(shop_id$, st{"at"}) THEN
+                    Sfx("buy")
+                ELSE
+                    st{"note"} = T$("shop.coins")
+                    Sfx("locked")
+                ENDIF
+            CASE "buy"
+                DIM why$ = BUNNY_RULES.BUY$(shop_id$, ids[st{"at"}])
+                st{"note"} = IIF(why$ = "", T$("shop.bought"), T$("shop." + IIF(why$ = "", "gone", why$)))
+                Sfx(IIF(why$ = "", "buy", "locked"))
+        ENDSWITCH
+    ENDIF
+ENDSUB
+
+' What the thing would change for each heroine.
+SUB ShopDetails(id$, shop_now, kind$)
+    DIM h = NONE
+    DIM y = 154
+    DIM key$ = ""
+    BUNNY_CORE.PANEL("paper", 418, 60, 192, 254)
+    BUNNY_CORE.ICON("icon_items", id$, 428, 70, 2)
+    Rows(484, 72, BUNNY_CORE.WRAPPED(T$("item." + id$), 118), Ink())
+    IF kind$ = "buy" THEN BUNNY_CORE.SAY(484, 102, T$("shop.stock", shop_now{"stock"}{id$} ?? 0), Pale())
+    Rows(430, 122, BUNNY_CORE.WRAPPED(T$("about." + id$), 170), Ink())
+    DIM item = BUNNY_RULES.D{"items"}{id$}
+    IF item{"type"} = "use" ORELSE item{"type"} = "stuff" THEN
+        BUNNY_CORE.SAY(430, 156, Effects$(id$), BUNNY_CORE.COLOR_OF("mark"))
+        EXITSUB
+    ENDIF
+    FOR EACH h IN Party()
+        BUNNY_CORE.DRAWCLIP("hero_" + h{"id"} + "_walk", IIF(BUNNY_RULES.CANWEAR(id$, h), "walk_down", "idle_down"), BUNNY_CORE.NOW_MS, 424, y)
+        IF BUNNY_RULES.CANWEAR(id$, h) THEN
+            DIM diff = BUNNY_RULES.COMPARED(id$, h)
+            DIM row = 0
+            FOR EACH key$ IN MAP.KEYS(diff)
+                BUNNY_CORE.SAY(476, y + 12 + row * 13, T$("stat." + key$) + " " + IIF(diff{key$} > 0, "+", "") + STR$(diff{key$}), IIF(diff{key$} > 0, [40, 120, 60], BUNNY_CORE.COLOR_OF("mark")))
+                row = row + 1
+            NEXT key$
+            IF row = 0 THEN BUNNY_CORE.SAY(476, y + 18, "=", Pale())
+        ELSE
+            BUNNY_CORE.SAY(476, y + 18, "-", Pale())
+        ENDIF
+        y = y + 50
+    NEXT h
+ENDSUB
+
+' The scales swing; the nearer to the middle, the more is taken off.
+FUNC Haggled$(shop_id$)
+    DIM r = BUNNY_RULES.D{"rules"}{"haggle"}
+    DIM start = BUNNY_CORE.NOW_MS
+    DIM miss = -1
+    DIM v = 0
+    IF BUNNY_RULES.SHOP(shop_id$){"haggled"} = 1 THEN RETURN T$("shop.once")
+    BUNNY_PLAY.FINISHFRAME()
+    DO WHILE miss < 0 ANDALSO NOT BUNNY_CORE.QUIT_ASKED
+        BUNNY_PLAY.BEGINFRAME()
+        v = SIN((BUNNY_CORE.NOW_MS - start) / 1000 * r{"swing"} * 2.4) * COS((BUNNY_CORE.NOW_MS - start) / 2300)
+        BUNNY_CORE.GLASS(0, 0, 640, 360, [18, 14, 34], 150)
+        BUNNY_CORE.PANEL("window", 190, 90, 260, 190)
+        BUNNY_CORE.SAYMID(320, 102, T$("shop.scale", BUNNY_CORE.KEYNAME$("ok")), Ink())
+        DrawScale(320, 170, v)
+        IF ABS(v) < 0.12 THEN BUNNY_WORLD.GLOW("warm", 320, 170, 90, 120)
+        IF BUNNY_CORE.HIT("ok") ORELSE NOT ISNONE(BUNNY_CORE.CLICKED) THEN miss = ABS(v)
+        BUNNY_PLAY.FINISHFRAME()
+    LOOP
+    BUNNY_CORE.STARTFRAME()
+    BUNNY_CORE.DRAWSCENE()
+    BUNNY_SOUND.SFX("haggle", 0.5, 0.9)
+    DIM off = BUNNY_RULES.HAGGLE(shop_id$, miss)
+    IF off <= 0 THEN RETURN T$("shop.nooff")
+    RETURN T$("shop.off", ROUND(off * 100))
+ENDFUNC
+
+SUB DrawScale(x, y, v)
+    DIM dy = INT(v * 34)
+    DIM side = 0
+    RECT x - 3, y, 6, 78, TRUE, 122, 78, 48
+    RECT x - 30, y + 76, 60, 8, TRUE, 92, 54, 40
+    LINE x - 78, y + dy, x + 78, y - dy, 214, 160, 60
+    LINE x - 78, y + dy + 1, x + 78, y - dy + 1, 160, 110, 40
+    FOR EACH side IN [-1, 1]
+        DIM px = x + side * 78
+        DIM py = y - side * dy
+        LINE px, py, px - 16, py + 34, 122, 78, 48
+        LINE px, py, px + 16, py + 34, 122, 78, 48
+        ELLIPSE px, py + 36, 20, 5, TRUE, 214, 160, 60
+    NEXT side
+    BUNNY_CORE.ICON("icon_items", "carrot", x - 90, y + dy + 12)
+    BUNNY_CORE.ICON("icon_ui", "coin", x + 70, y - dy + 20)
+ENDSUB
+
+' ---- title and workshop ----
+
+DIM title_at = 0
+
+EXPORT SUB DRAWLOGO(y)
+    DIM t = BUNNY_CORE.NOW_MS / 1000
+    DIM name$ = T$("game.name")
+    DIM w = BUNNY_CORE.WIDTHOF(name$) * 5
+    BUNNY_CORE.SAYBIG(320 - w / 2, y + SIN(t * 1.4) * 3, name$, BUNNY_CORE.COLOR_OF("gold"), 5)
+    BUNNY_CORE.SAYBIG(320 - BUNNY_CORE.WIDTHOF(T$("game.sub")), y + 58 + SIN(t * 1.4 - 0.6) * 3, T$("game.sub"), BUNNY_CORE.COLOR_OF("text"), 2)
+ENDSUB
+
+' Answers new, load, or "" when the window is closed. LOADED holds the game.
+EXPORT DIM LOADED = NONE
+
+EXPORT FUNC TITLE$()
+    DIM kinds = ["new", "load", "workshop", "options"]
+    DIM st = {"at": 0, "inside": TRUE, "note": ""}
+    DIM h$ = ""
+    LEAVE = ""
+    slot_cache = NONE
+    DO WHILE NOT BUNNY_CORE.QUIT_ASKED
+        BUNNY_PLAY.BEGINFRAME()
+        DRAWLOGO(36)
+        DIM k = 0
+        FOR EACH h$ IN MAP.KEYS(BUNNY_RULES.D{"heroes"})
+            BUNNY_CORE.DRAWCLIP("hero_" + h$ + "_walk", "walk_right", BUNNY_CORE.NOW_MS + k * 90, ((BUNNY_CORE.NOW_MS / 22 + k * 60) MOD 900) - 130, 262, 2)
+            k = k + 1
+        NEXT h$
+        title_at = BUNNY_PLAY.MOVEDCHOICE(title_at, LEN(kinds))
+        DIM c = BUNNY_PLAY.DRAWLIST(SELECT(LAMBDA q$ -> BUNNY_CORE.T$("title." + q$), kinds), 235, 158, 170, title_at)
+        IF c >= 0 THEN title_at = c
+        DIM sure = c >= 0 ORELSE BUNNY_CORE.HIT("ok")
+        BUNNY_PLAY.FINISHFRAME()
+        IF sure THEN
+            Sfx("ok")
+            SWITCH kinds[title_at]
+                CASE "new"
+                    RETURN "new"
+                CASE "load"
+                    LOADED = PickSlot()
+                    IF NOT ISNONE(LOADED) THEN RETURN "load"
+                CASE "workshop"
+                    WORKSHOP
+                CASE "options"
+                    OptionsAlone
+            ENDSWITCH
+        ENDIF
+    LOOP
+    RETURN ""
+ENDFUNC
+
+SUB OptionsAlone()
+    DIM st = {"at": 0, "inside": TRUE}
+    DO
+        BUNNY_PLAY.BEGINFRAME()
+        BUNNY_CORE.PANEL("window", 150, 20, 470, 200)
+        OptionPage(st)
+        st{"inside"} = TRUE
+        DIM leave_now = BUNNY_CORE.HIT("back")
+        BUNNY_PLAY.FINISHFRAME()
+    LOOP UNTIL leave_now ORELSE BUNNY_CORE.QUIT_ASKED
+    Sfx("cancel")
+ENDSUB
+
+FUNC PickSlot()
+    DIM at = 0
+    slot_cache = NONE
+    DO
+        BUNNY_PLAY.BEGINFRAME()
+        at = BUNNY_PLAY.MOVEDCHOICE(at, BUNNY_RULES.D{"game"}{"slots"})
+        BUNNY_CORE.PANEL("window", 85, 46, 470, 244)
+        DrawSlots(100, 62, at, TRUE)
+        DIM c = SlotClicked(100, 62)
+        DIM sure = c >= 0 ORELSE BUNNY_CORE.HIT("ok")
+        DIM leave_now = BUNNY_CORE.HIT("back")
+        IF c >= 0 THEN at = c
+        BUNNY_PLAY.FINISHFRAME()
+        IF sure THEN
+            IF NOT ISNONE(slot_cache[at]) THEN RETURN slot_cache[at]
+            Sfx("locked")
+        ENDIF
+    LOOP UNTIL leave_now ORELSE BUNNY_CORE.QUIT_ASKED
+    Sfx("cancel")
+    RETURN NONE
+ENDFUNC
+
+' All files a visitor can open in the editors, by kind.
+FUNC WorkFiles(kind$)
+    DIM starts = {"sprites": ["hero_*.json", "npc_*.json", "face_*.json", "animal_*.json", "foe_*.json", "icon_*.json", "fx_*.json", "prop_*.json"], "tiles": ["map_*.json", "set_*.json"], "songs": ["song_*.json"]}
+    DIM out = []
+    DIM p$ = ""
+    DIM f$ = ""
+    FOR EACH p$ IN starts{kind$}
+        FOR EACH f$ IN SORT(SELECT(LAMBDA q$ -> PATH.BASENAME$(q$), FILE.LIST(BUNNY_CORE.BASE$() + p$)))
+            PUSH(out, REPLACE$(f$, ".json", ""))
+        NEXT f$
+    NEXT p$
+    RETURN out
+ENDFUNC
+
+EXPORT SUB WORKSHOP()
+    DIM kinds = ["sprites", "tiles", "songs"]
+    DIM kind_n = 0
+    DIM at = 0
+    DIM files = WorkFiles("sprites")
+    DIM k = 0
+    DO
+        BUNNY_PLAY.BEGINFRAME()
+        BUNNY_CORE.GLASS(0, 0, 640, 360, [18, 14, 34], 120)
+        BUNNY_CORE.PANEL("window", 20, 12, 600, 336)
+        BUNNY_CORE.SAY(36, 24, T$("work.title"), BUNNY_CORE.COLOR_OF("mark"))
+        Rows(36, 40, BUNNY_CORE.WRAPPED(T$("work.about"), 560), Ink())
+        DIM was = kind_n
+        kind_n = BUNNY_PLAY.MOVEDCHOICE(kind_n, 3, "left", "right")
+        FOR k = 0 TO 2
+            IF ClickedIn(36 + k * 192, 74, 186, 24) THEN kind_n = k
+            BUNNY_CORE.PANEL(IIF(k = kind_n, "button on", "button"), 36 + k * 192, 74, 186, 24)
+            BUNNY_CORE.SAYMID(129 + k * 192, 81, T$("work." + kinds[k]), Ink())
+        NEXT k
+        IF was <> kind_n THEN
+            files = WorkFiles(kinds[kind_n])
+            at = 0
+        ENDIF
+        at = BUNNY_PLAY.MOVEDCHOICE(at, LEN(files))
+        DIM first = CLAMP(at - 6, 0, MAX([0, LEN(files) - 13]))
+        FOR k = first TO MIN([LEN(files), first + 13]) - 1
+            DIM y = 106 + (k - first) * 17
+            IF ClickedIn(36, y, 290, 17) THEN at = k
+            IF k = at THEN BUNNY_CORE.GLASS(36, y, 290, 16, BUNNY_CORE.COLOR_OF("gold"), 110)
+            DIM mine = BUNNY_CORE.ISMINE(files[k] + ".json") ORELSE BUNNY_CORE.ISMINE(files[k] + ".png")
+            BUNNY_CORE.SAY(42, y + 2, files[k], Ink())
+            BUNNY_CORE.SAYRIGHT(320, y + 2, T$(IIF(mine, "work.mine", "work.orig")), IIF(mine, BUNNY_CORE.COLOR_OF("mark"), Pale()))
+        NEXT k
+        IF LEN(files) > 0 THEN WorkPreview(kinds[kind_n], files[at])
+        DIM leave_now = BUNNY_CORE.HIT("back")
+        DIM sure = BUNNY_CORE.HIT("ok") ORELSE ClickedIn(344, 318, 250, 24)
+        BUNNY_PLAY.FINISHFRAME()
+        IF sure ANDALSO LEN(files) > 0 THEN BackToOriginal(kinds[kind_n], files[at])
+    LOOP UNTIL leave_now ORELSE BUNNY_CORE.QUIT_ASKED
+    Sfx("cancel")
+ENDSUB
+
+DIM preview = ""
+
+SUB WorkPreview(kind$, name$)
+    DIM mine = BUNNY_CORE.ISMINE(name$ + ".json") ORELSE BUNNY_CORE.ISMINE(name$ + ".png")
+    BUNNY_CORE.PANEL("paper", 338, 106, 262, 204)
+    IF kind$ = "sprites" THEN
+        DIM clips = FILTER(LAMBDA q$ -> q$ <> "", MAP.KEYS(BUNNY_CORE.SHEET(name$){"clips"}))
+        IF LEN(clips) = 0 THEN clips = [""]
+        DIM one$ = clips[INT(BUNNY_CORE.NOW_MS / 1600) MOD LEN(clips)]
+        BUNNY_CORE.DRAWCLIP(name$, one$, BUNNY_CORE.NOW_MS MOD 1600, 405, 124, IIF(BUNNY_CORE.SHEET(name$){"w"} > 32, 2, 4))
+        BUNNY_CORE.SAYMID(469, 284, one$, Ink())
+    ELSEIF kind$ = "songs" ANDALSO preview <> name$ THEN
+        BUNNY_SOUND.SONG(REPLACE$(name$, "song_", ""))
+    ELSEIF kind$ = "songs" THEN
+        BUNNY_CORE.SAYMID(469, 200, "♪", BUNNY_CORE.COLOR_OF("mark"))
+    ENDIF
+    preview = name$
+    IF mine THEN
+        BUNNY_CORE.PANEL("button", 344, 318, 250, 24)
+        BUNNY_CORE.SAYMID(469, 325, T$("work.back") + " (" + BUNNY_CORE.KEYNAME$("ok") + ")", Ink())
+    ENDIF
+ENDSUB
+
+' The visitor's file is put aside under another name, not deleted.
+SUB BackToOriginal(kind$, name$)
+    DIM ext$ = ""
+    DIM moved = FALSE
+    FOR EACH ext$ IN [".json", ".png"]
+        IF BUNNY_CORE.ISMINE(name$ + ext$) THEN moved = FILE.MOVE(BUNNY_CORE.HOME$() + name$ + ext$, BUNNY_CORE.HOME$() + "old_" + name$ + ext$, TRUE)
+    NEXT ext$
+    IF moved THEN
+        Sfx("save")
+        BUNNY_CORE.FORGETSHEETS()
+        preview = ""
+    ENDIF
+ENDSUB

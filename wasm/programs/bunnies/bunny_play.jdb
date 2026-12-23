@@ -1,0 +1,603 @@
+' Talks, scenes and small games. A scene is a list of steps from the data
+' files; each step is a line of words, the first one says what to do.
+OPTION "EXPLICIT"
+IMPORT BUNNY_CORE
+IMPORT BUNNY_RULES
+IMPORT BUNNY_SOUND
+IMPORT BUNNY_WORLD
+EXPORT MODULE BUNNY_PLAY
+
+CONST BOX_X = 60
+CONST BOX_Y = 266
+CONST BOX_W = 520
+CONST BOX_H = 84
+
+EXPORT DIM AUTO = FALSE          ' a test plays: every talk goes on by itself
+EXPORT DIM AUTO_PICKS = []       ' what the test chooses, by text id
+EXPORT DIM LOST = FALSE
+DIM hooks = {}                   ' battle and shop, given by the main program
+DIM toasts = []
+DIM stopped = FALSE
+
+EXPORT SUB SETHOOK(name$, f)
+    hooks{name$} = f
+ENDSUB
+
+' ---- frames ----
+
+EXPORT SUB BEGINFRAME()
+    BUNNY_CORE.STARTFRAME()
+    BUNNY_CORE.DRAWSCENE()
+ENDSUB
+
+EXPORT SUB FINISHFRAME()
+    DRAWTOASTS
+    BUNNY_CORE.ENDFRAME()
+ENDSUB
+
+FUNC Over() AS BOOLEAN
+    RETURN BUNNY_CORE.QUIT_ASKED ORELSE LOST
+ENDFUNC
+
+EXPORT SUB WAITFOR(ms)
+    DIM done_at = BUNNY_CORE.NOW_MS + ms
+    IF AUTO THEN done_at = 0
+    DO
+        BEGINFRAME
+        FINISHFRAME
+    LOOP UNTIL BUNNY_CORE.NOW_MS >= done_at ORELSE Over()
+ENDSUB
+
+FUNC Ink()
+    RETURN BUNNY_CORE.COLOR_OF("ink")
+ENDFUNC
+
+' ---- news in the corner ----
+
+EXPORT SUB TOAST(icon_sheet$, icon$, text$)
+    PUSH(toasts, {"sheet": icon_sheet$, "icon": icon$, "text": text$, "since": BUNNY_CORE.NOW_MS + LEN(toasts) * 350})
+ENDSUB
+
+' Tells the player what the rules have done.
+EXPORT SUB SHOWNEWS()
+    DIM one = NONE
+    FOR EACH one IN BUNNY_RULES.TAKENEWS()
+        SWITCH one[0]
+            CASE "item"
+                TOAST("icon_items", one[1], BUNNY_CORE.T$("item." + one[1]) + IIF(one[2] > 1, " x" + STR$(one[2]), ""))
+                BUNNY_SOUND.SFX("chest_find", 0.5, 0.8)
+            CASE "coins"
+                TOAST("icon_ui", "coin", "+" + STR$(one[2]))
+                BUNNY_SOUND.SFX("coin", 0.5, 0.8)
+            CASE "xp"
+                TOAST("icon_ui", "star", "+" + STR$(one[2]) + " " + BUNNY_CORE.T$("ui.xp"))
+            CASE "level"
+                TOAST("icon_ui", "up", BUNNY_CORE.T$("news.level", BUNNY_CORE.T$("name." + one[1]), one[2]))
+                BUNNY_SOUND.JINGLE("j_level")
+            CASE "trait"
+                BUNNY_RULES.S{"traits_open"}{one[1]} = (BUNNY_RULES.S{"traits_open"}{one[1]} ?? 0) + 1
+            CASE "quest"
+                IF NOT (BUNNY_RULES.D{"quests"}{one[1]}{"hidden"} ?? FALSE) THEN
+                    TOAST("icon_ui", "quest", BUNNY_CORE.T$("quest." + one[1]))
+                    BUNNY_SOUND.SFX("quest", 0.5, 0.9)
+                ENDIF
+            CASE "step"
+                TOAST("icon_ui", "quest", BUNNY_CORE.T$("quest." + one[1] + "." + BUNNY_RULES.STEPOF$(one[1])))
+            CASE "done"
+                TOAST("icon_ui", "quest_done", BUNNY_CORE.T$("news.done", BUNNY_CORE.T$("quest." + one[1])))
+                BUNNY_SOUND.SFX("quest_done", 0.5, 1)
+            CASE "join"
+                TOAST("icon_ui", "heart", BUNNY_CORE.T$("news.join", BUNNY_CORE.T$("name." + one[1])))
+        ENDSWITCH
+    NEXT one
+ENDSUB
+
+EXPORT SUB DRAWTOASTS()
+    DIM k = 0
+    DIM y = 10
+    FOR k = 0 TO MIN([5, LEN(toasts)]) - 1
+        DIM one = toasts[k]
+        DIM age = BUNNY_CORE.NOW_MS - one{"since"}
+        IF age > 0 THEN
+            DIM wide = BUNNY_CORE.WIDTHOF(one{"text"}) + 42
+            DIM slide = 1 - MIN([1, age / 180]) + MAX([0, (age - 2900) / 200])
+            DIM x = 632 - wide + slide * (wide + 10)
+            BUNNY_CORE.PANEL("paper", x, y, wide, 28)
+            BUNNY_CORE.ICON(one{"sheet"}, one{"icon"}, x + IIF(one{"sheet"} = "icon_items", 4, 8), y + IIF(one{"sheet"} = "icon_items", 2, 6))
+            BUNNY_CORE.SAY(x + 31, y + 8, one{"text"}, Ink())
+            y = y + 31
+        ENDIF
+    NEXT k
+    toasts = FILTER(LAMBDA q -> BUNNY_CORE.NOW_MS - q{"since"} < 3100, toasts)
+ENDSUB
+
+' ---- the talk box ----
+
+FUNC FaceSheet$(who$)
+    IF who$ = "" THEN RETURN ""
+    RETURN IIF(BUNNY_CORE.THERE("face_" + who$ + ".png"), "face_" + who$, "")
+ENDFUNC
+
+' who is "" for a text that nobody says.
+SUB DrawBox(who$, mood$, rows, letters_shown, done)
+    DIM k = 0
+    DIM face$ = FaceSheet$(who$)
+    DIM text_x = BOX_X + IIF(face$ = "", 20, 92)
+    DIM count = letters_shown
+    BUNNY_CORE.PANEL("window", BOX_X, BOX_Y, BOX_W, BOX_H)
+    IF face$ <> "" THEN
+        BUNNY_CORE.PANEL("slot", BOX_X + 10, BOX_Y + 6, 72, 72)
+        BUNNY_CORE.DRAWCLIP(face$, mood$, 0, BOX_X + 14, BOX_Y + 10 - IIF(done, 0, INT(BUNNY_CORE.NOW_MS / 130) MOD 2))
+    ENDIF
+    IF who$ <> "" THEN
+        DIM name$ = BUNNY_CORE.T$("name." + who$)
+        BUNNY_CORE.PANEL("button", text_x - 8, BOX_Y - 14, BUNNY_CORE.WIDTHOF(name$) + 24, 22)
+        BUNNY_CORE.SAY(text_x + 4, BOX_Y - 9, name$, Ink())
+    ENDIF
+    FOR k = 0 TO LEN(rows) - 1
+        IF count > 0 THEN
+            DIM part$ = LEFTW$(REPLACE$(rows[k], "*", ""), count)
+            BUNNY_CORE.SAYPART(text_x, BOX_Y + 14 + k * 14, rows[k], Ink(), BUNNY_CORE.WIDTHOF(part$) + 1)
+            count = count - LENW(rows[k])
+        ENDIF
+    NEXT k
+    IF done THEN BUNNY_CORE.ICON("icon_ui", "down", BOX_X + BOX_W - 28, BOX_Y + BOX_H - 24 + INT(BUNNY_CORE.NOW_MS / 260) MOD 3)
+ENDSUB
+
+FUNC GoesOn() AS BOOLEAN
+    RETURN BUNNY_CORE.HIT("ok") ORELSE BUNNY_CORE.HIT("back") ORELSE NOT ISNONE(BUNNY_CORE.CLICKED)
+ENDFUNC
+
+' Shows a text letter by letter, page by page, and waits for the key.
+EXPORT SUB SAYTEXT(who$, mood$, text$)
+    DIM wide = BOX_W - IIF(FaceSheet$(who$) = "", 44, 116)
+    DIM page = NONE
+    IF AUTO THEN
+        BEGINFRAME
+        DrawBox(who$, mood$, TAKE(4, BUNNY_CORE.WRAPPED(text$, wide)), 999, TRUE)
+        FINISHFRAME
+        EXITSUB
+    ENDIF
+    BUNNY_SOUND.DUCK(TRUE)
+    FOR EACH page IN CHUNK(BUNNY_CORE.WRAPPED(text$, wide), 4)
+        DIM all_letters = LENW(JOIN(page, ""))
+        DIM letters = []
+        DIM shown = 0
+        DIM voiced = 0
+        letters = -JOIN(page, "")
+        DO
+            BEGINFRAME
+            shown = MIN([all_letters, shown + BUNNY_CORE.SPENT * IIF(BUNNY_CORE.HELD("run"), 140, 48)])
+            IF INT(shown) >= voiced + 2 ANDALSO shown < all_letters THEN
+                voiced = INT(shown)
+                IF who$ <> "" ANDALSO letters[voiced] <> " " THEN BUNNY_SOUND.VOICE(who$, letters[voiced])
+            ENDIF
+            IF GoesOn() THEN
+                IF shown >= all_letters THEN EXITDO
+                shown = all_letters
+            ENDIF
+            DrawBox(who$, mood$, page, INT(shown), shown >= all_letters)
+            FINISHFRAME
+        LOOP UNTIL Over()
+        BUNNY_CORE.ENDFRAME()
+        BUNNY_SOUND.SFX("page", 0.5, 0.4)
+        IF Over() THEN EXITFOR
+    NEXT page
+    BUNNY_SOUND.DUCK(FALSE)
+ENDSUB
+
+' A list to choose from; answers the number, -1 for back.
+EXPORT FUNC CHOOSE(items, x, y, wide, start = 0, can_leave = TRUE)
+    DIM at = start
+    DO
+        BEGINFRAME
+        at = MOVEDCHOICE(at, LEN(items))
+        DIM clicked = DRAWLIST(items, x, y, wide, at)
+        IF clicked >= 0 THEN at = clicked
+        IF clicked >= 0 ORELSE BUNNY_CORE.HIT("ok") THEN
+            BUNNY_SOUND.SFX("ok", 0.5, 0.6)
+            FINISHFRAME
+            RETURN at
+        ENDIF
+        IF can_leave ANDALSO BUNNY_CORE.HIT("back") THEN
+            BUNNY_SOUND.SFX("cancel", 0.5, 0.6)
+            FINISHFRAME
+            RETURN -1
+        ENDIF
+        FINISHFRAME
+    LOOP UNTIL Over()
+    RETURN -1
+ENDFUNC
+
+EXPORT FUNC MOVEDCHOICE(at, n, before$ = "up", after$ = "down")
+    DIM out = at
+    IF n < 1 THEN RETURN 0
+    IF BUNNY_CORE.HIT(before$) THEN out = out - 1
+    IF BUNNY_CORE.HIT(after$) THEN out = out + 1
+    IF out <> at THEN BUNNY_SOUND.SFX("move", 0.5, 0.4)
+    RETURN (out + n) MOD n
+ENDFUNC
+
+' Draws a list in a window; answers the entry that was clicked, or -1.
+EXPORT FUNC DRAWLIST(items, x, y, wide, at)
+    DIM k = 0
+    DIM out = -1
+    DIM c = BUNNY_CORE.CLICKED
+    BUNNY_CORE.PANEL("window", x, y, wide, LEN(items) * 17 + 20)
+    FOR k = 0 TO LEN(items) - 1
+        DIM row_y = y + 10 + k * 17
+        IF k = at THEN
+            BUNNY_CORE.GLASS(x + 8, row_y, wide - 16, 16, BUNNY_CORE.COLOR_OF("gold"), 110)
+            BUNNY_CORE.ICON("icon_ui", "cursor", x + 4 + INT(BUNNY_CORE.NOW_MS / 220) MOD 2, row_y)
+        ENDIF
+        BUNNY_CORE.SAY(x + 24, row_y + 2, items[k], Ink())
+        IF NOT ISNONE(c) THEN
+            IF c[0] > x ANDALSO c[0] < x + wide ANDALSO c[1] >= row_y ANDALSO c[1] < row_y + 17 THEN out = k
+        ENDIF
+    NEXT k
+    RETURN out
+ENDFUNC
+
+' ---- scenes ----
+
+EXPORT SUB SCENENOW(id$)
+    RUNSTEPS(BUNNY_RULES.D{"scenes"}{id$}, "")
+ENDSUB
+
+' The first entry whose condition holds is what a person says now.
+EXPORT SUB TALK(name$, id$)
+    DIM talks = BUNNY_RULES.D{"talk"}
+    DIM list_of = talks{name$} ?? talks{id$}
+    DIM one = NONE
+    IF ISNONE(list_of) THEN EXITSUB
+    FOR EACH one IN list_of
+        IF BUNNY_RULES.HOLDS(one{"when"} ?? "") THEN
+            RUNSTEPS(one{"do"}, name$)
+            EXITSUB
+        ENDIF
+    NEXT one
+ENDSUB
+
+EXPORT SUB RUNSTEPS(list_of, me$)
+    DIM at = 0
+    DIM was = BUNNY_WORLD.FROZEN
+    BUNNY_WORLD.FROZEN = TRUE
+    BUNNY_WORLD.PLAYER{"moving"} = FALSE
+    stopped = FALSE
+    DO WHILE at < LEN(list_of) ANDALSO NOT Over() ANDALSO NOT stopped
+        DIM go$ = DoStep$(REPLACE$(list_of[at], "@", me$))
+        at = at + 1
+        IF go$ <> "" THEN
+            at = FIND_IN_ARRAY(list_of, ":" + go$)
+            IF at < 0 THEN THROW "a scene has no label " + go$
+        ENDIF
+        SHOWNEWS
+    LOOP
+    stopped = FALSE
+    BUNNY_WORLD.FROZEN = was
+ENDSUB
+
+FUNC Who(name$)
+    DIM a = BUNNY_WORLD.ACTOR(name$)
+    IF ISNONE(a) THEN THROW "a scene looks for " + name$
+    RETURN a
+ENDFUNC
+
+' A place by its name, or by columns and rows from the player: "+2,-1".
+FUNC PlaceOf(word$)
+    IF LEFT$(word$, 1) = "+" ORELSE LEFT$(word$, 1) = "-" THEN
+        DIM d = SPLIT(word$, ",")
+        RETURN [BUNNY_WORLD.PLAYER{"x"} + VAL(REPLACE$(d[0], "+", "")) * 16, BUNNY_WORLD.PLAYER{"y"} + VAL(d[1]) * 16]
+    ENDIF
+    DIM a = BUNNY_WORLD.ACTOR(word$)
+    IF NOT ISNONE(a) THEN RETURN [a{"x"}, a{"y"}]
+    DIM o = BUNNY_WORLD.MAPOBJECT(word$)
+    IF ISNONE(o) THEN THROW "a scene looks for the place " + word$
+    RETURN [o{"x"} + (o{"w"} ?? 0) / 2, o{"y"} + (o{"h"} ?? 0) / 2]
+ENDFUNC
+
+' Does one step; answers the label to go to, or "".
+FUNC DoStep$(text$)
+    DIM w = SPLIT(text$, " ")
+    DIM a = NONE
+    DIM p = NONE
+    DIM n = 0
+    SWITCH w[0]
+        CASE "if"
+            DIM cut = INSTR(text$, " then ")
+            IF BUNNY_RULES.HOLDS(MID$(text$, 3, cut - 3)) THEN RETURN DoStep$(MID$(text$, cut + 6))
+        CASE "say"
+            a = BUNNY_WORLD.ACTOR(w[1])
+            IF NOT ISNONE(a) ANDALSO a{"name"} <> BUNNY_WORLD.PLAYER{"name"} ANDALSO a{"kind"} = "person" ANDALSO ISNONE(a{"goal"}) THEN BUNNY_WORLD.TURNTO(a, BUNNY_WORLD.PLAYER{"x"}, BUNNY_WORLD.PLAYER{"y"})
+            SAYTEXT(w[1], w[2], BUNNY_CORE.T$(w[3]))
+        CASE "tell"
+            SAYTEXT("", "", BUNNY_CORE.T$(w[1]))
+        CASE "ask"
+            RETURN Ask$(DROP(1, w))
+        CASE "goto"
+            RETURN w[1]
+        CASE "end"
+            stopped = TRUE
+        CASE "wait"
+            WAITFOR(VAL(w[1]))
+        CASE "walk"
+            a = Who(w[1])
+            p = PlaceOf(w[2])
+            a{"goal"} = p
+            a{"speed"} = 66
+            a{"clip"} = ""
+            WaitForWalk(a)
+        CASE "go"
+            a = Who(w[1])
+            a{"goal"} = PlaceOf(w[2])
+            a{"speed"} = 66
+        CASE "put"
+            a = Who(w[1])
+            p = PlaceOf(w[2])
+            a{"x"} = p[0]
+            a{"y"} = p[1]
+            a{"home"} = p
+        CASE "face"
+            a = Who(w[1])
+            IF FIND_IN_ARRAY(["up", "down", "left", "right"], w[2]) >= 0 THEN
+                a{"face"} = w[2]
+            ELSE
+                p = PlaceOf(w[2])
+                BUNNY_WORLD.TURNTO(a, p[0], p[1])
+            ENDIF
+        CASE "clip"
+            a = Who(w[1])
+            a{"clip"} = IIF(LEN(w) > 2, w[MIN([2, LEN(w) - 1])], "")
+            a{"since"} = BUNNY_CORE.NOW_MS
+        CASE "act"
+            PlayAct(Who(w[1]), w[2])
+        CASE "hide"
+            Who(w[1]){"hidden"} = TRUE
+        CASE "show"
+            Who(w[1]){"hidden"} = FALSE
+        CASE "emote"
+            BUNNY_WORLD.SHOWEMOTE(Who(w[1]), w[2])
+            WAITFOR(550)
+        CASE "look"
+            BUNNY_WORLD.LOOKAT = IIF(w[1] = "off", NONE, PlaceOf(IIF(w[1] = "off", "player", w[1])))
+            WAITFOR(900)
+        CASE "fade"
+            BUNNY_CORE.FADENOW(IIF(w[1] = "out", 1, 0), IIF(AUTO, 0.01, 0.35))
+        CASE "sound"
+            BUNNY_SOUND.SFX(w[1], 0.5, 1)
+        CASE "song"
+            BUNNY_SOUND.SONG(JOIN(DROP(1, w), ""))
+        CASE "jingle"
+            BUNNY_SOUND.JINGLE(w[1])
+        CASE "shake"
+            BUNNY_CORE.SHAKE(VAL(w[1]), VAL(w[2]) / 1000)
+        CASE "reveal"
+            p = PlaceOf(w[2])
+            BUNNY_WORLD.REVEAL(w[1], p[0], p[1])
+            DO
+                BEGINFRAME
+                FINISHFRAME
+            LOOP UNTIL NOT BUNNY_WORLD.REVEALING() ORELSE Over()
+        CASE "follow"
+            BUNNY_WORLD.FOLLOWME(Who(w[1]))
+        CASE "home"
+            DIM done = BUNNY_RULES.EFFECT("add " + w[2] + " " + STR$(BUNNY_WORLD.BRINGHOME(w[1])))
+        CASE "gone"
+            BUNNY_WORLD.TAKE_AWAY(w[1])
+            Who(w[1]){"hidden"} = TRUE
+        CASE "refresh"
+            BUNNY_WORLD.REFRESH()
+        CASE "scene"
+            DIM inner = BUNNY_RULES.D{"scenes"}{w[1]}
+            RUNSTEPS(inner, "")
+        CASE "game"
+            DIM won_it = BUNNY_RULES.EFFECT("flag " + w[2] + IIF(PLAYGAME(w[1]), " 1", " 0"))
+        CASE "shop", "battle", "door", "save", "chapter"
+            DIM f = hooks{w[0]}
+            f(DROP(1, w))
+        DEFAULT
+            IF LEFT$(w[0], 1) <> ":" THEN
+                IF NOT BUNNY_RULES.EFFECT(text$) THEN THROW "a scene has an unknown step: " + text$
+            ENDIF
+    ENDSWITCH
+    RETURN ""
+ENDFUNC
+
+SUB WaitForWalk(a)
+    DIM until_ms = BUNNY_CORE.NOW_MS + 6000
+    IF AUTO THEN
+        a{"x"} = a{"goal"}[0]
+        a{"y"} = a{"goal"}[1]
+        a{"goal"} = NONE
+    ENDIF
+    DO WHILE NOT ISNONE(a{"goal"}) ANDALSO BUNNY_CORE.NOW_MS < until_ms ANDALSO NOT Over()
+        BEGINFRAME
+        ' Heroines are not moved by the world itself.
+        IF a{"kind"} = "hero" THEN BUNNY_WORLD.WALKTOGOAL(a)
+        FINISHFRAME
+    LOOP
+    a{"moving"} = FALSE
+ENDSUB
+
+' Shows a clip of the second sheet of a heroine once.
+SUB PlayAct(a, clip$)
+    DIM was$ = a{"sheet"}
+    DIM sheet$ = REPLACE$(was$, "_walk", "_act")
+    IF NOT BUNNY_CORE.THERE(sheet$ + ".png") THEN sheet$ = was$
+    a{"sheet"} = sheet$
+    a{"clip"} = clip$
+    a{"since"} = BUNNY_CORE.NOW_MS
+    WAITFOR(BUNNY_CORE.CLIPLENGTH(sheet$, clip$))
+    a{"sheet"} = was$
+    a{"clip"} = ""
+ENDSUB
+
+FUNC Ask$(options)
+    DIM texts = SELECT(LAMBDA o$ -> BUNNY_CORE.T$(LEFT$(o$, INSTR(o$, ">"))), options)
+    DIM goals = SELECT(LAMBDA o$ -> MID$(o$, INSTR(o$, ">") + 1), options)
+    DIM ids = SELECT(LAMBDA o$ -> LEFT$(o$, INSTR(o$, ">")), options)
+    DIM k = 0
+    IF AUTO THEN
+        FOR k = 0 TO LEN(ids) - 1
+            IF FIND_IN_ARRAY(AUTO_PICKS, ids[k]) >= 0 THEN RETURN goals[k]
+        NEXT k
+        RETURN goals[0]
+    ENDIF
+    DIM wide = MAX(SELECT(LAMBDA t$ -> BUNNY_CORE.WIDTHOF(t$), texts)) + 44
+    k = CHOOSE(texts, BOX_X + BOX_W - wide, BOX_Y - LEN(texts) * 17 - 26, wide, 0, FALSE)
+    RETURN goals[MAX([0, k])]
+ENDFUNC
+
+' ---- small games ----
+
+EXPORT FUNC PLAYGAME(id$) AS BOOLEAN
+    DIM g = BUNNY_RULES.D{"games"}{id$}
+    IF AUTO THEN RETURN TRUE
+    SWITCH g{"kind"}
+        CASE "sort"
+            RETURN SortGame(g)
+        CASE "notes"
+            RETURN NotesGame(g)
+    ENDSWITCH
+    THROW "unknown kind of game " + g{"kind"}
+ENDFUNC
+
+' Slips of paper go into one of three trays.
+FUNC SortGame(g) AS BOOLEAN
+    DIM cards = SHUFFLE(g{"cards"})
+    DIM done = 0
+    DIM wrong_ms = -9999
+    DIM fly = NONE
+    DIM k = 0
+    DO WHILE done < LEN(cards) ANDALSO NOT Over()
+        BEGINFRAME
+        BUNNY_CORE.GLASS(0, 0, 640, 360, [20, 14, 30], 150)
+        BUNNY_CORE.SAYMID(320, 34, BUNNY_CORE.T$(g{"title"}), BUNNY_CORE.COLOR_OF("gold"))
+        BUNNY_CORE.SAYMID(320, 50, BUNNY_CORE.T$("game.left", LEN(cards) - done), BUNNY_CORE.COLOR_OF("text"))
+        DIM pick = -1
+        FOR k = 0 TO 2
+            DIM bx = 70 + k * 175
+            BUNNY_CORE.PANEL("button", bx, 250, 150, 58)
+            BUNNY_CORE.SAYMID(bx + 75, 262, BUNNY_CORE.T$(g{"bins"}[k]), Ink())
+            BUNNY_CORE.SAYMID(bx + 75, 282, BUNNY_CORE.KEYNAME$(["left", "down", "right"][k]), Ink())
+            IF BUNNY_CORE.HIT(["left", "down", "right"][k]) THEN pick = k
+            IF NOT ISNONE(BUNNY_CORE.CLICKED) THEN
+                IF BUNNY_CORE.CLICKED[0] > bx ANDALSO BUNNY_CORE.CLICKED[0] < bx + 150 ANDALSO BUNNY_CORE.CLICKED[1] > 250 THEN pick = k
+            ENDIF
+        NEXT k
+        FOR k = MIN([3, LEN(cards) - done - 1]) TO 1 STEP -1
+            BUNNY_CORE.PANEL("paper", 200 + k * 5, 100 - k * 4, 240, 92)
+        NEXT k
+        DIM off = 0
+        IF BUNNY_CORE.NOW_MS - wrong_ms < 320 THEN off = SIN((BUNNY_CORE.NOW_MS - wrong_ms) / 18) * 5
+        BUNNY_CORE.PANEL("paper", 200 + off, 100, 240, 92)
+        DIM rows = BUNNY_CORE.WRAPPED(BUNNY_CORE.T$(cards[done][0]), 200)
+        FOR k = 0 TO LEN(rows) - 1
+            BUNNY_CORE.SAY(220 + off, 116 + k * 14, rows[k], Ink())
+        NEXT k
+        IF NOT ISNONE(fly) THEN
+            DIM age = (BUNNY_CORE.NOW_MS - fly[1]) / 200
+            BUNNY_CORE.PANEL("paper", LERP(260, 90 + fly[0] * 175, MIN([1, age])), LERP(120, 250, MIN([1, age])), 112, 40)
+            IF age >= 1 THEN fly = NONE
+        ENDIF
+        IF pick >= 0 THEN
+            IF pick = cards[done][1] THEN
+                fly = [pick, BUNNY_CORE.NOW_MS]
+                done = done + 1
+                BUNNY_SOUND.SFX("page", 0.2 + pick * 0.3, 0.9)
+            ELSE
+                wrong_ms = BUNNY_CORE.NOW_MS
+                BUNNY_SOUND.SFX("miss", 0.5, 0.8)
+            ENDIF
+        ENDIF
+        IF BUNNY_CORE.HIT("back") THEN
+            FINISHFRAME
+            RETURN FALSE
+        ENDIF
+        FINISHFRAME
+    LOOP
+    BUNNY_SOUND.SFX("quest_done", 0.5, 0.8)
+    RETURN NOT Over()
+ENDFUNC
+
+' Four notes in the right order; the clue is somewhere in the world.
+FUNC NotesGame(g) AS BOOLEAN
+    DIM played = []
+    DIM ways = ["left", "up", "down", "right"]
+    DIM k = 0
+    DIM lit = [-9999, -9999, -9999, -9999]
+    DO WHILE NOT Over()
+        BEGINFRAME
+        BUNNY_CORE.PANEL("window", 200, 250, 240, 74)
+        BUNNY_CORE.SAYMID(320, 260, BUNNY_CORE.T$(g{"title"}), Ink())
+        FOR k = 0 TO 3
+            DIM up_by = MAX([0, 6 - (BUNNY_CORE.NOW_MS - lit[k]) / 40])
+            BUNNY_CORE.PANEL(IIF(up_by > 0, "button on", "button"), 226 + k * 48, 280 - up_by, 40, 30)
+            BUNNY_CORE.ICON("icon_ui", ways[k], 238 + k * 48, 287 - up_by)
+            DIM hit_it = BUNNY_CORE.HIT(ways[k])
+            IF NOT ISNONE(BUNNY_CORE.CLICKED) THEN hit_it = hit_it ORELSE (BUNNY_CORE.CLICKED[0] > 226 + k * 48 ANDALSO BUNNY_CORE.CLICKED[0] < 266 + k * 48 ANDALSO BUNNY_CORE.CLICKED[1] > 270)
+            IF hit_it THEN
+                PUSH(played, k)
+                lit[k] = BUNNY_CORE.NOW_MS
+                BUNNY_SOUND.SFX("note" + STR$(k + 1), 0.5, 1)
+            ENDIF
+        NEXT k
+        FOR k = 0 TO LEN(played) - 1
+            BUNNY_CORE.SAY(292 + k * 14, 238, "♪", BUNNY_CORE.COLOR_OF("gold"))
+        NEXT k
+        DIM leave = BUNNY_CORE.HIT("back")
+        FINISHFRAME
+        IF leave THEN RETURN FALSE
+        IF LEN(played) = LEN(g{"answer"}) THEN
+            WAITFOR(500)
+            IF MIN(IIF(played = g{"answer"}, 1, 0)) = 1 THEN RETURN TRUE
+            BUNNY_SOUND.SFX("miss", 0.5, 0.8)
+            RETURN FALSE
+        ENDIF
+    LOOP
+    RETURN FALSE
+ENDFUNC
+
+' ---- turning to things ----
+
+SUB GetThing(props)
+    DIM done = FALSE
+    IF (props{"item"} ?? "") <> "" THEN done = BUNNY_RULES.EFFECT("give " + props{"item"} + " " + STR$(props{"count"} ?? 1))
+    IF (props{"coins"} ?? 0) > 0 THEN done = BUNNY_RULES.EFFECT("coins " + STR$(props{"coins"}))
+ENDSUB
+
+EXPORT SUB USENEAR(near)
+    DIM a = near{"actor"}
+    DIM p = near{"props"}
+    SWITCH near{"type"}
+        CASE "person", "animal", "prop", "spot"
+            IF near{"type"} = "person" THEN
+                a{"goal"} = NONE
+                a{"moving"} = FALSE
+                a{"wait"} = BUNNY_CORE.NOW_MS + 2500
+                BUNNY_WORLD.TURNTO(a, BUNNY_WORLD.PLAYER{"x"}, BUNNY_WORLD.PLAYER{"y"})
+            ENDIF
+            TALK(IIF(MAP.EXISTS(p, "talk"), p{"talk"}, near{"name"}), p{"id"} ?? "")
+        CASE "sign"
+            RUNSTEPS(["sound page", "tell " + p{"text"}], "")
+        CASE "chest"
+            BUNNY_SOUND.SFX("chest_open", 0.5, 1)
+            a{"clip"} = "open"
+            a{"since"} = BUNNY_CORE.NOW_MS
+            BUNNY_WORLD.TAKE_AWAY(near{"name"})
+            WAITFOR(420)
+            GetThing(p)
+            SHOWNEWS
+        CASE "search"
+            IF (p{"text"} ?? "") <> "" THEN RUNSTEPS(["tell " + p{"text"}], "")
+            BUNNY_SOUND.SFX("search", 0.5, 0.8)
+            BUNNY_WORLD.TAKE_AWAY(near{"name"})
+            GetThing(p)
+            SHOWNEWS
+        CASE "dig"
+            BUNNY_SOUND.SFX("dig", 0.5, 1)
+            BUNNY_WORLD.TAKE_AWAY(near{"name"})
+            GetThing(p)
+            SHOWNEWS
+    ENDSWITCH
+ENDSUB

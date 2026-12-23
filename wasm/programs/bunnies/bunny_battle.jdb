@@ -1,0 +1,725 @@
+' Shows a battle: the ground, the figures, what the rules answer as movement,
+' and the choices of the player. All numbers of the battle come from the rules.
+OPTION "EXPLICIT"
+IMPORT BUNNY_CORE
+IMPORT BUNNY_RULES
+IMPORT BUNNY_SOUND
+IMPORT BUNNY_WORLD
+IMPORT BUNNY_PLAY
+EXPORT MODULE BUNNY_BATTLE
+
+DIM fight = NONE
+DIM B = {}                       ' data_battle.json
+DIM looks = []                   ' how each unit is shown
+DIM ground = {}                  ' map name -> picture
+DIM backdrop = -1
+DIM pops = []                    ' jumping numbers and words
+DIM effects = []
+DIM head$ = ""                   ' the line at the top
+DIM active = -1
+DIM aimed = -1
+DIM ring = NONE                  ' [unit, start, ms] of the timing ring
+DIM curtain = 0
+DIM tint = [0, 0, 0, 0]
+DIM hint_seen = FALSE
+
+EXPORT SUB SETBATTLE(content)
+    B = content
+ENDSUB
+
+FUNC Name$(k)
+    RETURN BUNNY_CORE.T$("name." + fight{"units"}[k]{"id"})
+ENDFUNC
+
+FUNC Light()
+    RETURN BUNNY_CORE.COLOR_OF("text")
+ENDFUNC
+
+FUNC Ink()
+    RETURN BUNNY_CORE.COLOR_OF("ink")
+ENDFUNC
+
+' ---- the ground ----
+
+FUNC GroundPicture(name$)
+    IF MAP.EXISTS(ground, name$) THEN RETURN ground{name$}
+    DIM img = GFX.NEWTARGET(640, 368, FALSE)
+    GFX.TARGET img, TRUE
+    CLS 60, 92, 70
+    IF BUNNY_CORE.THERE(name$ + ".json") THEN
+        DIM m = BUNNY_CORE.READ(name$ + ".json")
+        DIM tiles = GFX.LOADIMAGE(BUNNY_CORE.FIND$(m{"tileset"}))
+        DIM l = NONE
+        FOR EACH l IN m{"layers"}
+            DIM alpha = l{"alpha"} ?? 255
+            IF alpha > 0 ANDALSO l{"name"} <> "solid" THEN
+                TILEMAP.CREATE("fight", tiles, l{"data"}, 16, 16)
+                IF alpha >= 255 THEN
+                    TILEMAP.DRAW("fight", 0, 0)
+                ELSE
+                    DIM once = GFX.NEWTARGET(640, 368, FALSE)
+                    GFX.TARGET once, TRUE
+                    TILEMAP.DRAW("fight", 0, 0)
+                    GFX.TARGET img
+                    GFX.DRAWQUAD(once, [0, 640, 640, 0], [0, 0, 368, 368], alpha, "BLEND", 1)
+                ENDIF
+            ENDIF
+        NEXT l
+    ENDIF
+    GFX.TARGET BUNNY_CORE.VIEWIMAGE()
+    ground{name$} = img
+    RETURN img
+ENDFUNC
+
+EXPORT SUB FORGETGROUND()
+    ground = {}
+ENDSUB
+
+' ---- figures ----
+
+FUNC NewLook(u, spot, from_left)
+    DIM sheet$ = IIF(u{"side"} = "hero", "hero_" + u{"id"} + "_battle", "foe_" + u{"id"})
+    RETURN {"sheet": sheet$, "x": spot[0] + IIF(from_left, -180, 180), "y": spot[1], "home": spot, "clip": "", "since": BUNNY_CORE.NOW_MS, "flash": -9999, "shown": u{"hp"}, "seen": 255, "big": u{"boss"}, "goal": spot, "speed": 420, "ghost": []}
+ENDFUNC
+
+FUNC RestClip$(k)
+    DIM u = fight{"units"}[k]
+    IF u{"hp"} <= 0 THEN RETURN "down"
+    IF u{"side"} = "foe" THEN RETURN "idle"
+    IF MAP.EXISTS(u{"states"}, "guard") THEN RETURN "guard"
+    IF u{"hp"} < u{"max"} * 0.25 THEN RETURN "hurt"
+    RETURN "ready"
+ENDFUNC
+
+SUB SetClip(k, clip$)
+    looks[k]{"clip"} = clip$
+    looks[k]{"since"} = BUNNY_CORE.NOW_MS
+ENDSUB
+
+FUNC ClipMs(k, clip$)
+    DIM l = looks[k]
+    RETURN BUNNY_CORE.CLIPLENGTH(IIF(l{"big"}, l{"sheet"} + "_" + B{"boss_parts"}[0], l{"sheet"}), clip$)
+ENDFUNC
+
+SUB DrawUnit(k)
+    DIM l = looks[k]
+    DIM u = fight{"units"}[k]
+    DIM x = INT(l{"x"})
+    DIM y = INT(l{"y"})
+    DIM j = 0
+    IF l{"seen"} <= 0 THEN EXITSUB
+    DIM clip$ = IIF(l{"clip"} = "", RestClip$(k), l{"clip"})
+    DIM ms = BUNNY_CORE.NOW_MS - l{"since"} + IIF(l{"clip"} = "", k * 170, 0)
+    DIM still = MAP.EXISTS(u{"states"}, "sleep")
+    IF still THEN ms = 0
+    BUNNY_CORE.GLASS(x - IIF(l{"big"}, 46, 20), y - 3, IIF(l{"big"}, 92, 40), 6, [20, 16, 44], 90)
+    IF l{"big"} THEN
+        FOR j = 0 TO 3
+            BUNNY_CORE.DRAWCLIP(l{"sheet"} + "_" + B{"boss_parts"}[j], clip$, ms, x - 64 + (j MOD 2) * 64, y - 124 + INT(j / 2) * 64)
+        NEXT j
+    ELSE
+        BUNNY_CORE.DRAWFEET(l{"sheet"}, clip$, ms, x, y)
+    ENDIF
+    ' A blow lights the figure up for a moment.
+    DIM lit = 1 - (BUNNY_CORE.NOW_MS - l{"flash"}) / 160
+    IF lit > 0 THEN BUNNY_WORLD.GLOW("warm", x, y - IIF(l{"big"}, 60, 26), IIF(l{"big"}, 190, 100), 255 * lit)
+    DIM id$ = ""
+    DIM n = 0
+    FOR EACH id$ IN MAP.KEYS(u{"states"})
+        BUNNY_CORE.SAYMID(x, y + 8 + n * 11, BUNNY_CORE.T$("state." + id$), BUNNY_CORE.COLOR_OF(IIF(BUNNY_RULES.D{"rules"}{"states"}{id$}{"bad"} ?? FALSE, "bad", "good")))
+        n = n + 1
+    NEXT id$
+ENDSUB
+
+FUNC TopOf(k)
+    RETURN looks[k]{"y"} - IIF(looks[k]{"big"}, 122, 62)
+ENDFUNC
+
+SUB MoveLooks()
+    DIM k = 0
+    DIM d = BUNNY_CORE.SPENT
+    FOR k = 0 TO LEN(looks) - 1
+        DIM l = looks[k]
+        DIM u = fight{"units"}[k]
+        DIM dx = l{"goal"}[0] - l{"x"}
+        DIM dy = l{"goal"}[1] - l{"y"}
+        DIM far = SQR(dx * dx + dy * dy)
+        DIM go = l{"speed"} * d
+        IF far <= go THEN
+            l{"x"} = l{"goal"}[0]
+            l{"y"} = l{"goal"}[1]
+        ELSE
+            l{"x"} = l{"x"} + dx / far * go
+            l{"y"} = l{"y"} + dy / far * go
+        ENDIF
+        ' The pale part of the bar runs after the real value.
+        l{"shown"} = l{"shown"} + (u{"hp"} - l{"shown"}) * MIN([1, d * 4])
+        IF (u{"hp"} <= 0 ANDALSO u{"side"} = "foe" ORELSE u{"out"} <> "") ANDALSO BUNNY_CORE.NOW_MS - l{"since"} > 700 THEN l{"seen"} = l{"seen"} - 500 * d
+    NEXT k
+ENDSUB
+
+EXPORT SUB DRAWBATTLE()
+    DIM k = 0
+    DIM one = NONE
+    MoveLooks
+    GFX.DRAWIMAGE(backdrop, 0, 0)
+    IF tint[3] > 0 THEN BUNNY_CORE.GLASS(0, 0, 640, 360, INT(TAKE(3, tint)), tint[3] * 0.55)
+    DIM order = FLATTEN(GRADE(SELECT(LAMBDA q -> q{"y"}, looks)))
+    FOR EACH k IN order
+        DrawUnit(k)
+    NEXT k
+    effects = FILTER(LAMBDA e -> BUNNY_CORE.NOW_MS - e{"since"} < e{"ms"}, effects)
+    FOR EACH one IN effects
+        IF MAP.EXISTS(B{"light"}, one{"id"}) THEN BUNNY_WORLD.GLOW(B{"light"}{one{"id"}}, one{"x"}, one{"y"} - 28, 190, 150 * (1 - (BUNNY_CORE.NOW_MS - one{"since"}) / one{"ms"}))
+        BUNNY_CORE.DRAWCLIP("fx_" + one{"id"}, "play", BUNNY_CORE.NOW_MS - one{"since"}, one{"x"} - 32, one{"y"} - 60)
+    NEXT one
+    DrawRing
+    pops = FILTER(LAMBDA p -> BUNNY_CORE.NOW_MS - p{"since"} < 900, pops)
+    FOR EACH one IN pops
+        DIM age = (BUNNY_CORE.NOW_MS - one{"since"}) / 1000
+        IF age > 0 THEN
+            DIM lift = 60 * age - 110 * age * age + ABS(SIN(age * 9)) * 6 * (1 - age)
+            IF one{"times"} = 1 THEN
+                BUNNY_CORE.SAYMID(one{"x"}, one{"y"} - lift, one{"text"}, one{"color"})
+            ELSE
+                BUNNY_CORE.SAYBIG(one{"x"} - BUNNY_CORE.WIDTHOF(one{"text"}) * one{"times"} / 2, one{"y"} - lift, one{"text"}, one{"color"}, one{"times"})
+            ENDIF
+        ENDIF
+    NEXT one
+    DrawPanels
+    IF curtain > 0 THEN BUNNY_CORE.CURTAIN(curtain)
+ENDSUB
+
+SUB DrawRing()
+    IF ISNONE(ring) THEN EXITSUB
+    DIM share = (BUNNY_CORE.NOW_MS - ring[1]) / ring[2]
+    IF share < 0 ORELSE share > 1.25 THEN EXITSUB
+    DIM l = looks[ring[0]]
+    DIM y = INT(l{"y"}) - IIF(l{"big"}, 56, 26)
+    DIM r = INT(18 + 44 * MAX([0, 1 - share]))
+    DIM c = IIF(ABS(share - 1) * ring[2] < B{"timing"}{"window"}, BUNNY_CORE.COLOR_OF("gold"), Light())
+    CIRCLE INT(l{"x"}), y, 18, FALSE, c[0], c[1], c[2]
+    CIRCLE INT(l{"x"}), y, r, FALSE, c[0], c[1], c[2]
+    CIRCLE INT(l{"x"}), y, r + 1, FALSE, c[0], c[1], c[2]
+ENDSUB
+
+SUB DrawPanels()
+    DIM k = 0
+    DIM n = 0
+    FOR k = 0 TO LEN(looks) - 1
+        DIM u = fight{"units"}[k]
+        DIM l = looks[k]
+        IF u{"side"} = "hero" THEN
+            DIM x = 196 + n * 148
+            BUNNY_CORE.PANEL(IIF(k = active, "button on", "button"), x, 306 - IIF(k = active, 4, 0), 142, 50)
+            BUNNY_CORE.SAY(x + 10, 312 - IIF(k = active, 4, 0), Name$(k), Ink())
+            BUNNY_CORE.SAYRIGHT(x + 132, 312 - IIF(k = active, 4, 0), STR$(u{"hp"}) + "/" + STR$(u{"max"}), Ink())
+            RunningBar(x + 10, 326 - IIF(k = active, 4, 0), 122, 8, u{"hp"}, l{"shown"}, u{"max"}, BUNNY_CORE.COLOR_OF(IIF(u{"hp"} < u{"max"} * 0.3, "bad", "good")))
+            BUNNY_CORE.BAR(x + 10, 337 - IIF(k = active, 4, 0), 122, 6, u{"mp"} / MAX([1, u{"maxmp"}]), [92, 150, 236])
+            n = n + 1
+        ELSEIF u{"hp"} > 0 ANDALSO u{"out"} = "" ANDALSO l{"seen"} > 0 THEN
+            IF u{"boss"} THEN
+                BUNNY_CORE.PANEL("button", 170, 30, 300, 30)
+                BUNNY_CORE.SAYMID(320, 33, Name$(k), Ink())
+                RunningBar(182, 46, 276, 9, u{"hp"}, l{"shown"}, u{"max"}, BUNNY_CORE.COLOR_OF("bad"))
+            ELSE
+                RunningBar(INT(l{"x"}) - 18, INT(TopOf(k)) + 2, 36, 5, u{"hp"}, l{"shown"}, u{"max"}, BUNNY_CORE.COLOR_OF("bad"))
+            ENDIF
+        ENDIF
+        IF k = aimed THEN BUNNY_CORE.ICON("icon_ui", "down", INT(l{"x"}) - 8, INT(TopOf(k)) - 16 + INT(BUNNY_CORE.NOW_MS / 160) MOD 3)
+    NEXT k
+    IF head$ <> "" THEN
+        DIM wide = BUNNY_CORE.WIDTHOF(head$) + 40
+        BUNNY_CORE.PANEL("paper", 320 - wide / 2, 4, wide, 26)
+        BUNNY_CORE.SAYMID(320, 11, head$, Ink())
+    ENDIF
+ENDSUB
+
+SUB RunningBar(x, y, w, h, now_v, shown, most, c)
+    BUNNY_CORE.BAR(x, y, w, h, MAX([shown, now_v]) / most, [250, 236, 190])
+    IF now_v > 0 THEN RECT x + 1, y + 1, MAX([1, INT((w - 2) * now_v / most)]), h - 2, TRUE, c[0], c[1], c[2]
+ENDSUB
+
+' ---- time ----
+
+SUB Pause(ms)
+    BUNNY_PLAY.WAITFOR(ms)
+ENDSUB
+
+SUB Jump(k, text$, color$, times, late = 0)
+    PUSH(pops, {"x": looks[k]{"x"} + (RND() * 2 - 1) * 8, "y": TopOf(k) + 14, "text": text$, "color": BUNNY_CORE.RGB(B{"colors"}{color$}), "times": times, "since": BUNNY_CORE.NOW_MS + late})
+ENDSUB
+
+SUB Fx(id$, k)
+    IF id$ = "" THEN EXITSUB
+    PUSH(effects, {"id": id$, "x": INT(looks[k]{"x"}), "y": INT(looks[k]{"y"}) + IIF(looks[k]{"big"}, -30, 0), "since": BUNNY_CORE.NOW_MS, "ms": BUNNY_CORE.CLIPLENGTH("fx_" + id$, "play")})
+ENDSUB
+
+' The ring closes on a figure; TRUE when the key comes as it meets the circle.
+FUNC Timed(k, wait_ms) AS BOOLEAN
+    DIM good = FALSE
+    DIM pressed = FALSE
+    IF BUNNY_PLAY.AUTO THEN
+        Pause(0)
+        RETURN RND() < 0.4
+    ENDIF
+    ring = [k, BUNNY_CORE.NOW_MS + wait_ms, B{"timing"}{"ms"}]
+    DO
+        BUNNY_PLAY.BEGINFRAME()
+        IF NOT pressed ANDALSO (BUNNY_CORE.HIT("ok") ORELSE NOT ISNONE(BUNNY_CORE.CLICKED)) THEN
+            pressed = TRUE
+            good = ABS(BUNNY_CORE.NOW_MS - ring[1] - ring[2]) < B{"timing"}{"window"}
+            IF good THEN
+                BUNNY_SOUND.SFX("crit", 0.5, 0.5)
+                Jump(k, BUNNY_CORE.T$("fight.good"), "crit", 1)
+            ENDIF
+        ENDIF
+        BUNNY_PLAY.FINISHFRAME()
+    LOOP UNTIL BUNNY_CORE.NOW_MS > ring[1] + ring[2] + 60 ORELSE BUNNY_CORE.QUIT_ASKED
+    ring = NONE
+    RETURN good
+ENDFUNC
+
+SUB RunTo(k, x, y, speed)
+    looks[k]{"goal"} = [x, y]
+    looks[k]{"speed"} = speed
+ENDSUB
+
+SUB GoHome(k)
+    RunTo(k, looks[k]{"home"}[0], looks[k]{"home"}[1], 520)
+    looks[k]{"clip"} = ""
+ENDSUB
+
+' ---- what the rules answer, as movement ----
+
+SUB ShowEvents(events)
+    DIM e = NONE
+    DIM blows = 0
+    FOR EACH e IN events
+        IF BUNNY_CORE.QUIT_ASKED THEN EXITSUB
+        SWITCH e{"do"}
+            CASE "blow"
+                blows = blows + 1
+                IF e{"crit"} THEN
+                    Jump(e{"to"}, BUNNY_CORE.T$("fight.crit"), "crit", 1, 120)
+                    BUNNY_CORE.ZOOMTO(B{"zoom"}, looks[e{"to"}]{"x"}, looks[e{"to"}]{"y"} - 30)
+                    BUNNY_CORE.SHAKE(4, 0.25)
+                    BUNNY_SOUND.SFX("crit", looks[e{"to"}]{"x"} / 640, 1)
+                ELSE
+                    BUNNY_CORE.SHAKE(1.5, 0.12)
+                    BUNNY_SOUND.SFX("hit" + STR$(1 + INT(RND() * 3)), looks[e{"to"}]{"x"} / 640, 0.9)
+                ENDIF
+                IF e{"weak"} THEN Jump(e{"to"}, BUNNY_CORE.T$("fight.weak"), "crit", 1, 220)
+                Fx("hit", e{"to"})
+            CASE "hurt"
+                looks[e{"to"}]{"flash"} = BUNNY_CORE.NOW_MS
+                Jump(e{"to"}, STR$(e{"n"}), IIF(e{"how"} = "poison", "poison", "blow"), 2)
+                IF e{"how"} = "poison" THEN Fx("poison", e{"to"})
+                SetClip(e{"to"}, IIF(fight{"units"}[e{"to"}]{"side"} = "foe", "hurt", IIF(MAP.EXISTS(fight{"units"}[e{"to"}]{"states"}, "guard"), "guard", "hurt")))
+                Pause(B{"stop_ms"} + 190)
+                looks[e{"to"}]{"clip"} = ""
+                BUNNY_CORE.ZOOMTO(1, 0, 0)
+            CASE "down"
+                SetClip(e{"to"}, "down")
+                BUNNY_SOUND.SFX("down", 0.5, 1)
+                IF BUNNY_RULES.CHECKOVER$(fight) = "won" THEN
+                    BUNNY_CORE.ZOOMTO(B{"zoom"}, looks[e{"to"}]{"x"}, looks[e{"to"}]{"y"} - 30)
+                    Pause(B{"slow_last"})
+                    BUNNY_CORE.ZOOMTO(1, 0, 0)
+                ENDIF
+                Fx("dust", e{"to"})
+                Pause(300)
+            CASE "healed"
+                IF e{"n"} > 0 THEN Jump(e{"to"}, "+" + STR$(e{"n"}), "heal", 2)
+                Fx("heal", e{"to"})
+                BUNNY_SOUND.SFX("cast_heal", 0.5, 0.6)
+                Pause(240)
+            CASE "mp"
+                Jump(e{"to"}, "+" + STR$(e{"n"}), "mp", 2)
+                Fx("note", e{"to"})
+                Pause(240)
+            CASE "revived"
+                looks[e{"to"}]{"clip"} = ""
+                Jump(e{"to"}, "+" + STR$(e{"n"}), "heal", 2)
+                Fx("level", e{"to"})
+                Pause(500)
+            CASE "state"
+                Jump(e{"to"}, BUNNY_CORE.T$("state." + e{"state"}), IIF(BUNNY_RULES.D{"rules"}{"states"}{e{"state"}}{"bad"} ?? FALSE, "poison", "heal"), 1)
+                IF BUNNY_CORE.THERE("fx_" + e{"state"} + ".png") THEN Fx(e{"state"}, e{"to"})
+                Pause(260)
+            CASE "blocked"
+                Jump(e{"to"}, BUNNY_CORE.T$("fight.blocked"), "mp", 1)
+                BUNNY_SOUND.SFX("guard", 0.5, 1)
+                Pause(280)
+            CASE "skips"
+                Jump(e{"to"}, BUNNY_CORE.T$("fight.sleeps"), "mp", 1)
+                Pause(500)
+            CASE "stolen"
+                head$ = BUNNY_CORE.T$("fight.stolen", BUNNY_CORE.T$("item." + e{"id"}))
+                BUNNY_SOUND.SFX("chest_find", 0.5, 0.8)
+                Pause(700)
+            CASE "phase"
+                BUNNY_SOUND.SFX("king_roar", 0.4, 1)
+                BUNNY_CORE.SHAKE(5, 0.7)
+                SetClip(e{"to"}, "special")
+                Pause(700)
+                looks[e{"to"}]{"clip"} = ""
+            CASE "comes"
+                DIM free = B{"calls"}[(e{"to"}) MOD LEN(B{"calls"})]
+                PUSH(looks, NewLook(fight{"units"}[e{"to"}], free, TRUE))
+                Pause(420)
+            CASE "fled"
+                head$ = BUNNY_CORE.T$("fight.fled")
+                FleeAll
+            CASE "stays"
+                head$ = BUNNY_CORE.T$("fight.stays")
+                Pause(700)
+            CASE "spare"
+                head$ = BUNNY_CORE.T$("fight.spared", Name$(e{"to"}))
+                SetClip(e{"to"}, "move")
+                RunTo(e{"to"}, -60, looks[e{"to"}]{"y"}, 200)
+                Pause(900)
+        ENDSWITCH
+    NEXT e
+ENDSUB
+
+SUB FleeAll()
+    DIM k = 0
+    FOR EACH k IN BUNNY_RULES.STANDING(fight, "hero")
+        RunTo(k, 720, looks[k]{"y"}, 420)
+    NEXT k
+    Pause(700)
+ENDSUB
+
+' ---- turns ----
+
+SUB HeroTurn(k, act)
+    DIM bonus = 1
+    DIM to_k = act{"to"} ?? k
+    DIM sk = NONE
+    DIM near = FALSE
+    DIM r = BUNNY_RULES.D{"rules"}{"damage"}
+    IF act{"do"} = "skill" THEN
+        sk = BUNNY_RULES.SKILL(act{"id"})
+        head$ = BUNNY_CORE.T$("skill." + act{"id"})
+        near = sk{"to"} = "foe" ANDALSO (sk{"stat"} ?? "") <> "mag"
+    ENDIF
+    IF act{"do"} = "attack" ORELSE near THEN
+        RunTo(k, looks[to_k]{"home"}[0] + IIF(looks[to_k]{"big"}, 74, 46), looks[to_k]{"home"}[1] + 1, 620)
+        BUNNY_SOUND.SFX("swing", 0.6, 0.6)
+        IF Timed(to_k, 60) THEN bonus = r{"timed"}
+        SetClip(k, "attack")
+        Pause(ClipMs(k, "attack") * 0.45)
+        Fx(IIF(ISNONE(sk), "slash", (sk ?? {}){"fx"} ?? "slash"), to_k)
+    ELSEIF act{"do"} = "skill" THEN
+        SetClip(k, "cast")
+        BUNNY_SOUND.SFX(CastSound$(sk{"fx"}), looks[k]{"x"} / 640, 1)
+        IF FIND_IN_ARRAY(["hit", "heal", "drain", "cleanse"], sk{"kind"}) >= 0 THEN
+            IF Timed(IIF(sk{"to"} = "foes", BUNNY_RULES.STANDING(fight, "foe")[0], to_k), 0) THEN bonus = r{"timed"}
+        ELSE
+            Pause(ClipMs(k, "cast") * 0.6)
+        ENDIF
+        DIM t = 0
+        FOR EACH t IN IIF(sk{"to"} = "foes", BUNNY_RULES.STANDING(fight, "foe"), IIF(sk{"to"} = "allies", BUNNY_RULES.STANDING(fight, "hero"), [to_k]))
+            Fx(sk{"fx"}, t)
+        NEXT t
+        Pause(180)
+    ELSEIF act{"do"} = "item" THEN
+        head$ = BUNNY_CORE.T$("item." + act{"id"})
+        SetClip(k, "item")
+        Pause(ClipMs(k, "item") * 0.6)
+    ELSEIF act{"do"} = "guard" THEN
+        BUNNY_SOUND.SFX("guard", 0.7, 0.7)
+        Fx("guard", k)
+        Pause(260)
+    ENDIF
+    ShowEvents(BUNNY_RULES.ACTION(fight, k, act, bonus))
+    IF fight{"over"} <> "fled" THEN GoHome(k)
+    Pause(200)
+    head$ = ""
+ENDSUB
+
+FUNC CastSound$(fx$)
+    DIM table = {"heal": "cast_heal", "level": "cast_heal", "stamp": "cast_stamp", "note": "cast_note", "guard": "cast_heal"}
+    RETURN table{fx$} ?? "cast_light"
+ENDFUNC
+
+SUB FoeTurn(k)
+    DIM mv = BUNNY_RULES.FOEMOVE(fight, k)
+    DIM to_k = BUNNY_RULES.FOETARGET(fight)
+    DIM bonus = 1
+    head$ = BUNNY_CORE.T$("fight.uses", Name$(k), BUNNY_CORE.T$("move." + mv{"id"}))
+    IF mv{"kind"} = "hit" THEN
+        SetClip(k, "move")
+        IF NOT looks[k]{"big"} THEN RunTo(k, looks[to_k]{"home"}[0] - 44, looks[to_k]{"home"}[1], 420)
+        IF Timed(to_k, 120) THEN bonus = BUNNY_RULES.D{"rules"}{"damage"}{"guarded"}
+        SetClip(k, "attack")
+        Pause(ClipMs(k, "attack") * 0.4)
+    ELSEIF mv{"kind"} = "hit_all" THEN
+        SetClip(k, "special")
+        BUNNY_CORE.SHAKE(3, 0.6)
+        IF Timed(to_k, 200) THEN bonus = BUNNY_RULES.D{"rules"}{"damage"}{"guarded"}
+        DIM t = 0
+        FOR EACH t IN BUNNY_RULES.STANDING(fight, "hero")
+            Fx(IIF(MAP.EXISTS(mv, "state") ANDALSO mv{"state"} = "grey", "grey", "dust"), t)
+        NEXT t
+    ELSE
+        SetClip(k, "special")
+        Pause(600)
+    ENDIF
+    ShowEvents(BUNNY_RULES.FOEACTION(fight, k, mv, to_k, bonus))
+    IF fight{"units"}[k]{"hp"} > 0 THEN GoHome(k)
+    Pause(260)
+    head$ = ""
+ENDSUB
+
+' ---- choices ----
+
+FUNC PickTarget(side$, can_be_down)
+    DIM pool = BUNNY_RULES.STANDING(fight, side$)
+    DIM k = 0
+    DIM at = 0
+    IF can_be_down THEN pool = FILTER(LAMBDA USE(fight, side$) q -> fight{"units"}[q]{"side"} = side$, IOTA(LEN(fight{"units"}), 0))
+    DO
+        BUNNY_PLAY.BEGINFRAME()
+        at = BUNNY_PLAY.MOVEDCHOICE(at, LEN(pool))
+        at = BUNNY_PLAY.MOVEDCHOICE(at, LEN(pool), "left", "right")
+        aimed = pool[at]
+        head$ = Name$(aimed)
+        DIM sure = BUNNY_CORE.HIT("ok")
+        IF NOT ISNONE(BUNNY_CORE.CLICKED) THEN
+            FOR k = 0 TO LEN(pool) - 1
+                IF ABS(BUNNY_CORE.CLICKED[0] - looks[pool[k]]{"x"}) < IIF(looks[pool[k]]{"big"}, 64, 30) ANDALSO BUNNY_CORE.CLICKED[1] > TopOf(pool[k]) ANDALSO BUNNY_CORE.CLICKED[1] < looks[pool[k]]{"y"} + 8 THEN
+                    at = k
+                    sure = TRUE
+                ENDIF
+            NEXT k
+        ENDIF
+        DIM leave = BUNNY_CORE.HIT("back")
+        BUNNY_PLAY.FINISHFRAME()
+        IF sure ORELSE leave THEN
+            BUNNY_SOUND.SFX(IIF(sure, "ok", "cancel"), 0.5, 0.6)
+            aimed = -1
+            head$ = ""
+            RETURN IIF(sure, pool[at], -1)
+        ENDIF
+    LOOP UNTIL BUNNY_CORE.QUIT_ASKED
+    RETURN pool[0]
+ENDFUNC
+
+FUNC ChooseAct(k)
+    DIM u = fight{"units"}[k]
+    DIM at = 0
+    IF BUNNY_PLAY.AUTO THEN RETURN AutoAct(k)
+    DO
+        DIM spare = FILTER(LAMBDA USE(fight) q -> BUNNY_RULES.SPARABLE(fight{"units"}[q]), BUNNY_RULES.STANDING(fight, "foe"))
+        DIM kinds = ["attack", "skill", "item", "guard"]
+        IF LEN(spare) > 0 THEN PUSH(kinds, "spare")
+        PUSH(kinds, "flee")
+        at = BUNNY_PLAY.CHOOSE(SELECT(LAMBDA q$ -> BUNNY_CORE.T$("fight." + q$), kinds), 12, 350 - LEN(kinds) * 17 - 20, 120, MIN([at, LEN(kinds) - 1]), FALSE)
+        IF BUNNY_CORE.QUIT_ASKED THEN RETURN {"do": "guard"}
+        DIM to_k = -1
+        SWITCH kinds[at]
+            CASE "attack"
+                to_k = PickTarget("foe", FALSE)
+                IF to_k >= 0 THEN RETURN {"do": "attack", "to": to_k}
+            CASE "spare"
+                RETURN {"do": "spare", "to": spare[0]}
+            CASE "guard", "flee"
+                RETURN {"do": kinds[at]}
+            CASE "skill"
+                DIM a = ChooseSkill(k)
+                IF NOT ISNONE(a) THEN RETURN a
+            CASE "item"
+                DIM b_act = ChooseItem()
+                IF NOT ISNONE(b_act) THEN RETURN b_act
+        ENDSWITCH
+    LOOP
+ENDFUNC
+
+FUNC ChooseSkill(k)
+    DIM u = fight{"units"}[k]
+    DIM own = BUNNY_RULES.SKILLSOF(u)
+    DIM names = SELECT(LAMBDA USE(u) id$ -> BUNNY_CORE.T$("skill." + id$) + "  *" + STR$(BUNNY_RULES.COST(u, id$)) + "*", own)
+    IF BUNNY_RULES.MUTED(u) THEN
+        head$ = BUNNY_CORE.T$("fight.muted")
+        Pause(900)
+        head$ = ""
+        RETURN NONE
+    ENDIF
+    DIM n = BUNNY_PLAY.CHOOSE(names, 12, 330 - LEN(own) * 17, 190)
+    IF n < 0 THEN RETURN NONE
+    IF u{"mp"} < BUNNY_RULES.COST(u, own[n]) THEN
+        head$ = BUNNY_CORE.T$("fight.nomp")
+        BUNNY_SOUND.SFX("locked", 0.5, 0.7)
+        Pause(800)
+        head$ = ""
+        RETURN NONE
+    ENDIF
+    DIM sk = BUNNY_RULES.SKILL(own[n])
+    DIM to_k = k
+    IF sk{"to"} = "foe" THEN to_k = PickTarget("foe", FALSE)
+    IF sk{"to"} = "ally" THEN to_k = PickTarget("hero", sk{"kind"} = "revive")
+    IF to_k < 0 THEN RETURN NONE
+    RETURN {"do": "skill", "id": own[n], "to": to_k}
+ENDFUNC
+
+FUNC ChooseItem()
+    DIM own = BUNNY_RULES.BAGLIST(["use"])
+    IF LEN(own) = 0 THEN
+        head$ = BUNNY_CORE.T$("ui.empty")
+        Pause(700)
+        head$ = ""
+        RETURN NONE
+    ENDIF
+    DIM n = BUNNY_PLAY.CHOOSE(SELECT(LAMBDA id$ -> BUNNY_CORE.T$("item." + id$) + " x" + STR$(BUNNY_RULES.AMOUNT(id$)), own), 12, 330 - LEN(own) * 17, 170)
+    IF n < 0 THEN RETURN NONE
+    DIM to_k = PickTarget("hero", FALSE)
+    IF to_k < 0 THEN RETURN NONE
+    RETURN {"do": "item", "id": own[n], "to": to_k}
+ENDFUNC
+
+' How a test plays: heal who is low, otherwise the first skill or a blow.
+FUNC AutoAct(k)
+    DIM u = fight{"units"}[k]
+    DIM id$ = ""
+    DIM friends = BUNNY_RULES.STANDING(fight, "hero")
+    DIM share = SELECT(LAMBDA USE(fight) q -> fight{"units"}[q]{"hp"} / fight{"units"}[q]{"max"}, friends)
+    DIM low = friends[FIND_IN_ARRAY(share, MIN(share))]
+    DIM foe = BUNNY_RULES.STANDING(fight, "foe")[0]
+    IF NOT BUNNY_RULES.MUTED(u) THEN
+        FOR EACH id$ IN BUNNY_RULES.SKILLSOF(u)
+            DIM sk = BUNNY_RULES.SKILL(id$)
+            IF u{"mp"} >= BUNNY_RULES.COST(u, id$) THEN
+                IF sk{"kind"} = "heal" ANDALSO MIN(share) < 0.6 THEN RETURN {"do": "skill", "id": id$, "to": low}
+                IF sk{"kind"} = "hit" THEN RETURN {"do": "skill", "id": id$, "to": foe}
+            ENDIF
+        NEXT id$
+    ENDIF
+    FOR EACH id$ IN BUNNY_RULES.BAGLIST(["use"])
+        IF MIN(share) < 0.4 ANDALSO (BUNNY_RULES.D{"items"}{id$}{"heal"} ?? 0) > 0 THEN RETURN {"do": "item", "id": id$, "to": low}
+    NEXT id$
+    RETURN {"do": "attack", "to": foe}
+ENDFUNC
+
+' ---- a whole battle ----
+
+SUB Curtained(from_share, to_share, ms)
+    DIM start = BUNNY_CORE.NOW_MS
+    DIM share = 0
+    DO
+        BUNNY_CORE.STARTFRAME()
+        share = MIN([1, (BUNNY_CORE.NOW_MS - start) / ms])
+        curtain = from_share + (to_share - from_share) * share
+        BUNNY_CORE.DRAWSCENE()
+        IF ISNONE(fight) THEN BUNNY_CORE.CURTAIN(curtain)
+        BUNNY_PLAY.FINISHFRAME()
+    LOOP UNTIL share >= 1 ORELSE BUNNY_CORE.QUIT_ASKED
+    curtain = to_share
+ENDSUB
+
+' foes: list of [id, level]. Answers won, lost, fled.
+EXPORT FUNC FIGHTNOW$(foes, surprise$)
+    DIM k = 0
+    DIM n_hero = 0
+    DIM n_foe = 0
+    DIM boss = FALSE
+    DIM before = BUNNY_CORE.SCENEFUNC()
+    DIM was_frozen = BUNNY_WORLD.FROZEN
+    BUNNY_WORLD.FROZEN = TRUE
+    tint = BUNNY_WORLD.SKYNOW()
+    fight = NONE
+    BUNNY_SOUND.SFX("reveal", 0.5, 0.5)
+    Curtained(0, 1, 380)
+    backdrop = GroundPicture(BUNNY_WORLD.MAPDATA(){"fight"})
+    fight = BUNNY_RULES.NEWFIGHT(foes, surprise$)
+    looks = []
+    pops = []
+    effects = []
+    active = -1
+    aimed = -1
+    FOR k = 0 TO LEN(fight{"units"}) - 1
+        DIM u = fight{"units"}[k]
+        IF u{"side"} = "hero" THEN
+            PUSH(looks, NewLook(u, B{"heroes"}[n_hero], FALSE))
+            n_hero = n_hero + 1
+        ELSE
+            boss = boss ORELSE u{"boss"}
+            PUSH(looks, NewLook(u, IIF(u{"boss"}, B{"boss"}, B{"foes"}[n_foe]), TRUE))
+            n_foe = n_foe + 1
+        ENDIF
+    NEXT k
+    BUNNY_SOUND.SONG(B{"songs"}{IIF(boss, "boss", "normal")})
+    BUNNY_CORE.SETSCENE(DRAWBATTLE@)
+    Curtained(1, 0, 380)
+    head$ = IIF(surprise$ = "hero", BUNNY_CORE.T$("fight.surprise"), BUNNY_CORE.T$("fight.begin", BUNNY_CORE.T$("name." + foes[0][0])))
+    Pause(900)
+    IF NOT hint_seen THEN
+        hint_seen = TRUE
+        head$ = BUNNY_CORE.T$("fight.timing", BUNNY_CORE.KEYNAME$("ok"))
+        Pause(2200)
+    ENDIF
+    head$ = ""
+    DO
+        DIM turn = BUNNY_RULES.NEXTTURN(fight)
+        ShowEvents(turn[1])
+        IF turn[0] < 0 ORELSE BUNNY_CORE.QUIT_ASKED THEN EXITDO
+        active = turn[0]
+        IF fight{"units"}[active]{"side"} = "hero" THEN
+            RunTo(active, looks[active]{"home"}[0] - 16, looks[active]{"home"}[1], 200)
+            HeroTurn(active, ChooseAct(active))
+        ELSE
+            FoeTurn(active)
+        ENDIF
+        active = -1
+    LOOP UNTIL BUNNY_RULES.CHECKOVER$(fight) <> "" ORELSE BUNNY_CORE.QUIT_ASKED
+    DIM out$ = BUNNY_RULES.CHECKOVER$(fight)
+    IF BUNNY_CORE.QUIT_ASKED THEN RETURN "fled"
+    DIM won = BUNNY_RULES.ENDFIGHT(fight)
+    IF out$ = "won" THEN
+        ShowSpoils(won)
+    ELSEIF out$ = "lost" THEN
+        head$ = BUNNY_CORE.T$("fight.lost")
+        BUNNY_SOUND.JINGLE("j_down")
+        Pause(1800)
+    ENDIF
+    Curtained(0, 1, 300)
+    head$ = ""
+    fight = NONE
+    BUNNY_CORE.SETSCENE(before)
+    BUNNY_WORLD.FROZEN = was_frozen
+    Curtained(1, 0, 300)
+    BUNNY_PLAY.SHOWNEWS()
+    RETURN out$
+ENDFUNC
+
+SUB ShowSpoils(won)
+    DIM k = 0
+    DIM shown = 0
+    DIM kinds = UNIQUE(won{"things"})
+    FOR EACH k IN BUNNY_RULES.STANDING(fight, "hero")
+        SetClip(k, "victory")
+    NEXT k
+    head$ = BUNNY_CORE.T$("fight.won")
+    BUNNY_SOUND.JINGLE("j_win")
+    IF BUNNY_PLAY.AUTO THEN
+        Pause(0)
+        EXITSUB
+    ENDIF
+    DO
+        BUNNY_PLAY.BEGINFRAME()
+        shown = MIN([1, shown + BUNNY_CORE.SPENT * 1.3])
+        BUNNY_CORE.PANEL("paper", 210, 70, 220, 70 + LEN(kinds) * 26)
+        BUNNY_CORE.ICON("icon_ui", "star", 228, 82)
+        BUNNY_CORE.SAY(250, 84, STR$(INT(won{"xp"} * shown)) + " " + BUNNY_CORE.T$("ui.xp"), Ink())
+        BUNNY_CORE.ICON("icon_ui", "coin", 228, 102)
+        BUNNY_CORE.SAY(250, 104, STR$(INT(won{"coins"} * shown)) + " " + BUNNY_CORE.T$("ui.coins"), Ink())
+        FOR k = 0 TO LEN(kinds) - 1
+            BUNNY_CORE.ICON("icon_items", kinds[k], 224, 122 + k * 26)
+            BUNNY_CORE.SAY(252, 128 + k * 26, BUNNY_CORE.T$("item." + kinds[k]) + " x" + STR$(COUNT(won{"things"}, kinds[k])), Ink())
+        NEXT k
+        DIM on_now = shown >= 1 ANDALSO (BUNNY_CORE.HIT("ok") ORELSE NOT ISNONE(BUNNY_CORE.CLICKED))
+        BUNNY_PLAY.FINISHFRAME()
+    LOOP UNTIL on_now ORELSE BUNNY_CORE.QUIT_ASKED
+    head$ = ""
+ENDSUB

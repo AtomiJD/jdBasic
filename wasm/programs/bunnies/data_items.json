@@ -1,0 +1,8 @@
+{"carrot":{"type":"use","price":4,"heal":15},"bread":{"type":"use","price":7,"heal":28},"jam":{"type":"use","price":12,"heal":20,"mp":8},"potion":{"type":"use","price":16,"heal":45},"big_potion":{"type":"use","price":38,"heal":120},"tonic":{"type":"use","price":18,"mp":18},"antidote":{"type":"use","price":9,"cure":true},
+"wood_sword":{"type":"weapon","who":"vally","price":14,"atk":2,"rank":1},"iron_sword":{"type":"weapon","who":"vally","price":46,"atk":6,"rank":2},
+"stamp":{"type":"weapon","who":"moehrchen","price":12,"atk":2,"rank":1},"steel_stamp":{"type":"weapon","who":"moehrchen","price":44,"atk":5,"def":1,"rank":2},
+"wand":{"type":"weapon","who":"hasi","price":14,"mag":2,"rank":1},"star_wand":{"type":"weapon","who":"hasi","price":48,"mag":5,"mp":4,"rank":2},
+"cloth_vest":{"type":"armour","price":10,"def":1,"rank":1},"apron":{"type":"armour","price":18,"def":2,"rank":1},"leather_vest":{"type":"armour","price":36,"def":4,"rank":2},
+"ring":{"type":"trinket","price":40,"mag":2,"mp":4,"rank":2},"lucky_clover":{"type":"trinket","price":32,"spd":2,"luck":8,"rank":2},
+"slime":{"type":"stuff","price":3},"dust":{"type":"stuff","price":2},"flour":{"type":"stuff","price":6},"honey":{"type":"stuff","price":9},
+"ledger":{"type":"key"},"map_blank":{"type":"key"},"key_mill":{"type":"key"},"first_tile":{"type":"key"}}

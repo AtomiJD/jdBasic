@@ -1,0 +1,10 @@
+{"tiles":{"steps":[{"id":"next","until":"flag.chapter2"}],"do":[]},
+"main":{"steps":[
+ {"id":"square","until":"flag.talked_mayor"},{"id":"office","until":"flag.met_moehrchen"},{"id":"receipts","until":"flag.receipts"},
+ {"id":"shop","until":"with.hasi"},{"id":"key","until":"item.key_mill"},{"id":"mill","until":"flag.saw_cellar"},
+ {"id":"king","until":"beaten.king"},{"id":"tile","until":"flag.vale_saved"}],"do":["coins 60","xp 40"]},
+"blobbs":{"steps":[{"id":"field","until":"flag.blobbs_gone"},{"id":"back","until":"flag.blobbs_paid"}],"do":["coins 25","xp 25","give carrot 5"]},
+"chicks":{"steps":[{"id":"collect","until":"flag.chicks_home>=5","count":["flag.chicks_home",5]},{"id":"back","until":"flag.chicks_thanked"}],"do":["coins 10","xp 25","give lucky_clover 1"]},
+"errand":{"steps":[{"id":"buy","until":"item.flour & item.honey"},{"id":"back","until":"flag.errand_done"}],"do":["coins 30","xp 18","give jam 2"]},
+"paper":{"steps":[{"id":"sort","until":"flag.receipts"}],"do":["coins 12","xp 20"]},
+"song":{"hidden":true,"steps":[{"id":"play","until":"flag.scarecrow"}],"do":["xp 30","give ring 1"]}}

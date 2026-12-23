@@ -1,0 +1,48 @@
+' The colours of Three Bunnies: ramps of six tones, dark to light. Every
+' generator takes its colours from here.
+OPTION "EXPLICIT"
+EXPORT MODULE COLORS
+
+DIM words AS MAP = { _
+    "grass": "2B5A3C 3A7A45 4F9A4B 62AA50 83C25C B4DC78", _
+    "leaf": "17343A 1F4D43 2C6B48 40894C 62A752 93C85C", _
+    "blossom": "7A2F5A A8487A D66E9C F09ABA FAC4D4 FFE8EE", _
+    "dirt": "5A3A2E 7A5038 9B6B46 B98A5A CBA06A E8CB94", _
+    "sand": "A8793F C99A55 E0B96F EFD089 F8E3A8 FFF3CC", _
+    "water": "1F3A6E 27569A 2F79BD 3F97D0 74C8E8 D4F5F7", _
+    "stone": "2E3040 464A5C 64697C 878C9C ADB1BB D9DBDC", _
+    "wood": "3B2330 5C3636 84503C AD7346 CF9B5C ECC583", _
+    "snow": "7F97BF A9BFDA CBDBEA E3EDF6 F2F8FC FFFFFF", _
+    "red": "4A1830 7A2438 A93640 CF5545 EA8455 F8BC80", _
+    "blue": "1D2550 2B3F80 3D62AC 5C8BD0 8FBAE8 C8E3F8", _
+    "gold": "7A3F1C B06C22 DDA032 F6CF5A FFF0A8 FFFFFF", _
+    "lava": "4A0F22 8C1C22 CC3B1E F2792A FBBE40 FFF2A8", _
+    "violet": "2A1C48 45306F 684A9C 9472C6 C4A6E6 EBDCF8", _
+    "plaster": "6A5A60 94817A BBA892 DACBAE EEE4CB FBF6E6", _
+    "night": "0E0C18 1A1828 28263A 3A3850 535170 74729A", _
+    "cream": "5C3A38 9A6E58 CFA27C EBCFA4 F8E8CC FFF8EA", _
+    "ash": "4A4250 756B78 A39A9E C9C1BE E4DEDA F7F4F0", _
+    "pink": "6A2440 A83E62 DE6888 F394A6 FBBFC6 FFE4E4", _
+    "mustard": "5E3418 8E5A1E BF8428 DEA53C F0C468 FBE4A4", _
+    "pumpkin": "5A1F1A 94361C CF5A1C F0822A FAA850 FFD694", _
+    "teal": "12323E 1C5058 2C7A78 48A894 80D0B0 C4F0D4"}
+
+' The six tones of a ramp as [red, green, blue, alpha].
+EXPORT FUNC RAMP(id$) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM word$ AS STRING = ""
+    FOR EACH word$ IN SPLIT(words{id$}, " ")
+        DIM d AS ARRAY = SELECT(LAMBDA h$ -> INSTR("0123456789ABCDEF", h$), -word$)
+        PUSH(out, [d[0] * 16 + d[1], d[2] * 16 + d[3], d[4] * 16 + d[5], 255])
+    NEXT word$
+    RETURN out
+ENDFUNC
+
+EXPORT FUNC NAMES() AS ARRAY
+    RETURN MAP.KEYS(words)
+ENDFUNC
+
+' The soft shadow on the ground, the only colour that is not opaque.
+EXPORT FUNC SHADE() AS ARRAY
+    RETURN [16, 14, 40, 80]
+ENDFUNC

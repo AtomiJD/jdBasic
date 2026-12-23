@@ -1,0 +1,27 @@
+' Three Bunnies and the Lost Colours: a role-playing game written in jdBasic.
+' Figures, tiles, maps and songs open in the editors under Tools. A file saved
+' there under its own name takes the place of the one in this folder.
+OPTION "EXPLICIT"
+IMPORT BUNNY_CORE
+IMPORT BUNNY_GAME
+
+DIM folder$ = IIF(OS.GETOS$() = "WEB", "/bunnies/", "")
+DIM own$ = IIF(OS.GETOS$() = "WEB", "/home/user/", "mine/")
+
+SUB OnKey(info)
+    IF NOT info[0]{"repeat"} ORELSE FIND_IN_ARRAY(["Up", "Down", "Left", "Right"], info[0]{"key"}) >= 0 THEN BUNNY_CORE.KEYCAME(info[0]{"key"})
+ENDSUB
+
+SUB OnClick(info)
+    IF info[0] = 1 THEN BUNNY_CORE.CLICKCAME(info[1], info[2])
+ENDSUB
+
+SUB OnQuit(info)
+    BUNNY_CORE.QUITCAME()
+ENDSUB
+
+ON "KEYDOWN" CALL OnKey@
+ON "MOUSEDOWN" CALL OnClick@
+ON "QUIT" CALL OnQuit@
+BUNNY_GAME.PREPARE(folder$, own$, "Three Bunnies")
+BUNNY_GAME.RUNGAME()

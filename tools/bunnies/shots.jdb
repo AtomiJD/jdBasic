@@ -1,0 +1,82 @@
+' Pictures of every window of Three Bunnies, to look at them enlarged.
+'   jdBasic tools/bunnies/shots.jdb <folder with own files> <folder for pictures>
+OPTION "EXPLICIT"
+IMPORT BUNNY_CORE
+IMPORT BUNNY_RULES
+IMPORT BUNNY_WORLD
+IMPORT BUNNY_PLAY
+IMPORT BUNNY_BATTLE
+IMPORT BUNNY_GAME
+IMPORT BUNNY_MENU
+
+DIM args = OS.ARGS()
+DIM own$ AS STRING = args[1]
+DIM shots$ AS STRING = args[2]
+DIM script = []
+DIM frame_n = 0
+DIM behind = NONE
+' Plays a list of [frame, key or picture name] while a window is open. It hangs
+' on the scene behind every window; the picture still holds the last frame then.
+SUB Watched()
+    DIM one = NONE
+    DIM f = behind
+    frame_n = frame_n + 1
+    FOR EACH one IN script
+        IF one[0] = frame_n ANDALSO LEFT$(one[1], 1) = ":" THEN BUNNY_CORE.SNAP(shots$ + MID$(one[1], 1) + ".png")
+    NEXT one
+    f()
+    FOR EACH one IN script
+        IF one[0] = frame_n ANDALSO LEFT$(one[1], 1) <> ":" THEN BUNNY_CORE.PRESS(one[1])
+    NEXT one
+ENDSUB
+
+
+SUB Follow(steps)
+    DIM at = 0
+    DIM w$ = ""
+    script = []
+    frame_n = 0
+    FOR EACH w$ IN steps
+        at = at + IIF(LEFT$(w$, 1) = ":", 4, 6)
+        PUSH(script, [at, w$])
+    NEXT w$
+ENDSUB
+
+BUNNY_CORE.FAST = TRUE
+BUNNY_PLAY.AUTO = TRUE
+RANDOMSEED(5)
+BUNNY_GAME.PREPARE("wasm/programs/bunnies/", own$, "shots")
+BUNNY_MENU.SETTINGS{"language"} = "de"
+BUNNY_MENU.USESETTINGS()
+BUNNY_GAME.SHOWTITLE()
+BUNNY_GAME.BEGINNEW()
+BUNNY_RULES.JOINPARTY("moehrchen")
+BUNNY_RULES.JOINPARTY("hasi")
+DIM id$ = ""
+FOR EACH id$ IN ["quest blobbs", "quest chicks", "xp 90", "give potion 3", "give iron_sword 1", "give ring 1", "give jam 2", "give slime 4", "give key_mill 1", "coins 60", "add chicks_home 3"]
+    DIM ok = BUNNY_RULES.EFFECT(id$)
+NEXT id$
+BUNNY_GAME.HOOKDOOR(["map_vale", "door_shop"])
+BUNNY_WORLD.REFRESH()
+DIM news = BUNNY_RULES.TAKENEWS()
+DIM k = 0
+FOR k = 1 TO 90
+    BUNNY_GAME.GAMEFRAME()
+NEXT k
+BUNNY_PLAY.AUTO = FALSE
+behind = BUNNY_CORE.SCENEFUNC()
+BUNNY_CORE.SETSCENE(Watched@)
+Follow(["map", ":w_party", "down", "ok", "right", "right", ":w_bag", "back", "down", "ok", "right", "right", ":w_skills", "back", "down", ":w_quests", "down", ":w_map", "down", "ok", ":w_save", "back", "down", "ok", ":w_options", "back", "back"])
+BUNNY_MENU.OPENBOOK("party")
+Follow(["map", "ok", "down", "down", "down", "down", "down", "down", "down", "down", ":w_shop", "back", "down", "down", "down", "ok", "map", ":w_haggle", "ok", "map", "back"])
+BUNNY_MENU.OPENSHOP("keeper")
+Follow(["map", "map", "map", "map", ":w_talk1", "map", "map", "map", "map", "map", "map", "map", "map", ":w_talk", "ok", "map", "ok"])
+BUNNY_PLAY.SAYTEXT("moehrchen", "angry", BUNNY_CORE.T$("office.1"))
+Follow(["map", "map", ":w_sort", "back"])
+DIM done = BUNNY_PLAY.PLAYGAME("receipts")
+Follow(["map", "left", "up", ":w_notes", "back"])
+done = BUNNY_PLAY.PLAYGAME("song")
+' Battles draw their own scene, so here a picture is taken by the clock.
+BUNNY_CORE.SETSCENE(behind)
+GFX.CLOSE
+PRINT "done"
