@@ -7,6 +7,11 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
 
 ## New
 
+- **SCENE: own surfaces in GLSL** (#1863): the material `"shader"` takes a
+  `"surface"`, a text with `void surface(inout Surface s)`, and `"values"`, the
+  numbers it reads. The engine adds light, shadows and fog, and the same text
+  runs on the desktop and in the browser. A mistake is a warning with the line
+  of the text. Demo: `jdb/demos/gl/shader_garden.jdb`.
 - **TEXT ... ENDTEXT** (#1863): `TEXT name$` on a line of its own declares a
   string with the lines up to `ENDTEXT` as its value, without escapes. The
   indentation of `ENDTEXT` is taken off each line. `PRETTY` and `jdb-fix`

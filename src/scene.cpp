@@ -156,6 +156,12 @@ scene::Prop prop_for(const std::string& name, const Value& v, const char* fn) {
         }
         return out;
     }
+    if (name == "values" && is_plain_map(v)) {
+        scene::Prop out;
+        out.type = scene::Prop::Values;
+        out.records.push_back(record_of(v, name, fn));
+        return out;
+    }
     // The six paths of a cube map.
     if (name == "files" && v.type == ValueType::ARRAY && v.as_array() && !v.as_array()->elements.empty()) {
         scene::Prop paths;
@@ -238,6 +244,12 @@ Value value_of(const scene::Prop& p) {
             // The keys are the names as they were given.
             Value m = Value::make_object();
             for (const auto& w : p.weights) m.as_object()->set(w.first, Value::make_f64(w.second));
+            return m;
+        }
+        case scene::Prop::Values: {
+            // The keys are the names as they were given.
+            Value m = Value::make_object();
+            for (const auto& field : p.records[0].fields) m.as_object()->set(field.first, value_of(field.second));
             return m;
         }
         case scene::Prop::Records: {

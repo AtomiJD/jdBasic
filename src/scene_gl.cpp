@@ -391,6 +391,9 @@ struct LitProgram {
     GLint u_toon = -1, u_toon_shade = -1, u_toon_rim = -1, u_toon_spot = -1, u_toon_up = -1;
     GLint u_env = -1, u_env_map = -1, u_env_matt = -1;
     GLint u_through = -1;
+    GLint u_time = -1;
+    std::vector<GLint> u_values;  // of a "surface", in the order of its "values"
+    std::string why_not;          // why the "surface" is not drawn; id is 0 then
 };
 
 // The program that draws the line around a mesh: the plain program with the
@@ -539,6 +542,9 @@ struct Context {
     GLint u_map = -1, u_has_map = -1, u_map_uv = -1, u_alpha = -1, u_fog = -1, u_fog_color = -1, u_depth_row = -1;
     GLint u_instanced = -1, u_blend = -1;
     std::unordered_map<uint64_t, LitProgram> lit;
+    // A number for each text of a "surface" with the kinds of its "values".
+    std::unordered_map<std::string, uint64_t> surfaces;
+    uint64_t surfaces_made = 0;
     TintProgram tint_program;
     // Whether see-through casters can colour the light: 0 not yet asked,
     // 1 yes, -1 no, with the reason in tint_why_not.
@@ -899,6 +905,10 @@ std::string log_with_line(const std::string& log, const std::string& source) {
     return log + "\n  line " + std::to_string(wanted) + ": " + source.substr(start, end - start);
 }
 
+// The number of a "surface" as a source text, and what the last compiler or linker said.
+const int kSurfaceText = 7;
+std::string g_shader_log;
+
 GLuint compile_shader(GLenum type, const char* body, const char* fn) {
     GLuint shader = gl.CreateShader(type);
     const std::string source = std::string(kShaderHeader) + body;
@@ -913,6 +923,7 @@ GLuint compile_shader(GLenum type, const char* body, const char* fn) {
         std::vector<char> log((size_t)(len > 0 ? len : 0) + 1, '\0');
         gl.GetShaderInfoLog(shader, len, nullptr, log.data());
         gl.DeleteShader(shader);
+        g_shader_log = log.data();
         fail(fn, "shader compile failed: " + log_with_line(log.data(), source));
     }
     return shader;
@@ -941,6 +952,7 @@ GLuint link_program(const std::string& vertex, const std::string& fragment, cons
         std::vector<char> log((size_t)(len > 0 ? len : 0) + 1, '\0');
         gl.GetProgramInfoLog(program, len, nullptr, log.data());
         gl.DeleteProgram(program);
+        g_shader_log = log.data();
         fail(fn, std::string("shader link failed: ") + log.data());
     }
     return program;
@@ -2669,6 +2681,9 @@ const char* kLitVertexShader =
     "layout(location = 7) in vec3 aColor;\n"
     "uniform vec4 uInstanced;\n"
     "out vec3 vTint;\n"
+    "#ifdef HAS_SURFACE\n"
+    "out vec3 vLocalPlace;\n"
+    "#endif\n"
     // The glow of the material, times the glow of the instance when uInstanced.w is 1.
     "layout(location = 10) in vec3 aGlow;\n"
     "uniform vec3 uEmissive;\n"
@@ -2683,6 +2698,9 @@ const char* kLitVertexShader =
     "    vec3 place = basePlace;\n"
     "    vec3 normal = baseNormal;\n"
     "    // object-space position final\n"
+    "#ifdef HAS_SURFACE\n"
+    "    vLocalPlace = aPosition;\n"
+    "#endif\n"
     "    vTint = vec3(1.0);\n"
     "    vGlow = uEmissive;\n"
     "    if (uInstanced.x > 0.5) {\n"
@@ -3287,6 +3305,29 @@ const char* kLitFragmentShader =
     "#if HAS_METAL_MAP\n"
     "    metal *= texture(uMetalMap, vUv * uMetalUv.xy + uMetalUv.zw).b;\n"
     "#endif\n"
+    "#ifdef HAS_SURFACE\n"
+    "    Surface own;\n"
+    "    own.color = base;\n"
+    "    own.alpha = cover;\n"
+    "    own.emissive = vGlow;\n"
+    "#if HAS_EMISSIVE_MAP\n"
+    "    own.emissive *= texture(uEmissiveMap, vUv * uEmissiveUv.xy + uEmissiveUv.zw).rgb;\n"
+    "#endif\n"
+    "    own.roughness = rough;\n"
+    "    own.metalness = metal;\n"
+    "    own.normal = gNormal;\n"
+    "    own.uv = vUv;\n"
+    "    own.place = vWorldPlace;\n"
+    "    own.local = vLocalPlace;\n"
+    "    own.toCamera = gToCamera;\n"
+    "    surface(own);\n"
+    "    base = max(own.color, vec3(0.0));\n"
+    "    cover = clamp(own.alpha, 0.0, 1.0);\n"
+    "    alpha = mix(1.0, cover, uAlpha.y);\n"
+    "    rough = clamp(own.roughness, 0.0, 1.0);\n"
+    "    metal = clamp(own.metalness, 0.0, 1.0);\n"
+    "    if (dot(own.normal, own.normal) > 0.0) gNormal = normalize(own.normal);\n"
+    "#endif\n"
     "    gAlpha = max(rough * rough, 0.002);\n"
     "    gMirror0 = mix(vec3(0.04), base, metal);\n"
     // The tones: a hemisphere gives the mean of its two colours, a directional
@@ -3428,8 +3469,12 @@ const char* kLitFragmentShader =
     "#if TRANSLUCENT\n"
     "    gMatt += gThrough * uThrough;\n"
     "#endif\n"
+    "#ifdef HAS_SURFACE\n"
+    "    vec3 glow = max(own.emissive, vec3(0.0));\n"
+    "#else\n"
     "    vec3 glow = vGlow;\n"
-    "#if HAS_EMISSIVE_MAP\n"
+    "#endif\n"
+    "#if HAS_EMISSIVE_MAP && !defined(HAS_SURFACE)\n"
     "    glow *= texture(uEmissiveMap, vUv * uEmissiveUv.xy + uEmissiveUv.zw).rgb;\n"
     "#endif\n"
     "#if MATERIAL == 4\n"
@@ -3451,11 +3496,106 @@ const char* kLitFragmentShader =
     "}\n";
 
 // The program for one material kind, a map or none, and the numbers of lights.
-LitProgram& lit_program(Kind material, const GLuint bound[kMapSlots], const char* fn, bool flips = false,
+// A "surface" of the program. Its functions stand behind those of the engine;
+// the names the engine uses for itself are given other ones there.
+const char* const kSurfaceHead =
+    "#define HAS_SURFACE\n"
+    "struct Surface {\n"
+    "    vec3 color;\n"
+    "    float alpha;\n"
+    "    vec3 emissive;\n"
+    "    float roughness;\n"
+    "    float metalness;\n"
+    "    vec3 normal;\n"
+    "    vec2 uv;\n"
+    "    vec3 place;\n"
+    "    vec3 local;\n"
+    "    vec3 toCamera;\n"
+    "};\n"
+    "void surface(inout Surface s);\n"
+    "in vec3 vLocalPlace;\n"
+    "uniform float uTime;\n";
+const char* const kSurfacePicture =
+    "vec4 picture(vec2 uv) {\n"
+    "#if HAS_MAP\n"
+    "    return texture(uMap, uv * uMapUv.xy + uMapUv.zw);\n"
+    "#else\n"
+    "    return vec4(1.0);\n"
+    "#endif\n"
+    "}\n"
+    "#define time uTime\n";
+
+// The text behind the engine's: the values, other names for the engine's own functions, the text itself.
+std::string surface_source(const Object& material) {
+    std::string source = kSurfacePicture;
+    static const std::vector<std::string> own = [] {
+        std::vector<std::string> names;
+        const std::string text = kLitFragmentShader;
+        const auto word = [](char c) { return std::isalnum((unsigned char)c) || c == '_'; };
+        for (const char* kind : {"float ", "vec2 ", "vec3 ", "vec4 ", "void ", "mat3 "})
+            for (size_t at = text.find(kind); at != std::string::npos; at = text.find(kind, at + 1)) {
+                if (at > 0 && text[at - 1] != '\n') continue;
+                size_t from = at + std::strlen(kind), to = from;
+                while (to < text.size() && word(text[to])) to++;
+                const std::string name = text.substr(from, to - from);
+                if (to < text.size() && text[to] == '(' && name != "main" && std::find(names.begin(), names.end(), name) == names.end())
+                    names.push_back(name);
+            }
+        return names;
+    }();
+    static const char* const types[4] = {"float", "vec2", "vec3", "vec4"};
+    for (const std::string& name : own) source += "#undef " + name + "\n#define " + name + " own_" + name + "\n";
+    for (const ShaderValue& v : material.values) {
+        source += "#undef " + v.name + "\n#define " + v.name + " value_" + v.name + "\nuniform " +
+                  types[v.numbers.size() - 1] + " value_" + v.name + ";\n";
+    }
+    return source + "#line 1 " + std::to_string(kSurfaceText) + "\n" + material.surface + "\n";
+}
+
+// What the compiler says about the text of a "surface": the first message that
+// names a place in it, with the line, or the first line of the log.
+std::string surface_complaint(const std::string& log, const std::string& text) {
+    const std::string mark = std::to_string(kSurfaceText);
+    for (size_t at = log.find(mark); at != std::string::npos; at = log.find(mark, at + 1)) {
+        const size_t digits = at + mark.size() + 1;
+        if ((at > 0 && std::isalnum((unsigned char)log[at - 1])) || digits >= log.size() ||
+            (log[digits - 1] != ':' && log[digits - 1] != '(') || !std::isdigit((unsigned char)log[digits])) continue;
+        long line = 0;
+        size_t rest = digits;
+        while (rest < log.size() && std::isdigit((unsigned char)log[rest]) && line < 1000000) line = line * 10 + (log[rest++] - '0');
+        size_t end = std::min(log.find('\n', rest), log.size());
+        while (rest < end && (log[rest] == ')' || log[rest] == ':' || log[rest] == ' ')) rest++;
+        if (rest < end && log[rest] == '(') {  // the column
+            const size_t close = log.find(')', rest);
+            if (close != std::string::npos && close < end) rest = close + 1;
+            while (rest < end && (log[rest] == ':' || log[rest] == ' ')) rest++;
+        }
+        std::string says = log.substr(rest, end - rest);
+        while (!says.empty() && (says.back() == '\r' || says.back() == '\0' || says.back() == ' ')) says.pop_back();
+        size_t from = 0;
+        for (long k = 1; k < line && from != std::string::npos; k++) {
+            from = text.find('\n', from);
+            if (from != std::string::npos) from++;
+        }
+        std::string shown;
+        if (from != std::string::npos && from < text.size()) {
+            shown = text.substr(from, std::min(text.find('\n', from), text.size()) - from);
+            shown.erase(0, std::min(shown.find_first_not_of(" \t"), shown.size()));
+        }
+        return "line " + std::to_string(line) + ": " + says + (shown.empty() ? "" : " - " + shown);
+    }
+    const std::string first = log.substr(0, log.find('\n'));
+    if (text.find("surface") == std::string::npos) return "the text has no void surface(inout Surface s)";
+    return first;
+}
+
+LitProgram& lit_program(const Object& surface, const GLuint bound[kMapSlots], const char* fn, bool flips = false,
                         bool through = false) {
     const bool has_map = bound[ColorMap] != 0;
     const int n_hemi = (int)g_lights.hemi_sky.size() / 3, n_dir = (int)g_lights.dir_color.size() / 3;
     const int n_point = (int)g_lights.point_color.size() / 3, n_spot = (int)g_lights.spot_color.size() / 3;
+    const Kind material = surface.kind;
+    const bool own = material == Kind::Shader && !surface.surface.empty();
     const int kind = material == Kind::Lambert ? 1 : material == Kind::Phong ? 2 : material == Kind::Toon ? 4 : 3;
     // The two lowest bits hold the kind, 0 for toon; bit 26 a program that turns the normals of back faces,
     // bit 27 one that takes the light of an environment, bit 28 one that reads the six faces of a point light,
@@ -3470,9 +3610,19 @@ LitProgram& lit_program(Kind material, const GLuint bound[kMapSlots], const char
                                         (g_asks_cascades ? 1u << 29 : 0u) | (g_asks_sized ? 1u << 30 : 0u) |
                                         (through ? 1u << 31 : 0u)) |
                    (tinted ? 1ull << 32 : 0ull);
+    if (own) {
+        // Bits 33 up hold the number of the "surface".
+        std::string text;
+        for (const ShaderValue& v : surface.values) text += v.name + ' ' + std::to_string(v.numbers.size()) + ' ';
+        text += '\n' + surface.surface;
+        if (g_context.surfaces.size() > 1000) g_context.surfaces.clear();
+        uint64_t& number = g_context.surfaces[text];
+        if (number == 0) number = ++g_context.surfaces_made;
+        key |= number << 33;
+    }
     for (int slot = 0; slot < kMapSlots; slot++) if (bound[slot]) key |= 4ull << slot;
     LitProgram& p = g_context.lit[key];
-    if (p.id != 0) return p;
+    if (p.id != 0 || !p.why_not.empty()) return p;
     const std::string defines =
         "#define MATERIAL " + std::to_string(kind) + "\n#define HAS_MAP " + (has_map ? "1" : "0") +
         "\n#define HAS_EMISSIVE_MAP " + (bound[EmissiveMap] ? "1" : "0") +
@@ -3487,8 +3637,14 @@ LitProgram& lit_program(Kind material, const GLuint bound[kMapSlots], const char
         "\n" + (g_asks_sized ? "#define HAS_SIZE\n" : "") + (tinted ? "#define HAS_TINT\n" : "");
     GLuint id = 0;
     try {
-        id = link_program(kLitVertexShader, defines + kLitFragmentShader, fn);
+        id = own ? link_program(std::string("#define HAS_SURFACE\n") + kLitVertexShader,
+                                defines + kSurfaceHead + kLitFragmentShader + surface_source(surface), fn)
+                 : link_program(kLitVertexShader, defines + kLitFragmentShader, fn);
     } catch (...) {
+        if (own) {
+            p.why_not = surface_complaint(g_shader_log, surface.surface);
+            return p;
+        }
         g_context.lit.erase(key);
         throw;
     }
@@ -3525,6 +3681,11 @@ LitProgram& lit_program(Kind material, const GLuint bound[kMapSlots], const char
     AT(u_toon_up, "uToonUp")
     AT(u_env, "uEnv") AT(u_env_map, "uEnvMap") AT(u_env_matt, "uEnvMatt")
     AT(u_through, "uThrough")
+    if (own) {
+        AT(u_time, "uTime")
+        for (const ShaderValue& v : surface.values)
+            p.u_values.push_back(gl.GetUniformLocation(id, ("value_" + v.name).c_str()));
+    }
     #undef AT
     return p;
 }
@@ -3880,7 +4041,8 @@ void use_morph(MorphSlots& slots, int64_t handle, const Object& mesh, const Obje
 bool reads_slot(const Object& material, int slot) {
     if (material.kind == Kind::Normal) return false;
     if (slot != ColorMap && !is_lit(material.kind)) return false;
-    return (slot != RoughnessMap && slot != MetalnessMap) || material.kind == Kind::Standard;
+    return (slot != RoughnessMap && slot != MetalnessMap) || material.kind == Kind::Standard ||
+           material.kind == Kind::Shader;
 }
 
 void warn_no_picture(int64_t material, int slot, const std::string& file, const std::string& why) {
@@ -4014,7 +4176,18 @@ void draw_mesh(int64_t handle, const Object& mesh, const double world[16], const
     // The faces the material draws; the wireframe and the overdraw view draw both anyway.
     const int side = mode == View::Wireframe || mode == View::Overdraw ? 0 : material->side;
     const bool through = lit_kind && material->translucency > 0;
-    LitProgram* lit = lit_kind ? &lit_program(material->kind, bound, g_drawing_fn, side != 0, through) : nullptr;
+    LitProgram* lit = lit_kind ? &lit_program(*material, bound, g_drawing_fn, side != 0, through) : nullptr;
+    if (lit && lit->id == 0) {
+        lit->last_frame = g_frame;
+        warn(label_of(mesh.material) + ": its \"surface\" is not drawn, " + lit->why_not);
+        lit = nullptr;
+        bound[ColorMap] = checker_texture();
+        glBindTexture(GL_TEXTURE_2D, bound[ColorMap]);
+        gl.BindSampler(0, 0);
+        color[0] = color[1] = color[2] = 1.0f;
+        uv[0][0] = uv[0][1] = 1.0f;
+        uv[0][2] = uv[0][3] = 0.0f;
+    }
     use_program(lit ? lit->id : g_context.program);
     GLint u_map = g_context.u_map, u_map_uv = g_context.u_map_uv, u_alpha = g_context.u_alpha;
     GLint u_instanced = g_context.u_instanced, u_blend = g_context.u_blend;
@@ -4043,6 +4216,21 @@ void draw_mesh(int64_t handle, const Object& mesh, const double world[16], const
             const double share = material->translucency / 255.0;
             gl.Uniform3f(lit->u_through, (GLfloat)(material->translucentcolor[0] * share),
                          (GLfloat)(material->translucentcolor[1] * share), (GLfloat)(material->translucentcolor[2] * share));
+        }
+        if (!lit->u_values.empty() || lit->u_time >= 0) {
+            const GLfloat seconds = (GLfloat)clock_now();
+            gl.Uniform1fv(lit->u_time, 1, &seconds);
+            for (size_t i = 0; i < lit->u_values.size(); i++) {
+                const std::vector<double>& numbers = material->values[i].numbers;
+                GLfloat f[4] = {0, 0, 0, 0};
+                for (size_t k = 0; k < numbers.size(); k++) f[k] = (GLfloat)numbers[k];
+                switch (numbers.size()) {
+                    case 1: gl.Uniform1fv(lit->u_values[i], 1, f); break;
+                    case 2: gl.Uniform2fv(lit->u_values[i], 1, f); break;
+                    case 3: gl.Uniform3fv(lit->u_values[i], 1, f); break;
+                    default: gl.Uniform4fv(lit->u_values[i], 1, f);
+                }
+            }
         }
         if (material->kind == Kind::Toon) {
             const bool own_shade = material->shadecolor.size() == 3;

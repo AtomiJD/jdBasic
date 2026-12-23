@@ -522,6 +522,24 @@ void property_out(std::string& out, int64_t handle, const std::string& p, const 
             out += ']';
             break;
         }
+        case Prop::Values: {
+            out += '{';
+            const auto& fields = v.records[0].fields;
+            for (size_t i = 0; i < fields.size(); i++) {
+                if (i) out += ", ";
+                out += json_text(fields[i].first) + ": ";
+                const Prop& held = fields[i].second;
+                if (held.type == Prop::Number) { number_out(out, held.number, handle, p, fn); continue; }
+                out += '[';
+                for (size_t k = 0; k < held.vector.size(); k++) {
+                    if (k) out += ", ";
+                    number_out(out, held.vector[k], handle, p, fn);
+                }
+                out += ']';
+            }
+            out += '}';
+            break;
+        }
         case Prop::Records: {
             out += '[';
             bool first_record = true;
@@ -796,6 +814,17 @@ Prop prop_of(const Json& v, const std::string& name, const char* fn) {
             if (item.type != Json::Text) fail(fn, "\"files\" must be a list of paths");
             check_picture(name, item, fn);
             p.texts.push_back(item.text);
+        }
+        return p;
+    }
+    if (name == "values" && v.type == Json::Object) {
+        p.type = Prop::Values;
+        p.records.emplace_back();
+        for (const auto& member : v.members) {
+            Prop held;
+            if (member.second.type == Json::Number) { held.type = Prop::Number; held.number = member.second.number; }
+            else if (member.second.type == Json::Numbers) { held.type = Prop::Vector; held.vector = member.second.numbers; }
+            p.records[0].fields.emplace_back(member.first, std::move(held));
         }
         return p;
     }

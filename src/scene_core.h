@@ -13,7 +13,7 @@ namespace scene {
 
 enum class Kind { Scene, Group, Mesh, Perspective, Orthographic, Box, Sphere, Plane, Cylinder, Torus,
                   Geometry, Basic, Normal, Ambient, Hemisphere, Directional, Point, Spot, Lambert, Phong,
-                  Standard, Texture, Emitter, Label, Toon, Lines, Points, Clip };
+                  Standard, Texture, Emitter, Label, Toon, Lines, Points, Clip, Shader };
 
 // What picking keeps between two searches (scene_pick.cpp).
 struct PickTree;
@@ -48,6 +48,16 @@ const size_t kMostMorphVertices = 16000000;
 // and "torus" objects have together, each counted from its segments; a
 // cylinder counts with both ends.
 const size_t kMostShapeVertices = 16000000;
+
+// The most characters of the "surface" of a "shader" and the most of its "values".
+const size_t kMostSurfaceBytes = 65536;
+const size_t kMostShaderValues = 64;
+
+// A number, or two to four, that the text of a "surface" reads by its name.
+struct ShaderValue {
+    std::string name;
+    std::vector<double> numbers;
+};
 
 // A morph target of a "geometry": for each vertex how far it moves, and
 // with `normals` how its normal changes.
@@ -230,6 +240,10 @@ struct Object {
     bool picture_live = true;
     uint64_t picture_edit = 0;
 
+    // a "shader": its GLSL and the numbers that reads
+    std::string surface;
+    std::vector<ShaderValue> values;
+
     // a "geometry": its morph targets, in the order they were made
     std::vector<Morph> morphs;
     // a mesh: the weights of morph targets by their names
@@ -301,7 +315,7 @@ struct Object {
 // Boolean and Text occur; a handle arrives as a Number.
 struct Record;
 struct Prop {
-    enum Type { Number, Vector, Boolean, Text, Handle, Handles, Other, Morphs, Weights, Texts, Records } type = Other;
+    enum Type { Number, Vector, Boolean, Text, Handle, Handles, Other, Morphs, Weights, Texts, Records, Values } type = Other;
     double number = 0;
     bool flag = false;
     std::string text;
@@ -311,7 +325,7 @@ struct Prop {
     std::vector<Morph> morphs;                            // Morphs
     std::vector<std::pair<std::string, double>> weights;  // Weights
     std::vector<std::string> texts;                       // Texts
-    std::vector<Record> records;                          // Records: the tracks of a clip, the animations of a node
+    std::vector<Record> records;                          // Records: the tracks of a clip, the animations of a node; Values: one, the values of a shader
 };
 
 // A map of names and values inside a property.

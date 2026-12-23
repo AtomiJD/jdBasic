@@ -157,6 +157,9 @@ Access access_of(Kind k, const std::string& p) {
             if (one_of(p, {"color", "map", "emissive", "specular", "shininess"})) return Access::ReadWrite;
             if (lit_extra(p)) return Access::ReadWrite;
             break;
+        case Kind::Shader:
+            if (p == "surface" || p == "values") return Access::ReadWrite;
+            [[fallthrough]];
         case Kind::Standard:
             if (one_of(p, {"color", "map", "emissive", "metalness", "roughness", "roughnessmap", "metalnessmap"}))
                 return Access::ReadWrite;
@@ -430,7 +433,7 @@ bool is_light(Kind k) {
            k == Kind::Spot;
 }
 bool is_texture(Kind k) { return k == Kind::Texture; }
-bool is_lit(Kind k) { return k == Kind::Lambert || k == Kind::Phong || k == Kind::Standard || k == Kind::Toon; }
+bool is_lit(Kind k) { return k == Kind::Lambert || k == Kind::Phong || k == Kind::Standard || k == Kind::Toon || k == Kind::Shader; }
 bool is_material(Kind k) { return k == Kind::Basic || k == Kind::Normal || is_lit(k); }
 
 const char* kind_name(Kind k) {
@@ -460,6 +463,7 @@ const char* kind_name(Kind k) {
         case Kind::Basic:        return "basic";
         case Kind::Normal:       return "normal";
         case Kind::Toon:         return "toon";
+        case Kind::Shader:       return "shader";
         case Kind::Lines:        return "lines";
         case Kind::Points:       return "points";
         case Kind::Clip:         return "clip";
@@ -484,7 +488,7 @@ int64_t create(const std::string& kind, const char* fn) {
                                  Kind::Torus, Kind::Geometry, Kind::Basic, Kind::Normal, Kind::Ambient,
                                  Kind::Hemisphere, Kind::Directional, Kind::Point, Kind::Spot, Kind::Lambert,
                                  Kind::Phong, Kind::Standard, Kind::Texture, Kind::Emitter, Kind::Label,
-                                 Kind::Toon, Kind::Lines, Kind::Points, Kind::Clip};
+                                 Kind::Toon, Kind::Lines, Kind::Points, Kind::Clip, Kind::Shader};
     for (Kind k : kinds) {
         if (kind == kind_name(k)) {
             auto o = std::make_unique<Object>();
@@ -936,6 +940,43 @@ void set_map(Object& o, int slot, const std::string& p, const Prop& v, const cha
     use(m.texture, texture);
     m.texture = texture;
     m.path.clear();
+}
+
+// "values" of a "shader": names and one to four numbers for each.
+void set_values(Object& o, const Prop& v, const char* fn) {
+    if (v.type != Prop::Values) fail(fn, "\"values\" needs a map of names and numbers");
+    const std::vector<std::pair<std::string, Prop>> none;
+    const auto& fields = v.records.empty() ? none : v.records[0].fields;
+    if (fields.size() > kMostShaderValues)
+        fail(fn, "\"values\" has at most " + std::to_string(kMostShaderValues) + " entries");
+    std::vector<ShaderValue> values;
+    for (const auto& field : fields) {
+        const std::string& name = field.first;
+        bool good = !name.empty() && name.size() <= 64 && std::isalpha((unsigned char)name[0]) &&
+                    name.find("__") == std::string::npos && name.compare(0, 3, "gl_") != 0;
+        for (char c : name) good = good && (std::isalnum((unsigned char)c) || c == '_');
+        if (!good) fail(fn, "\"values\": " + quoted(name) + " is no name for a value (letters, digits and _, a letter first)");
+        ShaderValue value;
+        value.name = name;
+        if (field.second.type == Prop::Number) value.numbers = {field.second.number};
+        else if (field.second.type == Prop::Vector) value.numbers = field.second.vector;
+        if (value.numbers.empty() || value.numbers.size() > 4 || (field.second.type == Prop::Vector && value.numbers.size() < 2))
+            fail(fn, "\"values\": " + quoted(name) + " needs a number or an array of 2 to 4 numbers");
+        for (double d : value.numbers)
+            if (!std::isfinite(d) || std::fabs(d) > 3.4e38) fail(fn, "\"values\": " + quoted(name) + " has a number that is not finite");
+        values.push_back(std::move(value));
+    }
+    o.values = std::move(values);
+}
+
+Prop values_out(const Object& o) {
+    Prop r;
+    r.type = Prop::Values;
+    r.records.emplace_back();
+    for (const ShaderValue& v : o.values)
+        r.records[0].fields.emplace_back(v.name, v.numbers.size() == 1 ? number_out(v.numbers[0])
+                                                                       : vector_out(v.numbers.data(), v.numbers.size()));
+    return r;
 }
 
 // The picture of the surroundings of a scene: a path, or a "texture" with
@@ -1678,6 +1719,15 @@ void set(int64_t handle, const std::string& p, const Prop& v, const char* fn) {
     if (p == "morph")   { set_morph(o, v, fn); return; }
     if (p == "morphs")  { keep_morphs(o, v, fn); return; }
     if (p == "weights") { set_weights(o, v, fn); return; }
+    if (p == "surface") {
+        if (v.type != Prop::Text) fail(fn, quoted(p) + " needs a string");
+        if (v.text.size() > kMostSurfaceBytes) fail(fn, quoted(p) + " has at most " + std::to_string(kMostSurfaceBytes) + " characters");
+        if (v.text.find('\0') != std::string::npos) fail(fn, quoted(p) + " has a character 0");
+        o.surface = v.text;
+        return;
+    }
+    if (p == "values") { set_values(o, v, fn); return; }
+
     if (p == "geometry")   { use(o.geometry, handle_in(v, p, is_geometry, "geometry", fn)); return; }
     if (p == "material")   { use(o.material, handle_in(v, p, is_material, "material", fn)); return; }
 
@@ -1794,6 +1844,8 @@ Prop get(int64_t handle, const std::string& p, const char* fn) {
         return r;
     }
     if (p == "weights") { Prop r; r.type = Prop::Weights; r.weights = o.weights; return r; }
+    if (p == "surface") return text_out(o.surface);
+    if (p == "values") return values_out(o);
     if (is_geometry(o.kind)) return get_geometry(o, p);
     if (double* triple = triple_of(o, p)) return vector_out(triple, 3);
     Ranged ranged;
@@ -2942,6 +2994,11 @@ std::vector<std::string> own_properties(Kind k) {
                                          "rimcolor", "highlight", "highlightcolor", "highlightsize", "highlightband",
                                          "emissivemap", "normalmap", "normalscale", "opacity", "transparent", "blending",
                                          "alphatest", "side", "translucency", "translucentcolor"};
+        case Kind::Shader: {
+            std::vector<std::string> names = own_properties(Kind::Standard);
+            names.insert(names.begin(), {"surface", "values"});
+            return names;
+        }
         case Kind::Normal:       return {"side"};
         default:                 return {};
     }

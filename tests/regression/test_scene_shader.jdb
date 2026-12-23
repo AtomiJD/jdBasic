@@ -1,0 +1,405 @@
+' The "shader" material of a SCENE: GLSL of the program decides the surface,
+' the engine adds light, shadows and fog. The pictures are drawn with
+' SCENE.SNAPSHOT into a temporary directory and read back pixel by pixel.
+' Needs OPENGL.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM folder$ AS STRING = MKTEMP$("shader")
+MKDIR folder$
+
+' The picture DecodePng read last.
+DIM picW AS INTEGER = 0
+DIM picH AS INTEGER = 0
+DIM picN AS INTEGER = 0
+DIM picPx AS ARRAY = []
+DIM picWhy$ AS STRING = ""
+
+DIM red AS ARRAY = [255, 0, 0]
+DIM green AS ARRAY = [0, 255, 0]
+DIM white AS ARRAY = [255, 255, 255]
+DIM black AS ARRAY = [0, 0, 0]
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB IntCheck(got AS INTEGER, want AS INTEGER, label$)
+    IF got <> want THEN PRINT "  got: "; got; " want: "; want
+    Check(got = want, label$)
+ENDSUB
+
+FUNC PaethOf(a AS INTEGER, b AS INTEGER, c AS INTEGER) AS INTEGER
+    DIM p AS INTEGER = a + b - c
+    DIM pa AS INTEGER = ABS(p - a)
+    DIM pb AS INTEGER = ABS(p - b)
+    DIM pc AS INTEGER = ABS(p - c)
+    IF pa <= pb ANDALSO pa <= pc THEN RETURN a
+    IF pb <= pc THEN RETURN b
+    RETURN c
+ENDFUNC
+
+FUNC Unfilter(raw$, w AS INTEGER, h AS INTEGER, n AS INTEGER) AS ARRAY
+    DIM rowLen AS INTEGER = w * n
+    DIM out AS ARRAY = RESHAPE([0], [rowLen * h])
+    DIM rowNo AS INTEGER
+    DIM i AS INTEGER
+    DIM kindOfRow AS INTEGER
+    DIM src AS INTEGER
+    DIM dst AS INTEGER
+    DIM v AS INTEGER
+    DIM a AS INTEGER
+    DIM b AS INTEGER
+    DIM c AS INTEGER
+    FOR rowNo = 0 TO h - 1
+        src = rowNo * (rowLen + 1)
+        dst = rowNo * rowLen
+        kindOfRow = BYTEAT(raw$, src)
+        FOR i = 0 TO rowLen - 1
+            v = BYTEAT(raw$, src + 1 + i)
+            IF kindOfRow <> 0 THEN
+                a = 0
+                b = 0
+                c = 0
+                IF i >= n THEN a = CINT(out[dst + i - n])
+                IF rowNo > 0 THEN b = CINT(out[dst + i - rowLen])
+                IF i >= n ANDALSO rowNo > 0 THEN c = CINT(out[dst + i - rowLen - n])
+                IF kindOfRow = 1 THEN v = v + a
+                IF kindOfRow = 2 THEN v = v + b
+                IF kindOfRow = 3 THEN v = v + INT((a + b) / 2)
+                IF kindOfRow = 4 THEN v = v + PaethOf(a, b, c)
+                v = v MOD 256
+            ENDIF
+            out[dst + i] = v
+        NEXT i
+    NEXT rowNo
+    RETURN out
+ENDFUNC
+
+FUNC DecodePng(png$) AS BOOLEAN
+    picW = 0
+    picH = 0
+    picN = 0
+    picPx = []
+    picWhy$ = ""
+    DIM total AS INTEGER = LEN(png$)
+    IF total < 57 THEN
+        picWhy$ = "shorter than a PNG"
+        RETURN FALSE
+    ENDIF
+    IF BYTEAT(png$, 0) <> 137 ORELSE BYTEAT(png$, 1) <> 80 ORELSE BYTEAT(png$, 2) <> 78 ORELSE BYTEAT(png$, 3) <> 71 THEN
+        picWhy$ = "no PNG signature"
+        RETURN FALSE
+    ENDIF
+    DIM at AS INTEGER = 8
+    DIM packed$ AS STRING = ""
+    DIM ended AS BOOLEAN = FALSE
+    DIM head AS ARRAY = []
+    DIM bodyLen AS INTEGER = 0
+    DIM tag$ AS STRING = ""
+    DIM bitsPer AS INTEGER = 0
+    DIM colourKind AS INTEGER = 0
+    DIM laced AS INTEGER = 0
+    DO
+        head = UNPACK(">i", png$, at)
+        bodyLen = CINT(head[0])
+        tag$ = MID$(png$, at + 4, 4)
+        IF tag$ = "IHDR" THEN
+            head = UNPACK(">ii", png$, at + 8)
+            picW = CINT(head[0])
+            picH = CINT(head[1])
+            bitsPer = BYTEAT(png$, at + 16)
+            colourKind = BYTEAT(png$, at + 17)
+            laced = BYTEAT(png$, at + 20)
+        ENDIF
+        IF tag$ = "IDAT" THEN packed$ = packed$ + MID$(png$, at + 8, bodyLen)
+        IF tag$ = "IEND" THEN ended = TRUE
+        at = at + 12 + bodyLen
+    LOOP WHILE NOT ended ANDALSO at + 12 <= total
+    IF bitsPer <> 8 ORELSE laced <> 0 THEN
+        picWhy$ = "not an 8-bit picture without interlace"
+        RETURN FALSE
+    ENDIF
+    IF colourKind = 2 THEN picN = 3
+    IF colourKind = 6 THEN picN = 4
+    IF picN = 0 THEN
+        picWhy$ = "neither RGB nor RGBA"
+        RETURN FALSE
+    ENDIF
+    DIM raw$ AS STRING = CODEC.INFLATE$(packed$, "zlib")
+    IF LEN(raw$) <> (picW * picN + 1) * picH THEN
+        picWhy$ = "pixel data of the wrong length"
+        RETURN FALSE
+    ENDIF
+    picPx = Unfilter(raw$, picW, picH, picN)
+    RETURN TRUE
+ENDFUNC
+
+' Draws the scene into picPx.
+SUB Shot(world AS INTEGER, eye AS INTEGER, side AS INTEGER)
+    DIM path$ AS STRING = PATH.JOIN$(folder$, "shot.png")
+    SCENE.SNAPSHOT(world, eye, path$, side, side)
+    IF NOT DecodePng(BINREADER$(path$)) THEN Check(FALSE, "the picture reads: " + picWhy$)
+    KILL path$
+ENDSUB
+
+' Checks the colour of a pixel, row 0 at the top.
+SUB PixelCheck(x AS INTEGER, y AS INTEGER, want AS ARRAY, label$)
+    DIM first AS INTEGER = (y * picW + x) * picN
+    DIM k AS INTEGER
+    DIM ok AS BOOLEAN = first + 2 < LEN(picPx)
+    FOR k = 0 TO 2
+        IF ok THEN ok = ABS(picPx[first + k] - want[k]) <= 3
+    NEXT k
+    IF NOT ok ANDALSO first + 2 < LEN(picPx) THEN
+        PRINT "  got: "; picPx[first]; " "; picPx[first + 1]; " "; picPx[first + 2]; " want: "; want
+    ENDIF
+    Check(ok, label$)
+ENDSUB
+
+FUNC Card(tint AS ARRAY, x AS DOUBLE, y AS DOUBLE, z AS DOUBLE, size AS DOUBLE) AS INTEGER
+    RETURN SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": size, "height": size}), _
+        "material": SCENE.CREATE("basic", {"color": tint}), "position": [x, y, z]})
+ENDFUNC
+
+FUNC FlatEye() AS INTEGER
+    RETURN SCENE.CREATE("orthographic", {"position": [0, 0, 5], "left": -1, "right": 1, "top": 1, "bottom": -1})
+ENDFUNC
+
+' A scene whose picture is filled by one plane with the material.
+FUNC Wall(material AS INTEGER) AS INTEGER
+    DIM world AS INTEGER = SCENE.CREATE("scene")
+    SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 2, "height": 2}), "material": material}))
+    RETURN world
+ENDFUNC
+
+FUNC Refuses(handle AS INTEGER, name$, value AS VARIANT, words$) AS BOOLEAN
+    TRY
+        SCENE.SET(handle, name$, value)
+    CATCH
+        IF INSTR(ERRMSG$, words$) >= 0 THEN RETURN TRUE
+        PRINT "  message: "; ERRMSG$
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+
+FUNC Warning$() AS STRING
+    DIM st AS MAP = SCENE.STATS()
+    IF LEN(st{"warnings"}) = 0 THEN RETURN ""
+    RETURN st{"warnings"}[0]
+ENDFUNC
+
+SUB Properties()
+    DIM m AS INTEGER = SCENE.CREATE("shader")
+    Check(SCENE.GET(m, "surface") = "", "surface starts empty")
+    IntCheck(LEN(MAP.KEYS(SCENE.GET(m, "values"))), 0, "values start empty")
+    SCENE.SET(m, "values", {"Level": 0.5, "shift": [1, 2, 3]})
+    DIM held AS MAP = SCENE.GET(m, "values")
+    Check(held{"Level"} = 0.5 ANDALSO held{"shift"}[2] = 3, "values read back under their names")
+    Check(Refuses(m, "surface", 3, "string"), "surface 3")
+    Check(Refuses(m, "values", 3, "map"), "values 3")
+    Check(Refuses(m, "values", {"a b": 1}, "no name"), "a name with a space")
+    Check(Refuses(m, "values", {"gl_x": 1}, "no name"), "a name that begins with gl_")
+    Check(Refuses(m, "values", {"x": [1]}, "2 to 4"), "an array of one number")
+    Check(Refuses(m, "values", {"x": [1, 2, 3, 4, 5]}, "2 to 4"), "an array of five numbers")
+    Check(Refuses(m, "values", {"x": "red"}, "2 to 4"), "a string as a value")
+    held = SCENE.GET(m, "values")
+    Check(held{"Level"} = 0.5, "a refused write leaves the values")
+    Check(Refuses(SCENE.CREATE("standard"), "surface", "x", "no property"), "a standard material has no surface")
+ENDSUB
+
+SUB Colours()
+    TEXT quarters$
+        // red to the left, green to the right, dark below
+        float shade(float v) { return step(0.5, v); }
+        void surface(inout Surface s) {
+            float reach = shade(s.uv.y);
+            s.color = vec3(0.0);
+            s.emissive = mix(vec3(1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0), shade(s.uv.x)) * reach;
+        }
+    ENDTEXT
+    DIM m AS INTEGER = SCENE.CREATE("shader", {"surface": quarters$})
+    DIM world AS INTEGER = Wall(m)
+    DIM eye AS INTEGER = FlatEye()
+    Shot(world, eye, 32)
+    Check(Warning$() = "", "functions of the program may have names the engine uses: " + Warning$())
+    PixelCheck(8, 8, red, "red at the top left")
+    PixelCheck(24, 8, green, "green at the top right")
+    PixelCheck(8, 24, black, "black below")
+
+    TEXT mixed$
+        void surface(inout Surface s) {
+            s.color = vec3(0.0);
+            s.emissive = tint * level + vec3(0.0, 0.0, fract(time));
+        }
+    ENDTEXT
+    SCENE.SET(m, "surface", mixed$)
+    SCENE.SET(m, "values", {"level": 0.5, "tint": [1, 0, 0]})
+    SCENE.TIME(0)
+    Shot(world, eye, 8)
+    PixelCheck(4, 4, [128, 0, 0], "values reach the text")
+    DIM programs AS INTEGER = SCENE.STATS(){"programs"}
+    SCENE.SET(m, "values", {"level": 1, "tint": [0, 1, 0]})
+    SCENE.TIME(3.5)
+    Shot(world, eye, 8)
+    PixelCheck(4, 4, [0, 255, 128], "other values and the time")
+    IntCheck(SCENE.STATS(){"programs"}, programs, "other numbers make no new program")
+
+    TEXT places$
+        void surface(inout Surface s) {
+            s.color = vec3(0.0);
+            s.emissive = vec3(s.place.x > 2.0 ? 1.0 : 0.0, s.local.x > 2.0 ? 1.0 : 0.0, s.toCamera.z);
+        }
+    ENDTEXT
+    SCENE.SET(m, "surface", places$)
+    SCENE.SET(m, "values", {})
+    SCENE.SET(world, "background", white)
+    DIM kids AS ARRAY = SCENE.GET(world, "children")
+    SCENE.SET(kids[0], "position", [3, 0, 0])
+    SCENE.SET(eye, "position", [3, 0, 5])
+    Shot(world, eye, 8)
+    PixelCheck(4, 4, [255, 0, 255], "place is in the world, local in the mesh, toCamera a direction")
+ENDSUB
+
+' The highest difference between two pictures of a lit ball.
+FUNC BallGap(a AS INTEGER, b AS INTEGER) AS INTEGER
+    DIM world AS INTEGER = SCENE.CREATE("scene", {"background": [30, 40, 50], "fog": "linear", "fogcolor": [90, 90, 90], "fognear": 1, "fogfar": 12})
+    DIM ball AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("sphere", {"radius": 0.8}), "receiveshadow": TRUE, "material": a})
+    SCENE.ADD(world, ball)
+    SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box", {"width": 0.3, "height": 0.3, "depth": 0.3}), "position": [0.5, 0.6, 1.4], _
+        "castshadow": TRUE, "material": SCENE.CREATE("basic")}))
+    SCENE.ADD(world, SCENE.CREATE("directional", {"position": [1, 1.2, 3], "castshadow": TRUE}))
+    SCENE.ADD(world, SCENE.CREATE("ambient", {"intensity": 0.2}))
+    DIM eye AS INTEGER = FlatEye()
+    Shot(world, eye, 64)
+    DIM first AS ARRAY = picPx + 0
+    SCENE.SET(ball, "material", b)
+    Shot(world, eye, 64)
+    RETURN CINT(MAX(ABS(picPx - first)))
+ENDFUNC
+
+SUB Light()
+    TEXT same$
+        void surface(inout Surface s) {
+            s.color = vec3(0.8, 0.4, 0.2);
+            s.roughness = 0.35;
+            s.metalness = 0.6;
+        }
+    ENDTEXT
+    DIM plain AS INTEGER = SCENE.CREATE("standard", {"color": [204, 102, 51], "roughness": 0.35, "metalness": 0.6})
+    DIM own AS INTEGER = SCENE.CREATE("shader", {"surface": same$})
+    Check(BallGap(plain, own) <= 1, "light, shadow and fog fall on it as on a standard material")
+    Check(BallGap(plain, SCENE.CREATE("standard", {"color": [204, 102, 51]})) > 20, "which another roughness changes")
+    Check(BallGap(SCENE.CREATE("shader", {"color": [204, 102, 51], "roughness": 0.35, "metalness": 0.6}), plain) <= 1, "without a text it is a standard material")
+
+    TEXT turned$
+        void surface(inout Surface s) { s.normal = vec3(0.0, 0.0, -3.0); }
+    ENDTEXT
+    DIM world AS INTEGER = Wall(SCENE.CREATE("shader", {"surface": turned$, "roughness": 1}))
+    SCENE.ADD(world, SCENE.CREATE("directional", {"position": [0, 0, 5]}))
+    Shot(world, FlatEye(), 8)
+    PixelCheck(4, 4, black, "a normal turned away from the light")
+ENDSUB
+
+SUB Cover()
+    TEXT halves$
+        void surface(inout Surface s) {
+            s.color = vec3(0.0);
+            s.emissive = vec3(1.0, 0.0, 0.0);
+            s.alpha = s.uv.x < 0.5 ? 0.25 : 1.0;
+        }
+    ENDTEXT
+    DIM m AS INTEGER = SCENE.CREATE("shader", {"surface": halves$, "alphatest": 0.5})
+    DIM world AS INTEGER = Wall(m)
+    SCENE.SET(world, "background", white)
+    Shot(world, FlatEye(), 16)
+    PixelCheck(4, 8, white, "alpha below alphatest is cut out")
+    PixelCheck(12, 8, red, "alpha above it is not")
+    SCENE.SET(m, "alphatest", 0)
+    Shot(world, FlatEye(), 16)
+    PixelCheck(4, 8, red, "alpha does nothing without transparent")
+    SCENE.SET(m, "transparent", TRUE)
+    Shot(world, FlatEye(), 16)
+    PixelCheck(4, 8, [255, 191, 191], "and mixes with it")
+ENDSUB
+
+SUB Mistakes()
+    TEXT wrong$
+        void surface(inout Surface s) {
+            s.color = vec3(1.0);
+            s.colour = vec3(1.0);
+        }
+    ENDTEXT
+    DIM m AS INTEGER = SCENE.CREATE("shader", {"surface": wrong$})
+    DIM world AS INTEGER = Wall(m)
+    Shot(world, FlatEye(), 16)
+    DIM says$ AS STRING = Warning$()
+    PRINT "note: "; says$
+    Check(INSTR(says$, "line 3:") >= 0, "a mistake names its line in the text")
+    Check(INSTR(says$, "s.colour = vec3(1.0);") >= 0, "and shows it")
+    Check(INSTR(says$, "shader " + STR$(m)) >= 0, "and the material")
+    DIM first AS INTEGER = picPx[0]
+    Check(picPx[1] = 0 ANDALSO (first = 0 ORELSE first = 255), "the mesh is drawn as a checker")
+    Shot(world, FlatEye(), 16)
+    Check(Warning$() = says$, "each drawing says it")
+    SCENE.SET(m, "surface", "float only_this() { return 1.0; }")
+    Shot(world, FlatEye(), 16)
+    Check(INSTR(Warning$(), "void surface(inout Surface s)") >= 0, "a text without surface: " + Warning$())
+    SCENE.SET(m, "surface", "void surface(inout Surface s) { s.color = vec3(0.0); s.emissive = vec3(0.0, 1.0, 0.0); }")
+    Shot(world, FlatEye(), 16)
+    Check(Warning$() = "", "a corrected text gives no warning")
+    PixelCheck(8, 8, green, "and is drawn")
+ENDSUB
+
+SUB Files()
+    TEXT kept$
+        // "quoted" \ text
+        void surface(inout Surface s) { s.color = vec3(0.0); s.emissive = tint; }
+    ENDTEXT
+    DIM world AS INTEGER = SCENE.CREATE("group")
+    SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 2, "height": 2}), _
+        "material": SCENE.CREATE("shader", {"surface": kept$, "values": {"tint": [1, 0, 0], "Other": 2}})}))
+    DIM ending$ AS STRING
+    FOR EACH ending$ IN ["json", "glb"]
+        DIM path$ AS STRING = PATH.JOIN$(folder$, "kept." + ending$)
+        SCENE.SAVE(world, path$)
+        DIM back AS INTEGER = SCENE.LOAD(path$)
+        KILL path$
+        DIM kids AS ARRAY = SCENE.GET(back, "children")
+        DIM m AS INTEGER = SCENE.GET(kids[0], "material")
+        Check(SCENE.GET(m, "kind") = "shader" ANDALSO SCENE.GET(m, "surface") = kept$, ending$ + " keeps the text")
+        DIM held AS MAP = SCENE.GET(m, "values")
+        Check(held{"Other"} = 2 ANDALSO held{"tint"}[0] = 1, ending$ + " keeps the values")
+    NEXT
+ENDSUB
+
+IF NOT OS.FEATURE("OPENGL") THEN
+    PRINT "skipped: needs a build with OPENGL"
+ELSE
+    Properties()
+    Files()
+    DIM draws AS BOOLEAN = TRUE
+    TRY
+        Shot(SCENE.CREATE("scene"), FlatEye(), 8)
+    CATCH
+        draws = FALSE
+        PRINT "this machine draws no picture: "; ERRMSG$
+    ENDTRY
+    IF draws THEN
+        Colours()
+        Light()
+        Cover()
+        Mistakes()
+    ENDIF
+ENDIF
+
+RMDIR folder$
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

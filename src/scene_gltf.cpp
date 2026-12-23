@@ -324,8 +324,8 @@ struct Writer {
         const double base[4] = {plain ? 1 : m.color[0] / 255.0, plain ? 1 : m.color[1] / 255.0,
                                 plain ? 1 : m.color[2] / 255.0, plain ? 1 : m.opacity};
         for (const double c : base) finite(c, handle, "color");
-        const double metal = m.kind == Kind::Standard ? m.metalness : 0;
-        const double rough = m.kind == Kind::Standard ? m.roughness : 1;
+        const double metal = m.kind == Kind::Standard || m.kind == Kind::Shader ? m.metalness : 0;
+        const double rough = m.kind == Kind::Standard || m.kind == Kind::Shader ? m.roughness : 1;
         finite(metal, handle, "metalness");
         finite(rough, handle, "roughness");
         std::string out = "{\"pbrMetallicRoughness\": {\"baseColorFactor\": " + numbers_json(base, 4) +
@@ -334,7 +334,7 @@ struct Writer {
             const std::string color_map = texture_info(m, ColorMap, "");
             if (!color_map.empty()) out += ", \"baseColorTexture\": " + color_map;
         }
-        if (m.kind == Kind::Standard) {
+        if (m.kind == Kind::Standard || m.kind == Kind::Shader) {
             const int slot = lookup_of(m, RoughnessMap).file.empty() ? MetalnessMap : RoughnessMap;
             const std::string both = texture_info(m, slot, "");
             if (!both.empty()) out += ", \"metallicRoughnessTexture\": " + both;
