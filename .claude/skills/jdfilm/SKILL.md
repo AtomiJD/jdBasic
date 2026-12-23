@@ -119,9 +119,7 @@ calls `STAGE3D.OPEN` before `SOUND.INIT`, queues its score with SCORE, then
   `"morph"` (named targets with normals), mesh `"weights"`.
 - `SCENE.PRELOAD(scene, camera)` makes shaders and buffers before the clock.
 - `IIF` evaluates both arms; a mixed whole/decimal array literal handed to a
-  FUNC warns under `-c`. Under `-c` keep per-frame code free of nested arrays
-  and of `a[index_array] = v` (#1473). An array stored in an array element is
-  not replaced by a shorter one (#1472): start from fresh lists.
+  FUNC warns under `-c`.
 
 ## Figures
 
@@ -145,7 +143,11 @@ calls `STAGE3D.OPEN` before `SOUND.INIT`, queues its score with SCORE, then
 - **Shadow theatre** - `jdb/films/shadow/film.jdb`: paper wound toward the
   camera with normals to the lamp, four close spots as one lamp, cards placed
   in screen units `k = 6 / (z + 6)`, foils as multiply meshes projected onto
-  the paper, the reveal as an orbit behind the screen. Gaps: #1462, #1463, #1464.
+  the paper, the reveal as an orbit behind the screen. The film predates three
+  engine features a new one uses instead: material `"translucency"` with
+  `"translucentcolor"` for a backlit sheet, light `"lightsize"` for shadows that
+  soften with the distance of the card, and see-through casters
+  (`"transparent"` `TRUE`) that colour the light as foils do.
 - **Pop-up book** - `jdb/films/popup/film.jdb`: every piece driven only by the
   angle between its two pages. In a book that opens to 180 degrees only a tent
   across the fold stands alone (`a + l1 = c + l2`, l1 and l2 longer than a and
