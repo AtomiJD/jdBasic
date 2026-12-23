@@ -1,0 +1,217 @@
+' Looks at the scores: notes against their chords, clashes between the voices,
+' ranges, leaps, density and loudness of each part, and a note roll as a picture.
+'   jdBasic tools/bunnies/gen_songs_look.jdb <id> [roll] [energy]
+' "roll" writes tmp/bunnies/music/roll_<id>.png, "energy" renders the parts.
+OPTION "EXPLICIT"
+IMPORT GEN_SONGS_LIB, GEN_SONGS_SOUNDS, GEN_SONGS_VALE, GEN_SONGS_ROOMS, GEN_SONGS_FIGHT, GEN_SONGS_TITLE, RASTER
+
+DIM source$ AS STRING = TXTREADER$("wasm/programs/tools/music.jdb")
+EXECUTE LEFT$(source$, INSTR(source$, "' ---- start ----"))
+
+CONST LETTERS = "c c#d ebe f f#g aba bbb "
+DIM scores AS ARRAY = [GEN_SONGS_TITLE.TITLE(), GEN_SONGS_VALE.DAY(), GEN_SONGS_VALE.NIGHT(), GEN_SONGS_ROOMS.ROOMS(), GEN_SONGS_FIGHT.BATTLE(), GEN_SONGS_FIGHT.KING(), _
+    GEN_SONGS_TITLE.LEVELUP(), GEN_SONGS_TITLE.FOUND(), GEN_SONGS_TITLE.REST(), GEN_SONGS_TITLE.DOWN(), GEN_SONGS_TITLE.WON()]
+DIM args AS ARRAY = DROP(1, OS.ARGS())
+DIM work AS MAP = {}
+DIM names AS ARRAY = ["drums", "bass", "chords", "lead", "second", "arp", "colour", "extra"]
+DIM found AS INTEGER = 0
+
+FUNC Name$(n AS INTEGER) AS STRING
+    RETURN TRIM$(MID$(LETTERS, (n MOD 12) * 2, 2)) + STR$(INT(n / 12) - 1)
+ENDFUNC
+
+' The sounding notes of a track: [step, length, pitches, loudness].
+FUNC Notes(cells AS ARRAY, loud AS ARRAY) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(cells) - 1
+        IF cells[k] = "-" THEN
+            out[LEN(out) - 1][1] = out[LEN(out) - 1][1] + 1
+        ELSEIF cells[k] <> "" THEN
+            PUSH(out, [k, 1, SELECT(LAMBDA w$ -> VAL(w$), SPLIT(cells[k], " ")), loud[k]])
+        ENDIF
+    NEXT k
+    RETURN out
+ENDFUNC
+
+FUNC ChordAtStep(harm AS ARRAY, k AS INTEGER) AS MAP
+    DIM h AS ARRAY = []
+    FOR EACH h IN harm
+        IF k >= h[0] ANDALSO k < h[0] + h[1] THEN RETURN h[2]
+    NEXT h
+    RETURN {}
+ENDFUNC
+
+FUNC InChord(chord AS MAP, n AS INTEGER) AS BOOLEAN
+    DIM tone AS INTEGER = 0
+    IF n MOD 12 = chord{"low"} THEN RETURN TRUE
+    FOR EACH tone IN chord{"tones"}
+        IF (chord{"root"} + tone) MOD 12 = n MOD 12 THEN RETURN TRUE
+    NEXT tone
+    RETURN FALSE
+ENDFUNC
+
+SUB Say(text$)
+    PRINT "    "; text$
+    found = found + 1
+ENDSUB
+
+SUB LookAt(score AS MAP)
+    DIM scale_tones AS ARRAY = EVAL("TonesOf(""" + score{"scale"} + """)")
+    DIM p AS INTEGER = 0
+    DIM t AS INTEGER = 0
+    DIM u AS INTEGER = 0
+    DIM k AS INTEGER = 0
+    DIM n AS INTEGER = 0
+    PRINT "== "; score{"id"}; " =="
+    FOR p = 0 TO LEN(score{"patterns"}) - 1
+        DIM pattern AS MAP = score{"patterns"}[p]
+        DIM size AS INTEGER = work{"patterns"}[p]{"len"}
+        DIM harm AS ARRAY = GEN_SONGS_LIB.HARMONY(pattern{"harm"})
+        DIM rows AS ARRAY = []
+        DIM summary$ AS STRING = ""
+        FOR t = 0 TO 7
+            DIM row AS ARRAY = Notes(work{"patterns"}[p]{"cells"}[t], work{"patterns"}[p]{"loud"}[t])
+            PUSH(rows, row)
+            IF LEN(row) > 0 THEN
+                DIM all_notes AS ARRAY = FLATTEN(SELECT(LAMBDA e -> [MIN(e[2]), MAX(e[2])], row))
+                summary$ = summary$ + " " + names[t] + ":" + STR$(LEN(row)) + IIF(t = 0, "", " " + Name$(MIN(all_notes)) + "-" + Name$(MAX(all_notes)))
+            ENDIF
+        NEXT t
+        PRINT " "; p; " "; pattern{"name"} ?? ""; ":"; summary$
+        FOR t = 1 TO 7
+            DIM line_row AS ARRAY = rows[t]
+            FOR k = 0 TO LEN(line_row) - 1
+                DIM e_now AS ARRAY = line_row[k]
+                DIM chord AS MAP = ChordAtStep(harm, e_now[0])
+                FOR EACH n IN e_now[2]
+                    DIM inside AS BOOLEAN = InChord(chord, n)
+                    DIM in_scale AS BOOLEAN = FIND_IN_ARRAY(scale_tones, (n - score{"key"} + 24) MOD 12) >= 0
+                    DIM where$ AS STRING = names[t] + " step " + STR$(e_now[0]) + " " + Name$(n) + " over " + chord{"name"}
+                    IF NOT inside ANDALSO LEN(e_now[2]) = 1 THEN
+                        DIM step_out AS INTEGER = 99
+                        IF k < LEN(line_row) - 1 THEN step_out = ABS(line_row[k + 1][2][0] - n)
+                        IF k > 0 ANDALSO step_out > 2 ANDALSO e_now[1] <= 2 THEN step_out = ABS(n - line_row[k - 1][2][0])
+                        IF step_out > 2 THEN Say(where$ + ": foreign, left by a leap or the end")
+                        IF step_out <= 2 ANDALSO e_now[1] >= 4 THEN Say(where$ + ": foreign and long (" + STR$(e_now[1]) + ")")
+                        IF NOT in_scale THEN Say(where$ + ": outside the scale")
+                    ELSEIF NOT inside THEN
+                        Say(where$ + ": foreign note in a chord")
+                    ENDIF
+                NEXT n
+                IF k > 0 ANDALSO LEN(e_now[2]) = 1 ANDALSO (t = 3 ORELSE t = 4 ORELSE t = 7) THEN
+                    DIM leap AS INTEGER = ABS(e_now[2][0] - line_row[k - 1][2][0])
+                    IF leap > 12 ORELSE leap = 6 ORELSE leap = 11 THEN Say(names[t] + " step " + STR$(e_now[0]) + ": leap of " + STR$(leap) + " to " + Name$(e_now[2][0]))
+                ENDIF
+            NEXT k
+        NEXT t
+        FOR t = 1 TO 6
+            FOR u = t + 1 TO 7
+                Clash(rows[t], rows[u], names[t], names[u])
+            NEXT u
+        NEXT t
+    NEXT p
+ENDSUB
+
+' Two voices a semitone or a minor ninth apart for two steps or longer.
+SUB Clash(a AS ARRAY, b AS ARRAY, name_a$, name_b$)
+    DIM x AS ARRAY = []
+    DIM y AS ARRAY = []
+    DIM n AS INTEGER = 0
+    DIM m AS INTEGER = 0
+    FOR EACH x IN a
+        FOR EACH y IN b
+            DIM overlap AS INTEGER = MIN([x[0] + x[1], y[0] + y[1]]) - MAX([x[0], y[0]])
+            IF overlap >= 2 THEN
+                FOR EACH n IN x[2]
+                    FOR EACH m IN y[2]
+                        IF ABS(n - m) = 1 ORELSE ABS(n - m) = 13 THEN Say(name_a$ + " " + Name$(n) + " against " + name_b$ + " " + Name$(m) + " at step " + STR$(MAX([x[0], y[0]])) + " for " + STR$(overlap))
+                    NEXT m
+                NEXT n
+            ENDIF
+        NEXT y
+    NEXT x
+ENDSUB
+
+' All parts in the order of the song, a colour for each track.
+SUB DrawParts(score AS MAP)
+    DIM colors AS ARRAY = ["#555555", "#c0392b", "#7f8c8d", "#1f5fbf", "#d98e04", "#27ae60", "#b7a5d6", "#8e44ad"]
+    DIM parts AS ARRAY = []
+    DIM x AS INTEGER = 0
+    DIM y0 AS INTEGER = 0
+    DIM p AS INTEGER = 0
+    DIM t AS INTEGER = 0
+    DIM n AS INTEGER = 0
+    DIM e_now AS ARRAY = []
+    DIM WIDE AS INTEGER = 3
+    DIM ROWS_OF AS INTEGER = 512
+    DIM place_no AS INTEGER = 0
+    FOR EACH p IN work{"order"}
+        DIM size AS INTEGER = work{"patterns"}[p]{"len"}
+        IF x + size > ROWS_OF THEN
+            x = 0
+            y0 = y0 + 300
+        ENDIF
+        PUSH(parts, "<text x=""" + STR$(x * WIDE + 3) + """ y=""" + STR$(y0 + 12) + """ font-size=""11"" fill=""#000000"">" + STR$(p) + " " + (score{"patterns"}[p]{"name"} ?? "") + "</text>")
+        PUSH(parts, "<rect x=""" + STR$(x * WIDE) + """ y=""" + STR$(y0) + """ width=""1"" height=""290"" fill=""#999999""/>")
+        FOR EACH t IN [6, 2, 5, 1, 4, 7, 3, 0]
+            FOR EACH e_now IN Notes(work{"patterns"}[p]{"cells"}[t], work{"patterns"}[p]{"loud"}[t])
+                FOR EACH n IN e_now[2]
+                    DIM y AS INTEGER = IIF(t = 0, 288 - (n - 36) * 4, 230 - (n - 34) * 3.4)
+                    PUSH(parts, "<rect x=""" + STR$((x + e_now[0]) * WIDE) + """ y=""" + STR$(y0 + y) + """ width=""" + STR$(e_now[1] * WIDE - 1) + """ height=""3"" fill=""" + colors[t] + """/>")
+                NEXT n
+            NEXT e_now
+        NEXT t
+        x = x + size
+        place_no = place_no + 1
+    NEXT p
+    RASTER.WRITEPNG("<svg xmlns=""http://www.w3.org/2000/svg"" width=""" + STR$(ROWS_OF * WIDE) + """ height=""" + STR$(y0 + 300) + """><rect width=""100%"" height=""100%"" fill=""#ffffff""/>" + JOIN(parts, "") + "</svg>", "tmp/bunnies/music/roll_" + score{"id"} + ".png")
+ENDSUB
+
+' How loud each place of the song is, and how loud each track is alone.
+SUB HowLoud(score AS MAP)
+    DIM p AS INTEGER = 0
+    DIM t AS INTEGER = 0
+    DIM unused AS ARRAY = []
+    DIM row$ AS STRING = ""
+    EXECUTE "speaker$ = ""PULL""" + CHR$(10) + "OpenSpeaker" + CHR$(10) + "StartSong(work, """")" + CHR$(10) + "PlayAs(""song"")"
+    FOR EACH p IN work{"order"}
+        unused = SOUND.LOUDNESS(TRUE)
+        unused = SOUND.RENDER(INT(work{"patterns"}[p]{"len"} * 15 / work{"bpm"} * 44100))
+        row$ = row$ + " " + STR$(p) + ":" + STR$(ROUND(SOUND.LOUDNESS(){"integrated"}, 1)) + "/" + STR$(ROUND(SOUND.LOUDNESS(){"peak"}, 1))
+    NEXT p
+    PRINT " places (LUFS/peak):"; row$
+    row$ = ""
+    FOR t = 0 TO 7
+        EXECUTE "PlayAs(""song"")"
+        FOR p = 0 TO 7
+            SOUND.MUTE p, p <> t
+        NEXT p
+        unused = SOUND.LOUDNESS(TRUE)
+        unused = SOUND.RENDER(44100 * 45)
+        row$ = row$ + " " + names[t] + " " + STR$(ROUND(SOUND.LOUDNESS(){"integrated"}, 1))
+    NEXT t
+    PRINT " tracks alone:"; row$
+    EXECUTE "PlayAs(""song"")"
+    FOR p = 0 TO 7
+        SOUND.MUTE p, p <> 2 ANDALSO p <> 5
+    NEXT p
+    unused = SOUND.LOUDNESS(TRUE)
+    unused = SOUND.RENDER(44100 * 45)
+    PRINT " grey form "; ROUND(SOUND.LOUDNESS(){"integrated"}, 1)
+ENDSUB
+
+DIM one AS MAP = {}
+FOR EACH one IN scores
+    IF FIND_IN_ARRAY(args, one{"id"}) >= 0 THEN
+        one{"sounds"} = GEN_SONGS_SOUNDS.NEEDED(one{"tracks"})
+        work = GEN_SONGS_LIB.SONGOF(one, EVAL("NewSong()"))
+        work = EVAL("SongFromData(SongData(work))")
+        IF FILE.EXISTS("wasm/programs/bunnies/song_" + one{"id"} + ".json") THEN work{"mix"}{"master"} = JSON.PARSE(TXTREADER$("wasm/programs/bunnies/song_" + one{"id"} + ".json")){"mix"}{"master"}
+        found = 0
+        LookAt(one)
+        PRINT " "; found; " remarks"
+        IF FIND_IN_ARRAY(args, "roll") >= 0 THEN DrawParts(one)
+        IF FIND_IN_ARRAY(args, "energy") >= 0 THEN HowLoud(one)
+    ENDIF
+NEXT one

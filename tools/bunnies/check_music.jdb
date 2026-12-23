@@ -1,0 +1,342 @@
+' Checks the songs and the sound module without a sound device.
+'   jdBasic tools/bunnies/check_music.jdb [songs | levels | sounds]
+' songs: every file through the music editor, its tracks, its notes as the
+' module sends them. levels: loudness, peaks and the seam of the loop as the
+' module plays them. sounds: every sound id, voices, loops, the other calls.
+' Without a word all three run, about a minute. JDBASIC_PATH must hold
+' wasm/programs/bunnies beside lib, so the module is found.
+OPTION "EXPLICIT"
+IMPORT BUNNY_SOUND
+
+CONST FOLDER = "wasm/programs/bunnies/"
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM long_songs AS ARRAY = ["title", "vale_day", "vale_night", "rooms", "battle", "king"]
+DIM short_songs AS ARRAY = ["j_level", "j_find", "j_rest", "j_down", "j_win"]
+DIM parts AS ARRAY = DROP(1, OS.ARGS())
+DIM id$ AS STRING = ""
+DIM k AS INTEGER = 0
+DIM t AS INTEGER = 0
+
+SUB Check(what$, good AS BOOLEAN, more$ = "")
+    IF good THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL "; what$; IIF(more$ = "", "", ": " + more$)
+    ENDIF
+ENDSUB
+
+FUNC Wanted(part$) AS BOOLEAN
+    RETURN LEN(parts) = 0 ORELSE FIND_IN_ARRAY(parts, part$) >= 0
+ENDFUNC
+
+FUNC Finder(name$) AS STRING
+    RETURN FOLDER + name$
+ENDFUNC
+
+' One frame of the game: the calls of the module, then what the speaker gets.
+FUNC Frame(n AS INTEGER) AS ARRAY
+    BUNNY_SOUND.UPDATE()
+    RETURN SOUND.RENDER(n)
+ENDFUNC
+
+FUNC Peak(seconds AS DOUBLE) AS DOUBLE
+    DIM highest AS DOUBLE = 0
+    DIM n AS INTEGER = 0
+    FOR n = 1 TO CEIL(seconds * 60)
+        highest = MAX([highest, MAX(ABS(Frame(735)))])
+    NEXT n
+    RETURN highest
+ENDFUNC
+
+' ---- before the setup ----
+TRY
+    BUNNY_SOUND.UPDATE()
+    BUNNY_SOUND.SONG("title")
+    BUNNY_SOUND.JINGLE("j_find")
+    BUNNY_SOUND.SFX("ok", 0.5, 1)
+    BUNNY_SOUND.AMBIENT("wind", 1, 0.5)
+    BUNNY_SOUND.VOICE("hasi", "a")
+    BUNNY_SOUND.DUCK(FALSE)
+    BUNNY_SOUND.TRACKS([])
+    BUNNY_SOUND.LEVELS(1, 1)
+    Check("calls before the setup do nothing", BUNNY_SOUND.STATE(){"song"} = "")
+CATCH
+    Check("calls before the setup do nothing", FALSE, ERRMSG$)
+ENDTRY
+
+SOUND.INIT "PULL"
+BUNNY_SOUND.SETUP(Finder@)
+Check("the setup", BUNNY_SOUND.STATE(){"ready"})
+
+SUB PlaySong(id$)
+    DIM n AS INTEGER = 0
+    BUNNY_SOUND.SONG(id$)
+    DO
+        DIM unused AS ARRAY = Frame(441)
+        n = n + 1
+    LOOP UNTIL BUNNY_SOUND.STATE(){"song"} = id$ ORELSE n > 3000
+    Check(id$ + " begins", n <= 3000)
+ENDSUB
+
+' ---- the files ----
+
+' Events of a sequencer text as [start, sounding length, note, loudness].
+FUNC EventList(text$, cycles AS INTEGER) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM row$ AS STRING = ""
+    DIM word$ AS STRING = ""
+    FOR EACH row$ IN SPLIT(SOUND.EVENTS$(text$, cycles), CHR$(10))
+        IF TRIM$(row$) <> "" THEN
+            DIM words AS ARRAY = SPLIT(TRIM$(row$), " ")
+            DIM loud AS DOUBLE = 1
+            DIM longer AS DOUBLE = 1
+            FOR EACH word$ IN words
+                IF STARTSWITH(word$, "gain=") THEN loud = VAL(DROP(1, SPLIT(word$, "="))[0])
+                IF STARTSWITH(word$, "legato=") THEN longer = VAL(DROP(1, SPLIT(word$, "="))[0])
+            NEXT word$
+            PUSH(out, [ROUND(VAL(words[0]), 3), VAL(words[1]) * longer, words[2], loud])
+        ENDIF
+    NEXT row$
+    RETURN out
+ENDFUNC
+
+FUNC Different(a AS ARRAY, b AS ARRAY, drums AS BOOLEAN) AS STRING
+    DIM n AS INTEGER = 0
+    IF LEN(a) <> LEN(b) THEN RETURN STR$(LEN(a)) + " and " + STR$(LEN(b)) + " events"
+    FOR n = 0 TO LEN(a) - 1
+        IF ABS(a[n][0] - b[n][0]) > 0.003 ORELSE a[n][2] <> b[n][2] ORELSE ABS(a[n][3] - b[n][3]) > 0.005 ORELSE (NOT drums ANDALSO ABS(a[n][1] - b[n][1]) > 0.02) THEN RETURN STR$(n) + ": " + JOIN(SELECT(LAMBDA q -> STR$(q), a[n]), " ") + " and " + JOIN(SELECT(LAMBDA q -> STR$(q), b[n]), " ")
+    NEXT n
+    RETURN ""
+ENDFUNC
+
+IF Wanted("songs") THEN
+    DIM source$ AS STRING = TXTREADER$("wasm/programs/tools/music.jdb")
+    EXECUTE LEFT$(source$, INSTR(source$, "' ---- start ----"))
+    DIM data AS MAP = {}
+    FOR EACH id$ IN APPEND(long_songs, short_songs)
+        data = JSON.PARSE(TXTREADER$(FOLDER + "song_" + id$ + ".json"))
+        Check(id$ + " survives the editor", JSON.STRINGIFY$(EVAL("SongData(SongFromData(data))")) = JSON.STRINGIFY$(data))
+        Check(id$ + ": track 0 is a drum kit, the others are not", MAP.EXISTS(data{"tracks"}[0], "kit") ANDALSO LEN(FILTER(LAMBDA q -> MAP.EXISTS(q, "kit"), data{"tracks"})) = 1)
+        DIM seconds AS DOUBLE = data{"bars"} * 240 / data{"bpm"}
+        IF FIND_IN_ARRAY(long_songs, id$) >= 0 THEN
+            FOR t = 0 TO 5
+                Check(id$ + ": track " + STR$(t) + " plays", data{"tracks"}[t]{"play"} <> "~")
+            NEXT t
+            Check(id$ + " lasts 60 to 120 seconds", seconds >= 60 ANDALSO seconds <= 120, STR$(seconds))
+            Check(id$ + " uses at least 10 patterns", LEN(UNIQUE(data{"edit"}{"order"})) >= 10)
+            PlaySong(id$)
+            DIM whole AS INTEGER = CEIL(data{"bars"})
+            FOR t = 0 TO 7
+                DIM unlike$ AS STRING = Different(EventList(BUNNY_SOUND.TEXTOF$(id$, t, 0), whole), EventList(data{"tracks"}[t]{"play"}, whole), t = 0)
+                Check(id$ + ": track " + STR$(t) + " as the editor plays it", unlike$ = "", unlike$)
+            NEXT t
+        ELSE
+            Check(id$ + " is short", seconds >= 1.5 ANDALSO seconds <= 8, STR$(seconds))
+        ENDIF
+    NEXT id$
+ENDIF
+
+' ---- loudness ----
+
+IF Wanted("levels") THEN
+    DIM levels AS MAP = {}
+    FOR EACH id$ IN long_songs
+        DIM info AS MAP = JSON.PARSE(TXTREADER$(FOLDER + "song_" + id$ + ".json"))
+        DIM length AS DOUBLE = info{"bars"} * 240 / info{"bpm"}
+        PlaySong(id$)
+        DIM unused2 AS MAP = SOUND.LOUDNESS(TRUE)
+        DIM stats$ AS STRING = SOUND.STATS$()
+        DIM quiet_ms AS INTEGER = 0
+        DIM longest AS INTEGER = 0
+        FOR k = 1 TO CEIL((length + 3) * 20)
+            DIM loudest AS DOUBLE = MAX(ABS(Frame(2205)))
+            quiet_ms = IIF(loudest < 0.004, quiet_ms + 50, 0)
+            longest = MAX([longest, quiet_ms])
+        NEXT k
+        DIM found AS MAP = SOUND.LOUDNESS()
+        levels{id$} = found{"integrated"}
+        PRINT RPAD$(id$, 11); LPAD$(STR$(ROUND(length, 1)), 6); " s  "; ROUND(found{"integrated"}, 1); " LUFS  peak "; ROUND(found{"peak"}, 1); " dB  longest silence "; longest; " ms  "; SOUND.STATS$()
+        Check(id$ + " does not clip", found{"peak"} < -1.9, STR$(found{"peak"}))
+        Check(id$ + " has no gap, neither where it begins again", longest <= 150, STR$(longest))
+    NEXT id$
+    DIM every AS ARRAY = MAP.VALUES(levels)
+    Check("the songs lie within 2 LUFS", MAX(every) - MIN(every) <= 2, STR$(MAX(every) - MIN(every)))
+    BUNNY_SOUND.SONG("")
+    DIM off_peak AS DOUBLE = 1
+    FOR k = 1 TO 12
+        SLEEP 150
+        off_peak = Peak(0.6)
+    NEXT k
+    Check("an empty name ends the music", off_peak < 0.001 ANDALSO BUNNY_SOUND.STATE(){"song"} = "", STR$(off_peak))
+    FOR EACH id$ IN short_songs
+        BUNNY_SOUND.JINGLE(id$)
+        DIM n_wait AS INTEGER = 0
+        DO
+            unused2 = SOUND.LOUDNESS(TRUE)
+            DIM first_part AS ARRAY = Frame(441)
+            n_wait = n_wait + 1
+        LOOP UNTIL BUNNY_SOUND.STATE(){"short"} ORELSE n_wait > 2000
+        DO
+            first_part = Frame(735)
+        LOOP WHILE BUNNY_SOUND.STATE(){"short"}
+        found = SOUND.LOUDNESS()
+        PRINT RPAD$(id$, 11); "          "; ROUND(found{"integrated"}, 1); " LUFS  peak "; ROUND(found{"peak"}, 1); " dB"
+        Check(id$ + " is at most 2 LUFS above the songs", found{"integrated"} <= MEAN(every) + 2 ANDALSO found{"integrated"} > MEAN(every) - 4, STR$(found{"integrated"}))
+        Check(id$ + " does not clip", found{"peak"} < -1.5)
+    NEXT id$
+ENDIF
+
+' ---- the sounds ----
+
+' The ids behind a word of the contract, up to the full stop.
+FUNC Ids(mark$) AS ARRAY
+    DIM text$ AS STRING = REPLACE$(TXTREADER$("tools/bunnies/CONTRACT.md"), CHR$(13), "")
+    DIM from_at AS INTEGER = INSTR(text$, mark$) + LEN(mark$)
+    DIM rest$ AS STRING = MID$(text$, from_at)
+    rest$ = REPLACE$(REPLACE$(LEFT$(rest$, INSTR(rest$, ".")), "`", " "), CHR$(10), " ")
+    RETURN FILTER(LAMBDA w$ -> TRIM$(w$) <> "", SPLIT(rest$, " "))
+ENDFUNC
+
+' Every sample comes from the bank file; one that was computed carries a mark.
+SUB CheckBank()
+    DIM key$ AS STRING = ""
+    DIM made AS ARRAY = []
+    BUNNY_SOUND.WANTALL()
+    DO WHILE BUNNY_SOUND.STATE(){"jobs"} > 0
+        BUNNY_SOUND.UPDATE()
+    LOOP
+    FOR EACH key$ IN BUNNY_SOUND.STATE(){"samples"}
+        IF MAP.EXISTS(BUNNY_SOUND.SAMPLEOF(key$), "mark") THEN PUSH(made, key$)
+    NEXT key$
+    Check("the bank file is as new as the descriptions", LEN(made) = 0, "run gen_samples.jdb: " + JOIN(made, ", "))
+ENDSUB
+
+' What the steps of the talks and scenes ask for is there.
+SUB CheckAsked()
+    DIM f$ AS STRING = ""
+    DIM hit AS VARIANT = NONE
+    DIM lost AS ARRAY = []
+    DIM asked AS INTEGER = 0
+    DIM book AS MAP = JSON.PARSE(TXTREADER$(FOLDER + "data_sounds.json"))
+    FOR EACH f$ IN FILE.LIST(FOLDER + "data_*.json")
+        IF STARTSWITH(PATH.BASENAME$(f$), "data_samples") THEN CONTINUEFOR
+        FOR EACH hit IN REGEX.FINDALL("(?:""|then )(?:sound|jingle|song|say) [a-z_0-9]+", TXTREADER$(FOLDER + PATH.BASENAME$(f$)))
+            DIM text$ AS STRING = IIF(ISARR(hit), "" + FLATTEN([hit])[0], "" + hit)
+            DIM w AS ARRAY = SPLIT(REPLACE$(REPLACE$(text$, """", ""), "then ", ""), " ")
+            DIM there AS BOOLEAN = TRUE
+            asked = asked + 1
+            SWITCH w[0]
+                CASE "sound"
+                    there = MAP.EXISTS(book{"sounds"}, w[1])
+                CASE "jingle"
+                    there = MAP.EXISTS(book{"jingles"}, w[1])
+                CASE "song"
+                    there = FILE.EXISTS(FOLDER + "song_" + w[1] + ".json")
+                CASE "say"
+                    there = MAP.EXISTS(book{"speech"}{"speakers"}, w[1]) ORELSE FIND_IN_ARRAY(book{"speech"}{"cast"}, w[1]) >= 0
+            ENDSWITCH
+            IF NOT there THEN PUSH(lost, PATH.BASENAME$(f$) + ": " + text$)
+        NEXT hit
+    NEXT f$
+    PRINT "asked for in talks and scenes: "; asked
+    Check("everything asked for is there", asked > 0 ANDALSO LEN(lost) = 0, JOIN(lost, ", "))
+ENDSUB
+
+' Rendering runs ahead of the clock on the wall, so what has ended here has not
+' ended for the module: its tracks are freed by hand.
+SUB FreeTracks()
+    DIM h AS MAP = {}
+    FOR EACH h IN BUNNY_SOUND.STATE(){"holds"}
+        h{"till"} = 0
+    NEXT h
+ENDSUB
+
+IF Wanted("sounds") THEN
+    BUNNY_SOUND.SONG("")
+    BUNNY_SOUND.LEVELS(1, 1)
+    DO
+    DIM idle = Frame(8)
+    LOOP WHILE BUNNY_SOUND.STATE(){"jobs"} > 0
+    DIM names AS ARRAY = APPEND(Ids("Sounds:"), ["note1", "note2", "note3", "note4", "voice_chick"])
+    Check("the contract names the sounds", LEN(names) > 45, STR$(LEN(names)))
+    DIM quiet_ids AS ARRAY = []
+    DIM costs AS ARRAY = []
+    DIM one_peak AS DOUBLE = 0
+    DIM since AS DOUBLE = 0
+    DIM loud$ AS STRING = ""
+    FOR EACH id$ IN names
+        SLEEP 5
+        FreeTracks
+        idle = SOUND.LOUDNESS(TRUE)
+        since = TICK()
+        BUNNY_SOUND.SFX(id$, 0.5, 1)
+        PUSH(costs, TICK() - since)
+        one_peak = MAX(ABS(SOUND.RENDER(30000)))
+        Check("sound " + id$, one_peak > 0.03 ANDALSO one_peak < 0.8, STR$(one_peak))
+        loud$ = loud$ + "  " + id$ + " " + STR$(ROUND(SOUND.LOUDNESS(){"integrated"}, 0))
+        BUNNY_SOUND.UPDATE()
+    NEXT id$
+    PRINT "loudness (LUFS):"; loud$
+    PRINT "one call of SFX: "; ROUND(MEAN(costs), 2); " ms, at most "; ROUND(MAX(costs), 2); " ms"
+    CheckBank
+    CheckAsked
+    DIM a AS ARRAY = []
+    DIM b AS ARRAY = []
+    a = BUNNY_SOUND.SAMPLEOF("step_grass 0"){"wave"}
+    b = BUNNY_SOUND.SAMPLEOF("step_grass 2"){"wave"}
+    Check("two steps are not the same", MAX(ABS(TAKE(2000, a) - TAKE(2000, b))) > 0.1)
+    a = BUNNY_SOUND.SAMPLEOF("note2 0"){"wave"}
+    Check("the flute is in tune", ABS(SOUND.PITCHOF(a, 16000) - 523.25) < 4, STR$(SOUND.PITCHOF(a, 16000)))
+    idle = SOUND.RENDER(44100)
+    FOR EACH id$ IN ["vally", "moehrchen", "hasi", "mayor", "someone"]
+        SLEEP 80
+        FreeTracks
+        BUNNY_SOUND.VOICE(id$, "a")
+        one_peak = 0
+        FOR k = 1 TO 40
+            one_peak = MAX([one_peak, MAX(ABS(Frame(735)))])
+        NEXT k
+        Check("the voice of " + id$, one_peak > 0.03 ANDALSO one_peak < 0.7, STR$(one_peak))
+    NEXT id$
+    FOR EACH id$ IN Ids("Ambient:")
+        FOR k = 1 TO 2000
+            BUNNY_SOUND.AMBIENT(id$, 1, 0.5)
+            idle = Frame(64)
+            IF k MOD 10 = 0 THEN SLEEP 1
+            IF BUNNY_SOUND.STATE(){"jobs"} = 0 ANDALSO k > 1200 THEN EXITFOR
+        NEXT k
+        one_peak = 0
+        DIM least AS DOUBLE = 9
+        FOR k = 1 TO 120
+            BUNNY_SOUND.AMBIENT(id$, 1, 0.5)
+            DIM stretch AS DOUBLE = MAX(ABS(Frame(4410)))
+            one_peak = MAX([one_peak, stretch])
+            least = MIN([least, stretch])
+            SLEEP 2
+        NEXT k
+        Check("the loop " + id$, one_peak > 0.03 ANDALSO one_peak < 0.8, STR$(one_peak))
+        IF FIND_IN_ARRAY(["wind", "brook", "fire", "mill"], id$) >= 0 THEN Check("the loop " + id$ + " never stops", least > 0.004, STR$(least))
+        BUNNY_SOUND.AMBIENT(id$, 0, 0.5)
+        FOR k = 1 TO 60
+            idle = Frame(735)
+            SLEEP 10
+        NEXT k
+    NEXT id$
+    Check("the loops end", one_peak >= 0 ANDALSO MAX(ABS(SOUND.RENDER(4410))) < 0.01)
+    PlaySong("vale_day")
+    idle = Frame(44100 * 5)
+    FOR k = 1 TO 60
+        BUNNY_SOUND.TRACKS([2, 5])
+        idle = Frame(735)
+        SLEEP 16
+    NEXT k
+    idle = SOUND.RENDER(44100)
+    idle = SOUND.LEVELS()
+    idle = SOUND.RENDER(44100 * 2)
+    DIM each_level AS ARRAY = SOUND.LEVELS()
+    Check("only two tracks sound", MAX([each_level[0], each_level[1], each_level[3], each_level[4]]) < 0.001 ANDALSO each_level[2] > 0.001 ANDALSO each_level[5] > 0.001, STR$(each_level[2]))
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"

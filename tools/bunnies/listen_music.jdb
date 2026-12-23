@@ -1,0 +1,112 @@
+' Plays the music and the sounds of the game, for a person to listen to.
+'   jdBasic tools/bunnies/listen_music.jdb <what> [quiet]
+' <what> is a song or a short piece (title, vale_day, j_win ...), "grey" and a
+' song for its two grey tracks, a sound (coin), a loop (brook), a speaker
+' (hasi), or "sounds", "loops", "voices", "songs" for all of a kind. Without a
+' word the names are listed. "quiet" opens no sound device and runs without
+' waiting. Escape ends. JDBASIC_PATH must hold wasm/programs/bunnies beside lib.
+OPTION "EXPLICIT"
+IMPORT BUNNY_SOUND
+
+CONST FOLDER = "wasm/programs/bunnies/"
+DIM words AS ARRAY = DROP(1, OS.ARGS())
+DIM quiet AS BOOLEAN = FIND_IN_ARRAY(words, "quiet") >= 0
+DIM grey AS BOOLEAN = FIND_IN_ARRAY(words, "grey") >= 0
+words = FILTER(LAMBDA w$ -> w$ <> "quiet" ANDALSO w$ <> "grey", words)
+DIM what$ AS STRING = ""
+IF LEN(words) > 0 THEN what$ = words[0]
+DIM book AS MAP = JSON.PARSE(TXTREADER$(FOLDER + "data_sounds.json"))
+DIM ended AS BOOLEAN = FALSE
+DIM loudest AS DOUBLE = 0
+DIM songs AS ARRAY = SELECT(LAMBDA f$ -> REPLACE$(REPLACE$(PATH.BASENAME$(f$), "song_", ""), ".json", ""), FILE.LIST(FOLDER + "song_*.json"))
+DIM speakers AS ARRAY = APPEND(MAP.KEYS(book{"speech"}{"speakers"}), book{"speech"}{"cast"})
+DIM id$ AS STRING = ""
+
+FUNC Finder(name$) AS STRING
+    RETURN FOLDER + name$
+ENDFUNC
+
+SUB Wait(seconds AS DOUBLE)
+    DIM n AS INTEGER = 0
+    FOR n = 1 TO seconds * 60
+        IF ended THEN EXITSUB
+        BUNNY_SOUND.UPDATE()
+        IF quiet THEN
+            loudest = MAX([loudest, MAX(ABS(SOUND.RENDER(735)))])
+        ELSE
+            SLEEP 16
+        ENDIF
+        IF INKEY$() = CHR$(27) THEN ended = TRUE
+    NEXT n
+ENDSUB
+
+SUB PlayOne(id$)
+    DIM k AS INTEGER = 0
+    IF ended THEN EXITSUB
+    IF MAP.EXISTS(book{"jingles"}, id$) THEN
+        PRINT "short piece "; id$
+        BUNNY_SOUND.JINGLE(id$)
+        Wait(8)
+    ELSEIF FIND_IN_ARRAY(songs, id$) >= 0 THEN
+        DIM data AS MAP = JSON.PARSE(TXTREADER$(FOLDER + "song_" + id$ + ".json"))
+        PRINT "song "; id$; ", "; data{"bpm"}; " beats a minute, "; ROUND(data{"bars"} * 240 / data{"bpm"}); " s"; IIF(grey, ", tracks 2 and 5 alone", "")
+        BUNNY_SOUND.TRACKS(IIF(grey, [2, 5], []))
+        BUNNY_SOUND.SONG(id$)
+        Wait(data{"bars"} * 240 / data{"bpm"} + 2)
+    ELSEIF MAP.EXISTS(book{"sounds"}, id$) THEN
+        PRINT "sound "; id$
+        FOR k = 1 TO MAX([2, book{"sounds"}{id$}{"variants"}])
+            BUNNY_SOUND.SFX(id$, 0.5, 1)
+            Wait(IIF(STARTSWITH(id$, "step"), 0.35, 1.1))
+        NEXT k
+        Wait(0.6)
+    ELSEIF MAP.EXISTS(book{"ambients"}, id$) THEN
+        PRINT "loop "; id$
+        FOR k = 1 TO 90
+            BUNNY_SOUND.AMBIENT(id$, 1, 0.5)
+            Wait(0.1)
+        NEXT k
+        Wait(0.7)
+    ELSEIF FIND_IN_ARRAY(speakers, id$) >= 0 THEN
+        PRINT "voice "; id$
+        DIM line$ AS STRING = "good morning, little hare, the carrots are fine today"
+        FOR k = 0 TO LEN(line$) - 1
+            BUNNY_SOUND.VOICE(id$, MID$(line$, k, 1))
+            Wait(0.07)
+        NEXT k
+        Wait(0.7)
+    ELSE
+        PRINT "nothing is called "; id$
+    ENDIF
+ENDSUB
+
+IF what$ = "" THEN
+    PRINT "songs:    "; JOIN(songs, " ")
+    PRINT "sounds:   "; JOIN(MAP.KEYS(book{"sounds"}), " ")
+    PRINT "loops:    "; JOIN(MAP.KEYS(book{"ambients"}), " ")
+    PRINT "speakers: "; JOIN(speakers, " ")
+    END
+ENDIF
+IF quiet THEN SOUND.INIT "PULL"
+BUNNY_SOUND.SETUP(Finder@)
+IF NOT BUNNY_SOUND.STATE(){"ready"} THEN
+    PRINT "There is no sound device."
+    END 1
+ENDIF
+BUNNY_SOUND.LEVELS(1, 1)
+SWITCH what$
+    CASE "songs"
+        words = songs
+    CASE "sounds"
+        words = MAP.KEYS(book{"sounds"})
+    CASE "loops"
+        words = MAP.KEYS(book{"ambients"})
+    CASE "voices"
+        words = speakers
+ENDSWITCH
+FOR EACH id$ IN words
+    PlayOne(id$)
+NEXT id$
+BUNNY_SOUND.SONG("")
+IF NOT quiet THEN Wait(1.5)
+IF quiet THEN PRINT "loudest "; ROUND(loudest, 2)

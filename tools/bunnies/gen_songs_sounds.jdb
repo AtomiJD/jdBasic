@@ -1,0 +1,43 @@
+' The instruments of the songs, in the form of the music editor's own sounds.
+OPTION "EXPLICIT"
+EXPORT MODULE GEN_SONGS_SOUNDS
+
+DIM table AS MAP = { _
+    "Ocarina": {"group": "Lead", "wave": "SINE", "adsr": [0.022, 0.12, 0.82, 0.11], "osc2": ["SAW", 0, 0.16, 3], "filter": [7500, 0], "vibrato": [5.2, 3.2], "level": 0.9}, _
+    "Concertina": {"group": "Lead", "wave": "SQUARE", "adsr": [0.018, 0.12, 0.8, 0.07], "osc2": ["SAW", 12, 0.35, 7], "filter": [3600, 0.12], "vibrato": [5.6, 1.6], "level": 0.62}, _
+    "Fiddle": {"group": "Lead", "wave": "SAW", "adsr": [0.028, 0.15, 0.82, 0.1], "osc2": ["SAW", 0, 0.45, 8], "filter": [4400, 0.18], "sweep": [0.7, 0.14], "vibrato": [5.8, 4.5], "glide": 28, "level": 0.74}, _
+    "Singing violin": {"group": "Lead", "wave": "SAW", "adsr": [0.07, 0.25, 0.86, 0.22], "osc2": ["TRIANGLE", 0, 0.6, 6], "filter": [3600, 0.12], "vibrato": [5.4, 5], "glide": 45, "level": 0.78}, _
+    "Clarinet": {"group": "Lead", "wave": "SQUARE", "adsr": [0.025, 0.12, 0.82, 0.09], "osc2": ["SINE", 0, 0.7, 2], "filter": [2600, 0.08], "vibrato": [4.8, 1.8], "level": 0.68}, _
+    "Bassoon": {"group": "Lead", "wave": "SAW", "adsr": [0.014, 0.14, 0.68, 0.06], "osc2": ["SQUARE", 0, 0.5, 5], "filter": [2000, 0.3], "sweep": [0.8, 0.09], "level": 0.85}, _
+    "Trumpet": {"group": "Lead", "wave": "SAW", "adsr": [0.018, 0.14, 0.74, 0.08], "osc2": ["SQUARE", 0, 0.25, 4], "filter": [2900, 0.15], "sweep": [1.3, 0.12], "vibrato": [5.6, 3.5], "level": 0.76}, _
+    "Old brass": {"group": "Pad", "wave": "SAW", "adsr": [0.05, 0.3, 0.75, 0.2], "osc2": ["SAW", -12, 0.5, 6], "filter": [1200, 0.16], "sweep": [1.4, 0.35], "level": 0.95}, _
+    "Celesta": {"group": "Keys", "wave": "SINE", "adsr": [0.001, 0.95, 0, 0.6], "osc2": ["SINE", 24, 0.22, 0], "fm": [0.45, 4], "filter": [9000, 0], "level": 0.72}, _
+    "Harp": {"group": "Keys", "wave": "TRIANGLE", "adsr": [0.001, 1.0, 0, 0.55], "osc2": ["SINE", 12, 0.3, 2], "filter": [4600, 0.05], "sweep": [1.2, 0.14], "level": 0.95}, _
+    "Parlour piano": {"group": "Keys", "wave": "TRIANGLE", "adsr": [0.002, 1.2, 0.12, 0.14], "osc2": ["SINE", 12, 0.35, 3], "fm": [0.55, 1], "filter": [5200, 0], "sweep": [0.8, 0.2], "level": 0.85}, _
+    "Mandolin": {"group": "Keys", "wave": "SAW", "adsr": [0.001, 0.55, 0.04, 0.09], "osc2": ["SAW", 0, 0.5, 9], "filter": [3600, 0.12], "sweep": [1.5, 0.1], "level": 0.82}, _
+    "Night piano": {"group": "Keys", "wave": "SINE", "adsr": [0.006, 2.2, 0.15, 0.8], "osc2": ["SINE", 12, 0.2, 3], "fm": [0.7, 1], "filter": [6000, 0], "level": 0.8}, _
+    "Plucked bass": {"group": "Bass", "wave": "TRIANGLE", "adsr": [0.003, 0.7, 0.22, 0.09], "osc2": ["SAW", 0, 0.3, 4], "filter": [950, 0.12], "sweep": [1.6, 0.1], "level": 1.2}, _
+    "Pizzicato": {"group": "Bass", "wave": "TRIANGLE", "adsr": [0.001, 0.34, 0, 0.12], "osc2": ["SAW", 0, 0.35, 3], "filter": [1300, 0.15], "sweep": [1.5, 0.06], "level": 1.35}, _
+    "Galley bass": {"group": "Bass", "wave": "SAW", "adsr": [0.003, 0.22, 0.5, 0.05], "osc2": ["SQUARE", 0, 0.5, 6], "filter": [760, 0.25], "sweep": [2.0, 0.13], "level": 1.3}, _
+    "Tuba": {"group": "Bass", "wave": "SAW", "adsr": [0.018, 0.16, 0.62, 0.07], "osc2": ["SINE", 0, 0.8, 0], "filter": [620, 0.15], "sweep": [1.5, 0.12], "level": 1.4}, _
+    "Village strings": {"group": "Pad", "wave": "SAW", "adsr": [0.16, 0.4, 0.82, 0.4], "osc2": ["SAW", 0, 0.7, 11], "filter": [3300, 0.05], "vibrato": [5.1, 1.6], "level": 0.8}, _
+    "Moon pad": {"group": "Pad", "wave": "TRIANGLE", "adsr": [0.7, 0.6, 0.85, 1.4], "osc2": ["SAW", 0, 0.3, 9], "filter": [1700, 0.1], "level": 0.95}, _
+    "Wooden bars": {"group": "Keys", "wave": "SINE", "adsr": [0.001, 0.26, 0, 0.14], "osc2": ["SINE", 36, 0.22, 0], "fm": [0.6, 3], "filter": [7000, 0], "level": 0.95}, _
+    "Star bell": {"group": "Keys", "wave": "SINE", "adsr": [0.002, 1.8, 0, 1.2], "osc2": ["SINE", 31, 0.16, 0], "filter": [10000, 0], "level": 0.6}, _
+    "Tin whistle": {"group": "Lead", "wave": "SINE", "adsr": [0.012, 0.08, 0.85, 0.07], "osc2": ["SQUARE", 0, 0.08, 4], "vibrato": [6, 6], "glide": 22, "level": 0.7}}
+
+' The own sounds a song needs, by the names in its tracks.
+EXPORT FUNC NEEDED(tracks AS ARRAY) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM seen AS MAP = {}
+    DIM track AS ARRAY = []
+    FOR EACH track IN tracks
+        IF MAP.EXISTS(table, track[0]) ANDALSO NOT MAP.EXISTS(seen, track[0]) THEN
+            seen{track[0]} = TRUE
+            DIM one AS MAP = JSON.PARSE(JSON.STRINGIFY$(table{track[0]}))
+            one{"name"} = track[0]
+            PUSH(out, one)
+        ENDIF
+    NEXT track
+    RETURN out
+ENDFUNC

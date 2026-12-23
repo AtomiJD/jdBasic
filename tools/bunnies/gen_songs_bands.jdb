@@ -1,0 +1,27 @@
+' How the energy of songs spreads over the spectrum, in dB against the whole.
+'   jdBasic tools/bunnies/gen_songs_bands.jdb <id> ...
+OPTION "EXPLICIT"
+DIM source$ AS STRING = TXTREADER$("wasm/programs/tools/music.jdb")
+EXECUTE LEFT$(source$, INSTR(source$, "' ---- start ----"))
+DIM work AS MAP = {}
+DIM id$ AS STRING = ""
+DIM k AS INTEGER = 0
+DIM b AS INTEGER = 0
+DIM edges AS ARRAY = [20, 60, 120, 250, 500, 1000, 2000, 4000, 8000, 16000]
+FOR EACH id$ IN DROP(1, OS.ARGS())
+    work = EVAL("SongFromData(JSON.PARSE(TXTREADER$(""wasm/programs/bunnies/song_" + id$ + ".json"")))")
+    EXECUTE "speaker$ = ""PULL""" + CHR$(10) + "OpenSpeaker" + CHR$(10) + "StartSong(work, """")" + CHR$(10) + "PlayAs(""song"")"
+    DIM sums AS ARRAY = ZEROS(LEN(edges) - 1)
+    FOR k = 1 TO 80
+        DIM part AS ARRAY = SOUND.RENDER(8192 * 4)
+        DIM left_side AS ARRAY = TAKE(8192, RESHAPE(TAKE(16384, FLATTEN(part)), [8192, 2]))
+        DIM row AS ARRAY = FLATTEN(SLICE(left_side, 1, 0))
+        DIM power AS ARRAY = FLATTEN(MATMUL(FFT(row * (0.5 - 0.5 * COS(IOTA(8192, 0) * 0.000766990))) ^ 2, [[1], [1]]))
+        FOR b = 0 TO LEN(sums) - 1
+            DIM lo AS INTEGER = INT(edges[b] * 8192 / 44100)
+            DIM hi AS INTEGER = INT(edges[b + 1] * 8192 / 44100)
+            sums[b] = sums[b] + SUM(TAKE(hi - lo, DROP(lo, power)))
+        NEXT b
+    NEXT k
+    PRINT RPAD$(id$, 11); JOIN(SELECT(LAMBDA USE(sums) i -> STR$(edges[i]) + ":" + STR$(ROUND(10 * LOG10(sums[i] / SUM(sums)), 1)), IOTA(LEN(sums), 0)), "  ")
+NEXT id$

@@ -1,45 +1,49 @@
 {
- "about": "The sounds of the game. level: how loud. variants: how many are made; the game takes another one each time. spread: how far the pitch wanders, in semitones. key: 1 moves the sound into the key of the song. room: share sent to the reverb. rank: a sound of a lower rank gives way when all tracks are busy. Layers: wave sine tri square saw noise voice; hz, or degree of the scale with octave; to and bend sweep there; attack, decay and len in seconds; width of a noise in Hz; fm ratio, amount, seconds; vib and trem speed, depth; harmonics the shares of the overtones; echo copies, seconds apart, share, degrees up; scatter copies at random places within seconds, the range of hz; jitter by how much a variant differs.",
- "mix": {"master": 0.5, "duck": 0.42, "jingle": 0.22, "fade": 1.2, "turn": 0.35, "tracks": 0.6, "lead_in": 0.3, "budget_ms": 2, "rate": 22050,
+ "about": "The sounds of the game. level: how loud. variants: how many are made; the game takes another one each time. spread: how far the pitch wanders, in semitones. key: 1 moves the sound into the key of the song. room: share sent to the reverb. rank: a sound of a lower rank gives way when all tracks are busy. Layers: wave sine tri square saw noise voice; hz, or degree of the scale with octave; to and bend sweep there; attack, decay and len in seconds; width of a noise in Hz; fm ratio, amount, seconds; vib and trem speed, depth; harmonics the shares of the overtones; echo copies, seconds apart, share, degrees up; scatter copies at random places within seconds, the range of hz; jitter by how much a variant differs; tone the highest frequency the track lets through; rate the samples a second. After a change run tools/bunnies/gen_samples.jdb: a sound that is not in the bank file as described here is computed while the game runs.",
+ "mix": {"master": 0.5, "duck": 0.42, "jingle": 0.22, "fade": 1.2, "turn": 0.35, "tracks": 0.6, "lead_in": 0.3, "short_lead": 0.13, "short_tail": 0.5, "patience": 0.4, "idle_bpm": 960, "budget_ms": 2, "rate": 16000, "unpack": 1500,
   "room": [0.6, 0.5, 0.9, 0.5], "ambient_fade": 0.35, "loop_fade": 0.4, "piece": 1024},
  "tracks": {"song": [0, 1, 2, 3, 4, 5, 6, 7], "ambient": [8, 9, 10, 11], "jingle": [8, 9, 10, 11, 12, 13], "effects": [12, 13, 14, 15]},
  "song_file": "song_%.json",
+ "bank_file": "data_samples.json",
+ "moods": {"Major": "Major", "Minor": "Minor", "Harmonic minor": "Minor", "Dorian": "Minor", "Mixolydian": "Major"},
+ "early": ["title", "vale_day", "vale_night", "rooms", "battle", "king"],
+ "urgent": ["battle", "king"],
  "scales": {"Major": [0, 2, 4, 5, 7, 9, 11], "Minor": [0, 2, 3, 5, 7, 8, 10], "Harmonic minor": [0, 2, 3, 5, 7, 8, 11], "Dorian": [0, 2, 3, 5, 7, 9, 10], "Mixolydian": [0, 2, 4, 5, 7, 9, 10]},
  "jingles": {
   "j_level": {"song": "j_level", "level": 1}, "j_find": {"song": "j_find", "level": 1}, "j_rest": {"song": "j_rest", "level": 1},
-  "j_down": {"song": "j_down", "level": 1}, "j_win": {"song": "j_win", "level": 1}},
+  "j_down": {"song": "j_down", "level": 1, "under": 0}, "j_win": {"song": "j_win", "level": 1, "under": 0}},
  "sounds": {
-  "step_grass": {"level": 0.2, "variants": 5, "spread": 1.5, "gap": 0.07, "rank": 1, "layers": [
+  "step_grass": {"level": 0.2, "variants": 3, "spread": 1.5, "gap": 0.07, "rank": 1, "layers": [
    {"wave": "noise", "hz": 3100, "width": 2600, "attack": 0.012, "decay": 0.028, "len": 0.12, "jitter": 0.25},
    {"wave": "noise", "hz": 5200, "width": 1800, "at": 0.035, "attack": 0.01, "decay": 0.02, "len": 0.1, "gain": 0.5, "jitter": 0.4},
    {"wave": "sine", "hz": 110, "to": 62, "bend": 0.03, "attack": 0.004, "decay": 0.03, "len": 0.12, "gain": 0.45}]},
-  "step_path": {"level": 0.22, "variants": 5, "spread": 1.5, "gap": 0.07, "rank": 1, "layers": [
+  "step_path": {"level": 0.22, "variants": 3, "spread": 1.5, "gap": 0.07, "rank": 1, "layers": [
    {"wave": "noise", "hz": 1500, "width": 1500, "attack": 0.003, "decay": 0.022, "len": 0.1, "jitter": 0.25},
    {"wave": "noise", "hz": 2700, "width": 900, "decay": 0.007, "len": 0.03, "gain": 0.6, "scatter": [5, 0.055, 1900, 4200]},
    {"wave": "sine", "hz": 140, "to": 80, "bend": 0.02, "decay": 0.028, "len": 0.1, "gain": 0.6}]},
-  "step_wood": {"level": 0.24, "variants": 4, "spread": 1.2, "gap": 0.07, "rank": 1, "layers": [
+  "step_wood": {"level": 0.24, "variants": 3, "spread": 1.2, "gap": 0.07, "rank": 1, "layers": [
    {"wave": "sine", "hz": 210, "to": 165, "bend": 0.03, "attack": 0.002, "decay": 0.045, "len": 0.16, "jitter": 0.12},
    {"wave": "sine", "hz": 540, "attack": 0.001, "decay": 0.018, "len": 0.08, "gain": 0.45, "jitter": 0.15},
    {"wave": "noise", "hz": 1100, "width": 1400, "decay": 0.008, "len": 0.04, "gain": 0.5}]},
-  "step_stone": {"level": 0.2, "variants": 4, "spread": 1.2, "gap": 0.07, "rank": 1, "room": 0.3, "layers": [
+  "step_stone": {"level": 0.34, "variants": 3, "spread": 1.2, "gap": 0.07, "rank": 1, "room": 0.3, "layers": [
    {"wave": "sine", "hz": 1250, "to": 900, "bend": 0.01, "attack": 0.001, "decay": 0.012, "len": 0.06, "jitter": 0.12},
    {"wave": "noise", "hz": 3400, "width": 3000, "attack": 0.001, "decay": 0.009, "len": 0.05, "gain": 0.7},
    {"wave": "sine", "hz": 170, "to": 95, "bend": 0.015, "decay": 0.022, "len": 0.09, "gain": 0.7}]},
-  "step_water": {"level": 0.26, "variants": 5, "spread": 2, "gap": 0.08, "rank": 1, "room": 0.08, "layers": [
+  "step_water": {"level": 0.26, "variants": 3, "spread": 2, "gap": 0.08, "rank": 1, "room": 0.08, "layers": [
    {"wave": "noise", "hz": 1900, "to": 700, "bend": 0.07, "width": 1700, "attack": 0.01, "decay": 0.06, "len": 0.25, "jitter": 0.2},
    {"wave": "sine", "hz": 700, "to": 1500, "bend": 0.05, "attack": 0.006, "decay": 0.02, "len": 0.07, "gain": 0.5, "scatter": [4, 0.16, 450, 1300]},
    {"wave": "sine", "hz": 180, "to": 90, "bend": 0.04, "decay": 0.04, "len": 0.14, "gain": 0.5}]},
-  "ok": {"level": 0.26, "variants": 2, "spread": 0, "key": 1, "rank": 3, "room": 0.12, "layers": [
+  "ok": {"level": 0.26, "variants": 1, "spread": 0, "key": 1, "rank": 3, "room": 0.12, "layers": [
    {"wave": "sine", "degree": 4, "octave": 1, "decay": 0.06, "len": 0.2, "fm": [3, 1.2, 0.03], "jitter": 0.02},
    {"wave": "sine", "degree": 7, "octave": 1, "at": 0.055, "decay": 0.11, "len": 0.4, "fm": [3, 1.0, 0.04]},
    {"wave": "noise", "hz": 2400, "width": 1800, "decay": 0.004, "len": 0.02, "gain": 0.2}]},
-  "cancel": {"level": 0.24, "variants": 2, "spread": 0, "key": 1, "rank": 3, "room": 0.1, "layers": [
+  "cancel": {"level": 0.24, "variants": 1, "spread": 0, "key": 1, "rank": 3, "room": 0.1, "layers": [
    {"wave": "sine", "degree": 4, "octave": 1, "decay": 0.05, "len": 0.16, "fm": [2, 1.0, 0.03]},
    {"wave": "sine", "degree": 1, "octave": 1, "at": 0.06, "decay": 0.09, "len": 0.32, "fm": [2, 0.8, 0.04]}]},
-  "move": {"level": 0.14, "variants": 3, "spread": 0.2, "key": 1, "gap": 0.03, "rank": 1, "layers": [
+  "move": {"level": 0.2, "variants": 1, "spread": 0.2, "key": 1, "gap": 0.03, "rank": 1, "layers": [
    {"wave": "sine", "degree": 0, "octave": 2, "attack": 0.001, "decay": 0.018, "len": 0.08, "jitter": 0.01},
    {"wave": "sine", "degree": 4, "octave": 2, "attack": 0.001, "decay": 0.008, "len": 0.05, "gain": 0.35}]},
-  "page": {"level": 0.26, "variants": 3, "spread": 1.5, "rank": 2, "layers": [
+  "page": {"level": 0.26, "variants": 2, "spread": 1.5, "rank": 2, "layers": [
    {"wave": "noise", "hz": 2200, "to": 5200, "bend": 0.12, "width": 3000, "attack": 0.05, "decay": 0.06, "len": 0.3, "trem": [38, 0.5], "jitter": 0.2},
    {"wave": "noise", "hz": 1200, "width": 1600, "at": 0.19, "attack": 0.004, "decay": 0.02, "len": 0.1, "gain": 0.6}]},
   "coin": {"level": 0.26, "variants": 2, "spread": 0.1, "key": 1, "gap": 0.03, "rank": 2, "room": 0.15, "ladder": [[0, 1, 2, 4, 5, 7, 8, 9, 11, 12], 0.7], "layers": [
@@ -53,96 +57,96 @@
    {"wave": "noise", "hz": 900, "to": 1700, "bend": 0.3, "width": 500, "at": 0.14, "attack": 0.05, "decay": 0.2, "len": 0.5, "gain": 0.35, "trem": [31, 0.8]},
    {"wave": "sine", "hz": 125, "to": 70, "bend": 0.05, "at": 0.62, "decay": 0.09, "len": 0.3, "gain": 1},
    {"wave": "noise", "hz": 700, "width": 1200, "at": 0.62, "decay": 0.03, "len": 0.12, "gain": 0.5}]},
-  "chest_find": {"level": 0.34, "variants": 2, "spread": 0, "key": 1, "rank": 6, "room": 0.35, "layers": [
+  "chest_find": {"level": 0.34, "variants": 1, "spread": 0, "key": 1, "rank": 6, "room": 0.35, "layers": [
    {"wave": "sine", "degree": 0, "octave": 1, "decay": 0.16, "len": 0.6, "fm": [3, 0.9, 0.08], "echo": [5, 0.075, 0.95, 2]},
    {"wave": "sine", "degree": 14, "octave": 1, "at": 0.4, "attack": 0.05, "decay": 0.3, "len": 0.9, "gain": 0.4, "vib": [6, 0.12]},
-   {"wave": "sine", "hz": 5200, "at": 0.3, "decay": 0.05, "len": 0.15, "gain": 0.12, "scatter": [9, 0.6, 3800, 8200]}]},
-  "door": {"level": 0.4, "variants": 3, "spread": 1, "rank": 4, "room": 0.18, "layers": [
+   {"wave": "sine", "hz": 5200, "at": 0.3, "decay": 0.05, "len": 0.15, "gain": 0.12, "scatter": [9, 0.6, 3400, 7400]}]},
+  "door": {"level": 0.4, "variants": 2, "spread": 1, "rank": 4, "room": 0.18, "layers": [
    {"wave": "sine", "hz": 700, "to": 500, "bend": 0.01, "decay": 0.012, "len": 0.05, "gain": 0.5},
    {"wave": "saw", "hz": 150, "to": 105, "bend": 0.12, "at": 0.05, "attack": 0.03, "decay": 0.1, "len": 0.26, "gain": 0.16, "trem": [44, 0.9], "jitter": 0.2},
    {"wave": "sine", "hz": 130, "to": 68, "bend": 0.05, "at": 0.27, "decay": 0.08, "len": 0.3},
    {"wave": "noise", "hz": 600, "width": 1000, "at": 0.27, "decay": 0.03, "len": 0.14, "gain": 0.6}]},
-  "locked": {"level": 0.34, "variants": 2, "spread": 0.8, "rank": 4, "room": 0.1, "layers": [
+  "locked": {"level": 0.34, "variants": 1, "spread": 0.8, "rank": 4, "room": 0.1, "layers": [
    {"wave": "sine", "hz": 1700, "to": 1300, "bend": 0.01, "attack": 0.001, "decay": 0.014, "len": 0.06, "fm": [1.7, 2, 0.02], "echo": [3, 0.085, 0.85, 0]},
    {"wave": "sine", "hz": 230, "to": 150, "bend": 0.02, "attack": 0.001, "decay": 0.035, "len": 0.12, "gain": 0.9, "echo": [3, 0.085, 0.85, 0]},
    {"wave": "noise", "hz": 2600, "width": 2200, "decay": 0.006, "len": 0.03, "gain": 0.5, "echo": [3, 0.085, 0.8, 0]}]},
-  "bell_shop": {"level": 0.3, "variants": 3, "spread": 0.15, "key": 1, "rank": 4, "room": 0.3, "layers": [
+  "bell_shop": {"level": 0.2, "variants": 1, "spread": 0.15, "key": 1, "rank": 4, "room": 0.3, "layers": [
    {"wave": "sine", "degree": 4, "octave": 2, "attack": 0.001, "decay": 0.35, "len": 1.3, "fm": [2.76, 0.9, 0.12]},
    {"wave": "sine", "degree": 2, "octave": 2, "at": 0.16, "attack": 0.001, "decay": 0.4, "len": 1.3, "gain": 0.8, "fm": [2.76, 0.8, 0.12], "jitter": 0.004},
    {"wave": "sine", "degree": 4, "octave": 2, "at": 0.29, "attack": 0.001, "decay": 0.3, "len": 1.1, "gain": 0.35, "fm": [2.76, 0.8, 0.1]},
    {"wave": "sine", "hz": 7100, "decay": 0.05, "len": 0.2, "gain": 0.08}]},
-  "buy": {"level": 0.34, "variants": 2, "spread": 0, "key": 1, "rank": 4, "room": 0.15, "layers": [
+  "buy": {"level": 0.34, "variants": 1, "spread": 0, "key": 1, "rank": 4, "room": 0.15, "layers": [
    {"wave": "sine", "degree": 4, "octave": 2, "attack": 0.001, "decay": 0.03, "len": 0.1, "fm": [2.76, 1.6, 0.02], "echo": [4, 0.05, 0.9, 1]},
    {"wave": "sine", "degree": 7, "octave": 1, "at": 0.22, "decay": 0.16, "len": 0.6, "fm": [2, 0.8, 0.06]},
    {"wave": "sine", "degree": 9, "octave": 1, "at": 0.22, "decay": 0.16, "len": 0.6, "gain": 0.6},
    {"wave": "noise", "hz": 1300, "width": 1600, "at": 0.2, "decay": 0.02, "len": 0.08, "gain": 0.35}]},
-  "sell": {"level": 0.34, "variants": 2, "spread": 0, "key": 1, "rank": 4, "room": 0.15, "layers": [
+  "sell": {"level": 0.34, "variants": 1, "spread": 0, "key": 1, "rank": 4, "room": 0.15, "layers": [
    {"wave": "sine", "degree": 9, "octave": 1, "decay": 0.07, "len": 0.25, "fm": [2, 0.9, 0.04]},
    {"wave": "sine", "degree": 7, "octave": 1, "at": 0.08, "decay": 0.09, "len": 0.3, "fm": [2, 0.9, 0.04]},
    {"wave": "sine", "degree": 4, "octave": 2, "at": 0.19, "attack": 0.001, "decay": 0.035, "len": 0.12, "gain": 0.7, "fm": [2.76, 1.5, 0.02], "scatter": [7, 0.3, 2300, 4800]}]},
-  "haggle": {"level": 0.3, "variants": 3, "spread": 0.8, "rank": 3, "layers": [
+  "haggle": {"level": 0.3, "variants": 2, "spread": 0.8, "rank": 3, "layers": [
    {"wave": "sine", "hz": 880, "to": 620, "bend": 0.02, "attack": 0.001, "decay": 0.02, "len": 0.08, "jitter": 0.1},
    {"wave": "sine", "hz": 1180, "to": 830, "bend": 0.02, "at": 0.09, "attack": 0.001, "decay": 0.025, "len": 0.1, "jitter": 0.1},
    {"wave": "noise", "hz": 3000, "width": 1800, "decay": 0.005, "len": 0.03, "gain": 0.4, "echo": [2, 0.09, 1, 0]},
    {"wave": "sine", "hz": 2900, "at": 0.2, "decay": 0.04, "len": 0.14, "gain": 0.25, "fm": [1.41, 1.2, 0.04], "jitter": 0.12}]},
-  "swing": {"level": 0.32, "variants": 4, "spread": 2, "rank": 3, "layers": [
+  "swing": {"level": 0.32, "variants": 2, "spread": 2, "rank": 3, "layers": [
    {"wave": "noise", "hz": 700, "to": 3600, "bend": 0.09, "width": 900, "attack": 0.07, "decay": 0.035, "len": 0.24, "jitter": 0.2},
    {"wave": "noise", "hz": 1600, "to": 6200, "bend": 0.09, "width": 1800, "attack": 0.08, "decay": 0.025, "len": 0.22, "gain": 0.4, "jitter": 0.2}]},
-  "hit1": {"level": 0.5, "variants": 3, "spread": 1.2, "rank": 5, "layers": [
+  "hit1": {"level": 0.85, "variants": 3, "spread": 1.2, "rank": 5, "layers": [
    {"wave": "sine", "hz": 260, "to": 75, "bend": 0.025, "attack": 0.001, "decay": 0.06, "len": 0.2, "jitter": 0.1},
    {"wave": "noise", "hz": 1500, "width": 2600, "attack": 0.001, "decay": 0.02, "len": 0.1, "gain": 0.8}]},
-  "hit2": {"level": 0.55, "variants": 3, "spread": 1.2, "rank": 5, "room": 0.06, "layers": [
+  "hit2": {"level": 0.8, "variants": 3, "spread": 1.2, "rank": 5, "room": 0.06, "layers": [
    {"wave": "sine", "hz": 330, "to": 62, "bend": 0.03, "attack": 0.001, "decay": 0.085, "len": 0.28, "jitter": 0.1},
    {"wave": "noise", "hz": 1100, "width": 2200, "attack": 0.001, "decay": 0.035, "len": 0.16, "gain": 0.9},
    {"wave": "square", "hz": 180, "to": 60, "bend": 0.03, "attack": 0.001, "decay": 0.03, "len": 0.12, "gain": 0.25}]},
-  "hit3": {"level": 0.6, "variants": 3, "spread": 1, "rank": 6, "room": 0.12, "layers": [
+  "hit3": {"level": 0.85, "variants": 3, "spread": 1, "rank": 6, "room": 0.12, "layers": [
    {"wave": "sine", "hz": 380, "to": 48, "bend": 0.04, "attack": 0.001, "decay": 0.13, "len": 0.42, "jitter": 0.08},
    {"wave": "noise", "hz": 900, "width": 1800, "attack": 0.001, "decay": 0.06, "len": 0.28},
    {"wave": "noise", "hz": 4200, "width": 3600, "attack": 0.001, "decay": 0.02, "len": 0.1, "gain": 0.5},
    {"wave": "square", "hz": 120, "to": 45, "bend": 0.05, "attack": 0.001, "decay": 0.05, "len": 0.2, "gain": 0.3}]},
-  "crit": {"level": 0.62, "variants": 2, "spread": 0.6, "rank": 7, "room": 0.25, "layers": [
+  "crit": {"level": 0.8, "variants": 2, "spread": 0.6, "rank": 7, "room": 0.25, "layers": [
    {"wave": "sine", "hz": 480, "to": 44, "bend": 0.05, "attack": 0.001, "decay": 0.16, "len": 0.55},
    {"wave": "noise", "hz": 1300, "width": 2600, "attack": 0.001, "decay": 0.07, "len": 0.35},
    {"wave": "sine", "hz": 1870, "attack": 0.001, "decay": 0.16, "len": 0.6, "gain": 0.32, "fm": [1.41, 2.2, 0.15], "jitter": 0.05},
    {"wave": "sine", "hz": 3120, "at": 0.03, "attack": 0.001, "decay": 0.1, "len": 0.4, "gain": 0.2, "fm": [1.73, 1.6, 0.1]}]},
-  "miss": {"level": 0.26, "variants": 3, "spread": 2, "rank": 3, "layers": [
+  "miss": {"level": 0.26, "variants": 2, "spread": 2, "rank": 3, "layers": [
    {"wave": "noise", "hz": 3200, "to": 900, "bend": 0.12, "width": 1000, "attack": 0.05, "decay": 0.06, "len": 0.3, "jitter": 0.2},
    {"wave": "sine", "hz": 620, "to": 300, "bend": 0.1, "at": 0.06, "attack": 0.02, "decay": 0.05, "len": 0.22, "gain": 0.25}]},
-  "guard": {"level": 0.42, "variants": 3, "spread": 0.8, "rank": 5, "room": 0.18, "layers": [
+  "guard": {"level": 0.65, "variants": 2, "spread": 0.8, "rank": 5, "room": 0.18, "layers": [
    {"wave": "sine", "hz": 930, "attack": 0.001, "decay": 0.1, "len": 0.45, "fm": [1.41, 2.4, 0.05], "jitter": 0.06},
    {"wave": "sine", "hz": 1480, "attack": 0.001, "decay": 0.07, "len": 0.3, "gain": 0.5, "fm": [2.2, 1.2, 0.04], "jitter": 0.06},
    {"wave": "sine", "hz": 190, "to": 120, "bend": 0.02, "attack": 0.001, "decay": 0.05, "len": 0.18, "gain": 0.9},
    {"wave": "noise", "hz": 2400, "width": 2600, "attack": 0.001, "decay": 0.012, "len": 0.06, "gain": 0.6}]},
-  "hurt": {"level": 0.42, "variants": 3, "spread": 1.5, "rank": 5, "layers": [
+  "hurt": {"level": 0.65, "variants": 2, "spread": 1.5, "rank": 5, "layers": [
    {"wave": "square", "hz": 520, "to": 190, "bend": 0.07, "attack": 0.003, "decay": 0.07, "len": 0.25, "gain": 0.4, "vib": [22, 0.8], "jitter": 0.12},
    {"wave": "sine", "hz": 260, "to": 90, "bend": 0.06, "attack": 0.002, "decay": 0.08, "len": 0.25},
    {"wave": "noise", "hz": 1000, "width": 1500, "attack": 0.002, "decay": 0.03, "len": 0.12, "gain": 0.6}]},
-  "cast_light": {"level": 0.36, "variants": 2, "spread": 0, "key": 1, "rank": 6, "room": 0.45, "layers": [
+  "cast_light": {"level": 0.36, "variants": 1, "spread": 0, "key": 1, "rank": 6, "room": 0.45, "layers": [
    {"wave": "sine", "degree": 0, "octave": 1, "attack": 0.12, "decay": 0.35, "len": 1.1, "gain": 0.5, "vib": [6, 0.1]},
    {"wave": "sine", "degree": 4, "octave": 1, "at": 0.05, "attack": 0.12, "decay": 0.35, "len": 1.1, "gain": 0.45, "vib": [5.3, 0.1]},
    {"wave": "sine", "degree": 7, "octave": 1, "attack": 0.002, "decay": 0.09, "len": 0.35, "gain": 0.5, "fm": [3.5, 1.2, 0.06], "echo": [6, 0.06, 0.92, 2]},
-   {"wave": "noise", "hz": 3000, "to": 8000, "bend": 0.4, "width": 1200, "attack": 0.25, "decay": 0.15, "len": 0.8, "gain": 0.22}]},
-  "cast_heal": {"level": 0.34, "variants": 2, "spread": 0, "key": 1, "rank": 6, "room": 0.5, "layers": [
+   {"wave": "noise", "hz": 3000, "to": 6500, "bend": 0.4, "width": 1200, "attack": 0.25, "decay": 0.15, "len": 0.8, "gain": 0.22}]},
+  "cast_heal": {"level": 0.27, "variants": 1, "spread": 0, "key": 1, "rank": 6, "room": 0.5, "layers": [
    {"wave": "sine", "degree": 0, "octave": 1, "attack": 0.03, "decay": 0.28, "len": 0.9, "harmonics": [1, 0.2, 0.08], "echo": [4, 0.13, 0.95, 2], "vib": [5, 0.08]},
    {"wave": "sine", "degree": 0, "octave": 0, "attack": 0.15, "decay": 0.5, "len": 1.4, "gain": 0.5},
    {"wave": "sine", "hz": 1400, "to": 2100, "bend": 0.03, "attack": 0.004, "decay": 0.02, "len": 0.07, "gain": 0.14, "scatter": [10, 0.9, 1100, 2900]}]},
-  "cast_stamp": {"level": 0.5, "variants": 3, "spread": 0.8, "rank": 6, "room": 0.15, "layers": [
+  "cast_stamp": {"level": 0.5, "variants": 1, "spread": 0.8, "rank": 6, "room": 0.15, "layers": [
    {"wave": "noise", "hz": 900, "to": 2600, "bend": 0.08, "width": 900, "attack": 0.08, "decay": 0.02, "len": 0.14, "gain": 0.35},
    {"wave": "sine", "hz": 210, "to": 52, "bend": 0.03, "at": 0.13, "attack": 0.001, "decay": 0.11, "len": 0.35},
    {"wave": "noise", "hz": 800, "width": 1500, "at": 0.13, "attack": 0.001, "decay": 0.03, "len": 0.14, "gain": 0.8},
    {"wave": "noise", "hz": 3600, "width": 2600, "at": 0.19, "attack": 0.02, "decay": 0.05, "len": 0.2, "gain": 0.25, "trem": [46, 0.7]},
    {"wave": "sine", "hz": 2100, "at": 0.34, "attack": 0.001, "decay": 0.12, "len": 0.4, "gain": 0.2, "fm": [2.76, 0.8, 0.05]}]},
-  "cast_note": {"level": 0.36, "variants": 3, "spread": 0, "key": 1, "rank": 6, "room": 0.3, "layers": [
+  "cast_note": {"level": 0.36, "variants": 1, "spread": 0, "key": 1, "rank": 6, "room": 0.3, "layers": [
    {"wave": "square", "degree": 4, "octave": 0, "attack": 0.012, "decay": 0.06, "len": 0.13, "gain": 0.5, "vib": [6, 0.2]},
    {"wave": "square", "degree": 7, "octave": 0, "at": 0.12, "attack": 0.012, "decay": 0.12, "len": 0.2, "gain": 0.5, "vib": [6, 0.25]},
    {"wave": "square", "degree": 9, "octave": 0, "at": 0.3, "attack": 0.012, "decay": 0.05, "len": 0.1, "gain": 0.5},
    {"wave": "square", "degree": 11, "octave": 0, "at": 0.39, "attack": 0.012, "decay": 0.22, "len": 0.6, "gain": 0.55, "vib": [6, 0.35]},
    {"wave": "sine", "degree": 4, "octave": 1, "at": 0.39, "attack": 0.012, "decay": 0.22, "len": 0.6, "gain": 0.5}]},
-  "poison": {"level": 0.34, "variants": 3, "spread": 1.5, "rank": 5, "room": 0.15, "layers": [
+  "poison": {"level": 0.34, "variants": 1, "spread": 1.5, "rank": 5, "room": 0.15, "layers": [
    {"wave": "sine", "hz": 260, "to": 520, "bend": 0.06, "attack": 0.01, "decay": 0.03, "len": 0.1, "scatter": [8, 0.55, 170, 520]},
    {"wave": "square", "hz": 98, "to": 87, "bend": 0.2, "attack": 0.05, "decay": 0.25, "len": 0.75, "gain": 0.16, "vib": [5, 0.9]},
    {"wave": "noise", "hz": 600, "width": 500, "attack": 0.1, "decay": 0.2, "len": 0.7, "gain": 0.3, "trem": [13, 0.8]}]},
-  "down": {"level": 0.46, "variants": 2, "spread": 0.8, "rank": 7, "room": 0.2, "layers": [
+  "down": {"level": 0.46, "variants": 1, "spread": 0.8, "rank": 7, "room": 0.2, "layers": [
    {"wave": "sine", "hz": 700, "to": 85, "bend": 0.22, "attack": 0.01, "decay": 0.3, "len": 0.75, "gain": 0.7, "vib": [11, 0.9]},
    {"wave": "sine", "hz": 130, "to": 48, "bend": 0.05, "at": 0.52, "attack": 0.001, "decay": 0.12, "len": 0.4},
    {"wave": "noise", "hz": 900, "to": 400, "bend": 0.2, "width": 1000, "at": 0.52, "attack": 0.004, "decay": 0.11, "len": 0.45, "gain": 0.7}]},
@@ -151,7 +155,7 @@
    {"wave": "sine", "degree": 7, "octave": 1, "at": 0.52, "attack": 0.01, "decay": 0.5, "len": 1.4, "gain": 0.7, "vib": [6, 0.12]},
    {"wave": "sine", "degree": 4, "octave": 1, "at": 0.52, "attack": 0.01, "decay": 0.5, "len": 1.4, "gain": 0.6, "vib": [5.5, 0.12]},
    {"wave": "sine", "degree": 2, "octave": 1, "at": 0.52, "attack": 0.01, "decay": 0.5, "len": 1.4, "gain": 0.5},
-   {"wave": "sine", "hz": 5000, "at": 0.55, "decay": 0.05, "len": 0.15, "gain": 0.12, "scatter": [12, 0.8, 3500, 8000]}]},
+   {"wave": "sine", "hz": 5000, "at": 0.55, "decay": 0.05, "len": 0.15, "gain": 0.12, "scatter": [12, 0.8, 3200, 7300]}]},
   "quest": {"level": 0.36, "variants": 1, "spread": 0, "key": 1, "rank": 7, "room": 0.3, "layers": [
    {"wave": "sine", "degree": 4, "octave": 0, "attack": 0.008, "decay": 0.12, "len": 0.35, "harmonics": [1, 0.35, 0.2]},
    {"wave": "sine", "degree": 7, "octave": 0, "at": 0.14, "attack": 0.008, "decay": 0.12, "len": 0.35, "harmonics": [1, 0.35, 0.2]},
@@ -168,87 +172,94 @@
    {"wave": "noise", "hz": 3300, "width": 2200, "attack": 0.02, "decay": 0.03, "len": 0.12, "gain": 0.3, "echo": [3, 0.11, 0.9, 0]},
    {"wave": "sine", "degree": 0, "octave": 1, "at": 0.34, "decay": 0.2, "len": 0.7, "fm": [3, 0.7, 0.06]},
    {"wave": "sine", "degree": 4, "octave": 1, "at": 0.42, "decay": 0.3, "len": 0.9, "fm": [3, 0.7, 0.06]}]},
-  "push": {"level": 0.34, "variants": 3, "spread": 1, "gap": 0.12, "rank": 3, "room": 0.15, "layers": [
+  "push": {"level": 0.34, "variants": 2, "spread": 1, "gap": 0.12, "rank": 3, "room": 0.15, "layers": [
    {"wave": "noise", "hz": 420, "width": 600, "attack": 0.04, "decay": 0.16, "len": 0.42, "trem": [27, 0.7], "jitter": 0.2},
    {"wave": "saw", "hz": 72, "to": 64, "bend": 0.2, "attack": 0.05, "decay": 0.14, "len": 0.4, "gain": 0.25, "trem": [27, 0.9], "jitter": 0.15},
    {"wave": "noise", "hz": 1900, "width": 900, "attack": 0.03, "decay": 0.1, "len": 0.35, "gain": 0.25, "trem": [41, 0.9]}]},
-  "plate": {"level": 0.46, "variants": 2, "spread": 0.5, "rank": 5, "room": 0.35, "layers": [
+  "plate": {"level": 0.6, "variants": 1, "spread": 0.5, "rank": 5, "room": 0.35, "layers": [
    {"wave": "sine", "hz": 170, "to": 58, "bend": 0.04, "attack": 0.001, "decay": 0.12, "len": 0.4},
    {"wave": "noise", "hz": 700, "width": 1100, "attack": 0.002, "decay": 0.05, "len": 0.2, "gain": 0.7},
    {"wave": "sine", "hz": 1050, "at": 0.16, "attack": 0.001, "decay": 0.02, "len": 0.08, "gain": 0.5, "fm": [1.41, 2, 0.02]},
    {"wave": "sine", "hz": 700, "at": 0.24, "attack": 0.001, "decay": 0.13, "len": 0.5, "gain": 0.4, "fm": [2.76, 1, 0.08]}]},
-  "dig": {"level": 0.4, "variants": 4, "spread": 1.5, "rank": 3, "layers": [
+  "dig": {"level": 0.4, "variants": 2, "spread": 1.5, "rank": 3, "layers": [
    {"wave": "noise", "hz": 1300, "to": 500, "bend": 0.08, "width": 1500, "attack": 0.02, "decay": 0.06, "len": 0.24, "jitter": 0.2},
    {"wave": "sine", "hz": 150, "to": 75, "bend": 0.04, "attack": 0.003, "decay": 0.05, "len": 0.18, "gain": 0.7},
    {"wave": "noise", "hz": 2200, "width": 900, "at": 0.13, "decay": 0.008, "len": 0.03, "gain": 0.45, "scatter": [12, 0.22, 900, 3600]}]},
-  "search": {"level": 0.28, "variants": 3, "spread": 1.5, "rank": 3, "layers": [
+  "search": {"level": 0.28, "variants": 2, "spread": 1.5, "rank": 3, "layers": [
    {"wave": "noise", "hz": 2400, "width": 2200, "attack": 0.03, "decay": 0.03, "len": 0.13, "echo": [3, 0.12, 0.85, 0], "jitter": 0.25},
    {"wave": "sine", "hz": 480, "to": 380, "bend": 0.02, "at": 0.08, "attack": 0.001, "decay": 0.02, "len": 0.07, "gain": 0.5, "scatter": [4, 0.28, 320, 900]}]},
-  "splash": {"level": 0.42, "variants": 3, "spread": 1.5, "rank": 4, "room": 0.12, "layers": [
+  "splash": {"level": 0.42, "variants": 2, "spread": 1.5, "rank": 4, "room": 0.12, "layers": [
    {"wave": "noise", "hz": 1600, "to": 600, "bend": 0.14, "width": 2400, "attack": 0.008, "decay": 0.13, "len": 0.55, "jitter": 0.15},
    {"wave": "sine", "hz": 240, "to": 85, "bend": 0.05, "attack": 0.004, "decay": 0.07, "len": 0.25, "gain": 0.8},
    {"wave": "sine", "hz": 900, "to": 1700, "bend": 0.05, "at": 0.08, "attack": 0.004, "decay": 0.02, "len": 0.07, "gain": 0.4, "scatter": [11, 0.5, 500, 2000]}]},
-  "emote": {"level": 0.26, "variants": 3, "spread": 1, "rank": 3, "room": 0.1, "layers": [
+  "emote": {"level": 0.26, "variants": 2, "spread": 1, "rank": 3, "room": 0.1, "layers": [
    {"wave": "sine", "hz": 520, "to": 1250, "bend": 0.04, "attack": 0.004, "decay": 0.05, "len": 0.2, "harmonics": [1, 0.15], "jitter": 0.1},
    {"wave": "sine", "hz": 1900, "at": 0.06, "decay": 0.02, "len": 0.08, "gain": 0.2, "jitter": 0.1}]},
   "reveal": {"level": 0.4, "variants": 1, "spread": 0, "key": 1, "rank": 8, "room": 0.6, "layers": [
    {"wave": "noise", "hz": 500, "to": 6000, "bend": 1.1, "width": 900, "attack": 1.0, "decay": 0.5, "len": 2.6, "gain": 0.35, "trem": [7, 0.4]},
    {"wave": "sine", "degree": 0, "octave": -1, "attack": 0.5, "decay": 0.9, "len": 2.8, "gain": 0.6, "harmonics": [1, 0.4, 0.2]},
    {"wave": "sine", "degree": 0, "octave": 0, "at": 0.2, "attack": 0.06, "decay": 0.5, "len": 1.3, "gain": 0.45, "echo": [8, 0.16, 1, 2], "vib": [5, 0.08]},
-   {"wave": "sine", "hz": 4800, "at": 0.9, "decay": 0.07, "len": 0.2, "gain": 0.1, "scatter": [22, 1.5, 3000, 8800]}]},
-  "king_roar": {"level": 0.6, "variants": 2, "spread": 0.8, "rank": 9, "room": 0.35, "layers": [
+   {"wave": "sine", "hz": 4800, "at": 0.9, "decay": 0.07, "len": 0.2, "gain": 0.1, "scatter": [22, 1.5, 2800, 7400]}]},
+  "king_roar": {"level": 0.75, "variants": 2, "spread": 0.8, "rank": 9, "room": 0.35, "layers": [
    {"wave": "voice", "hz": 62, "to": 48, "bend": 0.5, "vowel": [520, 900, 2300], "attack": 0.09, "decay": 0.5, "len": 1.3, "breath": 0.35, "vib": [17, 1.6], "jitter": 0.06},
    {"wave": "voice", "hz": 93, "to": 70, "bend": 0.4, "vowel": [640, 1150, 2500], "attack": 0.12, "decay": 0.4, "len": 1.2, "gain": 0.6, "vib": [23, 1.9]},
    {"wave": "noise", "hz": 700, "to": 350, "bend": 0.5, "width": 900, "attack": 0.1, "decay": 0.4, "len": 1.2, "gain": 0.4, "trem": [29, 0.6]},
    {"wave": "sine", "hz": 41, "attack": 0.05, "decay": 0.5, "len": 1.3, "gain": 0.6}]},
-  "bird_call1": {"level": 0.16, "variants": 4, "spread": 1.5, "rank": 0, "room": 0.35, "layers": [
+  "note1": {"level": 0.28, "variants": 1, "spread": 0, "key": 1, "rank": 7, "room": 0.3, "layers": [{"wave": "sine", "degree": 4, "octave": 0, "attack": 0.03, "decay": 0.4, "len": 0.9, "harmonics": [1, 0.22, 0.1], "vib": [5.2, 0.2]}, {"wave": "noise", "hz": 1700, "width": 900, "attack": 0.01, "decay": 0.05, "len": 0.3, "gain": 0.16}]},
+  "note2": {"level": 0.28, "variants": 1, "spread": 0, "key": 1, "rank": 7, "room": 0.3, "layers": [{"wave": "sine", "degree": 0, "octave": 1, "attack": 0.03, "decay": 0.4, "len": 0.9, "harmonics": [1, 0.22, 0.1], "vib": [5.2, 0.2]}, {"wave": "noise", "hz": 1900, "width": 900, "attack": 0.01, "decay": 0.05, "len": 0.3, "gain": 0.16}]},
+  "note3": {"level": 0.28, "variants": 1, "spread": 0, "key": 1, "rank": 7, "room": 0.3, "layers": [{"wave": "sine", "degree": 1, "octave": 1, "attack": 0.03, "decay": 0.4, "len": 0.9, "harmonics": [1, 0.22, 0.1], "vib": [5.2, 0.2]}, {"wave": "noise", "hz": 2000, "width": 900, "attack": 0.01, "decay": 0.05, "len": 0.3, "gain": 0.16}]},
+  "note4": {"level": 0.28, "variants": 1, "spread": 0, "key": 1, "rank": 7, "room": 0.3, "layers": [{"wave": "sine", "degree": 2, "octave": 1, "attack": 0.03, "decay": 0.4, "len": 0.9, "harmonics": [1, 0.22, 0.1], "vib": [5.2, 0.2]}, {"wave": "noise", "hz": 2100, "width": 900, "attack": 0.01, "decay": 0.05, "len": 0.3, "gain": 0.16}]},
+  "voice_chick": {"level": 0.26, "variants": 2, "spread": 1.5, "rank": 3, "room": 0.12, "layers": [
+   {"wave": "sine", "hz": 2300, "to": 3500, "bend": 0.025, "attack": 0.006, "decay": 0.045, "len": 0.13, "harmonics": [1, 0.12], "jitter": 0.12},
+   {"wave": "sine", "hz": 3100, "to": 2500, "bend": 0.03, "at": 0.1, "attack": 0.006, "decay": 0.035, "len": 0.11, "gain": 0.7, "harmonics": [1, 0.12], "jitter": 0.12}]},
+  "bird_call1": {"level": 0.16, "variants": 2, "spread": 1.5, "rank": 0, "room": 0.35, "layers": [
    {"wave": "sine", "hz": 3300, "to": 4300, "bend": 0.03, "attack": 0.008, "decay": 0.04, "len": 0.09, "echo": [4, 0.11, 0.9, 0], "jitter": 0.12}]},
-  "bird_call2": {"level": 0.15, "variants": 4, "spread": 1.5, "rank": 0, "room": 0.4, "layers": [
+  "bird_call2": {"level": 0.15, "variants": 2, "spread": 1.5, "rank": 0, "room": 0.4, "layers": [
    {"wave": "sine", "hz": 4200, "to": 2700, "bend": 0.09, "attack": 0.012, "decay": 0.09, "len": 0.24, "jitter": 0.1},
    {"wave": "sine", "hz": 3000, "at": 0.27, "attack": 0.01, "decay": 0.06, "len": 0.3, "vib": [27, 1.4], "jitter": 0.1}]},
-  "bird_call3": {"level": 0.15, "variants": 3, "spread": 1, "rank": 0, "room": 0.45, "layers": [
+  "bird_call3": {"level": 0.15, "variants": 1, "spread": 1, "rank": 0, "room": 0.45, "layers": [
    {"wave": "sine", "hz": 988, "attack": 0.03, "decay": 0.12, "len": 0.25, "harmonics": [1, 0.1]},
    {"wave": "sine", "hz": 784, "at": 0.3, "attack": 0.03, "decay": 0.16, "len": 0.36, "harmonics": [1, 0.1]}]},
-  "gust": {"level": 0.2, "variants": 3, "spread": 2, "rank": 0, "layers": [
+  "gust": {"level": 0.2, "variants": 2, "spread": 2, "rank": 0, "layers": [
    {"wave": "noise", "hz": 420, "to": 900, "bend": 0.7, "width": 380, "attack": 0.8, "decay": 0.5, "len": 2.2, "jitter": 0.2}]},
-  "plink": {"level": 0.12, "variants": 5, "spread": 3, "rank": 0, "room": 0.15, "layers": [
+  "plink": {"level": 0.12, "variants": 2, "spread": 3, "rank": 0, "room": 0.15, "layers": [
    {"wave": "sine", "hz": 800, "to": 1500, "bend": 0.04, "attack": 0.004, "decay": 0.025, "len": 0.1, "jitter": 0.3}]},
-  "creak": {"level": 0.16, "variants": 3, "spread": 2, "rank": 0, "room": 0.15, "layers": [
+  "creak": {"level": 0.16, "variants": 2, "spread": 2, "rank": 0, "room": 0.15, "layers": [
    {"wave": "saw", "hz": 130, "to": 175, "bend": 0.2, "attack": 0.08, "decay": 0.12, "len": 0.4, "trem": [33, 0.9], "vib": [7, 0.7], "jitter": 0.15}]},
-  "crack": {"level": 0.2, "variants": 5, "spread": 3, "rank": 0, "layers": [
+  "crack": {"level": 0.2, "variants": 2, "spread": 3, "rank": 0, "layers": [
    {"wave": "noise", "hz": 2600, "width": 2600, "attack": 0.001, "decay": 0.007, "len": 0.04, "jitter": 0.4},
    {"wave": "sine", "hz": 480, "to": 260, "bend": 0.01, "attack": 0.001, "decay": 0.01, "len": 0.05, "gain": 0.6, "jitter": 0.3}]}
  },
  "ambients": {
-  "wind": {"level": 0.2, "len": 7, "layers": [
+  "wind": {"level": 0.2, "rate": 11025, "len": 7, "layers": [
    {"wave": "noise", "hz": 380, "width": 420, "trem": [0.286, 0.55]},
    {"wave": "noise", "hz": 900, "width": 500, "gain": 0.35, "trem": [0.429, 0.75]},
    {"wave": "noise", "hz": 2300, "width": 1400, "gain": 0.12, "trem": [0.571, 0.8]}],
    "events": [{"sound": "gust", "every": [4, 10], "pan": 0.35}]},
-  "brook": {"level": 0.24, "len": 5, "layers": [
+  "brook": {"level": 0.24, "rate": 11025, "len": 5, "layers": [
    {"wave": "noise", "hz": 750, "width": 900, "gain": 0.7, "trem": [3.4, 0.25]},
    {"wave": "noise", "hz": 2400, "width": 1800, "gain": 0.45, "trem": [5.2, 0.3]},
    {"wave": "sine", "hz": 700, "to": 1150, "bend": 0.05, "attack": 0.008, "decay": 0.03, "len": 0.1, "gain": 0.3, "scatter": [46, 4.7, 380, 1500]}],
    "events": [{"sound": "plink", "every": [0.3, 1.4], "pan": 0.12}]},
-  "birds": {"level": 0.05, "len": 4, "layers": [
+  "birds": {"level": 0.05, "rate": 11025, "len": 4, "layers": [
    {"wave": "noise", "hz": 4600, "width": 900, "trem": [0.5, 0.6]}],
    "events": [{"sound": "bird_call1", "every": [1.2, 4.5], "pan": 0.4}, {"sound": "bird_call2", "every": [2.5, 7], "pan": 0.4}, {"sound": "bird_call3", "every": [7, 18], "pan": 0.45}]},
-  "crickets": {"level": 0.13, "len": 5, "layers": [
+  "crickets": {"level": 0.13, "rate": 11025, "len": 4.96, "layers": [
    {"wave": "sine", "hz": 4350, "attack": 0.004, "decay": 0.016, "len": 0.04, "echo": [3, 0.045, 1, 0], "beat": [0, 0.62]},
-   {"wave": "sine", "hz": 4720, "at": 0.31, "attack": 0.004, "decay": 0.014, "len": 0.04, "gain": 0.6, "echo": [4, 0.04, 1, 0], "beat": [0, 0.83]},
+   {"wave": "sine", "hz": 4720, "at": 0.31, "attack": 0.004, "decay": 0.014, "len": 0.04, "gain": 0.6, "echo": [4, 0.04, 1, 0], "beat": [0, 0.8267]},
    {"wave": "noise", "hz": 5200, "width": 700, "gain": 0.1, "trem": [0.4, 0.5]}]},
-  "mill": {"level": 0.3, "len": 4.8, "layers": [
+  "mill": {"level": 0.3, "rate": 11025, "len": 4.8, "layers": [
    {"wave": "noise", "hz": 210, "width": 260, "gain": 0.8, "trem": [0.833, 0.6]},
    {"wave": "noise", "hz": 1300, "width": 1500, "gain": 0.25, "trem": [0.833, 0.5]},
    {"wave": "sine", "hz": 145, "to": 92, "bend": 0.04, "attack": 0.003, "decay": 0.07, "len": 0.25, "gain": 0.9, "beat": [0.1, 0.6]},
    {"wave": "sine", "hz": 520, "to": 410, "bend": 0.02, "attack": 0.002, "decay": 0.03, "len": 0.1, "gain": 0.35, "beat": [0.14, 0.6]}],
    "events": [{"sound": "creak", "every": [2.4, 5], "pan": 0.08}]},
-  "clock": {"level": 0.2, "len": 4, "layers": [
+  "clock": {"level": 0.2, "rate": 11025, "len": 4, "layers": [
    {"wave": "sine", "hz": 1900, "to": 1500, "bend": 0.008, "attack": 0.001, "decay": 0.012, "len": 0.06, "beat": [0.05, 1]},
    {"wave": "sine", "hz": 1420, "to": 1150, "bend": 0.008, "attack": 0.001, "decay": 0.015, "len": 0.07, "beat": [0.55, 1]},
    {"wave": "sine", "hz": 290, "attack": 0.001, "decay": 0.03, "len": 0.1, "gain": 0.45, "beat": [0.05, 0.5]},
    {"wave": "noise", "hz": 3300, "width": 1800, "attack": 0.001, "decay": 0.004, "len": 0.02, "gain": 0.4, "beat": [0.05, 0.5]}]},
-  "fire": {"level": 0.22, "len": 5, "layers": [
+  "fire": {"level": 0.22, "rate": 11025, "len": 5, "layers": [
    {"wave": "noise", "hz": 260, "width": 340, "trem": [1.8, 0.45]},
    {"wave": "noise", "hz": 1100, "width": 900, "gain": 0.3, "trem": [2.6, 0.6]},
    {"wave": "noise", "hz": 2600, "width": 2200, "attack": 0.001, "decay": 0.004, "len": 0.02, "gain": 0.5, "scatter": [38, 4.8, 1200, 4800]}],
@@ -257,14 +268,17 @@
  "speech": {
   "gap": 0.055, "level": 0.3, "rank": 4,
   "vowels": {"a": [800, 1250, 2800], "e": [480, 1850, 2650], "i": [310, 2250, 3000], "o": [480, 900, 2600], "u": [340, 760, 2500]},
-  "letters": {"a": "a", "e": "e", "i": "i", "o": "o", "u": "u", "y": "i", "b": "o", "c": "e", "d": "e", "f": "a", "g": "e", "h": "a", "j": "o", "k": "a", "l": "i", "m": "u", "n": "e", "p": "a", "q": "u", "r": "a", "s": "i", "t": "e", "v": "o", "w": "u", "x": "i", "z": "e",
-   "ä": "e", "ö": "e", "ü": "i", "ß": "i", "0": "u", "1": "a", "2": "o", "3": "i", "4": "o", "5": "u", "6": "e", "7": "i", "8": "a", "9": "u"},
-  "hiss": "sfzcxkthß",
+  "letters": {"a": "a", "e": "e", "i": "i", "o": "o", "u": "u", "y": "i", "b": "o", "c": "s", "d": "e", "f": "s", "g": "e", "h": "s", "j": "o", "k": "s", "l": "i", "m": "u", "n": "e", "p": "a", "q": "u", "r": "a", "s": "s", "t": "s", "v": "o", "w": "u", "x": "s", "z": "s",
+   "ä": "e", "ö": "e", "ü": "i", "ß": "s", "0": "u", "1": "a", "2": "o", "3": "i", "4": "o", "5": "u", "6": "e", "7": "i", "8": "a", "9": "u"},
+  "syllable": {"attack": 0.008, "ring": 1.9, "breath_width": 2500, "edge_wave": "square", "edge_decay": 0.7, "edge_ring": 1.6, "edge_gain": 0.3,
+   "hiss_vowel": "e", "hiss_first": 0.03, "hiss": {"wave": "noise", "hz": 4300, "width": 3000, "attack": 0.006, "decay": 0.022, "len": 0.08, "gain": 0.5}},
+  "cast": ["baker", "cat_lady", "farmer", "granny", "keeper", "kid", "mayor", "miller"],
   "speakers": {
-   "vally": {"hz": 330, "throat": 1.08, "len": 0.075, "spread": 3.2, "bend": 1.18, "breath": 0.12, "edge": 0.35, "melody": [0, 4, 2, 7, 3, 0, 5, -2]},
-   "moehrchen": {"hz": 262, "throat": 1.0, "len": 0.046, "spread": 0.5, "bend": 0.97, "breath": 0.04, "edge": 0.1, "melody": [0, 0, 1, 0, 0, -1, 0, 0]},
-   "hasi": {"hz": 415, "throat": 1.16, "len": 0.1, "spread": 1.4, "bend": 1.05, "breath": 0.3, "edge": 0, "melody": [0, 2, 4, 5, 4, 2, 0, -3]}},
-  "others": {"hz": [95, 400], "throat": [0.78, 1.2], "len": [0.05, 0.1], "spread": [0.6, 3], "bend": [0.88, 1.15], "breath": [0.03, 0.35], "edge": [0, 0.5],
+   "king": {"hz": 92, "throat": 0.76, "len": 0.13, "spread": 1.6, "bend": 0.84, "breath": 0.22, "edge": 0.55, "tone": 2800, "melody": [0, 0, -2, 1, 0, -5, -1, 1]},
+   "vally": {"hz": 330, "throat": 1.08, "len": 0.075, "spread": 3.2, "bend": 1.18, "breath": 0.12, "edge": 0.35, "tone": 6500, "melody": [0, 4, 2, 7, 3, 0, 5, -2]},
+   "moehrchen": {"hz": 262, "throat": 1.0, "len": 0.046, "spread": 0.5, "bend": 0.97, "breath": 0.04, "edge": 0.1, "tone": 5000, "melody": [0, 0, 1, 0, 0, -1, 0, 0]},
+   "hasi": {"hz": 415, "throat": 1.16, "len": 0.1, "spread": 1.4, "bend": 1.05, "breath": 0.3, "edge": 0, "tone": 3000, "melody": [0, 2, 4, 5, 4, 2, 0, -3]}},
+  "others": {"hz": [95, 400], "throat": [0.78, 1.2], "len": [0.05, 0.1], "spread": [0.6, 3], "bend": [0.88, 1.15], "breath": [0.03, 0.35], "edge": [0, 0.5], "tone": [2600, 6000],
    "melodies": [[0, 2, 0, -2], [0, -1, -3, -1, 1], [0, 3, 1, 4, 2], [0, 0, 2, 0, 5], [2, 1, 0, -1, -2]]}
  },
  "prepare": ["ok", "move", "cancel", "step_grass", "step_path", "step_wood", "page", "door", "coin"]

@@ -1,0 +1,160 @@
+' The scores of the title and of the short pieces. The tune of the title is
+' Vally's rise with Hasi's fall behind it; Moehrchen's count and Hasi's sixth
+' get a part of their own, and at the end all three sound at once.
+OPTION "EXPLICIT"
+EXPORT MODULE GEN_SONGS_TITLE
+
+EXPORT FUNC TITLE() AS MAP
+    DIM calm AS MAP = {"bd": "x-------o-------", "sh": "o.x.o.x.o.x.o.x."}
+    DIM full AS MAP = {"bd": "X-----x-x-----o-", "sd": "----x--.----x--.", "sh": "x.o.x.o.x.o.x.o.", "hh": "--x---x---x---x-"}
+    RETURN {"id": "title", "bpm": 92, "swing": 0, "key": 2, "scale": "Major", "lufs": -18, _
+        "mix": {"reverb": [0.84, 0.4, 1, 0.42], "delay": ["1/8.", 0.32, 0.38, TRUE], "master": 0.4}, _
+        "motifs": "tune: d5 e5 f#5 d5 a5 / g5 f#5 e5 d5 e5; Moehrchen: d5 d5 d5 c#5 d5; Hasi: f#4 d5 c#5 b4 a4; Baron: d4 a4 eb4 d4", _
+        "tracks": [["Drum kit", 0.9, {"reverb": 0.12}], ["Plucked bass", 0.62, {}], ["Parlour piano", 0.4, {"pan": 0.4, "reverb": 0.25}], _
+            ["Fiddle", 0.44, {"pan": 0.54, "reverb": 0.32, "delay": 0.14}], ["Singing violin", 0.42, {"pan": 0.4, "reverb": 0.38}], ["Harp", 0.46, {"pan": 0.66, "reverb": 0.32, "delay": 0.14}], _
+            ["Village strings", 0.24, {"reverb": 0.42}], ["Celesta", 0.46, {"pan": 0.76, "reverb": 0.35, "delay": 0.22}]], _
+        "form": "intro 0, tune 1 2 1 3, Moehrchen 4 4, Hasi 5 6, all three 8 2 8 9, the Baron 7, turn 10, all three 8 9", _
+        "patterns": [ _
+        {"name": "intro", "harm": "Dadd9:16 | Gmaj7:16", _
+            "1": "@78 d2:16 | g2:12 a2:4", _
+            "2": "@84 comp x=======o======= f#4 f#4", _
+            "5": "@88 fig 57 0-1-2-3-4-5-4-3-", _
+            "6": "@80 a3.e4:16 | b3.d4:16", _
+            "7": "@92 a4:4 d5:6! e5:2 f#5:4 | d5:4 a5:8! ~:4"}, _
+        {"name": "tune 1", "harm": "D:8 A/C#:8 | G/B:8 A:8", "0": calm, _
+            "1": "@94 d3:6 a2:2 c#3:6 a2:2 | b2:6 g2:2 a2:4 b2:2 c#3:2", _
+            "2": "@84 comp x===o=x=x===o=x= f#4 e4 d4 e4", _
+            "3": "@100 d5:3! e5 f#5:2 d5:2 a5:6! f#5:2 | g5:2! f#5:2 e5:2 d5:2 e5:6 ~:2", _
+            "5": "@78 fig 57 0-1-2-3-4-3-2-1-"}, _
+        {"name": "tune 2", "harm": "Bm7:8 F#m7:8 | G:8 A7sus4:4 A7:4", "0": {"bd": "x-------o-------x-------o---o---", "sh": "o.x.o.x.o.x.o.x.o.x.o.x.o.x.o.oo", "rim": "------------------------o---o-oo"}, _
+            "1": "@94 b2:6 d3:2 f#2:6 a2:2 | g2:6 b2:2 a2:4 c#3:2 a2:2", _
+            "2": "@84 comp x===o=x=x===o=x= f#4 e4 d4 e4 e4", _
+            "3": "@102 d5:3! e5 f#5:2 d5:2 a5:4! c#6:2 a5:2 | b5:4! a5:2 g5:2 e5:6 ~:2", _
+            "4": "@70 ~:16 | d5:4 b4:4 d5:4 c#5:4", _
+            "5": "@78 fig 57 0-1-2-3-4-3-2-1-", _
+            "6": "@84 a3.d4:8 a3.c#4:8 | b3.d4:8 a3.d4:4 g3.c#4:4"}, _
+        {"name": "tune 3", "harm": "Bm7:8 F#m7:8 | G:4 A7:4 D:8", "0": {"bd": "x-------o-------x---x---x-------", "sh": "o.x.o.x.o.x.o.x.o.x.o.x.x-------", "ht": "--------------------------o-x---", "lt": "-----------------------------oxo"}, _
+            "1": "@94 b2:6 d3:2 f#2:6 a2:2 | g2:4 a2:4 d2:4 a2:2 d3:2", _
+            "2": "@84 comp x===o=x=x===o=x= f#4 e4 d4 e4 f#4", _
+            "3": "@102 d5:3! e5 f#5:2 d5:2 a5:4! c#6:2 d6:2 | b5:3! a5 e5:2 c#5:2 d5:6 ~:2", _
+            "4": "@70 ~:16 | d5:4 g4:4 f#4:6 ~:2", _
+            "5": "@78 fig 57 0-1-2-3-4-3-2-1- 0-1-0-1-0-1-2-3-", _
+            "6": "@84 a3.d4:8 a3.c#4:8 | b3.d4:4 g3.c#4:4 a3.f#4:8"}, _
+        {"name": "Moehrchen", "harm": "G:8 D/F#:8 | Em7:8 A7:8", "0": {"rim": "x-x-xxx-o-----o-", "bd": "o-------x-------", "cl": "--------o---.---"}, _
+            "1": "@92 g2:2' ~:2 b2:2' ~:2 f#2:2' ~:2 a2:2' ~:2 | e2:2' ~:2 g2:2' ~:2 a2:2' ~:2 c#3:2' ~:2", _
+            "2": "@80 comp x-o-xoo-x-----o- d4 d4 e4 e4", _
+            "5": "@76 fig 59 --1---2---3---2-", _
+            "4": "@62 b4:8 a4:8 | g4:8 c#5:8", _
+            "7": "@112 d5:2' d5:2' d5' c#5' d5:2' f#5:2' a5:4! ~:2 | e5:2' e5:2' e5' d#5' e5:2' a5:2' c#6:4! ~:2"}, _
+        {"name": "Hasi 1", "harm": "Bm:8 Bm/A:8 | G:8 Em7:8", "0": {"bd": "x---------------", "sh": "o.....o.o.....o."}, _
+            "1": "@84 b2:8 a2:8 | g2:8 e2:4 g2:4", _
+            "2": "@80 comp x=======o======= f#4 f#4 g4 g4", _
+            "4": "@106 f#4:4 d5:6! c#5:2 b4:2 a4:2 | b4:4 g5:6! f#5:2 e5:2 d5:2", _
+            "5": "@82 fig 57 0-1-2-3-4-3-2-1-", _
+            "6": "@94 b3.d4:8 a3.d4:8 | b3.d4:8 b3.g4:8"}, _
+        {"name": "Hasi 2", "harm": "A/C#:8 F#7/A#:8 | Bm:8 E7:4 A7:4", "0": {"bd": "x---------------x-------x---x---", "sh": "o.....o.o.....o.o.o.o.o.o.o.oooo", "sd": "------------------------..ooooxx"}, _
+            "1": "@84 c#3:8 a#2:8 | b2:8 e2:4 a2:4", _
+            "2": "@80 comp x=======o=====o= e4 e4 f#4 e4 g4", _
+            "4": "@106 c#5:4 a5:4! a#5:4! f#5:4 | b5:4! f#5:2 d5:2 e5:2 g#5:2 a5:4!", _
+            "5": "@82 fig 57 0-1-2-3-4-3-2-1-", _
+            "6": "@94 a3.e4:8 a#3.e4:8 | b3.d4:8 b3.g#4:4 a3.g4:4", _
+            "7": "@66 ~:16 | ~:12 a5' c#6' e6' g6'"}, _
+        {"name": "the Baron", "harm": "D5:16 | Eb:8 D5:8", "0": {"bd": "x---------------x---------------", "lt": "--------o-----------------------"}, _
+            "1": "@86 d2:16 | eb2:8 d2:8", _
+            "2": "@78 comp x=============== d4 eb4 d4", _
+            "4": "@92 d4:8 a4:8 | eb4:8 d4:6 ~:2", _
+            "5": "@84 fig 57 0---1---2---1---", _
+            "6": "@96 a3.d4:16 | bb3.g4:8 a3.d4:8"}, _
+        {"name": "all three 1", "harm": "D:8 A/C#:8 | G/B:8 A:8", "0": full, _
+            "1": "@102 d3:4 a2:2 d3:2 c#3:4 a2:2 e2:2 | b2:4 g2:2 d2:2 a2:4 b2:2 c#3:2", _
+            "2": "@86 comp x=-ox=x-x=-ox=x- f#4 e4 d4 e4", _
+            "3": "@104 d5:3! e5 f#5:2 d5:2 a5:6! f#5:2 | g5:2! f#5:2 e5:2 d5:2 e5:6 ~:2", _
+            "4": "@82 f#4:4 d5:4 c#5:4 a4:4 | b4:4 g4:4 a4:6 ~:2", _
+            "5": "@76 fig 57 0-1-2-3-4-3-2-1-", _
+            "6": "@96 a3.f#4:8 a3.e4:8 | b3.d4:8 a3.c#4:8", _
+            "7": "@84 d6:2' d6:2' d6' c#6' d6:2' c#6:2' e6:4 ~:2 | b5:2' b5:2' b5' a#5' b5:2' a5:2' c#6:4 ~:2"}, _
+        {"name": "all three 2", "harm": "Bm7:8 F#m7:8 | G:4 A7:4 D:8", "0": {"bd": "X-----x-x-----o-X---X---X-------", "sd": "----x--.----x--.----x-oox---oxxx", "sh": "x.o.x.o.x.o.x.o.x.o.x.o.x-------", "cr": "------------------------x-------"}, _
+            "1": "@102 b2:4 f#2:2 b2:2 f#2:4 a2:2 c#3:2 | g2:4 a2:4 d2:4 a2:2 d3:2", _
+            "2": "@86 comp x=-ox=x-x=-ox=x- f#4 e4 d4 e4 f#4", _
+            "3": "@104 d5:3! e5 f#5:2 d5:2 a5:4! c#6:2 d6:2 | b5:3! a5 e5:2 c#5:2 d5:6 ~:2", _
+            "4": "@82 d5:4 b4:4 c#5:4 a4:4 | g4:4 g4:4 f#4:6 ~:2", _
+            "5": "@76 fig 57 0-1-2-3-4-3-2-1- 0-1-0-1-0-1-2-3-", _
+            "6": "@96 b3.f#4:8 a3.e4:8 | b3.g4:4 c#4.g4:4 a3.f#4:8", _
+            "7": "@84 b5:2' b5:2' b5' a#5' b5:2' c#6:2' e6:4 ~:2 | ~:8 d6:2' d6:2' a5:2' ~:2"}, _
+        {"name": "turn", "harm": "Gm6:8 D/A:8 | A7sus4:8 A7:8", "0": {"bd": "x-------o-------x-------x---x---", "sh": "o.x.o.x.o.x.o.x.o.x.o.x.oooooooo", "sd": "------------------------..oooxxX"}, _
+            "1": "@90 g2:8 a2:8 | a2:8 a2:4 b2:2 c#3:2", _
+            "2": "@84 comp x===o=x=x===o=x= e4 f#4 g4 g4", _
+            "4": "@92 bb4:6 g4:2 a4:6 f#4:2 | e4:6 g4:2 a4:4 c#5:4", _
+            "5": "@80 fig 57 0-1-2-3-4-3-2-1-", _
+            "6": "@94 bb3.e4:8 a3.f#4:8 | a3.d4:8 g3.c#4:8", _
+            "7": "@88 d5:4 e5:4 f#5:4 a5:4 | g5:4 d6:4 c#6:8"}], _
+        "order": [0, 1, 2, 1, 3, 4, 4, 5, 6, 8, 2, 8, 9, 7, 10, 8, 9]}
+ENDFUNC
+
+' The short pieces stand in C; the game moves them into the key of the song.
+FUNC Piece(id$, bpm AS INTEGER, scale$, lufs AS DOUBLE, motifs$, tracks AS ARRAY, patterns AS ARRAY, order AS ARRAY) AS MAP
+    RETURN {"id": id$, "bpm": bpm, "swing": 0, "key": 0, "scale": scale$, "lufs": lufs, "motifs": motifs$, "form": "once", "tracks": tracks, "patterns": patterns, "order": order, _
+        "mix": {"reverb": [0.8, 0.4, 1, 0.4], "delay": ["1/8.", 0.3, 0.35, TRUE], "master": 0.4}}
+ENDFUNC
+
+FUNC Players(lead$, second$) AS ARRAY
+    RETURN [["Drum kit", 0.6, {"reverb": 0.15}], ["Plucked bass", 0.7, {}], ["Parlour piano", 0.5, {"pan": 0.4, "reverb": 0.25}], [lead$, 0.6, {"pan": 0.52, "reverb": 0.3}], _
+        [second$, 0.44, {"pan": 0.4, "reverb": 0.3}], ["Celesta", 0.55, {"pan": 0.7, "reverb": 0.35}], ["Village strings", 0.24, {}], ["Star bell", 0.3, {}]]
+ENDFUNC
+
+EXPORT FUNC LEVELUP() AS MAP
+    RETURN Piece("j_level", 126, "Major", -17, "Vally's rise twice, a fourth higher the second time, and home: g c d e g / c d e c g c", Players("Trumpet", "Concertina"), [ _
+        {"len": 24, "bar": 8, "harm": "C:4 F:4 G:4 G7:4 C:8", "0": {"bd": "x---x---x---x---X-------", "sd": "----------ooooxxX-------", "cr": "----------------X-------"}, _
+            "1": "c2:4 f2:4 g2:4 b2:4 c3:6 ~:2", _
+            "2": "comp x-x- e4 f4 g4 f4 g4", _
+            "3": "@104 c5! d5 e5 c5 f5! g5 a5 f5 g5! a5 b5 g5 d6:4! c6:6! ~:2", _
+            "4": "@90 g4 b4 c5 g4 a4 c5 f5 c5 d5 f5 g5 d5 f5:4 e5:6 ~:2", _
+            "5": "@92 fig 72 0-1-0-1-0-1-0-1-01234567"}], [0])
+ENDFUNC
+
+EXPORT FUNC FOUND() AS MAP
+    RETURN Piece("j_find", 112, "Major", -17.5, "Hasi's sixth and a glitter behind it: g e' d' c' / g c e g c", Players("Ocarina", "Singing violin"), [ _
+        {"len": 16, "harm": "Am7:4 D7:4 C:8", _
+            "0": {"sh": "o.o.o.o.x-------"}, _
+            "1": "a2:4 d2:4 g2:2 c3:4 ~:2", _
+            "2": "comp x===x===x=====-- e4 f#4 e4", _
+            "3": "@106 g4 e5:3! d5:2 c5:2 e5:2 g5:4! ~:2", _
+            "4": "@80 ~:4 f#4:4 g4:6 ~:2", _
+            "5": "@100 fig 72 --0-1-2-0123456-"}], [0])
+ENDFUNC
+
+EXPORT FUNC REST() AS MAP
+    RETURN Piece("j_rest", 76, "Major", -18.5, "the theme of the vale as a lullaby: e d c g / f e d c", Players("Celesta", "Clarinet"), [ _
+        {"len": 32, "harm": "C:8 Am7:8 | Fmaj7:4 G7:4 C:8", _
+            "1": "@84 c3:8 a2:8 | f2:4 g2:4 c2:8", _
+            "2": "@86 comp x=======x===x=== e4 e4 e4 d4 e4", _
+            "3": "@104 e5:3! d5 c5:2 g5:4! e5:2 c5:4 | a5:3! g5 f5:2 b4:2 c5:8", _
+            "4": "@76 g4:8 e4:8 | f4:4 f4:4 e4:8", _
+            "5": "@80 fig 64 0-1-2-1-0-1-2-1- 0-1-0-1-0-1-2---"}], [0])
+ENDFUNC
+
+EXPORT FUNC DOWN() AS MAP
+    RETURN Piece("j_down", 80, "Harmonic minor", -18, "the Baron's motif, falling apart: c g db c", Players("Clarinet", "Bassoon"), [ _
+        {"len": 32, "harm": "Cm:8 Cm/G:8 | Db:8 G7:4 Cm:4", "0": {"bd": "x-------o-------x-------o---x---", "lt": "--------------------------o-----"}, _
+            "1": "@92 c3:8 g2:8 | db2:8 g2:4 c2:4", _
+            "2": "@84 comp x=======x===x=== eb4 eb4 f4 d4 eb4", _
+            "3": "@100 eb5:4! d5:2 c5:2 g4:6 ~:2 | f4:4 ab4:4 b4:4 c5:4", _
+            "4": "@84 c4:8 g3:8 | db4:8 b3:4 c4:4", _
+            "5": "@74 fig 60 0---2---1---0---"}], [0])
+ENDFUNC
+
+EXPORT FUNC WON() AS MAP
+    RETURN Piece("j_win", 126, "Major", -16.5, "the tune of the title with all three at once: c d e c g / f e d c d", Players("Trumpet", "Fiddle"), [ _
+        {"len": 32, "harm": "C:8 G/B:8 | F/A:8 G:8", "0": {"bd": "X-----x-X-----x-X-----x-X---X---", "sd": "----x-------x-oo----x---x-ooxxxx", "hh": "--x---x---x---x---x---x---------", "cr": "X-------------------------------"}, _
+            "1": "c3:4 g2:2 c3:2 b2:4 g2:2 b2:2 | a2:4 f2:2 a2:2 g2:4 a2:2 b2:2", _
+            "2": "@92 comp x-ox-ox-x-ox-ox- e4 d4 f4 d4", _
+            "3": "@104 c5:3! d5 e5:2 c5:2 g5:6! e5:2 | f5:2! e5:2 d5:2 c5:2 d5:6 ~:2", _
+            "4": "@84 e4:4 g4:4 d5:4 b4:4 | c5:4 a4:4 b4:6 ~:2", _
+            "5": "@84 fig 72 0-1-2-1-3-2-1-2-"}, _
+        {"len": 32, "harm": "Am:8 Em:8 | F:4 G7:4 C:8", "0": {"bd": "X-----x-X-----x-X---X---X-------", "sd": "----x-------x-oo----x-xxX-------", "hh": "--x---x---x---x---x-------------", "cr": "------------------------X-------"}, _
+            "1": "a2:4 e2:2 a2:2 e2:4 g2:2 b2:2 | f2:4 g2:4 c3:2 g2:2 c2:4", _
+            "2": "@92 comp x-ox-ox-x-ox-ox- e4 e4 f4 f4 e4", _
+            "3": "@106 c5:3! d5 e5:2 c5:2 g5:4! b5:2 c6:2 | a5:3! g5 d5:2 b4:2 c5:6! ~:2", _
+            "4": "@84 a4:4 c5:4 b4:4 g4:4 | c5:4 f4:4 e4:6 ~:2", _
+            "5": "@84 fig 72 0-1-2-1-3-2-1-2- 0-1-0-1-0123456-"}], [0, 1])
+ENDFUNC
