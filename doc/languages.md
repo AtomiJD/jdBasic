@@ -2987,7 +2987,7 @@ PRINT "There are " + LEN(Topics) + " help topics available."
 
 ### HTTP Functions
 
-* **`HTTP.GET$(url$)`**: Performs an HTTP GET request and returns the response body as a string. In every client call the URL is `http://` or `https://`, the host with an optional `:port`, then an optional path, `?query` and `#fragment`; a query or fragment may follow the host directly (`http://127.0.0.1:8080?x=1` requests `/?x=1`).
+* **`HTTP.GET$(url$)`**: Performs an HTTP GET request and returns the response body as a string. In every client call the URL is `http://` or `https://`, the host with an optional `:port`, then an optional path, `?query` and `#fragment`; a query or fragment may follow the host directly (`http://127.0.0.1:8080?x=1` requests `/?x=1`). A url with a `user:password@` before the host is refused with an error that shows neither user nor password; send credentials with `HTTP.SETHEADER("Authorization", ...)`.
 * **`HTTP.POST$(url$, data$, contentType$)`**: Performs an HTTP POST request with the given data and content type, returning the response body.
 * **`HTTP.PUT$(url$, data$, contentType$)`**: Performs an HTTP PUT request.
 * **`HTTP.GET_ASYNC(url$) -> task_id`**: Non-blocking variant of `HTTP.GET$`. Returns an async task id that can be polled with `THREAD.ISDONE` / `THREAD.GETRESULT` or awaited with `AWAIT`, which answer the response body. A request that gets no response (connection refused, timeout, host not found) fails its task: `AWAIT` and `THREAD.GETRESULT` raise the error, on both backends, with `ERRMSG$` naming the request (`HTTP GET failed: http://127.0.0.1:9/x`), so a `TRY ... CATCH` around them catches it. A response with an error status, such as `404`, is an answer: its body is the result and `HTTP.STATUSCODE()` gives the status.
@@ -2998,7 +2998,7 @@ PRINT "There are " + LEN(Topics) + " help topics available."
 * **`HTTP.STATUSCODE()`**: Returns the HTTP status code from the last request. It is `0` after a request that got no response (connection refused, timeout, host not found).
 * **`HTTP.SETTIMEOUT(seconds)`**: Sets the connection / read / write timeout (seconds) for subsequent client calls. Default is 10s.
 * **`HTTP.FOLLOWREDIRECTS(flag)`**: Enables (default) or disables automatic follow-redirect on client calls.
-* **`HTTP.SETPARAM(name$, value$)`**: Appends (or updates) a URL query parameter applied to all subsequent client calls. Values are url-encoded automatically. An error of a client call names host and path but not the query, so a key passed this way (or in the URL) does not reach ERRMSG$. A `#fragment` at the end of a URL is never sent, and the parameters still go in the query.
+* **`HTTP.SETPARAM(name$, value$)`**: Appends (or updates) a URL query parameter applied to all subsequent client calls. Values are url-encoded automatically. An error of a client call names host and path but not the query or a `user:password@`, so a key passed this way (or in the URL) does not reach ERRMSG$. A `#fragment` at the end of a URL is never sent, and the parameters still go in the query.
 * **`HTTP.CLEARPARAMS()`**: Removes all query parameters set via `HTTP.SETPARAM`.
 * **`HTTP.SETCOOKIE(name$, value$)`**: Stores a cookie sent as a `Cookie:` header on subsequent requests.
 * **`HTTP.CLEARCOOKIES()`**: Removes all client-side cookies.
@@ -5663,7 +5663,7 @@ number, as `DIM got AS DOUBLE = CHAN.RECV(ch)` does.
 | `CHAN.TRY_RECV(ch)` | `handle → value` | Never blocks: a waiting value, the EOF marker when closed and drained, else the timeout marker. |
 | `CHAN.SELECT(channels, [timeout_ms])` | `ARRAY, INTEGER → INTEGER` | Index of the first channel with a value waiting or closed; `-1` after `timeout_ms`. No or a negative timeout waits indefinitely. |
 | `CHAN.IS_TIMEOUT(value)` | `ANY → BOOLEAN` | Tests if a `RECV` / `TRY_RECV` result is the timeout marker. |
-| `CHAN.CLOSE(ch)` | `handle` | Idempotent. Wakes every parked SEND/RECV. |
+| `CHAN.CLOSE(ch)` | `handle` | Idempotent. Wakes every parked SEND/RECV. On a channel that `FILE.STREAM_LINES` or `FILE.STREAM_TAIL` writes into, the file is closed before `CHAN.CLOSE` returns, so the program can delete or rewrite it right after. |
 | `CHAN.IS_EOF(value)` | `ANY → BOOLEAN` | Tests if a `RECV` result is the EOF marker. |
 | `CHAN.IS_CLOSED(ch)` | `handle → BOOLEAN` | Status query. A handle that was never opened raises `invalid channel handle`. |
 | `CHAN.LEN(ch)` | `handle → INTEGER` | Current buffer depth. A handle that was never opened raises `invalid channel handle`. |

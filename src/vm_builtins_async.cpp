@@ -476,6 +476,18 @@ void VM::register_async_builtins() {
             throw std::runtime_error(std::string(who) + ": cannot open '" + path + "'");
         auto ch = chan_lookup(ch_handle);
         if (!ch) return; // gone already
+        // Closing the channel closes the file before CHAN.CLOSE returns, so
+        // the program can delete or rewrite it right after. The hook joins
+        // any close action the channel already has.
+        {
+            std::lock_guard<std::mutex> lock(ch->mtx);
+            if (ch->closed.load()) return;
+            auto before = std::move(ch->on_close);
+            ch->on_close = [before, fh]() {
+                if (before) before();
+                file_close(*fh);
+            };
+        }
         int64_t f_handle = file_register(fh);
         std::thread([ch, fh, f_handle]() {
             // We can't use file_readline() here because its poll loop

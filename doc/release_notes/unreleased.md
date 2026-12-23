@@ -41,6 +41,15 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
 
 ## Fixed
 
+- **A url with user:password@ is refused; a closed stream lets go of its
+  file** (#1834, #1825): every HTTP client call refuses a url with a
+  `user:password@` (or a `token@`) before the host, with an error that shows
+  neither, blocking and async on both backends; before, a password made the
+  call crash and a token went out in the name lookup. Send credentials with
+  `HTTP.SETHEADER("Authorization", ...)`. Closing the channel that
+  `FILE.STREAM_TAIL` or `FILE.STREAM_LINES` writes into closes the file
+  before `CHAN.CLOSE` returns, so a `KILL` right after it works on Windows.
+
 - **CHAN.SELECT wakes at once; THREAD.GETRESULT lets the server run**
   (#1828, #1829): `CHAN.SELECT` wakes as soon as one of its channels gets a
   value or is closed, where it looked every millisecond and woke up to
