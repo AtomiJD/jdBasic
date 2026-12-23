@@ -45,10 +45,10 @@ ENDFUNC
 ' Handler for a JSON API endpoint at &quot;/api/info&quot;
 FUNC HandleApi(request)
     ' Create a response map
-    response_map = {
-        &quot;server_time&quot;: NOW(),
-        &quot;status&quot;: &quot;ok&quot;,
-        &quot;request_path&quot;: request{&quot;path&quot;}
+    response_map = { _
+        &quot;server_time&quot;: NOW(), _
+        &quot;status&quot;: &quot;ok&quot;, _
+        &quot;request_path&quot;: request{&quot;path&quot;} _
     }
     
     ' Return the map. The server will convert it to a JSON string.

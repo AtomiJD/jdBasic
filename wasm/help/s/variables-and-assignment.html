@@ -1,5 +1,6 @@
 <h2 id="variables-and-assignment">Variables and Assignment</h2>
 <p>Variables are created on their first use or explicitly with <code>DIM</code>.</p>
+<p>A statement is one line. A line that ends in <code> _</code> (a space and an underscore) goes on in the next line, also inside a map or array literal and an argument list: <code>DIM m AS MAP = {&quot;a&quot;: 1, _</code> with <code>&quot;b&quot;: 2}</code> on the next line is one statement. Without the <code> _</code> the line break ends the statement, and an open <code>{</code> or <code>[</code> is a parse error.</p>
 <p><strong><code>DIM var [AS type] [=Initializer]</code></strong>
 Declares a variable. The <code>AS</code> clause is used for specific types.</p>
 <pre><code class="language-basic">DIM X AS INTEGER

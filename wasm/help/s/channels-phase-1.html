@@ -126,7 +126,7 @@ number, as <code>DIM got AS DOUBLE = CHAN.RECV(ch)</code> does.</p>
 <tr>
 <td><code id="n-CHAN.CLOSE">CHAN.CLOSE(ch)</code></td>
 <td><code>handle</code></td>
-<td>Idempotent. Wakes every parked SEND/RECV.</td>
+<td>Idempotent. Wakes every parked SEND/RECV. On a channel that <code>FILE.STREAM_LINES</code> or <code>FILE.STREAM_TAIL</code> writes into, the file is closed before <code>CHAN.CLOSE</code> returns, so the program can delete or rewrite it right after.</td>
 </tr>
 <tr>
 <td><code id="n-CHAN.IS_EOF">CHAN.IS_EOF(value)</code></td>
