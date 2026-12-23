@@ -10,12 +10,17 @@ __map_str	jdb_map_str	P	P	2
 __str_concat	jdb_str_concat	P	PP	2
 __str_own	jdb_str_own	P	P	2
 __str_drop	jdb_str_drop	V	P	-1
+__str_drop_later	jdb_str_drop_later	V	P	-1
+__jdrt_str_free	jdrt_str_free	V	P	-1
+__jdrt_free_flat_array	jdrt_free_flat_array	V	P	-1
 __end_program	jdb_end_program	V	I	-1
 __int_to_str	jdb_int_to_str	P	I	2
 __double_to_str	jdb_double_to_str	P	D	2
 ABS	jdb_abs	D	D	1
 SQR	jdb_sqr	D	D	1
 SIN	jdb_sin	D	D	1
+RADIANS	jdb_radians	D	D	1
+DEGREES	jdb_degrees	D	D	1
 COS	jdb_cos	D	D	1
 TAN	jdb_tan	D	D	1
 ASIN	jdb_asin	D	D	1
@@ -33,6 +38,13 @@ TANH	jdb_tanh	D	D	1
 ATAN2	jdb_atan2	D	DD	1
 ROUND	jdb_round	D	D	1
 __round_p	jdb_round_p	D	DD	1
+__arr_round_p	jdb_array_round_p	P	PD	3
+__reshape	jdb_reshape	P	PP	3
+__arr_replace	jdb_array_replace	P	PPP	3
+__arr_rotate	jdb_array_rotate	P	PP	3
+__arr_shift	jdb_array_shift	P	PPD	3
+__arr_slice	jdb_array_slice	P	PII	3
+__arr_slice_band	jdb_array_slice_band	P	PIII	3
 JOIN	jdb_join_arr	P	PP	2
 TRUNC	jdb_trunc	D	D	1
 SIGN	jdb_sign_i	I	D	0
@@ -62,11 +74,16 @@ SYS.PEEK	jdb_sys_peek	I	I	0
 SYS.POKE	jdb_sys_poke	V	II	-1
 SYS.CALL	jdb_sys_call	I	I	0
 __array_new	jdb_array_new	P	I	3
+__array_new_2d	jdb_array_new_2d	P	IID	3
 __array_set	jdb_array_set	V	PID	-1
+__array_drop_unstored	jdb_array_drop_unstored	V	PIP	-1
 __array_set_tagged	jdb_array_set_tagged	V	PIDN	-1
+__array_set_tagged_handed	jdb_array_set_tagged_handed	V	PIDNN	-1
 __array_get	jdb_array_get	D	PI	1
+__array_step_write	jdb_array_step_write	P	PI	3
 __str_to_chars	jdb_str_to_chars	P	P	3
 __array_gather	jdb_array_gather	P	PP	1
+__array_gather_tagged	jdb_array_gather_tagged	P	INP	1
 LEN	jdb_array_len	I	P	0
 IOTA	jdb_iota	P	I	3
 __iota3	jdb_iota3	P	DDD	3
@@ -75,15 +92,20 @@ __arr_pop_tagged	jdb_array_pop_tagged	I	PP	-1
 __arr_pop_str	jdb_array_pop_str	P	P	2
 ZEROS	jdb_zeros	P	I	3
 ONES	jdb_ones	P	I	3
+__filled	jdb_filled	P	IND	3
 MEAN	jdb_mean	D	P	1
 STDEV	jdb_stdev	D	P	1
 MEDIAN	jdb_array_median	D	P	1
 VARIANCE	jdb_array_variance	D	P	1
 SUM	jdb_array_sum	D	P	1
 PRODUCT	jdb_array_product	D	P	1
+__reduce_tagged	jdb_reduce_tagged	D	INN	1
 __arr_reduce_axis	jdb_array_reduce_axis	P	PIN	3
 __arr_min	jdb_array_min	D	P	1
 __arr_max	jdb_array_max	D	P	1
+__arr_sum_int	jdb_array_sum_int	I	P	0
+__arr_min_int	jdb_array_min_int	I	P	0
+__arr_max_int	jdb_array_max_int	I	P	0
 ANY	jdb_array_any	I	P	8
 ALL	jdb_array_all	I	P	8
 DOT	jdb_array_dot	D	PP	1
@@ -114,10 +136,17 @@ FILLV	jdb_array_fillv	P	PD	3
 COPYV	jdb_array_copyv	P	PP	3
 __arr_append_tagged	jdb_array_append_tagged	P	PDN	-1
 __arr_push	jdb_array_push	P	PDN	3
+__arr_push_int	jdb_array_push_int	P	PI	3
+__arr_append_int	jdb_array_append_int	P	PI	3
+__arr_lit_append_int	jdb_array_lit_append_int	P	PI	3
+__array_set_int	jdb_array_set_int	V	PII	-1
+__array_get_int	jdb_array_get_int	I	PI	0
+__tagged_arr_push	jdb_tagged_arr_push	P	INDN	-1
 __arr_get_tagged	jdb_array_get_tagged	D	PIP	-1
 COUNT	jdb_array_count	I	PD	0
 INDEXOF	jdb_array_indexof	I	PD	0
 __indexof_str	jdb_array_indexof_str	I	PP	0
+__count_str	jdb_array_count_str	I	PP	0
 __arr_has_str	jdb_array_has_str	I	PP	0
 __arr_has_num	jdb_array_has_num	I	PD	0
 UNIQUE	jdb_array_unique	P	P	3
@@ -149,11 +178,57 @@ __map_new	jdb_map_new	P		-1
 __map_set_f64	jdb_map_set_f64	V	PPD	-1
 __map_set_str	jdb_map_set_str	V	PPP	-1
 __map_set_tagged	jdb_map_set_tagged	V	PPDN	-1
+__map_set_int	jdb_map_set_int	V	PPI	-1
+__map_set_bits	jdb_map_set_bits	V	PPIN	-1
+__slot_map_for_write	jdb_slot_map_for_write	P	D	-1
+__index_number	jdb_index_number	P	D	3
+__udt_base	jdb_udt_base	P	ID	3
+__arr_cell_is_vm	jdb_array_cell_is_vm	N	PI	0
+__arr_cell_takes_chain	jdb_array_cell_takes_chain	N	PI	0
+__map_value_takes_chain	jdb_map_value_takes_chain	N	PP	0
+__chain_cell_tag	jdb_chain_cell_tag	N	PNIN	0
+__arr_cell_row	jdb_array_cell_row	P	PID	3
+__arr_cell_map	jdb_array_cell_map	P	PID	-1
+__tagged_key_set	jdb_tagged_key_set	V	INPIN	-1
 __map_get_f64	jdb_map_get_f64	D	PP	1
+__map_get_whole	jdb_map_get_whole	N	PPP	0
 __map_get_str	jdb_map_get_str	P	PP	2
 __map_has	jdb_map_has	I	PP	0
+__map_is_none	jdb_map_is_none	I	PP	0
 __map_delete	jdb_map_delete	I	PP	0
+__map_free_tree	jdb_map_free_tree	V	P	-1
+__map_merge	jdb_map_merge	V	ININ	-1
+__map_clear	jdb_map_clear	V	IN	-1
+__map_set_origin	jdb_map_set_origin	V	PI	-1
+__udt_get_map	jdb_udt_get_map	P	PP	-1
+__udt_get_arr	jdb_udt_get_arr	P	PP	3
+__rc_new	jdb_rc_new	P	PN	-1
+__rc_new_rows	jdb_rc_new_rows	P	P	-1
+__rc_new_flat	jdb_rc_new_flat	P	P	-1
+__rc_new_map_tree	jdb_rc_new_map_tree	P	P	-1
+__rc_new_tree	jdb_rc_new_tree	P	PN	-1
+__rc_pin_cells	jdb_rc_pin_cells	V	P	-1
+__rc_pin	jdb_rc_pin	V	I	-1
+__rc_own_cells	jdb_rc_own_cells	V	I	-1
+__rc_own_tree_cells	jdb_rc_own_tree_cells	V	I	-1
+__rc_own_iif_cells	jdb_rc_own_iif_cells	V	I	-1
+__rc_lend_texts	jdb_rc_lend_texts	V	IN	-1
+__rc_claim_texts	jdb_rc_claim_texts	V	I	-1
+__rc_take_cells	jdb_rc_take_cells	V	I	-1
+__rc_take_cells_handed	jdb_rc_take_cells_handed	V	IP	-1
+__rc_own_row_cells	jdb_rc_own_row_cells	V	I	-1
+__rc_adopt	jdb_rc_adopt	V	II	-1
+__rc_adopt_cell	jdb_rc_adopt_cell	V	III	-1
+__rc_adopt_cell_read	jdb_rc_adopt_cell_read	V	III	-1
+__rc_retain	jdb_rc_retain	V	I	-1
+__rc_release	jdb_rc_release	V	IN	-1
+__rc_assign	jdb_rc_assign	V	IIN	-1
+__rc_mark	jdb_rc_mark	I		-1
+__rc_drain	jdb_rc_drain	V	IN	-1
+__arr_lit_append	jdb_array_lit_append	P	PD	3
+__arr_lit_append_tagged	jdb_array_lit_append_tagged	P	PDN	3
 __map_count	jdb_map_count	I	P	0
+__map_keys	jdb_map_keys	P	P	3
 __map_get_obj	jdb_map_get_obj	P	PP	-1
 __map_step_write	jdb_map_get_obj_for_write	P	PP	-1
 __str_sub	jdb_str_sub	P	PP	2
@@ -164,6 +239,9 @@ __arr_apply_ifs	jdb_array_apply_ifs	P	PP	3
 __arr_apply_sfi	jdb_array_apply_sfi	P	PIP	3
 __arr_apply_sfii	jdb_array_apply_sfii	P	PIIP	3
 __arr_len_shape	jdb_array_len_shape	P	P	3
+__matmul	jdb_matmul	P	PPN	3
+__transpose	jdb_transpose	P	P	3
+__rc_cell_out	jdb_rc_cell_out	V	I	-1
 __print_arr_elem	jdb_print_array_elem	V	PI	-1
 __arr_str_concat	jdb_array_str_concat	P	PPN	3
 __trace	jdb_trace	V	PI	-1
@@ -179,17 +257,30 @@ __err_set_line	jdb_err_set_line	V	I	-1
 __err_rc	jdb_err_code	I		0
 __throw_uncaught	jdb_throw_uncaught	V		-1
 __err_code_clear	jdb_err_code_clear	V		-1
+__err_hold	jdb_err_hold	V	PPP	-1
+__err_pass_on	jdb_err_pass_on	V	PII	-1
+__err_take	jdb_err_take	I	PI	-1
 __rec_enter	jdb_recursion_enter	N		-1
 __rec_leave	jdb_recursion_leave	V		-1
+__rc_func_enter	jdb_rc_func_enter	V		-1
+__rc_allow_guests	jdb_rc_allow_guests	V		-1
+__rc_guest_enter	jdb_rc_guest_enter	I		-1
+__rc_guest_leave	jdb_rc_guest_leave	V	I	-1
+__rc_park	jdb_rc_park	V	N	-1
+__rc_set_rule	jdb_rc_set_rule	V		-1
+__rc_sole_array	jdb_rc_sole_array	N	I	-1
+__jdrt_set_rc_guest_hooks	jdrt_set_rc_guest_hooks	V	PP	-1
+__rc_func_leave	jdb_rc_func_leave	V		-1
 __rec_reset	jdb_recursion_reset_to	V	I	-1
 __rec_depth	jdb_recursion_depth	I		0
 __event_on	jdb_event_on	V	PP	-1
 __event_raise_s	jdb_event_raise_str	V	PP	-1
+__event_raise_a	jdb_event_raise_arr	V	PP	-1
 __jdrt_reg_evh	jdrt_register_event_handler	V	PP	-1
 __jdrt_reg_cfn	jdrt_register_compiled_fn	V	PPP	-1
 __jdrt_dispatch_evt	jdrt_dispatch_event	V	PPPN	-1
 __jdrt_set_evt_disp	jdrt_set_event_dispatcher	V	PP	-1
-OS.FEATURE	jdb_os_feature	I	P	0
+OS.FEATURE	jdb_os_feature	I	P	8
 __set_args	jdb_set_args	V	NP	-1
 OS.ARGS	jdb_os_args	P		3
 __array_get_str	jdb_array_get_str	P	PI	2
@@ -217,6 +308,11 @@ CHR$	jdb_chr	P	I	2
 CHR	jdb_chr	P	I	2
 ASC	jdb_asc	I	P	0
 INSTR	jdb_instr	I	PP	0
+LENW	jdb_lenw	I	P	0
+MIDW$	jdb_midw	P	PII	2
+LEFTW$	jdb_leftw	P	PI	2
+RIGHTW$	jdb_rightw	P	PI	2
+INSTRW	jdb_instrw	I	PP	0
 REPLACE$	jdb_replace	P	PPP	2
 STR$	jdb_str	P	D	2
 __str_arr	jdb_array_str	P	P	3
@@ -225,13 +321,16 @@ SPACE$	jdb_space	P	I	2
 __str_eq	jdb_str_eq	I	PP	0
 __str_cmp	jdb_str_cmp	I	PP	0
 __dyn_cmp	jdb_dyn_cmp	I	ININ	0
+__dyn_truth	jdb_dyn_truth	I	IN	0
+__bit_operand	jdb_bit_operand	V	INP	-1
 __dyn_arith	jdb_dyn_arith	I	ININNP	0
 __dyn_cmp_arr	jdb_dyn_cmp_arr	I	ININNP	0
+__dyn_logic	jdb_dyn_logic	I	ININNP	0
 __str_ne	jdb_str_ne	I	PP	0
 LTRIM$	jdb_ltrim	P	P	2
 RTRIM$	jdb_rtrim	P	P	2
-STARTSWITH	jdb_startswith	I	PP	0
-ENDSWITH	jdb_endswith	I	PP	0
+STARTSWITH	jdb_startswith	I	PP	8
+ENDSWITH	jdb_endswith	I	PP	8
 HEX$	jdb_hex	P	I	2
 BIN$	jdb_bin	P	I	2
 OCT$	jdb_oct	P	I	2
@@ -278,6 +377,7 @@ GETENV$	jdb_getenv	P	P	2
 SETENV	jdb_setenv	V	PP	-1
 MKTEMP$	jdb_mktemp	P	P	2
 IIF	jdb_iif	D	IDD	1
+__arr_iif	jdb_array_iif	P	PININ	3
 ISNUM	jdb_isnum	I	D	8
 ROTL	jdb_rotl2	I	II	0
 ROTR	jdb_rotr2	I	II	0
@@ -292,30 +392,54 @@ CODEC.HMAC$	jdb_hmac_sha256	P	PPP	2
 CODEC.RANDOMBYTES$	jdb_randombytes	P	I	2
 CODEC.PBKDF2$	jdb_pbkdf2	P	PPII	2
 __udt_new	jdb_udt_new	P	P	3
+__udt_free	jdb_udt_free	V	P	-1
+__udt_free_later	jdb_udt_free_later	V	P	-1
 __udt_set_f64	jdb_udt_set_f64	V	PPD	-1
 __udt_get_f64	jdb_udt_get_f64	D	PP	1
+__udt_set_i64	jdb_udt_set_i64	V	PPI	-1
+__udt_get_i64	jdb_udt_get_i64	I	PP	0
 __udt_set_str	jdb_udt_set_str	V	PPP	-1
 __udt_get_str	jdb_udt_get_str	P	PP	2
 OUTPUT.CAPTURE_BEGIN	jdb_output_capture_begin	V		-1
 OUTPUT.CAPTURE_END$	jdb_output_capture_end	P		2
 OUTPUT.CAPTURE_PEEK$	jdb_output_capture_peek	P		2
 __udt_set_obj	jdb_udt_set_obj	V	PPP	-1
+__udt_layout	jdb_udt_layout	V	PP	-1
 __udt_get_obj	jdb_udt_get_obj	P	PP	3
+__udt_obj_for_write	jdb_udt_obj_for_write	P	PPP	3
+__udt_get_tagged	jdb_udt_get_tagged	N	INPPNP	0
+__udt_has_member	jdb_udt_has_member	N	INP	0
+__udt_is_instance	jdb_udt_is_instance	N	IN	0
+__udt_get_own	jdb_udt_get_own	N	INPPP	0
+__udt_set_tagged	jdb_udt_set_tagged	V	INPPIN	-1
+__udt_method_of	jdb_udt_method_of	N	INPP	0
 __select_fn	jdb_select_fn	P	PP	3
+__pipe_fn	jdb_pipe_fn	P	PPN	3
 __hof_elem_tag	jdb_hof_elem_tag	N		0
 __hof_elem_bits	jdb_hof_elem_bits	I		0
+__reduce_ret_tag	jdb_reduce_ret_tag	N		0
+__take_arg_tag	jdb_take_arg_tag	N	N	0
 __hof_set_ret	jdb_hof_set_ret	V	N	-1
+__hof_set_fresh	jdb_hof_set_fresh	V		-1
+__hof_answer_owned	jdb_hof_answer_owned	V		-1
 __hof_ret_tagged	jdb_hof_ret_tagged	D	IN	1
 __closure_new	jdb_closure_new	P	PN	0
 __closure_set	jdb_closure_set	V	PNIN	-1
 __closure_enter	jdb_closure_enter	P	P	0
 __closure_leave	jdb_closure_leave	V		-1
+__closure_free	jdb_closure_free	V	P	-1
+__funcref_name_add	jdb_funcref_name_add	V	PP	-1
+__funcref_text	jdb_funcref_text	P	P	2
+__take_runtime_call	jdb_take_runtime_call	N		0
+__set_call_argc	jdb_set_call_argc	V	N	-1
+__take_call_argc	jdb_take_call_argc	N		0
 __closure_get	jdb_closure_get	I	N	0
 __closure_get_tag	jdb_closure_get_tag	N	N	0
 __filter_fn	jdb_filter_fn	P	PP	3
 __take_while_fn	jdb_take_while_fn	P	PP	3
 __drop_while_fn	jdb_drop_while_fn	P	PP	3
-__reduce_fn	jdb_reduce_fn	D	PPD	1
+__reduce_fn	jdb_reduce_tagged_fn	D	PPDNN	1
+__reduce_first_fn	jdb_reduce_first_fn	D	PPN	1
 __outer_fn	jdb_outer_fn	P	PPP	3
 __agg_fn	jdb_agg_fn	P	PPPN	3
 __jdrt_init	jdrt_init	P		-1
@@ -326,38 +450,55 @@ __jdrt_call_typed_void	jdrt_call_typed_void	V	PPPPN	-1
 __jdrt_call_typed_obj	jdrt_call_typed_obj	I	PPPPN	0
 __jdrt_call_typed_arr	jdrt_call_typed_arr	P	PPPPN	3
 __jdrt_call_typed_tagged	jdrt_call_typed_tagged	I	PPPPNP	-1
+__jdrt_call_typed_native	jdrt_call_typed_native	I	PPPPNP	-1
 __jdrt_obj_get_f64	jdrt_obj_get_f64	D	PIP	1
+__jdrt_obj_get_whole	jdrt_obj_get_whole	N	PIPP	0
 __jdrt_obj_get_str	jdrt_obj_get_str	P	PIP	2
 __jdrt_obj_get_obj	jdrt_obj_get_obj	I	PIP	0
 __jdrt_obj_get_arr	jdrt_obj_get_arr	P	PIP	3
+__jdrt_obj_is_none	jdrt_obj_is_none	I	PIP	0
 __jdrt_obj_exists	jdrt_obj_exists	I	PIP	0
 __jdrt_obj_delete	jdrt_obj_delete	I	PIP	0
 __jdrt_handle_to_hof_array	jdrt_handle_to_hof_array	P	PI	3
+__jdrt_free_hof_array	jdrt_free_hof_array	V	PP	-1
 __jdrt_handle_to_map	jdrt_handle_to_map	P	PI	-1
+__jdrt_handle_to_container	jdrt_handle_to_container	P	PIN	-1
 __jdrt_map_to_handle	jdrt_map_to_handle	I	PP	0
-__jdrt_async_spawn	jdrt_async_spawn	I	PPPNN	0
+__jdrt_async_spawn	jdrt_async_spawn	I	PPPNNPPPP	0
 __jdrt_val_to_f64	jdrt_val_to_f64	D	PI	1
+__jdrt_val_num_tag	jdrt_val_num_tag	N	PI	0
+__jdrt_val_whole	jdrt_val_whole	N	PIP	0
 __jdrt_val_to_str	jdrt_val_to_str	P	PI	2
+__jdrt_val_to_declared_str	jdrt_val_to_declared_str	P	PI	2
 __jdrt_val_type_str	jdrt_val_type_str	P	PI	2
 __jdrt_val_arr_get	jdrt_val_arr_get	I	PII	0
+__jdrt_val_arr_gather	jdrt_val_arr_gather	I	PIIN	0
 __jdrt_val_length	jdrt_val_length	I	PI	0
 __jdrt_val_kind	jdrt_val_kind	N	PI	0
 __map_get_tagged	jdb_map_get_tagged	N	PPP	0
 __jdrt_obj_get_tagged	jdrt_obj_get_tagged	N	PIPP	0
 __jdrt_obj_set_tagged	jdrt_obj_set_tagged	V	PIPIN	-1
+__jdrt_release_value	jdrt_release_value	V	PI	-1
 __jdrt_tagged_get	jdrt_tagged_get	N	PINPP	0
 __jdrt_member_get	jdrt_member_get	N	PINPP	0
 __jdrt_member_set	jdrt_member_set	V	PINPIN	-1
 __jdrt_member_call	jdrt_member_call	N	PINPPPNP	0
 __jdrt_tagged_arr_get	jdrt_tagged_arr_get	N	PINIP	0
+__jdrt_val_arr_get_tagged	jdrt_val_arr_get_tagged	N	PIIP	0
 __jdrt_tagged_arr_set	jdrt_tagged_arr_set	V	PINIIN	-1
+__tagged_arr_set	jdb_tagged_arr_set	V	INIIN	-1
+__tagged_any_set	jdb_tagged_any_set	V	INININNN	-1
+__tagged_chain_set	jdb_tagged_chain_set	N	INPPNINNNN	0
 __jdrt_tagged_index	jdrt_tagged_index	N	PININP	0
 __jdrt_foreach_begin	jdrt_foreach_begin	I	PINNPPPP	0
+__jdrt_foreach_end	jdrt_foreach_end	V	PI	-1
 __jdrt_foreach_key	jdrt_foreach_key	N	PINIP	0
 __jdrt_promote_handle	jdrt_promote_handle	I	PI	0
+__jdrt_adopt_handle	jdrt_adopt_handle	I	PIINI	0
 __jdrt_frame_begin	jdrt_frame_begin	I	P	0
 __jdrt_frame_end	jdrt_frame_end	V	PI	-1
 __jdrt_last_error	jdrt_last_error	P	P	2
+__jdrt_last_error_code	jdrt_last_error_code	I	P	0
 __jdrt_clear_last_error	jdrt_clear_last_error	V	P	-1
 DATEADD	jdb_dateadd_num	D	PDD	-1
 DATEDIFF	jdb_datediff_num	D	PDD	1
@@ -374,6 +515,10 @@ REGEX_REPLACE$	jdb_regex_replace_text_first	P	PPP	2
 REGEX.FINDALL	jdb_regex_findall	P	PP	3
 __typeof_tag	jdb_typeof_tag	P	I	2
 __typeof_f64	jdb_typeof_f64	P	D	2
+__typeof_str	jdb_typeof_str	P	P	2
+__typeof_val	jdb_typeof_val	P	II	2
+__val_is_udt	jdb_val_is_udt	I	II	0
+__val_is_array	jdb_val_is_array	N	IN	0
 __arr_text	jdb_frmv	P	P	2
 FRMV$	jdb_frmv_matrix	P	P	2
 CDBL	jdb_cdbl	D	D	1
@@ -389,13 +534,16 @@ BYTEAT	jdb_byteat	I	PI	0
 OS.GETOS	jdb_os_getos	P		2
 OS.GETOS$	jdb_os_getos	P		2
 OS.HOSTNAME$	jdb_os_hostname	P		2
+@ARR	AGG
 @ARR	AI.EMBED
 @ARR	AI.EMBED_LLM
 @ARR	AI.LIST
 @ARR	AI.NORMALIZE
+@ARR	AI.SOFTMAX
 @ARR	AI.TOKENIZE
 @ARR	AI.TOPK
 @ARR	APPEND
+@ARR	BMM
 @ARR	CHUNK
 @ARR	CONVOLVE
 @ARR	COPYV
@@ -414,7 +562,9 @@ OS.HOSTNAME$	jdb_os_hostname	P		2
 @ARR	FILLV
 @ARR	FILTER
 @ARR	FLATTEN
+@ARR	FORM.PIXELS
 @ARR	FX.PROCESS
+@ARR	GFX.DISPLAYS
 @ARR	GFX.HSV_RGB
 @ARR	GFX.TEXTSIZE
 @ARR	GRADE
@@ -422,6 +572,7 @@ OS.HOSTNAME$	jdb_os_hostname	P		2
 @ARR	HISTEDGES
 @ARR	HISTOGRAM
 @ARR	IFFT
+@ARR	IMAGE.SIZE
 @ARR	INVERT
 @ARR	IOTA
 @ARR	LENV
@@ -430,6 +581,7 @@ OS.HOSTNAME$	jdb_os_hostname	P		2
 @ARR	MAP.KEYS
 @ARR	MAP.VALUES
 @ARR	MATMUL
+@ARR	MATMUL_T
 @ARR	MON.SCOPE
 @ARR	MVINS
 @ARR	MVLET
@@ -437,6 +589,8 @@ OS.HOSTNAME$	jdb_os_hostname	P		2
 @ARR	ONES
 @ARR	OS.ARGS
 @ARR	OUTER
+@ARR	PHYSICS.PLACES
+@ARR	PHYSICS.TOUCHING
 @ARR	PLACE
 @ARR	RANGE
 @ARR	REGEX.FINDALL
@@ -446,6 +600,7 @@ OS.HOSTNAME$	jdb_os_hostname	P		2
 @ARR	RNG.FILL
 @ARR	ROTATE
 @ARR	SCAN
+@ARR	SCENE.ORBIT
 @ARR	SELECT
 @ARR	SHIFT
 @ARR	SHUFFLE
@@ -454,6 +609,7 @@ OS.HOSTNAME$	jdb_os_hostname	P		2
 @ARR	SORT
 @ARR	SOUND.GET_BUS_WAVE
 @ARR	SOUND.GET_WAVE
+@ARR	SOUND.LEVELS
 @ARR	SOUND.RENDER
 @ARR	SPLIT
 @ARR	SPRITE.COLLISIONS
@@ -556,6 +712,7 @@ OS.HOSTNAME$	jdb_os_hostname	P		2
 @NOVEC	AWAIT
 @NOVEC	BINREADER$
 @NOVEC	BINWRITER
+@NOVEC	BMM
 @NOVEC	CAM.BOUNDS
 @NOVEC	CAM.FOLLOW
 @NOVEC	CAM.SET
@@ -566,6 +723,7 @@ OS.HOSTNAME$	jdb_os_hostname	P		2
 @NOVEC	CDATE
 @NOVEC	CHAN.CAP
 @NOVEC	CHAN.CLOSE
+@NOVEC	CHAN.DROPPED
 @NOVEC	CHAN.IS_CLOSED
 @NOVEC	CHAN.IS_EOF
 @NOVEC	CHAN.IS_TIMEOUT
@@ -580,7 +738,9 @@ OS.HOSTNAME$	jdb_os_hostname	P		2
 @NOVEC	CIRCLE_SECTOR
 @NOVEC	CLEAR_RECUR
 @NOVEC	CLIPBOARD.GET$
+@NOVEC	CLIPBOARD.GETIMAGE
 @NOVEC	CLIPBOARD.SET
+@NOVEC	CLIPBOARD.SETIMAGE
 @NOVEC	CLS
 @NOVEC	CODEC.BASE64_DECODE$
 @NOVEC	CODEC.BASE64_ENCODE$
@@ -595,6 +755,7 @@ OS.HOSTNAME$	jdb_os_hostname	P		2
 @NOVEC	CODEC.UUID$
 @NOVEC	COLOR
 @NOVEC	COLORDIALOG
+@NOVEC	COM.MISSING
 @NOVEC	CONVOLVE
 @NOVEC	COPYV
 @NOVEC	COUNT
@@ -639,6 +800,7 @@ OS.HOSTNAME$	jdb_os_hostname	P		2
 @NOVEC	FILE.OPEN_LINES
 @NOVEC	FILE.OPEN_TAIL
 @NOVEC	FILE.READLINE$
+@NOVEC	FILE.RECYCLE
 @NOVEC	FILE.SET_MTIME
 @NOVEC	FILE.SIZE
 @NOVEC	FILE.STAT
@@ -659,9 +821,11 @@ OS.HOSTNAME$	jdb_os_hostname	P		2
 @NOVEC	FORM.CREATE
 @NOVEC	FORM.DATETIME
 @NOVEC	FORM.DOEVENTS
+@NOVEC	FORM.DRAW
 @NOVEC	FORM.FIND
 @NOVEC	FORM.FRAME
 @NOVEC	FORM.GET
+@NOVEC	FORM.HISTORY
 @NOVEC	FORM.LABEL
 @NOVEC	FORM.LINE
 @NOVEC	FORM.LISTBOX
@@ -669,14 +833,23 @@ OS.HOSTNAME$	jdb_os_hostname	P		2
 @NOVEC	FORM.LOAD
 @NOVEC	FORM.MDI
 @NOVEC	FORM.MENU
+@NOVEC	FORM.NEWIMAGE
 @NOVEC	FORM.NODE
+@NOVEC	FORM.PAGESETUP
 @NOVEC	FORM.PICTURE
+@NOVEC	FORM.PIXELS
 @NOVEC	FORM.POPUP
+@NOVEC	FORM.PREVIEW
+@NOVEC	FORM.PRINT
+@NOVEC	FORM.PRINTAREA
+@NOVEC	FORM.PRINTRICH
 @NOVEC	FORM.PROGRESS
 @NOVEC	FORM.RADIO
 @NOVEC	FORM.RICHTEXT
 @NOVEC	FORM.RUN
+@NOVEC	FORM.SAVEIMAGE
 @NOVEC	FORM.SET
+@NOVEC	FORM.SETPIXELS
 @NOVEC	FORM.SHAPE
 @NOVEC	FORM.SHOW
 @NOVEC	FORM.SLIDER
@@ -698,30 +871,39 @@ OS.HOSTNAME$	jdb_os_hostname	P		2
 @NOVEC	GETENV$
 @NOVEC	GETX
 @NOVEC	GETY
+@NOVEC	GFX.BLEND
 @NOVEC	GFX.CAPTURE
 @NOVEC	GFX.CLOSE
 @NOVEC	GFX.COLOR_TO_ALPHA
 @NOVEC	GFX.DELAY
+@NOVEC	GFX.DISPLAY
+@NOVEC	GFX.DISPLAYS
 @NOVEC	GFX.DRAWIMAGE
 @NOVEC	GFX.DRAWIMAGE_EX
 @NOVEC	GFX.DRAWIMAGE_REGION
+@NOVEC	GFX.DRAWQUAD
 @NOVEC	GFX.DRAW_CAPTURE
 @NOVEC	GFX.FADE
 @NOVEC	GFX.FREEIMAGE
 @NOVEC	GFX.HSV_RGB
 @NOVEC	GFX.KEYSTATE
+@NOVEC	GFX.LINES
 @NOVEC	GFX.LOADIMAGE
 @NOVEC	GFX.MOUSEBUTTON
 @NOVEC	GFX.MOUSEX
 @NOVEC	GFX.MOUSEY
+@NOVEC	GFX.NEWTARGET
 @NOVEC	GFX.PLOT_POINTS
 @NOVEC	GFX.PLOT_POINTS_TEX
 @NOVEC	GFX.POLLEVENT
 @NOVEC	GFX.SAVE_IMAGE
 @NOVEC	GFX.SAVE_SCREENSHOT
+@NOVEC	GFX.STROKE
+@NOVEC	GFX.TARGET
 @NOVEC	GFX.TEXTSIZE
 @NOVEC	GFX.TICKS
 @NOVEC	GL.ATTRIB
+@NOVEC	GL.BLENDFUNC
 @NOVEC	GL.BUFFER.DELETE
 @NOVEC	GL.CLEAR
 @NOVEC	GL.CLOSE
@@ -732,9 +914,11 @@ OS.HOSTNAME$	jdb_os_hostname	P		2
 @NOVEC	GL.EBO
 @NOVEC	GL.ENABLE
 @NOVEC	GL.FLIP
+@NOVEC	GL.FULLSCREEN
 @NOVEC	GL.SAVE_SCREENSHOT
 @NOVEC	GL.SHADER
 @NOVEC	GL.SHADER.DELETE
+@NOVEC	GL.STATE
 @NOVEC	GL.TEX.BIND
 @NOVEC	GL.TEX.DELETE
 @NOVEC	GL.TEX.LOAD
@@ -789,6 +973,7 @@ OS.HOSTNAME$	jdb_os_hostname	P		2
 @NOVEC	GUI.INPUT
 @NOVEC	GUI.INPUT_DOUBLE
 @NOVEC	GUI.INPUT_INT
+@NOVEC	GUI.INPUT_MULTILINE
 @NOVEC	GUI.ITEM_DEACTIVATED_AFTER_EDIT
 @NOVEC	GUI.ITEM_RECT
 @NOVEC	GUI.LISTBOX
@@ -832,6 +1017,9 @@ OS.HOSTNAME$	jdb_os_hostname	P		2
 @NOVEC	HTTP.CLEARHEADERS
 @NOVEC	HTTP.CLEARPARAMS
 @NOVEC	HTTP.FOLLOWREDIRECTS
+@NOVEC	HTTP.GET_ASYNC$
+@NOVEC	HTTP.POST_ASYNC$
+@NOVEC	HTTP.PUT_ASYNC$
 @NOVEC	HTTP.SERVER.LOG
 @NOVEC	HTTP.SERVER.ON_GET
 @NOVEC	HTTP.SERVER.ON_NOTFOUND
@@ -845,11 +1033,20 @@ OS.HOSTNAME$	jdb_os_hostname	P		2
 @NOVEC	HTTP.STATUSCODE
 @NOVEC	IFFT
 @NOVEC	IIF
+@NOVEC	IMAGE.CONVERT
+@NOVEC	IMAGE.CROP
+@NOVEC	IMAGE.META
+@NOVEC	IMAGE.RESIZE
+@NOVEC	IMAGE.ROTATE
+@NOVEC	IMAGE.SETMETA
+@NOVEC	IMAGE.SIZE
+@NOVEC	IMAGE.STRIP
 @NOVEC	INDEXOF
 @NOVEC	INKEY$
 @NOVEC	INPUTBOX$
 @NOVEC	INPUT_HIDDEN$
 @NOVEC	INSERT$
+@NOVEC	INSTRW
 @NOVEC	INTEGRATE
 @NOVEC	INVERT
 @NOVEC	IOTA
@@ -860,9 +1057,11 @@ OS.HOSTNAME$	jdb_os_hostname	P		2
 @NOVEC	ISNULL
 @NOVEC	ISNUM
 @NOVEC	ISSTR
+@NOVEC	JDB.ALIASES
 @NOVEC	JDB.CHECK$
 @NOVEC	JDB.GLOBAL_GET
 @NOVEC	JDB.GLOBAL_SET
+@NOVEC	JDB.NAMES
 @NOVEC	JOIN
 @NOVEC	JOY.AXIS
 @NOVEC	JOY.BUTTON
@@ -874,8 +1073,10 @@ OS.HOSTNAME$	jdb_os_hostname	P		2
 @NOVEC	JSON.STRINGIFY$
 @NOVEC	KILL
 @NOVEC	LCM
+@NOVEC	LEFTW$
 @NOVEC	LEN
 @NOVEC	LENV
+@NOVEC	LENW
 @NOVEC	LINE
 @NOVEC	LINSPACE
 @NOVEC	LIST
@@ -896,17 +1097,23 @@ OS.HOSTNAME$	jdb_os_hostname	P		2
 @NOVEC	MAT4.MUL
 @NOVEC	MAT4.PERSPECTIVE
 @NOVEC	MAT4.ROTATE
+@NOVEC	MAT4.ROTATE_RAD
 @NOVEC	MAT4.SCALE
 @NOVEC	MAT4.TRANSLATE
 @NOVEC	MATMUL
+@NOVEC	MATMUL_T
 @NOVEC	MAX
 @NOVEC	MEAN
 @NOVEC	MEDIAN
+@NOVEC	MIDI.CLOCK
+@NOVEC	MIDI.CLOCKIN
 @NOVEC	MIDI.CLOSE
 @NOVEC	MIDI.OPEN_IN
 @NOVEC	MIDI.OPEN_OUT
 @NOVEC	MIDI.POLL
 @NOVEC	MIDI.PORTS
+@NOVEC	MIDI.ROUTE
+@NOVEC	MIDW$
 @NOVEC	MIN
 @NOVEC	MKDIR
 @NOVEC	MKTEMP$
@@ -917,6 +1124,8 @@ OS.HOSTNAME$	jdb_os_hostname	P		2
 @NOVEC	MON.RECLEN
 @NOVEC	MON.RECSTOP
 @NOVEC	MON.STOP
+@NOVEC	MON.SYNTH
+@NOVEC	MON.SYNTHIN
 @NOVEC	MOUSEB
 @NOVEC	MOUSEX
 @NOVEC	MOUSEY
@@ -939,11 +1148,35 @@ OS.HOSTNAME$	jdb_os_hostname	P		2
 @NOVEC	NET.SEND
 @NOVEC	NET.SENDTO
 @NOVEC	NET.UDP
+@NOVEC	NODE.CALL
+@NOVEC	NODE.CALL_ASYNC
+@NOVEC	NODE.ERROR$
+@NOVEC	NODE.EVENTS
+@NOVEC	NODE.FAIL
+@NOVEC	NODE.FIND
+@NOVEC	NODE.INBOX
+@NOVEC	NODE.IS_CALL
+@NOVEC	NODE.IS_FAIL
+@NOVEC	NODE.JOIN
+@NOVEC	NODE.LEAVE
+@NOVEC	NODE.NAME$
+@NOVEC	NODE.OPEN
+@NOVEC	NODE.PACK$
+@NOVEC	NODE.PEERS
+@NOVEC	NODE.POLL
+@NOVEC	NODE.REPLY
+@NOVEC	NODE.SEND
+@NOVEC	NODE.SERVE
+@NOVEC	NODE.TIME
+@NOVEC	NODE.TIME_OF
+@NOVEC	NODE.TRACE
+@NOVEC	NODE.UNPACK
 @NOVEC	NORMALIZE
 @NOVEC	NOW
 @NOVEC	NOW_EPOCH
 @NOVEC	ONES
 @NOVEC	OPTION
+@NOVEC	OS.ALIVE
 @NOVEC	OS.ARGS
 @NOVEC	OS.EXEC
 @NOVEC	OS.FEATURE
@@ -951,8 +1184,13 @@ OS.HOSTNAME$	jdb_os_hostname	P		2
 @NOVEC	OS.GETOS$
 @NOVEC	OS.HOSTNAME$
 @NOVEC	OS.IP$
+@NOVEC	OS.KILL
 @NOVEC	OS.LOAD
+@NOVEC	OS.PID
 @NOVEC	OS.SCREENSHOT
+@NOVEC	OS.SELF$
+@NOVEC	OS.SPAWN
+@NOVEC	OS.WAIT
 @NOVEC	OUTER
 @NOVEC	OUTPUT.CAPTURE_BEGIN
 @NOVEC	PACK$
@@ -969,6 +1207,21 @@ OS.HOSTNAME$	jdb_os_hostname	P		2
 @NOVEC	PATH.JOIN$
 @NOVEC	PATH.NORMALIZE$
 @NOVEC	PDF.TEXT$
+@NOVEC	PHYSICS.BODY
+@NOVEC	PHYSICS.CLEAR
+@NOVEC	PHYSICS.FIGURE
+@NOVEC	PHYSICS.FREE
+@NOVEC	PHYSICS.GET
+@NOVEC	PHYSICS.JOINT
+@NOVEC	PHYSICS.OF
+@NOVEC	PHYSICS.PLACES
+@NOVEC	PHYSICS.PUSH
+@NOVEC	PHYSICS.RAY
+@NOVEC	PHYSICS.SET
+@NOVEC	PHYSICS.STEP
+@NOVEC	PHYSICS.SYNC
+@NOVEC	PHYSICS.TOUCHING
+@NOVEC	PHYSICS.WORLD
 @NOVEC	PLACE
 @NOVEC	PLOTRAW
 @NOVEC	POP
@@ -1000,6 +1253,7 @@ OS.HOSTNAME$	jdb_os_hostname	P		2
 @NOVEC	RESHAPE
 @NOVEC	REVERSE
 @NOVEC	REVERSE$
+@NOVEC	RIGHTW$
 @NOVEC	RMDIR
 @NOVEC	RNG.FILL
 @NOVEC	RNG.FREE
@@ -1012,6 +1266,30 @@ OS.HOSTNAME$	jdb_os_hostname	P		2
 @NOVEC	ROUNDED_RECT
 @NOVEC	SAVE
 @NOVEC	SCAN
+@NOVEC	SCENE.ADD
+@NOVEC	SCENE.CLONE
+@NOVEC	SCENE.COMPARE
+@NOVEC	SCENE.CREATE
+@NOVEC	SCENE.DUMP
+@NOVEC	SCENE.FIND
+@NOVEC	SCENE.FREE
+@NOVEC	SCENE.GET
+@NOVEC	SCENE.HITS
+@NOVEC	SCENE.LIMIT
+@NOVEC	SCENE.LOAD
+@NOVEC	SCENE.MODEL
+@NOVEC	SCENE.ORBIT
+@NOVEC	SCENE.PICK
+@NOVEC	SCENE.PRELOAD
+@NOVEC	SCENE.RAY
+@NOVEC	SCENE.REMOVE
+@NOVEC	SCENE.RENDER
+@NOVEC	SCENE.SAVE
+@NOVEC	SCENE.SET
+@NOVEC	SCENE.SHEET
+@NOVEC	SCENE.SNAPSHOT
+@NOVEC	SCENE.STATS
+@NOVEC	SCENE.TIME
 @NOVEC	SCREEN
 @NOVEC	SCREENFLIP
 @NOVEC	SCREENHEIGHT
@@ -1033,39 +1311,75 @@ OS.HOSTNAME$	jdb_os_hostname	P		2
 @NOVEC	SLICE
 @NOVEC	SOLVE
 @NOVEC	SORT
+@NOVEC	SOUND.AT
 @NOVEC	SOUND.BITCRUSH
 @NOVEC	SOUND.BPM
+@NOVEC	SOUND.CCMAP
+@NOVEC	SOUND.CLOCK
 @NOVEC	SOUND.COMPRESSOR
+@NOVEC	SOUND.CYCLE
 @NOVEC	SOUND.DEBUG
 @NOVEC	SOUND.DELAY
 @NOVEC	SOUND.DELAYSEND
 @NOVEC	SOUND.DISTORTION
 @NOVEC	SOUND.EQ
+@NOVEC	SOUND.FENV
 @NOVEC	SOUND.FILTER
 @NOVEC	SOUND.FM
 @NOVEC	SOUND.GAIN
 @NOVEC	SOUND.GET_BUS_WAVE
 @NOVEC	SOUND.GET_WAVE
+@NOVEC	SOUND.GRAIN
 @NOVEC	SOUND.INIT
+@NOVEC	SOUND.INPUT
+@NOVEC	SOUND.KIT
+@NOVEC	SOUND.LASTNOTE
+@NOVEC	SOUND.LEVELS
 @NOVEC	SOUND.LFO
+@NOVEC	SOUND.LIMITER
+@NOVEC	SOUND.LOUDNESS
+@NOVEC	SOUND.MASTER
+@NOVEC	SOUND.MATRIX
+@NOVEC	SOUND.MIDIIN
+@NOVEC	SOUND.MIDISTATS
+@NOVEC	SOUND.MOD
+@NOVEC	SOUND.MODLFO
+@NOVEC	SOUND.MODSRC
+@NOVEC	SOUND.MUTE
 @NOVEC	SOUND.NOTE
+@NOVEC	SOUND.NUDGE
+@NOVEC	SOUND.ORBIT
+@NOVEC	SOUND.PADMAP
 @NOVEC	SOUND.PAN
+@NOVEC	SOUND.PARAM
+@NOVEC	SOUND.PENDING
+@NOVEC	SOUND.PITCHOF
 @NOVEC	SOUND.PLAY
 @NOVEC	SOUND.PLAYBUFFER
 @NOVEC	SOUND.QUEUED
+@NOVEC	SOUND.RECORD
 @NOVEC	SOUND.RELEASE
 @NOVEC	SOUND.RESET
 @NOVEC	SOUND.REVERB
 @NOVEC	SOUND.REVERBSEND
 @NOVEC	SOUND.RINGMOD
 @NOVEC	SOUND.SAMPLE
+@NOVEC	SOUND.SAMPLELOOP
 @NOVEC	SOUND.SCALE
+@NOVEC	SOUND.SEEK
 @NOVEC	SOUND.SEQ
 @NOVEC	SOUND.SHUTDOWN
 @NOVEC	SOUND.SIDECHAIN
+@NOVEC	SOUND.SING
 @NOVEC	SOUND.STOP
+@NOVEC	SOUND.SUNG
+@NOVEC	SOUND.SUNG$
 @NOVEC	SOUND.UNISON
+@NOVEC	SOUND.VOCODER
 @NOVEC	SOUND.VOICE
+@NOVEC	SOUND.WAVETABLE
+@NOVEC	SOUND.ZONE
+@NOVEC	SOUND.ZONESET
 @NOVEC	SPLIT
 @NOVEC	SPRITE.ALPHA
 @NOVEC	SPRITE.ANIM
@@ -1118,7 +1432,9 @@ OS.HOSTNAME$	jdb_os_hostname	P		2
 @NOVEC	SYS.CALL
 @NOVEC	SYS.DF
 @NOVEC	SYS.FREEDISK
+@NOVEC	SYS.HEAP
 @NOVEC	SYS.INB
+@NOVEC	SYS.MEMORY
 @NOVEC	SYS.OUTB
 @NOVEC	SYS.PEEK
 @NOVEC	SYS.PEEKB
@@ -1129,6 +1445,15 @@ OS.HOSTNAME$	jdb_os_hostname	P		2
 @NOVEC	TAKE
 @NOVEC	TAKE_WHILE
 @NOVEC	TALLY
+@NOVEC	TAPE.BOT
+@NOVEC	TAPE.BUTTON
+@NOVEC	TAPE.FRAME
+@NOVEC	TAPE.INFO
+@NOVEC	TAPE.KEY
+@NOVEC	TAPE.MOUSE
+@NOVEC	TAPE.RECORD
+@NOVEC	TAPE.REPLAY
+@NOVEC	TAPE.STOP
 @NOVEC	TEXT
 @NOVEC	THREAD.GETRESULT
 @NOVEC	THREAD.ISDONE
@@ -1147,6 +1472,13 @@ OS.HOSTNAME$	jdb_os_hostname	P		2
 @NOVEC	TILEMAP.TILE_AT
 @NOVEC	TIME$
 @NOVEC	TOGGLE_FULLSCREEN
+@NOVEC	TOPIC.LIST
+@NOVEC	TOPIC.OPEN
+@NOVEC	TOPIC.RETAIN
+@NOVEC	TOPIC.SHARE
+@NOVEC	TOPIC.STATS
+@NOVEC	TOPIC.SUBSCRIBE
+@NOVEC	TOPIC.UNSUBSCRIBE
 @NOVEC	TRANSPOSE
 @NOVEC	TROFF
 @NOVEC	TRON
@@ -1235,9 +1567,14 @@ OS.HOSTNAME$	jdb_os_hostname	P		2
 @NOVEC	TURTLE.SETHEADING
 @NOVEC	TURTLE.SETPOS
 @NOVEC	TURTLE.SET_COLOR
+@NOVEC	TXTENCODING$
 @NOVEC	TXTREADER$
 @NOVEC	TXTWRITER
 @NOVEC	TYPEOF
+@NOVEC	UIA.ACT
+@NOVEC	UIA.AT$
+@NOVEC	UIA.DUMP$
+@NOVEC	UIA.SET
 @NOVEC	UNIQUE
 @NOVEC	UNPACK
 @NOVEC	UNREACT
@@ -1257,7 +1594,8 @@ OS.HOSTNAME$	jdb_os_hostname	P		2
 @NOVEC	__EVENT_RAISE
 @NOVEC	__FFI_DECLARE
 @NOVEC	__MAKE_UDT_ARRAY__
-@OBJ	AGG
+@NOVEC	__TYPETRACE
+@NOVEC	__UDT_FIELD_W__
 @OBJ	AI.CLASSIFIER_INFO
 @OBJ	AI.CLASSIFIER_PREDICT
 @OBJ	AI.GET_HISTORY
@@ -1271,13 +1609,19 @@ OS.HOSTNAME$	jdb_os_hostname	P		2
 @OBJ	AWAIT
 @OBJ	CHAN.RECV
 @OBJ	CHAN.TRY_RECV
+@OBJ	COM.MISSING
 @OBJ	CREATEOBJECT
 @OBJ	DATE.PARTS
 @OBJ	EIG
 @OBJ	FILE.STAT
 @OBJ	FORM.GET
+@OBJ	FORM.PRINTAREA
+@OBJ	GL.STATE
 @OBJ	GROUPBY
 @OBJ	HTTP.REQUEST
+@OBJ	IMAGE.META
+@OBJ	JDB.ALIASES
+@OBJ	JDB.NAMES
 @OBJ	JSON.PARSE
 @OBJ	JSON.PARSE$
 @OBJ	MAP.FROM
@@ -1286,24 +1630,45 @@ OS.HOSTNAME$	jdb_os_hostname	P		2
 @OBJ	MAT4.MUL
 @OBJ	MAT4.PERSPECTIVE
 @OBJ	MAT4.ROTATE
+@OBJ	MAT4.ROTATE_RAD
 @OBJ	MAT4.SCALE
 @OBJ	MAT4.TRANSLATE
+@OBJ	MIDI.CLOCKIN
 @OBJ	MIDI.POLL
 @OBJ	MIDI.PORTS
 @OBJ	MON.DEVICES
 @OBJ	MON.LEVEL
 @OBJ	NET.RECVFROM
+@OBJ	NODE.CALL
+@OBJ	NODE.PEERS
+@OBJ	NODE.UNPACK
 @OBJ	OS.EXEC
+@OBJ	PHYSICS.RAY
+@OBJ	PHYSICS.WORLD
 @OBJ	PY.EVAL
 @OBJ	PY.GET
 @OBJ	QR
-@OBJ	REGEX.MATCH
+@OBJ	SCENE.COMPARE
+@OBJ	SCENE.DUMP
+@OBJ	SCENE.HITS
+@OBJ	SCENE.PICK
+@OBJ	SCENE.RAY
+@OBJ	SCENE.STATS
 @OBJ	SERIAL.OPEN
+@OBJ	SOUND.CLOCK
 @OBJ	SOUND.DEBUG
+@OBJ	SOUND.INPUT
+@OBJ	SOUND.LASTNOTE
+@OBJ	SOUND.LOUDNESS
+@OBJ	SOUND.MIDISTATS
 @OBJ	SVD
+@OBJ	SYS.MEMORY
+@OBJ	TAPE.INFO
 @OBJ	THREAD.GETRESULT
 @OBJ	TILED.OBJECTS
 @OBJ	TILED.PROPERTIES
+@OBJ	TOPIC.LIST
+@OBJ	TOPIC.STATS
 @OBJ	WAV.INFO
 @OBJ	WAV.READ
 @OBJ	WAV.RECORD

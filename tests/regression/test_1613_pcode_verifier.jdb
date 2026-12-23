@@ -25,7 +25,8 @@ IF NOT OS.FEATURE("INTERPRETER") THEN
     END
 ENDIF
 
-' Opcode numbers of a build with 81 opcodes.
+' Opcodes are only appended (opcode_count in pcode.cpp ends at the last
+' one), so these numbers of a build with 81 opcodes hold in later builds.
 DIM OP_LOAD_CONST AS INTEGER = 0
 DIM OP_LOAD_VAR AS INTEGER = 1
 DIM OP_LOAD_GLOBAL AS INTEGER = 3
@@ -99,7 +100,11 @@ Check(FILE.EXISTS(probe_pc$), "--pcode writes a .jdpb: " + made{"output"})
 DIM header$ AS STRING = LEFT$(BINREADER$(probe_pc$), 12)
 DIM head AS ARRAY = UNPACK("<4aii", header$)
 Check(head[0] = "JDPB", "the header begins with JDPB")
-Check(head[2] = 81, "the opcode numbers of this test follow 81 opcodes, the build has " + STR$(head[2]))
+Check(head[2] >= 81, "the opcode numbers of this test need at least 81 opcodes, the build has " + STR$(head[2]))
+
+DIM named_pc$ AS STRING = PATH.JOIN$(work$, "named.jdpb")
+made = OS.EXEC(exe$, ["--pcode", "-o", named_pc$, probe_src$])
+Check(FILE.EXISTS(named_pc$), "--pcode -o names the .jdpb file")
 
 DIM crashes AS INTEGER = 0
 

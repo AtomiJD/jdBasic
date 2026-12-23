@@ -55,6 +55,8 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
   a b` fills `OS.ARGS()` and ends with the code of `END n`, as the source
   run does; `--pcode` compiles programs that IMPORT with the modules in the
   file, and refuses a missing module with its name.
+- **`--pcode -o file prog.jdb` writes the .jdpb to `file`** (#1854); before,
+  it always went beside the source.
 - **Compiled: handed texts no longer leak at six more places** (#1792): a
   text a FUNC made for its caller is let go when it is handed to `IIF`, to a
   TYPE method, to a call through a function variable, to `??` in the RETURN

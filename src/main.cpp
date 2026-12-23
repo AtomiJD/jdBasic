@@ -2050,7 +2050,6 @@ int main(int argc, char* argv[]) {
     bool kernel_target = false;
     bool lint_mode = false;
     bool pcode_mode = false;
-    std::string pcode_out;
     bool pretty_mode = false;
     bool dump_tokens = false;
     bool dump_ast = false;
@@ -2087,7 +2086,7 @@ int main(int argc, char* argv[]) {
               "  -c, --compile            Compile the script to native code (requires NATIVEC)\n"
               "  -o, --output <file>      Write the compiled .exe to <file> (default: script name)\n"
               "      --lint               Parse + typecheck only, do not run\n"
-              "      --pcode              Compile to p-code (<file>.jdpb beside the source), do not run\n"
+              "      --pcode              Compile to p-code (<file>.jdpb beside the source, or -o), do not run\n"
               "      --dump-tokens        Print the token stream, one token per line\n"
               "      --nodes              List the Node Bus nodes on this machine and exit\n"
               "      --pretty             Reformat source to stdout (UPPER keywords)\n"
@@ -2301,6 +2300,7 @@ int main(int argc, char* argv[]) {
             std::cerr << "Error: " << e.what() << std::endl;
             return 1;
         }
+        std::string pcode_out = compile_output;
         if (pcode_out.empty()) {
             size_t dot = filename.find_last_of('.');
             size_t sep = filename.find_last_of("/\\");

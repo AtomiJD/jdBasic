@@ -6587,7 +6587,7 @@ These work on every board with a console.
 
 ### Compiled programs: p-code on disk
 
-* **`jdbasic --pcode prog.jdb`** writes `prog.jdpb` beside the source, with any
+* **`jdbasic --pcode prog.jdb`** writes `prog.jdpb` beside the source (`--pcode -o file prog.jdb` names another), with any
   desktop build. **`RUN prog.jdpb`** on the board runs it without lexer, parser
   or compiler. A four kilobyte program on a Fruit Jam: 2.53 s from source,
   0.17 s as p-code.
