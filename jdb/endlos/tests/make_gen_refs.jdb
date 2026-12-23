@@ -9,6 +9,7 @@ DIM args AS ARRAY = OS.ARGS()
 IF LEN(args) > 0 THEN
     IF FILE.ISDIR(args[LEN(args) - 1]) THEN REF$ = args[LEN(args) - 1]
 ENDIF
+IF NOT FILE.ISDIR(REF$) THEN MKDIR REF$
 DIM RUNS$ AS STRING = PATH.ABS$("tests/out/gen_refs")
 IF NOT FILE.ISDIR(RUNS$) THEN MKDIR RUNS$
 

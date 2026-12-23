@@ -9,7 +9,7 @@ IMPORT EKLOOP
 IMPORT EKINPUT
 
 DIM args AS ARRAY = OS.ARGS()
-DIM task$ AS STRING = "tasks/staubhof.json"
+DIM task$ AS STRING = "tasks/check-mini.json"
 DIM mode$ AS STRING = "play"
 DIM out$ AS STRING = PATH.ABS$("tests/out")
 IF LEN(args) > 1 THEN task$ = args[1]

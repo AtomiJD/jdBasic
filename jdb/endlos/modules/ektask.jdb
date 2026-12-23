@@ -107,7 +107,12 @@ EXPORT FUNC LOAD(path$ AS STRING) AS MAP
     ENDTRY
     DIM err$ AS STRING = JsonShape$(text$)
     IF err$ <> "" THEN RETURN {"ok": FALSE, "error": err$}
-    DIM parsed AS VARIANT = JSON.PARSE(text$)
+    DIM parsed AS VARIANT
+    TRY
+        parsed = JSON.PARSE(text$)
+    CATCH
+        RETURN {"ok": FALSE, "error": "json: the text does not parse whole (a missing comma or a repeated key)"}
+    ENDTRY
     IF TYPEOF(parsed) <> "OBJECT" THEN RETURN {"ok": FALSE, "error": "json: the file is not one JSON object"}
     IF JsonScan(text$)[1] <> JsonScan(JSON.STRINGIFY$(parsed))[1] THEN RETURN {"ok": FALSE, "error": "json: the text does not parse whole (a missing comma or a repeated key)"}
     DIM t AS MAP = parsed
@@ -116,8 +121,8 @@ EXPORT FUNC LOAD(path$ AS STRING) AS MAP
     RETURN {"ok": TRUE, "task": FILL_DEFAULTS(t)}
 ENDFUNC
 
-' JSON.PARSE accepts a cut or malformed text without an error and drops
-' what follows a missing comma, so LOAD checks the outline here and then
+' JSON.PARSE keeps only the last of two equal keys and raises no error, so
+' LOAD checks the outline here, which names the fault, and after the parse
 ' compares the separators of the file with those of what was parsed.
 FUNC JsonShape$(text$ AS STRING) AS STRING
     DIM s$ AS STRING = TRIM$(text$)

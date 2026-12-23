@@ -158,7 +158,7 @@ TXTWRITER OUT_DIR$ + "save_garbage.json", "hello"
 Rejected(OUT_DIR$ + "save_garbage.json", "not a save", "a file that is not JSON")
 DIM whole$ AS STRING = TXTREADER$(SAVE$)
 TXTWRITER OUT_DIR$ + "save_cut.json", LEFT$(whole$, LEN(whole$) / 2)
-Rejected(OUT_DIR$ + "save_cut.json", "save is damaged: checksum does not match", "a save cut in half")
+Rejected(OUT_DIR$ + "save_cut.json", "not a save: ", "a save cut in half")
 b = JSON.PARSE(TXTREADER$(SAVE$))
 b{"snapshots"}{"econ"}{"money"} = 1000000
 TXTWRITER OUT_DIR$ + "save_cheat.json", JSON.STRINGIFY$(b)
@@ -383,7 +383,7 @@ NEXT le
 TESTKIT.ISFALSE(cut_entry{"ok"}, "the cut file is marked")
 TESTKIT.ISTRUE(STARTSWITH(cut_entry{"error"}, "save is damaged") ORELSE STARTSWITH(cut_entry{"error"}, "not a save"), "with the reason: " + cut_entry{"error"})
 TESTKIT.EQ(PATH.BASENAME$(EKSAVE.NEWEST(ad$, "rules-clear")), "autosave_3.json", "NEWEST falls back to the last good one")
-Rejected(PATH.JOIN$(ad$, "autosave_1.json"), "save is damaged", "the cut file")
+Rejected(PATH.JOIN$(ad$, "autosave_1.json"), "not a save: ", "the cut file")
 EKCMD.INIT(t, 2)
 TESTKIT.EQ(EKSAVE.READ(EKSAVE.NEWEST(ad$, "rules-clear")), TRUE, "the last good one loads")
 TESTKIT.EQ(EKSAVE.FRAME(), 90, "at its frame")

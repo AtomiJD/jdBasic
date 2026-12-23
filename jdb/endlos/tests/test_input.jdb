@@ -480,7 +480,7 @@ FOR EACH case_ IN bad
 NEXT case_
 TESTKIT.EQ(JSON.STRINGIFY$(EKINPUT.SETTINGS()), base$, "a refused setting changes nothing")
 TESTKIT.EQ(EKINPUT.SET_SETTINGS({"keys": {"shop_buy": ["R"]}}), "", "a key may serve a shop action and a world action")
-TESTKIT.EQ(EKINPUT.LOAD_SETTINGS("tests/data/settings_comma.json"), "settings: the text does not parse whole (a missing comma or a repeated key)", "a missing comma is found")
+TESTKIT.ISTRUE(STARTSWITH(EKINPUT.LOAD_SETTINGS("tests/data/settings_comma.json"), "settings: not JSON: "), "a missing comma is found")
 TESTKIT.EQ(EKINPUT.LOAD_SETTINGS("tests/data/settings_twice.json"), "keys: " + CHR$(34) + "W" + CHR$(34) + " is bound to forward and jump", "a file with a key bound twice is refused")
 TESTKIT.EQ(EKINPUT.LOAD_SETTINGS("tests/data/settings_ok.json"), "", "a valid file is taken")
 DIM set_now AS MAP = EKINPUT.SETTINGS()

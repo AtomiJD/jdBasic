@@ -76,7 +76,12 @@ EXPORT FUNC LOAD(path$ AS STRING) AS MAP
     ENDTRY
     DIM s$ AS STRING = TRIM$(text$)
     IF LEN(s$) = 0 ORELSE LEFT$(s$, 1) <> "{" ORELSE RIGHT$(s$, 1) <> "}" THEN RETURN {"ok": FALSE, "error": "json: the file is not one JSON object"}
-    DIM parsed AS VARIANT = JSON.PARSE(s$)
+    DIM parsed AS VARIANT
+    TRY
+        parsed = JSON.PARSE(s$)
+    CATCH
+        RETURN {"ok": FALSE, "error": "json: the file does not parse"}
+    ENDTRY
     IF NOT ISMAP(parsed) THEN RETURN {"ok": FALSE, "error": "json: the file does not parse"}
     DIM c AS MAP = parsed
     DIM fault$ AS STRING = Shape$(c)

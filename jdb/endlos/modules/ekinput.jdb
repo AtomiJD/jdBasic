@@ -259,8 +259,8 @@ FUNC BadKey$(table AS MAP) AS STRING
     RETURN bad$
 ENDFUNC
 
-' The separators ":" and "," outside strings; JSON.PARSE drops what follows
-' a missing comma without an error, so the text and what was parsed must
+' The separators ":" and "," outside strings; JSON.PARSE keeps only the last
+' of two equal keys and raises no error, so the text and what was parsed must
 ' have as many.
 FUNC Separators(s$ AS STRING) AS INTEGER
     DIM chars AS ARRAY = -s$

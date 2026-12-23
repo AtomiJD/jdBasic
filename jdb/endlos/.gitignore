@@ -3,3 +3,4 @@ tests/out/
 cache/
 assets/textures/src/
 !assets/models/
+tests/ref/
