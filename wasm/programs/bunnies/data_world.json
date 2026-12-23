@@ -1,7 +1,7 @@
 {"start_map":"map_rooms",
 "maps":{
 "map_vale":{"sky":true,"grey":"set_vale_grey.png","song":"vale_day","song_night":"vale_night","weather":["petals","clouds","fireflies"],"ambient":[["wind",0.25,"day"],["birds",0.4,"day"],["crickets",0.4,"night"]],"steps":"step_grass","fight":"map_fight_vale","text":"place.vale"},
-"map_rooms":{"sky":false,"song":"rooms","weather":["motes"],"ambient":[],"steps":"step_wood","fight":"map_fight_cellar","text":"place.rooms"}},
+"map_rooms":{"shelves":[{"shop":"keeper","spots":"slot","count":8}],"sky":false,"song":"rooms","weather":["motes"],"ambient":[],"steps":"step_wood","fight":"map_fight_cellar","text":"place.rooms"}},
 "places":{
 "start":{"text":"place.loft","tint":[255,180,90,18]},"in_loft":{"text":"place.loft","tint":[255,180,90,18]},
 "in_office":{"text":"place.office","tint":[255,200,130,14]},"in_shop":{"text":"place.shop","tint":[255,190,120,14],"sound":"bell_shop"},

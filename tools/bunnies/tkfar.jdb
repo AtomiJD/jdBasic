@@ -1,0 +1,185 @@
+' The far view behind a battle in the vale: sky, mountains, hills with the
+' village, a wood and a meadow in front, 40 x 10 tiles.
+OPTION "EXPLICIT"
+IMPORT TK
+EXPORT MODULE TKFAR
+
+DIM grass AS ARRAY = TK.TONES("grass")
+DIM leaf AS ARRAY = TK.TONES("leaf")
+DIM water AS ARRAY = TK.TONES("water")
+DIM blue AS ARRAY = TK.TONES("blue")
+DIM snow AS ARRAY = TK.TONES("snow")
+DIM red AS ARRAY = TK.TONES("red")
+DIM gold AS ARRAY = TK.TONES("gold")
+DIM cream AS ARRAY = TK.TONES("cream")
+DIM wood AS ARRAY = TK.TONES("wood")
+DIM violet AS ARRAY = TK.TONES("violet")
+DIM teal AS ARRAY = TK.TONES("teal")
+DIM dirt AS ARRAY = TK.TONES("dirt")
+DIM blossom AS ARRAY = TK.TONES("blossom")
+DIM mustard AS ARRAY = TK.TONES("mustard")
+CONST PANO_W = 640
+CONST PANO_H = 160
+
+FUNC Ridge(x, base_y, size, salt) AS DOUBLE
+    RETURN base_y - size * (0.5 * SIN(x * 0.011 + salt) + 0.3 * SIN(x * 0.027 + salt * 2.3) + 0.2 * SIN(x * 0.061 + salt * 3.1))
+ENDFUNC
+
+' Two colours meet in a loose mesh between the rows y0 and y1.
+SUB Blend(y0, y1, upper, lower)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    FOR y = y0 TO y1
+        FOR x = 0 TO PANO_W - 1
+            DIM part AS DOUBLE = (y - y0 + 0.5) / (y1 - y0 + 1)
+            DIM mesh AS DOUBLE = [[0.125, 0.625, 0.25, 0.75], [0.875, 0.375, 1, 0.5]][y MOD 2][(x + INT(y / 2) MOD 2 * 1) MOD 4]
+            TK.DOT(x, y, IIF(part > mesh, lower, upper))
+        NEXT x
+    NEXT y
+ENDSUB
+
+SUB Cloud(cx, cy, size)
+    DIM k AS INTEGER
+    DIM puffs AS ARRAY = [[-1.5, 0.1, 0.6], [-0.8, -0.25, 0.8], [0, -0.5, 1], [0.8, -0.2, 0.8], [1.6, 0.1, 0.6], [2.2, 0.2, 0.4], [-2.1, 0.25, 0.35]]
+    DIM p AS ARRAY
+    FOR EACH p IN puffs
+        TK.OVAL(cx + p[0] * size, cy + p[1] * size + 1.5, p[2] * size, p[2] * size * 0.7, snow[2])
+    NEXT
+    FOR EACH p IN puffs
+        TK.OVAL(cx + p[0] * size - 1, cy + p[1] * size - 0.5, p[2] * size * 0.9, p[2] * size * 0.6, snow[4])
+    NEXT
+    FOR EACH p IN puffs
+        TK.OVAL(cx + p[0] * size - 2, cy + p[1] * size - 2, p[2] * size * 0.65, p[2] * size * 0.4, snow[5])
+    NEXT
+ENDSUB
+
+' A hill filled with one ramp: a light rim, darker below.
+SUB Hill(base_y, size, salt, ramp, top_tone, deep)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    FOR x = 0 TO PANO_W - 1
+        DIM top AS INTEGER = ROUND(Ridge(x, base_y, size, salt))
+        DIM slope AS DOUBLE = Ridge(x + 4, base_y, size, salt) - Ridge(x - 4, base_y, size, salt) + ((x BAND 1) - 0.5) * 0.5
+        FOR y = top TO PANO_H - 1
+            DIM t AS INTEGER = top_tone - IIF(slope > 0.6, 1, 0)
+            IF y - top > deep AND ((x + y) MOD 2 = 0 OR y - top > deep * 1.6) THEN t = t - 1
+            IF y < top + 2 AND slope <= 0.6 THEN t = t + 1
+            TK.DOT(x, y, ramp[CLAMP(t, 0, 5)])
+        NEXT y
+    NEXT x
+ENDSUB
+
+SUB FarTree(x, y, r, ramp)
+    TK.BAR(x, y + r - 1, 1, r * 0.8, wood[1])
+    TK.OVAL(x + 0.5, y, r, r * 0.95, ramp[1])
+    TK.OVAL(x - 0.3, y - r * 0.2, r * 0.75, r * 0.65, ramp[2])
+    TK.OVAL(x - r * 0.3, y - r * 0.4, r * 0.4, r * 0.34, ramp[4])
+ENDSUB
+
+SUB FarHouse(x, y, w, ramp)
+    TK.BAR(x, y, w, 7, cream[4])
+    TK.BAR(x + w - 3, y, 3, 7, cream[3])
+    TK.SHAPE([[x - 2, y], [x + 2, y - 7], [x + w - 2, y - 7], [x + w + 2, y]], ramp[3])
+    TK.BAR(x + 2, y - 7, w - 4, 1, ramp[4])
+    TK.BAR(x - 1, y - 1, w + 2, 1, ramp[1])
+    TK.BAR(x + w - 5, y - 10, 2, 4, ramp[1])
+    TK.BAR(x + 2, y + 2, 2, 2, blue[2])
+    TK.BAR(x + w - 5, y + 2, 2, 2, blue[2])
+    TK.BAR(x + w / 2 - 1, y + 3, 3, 4, wood[1])
+ENDSUB
+
+EXPORT SUB VALEVIEW()
+    TK.START(40, 10)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    DIM k AS INTEGER
+    TK.BAR(0, 0, PANO_W, 30, blue[4])
+    Blend(22, 45, blue[4], blue[5])
+    TK.BAR(0, 46, PANO_W, 114, blue[5])
+    Blend(66, 84, blue[5], snow[3])
+    TK.BAR(0, 85, PANO_W, 40, snow[3])
+    Cloud(96, 28, 17)
+    Cloud(262, 16, 11)
+    Cloud(396, 36, 20)
+    Cloud(560, 20, 14)
+    Cloud(178, 50, 8)
+    Cloud(498, 56, 9)
+    ' mountains with snow
+    FOR x = 0 TO PANO_W - 1
+        DIM peak AS DOUBLE = 92 - 30 * ABS(SIN(x * 0.0145 + 0.5)) - 12 * ABS(SIN(x * 0.041)) - 4 * ABS(SIN(x * 0.13 + 1))
+        FOR y = peak TO 110
+            DIM lit AS BOOLEAN = SIN((x + y * 0.8) * 0.082) > -0.1
+            TK.DOT(x, y, IIF(y < 66 + 3 * SIN(x * 0.5) + (x MOD 5), IIF(lit, snow[4], snow[2]), IIF(lit, blue[4], blue[3])))
+        NEXT y
+    NEXT x
+    FOR y = 88 TO 110
+        FOR x = 0 TO PANO_W - 1
+            IF (x + y) MOD 2 = 0 ANDALSO TK.GRAIN(INT(x / 6), y, 2) < (y - 86) / 22 THEN TK.DOT(x, y, blue[5])
+        NEXT x
+    NEXT y
+    Hill(104, 13, 0.4, teal, 3, 9)
+    FOR k = 0 TO 46
+        x = k * 14 + INT(TK.GRAIN(k, 1, 2) * 9)
+        TK.OVAL(x, Ridge(x, 104, 13, 0.4), 5, 4, teal[2])
+        TK.OVAL(x - 1, Ridge(x, 104, 13, 0.4) - 1, 3, 2.4, teal[3])
+    NEXT k
+    Hill(116, 12, 2.6, grass, 3, 14)
+    ' fields on the slope
+    FOR EACH k IN [60, 250, 470]
+        DIM fy AS DOUBLE = Ridge(k + 30, 116, 12, 2.6) + 7
+        DIM fields AS ARRAY = [mustard, dirt, grass]
+        TK.SHAPE([[k, fy], [k + 52, fy - 1], [k + 62, fy + 9], [k - 6, fy + 10]], [mustard[3], dirt[3], grass[4]][k MOD 3])
+        FOR x = 0 TO 7
+            TK.STROKE(k + 4 + x * 6, fy, k + x * 8, fy + 9, [mustard[2], dirt[2], grass[2]][k MOD 3])
+        NEXT x
+    NEXT
+    ' the village
+    FarHouse(318, 112, 17, red)
+    FarHouse(341, 108, 14, violet)
+    FarHouse(360, 113, 19, wood)
+    FarHouse(384, 109, 15, blue)
+    FarHouse(296, 109, 14, mustard)
+    FarHouse(404, 114, 16, red)
+    ' the windmill on its hill
+    TK.SHAPE([[176, 108], [178, 86], [187, 86], [189, 108]], cream[4])
+    TK.SHAPE([[184, 108], [184, 86], [187, 86], [189, 108]], cream[2])
+    TK.SHAPE([[176, 87], [182.5, 79], [189, 87]], red[3])
+    TK.BEAM(182, 85, 170, 75, 2, wood, 3)
+    TK.BEAM(182, 85, 193, 73, 2, wood, 3)
+    TK.BEAM(182, 85, 171, 97, 2, wood, 3)
+    TK.BEAM(182, 85, 194, 96, 2, wood, 3)
+    FOR EACH k IN [40, 128, 146, 214, 228, 288, 432, 446, 520, 540, 600]
+        FarTree(k, Ridge(k, 116, 12, 2.6) - 1, 5 + k MOD 3, IIF(k MOD 7 = 0, blossom, leaf))
+    NEXT
+    ' the edge of the wood
+    Hill(133, 7, 4.4, leaf, 2, 6)
+    FOR k = 0 TO 75
+        x = k * 9 + INT(TK.GRAIN(k, 5, 2) * 7) - 6
+        IF x > 250 ANDALSO x < 372 THEN CONTINUEFOR
+        DIM r AS DOUBLE = 6.5 + TK.GRAIN(k, 6, 2) * 5
+        DIM ty AS DOUBLE = Ridge(x, 133, 7, 4.4) - 3
+        IF k MOD 5 = 2 THEN
+            FOR y = 0 TO 22
+                TK.BAR(x - y * 0.3 - (y MOD 5) * 0.5, ty - 16 + y, y * 0.6 + 1 + (y MOD 5), 1, leaf[IIF(y MOD 5 > 3, 0, 1)])
+                TK.BAR(x - y * 0.3 - (y MOD 5) * 0.5, ty - 16 + y, y * 0.25 + 1, 1, leaf[2])
+            NEXT y
+        ELSE
+            FarTree(x, ty, r, IIF(k MOD 11 = 4, blossom, leaf))
+        ENDIF
+    NEXT k
+    ' meadow in front: bushes and long grass that run into the battle ground
+    FOR x = 0 TO PANO_W - 1
+        DIM top AS INTEGER = 142 + ROUND(2.4 * SIN(x * 0.02) + 1.4 * SIN(x * 0.07 + 1))
+        FOR y = top TO PANO_H - 1
+            TK.DOT(x, y, grass[IIF(y = top, 4, IIF(y < top + 6 AND (x + y) MOD 2 = 0, 4, 3))])
+        NEXT y
+        IF TK.GRAIN(x, 1, 6) > 0.55 THEN TK.BAR(x, top - 1 - INT(TK.GRAIN(x, 2, 6) * 3), 1, 4, grass[3 + (x BAND 1)])
+    NEXT x
+    FOR k = 0 TO 30
+        x = INT(TK.GRAIN(k, 8, 1) * PANO_W)
+        y = 147 + INT(TK.GRAIN(k, 9, 1) * 9)
+        TK.DOT(x, y, [snow[5], gold[3], blossom[3]][k MOD 3])
+        TK.DOT(x + 1, y, [snow[4], gold[3], blossom[4]][k MOD 3])
+        TK.DOT(x, y + 1, grass[2])
+    NEXT k
+ENDSUB

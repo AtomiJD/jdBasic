@@ -223,7 +223,13 @@ Shot("king_room")
 DIM tries = 0
 DO WHILE NOT Holds("beaten.king") ANDALSO tries < 4
     tries = tries + 1
-    IF tries > 1 THEN ThroughTo("in_cellar3")
+    IF tries > 1 THEN
+        ' A lost fight ends in the loft.
+        Through("door_mill")
+        ThroughTo("in_cellar1")
+        ThroughTo("in_cellar2")
+        ThroughTo("in_cellar3")
+    ENDIF
     w_ok = StandAt("area_king", 90)
     Frames(3)
     BUNNY_PLAY.LOST = FALSE

@@ -1,0 +1,474 @@
+' Checks the tile sets and maps of Three Bunnies: they open in the tile map
+' editor and come out of it unchanged, every tile exists, every object of the
+' contract is there with values that exist, and a walk from the start reaches
+' every person, door, chest and place.
+'   jdBasic tools/bunnies/check_tiles.jdb [map]        (from the root of the worktree)
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+CONST HOME_DIR$ = "wasm/programs/bunnies/"
+DIM editor$ AS STRING = TXTREADER$("wasm/programs/tools/tiles.jdb")
+EXECUTE LEFT$(editor$, INSTR(editor$, "' ---- start ----"))
+DIM nl$ AS STRING = CHR$(10)
+
+SUB Tell(what$, bad)
+    IF LEN(bad) = 0 THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL "; what$; ": "; JOIN(TAKE(MIN([8, LEN(bad)]), bad), ", "); IIF(LEN(bad) > 8, " and " + STR$(LEN(bad) - 8) + " more", "")
+    ENDIF
+ENDSUB
+
+SUB Run(lines$)
+    EXECUTE REPLACE$(lines$, "|", nl$)
+ENDSUB
+
+FUNC ReadJson(name$)
+    RETURN JSON.PARSE(TXTREADER$(HOME_DIR$ + name$ + ".json"))
+ENDFUNC
+
+FUNC Words(text$) AS ARRAY
+    RETURN SPLIT(text$, " ")
+ENDFUNC
+
+' ---- what the contract names ----
+
+DIM layer_names AS ARRAY = Words("ground detail things shade solid above roof")
+DIM wanted AS MAP = {"map_vale": {"person": Words("mayor keeper_out baker miller granny kid farmer cat_lady"), "door": Words("door_loft door_office door_shop door_bakery door_mill"), _
+    "area": Words("area_square area_mill area_wood area_pond area_field area_scarecrow area_nest"), "grey": Words("grey_meadow grey_mill"), "animal": Words("chick1 chick2 chick3 chick4 chick5 cat"), "prop": Words("scarecrow millwheel")}, _
+    "map_rooms": {"spot": Words("in_loft in_office in_shop in_bakery in_mill in_cellar1 in_cellar2 in_cellar3 slot1 slot2 slot3 slot4 slot5 slot6 slot7 slot8"), "door": Words("out_loft out_office out_shop out_bakery out_mill"), "start": ["start"], _
+    "person": Words("moehrchen keeper hasi"), "push": Words("push1 push2 push3"), "plate": Words("plate1 plate2 plate3"), "area": ["area_king"]}}
+DIM kinds AS MAP = {"person": Words("mayor keeper baker miller granny kid farmer cat_lady vally moehrchen hasi"), "animal": Words("chick cat butterfly bird frog"), "foe": Words("blobb dustbunny greycarrot papermoth king"), _
+    "prop": Words("chest millwheel windsail scarecrow bell tile_first well_bucket sign_shop smoke_chimney scale"), "sound": Words("wind brook birds crickets mill clock fire")}
+DIM needs AS MAP = {"person": ["id"], "animal": ["id", "roam"], "foe": ["id", "level", "roam"], "chest": ["item", "count", "coins"], "door": ["map", "to", "face"], "sign": ["text"], "search": ["text"], "light": ["color", "size", "flicker", "night"], "sound": ["id", "size"], _
+    "area": ["id"], "grey": ["id"], "prop": ["id"], "push": ["id", "tile"], "plate": ["id"], "swap": ["layer", "cols", "tiles"]}
+DIM items AS MAP = ReadJson("data_items")
+IF MAP.EXISTS(items, "items") THEN items = items{"items"}
+DIM texts AS MAP = ReadJson("text_en")
+
+' ---- the sets ----
+
+DIM set_names AS ARRAY = ["set_vale", "set_rooms", "set_menu"]
+DIM set$ AS STRING
+FOR EACH set$ IN set_names
+    DIM size AS ARRAY = IMAGE.SIZE(HOME_DIR$ + set$ + ".png")
+    DIM tiles AS INTEGER = size[1]
+    DIM notes AS MAP = ReadJson(set$)
+    Tell(set$ + " is 16 tiles wide and below 4096 pixels high", IIF(size[0] = 256 ANDALSO size[1] MOD 16 = 0 ANDALSO size[1] <= 4096, [], size))
+    Run("kit = KitFrom(JSON.PARSE(TXTREADER$(""" + HOME_DIR$ + set$ + ".json"")))|tiles_w = 256|tiles_h = " + STR$(size[1]) + "|MakeTables(TileCount())")
+    DIM key$ AS STRING
+    FOR EACH key$ IN ["groups", "terrains", "random", "stamps", "anims", "solid"]
+        Tell(set$ + ": all " + key$ + " are read", IIF(EVAL("LEN(kit{""" + key$ + """})") = LEN(notes{key$} ?? []), [], [LEN(notes{key$} ?? [])]))
+    NEXT
+    DIM out_of AS ARRAY = []
+    DIM one AS MAP
+    FOR EACH one IN APPEND(APPEND([], notes{"stamps"}), notes{"anims"})
+        IF MAX(one{"tiles"}) > tiles ORELSE MIN(one{"tiles"}) < 0 THEN PUSH(out_of, one{"name"} ?? "an animation")
+    NEXT
+    FOR EACH one IN notes{"terrains"}
+        IF one{"first"} + 46 > tiles THEN PUSH(out_of, one{"name"})
+    NEXT
+    Tell(set$ + ": no tile outside the picture", out_of)
+NEXT
+DIM grey_size AS ARRAY = IMAGE.SIZE(HOME_DIR$ + "set_vale_grey.png")
+Tell("the grey set has the size of the set", IIF(SUM(ABS(grey_size - IMAGE.SIZE(HOME_DIR$ + "set_vale.png"))) = 0, [], grey_size))
+DIM menu_groups AS ARRAY = SELECT(LAMBDA g -> g{"name"} + " " + STR$(g{"count"}), ReadJson("set_menu"){"groups"})
+Tell("the frames of the menu", FILTER(LAMBDA USE(menu_groups) g$ -> FIND_IN_ARRAY(menu_groups, g$ + " 9") < 0, ["Window", "Paper", "Button", "Button on", "Slot"]))
+
+' ---- the maps ----
+
+DIM maps AS MAP = {}
+DIM walls_of AS MAP = {}
+DIM form$ AS STRING
+DIM map_sizes AS MAP = {"map_vale": [96, 72], "map_rooms": [80, 48], "map_fight_vale": [40, 23], "map_fight_cellar": [40, 23]}
+FOR EACH form$ IN MAP.KEYS(map_sizes)
+    DIM m AS MAP = ReadJson(form$)
+    maps{form$} = m
+    Tell(form$ + ": its size", IIF(m{"cols"} = map_sizes{form$}[0] ANDALSO m{"rows"} = map_sizes{form$}[1], [], [m{"cols"}, m{"rows"}]))
+    DIM own_set$ AS STRING = REPLACE$(m{"tileset"}, ".png", "")
+    DIM high AS INTEGER = IMAGE.SIZE(HOME_DIR$ + m{"tileset"})[1]
+    Run("kit = KitFrom(JSON.PARSE(TXTREADER$(""" + HOME_DIR$ + own_set$ + ".json"")))|tiles_w = 256|tiles_h = " + STR$(high) + "|MakeTables(TileCount())")
+    Run("DIM first_doc = DocFromData(JSON.PARSE(TXTREADER$(""" + HOME_DIR$ + form$ + ".json"")))")
+    ' saved as the editor saves it, with its own SaveNow
+    Run("doc = first_doc|home$ = ""tmp/bunnies/""|set_path$ = """"|SaveNow(""check_saved.json"")|DIM second_doc = DocFromData(JSON.PARSE(TXTREADER$(""tmp/bunnies/check_saved.json"")))")
+    Tell(form$ + " comes back from the editor as it was", IIF(EVAL("JSON.STRINGIFY$(first_doc) = JSON.STRINGIFY$(second_doc)"), [], ["it differs"]))
+    DIM kept AS MAP = EVAL("first_doc")
+    DIM lost AS ARRAY = []
+    DIM k AS INTEGER
+    FOR k = 0 TO LEN(m{"layers"}) - 1
+        IF JSON.STRINGIFY$(kept{"layers"}[k]) <> JSON.STRINGIFY$(m{"layers"}[k]) ANDALSO SUM(FLATTEN(ABS(kept{"layers"}[k]{"data"} - m{"layers"}[k]{"data"}))) <> 0 THEN PUSH(lost, m{"layers"}[k]{"name"})
+    NEXT k
+    DIM saved AS MAP = JSON.PARSE(TXTREADER$("tmp/bunnies/check_saved.json"))
+    DIM part$ AS STRING
+    FOR EACH part$ IN MAP.KEYS(m)
+        IF NOT MAP.EXISTS(saved, part$) THEN
+            PUSH(lost, part$)
+        ELSEIF part$ <> "layers" ANDALSO part$ <> "objects" ANDALSO JSON.STRINGIFY$({"v": saved{part$}}) <> JSON.STRINGIFY$({"v": m{part$}}) THEN
+            PUSH(lost, part$)
+        ENDIF
+    NEXT
+    IF LEN(kept{"objects"}) <> LEN(m{"objects"}) THEN PUSH(lost, "objects")
+    FOR k = 0 TO MIN([LEN(kept{"objects"}), LEN(m{"objects"})]) - 1
+        IF JSON.STRINGIFY$(kept{"objects"}[k]{"props"}) <> JSON.STRINGIFY$(m{"objects"}[k]{"props"}) THEN PUSH(lost, m{"objects"}[k]{"name"})
+    NEXT k
+    Tell(form$ + ": the editor loses nothing", lost)
+    walls_of{form$} = EVAL("WallGrid(first_doc)")
+    DIM seen_names AS ARRAY = SELECT(LAMBDA l -> l{"name"}, m{"layers"})
+    Tell(form$ + ": the layers", IIF(JOIN(seen_names, " ") = JOIN(layer_names, " "), [], seen_names))
+    DIM last AS INTEGER = high
+    DIM wrong AS ARRAY = []
+    DIM layer AS MAP
+    DIM moving AS ARRAY = ZEROS(last + 1)
+    DIM t AS INTEGER
+    FOR EACH one IN m{"anims"}
+        FOR EACH t IN one{"tiles"}
+            moving[t] = 1
+        NEXT
+    NEXT
+    FOR EACH layer IN m{"layers"}
+        IF MAX(FLATTEN(layer{"data"})) > last ORELSE MIN(FLATTEN(layer{"data"})) < 0 THEN PUSH(wrong, layer{"name"})
+    NEXT
+    Tell(form$ + ": tiles that exist", wrong)
+    wrong = []
+    FOR EACH layer IN m{"layers"}
+        IF FIND_IN_ARRAY(["ground", "detail", "things", "solid"], layer{"name"}) < 0 ANDALSO MAX(FLATTEN(moving[layer{"data"}])) > 0 THEN PUSH(wrong, layer{"name"})
+        IF layer{"above"} <> (layer{"name"} = "above" ORELSE layer{"name"} = "roof") THEN PUSH(wrong, layer{"name"} + " above")
+        IF (layer{"name"} = "solid" ANDALSO layer{"alpha"} <> 0) ORELSE (layer{"name"} = "shade" ANDALSO layer{"alpha"} <> 110) THEN PUSH(wrong, layer{"name"} + " alpha")
+    NEXT
+    Tell(form$ + ": how the layers show, moving tiles only below", wrong)
+NEXT
+Tell("map_vale has ground everywhere", IIF(MIN(FLATTEN(maps{"map_vale"}{"layers"}[0]{"data"})) > 0, [], ["holes"]))
+
+' ---- the objects ----
+
+DIM o AS MAP
+DIM by_name AS MAP = {}
+FOR EACH form$ IN MAP.KEYS(maps)
+    DIM bad AS ARRAY = []
+    by_name{form$} = {}
+    FOR EACH o IN maps{form$}{"objects"}
+        IF MAP.EXISTS(by_name{form$}, o{"name"}) THEN PUSH(bad, "twice " + o{"name"})
+        by_name{form$}{o{"name"}} = o
+        IF o{"kind"} <> "own" THEN PUSH(bad, o{"name"} + " kind")
+        IF o{"x"} < 0 ORELSE o{"y"} < 0 ORELSE o{"x"} + o{"w"} > maps{form$}{"cols"} * 16 ORELSE o{"y"} + o{"h"} > maps{form$}{"rows"} * 16 THEN PUSH(bad, o{"name"} + " outside")
+    NEXT
+    Tell(form$ + ": objects with a name of their own inside the map", bad)
+NEXT
+FOR EACH form$ IN ["map_vale", "map_rooms"]
+    DIM missing AS ARRAY = []
+    DIM kind$ AS STRING
+    DIM name$ AS STRING
+    FOR EACH kind$ IN MAP.KEYS(wanted{form$})
+        FOR EACH name$ IN wanted{form$}{kind$}
+            IF NOT MAP.EXISTS(by_name{form$}, name$) THEN
+                PUSH(missing, name$)
+            ELSEIF by_name{form$}{name$}{"props"}{"type"} <> kind$ THEN
+                PUSH(missing, name$ + " as " + kind$)
+            ENDIF
+        NEXT
+    NEXT
+    Tell(form$ + ": the objects of the contract", missing)
+    DIM faults AS ARRAY = []
+    FOR EACH o IN maps{form$}{"objects"}
+        DIM p AS MAP = o{"props"}
+        kind$ = p{"type"}
+        FOR EACH name$ IN needs{kind$} ?? []
+            IF NOT MAP.EXISTS(p, name$) THEN PUSH(faults, o{"name"} + " has no " + name$)
+        NEXT
+        IF MAP.EXISTS(kinds, kind$) ANDALSO FIND_IN_ARRAY(kinds{kind$} ?? [], p{"id"} ?? "") < 0 THEN PUSH(faults, o{"name"} + " id")
+        FOR EACH name$ IN Words("level roam count coins size flicker night front tile cols flies")
+            IF MAP.EXISTS(p, name$) ANDALSO NOT ISNUM(p{name$}) THEN PUSH(faults, o{"name"} + " " + name$ + " is no number")
+        NEXT
+        IF kind$ = "foe" ANDALSO MAP.EXISTS(p, "group") THEN
+            FOR EACH name$ IN Words(p{"group"} ?? "")
+                IF FIND_IN_ARRAY(kinds{"foe"}, name$) < 0 THEN PUSH(faults, o{"name"} + " group " + name$)
+            NEXT
+        ENDIF
+        IF (p{"item"} ?? "") <> "" THEN
+            IF NOT MAP.EXISTS(items, p{"item"}) THEN PUSH(faults, o{"name"} + " item " + p{"item"})
+        ENDIF
+        IF MAP.EXISTS(p, "path") THEN
+            FOR EACH name$ IN Words(p{"path"} ?? "")
+                IF NOT MAP.EXISTS(by_name{form$}, name$) THEN PUSH(faults, o{"name"} + " path " + name$)
+            NEXT
+        ENDIF
+        IF kind$ = "door" THEN
+            IF NOT MAP.EXISTS(by_name, p{"map"}) THEN
+                PUSH(faults, o{"name"} + " map")
+            ELSEIF NOT MAP.EXISTS(by_name{p{"map"}}, p{"to"}) THEN
+                PUSH(faults, o{"name"} + " to " + p{"to"})
+            ENDIF
+        ENDIF
+    NEXT
+    Tell(form$ + ": values that exist", faults)
+NEXT
+DIM no_text AS ARRAY = []
+FOR EACH form$ IN MAP.KEYS(maps)
+    FOR EACH o IN maps{form$}{"objects"}
+        IF MAP.EXISTS(o{"props"}, "text") ANDALSO NOT MAP.EXISTS(texts, o{"props"}{"text"} ?? "") ANDALSO FIND_IN_ARRAY(no_text, o{"props"}{"text"} ?? "") < 0 THEN PUSH(no_text, o{"props"}{"text"})
+    NEXT
+NEXT
+IF LEN(no_text) > 0 THEN PRINT "NOTE texts still to be written: "; JOIN(no_text, ", ")
+
+FUNC HowMany(kind$) AS INTEGER
+    DIM n AS INTEGER = 0
+    DIM form$ AS STRING
+    DIM o AS MAP
+    FOR EACH form$ IN MAP.KEYS(maps)
+        FOR EACH o IN maps{form$}{"objects"}
+            IF o{"props"}{"type"} = kind$ THEN n = n + 1
+        NEXT
+    NEXT
+    RETURN n
+ENDFUNC
+DIM counts AS ARRAY = [["search", 25], ["light", 40], ["foe", 10], ["chest", 6], ["sign", 6], ["animal", 10]]
+DIM pair AS ARRAY
+FOR EACH pair IN counts
+    Tell("at least " + STR$(pair[1]) + " of kind " + pair[0], IIF(HowMany(pair[0]) >= pair[1], [], [HowMany(pair[0])]))
+NEXT
+
+' ---- what the plans must not lose ----
+
+FUNC OfKind(form$, kind$) AS ARRAY
+    RETURN FILTER(LAMBDA USE(kind$) o -> o{"props"}{"type"} = kind$, maps{form$}{"objects"})
+ENDFUNC
+DIM foes AS ARRAY = OfKind("map_vale", "foe")
+Tell("10 to 14 foes in the vale", IIF(LEN(foes) >= 10 ANDALSO LEN(foes) <= 14, [], [LEN(foes)]))
+DIM village AS MAP = by_name{"map_vale"}{"area_square"}
+Tell("no foe near the square", SELECT(LAMBDA o -> o{"name"}, FILTER(LAMBDA USE(village) o -> o{"x"} >= village{"x"} - 48 ANDALSO o{"x"} <= village{"x"} + village{"w"} + 48 ANDALSO o{"y"} >= village{"y"} - 48 ANDALSO o{"y"} <= village{"y"} + village{"h"} + 48, foes)))
+Tell("25 things to search in the vale", IIF(LEN(OfKind("map_vale", "search")) >= 25, [], [LEN(OfKind("map_vale", "search"))]))
+Tell("40 lights in the vale", IIF(LEN(OfKind("map_vale", "light")) >= 40, [], [LEN(OfKind("map_vale", "light"))]))
+Tell("the mill is locked", IIF((by_name{"map_vale"}{"door_mill"}{"props"}{"lock"} ?? "") = "key_mill", [], ["door_mill"]))
+Tell("the plates open the last cellar", IIF((by_name{"map_rooms"}{"down_cellar3"}{"props"}{"need"} ?? "") = "flag.plates_done", [], ["down_cellar3"]))
+Tell("the scarecrow talks", IIF((by_name{"map_vale"}{"scarecrow"}{"props"}{"talk"} ?? "") = "scarecrow", [], ["scarecrow"]))
+DIM last_tile AS INTEGER = IMAGE.SIZE(HOME_DIR$ + "set_rooms.png")[1]
+Tell("the crates have a picture", SELECT(LAMBDA o -> o{"name"}, FILTER(LAMBDA USE(last_tile) o -> NOT ISNUM(o{"props"}{"tile"}) ORELSE o{"props"}{"tile"} < 1 ORELSE o{"props"}{"tile"} > last_tile, OfKind("map_rooms", "push"))))
+
+' Each room is one connected group of filled cells with one place to arrive.
+DIM filled AS ARRAY = maps{"map_rooms"}{"layers"}[0]{"data"} * 0
+FOR EACH layer IN maps{"map_rooms"}{"layers"}
+    filled = filled + layer{"data"}
+NEXT
+filled = IIF(filled > 0, 1, 0)
+FUNC RoomAt(c0, r0, no) AS INTEGER
+    DIM todo AS ARRAY = [[c0, r0]]
+    DIM size_n AS INTEGER = 0
+    DIM d AS ARRAY
+    filled[r0][c0] = no
+    DO WHILE LEN(todo) > 0
+        DIM cell AS ARRAY = POP(todo)
+        size_n = size_n + 1
+        FOR EACH d IN [[1, 0], [-1, 0], [0, 1], [0, -1]]
+            DIM c AS INTEGER = cell[0] + d[0]
+            DIM r AS INTEGER = cell[1] + d[1]
+            IF c >= 0 ANDALSO r >= 0 ANDALSO r < LEN(filled) ANDALSO c < LEN(filled[0]) THEN
+                IF filled[r][c] = 1 THEN
+                    filled[r][c] = no
+                    PUSH(todo, [c, r])
+                ENDIF
+            ENDIF
+        NEXT
+    LOOP
+    RETURN size_n
+ENDFUNC
+DIM rooms_n AS INTEGER = 0
+DIM rr AS INTEGER
+DIM cc AS INTEGER
+DIM area_n AS INTEGER
+FOR rr = 0 TO LEN(filled) - 1
+    FOR cc = 0 TO LEN(filled[0]) - 1
+        IF filled[rr][cc] = 1 THEN
+            rooms_n = rooms_n + 1
+            area_n = RoomAt(cc, rr, rooms_n + 1)
+        ENDIF
+    NEXT cc
+NEXT rr
+DIM arrive_in AS ARRAY = SELECT(LAMBDA USE(filled, by_name) n$ -> filled[INT(by_name{"map_rooms"}{n$}{"y"} / 16)][INT(by_name{"map_rooms"}{n$}{"x"} / 16)], FILTER(LAMBDA n$ -> LEFT$(n$, 3) = "in_", wanted{"map_rooms"}{"spot"}))
+Tell("eight rooms, each with its place to arrive", IIF(rooms_n = 8 ANDALSO LEN(UNIQUE(arrive_in)) = 8, [], [rooms_n, LEN(UNIQUE(arrive_in))]))
+
+' The floor under every step in the rooms has a sound.
+DIM sound_words AS ARRAY = MAP.KEYS(ReadJson("data_world"){"step_groups"})
+DIM rooms_kit AS MAP = ReadJson("set_rooms")
+DIM silent AS ARRAY = []
+DIM floor_no AS INTEGER
+DIM group AS MAP
+FOR EACH floor_no IN UNIQUE(FLATTEN(maps{"map_rooms"}{"layers"}[0]{"data"}))
+    IF floor_no > 0 ANDALSO LEN(FILTER(LAMBDA USE(floor_no) t -> floor_no >= t{"first"} ANDALSO floor_no < t{"first"} + 47, rooms_kit{"terrains"})) = 0 THEN
+        DIM heard AS BOOLEAN = FALSE
+        FOR EACH group IN rooms_kit{"groups"}
+            IF floor_no >= group{"first"} ANDALSO floor_no < group{"first"} + group{"count"} THEN
+                DIM low$ AS STRING = LCASE$(group{"name"})
+                IF LEN(FILTER(LAMBDA USE(low$) w$ -> INSTR(low$, w$) >= 0, sound_words)) > 0 THEN heard = TRUE
+            ENDIF
+        NEXT
+        IF NOT heard THEN PUSH(silent, floor_no)
+    ENDIF
+NEXT
+Tell("every floor of the rooms has a step sound", silent)
+
+' ---- the battle grounds ----
+
+FOR EACH form$ IN ["map_fight_vale", "map_fight_cellar"]
+    DIM stands AS ARRAY = []
+    DIM r AS INTEGER
+    FOR EACH layer IN maps{form$}{"layers"}
+        IF FIND_IN_ARRAY(["things", "solid", "above", "roof"], layer{"name"}) >= 0 THEN
+            FOR r = 11 TO 19
+                IF MAX(layer{"data"}[r]) > 0 THEN PUSH(stands, layer{"name"} + " " + STR$(r))
+            NEXT r
+        ENDIF
+    NEXT
+    Tell(form$ + ": the rows of the figures are free", stands)
+NEXT
+
+' ---- the way ----
+' A figure is 10 pixels wide and 6 high at its feet. It stands in the middle of
+' a cell, so it fits wherever the cell is free, and it goes to the four sides.
+
+DIM reached AS MAP = {}
+FOR EACH form$ IN MAP.KEYS(maps)
+    reached{form$} = walls_of{form$} * 0
+NEXT
+
+SUB WalkFrom(form$, c0, r0)
+    DIM walls AS ARRAY = walls_of{form$}
+    DIM seen AS ARRAY = reached{form$}
+    DIM todo AS ARRAY = [[c0, r0]]
+    DIM d AS ARRAY
+    IF walls[r0][c0] > 0 ORELSE seen[r0][c0] = 1 THEN EXITSUB
+    seen[r0][c0] = 1
+    DO WHILE LEN(todo) > 0
+        DIM cell AS ARRAY = POP(todo)
+        FOR EACH d IN [[1, 0], [-1, 0], [0, 1], [0, -1]]
+            DIM c AS INTEGER = cell[0] + d[0]
+            DIM r AS INTEGER = cell[1] + d[1]
+            IF c >= 0 ANDALSO r >= 0 ANDALSO r < LEN(walls) ANDALSO c < LEN(walls[0]) THEN
+                IF walls[r][c] = 0 ANDALSO seen[r][c] = 0 THEN
+                    seen[r][c] = 1
+                    PUSH(todo, [c, r])
+                ENDIF
+            ENDIF
+        NEXT
+    LOOP
+ENDSUB
+
+' How far the nearest cell that was reached is from the middle of an object.
+FUNC NearestTo(form$, o) AS DOUBLE
+    DIM seen AS ARRAY = reached{form$}
+    DIM x AS DOUBLE = o{"x"} + o{"w"} / 2
+    DIM y AS DOUBLE = o{"y"} + o{"h"} / 2
+    DIM best AS DOUBLE = 1E9
+    DIM r AS INTEGER
+    DIM c AS INTEGER
+    FOR r = MAX([0, INT(y / 16) - 5]) TO MIN([LEN(seen) - 1, INT(y / 16) + 5])
+        FOR c = MAX([0, INT(x / 16) - 5]) TO MIN([LEN(seen[0]) - 1, INT(x / 16) + 5])
+            IF seen[r][c] = 1 THEN
+                DIM dx AS DOUBLE = MAX([0, ABS(c * 16 + 8 - x) - o{"w"} / 2])
+                DIM dy AS DOUBLE = MAX([0, ABS(r * 16 + 13 - y) - o{"h"} / 2])
+                best = MIN([best, SQR(dx * dx + dy * dy)])
+            ENDIF
+        NEXT c
+    NEXT r
+    RETURN best
+ENDFUNC
+
+SUB Arrive(form$, o)
+    DIM c AS INTEGER = INT((o{"x"} + o{"w"} / 2) / 16)
+    DIM r AS INTEGER = INT((o{"y"} + o{"h"} / 2) / 16)
+    IF walls_of{form$}[r][c] > 0 THEN r = r + 1
+    WalkFrom(form$, c, r)
+ENDSUB
+
+Arrive("map_rooms", by_name{"map_rooms"}{"start"})
+DIM used AS MAP = {}
+DIM more AS BOOLEAN = TRUE
+DO WHILE more
+    more = FALSE
+    FOR EACH form$ IN ["map_rooms", "map_vale"]
+        FOR EACH o IN maps{form$}{"objects"}
+            IF o{"props"}{"type"} = "door" ANDALSO NOT MAP.EXISTS(used, o{"name"}) THEN
+                IF NearestTo(form$, o) <= 20 THEN
+                    used{o{"name"}} = 1
+                    more = TRUE
+                    Arrive(o{"props"}{"map"}, by_name{o{"props"}{"map"}}{o{"props"}{"to"}})
+                ENDIF
+            ENDIF
+        NEXT
+    NEXT
+LOOP
+DIM limits AS MAP = {"person": 34, "door": 20, "chest": 28, "sign": 20, "search": 20, "dig": 20, "animal": 30, "foe": 12, "spot": 12, "push": 20, "plate": 12, "area": 12, "grey": 12, "start": 12}
+FOR EACH form$ IN ["map_vale", "map_rooms"]
+    DIM away AS ARRAY = []
+    DIM closed_in AS ARRAY = []
+    FOR EACH o IN maps{form$}{"objects"}
+        IF MAP.EXISTS(limits, o{"props"}{"type"}) ANDALSO LEFT$(o{"name"}, 4) <> "slot" ANDALSO (o{"props"}{"flies"} ?? 0) = 0 THEN
+            DIM far AS DOUBLE = NearestTo(form$, o)
+            IF far > limits{o{"props"}{"type"}} THEN PUSH(away, o{"name"} + " " + STR$(INT(MIN([far, 999]))))
+            IF FIND_IN_ARRAY(["person", "foe", "animal", "chest"], o{"props"}{"type"}) >= 0 ANDALSO (o{"props"}{"flies"} ?? 0) = 0 THEN
+                IF walls_of{form$}[INT((o{"y"} - 1) / 16)][INT(o{"x"} / 16)] > 0 THEN PUSH(closed_in, o{"name"})
+            ENDIF
+        ENDIF
+    NEXT
+    Tell(form$ + ": a way leads to everything", away)
+    Tell(form$ + ": nobody stands in a wall", closed_in)
+NEXT
+DIM on_door AS ARRAY = []
+FOR EACH form$ IN ["map_vale", "map_rooms"]
+    FOR EACH o IN maps{form$}{"objects"}
+        IF o{"props"}{"type"} = "door" THEN
+            DIM goal AS MAP = by_name{o{"props"}{"map"}}{o{"props"}{"to"}}
+            IF goal{"props"}{"type"} <> "door" THEN
+                DIM other AS MAP
+                FOR EACH other IN maps{o{"props"}{"map"}}{"objects"}
+                    IF other{"props"}{"type"} = "door" ANDALSO goal{"x"} >= other{"x"} ANDALSO goal{"x"} <= other{"x"} + other{"w"} ANDALSO goal{"y"} >= other{"y"} ANDALSO goal{"y"} <= other{"y"} + other{"h"} THEN PUSH(on_door, goal{"name"})
+                NEXT
+            ENDIF
+        ENDIF
+    NEXT
+NEXT
+Tell("nobody arrives on a door", on_door)
+
+' ---- the crates ----
+' Each crate alone: places of the crate and the side the figure can push from.
+
+FUNC CanBring(push_o, plate_o) AS BOOLEAN
+    DIM walls AS ARRAY = walls_of{"map_rooms"}
+    DIM from_c AS INTEGER = INT(push_o{"x"} / 16)
+    DIM from_r AS INTEGER = INT((push_o{"y"} - 1) / 16)
+    DIM goal_c AS INTEGER = INT(plate_o{"x"} / 16)
+    DIM goal_r AS INTEGER = INT(plate_o{"y"} / 16)
+    DIM todo AS ARRAY = [[from_c, from_r]]
+    DIM seen AS MAP = {}
+    DIM at_no AS INTEGER = 0
+    DIM d AS ARRAY
+    seen{STR$(from_c) + "," + STR$(from_r)} = 1
+    DO WHILE at_no < LEN(todo)
+        DIM cell AS ARRAY = todo[at_no]
+        at_no = at_no + 1
+        IF cell[0] = goal_c ANDALSO cell[1] = goal_r THEN RETURN TRUE
+        FOR EACH d IN [[1, 0], [-1, 0], [0, 1], [0, -1]]
+            DIM key$ AS STRING = STR$(cell[0] + d[0]) + "," + STR$(cell[1] + d[1])
+            IF NOT MAP.EXISTS(seen, key$) THEN
+                IF walls[cell[1] + d[1]][cell[0] + d[0]] = 0 ANDALSO walls[cell[1] - d[1]][cell[0] - d[0]] = 0 THEN
+                    seen{key$} = 1
+                    PUSH(todo, [cell[0] + d[0], cell[1] + d[1]])
+                ENDIF
+            ENDIF
+        NEXT
+    LOOP
+    RETURN FALSE
+ENDFUNC
+
+DIM stay AS ARRAY = []
+DIM n AS INTEGER
+FOR n = 1 TO 3
+    IF NOT CanBring(by_name{"map_rooms"}{"push" + STR$(n)}, by_name{"map_rooms"}{"plate" + STR$(n)}) THEN PUSH(stay, "push" + STR$(n))
+NEXT n
+Tell("every crate can be pushed to its plate", stay)
+DIM free_cells AS INTEGER = SUM(FLATTEN(IIF(walls_of{"map_vale"} = 0, 1, 0)))
+DIM walked AS INTEGER = SUM(FLATTEN(reached{"map_vale"}))
+PRINT "cells to walk on in map_vale: "; walked; " of "; free_cells; " free ones"
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

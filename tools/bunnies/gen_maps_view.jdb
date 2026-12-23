@@ -1,0 +1,110 @@
+' Pictures of a map as the game shows it, without a window.
+'   jdBasic tools/bunnies/gen_maps_view.jdb map_vale 1                 (all of it)
+'   jdBasic tools/bunnies/gen_maps_view.jdb map_vale 2 20 30 [name] [night|marks|walls]
+' The numbers are the scale and the upper left cell of a view of 40 x 23 cells.
+' "night" lays the lit panes over the houses, "marks" shows the objects.
+OPTION "EXPLICIT"
+IMPORT TK
+IMPORT TKPNG
+
+DIM cli AS ARRAY = OS.ARGS()
+DIM words$ AS STRING = JOIN(cli, " ")
+DIM m AS MAP = JSON.PARSE(TXTREADER$("wasm/programs/bunnies/" + cli[1] + ".json"))
+DIM sheet AS MAP = TKPNG.READ("wasm/programs/bunnies/" + m{"tileset"})
+DIM scale AS INTEGER = VAL(cli[2])
+DIM c0 AS INTEGER = 0
+DIM r0 AS INTEGER = 0
+DIM cw AS INTEGER = m{"cols"}
+DIM rh AS INTEGER = m{"rows"}
+DIM name$ AS STRING = cli[1]
+IF LEN(cli) > 4 THEN
+    cw = MIN([40, cw])
+    rh = MIN([23, rh])
+    c0 = CLAMP(VAL(cli[3]), 0, m{"cols"} - cw)
+    r0 = CLAMP(VAL(cli[4]), 0, m{"rows"} - rh)
+    IF LEN(cli) > 5 THEN name$ = cli[5] ELSE name$ = cli[1] + "_" + cli[3] + "_" + cli[4]
+ENDIF
+DIM colours AS ARRAY = TK.PALETTE()
+DIM flat AS ARRAY = FLATTEN(sheet{"rows"})
+DIM tiles_n AS INTEGER = INT(LEN(sheet{"rows"}) / 16) * 16
+DIM corner AS ARRAY = SELECT(LAMBDA t -> IIF(t = 0, 0, ((t - 1) MOD 16) * 16 + INT((t - 1) / 16) * 4096), IOTA(tiles_n + 1, 0))
+DIM darker AS ARRAY = SELECT(LAMBDA k -> IIF(k < 2, k, TK.MOVED(MAX([2, k]), -1)), IOTA(LEN(colours), 0))
+DIM cell_of AS ARRAY = INT(IOTA(cw * 16, 0) / 16)
+DIM in_cell AS ARRAY = IOTA(cw * 16, 0) MOD 16
+DIM layer AS MAP
+DIM o AS MAP
+DIM k AS INTEGER
+
+IF INSTR(words$, "night") >= 0 THEN
+    FOR EACH o IN m{"objects"}
+        IF o{"props"}{"type"} = "swap" ANDALSO o{"props"}{"when"} = "night" THEN
+            DIM list AS ARRAY = SELECT(LAMBDA v$ -> VAL(v$), SPLIT(o{"props"}{"tiles"}, " "))
+            FOR EACH layer IN m{"layers"}
+                IF layer{"name"} = o{"props"}{"layer"} THEN
+                    DIM data AS ARRAY = layer{"data"}
+                    FOR k = 0 TO LEN(list) - 1
+                        IF list[k] > 0 THEN data[o{"y"} / 16 + INT(k / o{"props"}{"cols"})][o{"x"} / 16 + k MOD o{"props"}{"cols"}] = list[k]
+                    NEXT k
+                ENDIF
+            NEXT
+        ENDIF
+    NEXT
+ENDIF
+
+DIM blocks AS ARRAY = ZEROS(5000)
+FOR EACH k IN m{"solid"}
+    blocks[k] = 1
+NEXT
+DIM out AS ARRAY = []
+DIM r AS INTEGER
+DIM y AS INTEGER
+DIM backdrop AS INTEGER = TK.TONES("night")[0]
+DIM red AS ARRAY = TK.TONES("red")
+FOR r = r0 TO r0 + rh - 1
+    DIM wall AS ARRAY = ZEROS(cw)
+    FOR y = 0 TO 15
+        DIM row AS ARRAY = ZEROS(cw * 16) + backdrop
+        FOR EACH layer IN m{"layers"}
+            DIM tiles AS ARRAY = TAKE(cw, DROP(c0, layer{"data"}[r]))
+            IF layer{"name"} = "solid" THEN
+                IF y = 0 THEN wall = wall + tiles
+                CONTINUEFOR
+            ENDIF
+            IF y = 0 ANDALSO NOT layer{"above"} THEN wall = wall + blocks[tiles]
+            IF MAX(tiles) = 0 THEN CONTINUEFOR
+            DIM wide AS ARRAY = tiles[cell_of]
+            DIM px AS ARRAY = IIF(wide > 0, flat[corner[wide] + in_cell + y * 256], 0)
+            IF layer{"alpha"} < 200 THEN
+                row = IIF(px > 1, darker[row], row)
+            ELSE
+                row = IIF(px > 1, px, IIF(px = 1, darker[row], row))
+            ENDIF
+        NEXT
+        IF INSTR(words$, "walls") >= 0 THEN
+            DIM shut AS ARRAY = wall[cell_of]
+            row = IIF(shut > 0, IIF((in_cell + y) MOD 4 = 0, red[3], row), row)
+        ENDIF
+        PUSH(out, row)
+    NEXT y
+NEXT r
+IF INSTR(words$, "marks") >= 0 THEN
+    DIM looks AS MAP = {"person": "blue", "animal": "gold", "foe": "red", "chest": "mustard", "door": "violet", "search": "teal", "sign": "cream", "dig": "dirt", "prop": "pink", "light": "gold", "push": "pumpkin", "plate": "leaf", "spot": "snow"}
+    FOR EACH o IN m{"objects"}
+        IF MAP.EXISTS(looks, o{"props"}{"type"}) THEN
+            DIM ink AS INTEGER = TK.TONES(looks{o{"props"}{"type"}})[3]
+            DIM w AS INTEGER = IIF(o{"w"} > 0, o{"w"}, IIF(o{"props"}{"type"} = "light", 4, 12))
+            DIM h AS INTEGER = IIF(o{"h"} > 0, o{"h"}, IIF(o{"props"}{"type"} = "light", 4, 20))
+            DIM x0 AS INTEGER = o{"x"} - c0 * 16 - IIF(o{"w"} > 0, 0, w / 2)
+            DIM y0 AS INTEGER = o{"y"} - r0 * 16 - IIF(o{"h"} > 0, 0, h)
+            FOR y = MAX([0, y0]) TO MIN([LEN(out), y0 + h]) - 1
+                DIM x AS INTEGER
+                FOR x = MAX([0, x0]) TO MIN([cw * 16, x0 + w]) - 1
+                    IF o{"w"} = 0 ORELSE y = y0 ORELSE y = y0 + h - 1 ORELSE x = x0 ORELSE x = x0 + w - 1 THEN out[y][x] = ink
+                NEXT x
+            NEXT y
+        ENDIF
+    NEXT
+ENDIF
+DIM path$ AS STRING = "tmp/bunnies/map_" + name$ + ".png"
+TK.WRITEPNG(path$, TKPNG.ENLARGED(out, scale), colours)
+PRINT path$; " "; cw * 16 * scale; " x "; rh * 16 * scale

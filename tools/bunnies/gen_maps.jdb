@@ -1,0 +1,737 @@
+' Builds a map from its plan: a list of steps in plain words, so that a new
+' map is a new plan and no new code. The steps are described in notes_tiles.md.
+'   jdBasic tools/bunnies/gen_maps.jdb map_vale       (reads plan_map_vale.json)
+OPTION "EXPLICIT"
+IMPORT TK
+IMPORT TKPNG
+
+DIM cli AS ARRAY = OS.ARGS()
+CONST FOLDER$ = "wasm/programs/bunnies/"
+DIM plan AS MAP = JSON.PARSE(TXTREADER$("tools/bunnies/plan_" + cli[1] + ".json"))
+DIM set$ AS STRING = plan{"set"}
+DIM kit AS MAP = JSON.PARSE(TXTREADER$(FOLDER$ + set$ + ".json"))
+DIM houses AS MAP = JSON.PARSE(TXTREADER$("tools/bunnies/plan_houses.json"))
+DIM cols AS INTEGER = plan{"cols"}
+DIM rows AS INTEGER = plan{"rows"}
+DIM seed AS INTEGER = plan{"seed"} ?? 1
+
+FUNC Grid() AS ARRAY
+    RETURN ZEROS([rows, cols])
+ENDFUNC
+
+DIM ground AS ARRAY = Grid()
+DIM detail AS ARRAY = Grid()
+DIM things AS ARRAY = Grid()
+DIM shade AS ARRAY = Grid()
+DIM solid AS ARRAY = Grid()
+DIM above AS ARRAY = Grid()
+DIM roof AS ARRAY = Grid()
+DIM wooded AS ARRAY = Grid()
+DIM high_land AS ARRAY = Grid()
+DIM shadows AS ARRAY = Grid()
+DIM objects AS ARRAY = []
+DIM names AS MAP = {}
+DIM terrain_no AS MAP = {}
+DIM regions AS ARRAY = []
+DIM stamp_no AS MAP = {}
+DIM mix_no AS MAP = {}
+DIM blocked AS ARRAY = ZEROS(5000)
+DIM opaque AS ARRAY = []
+DIM moving AS ARRAY = ZEROS(5000)
+DIM piece_of AS ARRAY = ZEROS(256)
+DIM rolls AS INTEGER = 0
+
+FUNC Chance() AS DOUBLE
+    rolls = rolls + 1
+    RETURN TK.GRAIN(rolls * 7 + seed, rolls MOD 911, seed)
+ENDFUNC
+
+SUB Prepare()
+    DIM k AS INTEGER
+    DIM y AS INTEGER
+    DIM one AS MAP
+    FOR k = 0 TO LEN(kit{"terrains"}) - 1
+        terrain_no{kit{"terrains"}[k]{"name"}} = k
+        PUSH(regions, Grid())
+    NEXT k
+    FOR k = 0 TO LEN(kit{"stamps"}) - 1
+        stamp_no{kit{"stamps"}[k]{"name"}} = k
+    NEXT k
+    FOR k = 0 TO LEN(kit{"random"}) - 1
+        mix_no{kit{"random"}[k]{"name"}} = k
+    NEXT k
+    FOR EACH k IN kit{"solid"}
+        blocked[k] = 1
+    NEXT
+    FOR EACH one IN kit{"anims"}
+        FOR EACH k IN one{"tiles"}
+            moving[k] = 1
+        NEXT
+    NEXT
+    ' a tile is opaque when no pixel shows what is under it
+    DIM sheet AS MAP = TKPNG.READ(FOLDER$ + set$ + ".png")
+    DIM pixels AS ARRAY = sheet{"rows"}
+    DIM tiles AS INTEGER = LEN(pixels) + 1
+    opaque = ZEROS(tiles)
+    FOR k = 1 TO tiles - 1
+        DIM x0 AS INTEGER = ((k - 1) MOD 16) * 16
+        DIM y0 AS INTEGER = INT((k - 1) / 16) * 16
+        DIM full AS INTEGER = 1
+        FOR y = 0 TO 15 STEP 1
+            IF MIN(TAKE(16, DROP(x0, pixels[y0 + y]))) < 2 THEN
+                full = 0
+                EXITFOR
+            ENDIF
+        NEXT y
+        opaque[k] = full
+    NEXT k
+    ' from the eight neighbours to one of the 47 pieces
+    DIM masks AS ARRAY = TK.ALLMASKS()
+    FOR k = 0 TO 255
+        DIM m AS INTEGER = k
+        DIM b AS INTEGER
+        FOR b = 1 TO 7 STEP 2
+            IF NOT ((m BAND (1 SHL (b - 1))) > 0 ANDALSO (m BAND (1 SHL ((b + 1) MOD 8))) > 0) THEN
+                IF (m BAND (1 SHL b)) > 0 THEN m = m - (1 SHL b)
+            ENDIF
+        NEXT b
+        piece_of[k] = FIND_IN_ARRAY(masks, m)
+    NEXT k
+ENDSUB
+
+FUNC TerrainNo(name$) AS INTEGER
+    IF NOT MAP.EXISTS(terrain_no, name$) THEN THROW "no terrain " + name$
+    RETURN terrain_no{name$}
+ENDFUNC
+
+FUNC StampOf(name$) AS MAP
+    IF NOT MAP.EXISTS(stamp_no, name$) THEN THROW "no stamp " + name$
+    RETURN kit{"stamps"}[stamp_no{name$}]
+ENDFUNC
+
+FUNC Inside(c, r) AS BOOLEAN
+    RETURN c >= 0 ANDALSO r >= 0 ANDALSO c < cols ANDALSO r < rows
+ENDFUNC
+
+' The pieces of a region, as a grid of 0 to 46 and -1 outside.
+FUNC PiecesOf(region) AS ARRAY
+    DIM shifts AS ARRAY = [[1, 0], [1, -1], [0, -1], [-1, -1], [-1, 0], [-1, 1], [0, 1], [1, 1]]
+    DIM total AS ARRAY = Grid()
+    DIM b AS INTEGER
+    FOR b = 0 TO 7
+        total = total + SHIFT(region, shifts[b], 1) * (2 ^ b)
+    NEXT b
+    RETURN IIF(region > 0, piece_of[total], -1)
+ENDFUNC
+
+FUNC MixTile(name$) AS INTEGER
+    DIM mix AS MAP = kit{"random"}[mix_no{name$}]
+    DIM w AS ARRAY = mix{"weights"}
+    DIM roll AS DOUBLE = Chance() * SUM(w)
+    DIM k AS INTEGER
+    FOR k = 0 TO LEN(w) - 1
+        roll = roll - w[k]
+        IF roll < 0 THEN RETURN mix{"tiles"}[k]
+    NEXT k
+    RETURN mix{"tiles"}[0]
+ENDFUNC
+
+' ---- regions of terrain ----
+
+FUNC Wobble(a, salt) AS DOUBLE
+    RETURN 1 + 0.09 * SIN(a * 3 + salt) + 0.06 * SIN(a * 5 + salt * 2.7)
+ENDFUNC
+
+SUB Blob(region, cx, cy, rx, ry, value)
+    DIM c AS INTEGER
+    DIM r AS INTEGER
+    FOR r = MAX([0, INT(cy - ry * 1.2)]) TO MIN([rows - 1, CEIL(cy + ry * 1.2)])
+        FOR c = MAX([0, INT(cx - rx * 1.2)]) TO MIN([cols - 1, CEIL(cx + rx * 1.2)])
+            DIM dx AS DOUBLE = (c + 0.5 - cx) / rx
+            DIM dy AS DOUBLE = (r + 0.5 - cy) / ry
+            IF SQR(dx * dx + dy * dy) < Wobble(ATAN2(dy, dx), cx + cy) THEN region[r][c] = value
+        NEXT c
+    NEXT r
+ENDSUB
+
+SUB Box(region, c0, r0, w, h, value)
+    DIM c AS INTEGER
+    DIM r AS INTEGER
+    FOR r = MAX([0, r0]) TO MIN([rows, r0 + h]) - 1
+        FOR c = MAX([0, c0]) TO MIN([cols, c0 + w]) - 1
+            region[r][c] = value
+        NEXT c
+    NEXT r
+ENDSUB
+
+' A way of some cells in width through points, not quite straight.
+SUB Way(region, points, w, value)
+    DIM k AS INTEGER
+    DIM n AS INTEGER
+    FOR k = 0 TO LEN(points) - 2
+        DIM a AS ARRAY = points[k]
+        DIM b AS ARRAY = points[k + 1]
+        DIM steps AS INTEGER = MAX([ABS(b[0] - a[0]), ABS(b[1] - a[1]), 1]) * 2
+        DIM reach AS DOUBLE = steps / 2
+        FOR n = 0 TO steps
+            DIM t AS DOUBLE = n / steps
+            DIM off AS DOUBLE = IIF(reach > 5, SIN(t * 3.14159) * SIN(t * reach * 0.55 + k + seed) * 0.9, 0)
+            DIM x AS DOUBLE = a[0] + (b[0] - a[0]) * t + IIF(ABS(b[1] - a[1]) > ABS(b[0] - a[0]), off, 0)
+            DIM y AS DOUBLE = a[1] + (b[1] - a[1]) * t + IIF(ABS(b[1] - a[1]) > ABS(b[0] - a[0]), 0, off)
+            Box(region, ROUND(x - (w - 1) / 2), ROUND(y - (w - 1) / 2), w, w, value)
+        NEXT n
+    NEXT k
+ENDSUB
+
+' ---- things ----
+
+' Puts a tile over the heads. Where one lies already the upper layer takes the
+' new one, and in a wood the lowest goes down to the trunks.
+SUB Over(c, r, tile)
+    IF NOT Inside(c, r) ORELSE tile = 0 THEN EXITSUB
+    IF opaque[tile] = 1 ORELSE above[r][c] = 0 THEN
+        above[r][c] = tile
+        EXITSUB
+    ENDIF
+    IF things[r][c] = 0 ORELSE wooded[r][c] = 1 THEN
+        IF things[r][c] > 0 ANDALSO opaque[above[r][c]] = 0 THEN detail[r][c] = things[r][c]
+        things[r][c] = above[r][c]
+        above[r][c] = tile
+        EXITSUB
+    ENDIF
+    above[r][c] = tile
+ENDSUB
+
+FUNC UpperRows(s) AS INTEGER
+    DIM k AS INTEGER = FIND_IN_ARRAY(s{"solid"}, 1)
+    IF k < 0 THEN RETURN 0
+    RETURN INT(k / s{"cols"})
+ENDFUNC
+
+' c is the left column, foot the lowest row of the stamp.
+SUB Put(name$, c, foot, over$)
+    DIM s AS MAP = StampOf(name$)
+    DIM w AS INTEGER = s{"cols"}
+    DIM up AS INTEGER = UpperRows(s)
+    DIM k AS INTEGER
+    FOR k = 0 TO LEN(s{"tiles"}) - 1
+        DIM t AS INTEGER = s{"tiles"}[k]
+        DIM x AS INTEGER = c + k MOD w
+        DIM y AS INTEGER = foot - s{"rows"} + 1 + INT(k / w)
+        IF t > 0 ANDALSO Inside(x, y) THEN
+            DIM low AS BOOLEAN = moving[t] = 1 ANDALSO (things[y][x] = 0 ORELSE detail[y][x] = 0)
+            IF INT(k / w) < up ANDALSO NOT low THEN
+                IF over$ = "roof" ANDALSO roof[y][x] = 0 THEN roof[y][x] = t ELSE Over(x, y, t)
+            ELSEIF over$ = "detail" THEN
+                detail[y][x] = t
+            ELSEIF over$ = "ground" THEN
+                ground[y][x] = t
+            ELSEIF over$ = "shade" THEN
+                shade[y][x] = t
+            ELSEIF over$ = "above" THEN
+                Over(x, y, t)
+            ELSEIF over$ = "roofs" THEN
+                roof[y][x] = t
+            ELSE
+                IF things[y][x] > 0 ANDALSO opaque[t] = 0 ANDALSO (detail[y][x] = 0 ORELSE opaque[things[y][x]] = 1) THEN detail[y][x] = things[y][x]
+                things[y][x] = t
+            ENDIF
+        ENDIF
+    NEXT k
+ENDSUB
+
+' A stamp that leads over water: what blocks under it becomes water to walk on.
+SUB WayOver(name$, c, foot)
+    DIM s AS MAP = StampOf(name$)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    DIM ford AS INTEGER = StampOf("Still water"){"tiles"}[0]
+    FOR y = foot - s{"rows"} + 1 TO foot
+        FOR x = c TO c + s{"cols"} - 1
+            IF s{"solid"}[(y - foot + s{"rows"} - 1) * s{"cols"} + x - c] = 0 THEN
+                IF blocked[detail[y][x]] = 1 THEN detail[y][x] = ford
+                IF blocked[things[y][x]] = 1 THEN things[y][x] = 0
+            ENDIF
+        NEXT x
+    NEXT y
+    Put(name$, c, foot, "")
+ENDSUB
+
+' c, r is the cell of the trunk. A crown that stands free goes to the layer
+' that fades over the player.
+SUB Tree(name$, c, r, free AS BOOLEAN)
+    DIM s AS MAP = StampOf(name$)
+    DIM k AS INTEGER = FIND_IN_ARRAY(s{"solid"}, 1)
+    DIM left_c AS INTEGER = c - k MOD s{"cols"}
+    DIM alone AS BOOLEAN = free
+    IF free THEN
+        DIM x AS INTEGER
+        DIM y AS INTEGER
+        FOR y = r - s{"rows"} TO r
+            FOR x = left_c - 1 TO left_c + s{"cols"}
+                IF Inside(x, y) ANDALSO (roof[y][x] > 0 ORELSE above[y][x] > 0) THEN alone = FALSE
+            NEXT x
+        NEXT y
+    ENDIF
+    Put(name$, left_c, r, IIF(alone, "roof", ""))
+ENDSUB
+
+' Trees as thick as they can stand, one row before the other.
+SUB Wood(kinds, c0, r0, w, h)
+    DIM r AS INTEGER
+    DIM c AS INTEGER
+    DIM line_no AS INTEGER = 0
+    FOR r = r0 + 1 TO r0 + h - 1 + 1
+        line_no = line_no + 1
+        FOR c = c0 TO c0 + w - 1
+            IF Inside(c, MIN([r, rows - 1])) THEN
+                IF (c * 2 + r * 5 + INT(TK.GRAIN(INT(c / 3), r, seed) * 2)) MOD 6 < 2 ANDALSO r MOD 2 = r0 MOD 2 THEN
+                    IF wooded[MIN([r, rows - 1])][c] = 1 ANDALSO wooded[MAX([0, MIN([r, rows - 1]) - 2])][c] = 1 THEN Tree(kinds[INT(Chance() * LEN(kinds))], c, r, FALSE)
+                ENDIF
+            ENDIF
+        NEXT c
+    NEXT r
+ENDSUB
+
+FUNC Empty(c, r, on_water AS BOOLEAN) AS BOOLEAN
+    IF NOT Inside(c, r) THEN RETURN FALSE
+    IF things[r][c] > 0 ORELSE solid[r][c] > 0 ORELSE wooded[r][c] > 0 THEN RETURN FALSE
+    IF detail[r][c] > 0 ANDALSO NOT on_water THEN RETURN FALSE
+    DIM k AS INTEGER
+    FOR k = 0 TO LEN(regions) - 1
+        IF kit{"terrains"}[k]{"outside"} = 0 ANDALSO regions[k][r][c] > 0 ANDALSO NOT on_water THEN RETURN FALSE
+    NEXT k
+    RETURN TRUE
+ENDFUNC
+
+' ---- objects ----
+
+SUB AddObject(kind$, name$, place, props)
+    DIM n AS INTEGER = 1
+    DIM own$ AS STRING = name$
+    IF name$ = "-" THEN
+        DO WHILE MAP.EXISTS(names, kind$ + STR$(n))
+            n = n + 1
+        LOOP
+        own$ = kind$ + STR$(n)
+    ENDIF
+    IF MAP.EXISTS(names, own$) THEN THROW "the name is taken: " + own$
+    names{own$} = 1
+    DIM out AS MAP = {"type": kind$}
+    DIM key$ AS STRING
+    FOR EACH key$ IN MAP.KEYS(props)
+        out{key$} = props{key$}
+    NEXT
+    PUSH(objects, {"kind": "own", "name": own$, "x": ROUND(place[0]), "y": ROUND(place[1]), "w": ROUND(place[2]), "h": ROUND(place[3]), "props": out})
+ENDSUB
+
+FUNC Prop(value$)
+    IF LEFT$(value$, 1) = "@" THEN RETURN StampOf(REPLACE$(MID$(value$, 1), "_", " ")){"tiles"}[0]
+    IF value$ <> "" ANDALSO LEN(FILTER(LAMBDA ch$ -> INSTR("-.0123456789", ch$) < 0, -value$)) = 0 THEN RETURN VAL(value$)
+    RETURN REPLACE$(value$, "~", " ")
+ENDFUNC
+
+' "person mayor: 44,38 id=mayor face=down path=spot_a~spot_b"
+SUB ObjectStep(kind$, name$, words)
+    DIM at_cell AS ARRAY = Numbers(words[0])
+    DIM props AS MAP = {}
+    DIM k AS INTEGER
+    FOR k = 1 TO LEN(words) - 1
+        DIM eq AS INTEGER = INSTR(words[k], "=")
+        props{LEFT$(words[k], eq)} = IIF(LEFT$(words[k], eq) = "tiles", REPLACE$(MID$(words[k], eq + 1), "~", " "), Prop(MID$(words[k], eq + 1)))
+    NEXT k
+    DIM place AS ARRAY
+    IF LEN(at_cell) = 4 THEN
+        place = at_cell * 16
+    ELSEIF FIND_IN_ARRAY(["light", "sound"], kind$) >= 0 THEN
+        place = [at_cell[0] * 16 + 8, at_cell[1] * 16 + 8, 0, 0]
+    ELSE
+        place = [at_cell[0] * 16 + 8, at_cell[1] * 16 + IIF(kind$ = "push", 16, 13), 0, 0]
+    ENDIF
+    AddObject(kind$, name$, place, props)
+ENDSUB
+
+' A house: walls, a roof that fades, its depth, shadow, smoke, the lights and
+' lit panes of the night, and the open door.
+SUB House(name$, c, foot)
+    DIM s AS MAP = StampOf(name$)
+    DIM about AS MAP = houses{name$}
+    DIM w AS INTEGER = s{"cols"}
+    DIM h AS INTEGER = s{"rows"}
+    DIM up AS INTEGER = UpperRows(s)
+    DIM top AS INTEGER = foot - h + 1
+    Put(name$, c, foot, "roof")
+    Box(solid, c, top + about{"behind"}, w, up - about{"behind"}, 1)
+    Box(shadows, c + w, top + up + 1, 1, h - up, 1)
+    Box(shadows, c + 1, foot + 1, w, 1, 1)
+    DIM x0 AS INTEGER = c * 16
+    DIM y0 AS INTEGER = top * 16
+    DIM tag$ AS STRING = about{"tag"}
+    IF MAP.EXISTS(about, "smoke") THEN AddObject("prop", "smoke_" + tag$, [x0 + about{"smoke"}[0], y0 + about{"smoke"}[1], 0, 0], {"id": "smoke_chimney", "front": 1})
+    DIM kinds AS ARRAY = [["windows lit", "night", "panes_", "when"], ["door open", "open", "leaf_", "state"]]
+    DIM one AS ARRAY
+    DIM k AS INTEGER
+    FOR EACH one IN kinds
+        IF MAP.EXISTS(stamp_no, name$ + ", " + one[0]) THEN
+            DIM over AS MAP = StampOf(name$ + ", " + one[0])
+            DIM parts AS ARRAY = [[], []]
+            DIM lamps AS MAP = {}
+            FOR k = 0 TO LEN(over{"tiles"}) - 1
+                IF over{"tiles"}[k] > 0 THEN
+                    DIM key$ AS STRING = STR$(INT((k MOD w) / 3)) + "," + STR$(INT(k / w / 3))
+                    IF NOT MAP.EXISTS(lamps, key$) THEN lamps{key$} = [0, 0, 0]
+                    lamps{key$} = lamps{key$} + [k MOD w + 0.5, INT(k / w) + 0.5, 1]
+                ENDIF
+            NEXT k
+            ' the upper part lies in the roof, the lower one in the walls
+            DIM cut AS INTEGER = up * w
+            IF MAX(TAKE(cut, over{"tiles"})) > 0 THEN AddObject("swap", one[2] + tag$ + "_roof", [x0, y0, w * 16, up * 16], Keyed(one[3], one[1], {"layer": "roof", "cols": w, "tiles": JOIN(TAKE(cut, over{"tiles"}), " ")}))
+            IF MAX(DROP(cut, over{"tiles"})) > 0 THEN AddObject("swap", one[2] + tag$, [x0, y0 + up * 16, w * 16, (h - up) * 16], Keyed(one[3], one[1], {"layer": "things", "cols": w, "tiles": JOIN(DROP(cut, over{"tiles"}), " ")}))
+            IF one[1] = "night" THEN
+                DIM lamp AS ARRAY
+                FOR EACH lamp IN MAP.VALUES(lamps)
+                    AddObject("light", "-", [x0 + lamp[0] / lamp[2] * 16, y0 + lamp[1] / lamp[2] * 16, 0, 0], {"color": "warm", "size": 34 + lamp[2] * 6, "flicker": 0, "night": 1})
+                NEXT
+            ENDIF
+        ENDIF
+    NEXT
+    IF MAP.EXISTS(about, "to") THEN AddObject("door", "door_" + tag$, [x0 + about{"door"}[0], y0 + h * 16 - 16, about{"door"}[1], 16], MAP_MERGED({"map": "map_rooms", "to": about{"to"}, "face": "down"}, about{"props"} ?? {}))
+ENDSUB
+
+FUNC Keyed(key$, value$, others) AS MAP
+    others{key$} = value$
+    RETURN others
+ENDFUNC
+
+FUNC MAP_MERGED(a, b) AS MAP
+    DIM key$ AS STRING
+    FOR EACH key$ IN MAP.KEYS(b)
+        a{key$} = b{key$}
+    NEXT
+    RETURN a
+ENDFUNC
+
+' ---- a room: floor, walls with fronts, the dark around it ----
+
+' An opening in the lower or upper side of a room, two cells wide.
+SUB Opening(top$, c, r)
+    Box(regions[terrain_no{top$}], c, r, 2, 1, 0)
+    Box(solid, c, r, 2, 1, 0)
+    IF INSTR(top$, "Cellar") >= 0 THEN EXITSUB
+    Put("Daylight", c, r, "detail")
+    Put("Door mat", c, r - 1, "detail")
+ENDSUB
+
+SUB Room(floor$, wall$, top$, c0, r0, w, h)
+    DIM r AS INTEGER
+    DIM c AS INTEGER
+    DIM front AS MAP = StampOf(wall$)
+    Box(regions[terrain_no{top$}], c0, r0, w, h, 1)
+    Box(regions[terrain_no{top$}], c0 + 1, r0 + 1, w - 2, h - 2, 0)
+    FOR r = r0 TO r0 + h - 1
+        FOR c = c0 TO c0 + w - 1
+            ground[r][c] = MixTile(floor$)
+            IF c > c0 ANDALSO c < c0 + w - 1 ANDALSO r > r0 ANDALSO r < r0 + 4 THEN things[r][c] = front{"tiles"}[(r - r0 - 1) * 4 + (c - c0 - 1) MOD 4]
+        NEXT c
+    NEXT r
+    Box(shadows, c0 + 1, r0 + 4, w - 2, 1, 1)
+    Box(shadows, c0 + 1, r0 + 4, 1, h - 5, 1)
+ENDSUB
+
+' ---- high land ----
+
+SUB Cliffs(gaps)
+    DIM r AS INTEGER
+    DIM c AS INTEGER
+    DIM k AS INTEGER
+    DIM wall AS MAP = StampOf("Cliff")
+    DIM left_end AS MAP = StampOf("Cliff, left end")
+    DIM right_end AS MAP = StampOf("Cliff, right end")
+    DIM edge AS ARRAY = PiecesOf(high_land)
+    DIM first AS INTEGER = kit{"terrains"}[terrain_no{"Cliff edge"}]{"first"}
+    FOR r = 0 TO rows - 2
+        FOR c = 0 TO cols - 1
+            IF high_land[r][c] = 1 THEN
+                IF edge[r][c] < 46 THEN
+                    things[r][c] = first + edge[r][c]
+                    IF (c > 0 ANDALSO high_land[r][MAX([0, c - 1])] = 0) ORELSE (c < cols - 1 ANDALSO high_land[r][MIN([cols - 1, c + 1])] = 0) ORELSE (r > 0 ANDALSO high_land[MAX([0, r - 1])][c] = 0) THEN solid[r][c] = 1
+                ENDIF
+                IF high_land[r + 1][c] = 0 THEN
+                    DIM no_left AS BOOLEAN = c > 0 ANDALSO NOT (high_land[r][MAX([0, c - 1])] = 1 ANDALSO high_land[r + 1][MAX([0, c - 1])] = 0) ANDALSO high_land[r + 1][MAX([0, c - 1])] = 0
+                    DIM no_right AS BOOLEAN = c < cols - 1 ANDALSO NOT (high_land[r][MIN([cols - 1, c + 1])] = 1 ANDALSO high_land[r + 1][MIN([cols - 1, c + 1])] = 0) ANDALSO high_land[r + 1][MIN([cols - 1, c + 1])] = 0
+                    FOR k = 0 TO 2
+                        IF r + 1 + k < rows ANDALSO high_land[MIN([rows - 1, r + 1 + k])][c] = 0 THEN
+                            IF no_left THEN
+                                things[r + 1 + k][c] = left_end{"tiles"}[k]
+                            ELSEIF no_right THEN
+                                things[r + 1 + k][c] = right_end{"tiles"}[k]
+                            ELSE
+                                things[r + 1 + k][c] = wall{"tiles"}[k * 6 + c MOD 6]
+                            ENDIF
+                            solid[r + 1 + k][c] = 1
+                        ENDIF
+                    NEXT k
+                    IF r + 4 < rows THEN shadows[r + 4][c] = 1
+                ENDIF
+            ENDIF
+        NEXT c
+    NEXT r
+ENDSUB
+
+' Cuts a stamp of 4 rows into the cliff whose edge is row r.
+SUB Climb(name$, c, r)
+    DIM s AS MAP = StampOf(name$)
+    Box(things, c, r, s{"cols"}, s{"rows"}, 0)
+    Box(solid, c, r, s{"cols"}, s{"rows"}, 0)
+    Box(shadows, c, r, s{"cols"}, s{"rows"} + 1, 0)
+    Put(name$, c, r + s{"rows"} - 1, "")
+ENDSUB
+
+' ---- the steps ----
+
+FUNC Numbers(word$) AS ARRAY
+    RETURN SELECT(LAMBDA v$ -> VAL(v$), SPLIT(word$, ","))
+ENDFUNC
+
+SUB Flowers(kinds, cx, cy, rx, ry)
+    DIM c AS INTEGER
+    DIM r AS INTEGER
+    FOR r = INT(cy - ry) TO CEIL(cy + ry)
+        FOR c = INT(cx - rx) TO CEIL(cx + rx)
+            DIM far AS DOUBLE = SQR(((c + 0.5 - cx) / rx) ^ 2 + ((r + 0.5 - cy) / ry) ^ 2)
+            IF Chance() < 1.05 - far * far * 0.9 ANDALSO far < 1.1 ANDALSO Empty(c, r, FALSE) THEN
+                DIM name$ AS STRING = kinds[INT(Chance() * LEN(kinds))]
+                IF far > 0.62 ANDALSO MAP.EXISTS(stamp_no, name$ + ", few") THEN name$ = name$ + ", few"
+                detail[r][c] = StampOf(name$){"tiles"}[0]
+            ENDIF
+        NEXT c
+    NEXT r
+ENDSUB
+
+SUB Scatter(kinds, box_at, on_water AS BOOLEAN)
+    DIM left_n AS INTEGER = box_at[4]
+    DIM tries AS INTEGER = 0
+    DIM taken AS MAP = {}
+    DO WHILE left_n > 0 ANDALSO tries < box_at[4] * 30
+        tries = tries + 1
+        DIM c AS INTEGER = box_at[0] + INT(Chance() * box_at[2])
+        DIM r AS INTEGER = box_at[1] + INT(Chance() * box_at[3])
+        DIM s AS MAP = StampOf(kinds[INT(Chance() * LEN(kinds))])
+        DIM near$ AS STRING = STR$(INT(c / 2)) + "," + STR$(INT(r / 2))
+        IF NOT MAP.EXISTS(taken, near$) ANDALSO Empty(c, r, on_water) ANDALSO (NOT on_water ORELSE blocked[detail[MIN([r, rows - 1])][MIN([c, cols - 1])]] = 1) THEN
+            IF s{"rows"} = 1 ORELSE Empty(c, r - 1, on_water) THEN
+                IF s{"cols"} = 1 ORELSE Empty(c + 1, r, on_water) THEN
+                    taken{near$} = 1
+                    IF s{"rows"} = 1 ANDALSO MAX(s{"solid"}) = 0 ANDALSO NOT on_water THEN detail[r][c] = s{"tiles"}[0] ELSE Put(s{"name"}, c, r, "")
+                    left_n = left_n - 1
+                ENDIF
+            ENDIF
+        ENDIF
+    LOOP
+ENDSUB
+
+' Lays the regions down. A full region goes to the ground, others to the
+' detail; what lies under the edge of a later one becomes ground.
+SUB LayRegions()
+    DIM k AS INTEGER
+    DIM r AS INTEGER
+    DIM c AS INTEGER
+    DIM order AS ARRAY = plan{"order"} ?? []
+    DIM name$ AS STRING
+    FOR EACH name$ IN order
+        k = TerrainNo(name$)
+        DIM about AS MAP = kit{"terrains"}[k]
+        DIM pieces AS ARRAY = PiecesOf(regions[k])
+        DIM first AS INTEGER = about{"first"}
+        DIM mix$ AS STRING = (plan{"variety"} ?? {}){name$} ?? ""
+        FOR r = 0 TO rows - 1
+            FOR c = 0 TO cols - 1
+                IF pieces[r][c] >= 0 THEN
+                    IF about{"outside"} > 0 THEN
+                        ground[r][c] = first + pieces[r][c]
+                        IF pieces[r][c] = 46 ANDALSO mix$ <> "" THEN ground[r][c] = MixTile(mix$)
+                    ELSEIF INSTR(name$, "Deep") >= 0 ORELSE blocked[first + 46] = 1 ANDALSO INSTR(name$, "ater") < 0 THEN
+                        things[r][c] = first + pieces[r][c]
+                    ELSE
+                        IF detail[r][c] > 0 THEN
+                            DIM below AS INTEGER
+                            FOR below = 0 TO LEN(regions) - 1
+                                DIM b0 AS INTEGER = kit{"terrains"}[below]{"first"}
+                                IF detail[r][c] >= b0 ANDALSO detail[r][c] < b0 + 47 THEN ground[r][c] = b0 + 46
+                            NEXT below
+                        ENDIF
+                        detail[r][c] = first + pieces[r][c]
+                        IF pieces[r][c] = 46 ANDALSO mix$ <> "" ANDALSO things[r][c] = 0 ANDALSO Chance() < 0.3 THEN things[r][c] = MixTile(mix$)
+                    ENDIF
+                ENDIF
+            NEXT c
+        NEXT r
+    NEXT
+ENDSUB
+
+SUB DoStep(text$)
+    DIM colon AS INTEGER = INSTR(text$, ":")
+    DIM head$ AS STRING = text$
+    DIM words AS ARRAY = []
+    IF colon >= 0 THEN
+        head$ = LEFT$(text$, colon)
+        words = SPLIT(TRIM$(MID$(text$, colon + 1)), " ")
+    ENDIF
+    DIM gap AS INTEGER = INSTR(head$, " ")
+    DIM verb$ AS STRING = IIF(gap < 0, head$, LEFT$(head$, MAX([gap, 0])))
+    DIM what$ AS STRING = IIF(gap < 0, "", MID$(head$, gap + 1))
+    DIM word$ AS STRING
+    DIM p AS ARRAY
+    DIM kinds AS ARRAY = SPLIT(what$, "/")
+    SWITCH verb$
+        CASE "fill"
+            FOR EACH word$ IN words
+                p = Numbers(word$)
+                DIM r AS INTEGER
+                DIM c AS INTEGER
+                FOR r = p[1] TO p[1] + p[3] - 1
+                    FOR c = p[0] TO p[0] + p[2] - 1
+                        ground[r][c] = MixTile(what$)
+                    NEXT c
+                NEXT r
+            NEXT
+        CASE "blob", "box", "cut", "hole"
+            FOR EACH word$ IN words
+                p = Numbers(word$)
+                IF verb$ = "blob" ORELSE verb$ = "hole" THEN Blob(regions[TerrainNo(what$)], p[0], p[1], p[2], p[3], IIF(verb$ = "blob", 1, 0)) ELSE Box(regions[TerrainNo(what$)], p[0], p[1], p[2], p[3], IIF(verb$ = "box", 1, 0))
+            NEXT
+        CASE "way"
+            DIM name$ AS STRING = LEFT$(what$, LEN(what$) - 2)
+            Way(regions[terrain_no{name$}], SELECT(LAMBDA v$ -> Numbers(v$), words), VAL(RIGHT$(what$, 1)), 1)
+        CASE "line"
+            DIM ends AS ARRAY
+            FOR EACH word$ IN words
+                ends = Numbers(word$)
+                Box(regions[TerrainNo(what$)], ends[0], ends[1], ends[2] - ends[0] + 1, ends[3] - ends[1] + 1, 1)
+            NEXT
+        CASE "lay"
+            LayRegions
+        CASE "high"
+            FOR EACH word$ IN words
+                p = Numbers(word$)
+                Box(high_land, p[0], p[1], p[2], p[3], 1)
+            NEXT
+        CASE "cliffs"
+            Cliffs(0)
+        CASE "climb"
+            FOR EACH word$ IN words
+                p = Numbers(word$)
+                Climb(what$, p[0], p[1])
+            NEXT
+        CASE "wooded"
+            FOR EACH word$ IN words
+                p = Numbers(word$)
+                Box(wooded, p[0], p[1], p[2], p[3], 1)
+            NEXT
+        CASE "glade"
+            FOR EACH word$ IN words
+                p = Numbers(word$)
+                Blob(wooded, p[0], p[1], p[2], p[3], 0)
+            NEXT
+        CASE "wood"
+            p = Numbers(words[0])
+            Wood(kinds, p[0], p[1], p[2], p[3])
+        CASE "tree"
+            FOR EACH word$ IN words
+                p = Numbers(word$)
+                Tree(kinds[INT(Chance() * LEN(kinds))], p[0], p[1], TRUE)
+            NEXT
+        CASE "house"
+            p = Numbers(words[0])
+            House(what$, p[0], p[1])
+        CASE "put", "put_detail", "put_ground", "put_shade", "put_above", "put_roof"
+            FOR EACH word$ IN words
+                p = Numbers(word$)
+                Put(kinds[INT(Chance() * LEN(kinds))], p[0], p[1], REPLACE$(REPLACE$(MID$(verb$, 3), "_", ""), "roof", "roofs"))
+            NEXT
+        CASE "cross"
+            FOR EACH word$ IN words
+                p = Numbers(word$)
+                WayOver(kinds[INT(Chance() * LEN(kinds))], p[0], p[1])
+            NEXT
+        CASE "clear"
+            FOR EACH word$ IN words
+                p = Numbers(word$)
+                IF what$ = "things" THEN Box(things, p[0], p[1], p[2], p[3], 0)
+                IF what$ = "solid" THEN Box(solid, p[0], p[1], p[2], p[3], 0)
+                IF what$ = "detail" THEN Box(detail, p[0], p[1], p[2], p[3], 0)
+                IF what$ = "shade" THEN Box(shadows, p[0], p[1], p[2], p[3], 0)
+                IF what$ = "above" THEN Box(above, p[0], p[1], p[2], p[3], 0)
+            NEXT
+        CASE "block"
+            FOR EACH word$ IN words
+                p = Numbers(word$)
+                Box(solid, p[0], p[1], p[2], p[3], 1)
+            NEXT
+        CASE "shadow"
+            FOR EACH word$ IN words
+                p = Numbers(word$)
+                Box(shadows, p[0], p[1], p[2], p[3], 1)
+            NEXT
+        CASE "flowers"
+            FOR EACH word$ IN words
+                p = Numbers(word$)
+                Flowers(kinds, p[0], p[1], p[2], p[3])
+            NEXT
+        CASE "scatter", "float"
+            FOR EACH word$ IN words
+                Scatter(kinds, Numbers(word$), verb$ = "float")
+            NEXT
+        CASE "room"
+            Room(kinds[0], kinds[1], kinds[2], Numbers(words[0])[0], Numbers(words[0])[1], Numbers(words[0])[2], Numbers(words[0])[3])
+        CASE "exit"
+            Opening(what$, Numbers(words[0])[0], Numbers(words[0])[1])
+        CASE "object"
+            gap = INSTR(what$, " ")
+            ObjectStep(LEFT$(what$, gap), MID$(what$, gap + 1), words)
+        DEFAULT
+            THROW "unknown step"
+    ENDSWITCH
+ENDSUB
+
+SUB Finish()
+    DIM r AS INTEGER
+    DIM c AS INTEGER
+    DIM pieces AS ARRAY = PiecesOf(shadows)
+    DIM first AS INTEGER = kit{"terrains"}[terrain_no{"Shadow"}]{"first"}
+    ' a wood stops the player where its trees cover the ground
+    solid = IIF(solid + wooded * (above + roof + things) > 0, 1, 0)
+    FOR r = 0 TO rows - 1
+        FOR c = 0 TO cols - 1
+            IF pieces[r][c] >= 0 ANDALSO shade[r][c] = 0 THEN shade[r][c] = first + pieces[r][c]
+        NEXT c
+    NEXT r
+ENDSUB
+
+Prepare
+DIM step$ AS STRING
+FOR EACH step$ IN plan{"steps"}
+    TRY
+        DoStep(step$)
+    CATCH
+        PRINT "in the step """; step$; """: "; ERRMSG$
+        END 1
+    ENDTRY
+NEXT
+Finish
+' An empty map of the editor carries no picture of its solid cells.
+DIM layers AS ARRAY = []
+DIM grids AS ARRAY = [ground, detail, things, shade, solid, above, roof]
+DIM k AS INTEGER
+FOR k = 0 TO 6
+    PUSH(layers, {"name": ["ground", "detail", "things", "shade", "solid", "above", "roof"][k], "data": grids[k], "alpha": [255, 255, 255, 110, 0, 255, 255][k], "above": k > 4})
+NEXT k
+DIM doc AS MAP = {"format": "jdbasic-tilemap", "tileset": set$ + ".png", "tile_w": 16, "tile_h": 16, "cols": cols, "rows": rows, "layers": layers, "objects": objects, "solid": kit{"solid"}, "anims": kit{"anims"}, "mixes": [], "stamps": []}
+TXTWRITER "tmp/bunnies/new_" + cli[1] + ".json", JSON.STRINGIFY$(doc)
+DIM moved AS BOOLEAN = FILE.MOVE("tmp/bunnies/new_" + cli[1] + ".json", FOLDER$ + cli[1] + ".json", TRUE)
+DIM tally AS MAP = {}
+DIM one_object AS MAP
+FOR EACH one_object IN objects
+    tally{one_object{"props"}{"type"}} = (tally{one_object{"props"}{"type"}} ?? 0) + 1
+NEXT
+PRINT cli[1]; ": "; LEN(objects); " objects "; JSON.STRINGIFY$(tally)

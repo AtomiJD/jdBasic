@@ -1,0 +1,85 @@
+' Contact sheets: part of a tile set enlarged on a plain ground, so that it can
+' be looked at.
+'   jdBasic tools/bunnies/gen_tiles_view.jdb set_vale stamps 4 [from] [count]
+'   jdBasic tools/bunnies/gen_tiles_view.jdb set_vale rows 3 [first row] [rows]
+' Writes tmp/bunnies/view_<set>_<what>_<from>.png.
+OPTION "EXPLICIT"
+IMPORT TK
+IMPORT TKPNG
+
+DIM cli AS ARRAY = OS.ARGS()
+FUNC Given$(k, otherwise$)
+    IF LEN(cli) > k THEN RETURN cli[k]
+    RETURN otherwise$
+ENDFUNC
+DIM set$ AS STRING = cli[1]
+DIM what$ AS STRING = cli[2]
+DIM scale AS INTEGER = VAL(cli[3])
+DIM from_no AS INTEGER = VAL(Given$(4, "0"))
+DIM how_many AS INTEGER = VAL(Given$(5, "999"))
+DIM word$ AS STRING = Given$(6, "")
+DIM folder$ AS STRING = "wasm/programs/bunnies/"
+DIM sheet AS MAP = TKPNG.READ(folder$ + set$ + ".png")
+DIM notes AS MAP = JSON.PARSE(TXTREADER$(folder$ + REPLACE$(set$, "_grey", "") + ".json"))
+DIM colours AS ARRAY = TK.PALETTE()
+DIM grass AS ARRAY = TK.TONES("grass")
+DIM ground AS INTEGER = grass[2]
+IF INSTR(set$, "vale") < 0 THEN ground = TK.TONES("night")[4]
+IF INSTR(set$, "grey") >= 0 THEN ground = TK.TONES("ash")[2]
+DIM shaded AS INTEGER = TK.MOVED(ground, -1)
+DIM wide AS INTEGER = INT(1400 / scale)
+DIM rows AS ARRAY = []
+DIM out$ AS STRING = "tmp/bunnies/view_" + set$ + "_" + what$ + "_" + STR$(from_no) + ".png"
+
+SUB Room(high)
+    DO WHILE LEN(rows) < high
+        PUSH(rows, ZEROS(wide) + ground)
+    LOOP
+ENDSUB
+
+SUB Copy(tile, x0, y0)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    DIM sx AS INTEGER = ((tile - 1) MOD 16) * 16
+    DIM sy AS INTEGER = INT((tile - 1) / 16) * 16
+    DIM from AS ARRAY = sheet{"rows"}
+    FOR y = 0 TO 15
+        FOR x = 0 TO 15
+            DIM c AS INTEGER = from[sy + y][sx + x]
+            IF c = 1 THEN c = shaded
+            IF c > 0 THEN rows[y0 + y][x0 + x] = c
+        NEXT x
+    NEXT y
+ENDSUB
+
+DIM k AS INTEGER
+DIM c AS INTEGER
+IF what$ = "rows" THEN
+    wide = 16 * 17
+    Room(how_many * 17)
+    FOR k = 0 TO how_many * 16 - 1
+        IF from_no * 16 + k < INT(LEN(sheet{"rows"}) / 16) * 16 THEN Copy(from_no * 16 + k + 1, (k MOD 16) * 17, INT(k / 16) * 17)
+    NEXT k
+ELSE
+    DIM x AS INTEGER = 2
+    DIM y AS INTEGER = 2
+    DIM line_h AS INTEGER = 0
+    DIM list AS ARRAY = notes{"stamps"}
+    IF word$ <> "" THEN list = FILTER(LAMBDA s -> INSTR(LCASE$(s{"name"}), LCASE$(word$)) >= 0, list)
+    FOR k = from_no TO MIN([LEN(list), from_no + how_many]) - 1
+        DIM s AS MAP = list[k]
+        IF x + s{"cols"} * 16 > wide THEN
+            x = 2
+            y = y + line_h + 4
+            line_h = 0
+        ENDIF
+        Room(y + s{"rows"} * 16 + 4)
+        FOR c = 0 TO LEN(s{"tiles"}) - 1
+            IF s{"tiles"}[c] > 0 THEN Copy(s{"tiles"}[c], x + (c MOD s{"cols"}) * 16, y + INT(c / s{"cols"}) * 16)
+        NEXT c
+        x = x + s{"cols"} * 16 + 4
+        line_h = MAX([line_h, s{"rows"} * 16])
+    NEXT k
+ENDIF
+TK.WRITEPNG(out$, TKPNG.ENLARGED(rows, scale), colours)
+PRINT out$; " "; LEN(rows[0]) * scale; " x "; LEN(rows) * scale

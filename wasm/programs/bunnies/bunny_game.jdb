@@ -168,6 +168,7 @@ SUB UseDoor(o)
         EXITSUB
     ENDIF
     BUNNY_SOUND.SFX("door", 0.5, 0.8)
+    BUNNY_WORLD.OPENDOOR = o
     BUNNY_WORLD.FROZEN = TRUE
     BUNNY_CORE.FADENOW(1, 0.22)
     HOOKDOOR([p{"map"}, p{"to"}])

@@ -1,0 +1,527 @@
+' Parts of buildings: roofs in five coverings, walls, doors, windows, signs,
+' chimneys, ivy and awnings. tkvillage.jdb puts them together.
+OPTION "EXPLICIT"
+IMPORT TK
+EXPORT MODULE TKHOUSE
+
+DIM grass AS ARRAY = TK.TONES("grass")
+DIM leaf AS ARRAY = TK.TONES("leaf")
+DIM blossom AS ARRAY = TK.TONES("blossom")
+DIM dirt AS ARRAY = TK.TONES("dirt")
+DIM stone AS ARRAY = TK.TONES("stone")
+DIM wood AS ARRAY = TK.TONES("wood")
+DIM snow AS ARRAY = TK.TONES("snow")
+DIM red AS ARRAY = TK.TONES("red")
+DIM blue AS ARRAY = TK.TONES("blue")
+DIM gold AS ARRAY = TK.TONES("gold")
+DIM plaster AS ARRAY = TK.TONES("plaster")
+DIM night AS ARRAY = TK.TONES("night")
+DIM cream AS ARRAY = TK.TONES("cream")
+DIM ash AS ARRAY = TK.TONES("ash")
+DIM pink AS ARRAY = TK.TONES("pink")
+DIM pumpkin AS ARRAY = TK.TONES("pumpkin")
+
+' How the building is drawn: windows lit, door open.
+DIM lit AS BOOLEAN = FALSE
+DIM ajar AS BOOLEAN = FALSE
+
+EXPORT SUB STATE(windows_lit AS BOOLEAN, door_open AS BOOLEAN)
+    lit = windows_lit
+    ajar = door_open
+ENDSUB
+
+EXPORT FUNC LIGHTED() AS BOOLEAN
+    RETURN lit
+ENDFUNC
+
+EXPORT FUNC OPENED() AS BOOLEAN
+    RETURN ajar
+ENDFUNC
+
+FUNC Modulo(a, b)
+    RETURN a - FLOOR(a / b) * b
+ENDFUNC
+
+' The tone of a covering, p pixels down from the ridge and q along it.
+FUNC Cover(kind$, p, q, salt) AS INTEGER
+    DIM row_no AS INTEGER
+    DIM f AS INTEGER
+    DIM g AS INTEGER
+    DIM c AS INTEGER
+    DIM t AS INTEGER = 3
+    DIM h AS DOUBLE
+    IF kind$ = "tile" THEN
+        row_no = FLOOR(p / 5)
+        f = p - row_no * 5
+        c = FLOOR((q + (row_no BAND 1) * 3) / 6)
+        g = q + (row_no BAND 1) * 3 - c * 6
+        h = TK.GRAIN(c, row_no, salt)
+        IF f = 0 THEN t = 1
+        IF f = 1 THEN t = 2
+        IF f = 4 THEN t = 4
+        IF f = 4 ANDALSO (g = 0 ORELSE g = 5) THEN t = 1
+        IF g = 5 ANDALSO f < 4 THEN t = MAX([1, t - 1])
+        IF g = 1 ANDALSO f > 1 THEN t = 4
+        IF f > 0 ANDALSO f < 4 THEN t = t + IIF(h > 0.88, 1, 0) - IIF(h < 0.14, 1, 0)
+        RETURN t
+    ENDIF
+    IF kind$ = "shingle" THEN
+        row_no = FLOOR(p / 6)
+        f = p - row_no * 6
+        c = FLOOR((q + (row_no * 5) MOD 7) / 7)
+        g = q + (row_no * 5) MOD 7 - c * 7
+        h = TK.GRAIN(c, row_no, salt)
+        t = IIF(h > 0.7, 4, IIF(h > 0.3, 3, 2))
+        IF f = 0 THEN t = 1
+        IF f = 5 THEN t = t + IIF(h > 0.5, 0, 1)
+        IF f = 5 ANDALSO h < 0.2 THEN t = 1
+        IF g = 6 THEN t = 1
+        IF g = 3 ANDALSO f > 1 ANDALSO f < 5 ANDALSO h > 0.4 THEN t = t - 1
+        RETURN CLAMP(t, 0, 5)
+    ENDIF
+    IF kind$ = "slate" THEN
+        row_no = FLOOR(p / 4)
+        f = p - row_no * 4
+        c = FLOOR((q + (row_no BAND 1) * 4) / 8)
+        g = q + (row_no BAND 1) * 4 - c * 8
+        h = TK.GRAIN(c, row_no, salt)
+        t = IIF(h > 0.75, 3, 2)
+        IF f = 0 THEN t = 1
+        IF f = 3 THEN t = t + 1
+        IF g = 7 THEN t = 1
+        IF f = 2 ANDALSO g < 3 ANDALSO h > 0.5 THEN t = t + 1
+        RETURN CLAMP(t, 0, 5)
+    ENDIF
+    IF kind$ = "thatch" THEN
+        DIM ragged AS INTEGER = INT(TK.GRAIN(q, 1, salt) * 4)
+        row_no = FLOOR((p + ragged) / 13)
+        f = p + ragged - row_no * 13
+        h = TK.GRAIN(q, INT(p / 5), salt)
+        t = 3 + IIF(h > 0.7, 1, 0) - IIF(h < 0.3, 1, 0)
+        IF f < 2 THEN t = 1
+        IF f = 2 THEN t = 2
+        IF f > 9 ANDALSO h > 0.4 THEN t = 4
+        RETURN t
+    ENDIF
+    ' boards that run down the slope
+    c = FLOOR(q / 6)
+    g = q - c * 6
+    h = TK.GRAIN(c, INT(p / 17 + c * 0.4), salt)
+    t = IIF(h > 0.6, 3, 2)
+    IF g = 0 THEN t = t + 1
+    IF g = 5 THEN t = 1
+    IF TK.GRAIN(q, INT(p / 4), 3) > 0.9 THEN t = t - 1
+    RETURN CLAMP(t, 0, 5)
+ENDFUNC
+
+' A roof seen from the front; slant how many pixels each side draws in for a
+' row towards the ridge.
+EXPORT SUB ROOF(kind$, x, y, w, h, ramp, slant, salt)
+    DIM r AS INTEGER
+    DIM k AS INTEGER
+    DIM cut AS INTEGER
+    FOR r = 0 TO h - 1
+        cut = INT((h - 1 - r) * slant)
+        FOR k = cut TO w - 1 - cut
+            DIM t AS INTEGER = Cover(kind$, r, k, salt)
+            IF k - cut < 2 THEN t = t + 1
+            IF w - 1 - cut - k < 3 THEN t = t - 1
+            IF kind$ = "thatch" ANDALSO r > h - 1 - INT(TK.GRAIN(k, 7, salt) * 4) THEN CONTINUEFOR
+            TK.DOT(x + k, y + r, ramp[CLAMP(t, 0, 5)])
+        NEXT k
+    NEXT r
+    cut = INT((h - 1) * slant)
+    IF kind$ = "thatch" THEN
+        ' the ridge is sewn on with twigs
+        FOR k = cut - 1 TO w - cut
+            FOR r = -2 TO 6 + (k BAND 1)
+                DIM q AS INTEGER = Modulo(k, 8)
+                DIM tone AS INTEGER = IIF(r < 0, 5, 4) - IIF(r > 4, 2, 0)
+                IF q = r + 1 ORELSE q = 7 - r THEN tone = 1
+                TK.DOT(x + k, y + r, ramp[tone])
+            NEXT r
+        NEXT k
+    ELSE
+        FOR k = cut - 1 TO w - cut
+            DIM m AS INTEGER = Modulo(k - cut, 7)
+            TK.DOT(x + k, y - 1, ramp[IIF(m = 6, 2, 5)])
+            TK.DOT(x + k, y, ramp[IIF(m = 6, 1, 4)])
+            TK.DOT(x + k, y + 1, ramp[IIF(m = 6, 1, 3)])
+            TK.DOT(x + k, y + 2, ramp[1])
+        NEXT k
+        ' the board under the eaves
+        TK.BAR(x, y + h, w, 2, wood[1])
+        TK.BAR(x, y + h, w, 1, wood[3])
+    ENDIF
+ENDSUB
+
+' The roof of a house whose gable looks at us: both slopes, deep pixels back.
+' cx is the ridge, peak the row of its front end, half the width of a side.
+EXPORT SUB GABLEROOF(kind$, cx, peak, half, fall, deep, ramp, salt)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    FOR x = -half TO half
+        DIM front AS DOUBLE = peak + ABS(x) * fall / half
+        FOR y = ROUND(front - deep) TO ROUND(front)
+            DIM t AS INTEGER = Cover(kind$, ABS(x) * SQR(1 + (fall / half) ^ 2) * 0.9, y - ROUND(front - deep), salt)
+            IF x > 0 THEN t = t - 1
+            IF ABS(x) < 1 THEN t = 5
+            TK.DOT(cx + x, y, ramp[CLAMP(t, 0, 5)])
+        NEXT y
+        ' the verge board along the gable
+        TK.DOT(cx + x, ROUND(front), wood[4])
+        TK.DOT(cx + x, ROUND(front) + 1, wood[3])
+        TK.DOT(cx + x, ROUND(front) + 2, wood[2])
+        TK.DOT(cx + x, ROUND(front) + 3, wood[1])
+    NEXT x
+ENDSUB
+
+' The wall under a gable, up to the slopes.
+EXPORT SUB GABLEWALL(kind$, cx, peak, half, fall, foot, ramp, salt)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    FOR x = -half + 3 TO half - 3
+        DIM top AS INTEGER = ROUND(peak + ABS(x) * fall / half) + 2
+        FOR y = top TO foot
+            DIM t AS INTEGER = WallTone(kind$, cx + x, y, salt)
+            IF y < top + 5 THEN t = t - 1
+            IF y < top + 3 THEN t = t - 1
+            TK.DOT(cx + x, y, ramp[CLAMP(t, 0, 5)])
+        NEXT y
+    NEXT x
+ENDSUB
+
+FUNC WallTone(kind$, x, y, salt) AS INTEGER
+    DIM h AS DOUBLE = TK.GRAIN(x, y, salt)
+    DIM row_no AS INTEGER
+    DIM g AS INTEGER
+    DIM f AS INTEGER
+    DIM c AS INTEGER
+    IF kind$ = "brick" THEN
+        row_no = INT(y / 4)
+        f = y MOD 4
+        c = INT((x + (row_no BAND 1) * 4) / 8)
+        g = (x + (row_no BAND 1) * 4) MOD 8
+        h = TK.GRAIN(c, row_no, salt)
+        IF f = 3 ORELSE g = 7 THEN RETURN 1
+        RETURN IIF(f = 0, 4, 3) - IIF(h < 0.25, 1, 0)
+    ENDIF
+    IF kind$ = "stone" THEN
+        row_no = INT(y / 7)
+        f = y MOD 7
+        DIM wide AS INTEGER = 9 + (row_no * 5) MOD 4
+        c = INT((x + row_no * 6) / wide)
+        g = (x + row_no * 6) MOD wide
+        h = TK.GRAIN(c, row_no, salt)
+        IF f = 6 ORELSE g = wide - 1 THEN RETURN 1
+        IF (f = 0 ORELSE f = 5) ANDALSO (g = 0 ORELSE g = wide - 2) THEN RETURN 1
+        RETURN IIF(f = 0 ORELSE g = 0, 4, 3) - IIF(h < 0.35, 1, 0) - IIF(f = 5, 1, 0)
+    ENDIF
+    IF kind$ = "log" THEN
+        f = y MOD 7
+        RETURN [4, 3, 3, 3, 2, 1, 0][f] - IIF(TK.GRAIN(INT(x / 6), y, salt) > 0.82, 1, 0)
+    ENDIF
+    IF kind$ = "board" THEN
+        g = x MOD 6
+        IF g = 5 THEN RETURN 1
+        RETURN IIF(g = 0, 4, 3) - IIF(TK.GRAIN(x, INT(y / 6), salt) > 0.8, 1, 0) - IIF(TK.GRAIN(INT(x / 6), 2, salt) > 0.6, 1, 0)
+    ENDIF
+    ' plaster with a few worn spots
+    IF TK.GRAIN(INT(x / 3), INT(y / 2), salt) > 0.93 THEN RETURN 3
+    RETURN 4
+ENDFUNC
+
+' A wall; its upper rows lie in the shadow of the eaves.
+EXPORT SUB WALL(kind$, x, y, w, h, ramp, salt)
+    DIM px AS INTEGER
+    DIM py AS INTEGER
+    FOR py = 0 TO h - 1
+        FOR px = 0 TO w - 1
+            DIM t AS INTEGER = WallTone(kind$, x + px, y + py, salt)
+            IF py < 6 THEN t = t - 1
+            IF py < 3 THEN t = t - 1
+            IF px > w - 4 THEN t = t - 1
+            TK.DOT(x + px, y + py, ramp[CLAMP(t, 0, 5)])
+        NEXT px
+    NEXT py
+ENDSUB
+
+' Stones along the foot of a wall, with grass and moss that grows up.
+EXPORT SUB FOOTING(x, y, w, h, salt)
+    DIM px AS INTEGER
+    DIM py AS INTEGER
+    FOR py = 0 TO h - 1
+        FOR px = 0 TO w - 1
+            DIM c AS INTEGER = INT((px + INT(py / 5) * 4) / 8)
+            DIM g AS INTEGER = (px + INT(py / 5) * 4) MOD 8
+            DIM f AS INTEGER = py MOD 5
+            DIM t AS INTEGER = IIF(f = 0, 4, 3) - IIF(TK.GRAIN(c, INT(py / 5), salt) < 0.4, 1, 0)
+            IF g = 7 ORELSE f = 4 THEN t = 1
+            TK.DOT(x + px, y + py, ash[t])
+        NEXT px
+    NEXT py
+    FOR px = 0 TO w - 1
+        DIM up AS INTEGER = INT(TK.GRAIN(INT(px / 2), 3, salt) * 4.5) - 1
+        IF up > 0 THEN TK.BAR(x + px, y + h - up, 1, up, grass[IIF(px BAND 1, 1, 3)])
+    NEXT px
+ENDSUB
+
+EXPORT SUB WEEDS(x, y, w, salt)
+    DIM px AS INTEGER
+    FOR px = 0 TO w - 1
+        DIM up AS INTEGER = INT(TK.GRAIN(INT(px / 2), 5, salt) * 5) - 1
+        IF up > 0 THEN TK.BAR(x + px, y - up, 1, up, grass[IIF(px BAND 1, 1, 3)])
+    NEXT px
+ENDSUB
+
+' Beams of a timbered wall: posts at xs, rails at ys, struts as [x0, y0, x1, y1].
+EXPORT SUB TIMBER(x, y, w, h, xs, ys, struts, ramp)
+    DIM k AS INTEGER
+    DIM one AS ARRAY
+    FOR EACH one IN struts
+        TK.BEAM(x + one[0], y + one[1], x + one[2], y + one[3], 3, ramp, 2)
+    NEXT
+    FOR EACH k IN ys
+        TK.BAR(x, y + k, w, 3, ramp[2])
+        TK.BAR(x, y + k, w, 1, ramp[3])
+        TK.BAR(x, y + k + 2, w, 1, ramp[1])
+    NEXT
+    FOR EACH k IN xs
+        TK.BAR(x + k, y, 3, h, ramp[2])
+        TK.BAR(x + k, y, 1, h, ramp[3])
+        TK.BAR(x + k + 2, y, 1, h, ramp[1])
+        FOR EACH one IN ys
+            TK.DOT(x + k + 1, y + one + 1, ramp[4])
+        NEXT
+    NEXT
+ENDSUB
+
+' form is {"shutters": ramp, "box": petals, "round": 1, "cat": 1, "curtain":
+' ramp, "frame": ramp}, all may be left out.
+EXPORT SUB PANE(x, y, w, h, form)
+    DIM frame AS ARRAY = form{"frame"} ?? cream
+    DIM k AS INTEGER
+    DIM px AS INTEGER
+    DIM py AS INTEGER
+    DIM curtain AS ARRAY = form{"curtain"} ?? []
+    IF MAP.EXISTS(form, "shutters") THEN
+        FOR EACH k IN [x - 6, x + w + 1]
+            TK.BLOCK(k, y - 1, 5, h + 2, form{"shutters"}, 3)
+            FOR py = y + 1 TO y + h - 2 STEP 2
+                TK.BAR(k + 1, py, 3, 1, form{"shutters"}[2])
+            NEXT py
+        NEXT
+    ENDIF
+    TK.BAR(x - 1, y - 1, w + 2, h + 2, frame[1])
+    TK.BAR(x - 1, y - 1, w + 2, 1, frame[4])
+    TK.BAR(x - 1, y, 1, h, frame[3])
+    FOR py = 0 TO h - 1
+        FOR px = 0 TO w - 1
+            DIM c AS INTEGER
+            IF lit THEN
+                c = gold[IIF(py < 2, 2, IIF(px + py < w * 0.8, 4, 3))]
+                IF px = 0 ORELSE px = w - 1 THEN c = gold[2]
+            ELSE
+                DIM slope AS INTEGER = (px + py) MOD 9
+                c = blue[IIF(py < 2, 1, IIF(slope < 2, 4, IIF(slope = 3, 4, 2)))]
+                IF py > h * 0.6 ANDALSO slope > 3 THEN c = blue[3]
+            ENDIF
+            TK.DOT(x + px, y + py, c)
+        NEXT px
+    NEXT py
+    IF LEN(curtain) > 0 THEN
+        FOR py = 0 TO h - 2
+            DIM reach AS INTEGER = MAX([1, INT(w / 2 - 1 - py * 0.45)])
+            TK.BAR(x, y + py, reach, 1, curtain[IIF(lit, 4, 3)])
+            TK.BAR(x + w - reach, y + py, reach, 1, curtain[IIF(lit, 3, 2)])
+        NEXT py
+    ENDIF
+    IF MAP.EXISTS(form, "cat") THEN
+        TK.LETTERS(x + INT(w / 2) - 3, y + h - 7, ["n...n.", "nnnnn.", "nnnnn.", ".nnnnn", "nnnnnn", "nnnnnn"], {"n": night[IIF(lit, 0, 1)]})
+        TK.DOT(x + INT(w / 2) - 2, y + h - 5, gold[3])
+        TK.DOT(x + INT(w / 2), y + h - 5, gold[3])
+    ENDIF
+    TK.BAR(x + INT(w / 2), y, 1, h, frame[3])
+    IF h > 9 THEN TK.BAR(x, y + INT(h / 2) - 1, w, 1, frame[3])
+    IF MAP.EXISTS(form, "round") THEN
+        FOR k = 0 TO 2
+            TK.BAR(x - 1, y - 1 + k, 3 - k, 1, frame[2])
+            TK.BAR(x + w - 2 + k, y - 1 + k, 3 - k, 1, frame[2])
+        NEXT k
+    ENDIF
+    TK.BAR(x - 2, y + h, w + 4, 2, frame[4])
+    TK.BAR(x - 2, y + h + 1, w + 4, 1, frame[2])
+    TK.BAR(x - 1, y + h + 2, w + 2, 1, frame[0])
+    IF MAP.EXISTS(form, "box") THEN
+        DIM petals AS ARRAY = form{"box"}
+        TK.BLOCK(x - 3, y + h + 1, w + 6, 5, wood, 2)
+        FOR px = -3 TO w + 2
+            DIM up AS INTEGER = 1 + INT(TK.GRAIN(px, x, 6) * 3)
+            TK.BAR(x + px, y + h + 1 - up, 1, up + 1, leaf[IIF(px BAND 1, 3, 4)])
+        NEXT px
+        FOR px = -2 TO w STEP 3
+            py = y + h - 2 + INT(TK.GRAIN(px, y, 7) * 2)
+            TK.BAR(x + px, py, 2, 2, petals[3])
+            TK.DOT(x + px, py, petals[4])
+        NEXT px
+        ' some hang over the edge
+        FOR px = -1 TO w STEP 4
+            TK.DOT(x + px, y + h + 3, leaf[4])
+            TK.DOT(x + px, y + h + 4, petals[3])
+        NEXT px
+    ENDIF
+ENDSUB
+
+' A door 20 wide with a step; form is {"ramp", "round", "glass", "wide",
+' "high", "heart"}.
+EXPORT SUB ENTRANCE(x, foot, form)
+    DIM ramp AS ARRAY = form{"ramp"} ?? wood
+    DIM w AS INTEGER = form{"wide"} ?? 20
+    DIM h AS INTEGER = form{"high"} ?? 34
+    DIM y AS INTEGER = foot - h + 1
+    DIM px AS INTEGER
+    DIM py AS INTEGER
+    DIM bow AS BOOLEAN = MAP.EXISTS(form, "round")
+    DIM frame AS ARRAY = form{"frame"} ?? stone
+    FOR py = -3 TO h - 1
+        FOR px = -3 TO w + 2
+            DIM inside AS BOOLEAN = px >= 0 ANDALSO px < w ANDALSO py >= 0
+            IF bow ANDALSO py < w / 2 THEN
+                DIM far AS DOUBLE = SQR((px + 0.5 - w / 2) ^ 2 + (py + 0.5 - w / 2) ^ 2)
+                inside = far < w / 2
+                IF far > w / 2 + 3 THEN CONTINUEFOR
+            ENDIF
+            IF NOT inside THEN
+                DIM t AS INTEGER = IIF(px < 0 ORELSE py < 0, 4, 2)
+                IF INT((px + py + 30) / 5) MOD 3 = 0 THEN t = t - 1
+                TK.DOT(x + px, y + py, frame[t])
+            ELSEIF ajar THEN
+                TK.DOT(x + px, y + py, IIF(py > h - 6 ANDALSO px > 4, gold[IIF(lit, 2, 1)], night[IIF(px < 7, 0, 1)]))
+                IF px < 5 THEN TK.DOT(x + px, y + py, ramp[[4, 3, 3, 2, 1][px]])
+            ELSE
+                DIM tone AS INTEGER = IIF(px MOD 5 = 4, 1, IIF(px MOD 5 = 0, 4, 3))
+                IF py < 2 THEN tone = 1
+                IF px > w - 3 THEN tone = MAX([1, tone - 1])
+                IF TK.GRAIN(px, INT(py / 5), 8) > 0.85 THEN tone = tone - 1
+                TK.DOT(x + px, y + py, ramp[CLAMP(tone, 0, 5)])
+            ENDIF
+        NEXT px
+    NEXT py
+    IF NOT ajar THEN
+        FOR EACH py IN [INT(h * 0.3), h - 8]
+            TK.BAR(x + 1, y + py, w - 6, 2, stone[1])
+            TK.BAR(x + 1, y + py, w - 6, 1, stone[3])
+        NEXT
+        TK.BAR(x + w - 5, y + INT(h * 0.55), 2, 3, gold[3])
+        TK.DOT(x + w - 4, y + INT(h * 0.55) + 2, gold[1])
+        IF MAP.EXISTS(form, "glass") THEN
+            TK.BAR(x + 5, y + 5, w - 10, 9, ramp[0])
+            TK.BAR(x + 6, y + 6, w - 12, 7, IIF(lit, gold[4], blue[3]))
+            TK.STROKE(x + 7, y + 11, x + 11, y + 7, IIF(lit, gold[3], blue[5]))
+            TK.BAR(x + INT(w / 2), y + 6, 1, 7, ramp[1])
+        ENDIF
+        IF MAP.EXISTS(form, "heart") THEN TK.LETTERS(x + INT(w / 2) - 3, y + 6, ["n.n", "nnn", ".n."], {"n": night[0]})
+    ENDIF
+    ' the step
+    TK.BAR(x - 5, foot + 1, w + 10, 2, ash[4])
+    TK.BAR(x - 5, foot + 3, w + 10, 2, ash[2])
+    TK.BAR(x - 5, foot + 4, w + 10, 1, ash[1])
+ENDSUB
+
+EXPORT SUB CHIMNEY(x, y, w, h, ramp)
+    DIM px AS INTEGER
+    DIM py AS INTEGER
+    FOR py = 0 TO h - 1
+        FOR px = 0 TO w - 1
+            DIM t AS INTEGER = WallTone("brick", px, py, 3)
+            IF px > w * 0.65 THEN t = MAX([0, t - 1])
+            TK.DOT(x + px, y + py, ramp[t])
+        NEXT px
+    NEXT py
+    TK.BLOCK(x - 2, y - 3, w + 4, 4, ash, 3)
+    TK.BAR(x + 2, y - 5, w - 4, 2, red[1])
+    TK.BAR(x + 2, y - 5, 2, 2, red[3])
+    TK.BAR(x + w, y + 2, 2, h - 2, night[2])
+ENDSUB
+
+' Ivy that climbs from the foot of a wall, thinner towards the top.
+EXPORT SUB IVY(x, foot, w, h, salt)
+    DIM k AS INTEGER
+    DIM px AS INTEGER
+    FOR px = 0 TO w - 1 STEP 3
+        DIM up AS INTEGER = INT(h * (0.45 + 0.55 * TK.GRAIN(px, 2, salt)) * (1 - ABS(px - w * 0.4) / w))
+        FOR k = 0 TO up STEP 3
+            DIM lx AS INTEGER = x + px + INT(TK.GRAIN(px, k, salt) * 3)
+            DIM t AS INTEGER = IIF(TK.GRAIN(k, px, salt) > 0.5, 1, 0)
+            TK.LETTERS(lx, foot - k - 2, IIF(t = 1, [".4.", "433", ".21"], ["33.", "322", "11."]), TK.LEGEND(leaf))
+        NEXT k
+    NEXT px
+ENDSUB
+
+' A board on an iron arm; the picture on it by name.
+EXPORT SUB SIGNBOARD(x, y, motif$)
+    TK.BAR(x, y, 17, 2, stone[1])
+    TK.BAR(x, y, 17, 1, stone[3])
+    TK.STROKE(x, y + 5, x + 5, y + 1, stone[1])
+    TK.BAR(x + 4, y + 2, 1, 3, stone[2])
+    TK.BAR(x + 14, y + 2, 1, 3, stone[2])
+    TK.BLOCK(x + 2, y + 4, 15, 14, wood, 3)
+    TK.BAR(x + 4, y + 6, 11, 10, cream[4])
+    TK.BAR(x + 4, y + 6, 11, 1, cream[2])
+    TK.LETTERS(x + 4, y + 6, Motif(motif$), TK.LEGEND(wood))
+ENDSUB
+
+EXPORT FUNC Motif(name$) AS ARRAY
+    IF name$ = "coin" THEN RETURN ["...........", "....ggg....", "...gyygg...", "..gyGGygG..", "..ggGgggG..", "..ggGGggG..", "..gggGggG..", "...gGGgG...", "....GGG....", "..........."]
+    IF name$ = "loaf" THEN RETURN ["...........", "...........", "...3444....", "..344444b..", ".34b4b44b2.", ".344b4b442.", ".333333322.", "..2222222..", "...........", "..........."]
+    IF name$ = "ledger" THEN RETURN ["...........", "..rrrrrrr..", "..rwwwwwR..", "..rwSSSwR..", "..rwwwwwR..", "..rwSSwwR..", "..rwwwwwR..", "..rRRRRRR..", "..wwwwwww..", "..........."]
+    IF name$ = "carrot" THEN RETURN ["......l.l..", ".....lLl...", "......oLl..", ".....ooo...", "....oooO...", "...oooO....", "..oooO.....", "..ooO......", ".oO........", "..........."]
+    IF name$ = "wheat" THEN RETURN ["....g......", "...ggg.g...", "...ygyggg..", "....g.ygy..", "...ygy.g...", "....gyygy..", "....g..g...", ".....Gg....", ".....G.....", "....G......"]
+    IF name$ = "paw" THEN RETURN ["...........", "...b..b....", "..bb..bb...", ".b......b..", ".bb.bb.bb..", "...bbbb....", "..bbbbbb...", "..bbbbbb...", "...b..b....", "..........."]
+    IF name$ = "arrow" THEN RETURN ["...........", "......b....", "......bb...", "..bbbbbbb..", "..bbbbbbbb.", "..bbbbbbb..", "......bb...", "......b....", "...........", "..........."]
+    RETURN ["..........."]
+ENDFUNC
+
+' A striped awning with a scalloped edge.
+EXPORT SUB AWNING(x, y, w, h, ramp)
+    DIM px AS INTEGER
+    DIM py AS INTEGER
+    FOR py = 0 TO h + 3
+        FOR px = 0 TO w - 1
+            DIM stripe AS INTEGER = INT(px / 7)
+            DIM f AS INTEGER = px MOD 7
+            IF py > h ANDALSO (f = 0 ORELSE f = 6) THEN CONTINUEFOR
+            IF py > h + 2 ANDALSO (f < 2 ORELSE f > 4) THEN CONTINUEFOR
+            DIM t AS INTEGER = IIF(py < 2, 5, IIF(py < h * 0.5, 4, 3)) - IIF(py >= h, 1, 0)
+            IF py = h THEN t = 2
+            TK.DOT(x + px, y + py, IIF(stripe BAND 1, cream[CLAMP(t + 1, 0, 5)], ramp[CLAMP(t, 0, 5)]))
+        NEXT px
+    NEXT py
+    TK.DIMMED(x + 1, y + h + 4, w - 2, 3, 1)
+ENDSUB
+
+' A lantern on the wall.
+EXPORT SUB WALLLAMP(x, y)
+    TK.BAR(x, y, 5, 1, night[2])
+    TK.LETTERS(x, y + 1, ["..n..", ".nnn.", "nhhhn", "nhhhn", "nhhhn", ".nnn."], {"n": night[1], "h": IIF(lit, gold[4], gold[2])})
+    IF lit THEN TK.DOT(x + 2, y + 4, gold[5])
+ENDSUB
+
+' Cracks and bare spots in a wall.
+EXPORT SUB CRACK(x, y, ramp)
+    TK.STROKE(x, y, x + 3, y + 4, ramp[2])
+    TK.STROKE(x + 3, y + 4, x + 2, y + 8, ramp[2])
+    TK.STROKE(x + 3, y + 4, x + 6, y + 6, ramp[2])
+ENDSUB
+
+' Moss on the lower courses of a roof.
+EXPORT SUB MOSS(x, y, w, salt)
+    DIM px AS INTEGER
+    DIM py AS INTEGER
+    FOR px = 0 TO w - 1
+        DIM up AS DOUBLE = (SIN(px * 0.35 + salt) + SIN(px * 0.13 + salt * 2)) * 2.4 + TK.GRAIN(px, 1, salt) * 2
+        FOR py = 0 TO up
+            IF TK.AT(x + px, y - py) > 1 THEN TK.DOT(x + px, y - py, grass[IIF(py > up - 1.5, 4, IIF(py = 0, 1, 2))])
+        NEXT py
+    NEXT px
+ENDSUB
