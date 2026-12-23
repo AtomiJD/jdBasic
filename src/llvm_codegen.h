@@ -1279,10 +1279,37 @@ private:
     std::unordered_set<std::string> udt_free_locals;
     std::unordered_set<std::string> udt_types_leaking_this;
     void scan_udt_this(const std::vector<StmtPtr>& program);
+    // owners[b], when given, is the FUNC, SUB or method bodies[b] belongs to.
     std::unordered_set<std::string> udt_free_candidates(
-        const std::vector<const std::vector<StmtPtr>*>& bodies);
+        const std::vector<const std::vector<StmtPtr>*>& bodies,
+        const std::vector<const Stmt*>* owners = nullptr);
     void emit_udt_free(LLVMValueRef slot_ptr, const std::string& type_name);
     void emit_udt_free_locals();
+    // FUNCs AS a TYPE (in capitals, with that TYPE) whose every answer is an
+    // instance made for the caller alone, so the receiver owns it.
+    std::unordered_map<std::string, std::string> fresh_udt_answers;
+    // The FUNCs and SUBs of the program by their name in capitals.
+    std::unordered_map<std::string, const Stmt*> udt_fn_stmts;
+    // The main program's udt_free_locals: globals a FUNC or SUB writes.
+    std::unordered_set<std::string> main_udt_free_locals;
+    std::unordered_set<std::string> udt_method_receivers;
+    void scan_udt_method_receivers(const std::vector<StmtPtr>& program);
+    // While a user call's arguments are generated: the argument calls whose
+    // fresh answer the callee only reads, and the slot each answer goes to.
+    std::unordered_map<const Expr*, LLVMValueRef>* udt_temp_args = nullptr;
+    void scan_fresh_udt_answers(const std::vector<StmtPtr>& program);
+    bool answers_fresh_udt(const Stmt& fn);
+    // The TYPE of the instance a call of such a FUNC answers; empty otherwise.
+    std::string fresh_udt_answer(const Expr& e) const;
+    bool udt_param_kept(const std::string& fn, size_t i, const std::string& type_name);
+    bool udt_field_is_number(const std::string& type_name, const std::string& field) const;
+    LLVMValueRef udt_answer_ptr(const TypedValue& v);
+    // An instance nobody else holds: SUB DISPOSE runs on it and it is freed
+    // at the next drain outside every FUNC. A null pointer is left alone.
+    void emit_udt_release(LLVMValueRef obj, const std::string& type_name);
+    // A variable whose instance the current frame (or, for a global written
+    // in a FUNC or SUB, the main program) owns and frees.
+    bool owns_udt_slot(const std::string& var);
     LLVMValueRef fresh_udt_instance(const std::string& type_name);
     // The zero of its declared kind a FUNC answers without a value, in the
     // FUNC's return type: at its end, at a bare RETURN and at EXITFUNC. Not

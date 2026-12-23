@@ -6900,16 +6900,25 @@ void LLVMCodegen::codegen_program(const std::vector<StmtPtr>& program) {
             register_udt_fields(*stmt);
     }
     scan_udt_this(program);
+    scan_fresh_udt_answers(program);
+    scan_udt_method_receivers(program);
     {
         std::vector<const std::vector<StmtPtr>*> bodies = { &program };
+        std::vector<const Stmt*> owners = { nullptr };
         for (auto& s : program)
             if (s && (s->kind == StmtKind::FUNCTION || s->kind == StmtKind::SUB ||
                       s->kind == StmtKind::TYPE_DECL)) {
                 bodies.push_back(&s->body);
+                owners.push_back(s->kind == StmtKind::TYPE_DECL ? nullptr : s.get());
                 if (s->kind == StmtKind::TYPE_DECL)
-                    for (auto& m : s->body) if (m) bodies.push_back(&m->body);
+                    for (auto& m : s->body)
+                        if (m) {
+                            bodies.push_back(&m->body);
+                            owners.push_back(m.get());
+                        }
             }
-        udt_free_locals = udt_free_candidates(bodies);
+        udt_free_locals = udt_free_candidates(bodies, &owners);
+        main_udt_free_locals = udt_free_locals;
     }
 
     // Pre-scan DIM AS TypeName to know which variables are UDT objects
@@ -8197,11 +8206,27 @@ void LLVMCodegen::codegen_stmt(const Stmt& stmt) {
         case StmtKind::LET:
         case StmtKind::ASSIGN: {
             UdtWrite uw = udt_write_begin(stmt);
+            // A slot that owns its instance and takes a fresh one lets go of
+            // the one it held once the new one is in.
+            std::string fresh_type = stmt.expr && stmt.index_chain.empty()
+                ? fresh_udt_answer(*stmt.expr) : std::string();
+            LLVMValueRef owned_slot = nullptr, owned_old = nullptr;
+            if (!fresh_type.empty() && owns_udt_slot(stmt.var_name)) {
+                owned_slot = lookup_var(stmt.var_name)->alloca_val;
+                owned_old = LLVMBuildLoad2(builder, i8_ptr_type, owned_slot, "udt.owned.old");
+            }
             ScopedArrayJoin _array_join(this, stmt.var_name.find('.') == std::string::npos &&
                 takes_array_join(stmt.var_name) ? stmt.expr.get() : nullptr);
             if (!codegen_self_append(stmt)) codegen_let_or_assign(stmt);
             finish_pending_adopts();
             udt_write_end(uw);
+            if (owned_old && !LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(builder))) {
+                LLVMValueRef now = LLVMBuildLoad2(builder, i8_ptr_type, owned_slot, "udt.owned.now");
+                LLVMValueRef other = LLVMBuildICmp(builder, LLVMIntNE, owned_old, now, "udt.owned.other");
+                LLVMValueRef gone = LLVMBuildSelect(builder, other, owned_old,
+                                                    LLVMConstNull(i8_ptr_type), "udt.owned.gone");
+                emit_udt_release(gone, fresh_type);
+            }
             break;
         }
         case StmtKind::DIM:
@@ -8253,6 +8278,10 @@ void LLVMCodegen::codegen_stmt(const Stmt& stmt) {
             }
             if (stmt.expr) {
                 TypedValue unused = codegen_expr(*stmt.expr);
+                // A fresh instance nobody takes goes here.
+                std::string fresh = fresh_udt_answer(*stmt.expr);
+                if (!fresh.empty() && !LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(builder)))
+                    if (LLVMValueRef p = udt_answer_ptr(unused)) emit_udt_release(p, fresh);
                 // A text the call handed over and nobody takes goes here.
                 if (!std::getenv("JDB_NO_STROWN")) {
                     if (unused.tag == JD_TAG_STR && unused.owned &&
@@ -9089,12 +9118,25 @@ static bool udt_bare_in_expr(const Expr& e, const std::string& n,
     return false;
 }
 
+// The FUNC a plain call names, in capitals, when the set holds it.
+static bool calls_one_of(const Expr* e, const std::unordered_set<std::string>* funcs) {
+    return funcs && e && e->kind == ExprKind::CALL && funcs->count(upper_name(e->func_name));
+}
+
 // skip_overwrites: a plain write to n (n = v) gives n another instance and
-// does not hand on the one it held.
+// does not hand on the one it held. fresh_calls: the FUNCs (in capitals)
+// whose answer is an instance nobody else holds; a plain write of one of
+// their answers to n hands nothing on either. own_return: RETURN n hands n
+// to the caller, which becomes its only holder.
 static bool udt_bare_in_stmt(const Stmt& s, const std::string& n, bool skip_dims,
                              const std::unordered_set<std::string>* text_fields = nullptr,
-                             bool skip_overwrites = false) {
+                             bool skip_overwrites = false,
+                             const std::unordered_set<std::string>* fresh_calls = nullptr,
+                             bool own_return = false) {
     auto ex = [&](const ExprPtr& e) { return e && udt_bare_in_expr(*e, n, text_fields); };
+    if (own_return && s.kind == StmtKind::RETURN && s.expr &&
+        s.expr->kind == ExprKind::VARIABLE && s.expr->str_val == n)
+        return false;
     // A text field answered or stored into a cell or a field as it is
     // outlives the instance; a variable takes a copy of it.
     bool plain_target = (s.kind == StmtKind::LET || s.kind == StmtKind::ASSIGN ||
@@ -9107,7 +9149,8 @@ static bool udt_bare_in_stmt(const Stmt& s, const std::string& n, bool skip_dims
     if (s.var_name == n) {
         bool its_dim = s.kind == StmtKind::DIM && skip_dims;
         bool field_write = s.kind == StmtKind::INDEX_ASSIGN;
-        bool overwrite = skip_overwrites && s.index_chain.empty() &&
+        bool overwrite = (skip_overwrites || calls_one_of(s.expr.get(), fresh_calls)) &&
+                         s.index_chain.empty() &&
                          (s.kind == StmtKind::LET || s.kind == StmtKind::ASSIGN);
         if (!its_dim && !field_write && !overwrite) return true;
     }
@@ -9125,11 +9168,11 @@ static bool udt_bare_in_stmt(const Stmt& s, const std::string& n, bool skip_dims
     for (auto& br : s.branches) {
         if (ex(br.condition)) return true;
         for (auto& lab : br.case_labels) if (ex(lab.first) || ex(lab.second)) return true;
-        for (auto& b : br.body) if (b && udt_bare_in_stmt(*b, n, skip_dims, text_fields, skip_overwrites)) return true;
+        for (auto& b : br.body) if (b && udt_bare_in_stmt(*b, n, skip_dims, text_fields, skip_overwrites, fresh_calls, own_return)) return true;
     }
-    for (auto& b : s.body)           if (b && udt_bare_in_stmt(*b, n, skip_dims, text_fields, skip_overwrites)) return true;
-    for (auto& c : s.catch_body())   if (c && udt_bare_in_stmt(*c, n, skip_dims, text_fields, skip_overwrites)) return true;
-    for (auto& f : s.finally_body()) if (f && udt_bare_in_stmt(*f, n, skip_dims, text_fields, skip_overwrites)) return true;
+    for (auto& b : s.body)           if (b && udt_bare_in_stmt(*b, n, skip_dims, text_fields, skip_overwrites, fresh_calls, own_return)) return true;
+    for (auto& c : s.catch_body())   if (c && udt_bare_in_stmt(*c, n, skip_dims, text_fields, skip_overwrites, fresh_calls, own_return)) return true;
+    for (auto& f : s.finally_body()) if (f && udt_bare_in_stmt(*f, n, skip_dims, text_fields, skip_overwrites, fresh_calls, own_return)) return true;
     return false;
 }
 
@@ -9147,15 +9190,18 @@ void LLVMCodegen::scan_udt_this(const std::vector<StmtPtr>& program) {
 // bodies[0] is the frame's own code; every body is searched for a use
 // that lets the instance out.
 std::unordered_set<std::string> LLVMCodegen::udt_free_candidates(
-    const std::vector<const std::vector<StmtPtr>*>& bodies) {
+    const std::vector<const std::vector<StmtPtr>*>& bodies,
+    const std::vector<const Stmt*>* owners) {
     std::unordered_map<std::string, std::string> found;
     std::unordered_set<std::string> mixed;
     std::function<void(const Stmt&)> collect = [&](const Stmt& s) {
         if (s.kind == StmtKind::FUNCTION || s.kind == StmtKind::SUB ||
             s.kind == StmtKind::TYPE_DECL) return;
         if (s.kind == StmtKind::DIM && !s.var_name.empty()) {
-            // A DIM with a value holds an instance made elsewhere.
-            bool udt = !s.label.empty() && udt_types.count(s.label) && !s.expr;
+            // A DIM with a value holds an instance made elsewhere, unless the
+            // value is the answer of a FUNC that made it for its caller.
+            bool udt = !s.label.empty() && udt_types.count(s.label) &&
+                       (!s.expr || fresh_udt_answer(*s.expr) == s.label);
             auto it = found.find(s.var_name);
             if (!udt) mixed.insert(s.var_name);
             else if (it != found.end() && it->second != s.label) mixed.insert(s.var_name);
@@ -9174,10 +9220,28 @@ std::unordered_set<std::string> LLVMCodegen::udt_free_candidates(
         auto uit = udt_types.find(type);
         if (uit != udt_types.end())
             for (auto& f : uit->second) if (f.is_string) text_fields.insert(f.name);
+        std::unordered_set<std::string> fresh_calls;
+        for (auto& [fn, answer_type] : fresh_udt_answers)
+            if (answer_type == type) fresh_calls.insert(fn);
         bool bare = false;
-        for (size_t b = 0; b < bodies.size() && !bare; b++)
-            for (auto& s : *bodies[b])
-                if (s && udt_bare_in_stmt(*s, name, b == 0, &text_fields)) { bare = true; break; }
+        for (size_t b = 0; b < bodies.size() && !bare; b++) {
+            // A parameter of the same name is what the name means in its body.
+            const Stmt* owner = owners && b < owners->size() ? (*owners)[b] : nullptr;
+            bool shadowed = false;
+            if (owner && b > 0)
+                for (auto& p : owner->params()) if (p.name == name) shadowed = true;
+            if (shadowed) continue;
+            for (auto& s : *bodies[b]) {
+                // The FUNCs, SUBs and methods are searched as bodies of their own.
+                if (owners && b == 0 && s && (s->kind == StmtKind::FUNCTION ||
+                    s->kind == StmtKind::SUB || s->kind == StmtKind::TYPE_DECL))
+                    continue;
+                if (s && udt_bare_in_stmt(*s, name, b == 0, &text_fields, false, &fresh_calls)) {
+                    bare = true;
+                    break;
+                }
+            }
+        }
         if (!bare) out.insert(name);
     }
     return out;
@@ -9309,6 +9373,11 @@ void LLVMCodegen::udt_write_end(const UdtWrite& w) {
 
 void LLVMCodegen::emit_udt_free(LLVMValueRef slot_ptr, const std::string& type_name) {
     LLVMValueRef obj = LLVMBuildLoad2(builder, i8_ptr_type, slot_ptr, "udt.old");
+    emit_udt_release(obj, type_name);
+    LLVMBuildStore(builder, LLVMConstNull(i8_ptr_type), slot_ptr);
+}
+
+void LLVMCodegen::emit_udt_release(LLVMValueRef obj, const std::string& type_name) {
     LLVMValueRef has = LLVMBuildICmp(builder, LLVMIntNE, obj,
                                      LLVMConstNull(i8_ptr_type), "udt.has");
     LLVMBasicBlockRef bb_free = LLVMAppendBasicBlockInContext(ctx, current_fn, "udt.free");
@@ -9324,9 +9393,183 @@ void LLVMCodegen::emit_udt_free(LLVMValueRef slot_ptr, const std::string& type_n
     auto& uf = runtime_funcs["__udt_free_later"];
     LLVMValueRef fargs[] = { obj };
     LLVMBuildCall2(builder, uf.fn_type, uf.fn, fargs, 1, "");
-    LLVMBuildStore(builder, LLVMConstNull(i8_ptr_type), slot_ptr);
     LLVMBuildBr(builder, bb_done);
     LLVMPositionBuilderAtEnd(builder, bb_done);
+}
+
+// A FUNC AS a TYPE whose every answer is made for its caller alone: a local
+// DIMmed in it as that TYPE and otherwise used only for its members and
+// methods, the zero instance of a RETURN without a value and of the end, or
+// the answer of another such FUNC.
+void LLVMCodegen::scan_fresh_udt_answers(const std::vector<StmtPtr>& program) {
+    fresh_udt_answers.clear();
+    udt_fn_stmts.clear();
+    std::vector<const Stmt*> funcs;
+    for (auto& s : program) {
+        if (!s || (s->kind != StmtKind::FUNCTION && s->kind != StmtKind::SUB)) continue;
+        udt_fn_stmts[upper_name(s->func_name)] = s.get();
+        const std::string& t = s->return_udt();
+        if (s->kind == StmtKind::FUNCTION && !s->declares_variant && !s->is_async_func &&
+            !t.empty() && udt_types.count(t) && !udt_types_leaking_this.count(t))
+            funcs.push_back(s.get());
+    }
+    for (bool grew = true; grew; ) {
+        grew = false;
+        for (const Stmt* f : funcs) {
+            std::string key = upper_name(f->func_name);
+            if (fresh_udt_answers.count(key) || !answers_fresh_udt(*f)) continue;
+            fresh_udt_answers[key] = f->return_udt();
+            grew = true;
+        }
+    }
+}
+
+bool LLVMCodegen::answers_fresh_udt(const Stmt& fn) {
+    const std::string& type = fn.return_udt();
+    std::unordered_set<std::string> text_fields, fresh_calls, params;
+    if (auto uit = udt_types.find(type); uit != udt_types.end())
+        for (auto& f : uit->second) if (f.is_string) text_fields.insert(f.name);
+    for (auto& [f, t] : fresh_udt_answers) if (t == type) fresh_calls.insert(f);
+    for (auto& p : fn.params()) params.insert(p.name);
+    std::string own_name = upper_name(fn.func_name);
+    // Per local: whether every DIM of it makes an instance of the TYPE.
+    std::unordered_map<std::string, bool> made;
+    std::vector<const Expr*> answers;
+    bool ok = true;
+    std::function<void(const Stmt&)> walk = [&](const Stmt& s) {
+        if (s.kind == StmtKind::FUNCTION || s.kind == StmtKind::SUB ||
+            s.kind == StmtKind::TYPE_DECL) return;
+        if (s.kind == StmtKind::DIM && !s.var_name.empty()) {
+            bool mine = s.label == type && (!s.expr || calls_one_of(s.expr.get(), &fresh_calls));
+            auto it = made.find(s.var_name);
+            made[s.var_name] = (it == made.end() || it->second) && mine;
+        }
+        if (s.kind == StmtKind::RETURN && s.expr) answers.push_back(s.expr.get());
+        if ((s.kind == StmtKind::LET || s.kind == StmtKind::ASSIGN) &&
+            upper_name(s.var_name) == own_name)
+            ok = false;
+        for (auto& br : s.branches) for (auto& b : br.body) if (b) walk(*b);
+        for (auto& b : s.body)           if (b) walk(*b);
+        for (auto& c : s.catch_body())   if (c) walk(*c);
+        for (auto& f : s.finally_body()) if (f) walk(*f);
+    };
+    for (auto& s : fn.body) if (s) walk(*s);
+    if (!ok) return false;
+    for (const Expr* a : answers) {
+        if (calls_one_of(a, &fresh_calls)) continue;
+        if (a->kind != ExprKind::VARIABLE || params.count(a->str_val)) return false;
+        auto it = made.find(a->str_val);
+        if (it == made.end() || !it->second) return false;
+        for (auto& s : fn.body)
+            if (s && udt_bare_in_stmt(*s, a->str_val, true, &text_fields, false, &fresh_calls, true))
+                return false;
+    }
+    return true;
+}
+
+std::string LLVMCodegen::fresh_udt_answer(const Expr& e) const {
+    if (e.kind != ExprKind::CALL) return std::string();
+    auto it = fresh_udt_answers.find(upper_name(e.func_name));
+    return it == fresh_udt_answers.end() ? std::string() : it->second;
+}
+
+// Whether the FUNC or SUB may keep the instance handed as its i-th
+// argument: it does unless that parameter, declared AS the TYPE, is only
+// used for its members and methods.
+bool LLVMCodegen::udt_param_kept(const std::string& fn, size_t i, const std::string& type_name) {
+    auto it = udt_fn_stmts.find(upper_name(fn));
+    if (it == udt_fn_stmts.end() || it->second->is_async_func) return true;
+    const auto& params = it->second->params();
+    if (i >= params.size() || params[i].type_name != type_name ||
+        udt_types_leaking_this.count(type_name))
+        return true;
+    std::unordered_set<std::string> text_fields;
+    if (auto uit = udt_types.find(type_name); uit != udt_types.end())
+        for (auto& f : uit->second) if (f.is_string) text_fields.insert(f.name);
+    for (auto& s : it->second->body)
+        if (s && udt_bare_in_stmt(*s, params[i].name, false, &text_fields)) return true;
+    return false;
+}
+
+// A member read out as a number or a truth value: nothing of the instance
+// goes with it.
+bool LLVMCodegen::udt_field_is_number(const std::string& type_name, const std::string& field) const {
+    auto uit = udt_types.find(type_name);
+    if (uit == udt_types.end()) return false;
+    for (auto& f : uit->second)
+        if (f.name == field)
+            return !f.is_string && !f.is_map && !f.is_array && f.udt_type.empty();
+    return false;
+}
+
+LLVMValueRef LLVMCodegen::udt_answer_ptr(const TypedValue& v) {
+    if (!v.val) return nullptr;
+    switch (LLVMGetTypeKind(LLVMTypeOf(v.val))) {
+        case LLVMPointerTypeKind: return v.val;
+        case LLVMIntegerTypeKind:
+            if (LLVMTypeOf(v.val) != i64_type) return nullptr;
+            return LLVMBuildIntToPtr(builder, v.val, i8_ptr_type, "udt.ans");
+        case LLVMDoubleTypeKind:
+            return LLVMBuildIntToPtr(builder, pun_f64_to_i64(v.val), i8_ptr_type, "udt.ans");
+        case LLVMStructTypeKind:
+            if (LLVMTypeOf(v.val) != dyn_ret_ty()) return nullptr;
+            return LLVMBuildIntToPtr(builder, LLVMBuildExtractValue(builder, v.val, 0, "udt.ans.bits"),
+                                     i8_ptr_type, "udt.ans");
+        default: return nullptr;
+    }
+}
+
+bool LLVMCodegen::owns_udt_slot(const std::string& var) {
+    if (var.empty() || var.find('.') != std::string::npos) return false;
+    // Every write to such a variable is an instance of its TYPE, so a slot
+    // that also carries a runtime tag holds the instance's pointer too.
+    VarInfo* vi = lookup_var(var);
+    if (!udt_pointer_slot(vi) && !(vi && vi->alloca_val && vi->tag == JD_TAG_RUNTIME))
+        return false;
+    bool global = false;
+    if (!scopes.empty()) {
+        auto g0 = scopes[0].vars.find(var);
+        global = g0 != scopes[0].vars.end() && &g0->second == vi;
+    }
+    if (scopes.size() <= 1 || !global) return udt_free_locals.count(var) > 0;
+    // A method of the global's instance may be running below this write.
+    return main_udt_free_locals.count(var) > 0 && !udt_method_receivers.count(upper_name(var));
+}
+
+// The names (in capitals) a method is called on anywhere in the program.
+void LLVMCodegen::scan_udt_method_receivers(const std::vector<StmtPtr>& program) {
+    udt_method_receivers.clear();
+    std::function<void(const Expr&)> in = [&](const Expr& x) {
+        if (x.kind == ExprKind::CALL) {
+            size_t dot = x.func_name.find('.');
+            if (dot != std::string::npos && dot > 0)
+                udt_method_receivers.insert(upper_name(x.func_name.substr(0, dot)));
+            if (x.left && x.left->kind == ExprKind::VARIABLE)
+                udt_method_receivers.insert(upper_name(x.left->str_val));
+        }
+        for (auto& a : x.args) if (a) in(*a);
+        if (x.left) in(*x.left);
+        if (x.right) in(*x.right);
+    };
+    auto opt = [&](const ExprPtr& e) { if (e) in(*e); };
+    std::function<void(const Stmt&)> walk = [&](const Stmt& st) {
+        opt(st.expr);
+        opt(st.loop_cond);
+        opt(st.end_expr);
+        opt(st.step_expr);
+        for (auto& pe : st.print_exprs) opt(pe);
+        for (auto& ic : st.index_chain) opt(ic);
+        for (auto& ca : st.ctor_args()) opt(ca);
+        for (auto& b : st.body) if (b) walk(*b);
+        for (auto& br : st.branches) {
+            opt(br.condition);
+            for (auto& [lo, hi] : br.case_labels) { opt(lo); opt(hi); }
+            for (auto& b : br.body) if (b) walk(*b);
+        }
+        for (auto& c : st.catch_body()) if (c) walk(*c);
+        for (auto& f : st.finally_body()) if (f) walk(*f);
+    };
+    for (auto& s : program) if (s) walk(*s);
 }
 
 // After emit_dispose_cleanup, which has run DISPOSE already.
@@ -12622,6 +12865,9 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
             // the local is not freed, since it does not own the instance.
             VarInfo* vi = dim_slot();
             if (!vi) vi = &create_var(stmt.var_name, JD_TAG_ARR);
+            // A slot that owns its instance lets go of the one an earlier
+            // pass of this DIM gave it.
+            if (udt_free_locals.count(stmt.var_name)) emit_udt_free(vi->alloca_val, stmt.label);
             LLVMBuildStore(builder, LLVMConstNull(i8_ptr_type), vi->alloca_val);
             vi->tag = JD_TAG_ARR;
             var_udt_type[stmt.var_name] = stmt.label;
@@ -17746,6 +17992,12 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                     LLVMValueRef rtag = LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 6, "udt_tag");
                     LLVMValueRef rval = LLVMBuildLoad2(builder, i64_type, out, "udt_val");
                     emit_err_check();
+                    // A number read out of a fresh answer leaves nothing that
+                    // holds the instance.
+                    std::string fresh = fresh_udt_answer(*expr.left);
+                    if (!fresh.empty() && udt_field_is_number(fresh, field_name) &&
+                        !LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(builder)))
+                        emit_udt_release(LLVMBuildIntToPtr(builder, bits, i8_ptr_type, "udt.tmp"), fresh);
                     return { rval, JD_TAG_RUNTIME, rtag };
                 }
                 // A map has keys, not members: m.x is NONE, m{"x"} reads the key.
@@ -17911,7 +18163,37 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                 if (rc_rule && escapes && !rule_keeper) escapes = false;
             }
             TypedValue r;
+            // An argument that is a fresh instance the callee only reads goes
+            // once the call is over.
+            std::unordered_map<const Expr*, LLVMValueRef> temp_args;
+            std::vector<std::pair<const Expr*, std::string>> temp_arg_types;
+            if (!fresh_udt_answers.empty() && udt_fn_stmts.count(upper_name(expr.func_name)))
+                for (size_t i = 0; i < expr.args.size(); i++) {
+                    const Expr* a = expr.args[i].get();
+                    std::string t = a ? fresh_udt_answer(*a) : std::string();
+                    if (t.empty() || udt_param_kept(expr.func_name, i, t)) continue;
+                    LLVMValueRef held;
+                    {
+                        LLVMBasicBlockRef cur = LLVMGetInsertBlock(builder);
+                        LLVMBasicBlockRef entry = LLVMGetEntryBasicBlock(current_fn);
+                        LLVMValueRef first = LLVMGetFirstInstruction(entry);
+                        if (first) LLVMPositionBuilderBefore(builder, first);
+                        else LLVMPositionBuilderAtEnd(builder, entry);
+                        held = LLVMBuildAlloca(builder, i8_ptr_type, "udt.arg");
+                        LLVMBuildStore(builder, LLVMConstNull(i8_ptr_type), held);
+                        LLVMPositionBuilderAtEnd(builder, cur);
+                    }
+                    temp_args[a] = held;
+                    temp_arg_types.push_back({ a, t });
+                }
+            std::unordered_map<const Expr*, LLVMValueRef>* outer_temp_args = udt_temp_args;
             {
+                struct RestoreTempArgs {
+                    std::unordered_map<const Expr*, LLVMValueRef>*& slot;
+                    std::unordered_map<const Expr*, LLVMValueRef>* saved;
+                    ~RestoreTempArgs() { slot = saved; }
+                } restore_temp_args{ udt_temp_args, outer_temp_args };
+                udt_temp_args = temp_args.empty() ? nullptr : &temp_args;
                 struct RestoreCallEscapes {
                     bool& slot; bool saved;
                     ~RestoreCallEscapes() { slot = saved; }
@@ -17930,6 +18212,19 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                 m_call_leaf_tag = outer_hint;
                 ScopedLeafTag _args(this, upper_name(expr.func_name) == "IIF" ? outer_hint : -1);
                 r = codegen_call(expr);
+            }
+            if (!LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(builder)))
+                for (auto& [a, t] : temp_arg_types) {
+                    LLVMValueRef held = temp_args[a];
+                    LLVMValueRef obj = LLVMBuildLoad2(builder, i8_ptr_type, held, "udt.arg.obj");
+                    LLVMBuildStore(builder, LLVMConstNull(i8_ptr_type), held);
+                    emit_udt_release(obj, t);
+                }
+            if (udt_temp_args) {
+                auto held = udt_temp_args->find(&expr);
+                if (held != udt_temp_args->end())
+                    if (LLVMValueRef p = udt_answer_ptr(r))
+                        LLVMBuildStore(builder, p, held->second);
             }
             m_raise_pending = true;
             bool iif = iif_returning_funcs.count(expr.func_name) ||
