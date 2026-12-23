@@ -1,0 +1,58 @@
+<h3 id="common-to-every-board">Common to every board</h3>
+<table>
+<thead>
+<tr>
+<th>Area</th>
+<th>Verbs</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Pins</td>
+<td><code>GPIO.MODE</code> / <code>WRITE</code> / <code>READ</code> / <code>PULLUP</code>, <code>GPIO.WATCH</code>, <code>ADC.READ</code>, <code>ADC.TEMP</code>, <code>PWM.SET</code> / <code>OFF</code></td>
+</tr>
+<tr>
+<td>Buses</td>
+<td><code>I2C.SETUP</code> / <code>WRITE</code> / <code>READ</code> / <code>SCAN</code>, <code>SPI.SETUP</code> / <code>XFER</code></td>
+</tr>
+<tr>
+<td>Time and keys</td>
+<td><code>TIMER.EVERY</code> / <code>STOP</code>, <code>KEY.WATCH</code></td>
+</tr>
+<tr>
+<td>Network</td>
+<td><code>WIFI.*</code>, the <code>HTTP.SERVER.*</code> family</td>
+</tr>
+<tr>
+<td>Drawing</td>
+<td><code>DRAWCOLOR</code>, <code>PSET</code>, <code>LINE</code>, <code>RECT</code>, <code>CIRCLE</code>, <code>TEXT</code>, <code>GFX.CLEAR</code>, <code>GFX.PALETTE</code>, <code>GFX.WIDTH</code>, <code>GFX.HEIGHT</code>, <code>GFX.CONSIZE</code></td>
+</tr>
+<tr>
+<td>Memory and store</td>
+<td><code>SYS.FREE</code>, <code>SYS.LARGEST</code>, <code>SYS.HEAP</code>, <code>SYS.DF$</code>, <code>SYS.FREEDISK</code></td>
+</tr>
+<tr>
+<td>Sound</td>
+<td><code>BEEP</code>, <code>TONE</code>, <code>PLAY</code> and the <code>PLAY.*</code> family</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong><code>embedded/common/</code></strong> is compiled into every board: the prompt with its
+command set, history and syntax colour, the full-screen editor, the score
+engine behind <code>PLAY</code>, and the web server over lwIP. A board supplies byte
+input with a deadline, its console size, where the autorun name lives, and
+its own commands. A fix in the common part reaches every board; a board with
+a screen gets <code>EDIT</code>.</li>
+<li><strong>Events</strong>: an interrupt only records what happened and the VM drains the
+record between statements, so a handler never runs inside an ISR and may
+draw, write files or call anything. Handlers do not nest: a tick that
+arrives while a handler runs is dropped, not queued.</li>
+</ul>
+<pre><code class="language-basic">SUB OnTick(d)
+    PRINT ADC.TEMP()
+ENDSUB
+
+ON &quot;TICK&quot; CALL OnTick@
+TIMER.EVERY(1000)
+</code></pre>

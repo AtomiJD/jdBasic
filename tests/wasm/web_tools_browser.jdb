@@ -1,0 +1,120 @@
+' Runs the example programs of the page with their own data in a browser without
+' a window. The editors have tests of their own, web_tools_*_browser.jdb.
+'   jdBasic tests/wasm/web_tools_browser.jdb [address] [folder for pictures]
+' Start tools/web_serve.jdb first. Run from the repository root with
+' JDBASIC_PATH naming lib.
+OPTION "EXPLICIT"
+IMPORT CDP
+
+DIM cli = OS.ARGS()
+DIM base$ AS STRING = "http://127.0.0.1:8190/"
+DIM shots$ AS STRING = ""
+IF LEN(cli) > 1 THEN base$ = cli[1]
+IF LEN(cli) > 2 THEN shots$ = cli[2]
+DIM failed AS INTEGER = 0
+DIM total AS INTEGER = 0
+DIM page AS MAP
+DIM box AS ARRAY = [0, 0, 1]
+
+SUB Check(what$, okay AS BOOLEAN)
+    total = total + 1
+    IF NOT okay THEN failed = failed + 1
+    PRINT IIF(okay, "PASS ", "FAIL "); what$
+ENDSUB
+
+' What the terminal shows, its rows joined.
+FUNC Screen$()
+    RETURN "" + CDP.JS(page, "[...Array(ide.term.buffer.active.length).keys()].map(i=>ide.term.buffer.active.getLine(i).translateToString(true)).join('\n').trim()")
+ENDFUNC
+
+' Opens a program and notes where its canvas lies; screen_w is its width.
+FUNC OpenTool(prog$, screen_w AS INTEGER) AS BOOLEAN
+    CDP.NAVIGATE(page, base$ + "?fs=1&prog=" + prog$, 30000)
+    IF NOT CDP.WAIT_JS(page, "document.getElementById('gfx-overlay').classList.contains('open')", 30000) THEN
+        PRINT Screen$()
+        RETURN FALSE
+    ENDIF
+    SLEEP 700
+    Measure(screen_w)
+    RETURN TRUE
+ENDFUNC
+
+SUB Measure(screen_w AS INTEGER)
+    DIM r AS ARRAY = CDP.JS(page, "(()=>{const c=document.getElementById('canvas').getBoundingClientRect();return [c.x,c.y,c.width]})()")
+    box = [r[0], r[1], r[2] / screen_w]
+ENDSUB
+
+' Mouse at a point of the program's screen; kind$ is Moved, Pressed or Released.
+SUB Mouse(kind$, x, y, held AS BOOLEAN)
+    DIM done AS MAP = CDP.CMD(page, "Input.dispatchMouseEvent", {"type": "mouse" + kind$, "x": box[0] + x * box[2], "y": box[1] + y * box[2], "button": IIF(held, "left", "none"), "buttons": IIF(held, 1, 0), "clickCount": IIF(kind$ = "Moved", 0, 1)})
+    SLEEP 50
+ENDSUB
+
+SUB Click(x, y)
+    Mouse("Moved", x, y, FALSE)
+    Mouse("Pressed", x, y, TRUE)
+    Mouse("Released", x, y, TRUE)
+    SLEEP 60
+ENDSUB
+
+SUB Drag(x0, y0, x1, y1)
+    DIM k AS INTEGER
+    Mouse("Moved", x0, y0, FALSE)
+    Mouse("Pressed", x0, y0, TRUE)
+    FOR k = 1 TO 4
+        Mouse("Moved", x0 + (x1 - x0) * k / 4, y0 + (y1 - y0) * k / 4, TRUE)
+    NEXT k
+    Mouse("Released", x1, y1, TRUE)
+    SLEEP 60
+ENDSUB
+
+' Holds a key down for some milliseconds.
+SUB Hold(name$, code AS INTEGER, ms AS INTEGER)
+    DIM done AS MAP = CDP.CMD(page, "Input.dispatchKeyEvent", {"type": "rawKeyDown", "key": name$, "code": name$, "windowsVirtualKeyCode": code})
+    SLEEP ms
+    done = CDP.CMD(page, "Input.dispatchKeyEvent", {"type": "keyUp", "key": name$, "code": name$, "windowsVirtualKeyCode": code})
+ENDSUB
+
+SUB Shot(name$)
+    IF shots$ <> "" THEN CDP.SHOT(page, shots$ + "/" + name$ + ".png")
+ENDSUB
+
+FUNC FileText$(path$)
+    RETURN "" + CDP.JS(page, "(()=>{try{return ide.fs.readFile('" + path$ + "',{encoding:'utf8'})}catch(e){return ''}})()")
+ENDFUNC
+
+FUNC Bytes$(path$)
+    RETURN "" + CDP.JS(page, "(()=>{try{return ide.fs.readFile('" + path$ + "').join()}catch(e){return ''}})()")
+ENDFUNC
+
+FUNC FileSize(path$) AS INTEGER
+    RETURN CDP.JS(page, "(()=>{try{return ide.fs.stat('" + path$ + "').size}catch(e){return -1}})()")
+ENDFUNC
+
+FUNC Ended() AS BOOLEAN
+    RETURN CDP.WAIT_JS(page, "!ide.running && !document.getElementById('gfx-overlay').classList.contains('open')", 4000)
+ENDFUNC
+
+SUB TestExamples()
+    DIM name$ = ""
+    FOR EACH name$ IN ["walk", "map", "song"]
+        Check(name$ + " runs", OpenTool("programs/examples/" + name$ + ".jdb", 800))
+        IF name$ <> "song" THEN Hold("ArrowRight", 39, 800)
+        IF name$ = "map" THEN Hold("ArrowDown", 40, 1200)
+        Shot(name$)
+        Check(name$ + " shows no error", CDP.JS(page, "ide.running") ANDALSO INSTR(Screen$(), "Error") < 0)
+        Hold("Escape", 27, 120)
+        Check(name$ + " ends with Esc", Ended())
+    NEXT name$
+ENDSUB
+
+page = CDP.LAUNCH(base$, {"width": 1000, "height": 700})
+TRY
+    TestExamples
+CATCH
+    Check("no error in the test: " + ERRMSG$, FALSE)
+    PRINT Screen$()
+ENDTRY
+CDP.QUIT(page)
+PRINT "RESULTS: "; total - failed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

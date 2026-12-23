@@ -1,0 +1,73 @@
+<h3 id="fx-chain-fx-flag">FX chain (<code>FX</code> flag)</h3>
+<p>Build a named chain once, then process arrays offline or route it into the live
+monitor. <code>WAV.WRITE</code>, <code>FX.PROCESS</code> are non-vectorizing (they take whole arrays).</p>
+<table>
+<thead>
+<tr>
+<th>Function</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code id="n-FX.NEW">FX.NEW()</code> -&gt; chain</td>
+<td>New empty chain handle.</td>
+</tr>
+<tr>
+<td><code id="n-FX.ADD">FX.ADD(chain, type$, params{}, [bus=0])</code> -&gt; bool</td>
+<td>Append an effect node (params optional; defaults fill in).</td>
+</tr>
+<tr>
+<td><code id="n-FX.PROCESS">FX.PROCESS(chain, samples[], [rate=44100], [channels=1])</code> -&gt; samples[]</td>
+<td>Run a mono buffer through the chain (offline); <code>channels</code> 2 returns interleaved stereo.</td>
+</tr>
+<tr>
+<td><code id="n-FX.SET">FX.SET(chain, nodeIndex, param$, value, [bus=0])</code> -&gt; bool</td>
+<td>Live-tweak one existing param; race-safe while monitoring. <code>nodeIndex</code> counts within its bus.</td>
+</tr>
+<tr>
+<td><code id="n-FX.SPLIT">FX.SPLIT(chain, on)</code> -&gt; bool</td>
+<td>Feed two branches from the common section instead of one signal path.</td>
+</tr>
+<tr>
+<td><code id="n-FX.MIX">FX.MIX(chain, bus, level, pan)</code> -&gt; bool</td>
+<td>Where a branch lands in the stereo mix. <code>pan</code> -1 is hard left, +1 hard right.</td>
+</tr>
+<tr>
+<td><code>FX.DUMP$(chain)</code> -&gt; string</td>
+<td>Readable nodeIndex / type / params listing per section (for the REPL).</td>
+</tr>
+<tr>
+<td><code id="n-FX.FREE">FX.FREE(chain)</code></td>
+<td>Free the chain. Use the <strong>paren form</strong> <code>FX.FREE(ch)</code>.</td>
+</tr>
+</tbody>
+</table>
+<p>A chain has three sections. Bus 0 is the common path every signal takes; with
+<code>FX.SPLIT</code> on, its output feeds bus 1 and bus 2 separately, and <code>FX.MIX</code> places
+each of them in the stereo image. That is how one guitar reaches two amps: keep
+bus 1 dry at pan -1 and put the echo on bus 2 at pan +1. With the split off, or
+into a single output channel, the branches are summed.</p>
+<pre><code class="language-basic">ch = FX.NEW()
+ok = FX.ADD(ch, &quot;drive&quot;, { &quot;amount&quot;: 22 })              ' both amps hear this
+ok = FX.SPLIT(ch, TRUE)
+ok = FX.ADD(ch, &quot;delay&quot;, { &quot;time_ms&quot;: 800, &quot;dry&quot;: 0 }, 2)  ' echo-only amp
+ok = FX.MIX(ch, 1, 1.0, -1.0)
+ok = FX.MIX(ch, 2, 0.85, 1.0)
+</code></pre>
+<p><code>chorus</code> and <code>flanger</code> take a negative <code>mix</code>, which subtracts the delayed copy
+instead of adding it. With <code>depth</code> at zero that is a fixed comb filter, and the
+two polarities notch where the other one peaks, which is the sound of an out-of-phase
+pickup pair.</p>
+<p><code>drive</code> models a valve stage when asked to: <code>asym</code> offsets the two halves
+against each other for even harmonics, <code>bloom</code> lets the operating point drift
+with how hard the stage is driven and <code>recover</code> says how fast it settles back,
+with a coupling filter after it so no offset reaches the next node. All three
+default to the plain symmetric shaper. <code>compressor</code> gained <code>attack</code>, <code>release</code>
+and <code>sag</code>, where sag stretches the recovery with the level that hit it, the way
+a power supply sinks under a chord.</p>
+<p>Node <code>type$</code> values (see <code>doc/AudioFX.md</code> for params + ranges): <code>gain</code>, <code>drive</code>,
+<code>lowpass</code>, <code>highpass</code>, <code>delay</code>, <code>compressor</code>, <code>cabinet</code> (offline-only),
+<code>chorus</code>, <code>flanger</code>, <code>vibrato</code>, <code>phaser</code>, <code>tremolo</code>, <code>fuzz</code>, <code>bitcrush</code>,
+<code>octave</code>, <code>autowah</code>, <code>noisegate</code>, <code>eq</code>, <code>reverb</code>. All except <code>cabinet</code> are
+real-time-safe.</p>

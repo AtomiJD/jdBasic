@@ -1,0 +1,102 @@
+<h3 id="the-es3c28p-28-inch-board">The ES3C28P (2.8 inch board)</h3>
+<p>ILI9341V panel, FT6336G touch screen, ES8311 codec with speaker and microphone,
+card slot. Where a desktop verb exists, the board uses it.</p>
+<table>
+<thead>
+<tr>
+<th>Verb</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>SCREEN</code></td>
+<td>starts the panel, 320 by 240; every primitive writes a framebuffer in PSRAM</td>
+</tr>
+<tr>
+<td><code>SCREENFLIP</code></td>
+<td>puts the framebuffer on the glass (on the RP2350 drawing goes straight out)</td>
+</tr>
+<tr>
+<td><code>DRAWCOLOR</code>, <code>PSET</code>, <code>LINE</code>, <code>RECT</code>, <code>CIRCLE</code>, <code>TEXT</code>, <code>GFX.CLEAR</code>, <code>GFX.WIDTH</code>, <code>GFX.HEIGHT</code>, <code>GFX.LIGHT</code></td>
+<td>drawing</td>
+</tr>
+<tr>
+<td><code>GFX.CONSOLE 1</code></td>
+<td>the panel becomes 40 by 30 text; output goes to the serial line and the glass, so <code>EDIT</code> and program output appear on both</td>
+</tr>
+<tr>
+<td><code>GFX.CONSOLE 0</code></td>
+<td>gives the panel back to a program that draws; the console is on at power-on unless <code>CONSOLE OFF</code> at the prompt</td>
+</tr>
+<tr>
+<td><code>TOUCH</code></td>
+<td><code>[count, x, y]</code> in screen coordinates</td>
+</tr>
+<tr>
+<td><code>TOUCH.RAW</code>, <code>TOUCH.ID</code></td>
+<td>the controller's numbers before mapping; its identity</td>
+</tr>
+<tr>
+<td><code>KEY.LOCAL</code>, <code>KEY.LOCAL(1)</code></td>
+<td>whether an M5Stack CardKB on the I2C connector answered; ask again now</td>
+</tr>
+<tr>
+<td><code>KEY.RAW</code></td>
+<td>the CardKB codes untranslated</td>
+</tr>
+<tr>
+<td><code>BEEP freq, ms</code>, <code>TONE freq</code></td>
+<td>a sound</td>
+</tr>
+<tr>
+<td><code>PLAY score</code></td>
+<td>a melody in the background: A-G with <code>#</code> <code>+</code> <code>-</code>, <code>O</code> octave, <code>&lt;</code> <code>&gt;</code> step it, <code>L</code> length, <code>T</code> tempo, <code>P</code> or <code>R</code> rest, <code>.</code> dots a note</td>
+</tr>
+<tr>
+<td><code>PLAY.BUSY</code>, <code>PLAY.STOP</code>, <code>PLAY.VOLUME</code></td>
+<td>still sounding; stop; loudness</td>
+</tr>
+<tr>
+<td><code>MIC ms</code></td>
+<td><code>[peak, mean]</code> from the microphone, both 0 to 100</td>
+</tr>
+<tr>
+<td><code>MIC.GAIN</code></td>
+<td>0 to 7 in six-decibel steps</td>
+</tr>
+<tr>
+<td><code>SD.MOUNT</code></td>
+<td>mounts the card at <code>/sd</code> and answers its size</td>
+</tr>
+<tr>
+<td><code>SD.INFO</code>, <code>SD.UNMOUNT</code></td>
+<td>name, size and negotiated bus width; release the card</td>
+</tr>
+<tr>
+<td><code>GFX.DIAG</code></td>
+<td>what the panel transport sent and refused</td>
+</tr>
+<tr>
+<td><code>GFX.PANELSTATE</code></td>
+<td>whether the panel is awake and displaying</td>
+</tr>
+<tr>
+<td><code>GFX.READBACK</code></td>
+<td>one pixel read back off the glass</td>
+</tr>
+<tr>
+<td><code>GFX.PANELREG</code>, <code>GFX.PANELREGAT</code></td>
+<td>the raw bytes of any panel read command; the same after pointing the panel at one pixel</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>CardKB</strong>: its keys arrive where every reader already looks (prompt, editor,
+<code>INKEY$</code>, <code>KEY.GET</code>, event poll); the serial line keeps working. Modifiers
+are tapped, not held: Sym carries punctuation (a double quote is Sym then P),
+Fn the control codes (Fn then Q leaves the editor).</li>
+<li><strong>Scores</strong> are parsed by the same file as on the RP2350.</li>
+<li><strong>Card and flash</strong>: a bare filename means the flash store, <code>/sd/...</code> the card:
+<code>COPY hello.jdb /sd/hello.jdb</code>, <code>RUN &quot;/sd/hello.jdb&quot;</code>.</li>
+</ul>

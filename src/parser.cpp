@@ -3057,7 +3057,23 @@ std::vector<StmtPtr> Parser::import_module(const std::string& module_name, int l
     mod_parser.is_module = true;
     mod_parser.current_source_file = module_file_path; // propagate file path
     auto mod_file_ref = std::make_shared<const std::string>(module_file_path);
+#ifdef __EMSCRIPTEN__
+    // The page marks the line of an error in its editor, so it has to know
+    // that the line belongs to a module.
+    std::vector<StmtPtr> mod_stmts;
+    try {
+        mod_stmts = mod_parser.parse();
+    } catch (const jdError& e) {
+        if (!e.file.empty()) throw;
+        const std::string base = module_file_path.substr(module_file_path.find_last_of("/\\") + 1);
+        throw jdError(e.code, base + ": " + e.what(), e.line, base);
+    } catch (const std::exception& e) {
+        const std::string base = module_file_path.substr(module_file_path.find_last_of("/\\") + 1);
+        throw jdError(ErrCode::SYNTAX_ERROR, base + ": " + e.what(), 0, base);
+    }
+#else
     auto mod_stmts = mod_parser.parse();
+#endif
     // Propagate any new imports back
     imported_modules = mod_parser.imported_modules;
     for (auto u : mod_lexer.alias_uses()) {

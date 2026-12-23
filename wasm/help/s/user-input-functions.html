@@ -1,0 +1,65 @@
+<h3 id="user-input-functions">User Input Functions</h3>
+
+<h4 id="inkey---string"><code id="n-INKEY$">INKEY$() -&gt; String</code></h4>
+<p>Checks the keyboard buffer for a key press. This function is <strong>non-blocking</strong>; it returns immediately, whether a key has been pressed or not.</p>
+<ul>
+<li><strong>Returns</strong>: One character if a key has been pressed since the last check, otherwise an empty string <code>&quot;&quot;</code>. A character past ASCII is more than one byte - <code>ö</code> is two - so compare the string, do not take its first byte.</li>
+<li><strong>In a graphics window</strong> (after <code>SCREEN</code>) the key comes from the window, not the console. Most keys return their SDL key name: one character for letters and digits (<code>&quot;A&quot;</code>, upper case, <code>&quot;7&quot;</code>), a word for the others (<code>&quot;Right&quot;</code>, <code>&quot;Space&quot;</code>, <code>&quot;F1&quot;</code>). Escape returns <code>CHR$(27)</code>, and so does closing the window when <code>INKEY$</code> is the call that sees the close (when <code>SCREENFLIP</code> sees it, the window shuts and <code>ON &quot;QUIT&quot;</code> fires instead). Enter <code>CHR$(13)</code>, Backspace <code>CHR$(8)</code>, Tab <code>CHR$(9)</code>. Auto-repeat is ignored. Only one key is kept: a newer press replaces one not yet read.</li>
+</ul>
+<pre><code class="language-basic">PRINT &quot;Press 'q' to quit...&quot;
+DO
+    ' Your main program logic would go here
+    
+    KeyPressed$ = INKEY$()
+    IF KeyPressed$ &lt;&gt; &quot;&quot; THEN
+        PRINT &quot;You pressed: &quot; + KeyPressed$
+    ENDIF
+LOOP UNTIL LCASE$(KeyPressed$) = &quot;q&quot;
+</code></pre>
+<hr />
+<h4 id="waitkey---string"><code id="n-WAITKEY$">WAITKEY$() -&gt; String</code></h4>
+<p>Pauses program execution and waits for the user to press any key. This function is <strong>blocking</strong>.</p>
+<ul>
+<li><strong>Returns</strong>: One character, the key that was pressed. A character past ASCII
+is more than one byte - <code>ö</code> is two - so compare the string, do not take its
+first byte.</li>
+<li><strong>A function or arrow key arrives as two calls.</strong> The first answers the
+prefix <code>CHR$(0)</code> or <code>CHR$(224)</code>, the second the scan code - arrow-up reads
+<code>CHR$(224)</code> and then <code>&quot;H&quot;</code>. A loop that counts key presses counts two for one
+such key.</li>
+<li><strong>In a graphics window</strong> (after <code>SCREEN</code>) the key comes from the window and
+answers the SDL key name, as <code>INKEY$</code> does.</li>
+</ul>
+<pre><code class="language-basic">PRINT &quot;Press any key to continue...&quot;
+DIM AnyKey$ = WAITKEY$()
+IF AnyKey$ = CHR$(0) OR AnyKey$ = CHR$(224) THEN
+    DIM Code$ = WAITKEY$()
+    PRINT &quot;A function or arrow key, scan code &quot; + Code$
+ELSE
+    PRINT &quot;You pressed '&quot; + AnyKey$ + &quot;'.&quot;
+ENDIF
+</code></pre>
+<h4 id="input_hiddenprompt---string"><code>INPUT_HIDDEN$([prompt$]) -&gt; String</code></h4>
+<p>Reads one line the terminal does not show, for a password or a token. The
+optional prompt is printed first.</p>
+<p>The console keeps doing the line editing, so backspace and a pasted secret
+work the way they do for <code>INPUT</code>; only the echo is off. Nothing is printed in
+its place, not even stars - a row of stars tells anyone watching how long the
+secret is.</p>
+<ul>
+<li><strong>Returns</strong>: what was typed, without the newline. Text arrives as UTF-8, so
+a password with umlauts or a euro sign survives.</li>
+<li><strong>When standard input is not a terminal</strong> - a pipe, a file, a test harness -
+there is no echo to turn off and nothing to hide, so the line is read the
+way <code>INPUT</code> reads it. End of input answers an empty string.</li>
+<li>On a board or in the browser there is no terminal to silence and the line is
+read as it arrives.</li>
+</ul>
+<pre><code class="language-basic">DIM pass$ = INPUT_HIDDEN$(&quot;Password: &quot;)
+IF LEN(pass$) = 0 THEN
+    PRINT &quot;nothing entered&quot;
+ELSE
+    PRINT &quot;read &quot;; LEN(pass$); &quot; bytes&quot;
+ENDIF
+</code></pre>
+<hr />

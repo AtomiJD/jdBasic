@@ -1,0 +1,6 @@
+<h3 id="com-automation-functions">COM Automation Functions</h3>
+<ul>
+<li><strong><code id="n-CREATEOBJECT">CREATEOBJECT(progID$)</code></strong>: Creates a COM Automation object (e.g., &quot;Excel.Application&quot;) and returns a <code>ComObject</code>.</li>
+<li><strong><code id="n-RELEASEOBJECT">RELEASEOBJECT(com_obj)</code></strong>: Explicitly releases a single COM object reference. Usually not required (objects are released automatically when they go out of scope), but useful to free expensive resources like Office applications deterministically.</li>
+<li><strong><code id="n-RELEASEALL">RELEASEALL</code></strong>: Releases every COM object currently held by the runtime. Use it to clean up at the end of a script or on error.</li>
+</ul>

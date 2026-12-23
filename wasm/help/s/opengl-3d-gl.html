@@ -1,0 +1,51 @@
+<h4 id="opengl-3d-gl">OpenGL 3D (<code>GL.*</code>)</h4>
+<p>The <code>GL.*</code> namespace is a thin wrapper over OpenGL 3.3-core for custom 3D rendering, separate from the 2D <code>GFX.*</code>/<code>SCREEN</code> renderer. It runs its own window (<code>GL.WINDOW</code>) and pairs with the <code>MAT4.*</code> matrix helpers for transforms. Every <code>GL.*</code> call except <code>GL.WINDOW</code>/<code>GL.CLOSE</code> requires an open GL window (they throw otherwise). Handle-returning calls (<code>GL.SHADER</code>, <code>GL.VBO</code>, <code>GL.EBO</code>, <code>GL.VAO</code>, <code>GL.TEX.LOAD</code>) return an integer id.</p>
+<p>Window and frame:</p>
+<ul>
+<li><strong><code id="n-GL.WINDOW">GL.WINDOW(width, height, [title$=&quot;jdBasic GL&quot;])</code></strong>: Creates or replaces the SDL OpenGL 3.3-core window and makes it current.</li>
+<li><strong><code id="n-GL.CLOSE">GL.CLOSE()</code></strong>: Destroys the GL window and context.</li>
+<li><strong><code id="n-GL.CLEAR">GL.CLEAR(r, g, b, [a=255])</code></strong>: Clears the color and depth buffers. Components are <code>0..255</code>.</li>
+<li><strong><code id="n-GL.FLIP">GL.FLIP()</code></strong>: Pumps SDL events into the gfx queue and swaps the double buffer (presents the frame).</li>
+<li><strong><code id="n-GL.FULLSCREEN">GL.FULLSCREEN(on, [width, height])</code></strong>: Lays the GL window over the whole display (<code>TRUE</code>) or makes it a window again (<code>FALSE</code>), and sets the size everything is drawn in; see <em>Fullscreen and render size</em> below.</li>
+<li><strong><code id="n-GL.VIEWPORT">GL.VIEWPORT(x, y, width, height)</code></strong>: Sets the GL viewport rectangle.</li>
+<li><strong><code id="n-GL.ENABLE">GL.ENABLE(flag$)</code></strong> / <strong><code id="n-GL.DISABLE">GL.DISABLE(flag$)</code></strong>: Enables/disables a capability; <code>flag$</code> is <code>&quot;DEPTH_TEST&quot;</code>, <code>&quot;BLEND&quot;</code> or <code>&quot;CULL_FACE&quot;</code>.</li>
+<li><strong><code id="n-GL.BLENDFUNC">GL.BLENDFUNC(mode$)</code></strong> or <strong><code>GL.BLENDFUNC(source$, target$)</code></strong>: How a new colour is laid over the one that is there while <code>&quot;BLEND&quot;</code> is enabled. <code>&quot;ALPHA&quot;</code> mixes by the alpha of the new colour, <code>&quot;ADD&quot;</code> adds the new colour times its alpha, <code>&quot;PREMULTIPLIED&quot;</code> is <code>&quot;ALPHA&quot;</code> for a colour that is already multiplied by its alpha, and <code>&quot;REPLACE&quot;</code> overwrites, which is what a new window does even with <code>&quot;BLEND&quot;</code> enabled. With two texts they are the factors of the new colour and of the one that is there: <code>&quot;ZERO&quot;</code>, <code>&quot;ONE&quot;</code>, <code>&quot;SRC_COLOR&quot;</code>, <code>&quot;DST_COLOR&quot;</code>, <code>&quot;SRC_ALPHA&quot;</code>, <code>&quot;DST_ALPHA&quot;</code>, and each of the last four with <code>ONE_MINUS_</code> before it. <code>&quot;ALPHA&quot;</code> is <code>&quot;SRC_ALPHA&quot;</code>, <code>&quot;ONE_MINUS_SRC_ALPHA&quot;</code>. Another text is an error. <code>SCENE.RENDER</code> leaves the setting as it was.</li>
+<li><strong><code id="n-GL.STATE">GL.STATE() -&gt; map</code></strong>: What the GL context of the window is set to, read from the context itself; it needs a GL window. <code>&quot;depth_test&quot;</code>, <code>&quot;cull_face&quot;</code>, <code>&quot;blend&quot;</code> and <code>&quot;depth_mask&quot;</code> are <code>TRUE</code> or <code>FALSE</code>; <code>&quot;front_face&quot;</code> is <code>&quot;ccw&quot;</code> or <code>&quot;cw&quot;</code>, <code>&quot;cull_mode&quot;</code> is <code>&quot;back&quot;</code>, <code>&quot;front&quot;</code> or <code>&quot;both&quot;</code>; <code>&quot;blend_src&quot;</code> and <code>&quot;blend_dst&quot;</code> are the numbers GL has for the two factors of the colour (1 and 0 in a new window); <code>&quot;clear_color&quot;</code> is <code>[r, g, b, a]</code> in whole numbers from 0 to 255, as <code>GL.CLEAR</code> takes them; <code>&quot;viewport&quot;</code> is <code>[x, y, width, height]</code>; <code>&quot;program&quot;</code>, <code>&quot;vao&quot;</code>, <code>&quot;array_buffer&quot;</code>, <code>&quot;framebuffer&quot;</code> and <code>&quot;renderbuffer&quot;</code> are what is bound, as the numbers <code>GL.SHADER</code>, <code>GL.VAO</code> and <code>GL.VBO</code> answered, and 0 for none; <code>&quot;active_texture&quot;</code> is the slot that is active, <code>&quot;texture&quot;</code> the texture bound in it; <code>&quot;pack_alignment&quot;</code> and <code>&quot;unpack_alignment&quot;</code> are 1, 2, 4 or 8. Two maps read one after the other without a GL call between them are equal.</li>
+</ul>
+<p>Fullscreen and render size. <code>GL.FULLSCREEN(TRUE)</code> lays the window over the display it is on, in the mode the display has, and <code>GL.FULLSCREEN(FALSE)</code> gives it its former size back. The drawing then has as many pixels as the window. With <code>width</code> and <code>height</code> everything is drawn into a picture of that size instead, and <code>GL.FLIP</code> scales the picture to the window, as large as fits, in the middle and on black: <code>GL.FULLSCREEN(TRUE, 1920, 1080)</code> fills a 4K display with a drawing of 1920 x 1080 without changing the display's mode. <code>GL.FULLSCREEN(FALSE, width, height)</code> does the same in a window. A call without a size ends the render size. Each call sets the viewport to the whole of what is drawn into. While a render size is set:</p>
+<ul>
+<li><code>GL.SAVE_SCREENSHOT</code> saves the picture in that size, and <code>SCENE.RENDER</code> draws in it and takes its aspect ratio.</li>
+<li><code>MOUSEX</code>, <code>MOUSEY</code>, the mouse events and <code>SCENE.PICK</code> without a size count in its pixels; beside the picture the numbers lie below 0 or beyond its size.</li>
+<li><code>&quot;framebuffer&quot;</code> of <code>GL.STATE</code> is the number of the picture's framebuffer.</li>
+</ul>
+<p>The width and the height are at least 1 and at most what the GL context can draw (16384 or more on most desktops); anything else is an error and changes nothing.</p>
+<p>Shaders and uniforms (uniform setters act on the currently <code>GL.USE</code>'d program; an unknown uniform name silently no-ops):</p>
+<ul>
+<li><strong><code id="n-GL.SHADER">GL.SHADER(vertexSrc$, fragmentSrc$) -&gt; int</code></strong>: Compiles and links a shader program from GLSL source strings; returns the program id (throws on a compile/link error).</li>
+<li><strong><code id="n-GL.SHADER.DELETE">GL.SHADER.DELETE(program)</code></strong>: Deletes a shader program.</li>
+<li><strong><code id="n-GL.USE">GL.USE(program)</code></strong>: Makes a shader program current (required before setting uniforms).</li>
+<li><strong><code id="n-GL.UNIFORM.F1">GL.UNIFORM.F1(name$, x)</code></strong> / <strong><code id="n-GL.UNIFORM.F3">GL.UNIFORM.F3(name$, x, y, z)</code></strong> / <strong><code id="n-GL.UNIFORM.F4">GL.UNIFORM.F4(name$, x, y, z, w)</code></strong>: Set a float / vec3 / vec4 uniform.</li>
+<li><strong><code id="n-GL.UNIFORM.I1">GL.UNIFORM.I1(name$, i)</code></strong>: Sets an int or sampler uniform.</li>
+<li><strong><code id="n-GL.UNIFORM.MAT4">GL.UNIFORM.MAT4(name$, mat4)</code></strong>: Uploads a 16-element column-major <code>mat4</code> uniform (feed it a <code>MAT4.*</code> result).</li>
+</ul>
+<p>Buffers, arrays and attributes:</p>
+<ul>
+<li><strong><code id="n-GL.VBO">GL.VBO(data) -&gt; int</code></strong>: Creates a vertex buffer from a numeric TENSOR/ARRAY (floats, <code>GL_STATIC_DRAW</code>), leaves it bound; returns the id.</li>
+<li><strong><code id="n-GL.VBO.BIND">GL.VBO.BIND(vbo)</code></strong>: Binds a vertex buffer to <code>GL_ARRAY_BUFFER</code>.</li>
+<li><strong><code id="n-GL.EBO">GL.EBO(indices) -&gt; int</code></strong>: Creates an element (index) buffer from an integer TENSOR/ARRAY, leaves it bound; returns the id.</li>
+<li><strong><code id="n-GL.VAO">GL.VAO() -&gt; int</code></strong> / <strong><code id="n-GL.VAO.BIND">GL.VAO.BIND(vao)</code></strong> / <strong><code id="n-GL.VAO.DELETE">GL.VAO.DELETE(vao)</code></strong>: Create/bind/delete a vertex array object.</li>
+<li><strong><code id="n-GL.BUFFER.DELETE">GL.BUFFER.DELETE(buffer)</code></strong>: Deletes a buffer (VBO or EBO).</li>
+<li><strong><code id="n-GL.ATTRIB">GL.ATTRIB(index, components, stride_bytes, offset_bytes)</code></strong>: Defines and enables a <code>GL_FLOAT</code> vertex attribute on the bound VAO/VBO. <code>stride</code>/<code>offset</code> are in <strong>bytes</strong>.</li>
+</ul>
+<p>Textures:</p>
+<ul>
+<li><strong><code id="n-GL.TEX.LOAD">GL.TEX.LOAD(path$) -&gt; int</code></strong>: Loads a PNG/JPG via SDL_image (RGBA32, LINEAR, REPEAT); path resolves against the script dir. Returns the texture id.</li>
+<li><strong><code id="n-GL.TEX.BIND">GL.TEX.BIND(tex, slot)</code></strong>: Binds a texture to <code>GL_TEXTURE0 + slot</code>.</li>
+<li><strong><code id="n-GL.TEX.DELETE">GL.TEX.DELETE(tex)</code></strong>: Deletes a texture.</li>
+</ul>
+<p>Drawing and debug:</p>
+<ul>
+<li><strong><code id="n-GL.DRAW.LINES">GL.DRAW.LINES(first, count)</code></strong> / <strong><code id="n-GL.DRAW.TRIS">GL.DRAW.TRIS(first, count)</code></strong>: <code>glDrawArrays</code> as <code>GL_LINES</code> / <code>GL_TRIANGLES</code>.</li>
+<li><strong><code id="n-GL.DRAW.TRIS.IDX">GL.DRAW.TRIS.IDX(count)</code></strong>: <code>glDrawElements</code> as <code>GL_TRIANGLES</code> using the bound EBO (<code>GL_UNSIGNED_INT</code> indices).</li>
+<li><strong><code>GL.SAVE_SCREENSHOT(path$)</code></strong>: Saves the GL back buffer to a PNG. <strong>Call it BEFORE <code>GL.FLIP</code></strong> (the swap leaves the back buffer undefined).</li>
+</ul>

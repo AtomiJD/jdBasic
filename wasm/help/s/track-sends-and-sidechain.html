@@ -1,0 +1,105 @@
+<h3 id="track-sends-and-sidechain">Track Sends and Sidechain</h3>
+<p>How one track reaches the global effect buses, and how one track ducks
+another.</p>
+<ul>
+<li><strong><code id="n-SOUND.REVERBSEND">SOUND.REVERBSEND track, amount</code></strong>: Sets the amount of the track's signal sent to the global reverb bus.</li>
+<li><code>amount</code>: 0.0 (Dry) to 1.0 (Full Wet).</li>
+<li><strong><code id="n-SOUND.DELAYSEND">SOUND.DELAYSEND track, amount</code></strong>: Sets the amount of the track's signal sent to the global delay bus.</li>
+<li><code>amount</code>: 0.0 (Dry) to 1.0 (Full Wet).</li>
+<li><strong><code id="n-SOUND.SIDECHAIN">SOUND.SIDECHAIN target_track, source_track, amount</code></strong>: Dynamically &quot;ducks&quot; the volume of the <code>target_track</code> based on the volume of the <code>source_track</code>.</li>
+<li><code>amount</code>: 0.0 (No ducking) to 1.0 (Full silence when source plays).</li>
+<li><em>Example</em>: <code>SOUND.SIDECHAIN 1, 0, 0.8</code> (Makes a synth on track 1 duck when the kick on track 0 hits).</li>
+</ul>
+<h4 id="global-effects-master-bus">Global Effects (Master Bus)</h4>
+<ul>
+<li><strong><code id="n-SOUND.DELAY">SOUND.DELAY active_bool, time, feedback, mix, [orbit], [pingpong]</code></strong>: Stereo Delay. <code>time</code> is in milliseconds or a note value that follows <code>SOUND.BPM</code>: <code>&quot;1/4&quot;</code> one beat, <code>&quot;1/8.&quot;</code> a dotted eighth, <code>&quot;1/8t&quot;</code> a triplet eighth. <code>pingpong</code> TRUE starts the echoes on the left and bounces each repeat to the other side.</li>
+<li><strong><code id="n-SOUND.REVERB">SOUND.REVERB room_size, damping, width, wet, [orbit]</code></strong>: Stereo Reverb.
+<ul>
+<li><code>room_size</code>: 0.0-0.98.</li>
+<li><code>width</code>: 0.0 (Mono) to 1.0 (Wide).</li>
+</ul></li>
+<li><strong><code id="n-SOUND.ORBIT">SOUND.ORBIT track, orbit</code></strong>: There are four effect buses, orbits 0 to 3, each with its own delay and reverb. A track sends to the bus of its orbit (default 0); <code>SOUND.DELAY</code> and <code>SOUND.REVERB</code> set orbit 0 unless their last argument names another. So drums can sit in a short room while a pad swims in a long hall:
+<pre><code class="language-basic">SOUND.REVERB 0.5, 0.6, 0.6, 0.3          ' orbit 0: small room
+SOUND.REVERB 0.95, 0.3, 1.0, 0.6, 1      ' orbit 1: big hall
+SOUND.ORBIT 4, 1                         ' the pad on track 4 goes to the hall
+</code></pre></li>
+<li><strong><code id="n-SOUND.COMPRESSOR">SOUND.COMPRESSOR thresh, ratio, attack, release, gain</code></strong>: Master Dynamics.
+<ul>
+<li><code>thresh</code>: 0.0-1.0.</li>
+<li><code>ratio</code>: 1.0-20.0.</li>
+<li><code>attack</code>/<code>release</code>: In milliseconds.</li>
+</ul></li>
+<li><strong><code id="n-SOUND.LIMITER">SOUND.LIMITER [ceiling_db, [drive_db], [release_ms]]</code></strong>: A lookahead peak limiter at the very end of the master, after the compressor. <code>drive_db</code> (default 0, -24 to 24) lifts the mix into it, <code>ceiling_db</code> (-24 to 0) is the level no sample exceeds, <code>release_ms</code> (default 80) how fast the gain comes back. The limiter looks 2 ms ahead, so it is down before a peak arrives. While it runs, the output does not soft-clip. <code>SOUND.LIMITER</code> with no argument switches it off; <code id="n-SOUND.RESET">SOUND.RESET</code> does too.</li>
+<li><strong><code id="n-SOUND.LOUDNESS">SOUND.LOUDNESS([reset]) -&gt; Map</code></strong>: The loudness of everything the mixer has put out since <code>SOUND.INIT</code>, <code>SOUND.RESET</code> or the last reset, K-weighted after ITU-R BS.1770 / EBU R128: <code>INTEGRATED</code> (the gated mean, LUFS), <code>MOMENTARY</code> (last 400 ms), <code>SHORT</code> (last 3 s), <code>SHORT_MAX</code> (loudest 3 s), <code>PEAK</code> (highest sample, dBFS), <code>REDUCTION</code> and <code>REDUCTION_MAX</code> (the limiter's gain now and at its lowest, dB) and <code>SECONDS</code> measured. A value with nothing measured yet is -120. <code>reset</code> TRUE starts a new measurement after reading.</li>
+<li><strong><code id="n-SOUND.MASTER">SOUND.MASTER mode$, [headroom]</code></strong>: How the master sums the voices. <code>&quot;AUTO&quot;</code> (the default) divides the mix by the square root of the sounding voices, so a single note is loud but every new layer lowers the others. <code>&quot;FIXED&quot;</code> scales every voice by <code>headroom</code> (default 0.5), so a track keeps its level whatever else plays; use it for layered live-coding sets. In both modes the output bends smoothly below full scale above 0.8 instead of clipping. <code>SOUND.RESET</code> returns to <code>&quot;AUTO&quot;</code>.</li>
+<li><strong><code id="n-SOUND.DISTORTION">SOUND.DISTORTION amount</code></strong>: Master saturation/overdrive.</li>
+<li><strong><code>SOUND.RESET</code></strong>: Silences audio, clears sequencer, and resets effects.</li>
+<li><strong><code id="n-SOUND.SHUTDOWN">SOUND.SHUTDOWN</code></strong>: Releases audio resources.</li>
+<li><strong><code id="n-SOUND.DEBUG">SOUND.DEBUG(enabled_bool)</code></strong>: Enables or disables verbose debug tracing from the audio engine, for diagnosing voice allocation or sequencer timing issues.</li>
+</ul>
+<h4 id="scale-quantization">Scale Quantization</h4>
+<p>Maps the numbers in a pattern (<code>&quot;0&quot;</code>, <code>&quot;1&quot;</code>, ...) to a musical scale.</p>
+<p><strong><code>SOUND.SCALE track, root_note$, scale_mode$</code></strong></p>
+<ul>
+<li><strong><code>root_note$</code></strong>: E.g., &quot;C3&quot;, &quot;F#2&quot;.</li>
+<li><strong><code>scale_mode$</code></strong>: The type of scale to use.</li>
+</ul>
+<h5 id="available-scales">Available Scales</h5>
+<table>
+<thead>
+<tr>
+<th>Scale Mode</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>&quot;CHROMATIC&quot;</code></td>
+<td>All 12 semitones.</td>
+</tr>
+<tr>
+<td><code>&quot;MAJOR&quot;</code></td>
+<td>The standard happy/bright scale.</td>
+</tr>
+<tr>
+<td><code>&quot;MINOR&quot;</code></td>
+<td>The standard sad/emotional scale.</td>
+</tr>
+<tr>
+<td><code>&quot;DORIAN&quot;</code></td>
+<td>Jazzy, sophisticated minor.</td>
+</tr>
+<tr>
+<td><code>&quot;PHRYGIAN&quot;</code></td>
+<td>Dark, exotic, &quot;Spanish&quot; flavor.</td>
+</tr>
+<tr>
+<td><code>&quot;LYDIAN&quot;</code></td>
+<td>Dreamy, sci-fi, &quot;floaty&quot; major.</td>
+</tr>
+<tr>
+<td><code>&quot;MIXOLYDIAN&quot;</code></td>
+<td>Bluesy major (rock/pop).</td>
+</tr>
+<tr>
+<td><code>&quot;LOCRIAN&quot;</code></td>
+<td>Tense, dissonant, unstable.</td>
+</tr>
+<tr>
+<td><code>&quot;PENT_MAJ&quot;</code></td>
+<td>5-note major scale (very safe, folk/pop).</td>
+</tr>
+<tr>
+<td><code>&quot;PENT_MIN&quot;</code></td>
+<td>5-note minor scale (blues/rock riffs).</td>
+</tr>
+<tr>
+<td><code>&quot;BLUES&quot;</code></td>
+<td>Hexatonic blues scale.</td>
+</tr>
+<tr>
+<td><code>&quot;ARABIC&quot;</code></td>
+<td>Hijaz scale (Middle-Eastern feel).</td>
+</tr>
+</tbody>
+</table>

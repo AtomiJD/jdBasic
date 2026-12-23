@@ -1,0 +1,53 @@
+<h3 id="watching-the-memory">Watching the memory</h3>
+<table>
+<thead>
+<tr>
+<th>Function</th>
+<th>Answers</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>SYS.FREE</code></td>
+<td>the total free heap, not what one allocation can get</td>
+</tr>
+<tr>
+<td><code>SYS.LARGEST</code></td>
+<td>the biggest block the heap hands over, the number a growing array hits first</td>
+</tr>
+<tr>
+<td><code>SYS.MEM()</code></td>
+<td>internal and PSRAM memory, free and total and largest, on one line</td>
+</tr>
+<tr>
+<td><code>SYS.HEAP$</code></td>
+<td>RP2350: arena taken from the break, used and free within it, free pieces (frags), unclaimed ground below the stack; <code>SYS.FREE</code> is free plus ground</td>
+</tr>
+<tr>
+<td><code>SYS.PSRAMLARGEST</code></td>
+<td>Fruit Jam: the biggest PSRAM block</td>
+</tr>
+<tr>
+<td><code>SYS.STACK</code></td>
+<td><code>[size, deepest use]</code> of the C stack in bytes</td>
+</tr>
+<tr>
+<td><code>SYS.NATIVES</code>, <code>SYS.NATIVES$</code></td>
+<td>what the builtin registry costs; every builtin by name</td>
+</tr>
+<tr>
+<td><code>SYS.CHUNKS</code></td>
+<td>RP2350: where a loaded program's memory went</td>
+</tr>
+</tbody>
+</table>
+<pre><code>&gt; PRINT SYS.MEM()
+internal=163247/422787 largest=90112 psram=8361576/8388608 largest=8257536
+</code></pre>
+<ul>
+<li>An array element costs about 24 bytes on both boards: 8 MB of PSRAM holds
+roughly 340000, the PicoCalc's 351720 bytes about 14000.</li>
+<li>Stack, history, network buffer and PSRAM arena sizes are set when a board's
+image is built; <code>embedded/pico/README.md</code> and <code>embedded/esp32/README.md</code> list
+the settings and defaults.</li>
+</ul>

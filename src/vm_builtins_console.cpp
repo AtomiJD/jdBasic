@@ -4,6 +4,7 @@
 #include "jdb_sleep.h"
 
 #ifdef __EMSCRIPTEN__
+#include "wasm_host.h"
 extern "C" int jdb_poll_key_js(void);   // EM_JS, defined in vm.cpp
 #endif
 
@@ -137,7 +138,11 @@ void VM::register_console_builtins() {
 #ifdef __EMSCRIPTEN__
             // Asyncify: hand control back to the browser so the canvas paints
             // and key/quit events are delivered, then resume here.
-            emscripten_sleep(chunk);
+            wasm_sleep(chunk);
+            if (g_wasm_break) {
+                break_program(frames.back().ip - 1);
+                break;
+            }
 #else
             {
                 // An HTTP handler may run while the program sleeps.
@@ -166,7 +171,7 @@ void VM::register_console_builtins() {
         (void)args;
         std::fflush(stdout);
 #ifdef __EMSCRIPTEN__
-        emscripten_sleep(0);
+        wasm_sleep(0);
 #endif
         if (on_tick) on_tick();
         if (!event_handlers.empty()) event_poll();
@@ -299,7 +304,11 @@ void VM::register_console_builtins() {
                 // Must yield to the browser, otherwise it never delivers the
                 // canvas keydown events that gfx_pump_events polls - WAITKEY$
                 // would busy-loop forever.
-                emscripten_sleep(5);
+                wasm_sleep(5);
+                if (g_wasm_break) {
+                    break_program(frames.back().ip - 1);
+                    return Value::make_string("");
+                }
 #else
                 std::this_thread::sleep_for(std::chrono::milliseconds(5));
 #endif
@@ -311,7 +320,11 @@ void VM::register_console_builtins() {
             int code = jdb_poll_key_js();
             if (code >= 0) return Value::make_string(std::string(1, (char)(code & 0xFF)));
             if (is_halted) return Value::make_string("");
-            emscripten_sleep(16);
+            wasm_sleep(16);
+            if (g_wasm_break) {
+                break_program(frames.back().ip - 1);
+                return Value::make_string("");
+            }
         }
 #endif
 #if defined(_WIN32)

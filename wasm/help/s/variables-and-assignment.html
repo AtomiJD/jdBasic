@@ -1,0 +1,30 @@
+<h2 id="variables-and-assignment">Variables and Assignment</h2>
+<p>Variables are created on their first use or explicitly with <code>DIM</code>.</p>
+<p>A statement is one line. A line that ends in <code> _</code> (a space and an underscore) goes on in the next line, also inside a map or array literal and an argument list: <code>DIM m AS MAP = {&quot;a&quot;: 1, _</code> with <code>&quot;b&quot;: 2}</code> on the next line is one statement. Without the <code> _</code> the line break ends the statement, and an open <code>{</code> or <code>[</code> is a parse error.</p>
+<p><strong><code>DIM var [AS type] [=Initializer]</code></strong>
+Declares a variable. The <code>AS</code> clause is used for specific types.</p>
+<pre><code class="language-basic">DIM X AS INTEGER
+DIM N AS DOUBLE
+DIM S AS STRING
+DIM D AS DATE
+DIM M AS MAP
+DIM A AS INTEGER = 2
+DIM M AS MAP = {&quot;Name&quot;:&quot;Atomi&quot;}
+</code></pre>
+<p><code>AS DATE</code> declares a slot that holds a point in time: it reads and prints as a date on both backends, <code>TYPEOF</code> answers <code>DATE</code>, and one that was declared without a value reads as empty text until something is assigned. A module's <code>EXPORT DIM name AS DATE</code> is such a slot too, read and written as <code>MODULE.name</code> from the importing program and by its bare name inside the module. Compiled, assigning an <code>AS DATE</code> parameter, a map field or an array cell to it keeps it a date; text arriving that way is parsed as <code>CVDATE</code> does, and empty text leaves it empty. A date read from a map field, also of a map held in an array cell, arrives in an <code>AS DATE</code> parameter as that date and in an <code>AS STRING</code> slot as its date and time text, on both backends. A date stored into a text variable, by <code>DIM s AS STRING = d</code>, <code>DIM s$ = d</code> or a later <code>s = d</code> / <code>s$ = d</code>, becomes the text <code>STR$</code> gives it (<code>2024-01-15 00:00:00</code>) on both backends, whether it comes from a variable, a parameter, an array cell, a map field, a builtin such as <code>DATEADD</code> or a <code>FUNC ... AS DATE</code>; an unset date becomes the empty string. Compiled, a <code>FUNC ... AS DATE</code> whose every <code>RETURN</code> is a date call such as <code>CVDATE</code> or <code>DATEADD</code> answers a date, except an <code>ASYNC FUNC</code> or one taken as a function reference with <code>@</code>, which answer the date's text.</p>
+<p><strong><code>DIM array[size1, size2, ...]</code></strong>
+Declares an N-dimensional array with given sizes.</p>
+<pre><code class="language-basic">' A vector with 10 elements (0-9)
+DIM A[10]
+
+' A 5x3 matrix
+DIM M[5, 3]
+</code></pre>
+<p><strong>Literal Assignment</strong>
+Variables can be created by assigning a literal value. This is the modern way to create arrays.</p>
+<pre><code class="language-basic">A = 10
+B$ = &quot;hello&quot;
+C = TRUE
+MyArray = [1, 2, 3, 4] ' Creates an array
+EmptyArray = []
+</code></pre>

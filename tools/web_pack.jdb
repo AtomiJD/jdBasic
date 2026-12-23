@@ -1,0 +1,109 @@
+' Puts the web page together for the web server: dist/live holds every file
+' the page needs, ready to be copied there.
+'   jdBasic tools/web_pack.jdb              packs and lists what is new
+'   jdBasic tools/web_pack.jdb --uploaded   notes that dist/live is on the server
+' Run from the repository root. The runtime also goes there packed with gzip,
+' and index.html names every script and style with a mark made of its content.
+OPTION "EXPLICIT"
+
+CONST SRC$ = "wasm"
+CONST OUT$ = "dist/live"
+CONST NOTE$ = "dist/uploaded.json"
+' what the page does not load
+DIM left_out AS ARRAY = ["CONTRACT.md", "DEPLOY.md", "art.jdb", "royale.jdb", "gallery/make_pictures.jdb"]
+DIM nl$ AS STRING = CHR$(10)
+
+' Every file under a folder, named relative to it.
+FUNC FilesUnder(root$, below$) AS ARRAY
+    DIM found AS ARRAY = []
+    DIM pre$ AS STRING = IIF(below$ = "", "", below$ + "/")
+    FOR EACH name$ IN FILE.LIST(root$ + "/" + pre$ + "*")
+        IF name$ = "." ORELSE name$ = ".." THEN CONTINUEFOR
+        IF FILE.ISDIR(root$ + "/" + pre$ + name$) THEN
+            FOR EACH deeper$ IN FilesUnder(root$, pre$ + name$)
+                found = APPEND(found, deeper$)
+            NEXT
+        ELSE
+            found = APPEND(found, pre$ + name$)
+        ENDIF
+    NEXT
+    RETURN found
+ENDFUNC
+
+SUB MakeFolder(path$)
+    DIM so_far$ AS STRING = ""
+    FOR EACH part$ IN SPLIT(path$, "/")
+        so_far$ = so_far$ + IIF(so_far$ = "", "", "/") + part$
+        IF NOT FILE.EXISTS(so_far$) THEN MKDIR so_far$
+    NEXT
+ENDSUB
+
+SUB PutFile(name$, bytes$)
+    MakeFolder(PATH.DIRNAME$(OUT$ + "/" + name$))
+    BINWRITER OUT$ + "/" + name$, bytes$
+ENDSUB
+
+FUNC Marks() AS MAP
+    DIM all AS MAP = {}
+    FOR EACH name$ IN FilesUnder(OUT$, "")
+        all{name$} = CODEC.CRC32$(BINREADER$(OUT$ + "/" + name$))
+    NEXT
+    RETURN all
+ENDFUNC
+
+IF LEN(OS.ARGS()) > 1 ANDALSO OS.ARGS()[1] = "--uploaded" THEN
+    TXTWRITER NOTE$, JSON.STRINGIFY$(Marks())
+    PRINT "noted: dist/live is on the server"
+    END
+ENDIF
+
+IF NOT FILE.EXISTS(SRC$ + "/jdbasic.wasm") ORELSE NOT FILE.EXISTS(SRC$ + "/vendor/monaco/vs/loader.js") THEN
+    PRINT "wasm/ has no runtime or no vendor folder, see wasm/DEPLOY.md"
+    END 1
+ENDIF
+
+DIM html$ AS STRING = REPLACE$(BINREADER$(SRC$ + "/index.html"), CHR$(13), "")
+DIM wasm$ AS STRING = BINREADER$(SRC$ + "/jdbasic.wasm")
+DIM js$ AS STRING = BINREADER$(SRC$ + "/jdbasic.js")
+DIM build$ AS STRING = CODEC.CRC32$(wasm$ + js$)
+DIM packed$ AS STRING = CODEC.DEFLATE$(wasm$, 9, "gzip")
+
+DIM kept AS MAP = {"index.html": TRUE, "jdbasic.wasm.pack": TRUE}
+PutFile("jdbasic.wasm.pack", packed$)
+FOR EACH name$ IN FilesUnder(SRC$, "")
+    IF name$ = "index.html" ORELSE INDEXOF(left_out, name$) >= 0 THEN CONTINUEFOR
+    DIM bytes$ AS STRING = BINREADER$(SRC$ + "/" + name$)
+    PutFile(name$, bytes$)
+    kept{name$} = TRUE
+    IF ENDSWITH(name$, ".js") ORELSE ENDSWITH(name$, ".css") THEN
+        DIM mark$ AS STRING = CODEC.CRC32$(bytes$)
+        html$ = REPLACE$(html$, CHR$(34) + name$ + CHR$(34), CHR$(34) + name$ + "?v=" + mark$ + CHR$(34))
+    ENDIF
+NEXT
+
+html$ = REGEX.REPLACE$("jdbasic\.js\?v=\w+", html$, "jdbasic.js?v=" + build$)
+DIM meta$ AS STRING = "<meta name='jdb-wasm' content='jdbasic.wasm.pack?v=" + build$ + "' data-size='" + LEN(packed$) + "'>"
+html$ = REPLACE$(html$, "</head>", meta$ + nl$ + "</head>")
+IF INSTR(html$, "jdbasic.js?v=" + build$) < 0 ORELSE INSTR(html$, "jdb-wasm") < 0 THEN
+    PRINT "index.html has another shape than this program expects"
+    END 1
+ENDIF
+PutFile("index.html", html$)
+
+DIM now_there AS MAP = Marks()
+DIM before AS MAP = {}
+IF FILE.EXISTS(NOTE$) THEN before = JSON.PARSE(TXTREADER$(NOTE$))
+DIM fresh AS INTEGER = 0
+DIM total AS INTEGER = 0
+PRINT "To copy to the server, index.html last:"
+FOR EACH name$ IN SORT(MAP.KEYS(now_there))
+    total = total + FILE.SIZE(OUT$ + "/" + name$)
+    IF ("" + (before{name$} ?? "")) = now_there{name$} THEN CONTINUEFOR
+    fresh = fresh + 1
+    IF NOT STARTSWITH(name$, "vendor/") ANDALSO NOT STARTSWITH(name$, "help/s/") THEN PRINT "  "; name$
+NEXT
+FOR EACH name$ IN MAP.KEYS(now_there)
+    IF NOT MAP.EXISTS(kept, name$) THEN PRINT "no longer part of the page: "; name$
+NEXT
+PRINT fresh; " of "; MAP.SIZE(now_there); " files are new or changed (vendor/ and help/s/ are counted, not listed)."
+PRINT "dist/live: "; ROUND(total / 1048576, 1); " MB, runtime "; build$; ", packed "; ROUND(LEN(packed$) / 1048576, 1); " MB"

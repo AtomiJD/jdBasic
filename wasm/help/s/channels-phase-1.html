@@ -1,0 +1,252 @@
+<h3 id="channels-phase-1">Channels (Phase 1)</h3>
+<p>Channels are bounded MP/MC queues for ASYNC tasks. Each <code>ASYNC FUNC</code> runs
+on its own OS thread with a fresh VM copy of globals/funcs; channels live
+in a process-global registry indexed by an <code>i64</code> handle, so workers can
+look up the same Channel regardless of which VM they belong to.</p>
+<p><code>CHAN.SEND</code> blocks the calling thread when the buffer is full. <code>CHAN.RECV</code>
+blocks while empty. <code>CHAN.CLOSE</code> wakes everyone: pending RECVers drain
+the rest of the buffer and then keep returning the <strong>EOF marker</strong> (a
+<code>MAP { __chan_eof__: TRUE }</code>, recognised by <code>CHAN.IS_EOF</code>). Send on a
+closed channel throws.</p>
+<p><code>CHAN.SEND</code> passes an array or a map as a copy taken at the send, down
+through the arrays and maps inside it, on both backends: a write the
+sender makes afterwards does not reach the receiver, so a loop may fill
+one map and send it once per round. An array or a map nested deeper than
+the copy can follow (millions of levels) is refused with the error &quot;the
+array nests too deeply (or contains itself)&quot;, which TRY catches, on both
+backends; nothing goes into the channel.</p>
+<p><code>CHAN.RECV(ch, timeout_ms)</code> gives up after <code>timeout_ms</code> milliseconds and
+returns the <strong>timeout marker</strong> (<code>MAP { __chan_timeout__: TRUE }</code>,
+recognised by <code>CHAN.IS_TIMEOUT</code>); a negative <code>timeout_ms</code> raises an error.
+<code>CHAN.TRY_RECV</code> answers the same marker without waiting at all. <code>CHAN.SELECT</code> waits on several channels at once and names
+the first that is ready; a closed channel counts as ready, so the loop
+sees its EOF. <code>SELECT</code> does not take the value, and on a channel with
+several receivers another one can take it first, which <code>TRY_RECV</code> then
+reports as a timeout.</p>
+<p>A <code>$</code> variable declared without <code>AS</code> that is assigned a receive keeps the
+EOF and timeout markers recognisable, and a received text is that text.</p>
+<pre><code class="language-basic">DIM sources = [jobs, control]
+DO
+    DIM which = CHAN.SELECT(sources, 500)
+    IF which = -1 THEN
+        PRINT &quot;idle&quot;
+    ELSE
+        DIM msg = CHAN.TRY_RECV(sources[which])
+        IF CHAN.IS_EOF(msg) THEN EXITDO
+        IF NOT CHAN.IS_TIMEOUT(msg) THEN PRINT which, msg
+    ENDIF
+LOOP
+</code></pre>
+<p><code>CHAN.OPEN(capacity, policy$)</code> picks what a full channel does with the
+next <code>SEND</code>. <code>&quot;block&quot;</code> (the default) waits for room. <code>&quot;latest&quot;</code> keeps
+only the newest value (the capacity is always 1) and <code>&quot;ring&quot;</code> the newest
+<code>capacity</code> values; both drop the oldest and never make the sender wait,
+which is what a frame, a meter or a clock wants: the reader always gets
+the most recent state and a slow reader cannot stall the writer.
+<code>CHAN.DROPPED</code> counts the values they let go.</p>
+<pre><code class="language-basic">DIM frames = CHAN.OPEN(1, &quot;latest&quot;)
+CHAN.SEND frames, 1
+CHAN.SEND frames, 2
+PRINT CHAN.TRY_RECV(frames), CHAN.DROPPED(frames)    ' 2  1
+</code></pre>
+<p>Native compile supports the full <code>CHAN.*</code> API including concurrent use
+across <code>ASYNC FUNC</code> consumers/producers. The call site for an ASYNC
+FUNC emits a <code>__jdrt_async_spawn</code> runtime call that detaches a thread
+running the function via its <code>__funcref_*</code> wrapper, then returns the
+task id (<code>AWAIT</code> consumes it through the VM-handle path so any return
+type makes it back). The answer keeps the kind the FUNC gives it, as in
+the interpreter: an <code>AS INTEGER</code> FUNC answers a whole number with all 64
+bits, so <code>PRINT AWAIT t</code>, <code>STR$(AWAIT t)</code> and <code>(AWAIT t)</code> with <code>+</code>,
+<code>-</code>, <code>*</code> against a whole number keep every digit, and an <code>AS BOOLEAN</code>
+FUNC answers <code>TRUE</code> or <code>FALSE</code>. An
+untyped FUNC that hands back what it was given answers that kind.
+<code>NONE</code> handed to an <code>AS VARIANT</code> parameter of an <code>ASYNC FUNC</code> or of a
+function reference arrives as <code>NONE</code>; an <code>AS STRING</code> parameter holds the
+text <code>NONE</code>, as it does in a direct call with a variant that holds <code>NONE</code>.
+An <code>ASYNC FUNC ... AS VARIANT</code> answers each value with the kind it has, so
+a date, a truth value or a text it returns arrives as that.
+A plain <code>x = AWAIT t</code> into a variable declared <code>AS DOUBLE</code>, <code>AS INTEGER</code>
+or <code>AS BOOLEAN</code> stores what <code>DIM x AS T = AWAIT t</code> stores, and the
+variable keeps its declared kind.
+A cell store <code>d[i] = AWAIT t</code>, <code>d[i] = CHAN.RECV(ch)</code> or
+<code>d[i] = CHAN.TRY_RECV(ch)</code> puts a text into the cell as that text, a number
+as that number, and an array, a map or the end-of-channel marker as it is,
+in a 1D or 2D array, also inside a <code>SUB</code> the array was handed to.</p>
+<p><code>FOR EACH v IN ch</code> walks a channel only in the interpreter; compiled, it
+raises an error. Use the explicit <code>DO ... CHAN.RECV ... IS_EOF</code> loop for
+native channel iteration.</p>
+<p>Native channel <code>RECV</code> returns the underlying value via the VM-handle
+path (so mixed-type payloads survive intact). A date sent through a channel,
+or answered by an <code>ASYNC FUNC ... AS VARIANT</code>, arrives as the same <code>DATE</code>,
+also after <code>+</code> or <code>-</code>, in an array cell and in a map field. Numeric values materialise
+through <code>f64</code>, which means STRICT-mode native code needs DOUBLE
+accumulators (<code>DIM total AS DOUBLE = 0.0</code>) when summing recv'd
+integers. Interp keeps the original tag and accepts either. A plain
+<code>got = CHAN.RECV(ch)</code> into a variable declared <code>AS DOUBLE</code> stores the
+number, as <code>DIM got AS DOUBLE = CHAN.RECV(ch)</code> does.</p>
+<table>
+<thead>
+<tr>
+<th>Native</th>
+<th>Signature</th>
+<th>Behaviour</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code id="n-CHAN.OPEN">CHAN.OPEN(capacity, [policy$])</code></td>
+<td><code>INTEGER, STRING → handle</code></td>
+<td><code>capacity = 0</code> → unbuffered rendezvous; <code>&gt; 0</code> → bounded queue. <code>policy$</code> <code>&quot;block&quot;</code> (default), <code>&quot;latest&quot;</code> (newest value only) or <code>&quot;ring&quot;</code> (newest <code>capacity</code> values); the last two never block SEND.</td>
+</tr>
+<tr>
+<td><code id="n-CHAN.SEND">CHAN.SEND(ch, value)</code></td>
+<td><code>handle, ANY</code></td>
+<td>Blocks while buffer full (<code>&quot;block&quot;</code>), drops the oldest value (<code>&quot;latest&quot;</code>, <code>&quot;ring&quot;</code>). Throws on a closed channel.</td>
+</tr>
+<tr>
+<td><code id="n-CHAN.RECV">CHAN.RECV(ch, [timeout_ms])</code></td>
+<td><code>handle, INTEGER → value</code></td>
+<td>Blocks while empty, at most <code>timeout_ms</code> when given, then returns the timeout marker. A negative <code>timeout_ms</code> raises an error. Returns the EOF marker on a closed-and-drained channel.</td>
+</tr>
+<tr>
+<td><code id="n-CHAN.TRY_RECV">CHAN.TRY_RECV(ch)</code></td>
+<td><code>handle → value</code></td>
+<td>Never blocks: a waiting value, the EOF marker when closed and drained, else the timeout marker.</td>
+</tr>
+<tr>
+<td><code id="n-CHAN.SELECT">CHAN.SELECT(channels, [timeout_ms])</code></td>
+<td><code>ARRAY, INTEGER → INTEGER</code></td>
+<td>Index of the first channel with a value waiting or closed; <code>-1</code> after <code>timeout_ms</code>. No or a negative timeout waits indefinitely.</td>
+</tr>
+<tr>
+<td><code id="n-CHAN.IS_TIMEOUT">CHAN.IS_TIMEOUT(value)</code></td>
+<td><code>ANY → BOOLEAN</code></td>
+<td>Tests if a <code>RECV</code> / <code>TRY_RECV</code> result is the timeout marker.</td>
+</tr>
+<tr>
+<td><code id="n-CHAN.CLOSE">CHAN.CLOSE(ch)</code></td>
+<td><code>handle</code></td>
+<td>Idempotent. Wakes every parked SEND/RECV. On a channel that <code>FILE.STREAM_LINES</code> or <code>FILE.STREAM_TAIL</code> writes into, the file is closed before <code>CHAN.CLOSE</code> returns, so the program can delete or rewrite it right after.</td>
+</tr>
+<tr>
+<td><code id="n-CHAN.IS_EOF">CHAN.IS_EOF(value)</code></td>
+<td><code>ANY → BOOLEAN</code></td>
+<td>Tests if a <code>RECV</code> result is the EOF marker.</td>
+</tr>
+<tr>
+<td><code id="n-CHAN.IS_CLOSED">CHAN.IS_CLOSED(ch)</code></td>
+<td><code>handle → BOOLEAN</code></td>
+<td>Status query. A handle that was never opened raises <code>invalid channel handle</code>.</td>
+</tr>
+<tr>
+<td><code id="n-CHAN.LEN">CHAN.LEN(ch)</code></td>
+<td><code>handle → INTEGER</code></td>
+<td>Current buffer depth. A handle that was never opened raises <code>invalid channel handle</code>.</td>
+</tr>
+<tr>
+<td><code id="n-CHAN.CAP">CHAN.CAP(ch)</code></td>
+<td><code>handle → INTEGER</code></td>
+<td>Configured capacity (for diagnostics). A handle that was never opened raises <code>invalid channel handle</code>.</td>
+</tr>
+<tr>
+<td><code id="n-CHAN.DROPPED">CHAN.DROPPED(ch)</code></td>
+<td><code>handle → INTEGER</code></td>
+<td>Values a <code>&quot;latest&quot;</code> or <code>&quot;ring&quot;</code> channel dropped to make room. A handle that was never opened raises <code>invalid channel handle</code>.</td>
+</tr>
+</tbody>
+</table>
+<p>A marker is kept by a name without <code>AS</code> (<code>tok$</code>, <code>v</code>), by one declared <code>AS VARIANT</code> and by one declared <code>AS MAP</code>, since a marker is a map. Stored into a variable declared <code>AS STRING</code>, by <code>DIM</code> or by assignment, it raises an error that <code>TRY</code> catches and the variable keeps what it held, on both backends.</p>
+<pre><code class="language-basic">ASYNC FUNC produce(handle, n)
+    FOR i = 1 TO n
+        CHAN.SEND handle, i
+    NEXT
+    CHAN.CLOSE handle
+ENDFUNC
+
+ASYNC FUNC consume(handle)
+    DIM total = 0
+    DO
+        DIM v = CHAN.RECV(handle)
+        IF CHAN.IS_EOF(v) THEN EXITDO
+        total = total + v
+    LOOP
+    RETURN total
+ENDFUNC
+
+DIM ch = CHAN.OPEN(4)             ' tiny buffer → real backpressure
+DIM p  = produce(ch, 1000)
+DIM c  = consume(ch)
+PRINT AWAIT c                       ' 500500
+</code></pre>
+<p><code>FOR EACH v IN ch</code> iterates the channel until EOF, with the same syntax as
+<code>FOR EACH x IN [1,2,3]</code>. The loop blocks on RECV between iterations, so
+producer/consumer backpressure works naturally:</p>
+<pre><code class="language-basic">DIM total = 0
+FOR EACH v IN ch
+    total = total + v
+NEXT
+</code></pre>
+<p>The explicit <code>DO ... LOOP</code> with <code>CHAN.IS_EOF</code> is still useful when you
+need to inspect the EOF marker directly or interleave multiple channels
+manually.</p>
+<p>Worker-pool / fan-in / fan-out flows fall out naturally:</p>
+<pre><code class="language-basic">ASYNC FUNC worker(jobs_ch, results_ch)
+    FOR EACH path$ IN jobs_ch        ' drains until producer closes jobs_ch
+        CHAN.SEND results_ch, parse_one(path$)
+    NEXT
+ENDFUNC
+
+DIM jobs    = CHAN.OPEN(0)         ' unbuffered → producer waits for a free worker
+DIM results = CHAN.OPEN(64)
+DIM w1 = worker(jobs, results)
+DIM w2 = worker(jobs, results)
+FOR EACH path$ IN FILE.LIST(&quot;data/*.csv&quot;)
+    CHAN.SEND jobs, path$
+NEXT
+CHAN.CLOSE jobs                    ' workers drain, see EOF, exit
+DIM r1 = AWAIT w1
+DIM r2 = AWAIT w2
+</code></pre>
+<pre><code class="language-basic">' This function simulates a &quot;download&quot; that takes some time.
+ASYNC FUNC DOWNLOADFILE(url$, duration)
+  PRINT &quot;  [Task 1] Starting download from &quot;; url$
+  ' Simulate work by looping
+  FOR i = 1 TO duration
+    PRINT &quot;  [Task 1] ... downloading chunk &quot;; i; &quot; of &quot;; duration; &quot; ...&quot;
+  NEXT i
+  PRINT &quot;  [Task 1] Download finished.&quot;
+  RETURN &quot;Download of &quot; + url$ + &quot; successful.&quot;
+ENDFUNC
+
+' This function simulates a &quot;data processing&quot; job.
+ASYNC FUNC PROCESSDATA(dataset$, duration)
+  PRINT &quot;    [Task 2] Starting to process data from &quot;; dataset$
+  ' Simulate work by looping
+  FOR i = 1 TO duration
+    PRINT &quot;    [Task 2] ... processing record block &quot;; i; &quot; of &quot;; duration; &quot; ...&quot;
+  NEXT i
+  PRINT &quot;    [Task 2] Data processing finished.&quot;
+  RETURN &quot;Processed &quot; + dataset$ + &quot; and found 42 insights.&quot;
+ENDFUNC
+
+task1 = DOWNLOADFILE(&quot;https://example.com/data.zip&quot;, 5)
+task2 = PROCESSDATA(&quot;some_large_dataset.csv&quot;, 3)
+
+PRINT &quot;Main: Now doing other work while tasks run in the background.&quot;
+FOR i = 1 TO 4
+  PRINT &quot;Main: ... processing main task step &quot;; i; &quot; ...&quot;
+  ' In a real program, you could do other things here,
+  ' like updating the UI or handling user input.
+NEXT i
+PRINT &quot;Main: Finished with other work.&quot;
+
+PRINT &quot;Main: Now waiting for Task 1 to complete...&quot;
+result1 = AWAIT task1
+PRINT &quot;Main: Task 1 finished with result: '&quot;; result1; &quot;'&quot;
+PRINT
+
+PRINT &quot;Main: Now waiting for Task 2 to complete...&quot;
+result2 = AWAIT task2
+PRINT &quot;Main: Task 2 finished with result: '&quot;; result2; &quot;'&quot;
+PRINT
+</code></pre>

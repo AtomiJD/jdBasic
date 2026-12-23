@@ -1,0 +1,107 @@
+<h3 id="memory-in-a-compiled-program">Memory in a compiled program</h3>
+<p>The interpreter hands its strings to C++ and forgets about them. A compiled
+program has no such collector, so the backend releases what it can prove is
+safe to release:</p>
+<ul>
+<li>A <strong>string variable</strong>, at the top level or a <code>$</code> local of a <code>FUNC</code>, owns
+what it holds, and the previous buffer is released when it is overwritten
+(by an assignment or by a <code>DIM</code> that runs again) or when the <code>FUNC</code> returns.
+This is what keeps a loop like <code>s$ = &quot;row &quot; + STR$(i)</code> at a flat memory size.</li>
+<li>A <strong>temporary</strong> a string expression just built is released once its
+consumer is done with it: a concatenation, a builtin that only reads its
+arguments (<code>LEN</code>, <code>INSTR</code>, <code>LEFT$</code> and the like), any builtin the runtime
+library serves (it copies its arguments), a map store (it copies), and a
+<code>FUNC</code> whose parameter does not outlive the call. A parameter outlives it
+when the body stores it, assigns it to another name or hands it on to
+somewhere that keeps it. A string <code>FUNC</code> that hands back a string parameter
+hands back a copy of it, so <code>RETURN s$</code> does not count.</li>
+<li>A <strong>field read</strong> out of a map that came from the runtime library (a
+<code>CHAN.RECV</code>, a JSON value, a node message) copies the string or the numeric
+array it answers, and that copy is released after the same consumers.</li>
+<li>A <strong>map</strong> releases the string a key held when the key is written over.</li>
+<li>A <strong><code>FOR EACH</code></strong> over a map or a string walks keys or characters built for
+it; they are released after the loop when its variable keeps none of them
+(it is not stored, passed on to something that keeps it, or read after the
+loop).</li>
+<li>A <strong>map literal</strong> handed straight to a builtin the runtime library serves
+(<code>CHAN.SEND ch, {&quot;T&quot;: t}</code>, <code>NODE.PUBLISH</code>, <code>JSON.STRINGIFY$</code>) is copied
+there and released after the call, nested literals included, as long as its
+values are numbers, strings and such literals.</li>
+<li>The <strong>values a runtime-library call hands back</strong> inside a <code>DO</code> or <code>FOR</code>
+loop are released at the end of the pass (a <code>FOR</code> loop does it every 64
+passes and when it ends) unless something keeps them: a variable, an array
+cell, a map key or a pushed element.</li>
+</ul>
+<p>All of this needs proof of exclusive ownership, so the analysis stands down
+whenever it cannot get it: a variable that is also a loop variable, a
+parameter, a destructuring target or an indexed assignment target keeps the
+older never-release behaviour, as does every variable in a program that uses
+<code>ASYNC</code>. The same goes for a value that some other slot may still hold, such as
+the result of a <code>FUNC</code> that sometimes returns its parameter, or a read out of
+an array.</p>
+<p><strong>Arrays and maps</strong> are counted. An array or map literal, and an array a
+runtime-library call answers (<code>SPLIT</code>, <code>MAP.KEYS</code> and the like), starts with
+a count of zero. Each variable that stores it counts one, a FUNC parameter
+counts one for the call, a <code>FOR EACH</code> counts the array it walks. Overwriting
+the variable, or the end of the FUNC that owns it, takes the count away
+again. At the end of a loop pass, the arrays and maps that pass made or let
+go of and that nothing counts any more are freed: <code>row = [i, i + 1]</code> or
+<code>env = {&quot;T&quot;: i}</code> in a loop stays at a flat size. Three kinds of holder do
+not count, so whatever reaches them is kept for good instead: a cell of an
+array or a map (<code>grid[i] = row</code>, <code>PUSH(list, row)</code>, <code>m{&quot;k&quot;} = row</code>, a
+literal inside a literal), a builtin that does more than read its arguments,
+and the captures of a <code>LAMBDA USE(...)</code>. An array literal of constants
+handed to <code>APPEND</code> as its second argument is only copied from and is freed.
+A <code>LAMBDA USE(...)</code> written straight
+into <code>SELECT</code>, <code>FILTER</code>, <code>TAKE_WHILE</code>, <code>DROP_WHILE</code>, <code>REDUCE</code> or <code>OUTER</code> whose
+body is a comparison, or is known at compile time to answer a number, a text
+or a truth value, keeps nothing of a variable of the main program; any other,
+a cell as the whole answer (<code>x -&gt; row[x]</code>) included, keeps every value it
+captured. What a global variable lets go of
+waits for the end of a pass of a loop at the top level of the program, and
+so does what a parameter lets go of. A program with an <code>ASYNC FUNC</code> counts
+nothing, since another thread reads its containers at the same time. An
+HTTP or <code>NODE.SERVE</code> handler counts like any FUNC: it runs only while the
+program waits, and what it made and nothing keeps is freed when it returns.
+What it lets go of that existed before the call waits, since the program
+may be in the middle of an expression over it, until the program reaches a
+loop pass at its top level or is parked in <code>HTTP.SERVER.WAIT</code> there.</p>
+<p>The strings in an array a runtime-library call answers are copies made for
+it, and they are freed with the array when the variable that holds it only
+ever reads its cells: <code>LEN(parts)</code>, <code>parts[i]</code> in an expression, as an
+argument of a builtin that only reads it or of a parameter that does not
+escape, in a <code>PRINT</code> or a condition, or copied into a string variable that
+owns what it holds. One other use of that name anywhere in the program (an
+alias, a <code>FOR EACH</code>, a cell pushed elsewhere, a write into a cell) keeps the
+strings for good. An array literal assigned to such a variable makes its
+string cells its own the same way, copying a constant or a variable's
+string as it goes in: <code>labels = [&quot;row &quot; + STR$(i), &quot;fixed&quot;]</code> in a loop stays
+flat.</p>
+<p>An array a <code>FUNC</code> answers is treated the same way where the call is assigned
+to such a variable, or is only read in place (<code>LEN(F())</code>): its strings are
+freed with it when the <code>RETURN</code> is a runtime-library call (<code>RETURN
+SPLIT(s$, &quot;,&quot;)</code>), an array and a text joined (<code>RETURN a + &quot;x&quot;</code>), a
+<code>JSON.PARSE</code> or another <code>FUNC</code>'s answer handed straight on, or a local that
+is only ever given one such kind of call and otherwise only read. After any
+other <code>RETURN</code>, a parameter, a global or a cell, the strings stay where they
+are.</p>
+<p>A literal written straight into a cell (<code>PUSH(list, [i, i + 1])</code>,
+<code>grid[k] = [x, y]</code>) belongs to the array when the variable holding the array
+is only ever given array literals, is no parameter and never has a cell
+copied out: its cells are read in place (<code>grid[k][1]</code>, <code>LEN(list[0])</code>,
+<code>list[0][1] = 5</code>), never assigned to a variable, handed to a <code>FUNC</code>, walked
+by <code>FOR EACH</code> or passed on bare. Such a row goes when the array goes or when
+its cell is written over.</p>
+<p>What is still lost: a string temporary handed to a <code>FUNC</code> whose parameter
+escapes, the strings in the cells of any other array that is freed, and
+every other container that went into a cell.</p>
+<p><code>JDB_NO_STROWN=1</code> in the environment compiles with the string mechanism off
+and <code>JDB_NO_RC=1</code> with the counts off, which is the first thing to try if a
+compiled program misbehaves in a way that smells like memory. Running a
+compiled program with <code>JDB_RC_POISON=1</code> makes the counts overwrite what they
+free instead of handing it back, so a holder they missed reads garbage at
+once.</p>
+<p><code>SYS.HEAP()</code> answers how many bytes the C heap holds for the process right
+now, in both backends. Run a piece of work N times, read it, run it 2N more
+times and read it again: a difference that grows with the passes is a leak.
+<code>tests/leak/</code> does that for a set of patterns, through <code>tests/leak_check.sh</code>.</p>

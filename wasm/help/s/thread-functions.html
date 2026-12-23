@@ -1,0 +1,6 @@
+<h3 id="thread-functions">Thread Functions</h3>
+<p>This section describes functions for low-level, background-threaded tasks, distinct from the <code>ASYNC</code>/<code>AWAIT</code> pattern. A function launched with <code>THREAD</code> will run in parallel.</p>
+<ul>
+<li><strong><code id="n-THREAD.ISDONE">THREAD.ISDONE(handle)</code></strong>: Returns <code>TRUE</code> if the background thread associated with the handle has finished its execution.</li>
+<li><strong><code id="n-THREAD.GETRESULT">THREAD.GETRESULT(handle)</code></strong>: Waits for the thread to complete and returns its result. This is a blocking call. When the function raised an error it did not catch, <code>THREAD.GETRESULT</code> raises that error, as <code>AWAIT</code> does.</li>
+</ul>

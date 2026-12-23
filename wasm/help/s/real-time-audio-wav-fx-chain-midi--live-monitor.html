@@ -1,0 +1,6 @@
+<h2 id="real-time-audio-wav-fx-chain-midi--live-monitor">Real-time Audio: WAV, FX Chain, MIDI &amp; Live Monitor</h2>
+<p>A self-contained audio toolchain that is separate from the SDL3 <code>SOUND.*</code> synth.
+Each part is behind its own build flag so it is opt-in and the SDL3 path stays
+untouched: <code>FX</code> (WAV + the effect chain), <code>MIDI</code> (RtMidi), <code>MINIAUDIO</code> (the
+real-time device monitor). A full guide is in <code>doc/HowTo-FX.md</code>; the effect
+vocabulary + tone cookbook is in <code>doc/AudioFX.md</code>.</p>

@@ -1,0 +1,31 @@
+<h3 id="compiled-programs-p-code-on-disk">Compiled programs: p-code on disk</h3>
+<ul>
+<li><strong><code>jdbasic --pcode prog.jdb</code></strong> writes <code>prog.jdpb</code> beside the source, with any
+desktop build. <strong><code>RUN prog.jdpb</code></strong> on the board runs it without lexer, parser
+or compiler. A four kilobyte program on a Fruit Jam: 2.53 s from source,
+0.17 s as p-code.</li>
+<li><strong>Format</strong>: the file begins with <code>JDPB</code> and carries the format revision and
+the opcode count; a file from a different build is refused. The loader
+identifies the file by this header and ignores the extension.</li>
+<li><strong>Checked before it runs</strong>: every chunk of the file, the main program and
+each function, is checked at load before any of its code runs: each opcode
+must be known and its operands inside the code, every constant, name, local
+and <code>STATIC</code> index inside its table, every jump on an instruction of the same
+chunk, and the code must not run past its end. A file that fails is refused
+with <code>invalid p-code in &lt;chunk&gt;: ...</code> and exit code 1. The check does not
+follow the depth of the value stack.</li>
+<li><strong>Transfer</strong>: <code>RECV prog.jdpb 12788</code> takes exactly that many raw bytes. The
+board answers every 256 stored bytes with <code>#</code> and the sender must wait for
+it: a flash erase stops reading for about 50 ms and the port buffers 64 bytes.
+After a short transfer the board discards whatever still arrives instead of
+running it as commands.</li>
+<li><strong>Builtins</strong>: one only the board has (<code>WIFI.AUTO</code>, <code>NEOPIXEL.SET</code>) compiles to
+a call resolved by name when it runs. One both ends know is called by slot;
+the file carries the name of every builtin it calls and the loader rewrites
+the slots against the target's registry. A file calling something the target
+lacks is refused at load, with the name.</li>
+<li><strong>Working loop</strong>: write and test on the desktop, <code>--pcode</code>, copy the file,
+<code>RUN</code> it. <code>embedded/pico/demos/mandel.jdb</code> and <code>bbs.jdb</code> are built that way.</li>
+<li><strong>Memory</strong>: p-code does not make a program smaller in RAM; on the Fruit Jam
+memory, not load time, now limits program size.</li>
+</ul>

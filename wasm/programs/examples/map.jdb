@@ -1,0 +1,294 @@
+' A map to walk through. The arrow keys walk, Esc ends.
+' It shows "map.json" from the tile editor when you have saved one,
+' otherwise the map below. Solid tiles and everything on a layer "solid"
+' block the way; the objects of the map give the start, coins, doors,
+' texts and enemies.
+OPTION "EXPLICIT"
+DIM folder$ = IIF(FILE.EXISTS("map.json") ORELSE OS.GETOS$() <> "WEB", "", "/home/user/")
+
+SCREEN 800, 480, "Map"
+DIM map_data = {}
+DIM tiles = 0
+IF FILE.EXISTS(folder$ + "map.json") THEN map_data = JSON.PARSE(TXTREADER$(folder$ + "map.json"))
+IF FILE.EXISTS(folder$ + ("" + (map_data{"tileset"} ?? "none"))) THEN
+    tiles = GFX.LOADIMAGE(folder$ + map_data{"tileset"})
+ELSE
+    map_data = OwnMap()
+    tiles = OwnTiles()
+ENDIF
+
+' . grass, # wall, ~ water: water and walls stand in the layer "solid".
+FUNC OwnMap()
+    DIM rows = ["########################", "#......#...............#", "#......#....~~~~.......#", _
+                "#..##..#...~~~~~~..##..#", "#..##......~~~~~~..##..#", "#......#....~~~~.......#", _
+                "####.###...............#", "#..........####.####...#", "#..........#......#....#", _
+                "#...~~.....#......#....#", "#...~~............#....#", "#..........#......#....#", _
+                "#..........########....#", "########################"]
+    DIM ground = SELECT(LAMBDA row$ -> SELECT(LAMBDA c$ -> 1, -row$), rows)
+    DIM solid = SELECT(LAMBDA row$ -> SELECT(LAMBDA c$ -> INSTR(".#~", c$) + IIF(c$ = ".", 0, 1), -row$), rows)
+    DIM objects = [{"kind": "start", "name": "start", "x": 40, "y": 24, "w": 0, "h": 0}, {"kind": "coin", "name": "coin1", "x": 40, "y": 184, "w": 0, "h": 0}, _
+                   {"kind": "coin", "name": "coin2", "x": 232, "y": 152, "w": 0, "h": 0}, {"kind": "coin", "name": "coin3", "x": 344, "y": 40, "w": 0, "h": 0}]
+    RETURN {"tile_w": 16, "tile_h": 16, "cols": 24, "rows": 14, "objects": objects, "anims": [{"tiles": [3, 4], "fps": 2}], _
+            "layers": [{"name": "ground", "data": ground}, {"name": "solid", "data": solid}]}
+ENDFUNC
+
+' Four tiles side by side: grass, wall, water and water a moment later.
+FUNC OwnTiles()
+    DIM pic = GFX.NEWTARGET(64, 16, FALSE)
+    DIM k = 0
+    GFX.TARGET pic
+    RECT 0, 0, 16, 16, TRUE, 92, 160, 70
+    RECT 16, 0, 16, 16, TRUE, 90, 56, 44
+    RECT 32, 0, 32, 16, TRUE, 62, 118, 200
+    FOR k = 0 TO 3
+        RECT 2 + k * 4, (k * 7) MOD 13, 1, 3, TRUE, 70, 132, 54
+        RECT 16 + (k MOD 2) * 4, k * 4, 7, 3, TRUE, 150, 96, 74
+        RECT 16 + (k MOD 2) * 4 + 8, k * 4, 8 - (k MOD 2) * 4, 3, TRUE, 150, 96, 74
+        RECT 33 + (k * 5) MOD 10, 2 + k * 4, 5, 1, TRUE, 130, 176, 232
+        RECT 49 + (k * 5 + 3) MOD 10, 2 + k * 4, 5, 1, TRUE, 130, 176, 232
+    NEXT k
+    GFX.TARGET
+    RETURN pic
+ENDFUNC
+
+' ---- the walk ----
+DIM tw = map_data{"tile_w"}
+DIM th = map_data{"tile_h"}
+DIM cols = map_data{"cols"}
+DIM rows = map_data{"rows"}
+DIM layers = map_data{"layers"}
+DIM things = map_data{"objects"} ?? []
+DIM anims = map_data{"anims"} ?? []
+DIM zoom = CLAMP(INT(64 / th), 1, 4)        ' screen pixels for one of the map
+DIM view_w = INT(800 / zoom)
+DIM view_h = INT(480 / zoom)
+DIM body_w = tw * 0.6                       ' the part of the figure that touches walls
+DIM body_h = th * 0.4
+
+' One entry for each tile number: what it shows now, and whether it is solid.
+DIM last_tile = 1
+DIM t = NONE
+FOR EACH t IN layers
+    last_tile = MAX([last_tile, MAX(FLATTEN(t{"data"}))])
+NEXT t
+FOR EACH t IN anims
+    last_tile = MAX([last_tile, MAX(t{"tiles"})])
+NEXT t
+DIM shown = IOTA(last_tile + 1, 0)
+DIM is_solid = ZEROS(last_tile + 1)
+FOR EACH t IN map_data{"solid"} ?? []
+    IF t <= last_tile THEN is_solid[t] = 1
+NEXT t
+
+' 1 or more where the figure cannot go. Layers above the figure do not block.
+FUNC WallGrid()
+    DIM out = ZEROS([rows, cols])
+    DIM l = NONE
+    FOR EACH l IN layers
+        IF l{"name"} = "solid" THEN
+            out = out + IIF(l{"data"} > 0, 1, 0)
+        ELSEIF NOT (l{"above"} ?? FALSE) THEN
+            out = out + is_solid[l{"data"}]
+        ENDIF
+    NEXT l
+    RETURN out
+ENDFUNC
+DIM walls = WallGrid()
+
+FUNC WallAt(px, py)
+    IF px < 0 ORELSE py < 0 ORELSE px >= cols * tw ORELSE py >= rows * th THEN RETURN TRUE
+    RETURN walls[INT(py / th)][INT(px / tw)] > 0
+ENDFUNC
+
+' Does a body with its feet at x, y stand in a wall?
+FUNC Stuck(x, y)
+    DIM x1 = x - body_w / 2
+    DIM x2 = x + body_w / 2 - 0.01
+    RETURN WallAt(x1, y - body_h) ORELSE WallAt(x2, y - body_h) ORELSE WallAt(x1, y - 0.01) ORELSE WallAt(x2, y - 0.01)
+ENDFUNC
+
+' The free cell nearest to a point, as the place for the feet.
+FUNC FreePlace(px, py)
+    DIM best = [px, py]
+    DIM least = 1E9
+    DIM c = 0
+    DIM r = 0
+    FOR r = 0 TO rows - 1
+        FOR c = 0 TO cols - 1
+            DIM far = ABS((c + 0.5) * tw - px) + ABS((r + 0.8) * th - py)
+            IF walls[r][c] = 0 ANDALSO far < least THEN
+                least = far
+                best = [(c + 0.5) * tw, (r + 0.8) * th]
+            ENDIF
+        NEXT c
+    NEXT r
+    RETURN best
+ENDFUNC
+
+' Is the figure at an object? A point counts as half a tile around it.
+FUNC Touches(o, x, y)
+    DIM half_w = IIF((o{"w"} ?? 0) > 0, 0, tw / 2)
+    DIM half_h = IIF((o{"h"} ?? 0) > 0, 0, th / 2)
+    RETURN x > o{"x"} - half_w ANDALSO x < o{"x"} + (o{"w"} ?? 0) + half_w ANDALSO y > o{"y"} - half_h ANDALSO y - body_h < o{"y"} + (o{"h"} ?? 0) + half_h
+ENDFUNC
+
+' The place for the feet in the middle of an object.
+FUNC FeetAt(o)
+    RETURN [o{"x"} + (o{"w"} ?? 0) / 2, o{"y"} + (o{"h"} ?? 0) / 2 + th * 0.3]
+ENDFUNC
+
+DIM feet = [tw * 1.5, th * 1.8]
+DIM look = 1
+DIM steps = 0
+DIM coins = 0
+DIM all_coins = 0
+DIM says$ = ""
+DIM at_door = FALSE
+FOR EACH t IN things
+    t{"home"} = t{"x"}
+    t{"way"} = 1
+    t{"taken"} = FALSE
+    IF t{"kind"} = "coin" THEN all_coins = all_coins + 1
+    IF t{"kind"} = "start" THEN feet = FeetAt(t)
+NEXT t
+IF Stuck(feet[0], feet[1]) THEN feet = FreePlace(feet[0], feet[1])
+DIM start_feet = feet
+
+SUB StepBy(dx, dy)
+    DIM x = feet[0]
+    DIM y = feet[1]
+    IF NOT Stuck(x + dx, y) THEN x = x + dx
+    IF NOT Stuck(x, y + dy) THEN y = y + dy
+    feet = [x, y]
+ENDSUB
+
+' Coins are taken, doors lead to the object named in "to", texts speak,
+' an enemy sends the figure back to the start.
+SUB MeetThings(pace)
+    DIM o = NONE
+    DIM goal = NONE
+    DIM door_here = FALSE
+    says$ = ""
+    FOR EACH o IN things
+        IF o{"kind"} = "enemy" THEN
+            DIM next_x = o{"x"} + o{"way"} * pace * 0.4
+            IF Stuck(next_x + o{"way"} * tw / 8, o{"y"} + th * 0.3) ORELSE ABS(next_x - o{"home"}) > tw * 4 THEN
+                o{"way"} = -o{"way"}
+            ELSE
+                o{"x"} = next_x
+            ENDIF
+        ENDIF
+        IF NOT o{"taken"} ANDALSO Touches(o, feet[0], feet[1]) THEN
+            DIM props = o{"props"} ?? {}
+            SWITCH o{"kind"}
+                CASE "coin"
+                    o{"taken"} = TRUE
+                    coins = coins + 1
+                CASE "text"
+                    says$ = "" + (props{"text"} ?? o{"name"})
+                CASE "enemy"
+                    feet = start_feet
+                CASE "door"
+                    door_here = TRUE
+                    IF NOT at_door THEN
+                        FOR EACH goal IN things
+                            IF goal{"name"} = (props{"to"} ?? "") THEN
+                                at_door = TRUE
+                                feet = FeetAt(goal)
+                                IF Stuck(feet[0], feet[1]) THEN feet = FreePlace(feet[0], feet[1])
+                            ENDIF
+                        NEXT goal
+                    ENDIF
+            ENDSWITCH
+        ENDIF
+    NEXT o
+    at_door = door_here
+ENDSUB
+
+' The part of a layer that the view shows, with the pictures of this moment.
+SUB DrawLayer(l, cam_x, cam_y)
+    DIM c0 = INT(cam_x / tw)
+    DIM r0 = INT(cam_y / th)
+    DIM part = SLICE(SLICE(l{"data"}, 0, r0, INT(view_h / th) + 2), 1, c0, INT(view_w / tw) + 2)
+    TILEMAP.CREATE "part", tiles, shown[part], tw, th
+    IF (l{"alpha"} ?? 255) >= 255 THEN
+        TILEMAP.DRAW "part", cam_x - c0 * tw, cam_y - r0 * th
+    ELSE
+        GFX.TARGET glass, TRUE
+        TILEMAP.DRAW "part", cam_x - c0 * tw, cam_y - r0 * th
+        GFX.TARGET view
+        GFX.DRAWQUAD glass, [0, view_w, view_w, 0], [0, 0, view_h, view_h], l{"alpha"}, "BLEND", 1
+    ENDIF
+ENDSUB
+
+SUB DrawThing(o, cam_x, cam_y)
+    DIM x = INT(o{"x"} - cam_x)
+    DIM y = INT(o{"y"} - cam_y)
+    DIM u = th / 16
+    IF o{"kind"} = "coin" ANDALSO NOT o{"taken"} THEN
+        DIM wide = 1 + INT(ABS(SIN(TICK() / 300)) * 3.9)
+        RECT x - wide * u, y - 4 * u, wide * 2 * u, 8 * u, TRUE, 150, 96, 20
+        RECT x - (wide - 0.5) * u, y - 3 * u, (wide * 2 - 1) * u, 6 * u, TRUE, 255, 214, 70
+    ENDIF
+    IF o{"kind"} = "enemy" THEN
+        RECT x - 5 * u, y - 4 * u, 10 * u, 9 * u, TRUE, 128, 44, 140
+        RECT x - 4 * u, y - 5 * u, 8 * u, 1 * u, TRUE, 128, 44, 140
+        RECT x + (o{"way"} * 2 - 3) * u, y - 2 * u, 2 * u, 3 * u, TRUE, 255, 255, 255
+        RECT x + (o{"way"} * 2 + 1) * u, y - 2 * u, 2 * u, 3 * u, TRUE, 255, 255, 255
+    ENDIF
+ENDSUB
+
+' The figure in sixteenths of a tile, its feet at x, y.
+SUB DrawFigure(x, y)
+    DIM u = th / 16
+    DIM leg = INT(steps / tw * 3) MOD 2
+    RECT x - 5 * u, y - 16 * u, 10 * u, 8 * u, TRUE, 40, 26, 24
+    RECT x - 6 * u, y - 9 * u, 12 * u, 7 * u, TRUE, 40, 26, 24
+    RECT x - 4 * u, y - 3 * u, 3 * u, (3 - leg) * u, TRUE, 50, 50, 90
+    RECT x + 1 * u, y - 3 * u, 3 * u, (2 + leg) * u, TRUE, 50, 50, 90
+    RECT x - 5 * u, y - 8 * u, 10 * u, 5 * u, TRUE, 214, 66, 60
+    RECT x - 4 * u, y - 15 * u, 8 * u, 6 * u, TRUE, 244, 200, 160
+    RECT x - 4 * u, y - 15 * u, 8 * u, 2 * u, TRUE, 110, 66, 40
+    RECT x + (look * 2 - 1) * u, y - 12 * u, 2 * u, 2 * u, TRUE, 30, 30, 40
+ENDSUB
+
+DIM view = GFX.NEWTARGET(view_w, view_h, FALSE)
+DIM glass = GFX.NEWTARGET(view_w, view_h, FALSE)
+DIM began = TICK()
+DIM last_ms = TICK()
+DO
+    DIM pace = MIN([TICK() - last_ms, 50]) * tw / 200
+    last_ms = TICK()
+    DIM go_x = IIF(GFX.KEYSTATE("Right"), 1, 0) - IIF(GFX.KEYSTATE("Left"), 1, 0)
+    DIM go_y = IIF(GFX.KEYSTATE("Down"), 1, 0) - IIF(GFX.KEYSTATE("Up"), 1, 0)
+    IF go_x <> 0 THEN look = go_x
+    IF go_x <> 0 ORELSE go_y <> 0 THEN steps = steps + pace
+    StepBy(go_x * pace, go_y * pace)
+    MeetThings(pace)
+    DIM cam_x = INT(CLAMP(feet[0] - view_w / 2, 0, MAX([0, cols * tw - view_w])))
+    DIM cam_y = INT(CLAMP(feet[1] - view_h / 2, 0, MAX([0, rows * th - view_h])))
+    FOR EACH t IN anims
+        shown[t{"tiles"}[0]] = t{"tiles"}[INT((TICK() - began) * (t{"fps"} ?? 4) / 1000) MOD LEN(t{"tiles"})]
+    NEXT t
+
+    GFX.TARGET view
+    CLS 24, 25, 32
+    FOR EACH t IN layers
+        IF NOT (t{"above"} ?? FALSE) THEN DrawLayer(t, cam_x, cam_y)
+    NEXT t
+    FOR EACH t IN things
+        DrawThing(t, cam_x, cam_y)
+    NEXT t
+    DrawFigure(INT(feet[0] - cam_x), INT(feet[1] - cam_y))
+    FOR EACH t IN layers
+        IF t{"above"} ?? FALSE THEN DrawLayer(t, cam_x, cam_y)
+    NEXT t
+    GFX.TARGET
+    CLS 24, 25, 32
+    GFX.DRAWIMAGE(view, 0, 0, view_w * zoom, view_h * zoom)
+    IF all_coins > 0 THEN TEXT 10, 8, "Coins " + STR$(coins) + " of " + STR$(all_coins), 255, 230, 120
+    TEXT 10, 450, IIF(says$ = "", "Arrow keys walk, Esc ends", says$), 255, 255, 255
+    SCREENFLIP
+    SLEEP 10
+LOOP UNTIL GFX.KEYSTATE("Escape")
+GFX.CLOSE

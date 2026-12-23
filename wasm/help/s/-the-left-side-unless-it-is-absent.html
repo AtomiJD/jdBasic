@@ -1,0 +1,34 @@
+<h2 id="-the-left-side-unless-it-is-absent"><code>??</code>: the left side unless it is absent</h2>
+<pre><code class="language-basic">DIM m = { &quot;zero&quot;: 0, &quot;empty&quot;: &quot;&quot; }
+
+PRINT m{&quot;nope&quot;} ?? &quot;fallback&quot;    ' fallback
+PRINT m{&quot;zero&quot;} ?? 42            ' 0    - a value, not an absence
+PRINT m{&quot;empty&quot;} ?? &quot;gone&quot;       ' &quot;&quot;   - likewise
+PRINT m{&quot;x&quot;} ?? m{&quot;y&quot;} ?? &quot;last&quot; ' last - chains right to left
+</code></pre>
+<p><code>??</code> asks whether the left side is <strong>absent</strong>, not whether it is false.
+That is the difference from <code>ORELSE</code>, which would have replaced all
+three of the middle cases. The long form of the test is <code>x = NONE</code>, which
+is true exactly when <code>x</code> is NONE; <code>??</code> makes it shorter.</p>
+<p>The right side is only evaluated when it is needed.</p>
+<p>It binds looser than arithmetic and tighter than the pipe, so
+<code>m{&quot;k&quot;} ?? 40 + 2</code> is <code>m{&quot;k&quot;} ?? 42</code>.</p>
+<p>Both backends answer the same. A compiled map carries a tag per value
+and one of them means absent, so <code>TYPEOF</code> on a missing key is <code>NONE</code>
+whether the program was interpreted or compiled.</p>
+<p>A text variable never holds <code>NONE</code>. A text variable is a name ending in <code>$</code> or declared <code>AS STRING</code>: a variable, a parameter, a member of a <code>TYPE</code>, and the answer of a <code>FUNC</code> whose name ends in <code>$</code> or that is declared <code>AS STRING</code>. When <code>NONE</code> is stored into one, it holds the empty text. That is so for an assignment, the initialiser of its <code>DIM</code>, an argument handed to the parameter, a <code>RETURN</code> and a <code>FOR EACH</code> variable, and on both backends:</p>
+<pre><code class="language-basic">DIM m AS MAP = {&quot;name&quot;: &quot;Ada&quot;}
+DIM s$ AS STRING = &quot;set&quot;
+s$ = m{&quot;email&quot;}      ' a missing key reads as NONE
+PRINT s$ = &quot;&quot;         ' TRUE
+PRINT LEN(s$)          ' 0
+PRINT TYPEOF(s$)       ' STRING
+PRINT ISNONE(s$)       ' FALSE
+</code></pre>
+<p>A text <code>FUNC</code> that ends without a <code>RETURN</code>, or with a bare <code>RETURN</code>, answers the empty text as well. To tell a missing key from an empty text, test the read itself (<code>m{&quot;k&quot;} = NONE</code>, <code>MAP.EXISTS</code>, <code>??</code>) or keep it in a variable declared <code>AS VARIANT</code>, which holds <code>NONE</code> as it is. A cell of an array and a value of a map are not variables: <code>NONE</code> stays <code>NONE</code> in them. A name ending in <code>$</code> that is declared with another type (<code>DIM v$ AS VARIANT</code>) is not a text variable.</p>
+<p>The literal <code>NONE</code> written into a text variable (<code>DIM s AS STRING = NONE</code>, <code>s = NONE</code>) is refused by <code>-c</code>; the interpreter stores the empty text.</p>
+<p>A text key on an array, a text or a tensor names nothing there and reads
+as <code>NONE</code> the same way, so <code>x{&quot;email&quot;}</code> on a JSON element that turned
+out to be a string is absent rather than its first character. The same
+holds for a text held by a map key, <code>cfg{&quot;b&quot;}{&quot;n&quot;}</code> with <code>cfg{&quot;b&quot;} = &quot;x&quot;</code>,
+on both backends; a number or <code>TRUE</code> there stays <code>Cannot index into ...</code>.</p>

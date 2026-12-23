@@ -1,0 +1,3751 @@
+' Sprite editor. Draws pictures of 8x8 to 64x64 pixels in up to 32 frames and
+' 4 layers and saves them side by side in one PNG for SPRITE.LOAD(file, w, h).
+'
+' Keys: P pen, E eraser, F fill, L line, R rectangle, O ellipse, S spray,
+'       D dither, I pick a colour, M select, H move the view, X swaps the two
+'       colours, arrows move the picture, , and . change the frame, Space
+'       plays, + and - zoom, Ctrl with Z undo, Y redo, S save, X C V cut, copy
+'       and paste, Esc closes.
+'
+' A frame is a flat array of palette numbers, row by row; 0 is transparent.
+' doc{"layers"} holds the drawn frames of every layer, doc{"frames"} what is
+' seen of them, the layers put together. No function changes a finished frame,
+' each one answers a new array, so an undo step only keeps lists of frames.
+OPTION "EXPLICIT"
+
+CONST WIN_W = 960
+CONST WIN_H = 560
+CONST LEFT_W = 200            ' the panel with the tools
+CONST CANVAS_X = 206          ' the drawing, 480 pixels square
+CONST CANVAS_Y = 32
+CONST CANVAS_SIZE = 480
+CONST SIDE_X = 692            ' preview, palette and tabs
+CONST SIDE_W = 264
+CONST BOX_Y = 36              ' the preview, 100 pixels square
+CONST PALETTE_Y = 142
+CONST PALETTE_H = 150
+CONST TABS_Y = 296
+CONST STRIP_X = 206           ' the frames in a row
+CONST THUMB_Y = 518
+CONST THUMB_STEP = 43
+CONST THUMBS_SHOWN = 10
+CONST BAR_H = 30
+CONST ITEM_H = 27             ' a line of a menu
+CONST MAX_FRAMES = 32
+CONST MAX_LAYERS = 4
+CONST MAX_COLORS = 256        ' besides the transparent one
+CONST MAX_UNDO = 100
+
+CONST T_PEN = 0
+CONST T_ERASER = 1
+CONST T_FILL = 2
+CONST T_LINE = 3
+CONST T_BOX = 4
+CONST T_PICK = 5
+CONST T_ELLIPSE = 6
+CONST T_SELECT = 7
+CONST T_DITHER = 8
+CONST T_LIGHTER = 9
+CONST T_DARKER = 10
+CONST T_SPRAY = 11
+CONST T_HAND = 12
+
+DIM on_web = OS.GETOS$() = "WEB"
+DIM home$ = IIF(on_web, "/home/user/", "")
+DIM sizes = [8, 16, 24, 32, 48, 64]
+DIM size_names = ["8", "16", "24", "32", "48", "64"]
+DIM tool_names = ["Pen", "Eraser", "Fill", "Line", "Rectangle", "Pick", "Ellipse", "Select", "Dither", "Lighter", "Darker", "Spray", "Hand"]
+DIM tool_keys = ["P", "E", "F", "L", "R", "I", "O", "M", "D", "", "", "S", "H"]
+DIM tool_order = [0, 1, 3, 2, 4, 6, 8, 11, 9, 10, 5, 7, 12]
+DIM play_names = ["Forward", "Backward", "Ping-pong"]
+DIM play_keys = ["forward", "backward", "pingpong"]
+
+' ---- pictures: functions without a window ----
+
+' The palette of a new picture: [red, green, blue, alpha] each, 0 is transparent.
+FUNC DefaultPalette()
+    RETURN PaletteFromHex(ReadyPalette$("DB32"))
+ENDFUNC
+
+FUNC ReadyNames()
+    RETURN ["DB32", "DB16", "PICO-8", "Sweetie 16", "Endesga 32", "NES", "C64", "CGA", "ZX Spectrum", "Game Boy", "Grey 16"]
+ENDFUNC
+
+FUNC ReadyPalette$(name$)
+    SWITCH name$
+        CASE "DB16"
+            RETURN "140C1C 442434 30346D 4E4A4E 854C30 346524 D04648 757161 597DCE D27D2C 8595A1 6DAA2C D2AA99 6DC2CA DAD45E DEEED6"
+        CASE "PICO-8"
+            RETURN "000000 1D2B53 7E2553 008751 AB5236 5F574F C2C3C7 FFF1E8 FF004D FFA300 FFEC27 00E436 29ADFF 83769C FF77A8 FFCCAA"
+        CASE "Sweetie 16"
+            RETURN "1A1C2C 5D275D B13E53 EF7D57 FFCD75 A7F070 38B764 257179 29366F 3B5DC9 41A6F6 73EFF7 F4F4F4 94B0C2 566C86 333C57"
+        CASE "Endesga 32"
+            RETURN "BE4A2F D77643 EAD4AA E4A672 B86F50 733E39 3E2731 A22633 E43B44 F77622 FEAE34 FEE761 63C74D 3E8948 265C42 193C3E " + _
+                   "124E89 0099DB 2CE8F5 FFFFFF C0CBDC 8B9BB4 5A6988 3A4466 262B44 181425 FF0044 68386C B55088 F6757A E8B796 C28569"
+        CASE "NES"
+            RETURN "000000 7C7C7C 0000FC 0000BC 4428BC 940084 A80020 A81000 881400 503000 007800 006800 005800 004058 " + _
+                   "BCBCBC 0078F8 0058F8 6844FC D800CC E40058 F83800 E45C10 AC7C00 00B800 00A800 00A844 008888 " + _
+                   "F8F8F8 3CBCFC 6888FC 9878F8 F878F8 F85898 F87858 FCA044 F8B800 B8F818 58D854 58F898 00E8D8 787878 " + _
+                   "FCFCFC A4E4FC B8B8F8 D8B8F8 F8B8F8 F8A4C0 F0D0B0 FCE0A8 F8D878 D8F878 B8F8B8 B8F8D8 00FCFC F8D8F8"
+        CASE "C64"
+            RETURN "000000 FFFFFF 68372B 70A4B2 6F3D86 588D43 352879 B8C76F 6F4F25 433900 9A6759 444444 6C6C6C 9AD284 6C5EB5 959595"
+        CASE "CGA"
+            RETURN "000000 0000AA 00AA00 00AAAA AA0000 AA00AA AA5500 AAAAAA 555555 5555FF 55FF55 55FFFF FF5555 FF55FF FFFF55 FFFFFF"
+        CASE "ZX Spectrum"
+            RETURN "000000 0000D7 D70000 D700D7 00D700 00D7D7 D7D700 D7D7D7 0000FF FF0000 FF00FF 00FF00 00FFFF FFFF00 FFFFFF"
+        CASE "Game Boy"
+            RETURN "0F380F 306230 8BAC0F 9BBC0F"
+        CASE "Grey 16"
+            RETURN "000000 111111 222222 333333 444444 555555 666666 777777 888888 999999 AAAAAA BBBBBB CCCCCC DDDDDD EEEEEE FFFFFF"
+    ENDSWITCH
+    RETURN "000000 222034 45283C 663931 8F563B DF7126 D9A066 EEC39A FBF236 99E550 6ABE30 37946E 4B692F 524B24 323C39 3F3F74 " + _
+           "306082 5B6EE1 639BFF 5FCDE4 CBDBFC FFFFFF 9BADB7 847E87 696A6A 595652 76428A AC3232 D95763 D77BBA 8F974A 8A6F30"
+ENDFUNC
+
+' The number a text of hexadecimal digits stands for, -1 when it is none.
+FUNC HexNumber(txt$)
+    DIM n = 0
+    DIM ch$ = ""
+    IF txt$ = "" THEN RETURN -1
+    FOR EACH ch$ IN -UPPER$(txt$)
+        DIM digit = INSTR("0123456789ABCDEF", ch$)
+        IF digit < 0 THEN RETURN -1
+        n = n * 16 + digit
+    NEXT ch$
+    RETURN n
+ENDFUNC
+
+FUNC HexColor$(rgba)
+    DIM out$ = ""
+    DIM k = 0
+    FOR k = 0 TO 2
+        out$ = out$ + RIGHT$("0" + HEX$(rgba[k]), 2)
+    NEXT k
+    RETURN out$
+ENDFUNC
+
+' A palette from colours written as RRGGBB (or AARRGGBB), apart from each other
+' by spaces or line ends; other words are passed over.
+FUNC PaletteFromHex(txt$)
+    DIM pal = [[0, 0, 0, 0]]
+    DIM word$ = ""
+    FOR EACH word$ IN SPLIT(REPLACE$(REPLACE$(txt$, CHR$(13), " "), CHR$(10), " "), " ")
+        IF LEFT$(word$, 1) = "#" THEN word$ = MID$(word$, 1, LEN(word$) - 1)
+        IF LEN(word$) = 8 THEN word$ = RIGHT$(word$, 6)
+        DIM rgb = IIF(LEN(word$) = 6, HexNumber(word$), -1)
+        IF rgb >= 0 ANDALSO LEN(pal) <= MAX_COLORS THEN PUSH(pal, [INT(rgb / 65536), INT(rgb / 256) MOD 256, rgb MOD 256, 255])
+    NEXT word$
+    RETURN pal
+ENDFUNC
+
+FUNC PaletteToHex$(pal)
+    DIM out$ = ""
+    DIM k = 0
+    FOR k = 1 TO LEN(pal) - 1
+        out$ = out$ + LCASE$(HexColor$(pal[k])) + CHR$(10)
+    NEXT k
+    RETURN out$
+ENDFUNC
+
+' The palette file of GIMP: a head, then "red green blue name" a line.
+FUNC PaletteFromGpl(txt$)
+    DIM pal = [[0, 0, 0, 0]]
+    DIM row$ = ""
+    FOR EACH row$ IN SPLIT(REPLACE$(REPLACE$(txt$, CHR$(13), ""), CHR$(9), " "), CHR$(10))
+        DIM parts = []
+        DIM word$ = ""
+        FOR EACH word$ IN SPLIT(row$, " ")
+            IF word$ <> "" THEN PUSH(parts, word$)
+        NEXT word$
+        IF LEN(parts) >= 3 ANDALSO LEN(pal) <= MAX_COLORS THEN
+            IF IsNumber(parts[0]) ANDALSO IsNumber(parts[1]) ANDALSO IsNumber(parts[2]) THEN
+                PUSH(pal, [MIN([VAL(parts[0]), 255]), MIN([VAL(parts[1]), 255]), MIN([VAL(parts[2]), 255]), 255])
+            ENDIF
+        ENDIF
+    NEXT row$
+    RETURN pal
+ENDFUNC
+
+FUNC IsNumber(txt$)
+    DIM ch$ = ""
+    FOR EACH ch$ IN -txt$
+        IF INSTR("0123456789", ch$) < 0 THEN RETURN FALSE
+    NEXT ch$
+    RETURN txt$ <> "" ANDALSO LEN(txt$) < 6
+ENDFUNC
+
+FUNC PaletteToGpl$(pal, name$)
+    DIM lf$ = CHR$(10)
+    DIM out$ = "GIMP Palette" + lf$ + "Name: " + name$ + lf$ + "Columns: 8" + lf$ + "#" + lf$
+    DIM k = 0
+    FOR k = 1 TO LEN(pal) - 1
+        out$ = out$ + STR$(pal[k][0]) + " " + STR$(pal[k][1]) + " " + STR$(pal[k][2]) + CHR$(9) + LCASE$(HexColor$(pal[k])) + lf$
+    NEXT k
+    RETURN out$
+ENDFUNC
+
+' The colours between two, both left out.
+FUNC RampColors(from_rgba, to_rgba, steps)
+    DIM out = []
+    DIM k = 0
+    FOR k = 1 TO steps
+        PUSH(out, INT(from_rgba + (to_rgba - from_rgba) * k / (steps + 1) + 0.5))
+    NEXT k
+    RETURN out
+ENDFUNC
+
+' The number of the colour in pal closest to rgba.
+FUNC Nearest(pal, rgba)
+    RETURN NearestOf(TRANSPOSE(pal), rgba)
+ENDFUNC
+
+' The same for a palette turned into its rows of red, green, blue and alpha.
+FUNC NearestOf(channels, rgba)
+    DIM d = (channels[0] - rgba[0]) ^ 2 + (channels[1] - rgba[1]) ^ 2 + (channels[2] - rgba[2]) ^ 2 + (channels[3] - rgba[3]) ^ 2
+    d[0] = 1E9
+    RETURN MAX([1, FIND_IN_ARRAY(d, MIN(d))])
+ENDFUNC
+
+' For every colour of old_pal its number in new_pal. With recolor the closest
+' one, else the same number as long as there is one.
+FUNC PaletteMap(old_pal, new_pal, recolor)
+    DIM channels = TRANSPOSE(new_pal)
+    DIM out = [0]
+    DIM k = 0
+    FOR k = 1 TO LEN(old_pal) - 1
+        PUSH(out, IIF(recolor ORELSE k >= LEN(new_pal), NearestOf(channels, old_pal[k]), k))
+    NEXT k
+    RETURN out
+ENDFUNC
+
+FUNC Brightness(rgba)
+    RETURN rgba[0] * 0.3 + rgba[1] * 0.59 + rgba[2] * 0.11
+ENDFUNC
+
+' The next lighter (1) or darker (-1) colour of the palette that keeps the hue
+' of colour k; k itself when there is none.
+FUNC NextShade(pal, k, way)
+    IF k = 0 ORELSE LEN(pal) < 3 THEN RETURN k
+    DIM channels = TRANSPOSE(pal)
+    DIM own = pal[k]
+    DIM light = channels[0] * 0.3 + channels[1] * 0.59 + channels[2] * 0.11
+    DIM aim = IIF(way > 0, own + ([255, 255, 255, 255] - own) * 0.25, own * [0.75, 0.75, 0.75, 1])
+    DIM d = (channels[0] - aim[0]) ^ 2 + (channels[1] - aim[1]) ^ 2 + (channels[2] - aim[2]) ^ 2
+    d = d + ((light - light[k]) * way <= 2) * 1E7
+    d[0] = 1E9
+    DIM best = MIN(d)
+    RETURN IIF(best >= 1E7, k, FIND_IN_ARRAY(d, best))
+ENDFUNC
+
+FUNC Blank(w, h)
+    RETURN ZEROS(w * h)
+ENDFUNC
+
+FUNC NewLayer(name$, cels)
+    RETURN {"name": name$, "show": TRUE, "cels": cels}
+ENDFUNC
+
+FUNC NewDoc(w, h)
+    RETURN DocOf(w, h, [Blank(w, h)], DefaultPalette())
+ENDFUNC
+
+' A drawing with one layer.
+FUNC DocOf(w, h, frames, pal)
+    RETURN {"w": w, "h": h, "frames": frames, "layers": [NewLayer("Layer 1", CopyList(frames))], "pal": pal, "fps": 6, "times": ZEROS(LEN(frames)) + 1, "clips": []}
+ENDFUNC
+
+' A new list with the same members.
+FUNC CopyList(items)
+    DIM out = []
+    DIM k = 0
+    FOR k = 0 TO LEN(items) - 1
+        PUSH(out, items[k])
+    NEXT k
+    RETURN out
+ENDFUNC
+
+FUNC CopyPalette(pal)
+    DIM out = []
+    DIM k = 0
+    FOR k = 0 TO LEN(pal) - 1
+        PUSH(out, pal[k] + 0)
+    NEXT k
+    RETURN out
+ENDFUNC
+
+' ---- points of a shape, as [x, y] ----
+
+FUNC LinePoints(x0, y0, x1, y1)
+    DIM out = []
+    DIM steps = MAX([ABS(x1 - x0), ABS(y1 - y0), 1])
+    DIM k = 0
+    IF x0 = x1 ANDALSO y0 = y1 THEN RETURN [[x0, y0]]
+    FOR k = 0 TO steps
+        PUSH(out, [FLOOR(x0 + (x1 - x0) * k / steps + 0.5), FLOOR(y0 + (y1 - y0) * k / steps + 0.5)])
+    NEXT k
+    RETURN out
+ENDFUNC
+
+FUNC BoxPoints(x0, y0, x1, y1, filled)
+    DIM out = []
+    DIM left_x = MIN([x0, x1])
+    DIM right_x = MAX([x0, x1])
+    DIM top_y = MIN([y0, y1])
+    DIM bottom_y = MAX([y0, y1])
+    DIM x = 0
+    DIM y = 0
+    FOR y = top_y TO bottom_y
+        IF filled ORELSE y = top_y ORELSE y = bottom_y THEN
+            FOR x = left_x TO right_x
+                PUSH(out, [x, y])
+            NEXT x
+        ELSE
+            PUSH(out, [left_x, y])
+            IF right_x > left_x THEN PUSH(out, [right_x, y])
+        ENDIF
+    NEXT y
+    RETURN out
+ENDFUNC
+
+' The ellipse that fills the box between two corners. A row of it reaches from
+' its left end to the same distance on the right; the outline is what has no
+' neighbour above, below or beside inside the ellipse.
+FUNC EllipsePoints(x0, y0, x1, y1, filled)
+    DIM left_x = MIN([x0, x1])
+    DIM right_x = MAX([x0, x1])
+    DIM top_y = MIN([y0, y1])
+    DIM bottom_y = MAX([y0, y1])
+    DIM rx = (right_x - left_x + 1) / 2
+    DIM ry = (bottom_y - top_y + 1) / 2
+    DIM starts = [right_x + 1]
+    DIM out = []
+    DIM x = 0
+    DIM y = 0
+    FOR y = top_y TO bottom_y
+        DIM up = (y - (top_y + bottom_y) / 2) / ry
+        PUSH(starts, MIN([FLOOR((left_x + right_x) / 2 - rx * SQR(1 - up * up) + 1), FLOOR((left_x + right_x) / 2)]))
+    NEXT y
+    PUSH(starts, right_x + 1)
+    FOR y = top_y TO bottom_y
+        DIM k = y - top_y + 1
+        DIM first_x = starts[k]
+        DIM hidden = MAX([starts[k - 1], starts[k + 1], first_x + 1])
+        FOR x = first_x TO left_x + right_x - first_x
+            IF filled ORELSE x < hidden ORELSE x > left_x + right_x - hidden THEN PUSH(out, [x, y])
+        NEXT x
+    NEXT y
+    RETURN out
+ENDFUNC
+
+' The pixels a brush of a size covers around its point.
+FUNC BrushTip(size)
+    DIM out = []
+    DIM first = -INT((size - 1) / 2)
+    DIM x = 0
+    DIM y = 0
+    FOR y = 0 TO size - 1
+        FOR x = 0 TO size - 1
+            IF size < 4 ORELSE NOT ((x = 0 ORELSE x = size - 1) AND (y = 0 ORELSE y = size - 1)) THEN PUSH(out, [first + x, first + y])
+        NEXT x
+    NEXT y
+    RETURN out
+ENDFUNC
+
+' How a brush paints: ink is the colour, tip the pixels around each point.
+FUNC PlainBrush(ink)
+    RETURN {"ink": ink, "tip": [[0, 0]], "sym_x": FALSE, "sym_y": FALSE, "wrap": FALSE, "pattern": -1, "shade": 0}
+ENDFUNC
+
+' Which pixels of a square of 2 x 2 a pattern paints.
+FUNC PatternCells(k)
+    RETURN [[1, 0, 0, 1], [1, 0, 0, 0], [0, 1, 1, 1], [1, 1, 0, 0], [1, 0, 1, 0]][k]
+ENDFUNC
+
+' The pixels of a tip that a step of (dx, dy) adds to those of the step before.
+FUNC TipEdge(tip, dx, dy)
+    DIM covered = {}
+    DIM out = []
+    DIM t = NONE
+    FOR EACH t IN tip
+        covered{STR$(t[0] - dx) + "/" + STR$(t[1] - dy)} = TRUE
+    NEXT t
+    FOR EACH t IN tip
+        IF NOT MAP.EXISTS(covered, STR$(t[0]) + "/" + STR$(t[1])) THEN PUSH(out, t)
+    NEXT t
+    RETURN out
+ENDFUNC
+
+' Paints points into px, which the caller owns, and answers the numbers of the
+' pixels painted. done marks them, so none is painted twice in one stroke.
+' brush{"shade"} 1 or -1 makes a pixel lighter or darker by one step of pal.
+FUNC PaintInto(px, w, h, points, brush, done, pal)
+    DIM hits = []
+    DIM tip = brush{"tip"}
+    DIM ink = brush{"ink"}
+    DIM shade = brush{"shade"}
+    DIM wrap = brush{"wrap"}
+    DIM sym_x = brush{"sym_x"}
+    DIM sym_y = brush{"sym_y"}
+    DIM patterned = brush{"pattern"} >= 0
+    DIM cells = PatternCells(MAX([0, brush{"pattern"}]))
+    DIM known = {}
+    DIM edges = {}                ' the tip's edge for each kind of step
+    DIM old_p = []
+    DIM p = NONE
+    DIM t = NONE
+    FOR EACH p IN points
+        DIM stamp = tip
+        IF LEN(old_p) > 0 ANDALSO LEN(tip) > 1 THEN
+            DIM dx = p[0] - old_p[0]
+            DIM dy = p[1] - old_p[1]
+            IF ABS(dx) <= 1 ANDALSO ABS(dy) <= 1 THEN
+                DIM way$ = STR$(dx) + "/" + STR$(dy)
+                IF NOT MAP.EXISTS(edges, way$) THEN edges{way$} = TipEdge(tip, dx, dy)
+                stamp = edges{way$}
+            ENDIF
+        ENDIF
+        old_p = p
+        FOR EACH t IN stamp
+            DIM x = p[0] + t[0]
+            DIM y = p[1] + t[1]
+            IF wrap THEN
+                x = ((x MOD w) + w) MOD w
+                y = ((y MOD h) + h) MOD h
+            ENDIF
+            IF x >= 0 ANDALSO x < w ANDALSO y >= 0 ANDALSO y < h THEN
+                IF done[y * w + x] = 0 THEN
+                    DIM spots = [y * w + x]
+                    IF sym_x THEN PUSH(spots, y * w + w - 1 - x)
+                    IF sym_y THEN PUSH(spots, (h - 1 - y) * w + x)
+                    IF sym_x ANDALSO sym_y THEN PUSH(spots, (h - 1 - y) * w + w - 1 - x)
+                    DIM at = 0
+                    FOR EACH at IN spots
+                        IF done[at] = 0 THEN
+                            DIM c = ink
+                            done[at] = 1
+                            IF patterned ANDALSO cells[(INT(at / w) MOD 2) * 2 + (at MOD w) MOD 2] = 0 THEN c = px[at]
+                            IF shade <> 0 THEN
+                                DIM key$ = STR$(px[at])
+                                IF NOT MAP.EXISTS(known, key$) THEN known{key$} = NextShade(pal, px[at], shade)
+                                c = known{key$}
+                            ENDIF
+                            IF px[at] <> c THEN
+                                px[at] = c
+                                PUSH(hits, at)
+                            ENDIF
+                        ENDIF
+                    NEXT at
+                ENDIF
+            ENDIF
+        NEXT t
+    NEXT p
+    RETURN hits
+ENDFUNC
+
+FUNC WithPoints(px, w, h, points, brush, pal)
+    DIM out = TAKE(w * h, px)
+    DIM hits = PaintInto(out, w, h, points, brush, Blank(w, h), pal)
+    RETURN out
+ENDFUNC
+
+' px with a line of colour c from one pixel to another; what lies outside is cut.
+FUNC WithLine(px, w, h, x0, y0, x1, y1, c)
+    RETURN WithPoints(px, w, h, LinePoints(x0, y0, x1, y1), PlainBrush(c), [])
+ENDFUNC
+
+FUNC WithBox(px, w, h, x0, y0, x1, y1, c, filled)
+    RETURN WithPoints(px, w, h, BoxPoints(x0, y0, x1, y1, filled), PlainBrush(c), [])
+ENDFUNC
+
+FUNC WithEllipse(px, w, h, x0, y0, x1, y1, c, filled)
+    RETURN WithPoints(px, w, h, EllipsePoints(x0, y0, x1, y1, filled), PlainBrush(c), [])
+ENDFUNC
+
+' px with the area of one colour around (x, y) painted in c. A pixel is
+' painted when it goes on the stack, so none goes there twice.
+FUNC WithFill(px, w, h, x, y, c)
+    DIM out = TAKE(w * h, px)
+    DIM old = out[y * w + x]
+    IF old = c THEN RETURN out
+    DIM todo = [y * w + x]
+    out[y * w + x] = c
+    DO WHILE LEN(todo) > 0
+        DIM at = POP(todo)
+        DIM ax = at MOD w
+        IF ax > 0 ANDALSO out[at - 1] = old THEN
+            out[at - 1] = c
+            PUSH(todo, at - 1)
+        ENDIF
+        IF ax < w - 1 ANDALSO out[at + 1] = old THEN
+            out[at + 1] = c
+            PUSH(todo, at + 1)
+        ENDIF
+        IF at >= w ANDALSO out[at - w] = old THEN
+            out[at - w] = c
+            PUSH(todo, at - w)
+        ENDIF
+        IF at < w * (h - 1) ANDALSO out[at + w] = old THEN
+            out[at + w] = c
+            PUSH(todo, at + w)
+        ENDIF
+    LOOP
+    RETURN out
+ENDFUNC
+
+FUNC Mirrored(px, w, h, across)
+    DIM out = Blank(w, h)
+    DIM x = 0
+    DIM y = 0
+    FOR y = 0 TO h - 1
+        FOR x = 0 TO w - 1
+            out[y * w + x] = px[IIF(across, y * w + w - 1 - x, (h - 1 - y) * w + x)]
+        NEXT x
+    NEXT y
+    RETURN out
+ENDFUNC
+
+' px turned to the right; the answer is h wide and w high.
+FUNC Turned(px, w, h)
+    DIM out = Blank(h, w)
+    DIM x = 0
+    DIM y = 0
+    FOR y = 0 TO w - 1
+        FOR x = 0 TO h - 1
+            out[y * h + x] = px[(h - 1 - x) * w + y]
+        NEXT x
+    NEXT y
+    RETURN out
+ENDFUNC
+
+' px moved by (dx, dy); what leaves on one side comes back on the other.
+FUNC Moved(px, w, h, dx, dy)
+    DIM out = Blank(w, h)
+    DIM x = 0
+    DIM y = 0
+    FOR y = 0 TO h - 1
+        FOR x = 0 TO w - 1
+            out[((y + dy + h) MOD h) * w + (x + dx + w) MOD w] = px[y * w + x]
+        NEXT x
+    NEXT y
+    RETURN out
+ENDFUNC
+
+' px on a sheet of another size, held at the top left.
+FUNC Resized(px, w, h, nw, nh)
+    RETURN Placed(Blank(nw, nh), nw, nh, px, w, h, 0, 0, TRUE)
+ENDFUNC
+
+' The part of px at (x, y), pw wide and ph high; it must lie inside.
+FUNC CutOut(px, w, x, y, pw, ph)
+    DIM out = Blank(pw, ph)
+    DIM ax = 0
+    DIM ay = 0
+    FOR ay = 0 TO ph - 1
+        FOR ax = 0 TO pw - 1
+            out[ay * pw + ax] = px[(y + ay) * w + x + ax]
+        NEXT ax
+    NEXT ay
+    RETURN out
+ENDFUNC
+
+' px with a piece laid on it at (x, y). Transparent pixels of the piece leave
+' what is below, with overwrite they empty it.
+FUNC Placed(px, w, h, piece, pw, ph, x, y, overwrite)
+    DIM out = TAKE(w * h, px)
+    DIM ax = 0
+    DIM ay = 0
+    FOR ay = MAX([0, -y]) TO MIN([ph, h - y]) - 1
+        FOR ax = MAX([0, -x]) TO MIN([pw, w - x]) - 1
+            DIM c = piece[ay * pw + ax]
+            IF c > 0 ORELSE overwrite THEN out[(y + ay) * w + x + ax] = c
+        NEXT ax
+    NEXT ay
+    RETURN out
+ENDFUNC
+
+' px moved by (dx, dy) with transparent pixels coming in, as a lookup: place[k]
+' is the pixel that comes to k, w * h is a transparent one.
+FUNC ShiftTable(w, h, dx, dy)
+    DIM out = ZEROS(w * h) + w * h
+    DIM x = 0
+    DIM y = 0
+    FOR y = MAX([0, dy]) TO MIN([h, h + dy]) - 1
+        FOR x = MAX([0, dx]) TO MIN([w, w + dx]) - 1
+            out[y * w + x] = (y - dy) * w + x - dx
+        NEXT x
+    NEXT y
+    RETURN out
+ENDFUNC
+
+FUNC Lookup(px, table)
+    DIM longer = TAKE(LEN(px), px)
+    PUSH(longer, 0)
+    RETURN longer[table]
+ENDFUNC
+
+' The lookups to the neighbours, four or with the corners eight.
+FUNC NeighbourTables(w, h, corners)
+    DIM out = [ShiftTable(w, h, 1, 0), ShiftTable(w, h, -1, 0), ShiftTable(w, h, 0, 1), ShiftTable(w, h, 0, -1)]
+    IF corners THEN
+        PUSH(out, ShiftTable(w, h, 1, 1))
+        PUSH(out, ShiftTable(w, h, -1, 1))
+        PUSH(out, ShiftTable(w, h, 1, -1))
+        PUSH(out, ShiftTable(w, h, -1, -1))
+    ENDIF
+    RETURN out
+ENDFUNC
+
+' A line of colour c round the figure: on the transparent pixels beside it, or
+' with inside on its own pixels at the edge.
+FUNC WithOutline(px, tables, c, inside)
+    DIM hits = px * 0
+    DIM table = NONE
+    FOR EACH table IN tables
+        hits = hits + ((Lookup(px, table) > 0) <> inside)
+    NEXT table
+    DIM edge = (hits > 0) * ((px > 0) = inside)
+    RETURN px * (edge = 0) + edge * c
+ENDFUNC
+
+' The figure's shape in colour c behind it, moved by the lookup.
+FUNC WithShadow(px, table, c)
+    RETURN px + (px = 0) * (Lookup(px, table) > 0) * c
+ENDFUNC
+
+' What is seen of the layers in frame k, the last layer on top.
+FUNC Merged(layers, k, w, h)
+    DIM out = NONE
+    DIM l = 0
+    FOR l = LEN(layers) - 1 TO 0 STEP -1
+        IF layers[l]{"show"} THEN
+            DIM px = layers[l]{"cels"}[k]
+            IF ISNONE(out) THEN
+                out = px
+            ELSEIF MAX(px) > 0 THEN
+                out = out + (out = 0) * px
+            ENDIF
+        ENDIF
+    NEXT l
+    RETURN IIF(ISNONE(out), Blank(w, h), out)
+ENDFUNC
+
+' Frame numbers in the order they play, each as often as its time says, so
+' that SPRITE.ANIM plays them with one speed. Ping-pong shows the two ends once.
+FUNC StepsOf(frames, times, play$)
+    DIM out = []
+    DIM f = 0
+    DIM k = 0
+    FOR EACH f IN OrderOf(frames, play$)
+        FOR k = 1 TO times[f]
+            PUSH(out, f)
+        NEXT k
+    NEXT f
+    RETURN out
+ENDFUNC
+
+FUNC OrderOf(frames, play$)
+    DIM out = CopyList(frames)
+    DIM k = 0
+    IF play$ = "forward" THEN RETURN out
+    IF play$ = "backward" THEN RETURN REVERSE(out)
+    FOR k = LEN(frames) - 2 TO 1 STEP -1
+        PUSH(out, frames[k])
+    NEXT k
+    RETURN out
+ENDFUNC
+
+' The frame numbers of the clips after a change: number k is now moved[k], a
+' negative one is gone.
+FUNC RenumberedClips(clips, moved)
+    DIM out = []
+    DIM c = NONE
+    DIM f = 0
+    FOR EACH c IN clips
+        DIM frames = []
+        FOR EACH f IN c{"frames"}
+            IF moved[f] >= 0 THEN PUSH(frames, moved[f])
+        NEXT f
+        IF LEN(frames) > 0 THEN PUSH(out, {"name": c{"name"}, "frames": frames, "fps": c{"fps"}, "loop": c{"loop"}, "play": c{"play"}})
+    NEXT c
+    RETURN out
+ENDFUNC
+
+' The frames side by side as red, green, blue, alpha, ready for SPRITE.SETBUFFER.
+FUNC SheetRgba(frames, w, h, pal)
+    DIM n = LEN(frames)
+    IF n = 1 THEN RETURN FLATTEN(pal[frames[0]])
+    DIM rows = []
+    DIM f = 0
+    DIM y = 0
+    DIM cut = []
+    FOR f = 0 TO n - 1
+        PUSH(cut, RESHAPE(frames[f], [h, w]))
+    NEXT f
+    FOR y = 0 TO h - 1
+        FOR f = 0 TO n - 1
+            PUSH(rows, pal[cut[f][y]])
+        NEXT f
+    NEXT y
+    RETURN FLATTEN(rows)
+ENDFUNC
+
+' ---- reading a PNG ----
+
+FUNC Bytes(data$)
+    RETURN UNPACK(STR$(LEN(data$)) + "b", data$)
+ENDFUNC
+
+FUNC BigEndian(b, at)
+    RETURN ((b[at] * 256 + b[at + 1]) * 256 + b[at + 2]) * 256 + b[at + 3]
+ENDFUNC
+
+' The size and kind in the head of a PNG; "simple" is what PngPixels reads.
+FUNC PngHead(data$)
+    IF LEN(data$) < 33 ORELSE MID$(data$, 1, 3) <> "PNG" THEN THROW "This is not a PNG picture"
+    DIM b = Bytes(LEFT$(data$, 33))
+    RETURN {"w": BigEndian(b, 16), "h": BigEndian(b, 20), "simple": b[24] = 8 ANDALSO b[25] = 6 ANDALSO b[28] = 0}
+ENDFUNC
+
+FUNC Paeth(a, b, c)
+    DIM pa = ABS(b - c)
+    DIM pb = ABS(a - c)
+    DIM pc = ABS(a + b - 2 * c)
+    IF pa <= pb ANDALSO pa <= pc THEN RETURN a
+    IF pb <= pc THEN RETURN b
+    RETURN c
+ENDFUNC
+
+' The pixels of a PNG with 8 bits each for red, green, blue and alpha as one
+' flat array. A row starts with the number of its filter: its bytes are
+' differences to the pixel on the left, above, or both.
+FUNC PngPixels(data$)
+    DIM head = PngHead(data$)
+    DIM packed$ = ""
+    DIM at = 8
+    DO WHILE at + 8 <= LEN(data$)
+        DIM size = BigEndian(Bytes(MID$(data$, at, 4)), 0)
+        IF MID$(data$, at + 4, 4) = "IDAT" THEN packed$ = packed$ + MID$(data$, at + 8, size)
+        at = at + 12 + size
+    LOOP
+    DIM raw = Bytes(CODEC.INFLATE$(packed$, "zlib"))
+    DIM row = head{"w"} * 4
+    DIM out = ZEROS(row * head{"h"})
+    DIM x = 0
+    DIM y = 0
+    FOR y = 0 TO head{"h"} - 1
+        DIM src = y * (row + 1) + 1
+        DIM dst = y * row
+        DIM kind = raw[src - 1]
+        FOR x = 0 TO row - 1
+            DIM v = raw[src + x]
+            IF kind > 0 THEN
+                DIM beside = 0
+                DIM above = 0
+                DIM corner = 0
+                IF x >= 4 THEN beside = out[dst + x - 4]
+                IF y > 0 THEN above = out[dst + x - row]
+                IF x >= 4 ANDALSO y > 0 THEN corner = out[dst + x - row - 4]
+                IF kind = 1 THEN v = v + beside
+                IF kind = 2 THEN v = v + above
+                IF kind = 3 THEN v = v + INT((beside + above) / 2)
+                IF kind = 4 THEN v = v + Paeth(beside, above, corner)
+            ENDIF
+            out[dst + x] = v MOD 256
+        NEXT x
+    NEXT y
+    RETURN out
+ENDFUNC
+
+' A drawing from the pixels of a sheet sheet_w wide and sheet_h high. Colours
+' the palette lacks are added to it until it is full.
+FUNC DocFromPixels(rgba, sheet_w, sheet_h, w, h, first_pal)
+    DIM cols = INT(sheet_w / w)
+    DIM n = MIN([cols * INT(sheet_h / h), MAX_FRAMES])
+    IF n < 1 THEN THROW "The picture is smaller than one frame"
+    DIM pal = CopyPalette(first_pal)
+    DIM known = {}
+    DIM k = 0
+    FOR k = LEN(pal) - 1 TO 1 STEP -1
+        known{STR$(((pal[k][0] * 256 + pal[k][1]) * 256 + pal[k][2]) * 256 + pal[k][3])} = k
+    NEXT k
+    DIM frames = []
+    DIM f = 0
+    DIM x = 0
+    DIM y = 0
+    FOR f = 0 TO n - 1
+        DIM px = Blank(w, h)
+        FOR y = 0 TO h - 1
+            DIM at = ((INT(f / cols) * h + y) * sheet_w + (f MOD cols) * w) * 4
+            FOR x = 0 TO w - 1
+                IF rgba[at + 3] > 0 THEN
+                    DIM key$ = STR$(((rgba[at] * 256 + rgba[at + 1]) * 256 + rgba[at + 2]) * 256 + rgba[at + 3])
+                    IF NOT MAP.EXISTS(known, key$) THEN
+                        DIM fresh = [rgba[at], rgba[at + 1], rgba[at + 2], rgba[at + 3]]
+                        IF LEN(pal) <= MAX_COLORS THEN
+                            known{key$} = LEN(pal)
+                            PUSH(pal, fresh)
+                        ELSE
+                            known{key$} = Nearest(pal, fresh)
+                        ENDIF
+                    ENDIF
+                    px[y * w + x] = known{key$}
+                ENDIF
+                at = at + 4
+            NEXT x
+        NEXT y
+        PUSH(frames, px)
+    NEXT f
+    RETURN DocOf(w, h, frames, pal)
+ENDFUNC
+
+' The pixels rgba reduced to the palette; more than half transparent is
+' transparent. With dither the error of a pixel goes on to its neighbours
+' (Floyd and Steinberg), so that colours the palette lacks appear as a mix.
+FUNC ToPalette(rgba, w, h, pal, dither)
+    DIM channels = TRANSPOSE(pal)
+    DIM out = Blank(w, h)
+    DIM known = {}
+    DIM ahead = ZEROS((w + 2) * 3)
+    DIM x = 0
+    DIM y = 0
+    DIM c = 0
+    FOR y = 0 TO h - 1
+        DIM errs = ahead
+        ahead = ZEROS((w + 2) * 3)
+        FOR x = 0 TO w - 1
+            DIM at = (y * w + x) * 4
+            IF rgba[at + 3] >= 128 THEN
+                IF dither THEN
+                    DIM e = (x + 1) * 3
+                    DIM want = CLAMP([rgba[at] + errs[e], rgba[at + 1] + errs[e + 1], rgba[at + 2] + errs[e + 2], 255], 0, 255)
+                    DIM best = NearestOf(channels, want)
+                    out[y * w + x] = best
+                    FOR c = 0 TO 2
+                        DIM off = want[c] - pal[best][c]
+                        errs[e + 3 + c] = errs[e + 3 + c] + off * 0.4375
+                        ahead[e - 3 + c] = ahead[e - 3 + c] + off * 0.1875
+                        ahead[e + c] = ahead[e + c] + off * 0.3125
+                        ahead[e + 3 + c] = ahead[e + 3 + c] + off * 0.0625
+                    NEXT c
+                ELSE
+                    DIM key$ = STR$((rgba[at] * 256 + rgba[at + 1]) * 256 + rgba[at + 2])
+                    IF NOT MAP.EXISTS(known, key$) THEN known{key$} = NearestOf(channels, [rgba[at], rgba[at + 1], rgba[at + 2], 255])
+                    out[y * w + x] = known{key$}
+                ENDIF
+            ENDIF
+        NEXT x
+    NEXT y
+    RETURN out
+ENDFUNC
+
+' ---- writing an animated GIF ----
+
+FUNC ByteText$(numbers)
+    RETURN JOIN(CHR$(numbers), "")
+ENDFUNC
+
+FUNC Word$(n)
+    RETURN CHR$(n MOD 256) + CHR$(INT(n / 256))
+ENDFUNC
+
+' The colours of a GIF: at most 255 and the transparent one, number 0. "of" is
+' the GIF number of each palette colour, bits the length of a number.
+FUNC GifColors(frames, pal)
+    DIM used = ZEROS(LEN(pal))
+    DIM px = NONE
+    DIM c = 0
+    FOR EACH px IN frames
+        FOR EACH c IN UNIQUE(px)
+            used[c] = 1
+        NEXT c
+    NEXT px
+    DIM colors = [[0, 0, 0, 0]]
+    DIM numbers = ZEROS(LEN(pal))
+    FOR c = 1 TO LEN(pal) - 1
+        IF used[c] = 1 ANDALSO pal[c][3] >= 128 THEN
+            IF LEN(colors) < 256 THEN
+                numbers[c] = LEN(colors)
+                PUSH(colors, pal[c])
+            ELSE
+                numbers[c] = Nearest(colors, pal[c])
+            ENDIF
+        ENDIF
+    NEXT c
+    DIM bits = 2
+    DO WHILE SHL(1, bits) < LEN(colors)
+        bits = bits + 1
+    LOOP
+    RETURN {"colors": colors, "of": numbers, "bits": bits}
+ENDFUNC
+
+FUNC GifHead$(w, h, table, looped)
+    DIM out$ = "GIF89a" + Word$(w) + Word$(h) + ByteText$([240 + table{"bits"} - 1, 0, 0])
+    DIM k = 0
+    FOR k = 0 TO SHL(1, table{"bits"}) - 1
+        DIM c = IIF(k < LEN(table{"colors"}), table{"colors"}[k MOD LEN(table{"colors"})], [0, 0, 0, 0])
+        out$ = out$ + ByteText$([c[0], c[1], c[2]])
+    NEXT k
+    IF looped THEN out$ = out$ + ByteText$([33, 255, 11]) + "NETSCAPE2.0" + ByteText$([3, 1, 0, 0, 0])
+    RETURN out$
+ENDFUNC
+
+' px enlarged by scale as runs [colour, length] in reading order.
+FUNC PixelRuns(px, w, h, scale)
+    DIM out = []
+    DIM last_c = -1
+    DIM last_n = 0
+    DIM x = 0
+    DIM y = 0
+    DIM k = 0
+    FOR y = 0 TO h - 1
+        DIM row = []
+        DIM c = px[y * w]
+        DIM n = 0
+        FOR x = 0 TO w - 1
+            IF px[y * w + x] <> c THEN
+                PUSH(row, [c, n])
+                c = px[y * w + x]
+                n = 0
+            ENDIF
+            n = n + scale
+        NEXT x
+        PUSH(row, [c, n])
+        DIM run = NONE
+        FOR k = 1 TO scale
+            FOR EACH run IN row
+                IF run[0] = last_c THEN
+                    last_n = last_n + run[1]
+                ELSE
+                    IF last_n > 0 THEN PUSH(out, [last_c, last_n])
+                    last_c = run[0]
+                    last_n = run[1]
+                ENDIF
+            NEXT run
+        NEXT k
+    NEXT y
+    PUSH(out, [last_c, last_n])
+    RETURN out
+ENDFUNC
+
+' The LZW codes of runs, packed into bytes. A reader makes a new table entry
+' with every code: the string of the code before and the next pixel. Only the
+' entries that are one colour repeated are used again here: codes[c][n - 1]
+' stands for n pixels of colour c. A run of n pixels takes about the root of
+' 2 n codes, so enlarged pictures cost little more than small ones.
+FUNC LzwBytes(runs, bits)
+    DIM clear_code = SHL(1, bits)
+    DIM next_code = clear_code + 2
+    DIM size = bits + 1
+    DIM limit = SHL(1, size)
+    DIM codes = {}
+    DIM out = []
+    DIM pending = clear_code
+    DIM have = size
+    DIM run = NONE
+    FOR EACH run IN runs
+        DIM left_n = run[1]
+        DIM key$ = STR$(run[0])
+        DO WHILE left_n > 0
+            IF NOT MAP.EXISTS(codes, key$) THEN codes{key$} = [run[0]]
+            DIM own = codes{key$}
+            DIM n = MIN([left_n, LEN(own)])
+            pending = pending + SHL(own[n - 1], have)
+            have = have + size
+            DO WHILE have >= 8
+                PUSH(out, pending BAND 255)
+                pending = SHR(pending, 8)
+                have = have - 8
+            LOOP
+            left_n = left_n - n
+            IF left_n > 0 ANDALSO n = LEN(own) THEN PUSH(own, next_code)
+            next_code = next_code + 1
+            IF next_code > limit THEN
+                size = size + 1
+                limit = limit * 2
+            ENDIF
+            IF next_code = 4096 THEN
+                pending = pending + SHL(clear_code, have)
+                have = have + size
+                next_code = clear_code + 2
+                size = bits + 1
+                limit = SHL(1, size)
+                codes = {}
+            ENDIF
+        LOOP
+    NEXT run
+    pending = pending + SHL(clear_code + 1, have)
+    have = have + size
+    DO WHILE have > 0
+        PUSH(out, pending BAND 255)
+        pending = SHR(pending, 8)
+        have = have - 8
+    LOOP
+    RETURN out
+ENDFUNC
+
+' One picture of a GIF. It is taken away again before the next one, so
+' transparent pixels stay transparent. delay counts hundredths of a second.
+FUNC GifFrame$(px, w, h, scale, table, delay)
+    DIM numbers = table{"of"}
+    DIM packed$ = ByteText$(LzwBytes(PixelRuns(numbers[px], w, h, scale), table{"bits"}))
+    DIM out$ = ByteText$([33, 249, 4, 9]) + Word$(delay) + ByteText$([0, 0, 44, 0, 0, 0, 0]) + Word$(w * scale) + Word$(h * scale) + ByteText$([0, table{"bits"}])
+    DIM at = 0
+    DIM parts = []
+    FOR at = 0 TO LEN(packed$) - 1 STEP 255
+        DIM part$ = MID$(packed$, at, MIN([255, LEN(packed$) - at]))
+        PUSH(parts, CHR$(LEN(part$)) + part$)
+    NEXT at
+    RETURN out$ + JOIN(parts, "") + CHR$(0)
+ENDFUNC
+
+' The frames to show one after the other as [frame, hundredths of a second].
+' What rounding a time takes from one frame the next one gets.
+FUNC GifTimes(frames, times, play$, fps)
+    DIM out = []
+    DIM spent = 0
+    DIM total = 0
+    DIM f = 0
+    FOR EACH f IN OrderOf(frames, play$)
+        spent = spent + times[f] * 100 / fps
+        DIM delay = MAX([2, INT(spent - total + 0.5)])
+        PUSH(out, [f, delay])
+        total = total + delay
+    NEXT f
+    RETURN out
+ENDFUNC
+
+' ---- random figures ----
+
+FUNC FigureKinds()
+    RETURN ["Creature", "Ship", "Face", "Item"]
+ENDFUNC
+
+' The left halves of the figures, 12 rows of 6: X body, x body or nothing,
+' O second colour, o body or second colour, L light, K dark, . nothing.
+FUNC FigureShapes(kind)
+    SWITCH kind
+        CASE 1
+            RETURN [[".....X", "....xX", "....XO", "...xXO", "...xXX", "..xxXo", ".xxXXX", "xxxXXo", "xxXXXX", "x.xXXX", "..xxXX", "....oo"], _
+                    ["..x..X", "..x.XX", "..xXXO", "..XXOO", ".xXXOO", ".xXXXX", "xXXXXo", "xXxXXo", "xx.XXX", "x..xXX", "...xoX", "...o.o"], _
+                    ["......", "....XX", "..xXXO", ".xXXOO", "xXXXXX", "XXoXXo", "XXXXXX", "xXoXXo", ".xXXXX", "..xxXX", "...o.x", "......"]]
+        CASE 2
+            RETURN [["..xxxx", ".xOOOO", ".OOOOO", "xOOXXX", "xOXXXX", ".XLKXX", ".XXXXX", ".XXXXK", "..XXXX", "..XKKK", "..xXXX", "....XX"], _
+                    ["....xx", "..OOOO", ".OOOOO", ".OXXXX", "xXXXXX", "xXKLXX", ".XXXXX", ".XXXoo", ".OOXXX", ".OOOKK", "..OOOO", "...xOO"], _
+                    ["x.....", "xx.xxX", ".XXXXX", ".XXXXX", ".XLLXX", ".XLKXX", ".XXXXX", ".XXXXK", "..XXXX", "..XKLK", "...XXX", "....xX"]]
+        CASE 3
+            RETURN [["......", "....OO", "....OO", "....LL", "....LL", "...LXX", "..LXXX", ".LXXXX", ".LXXoX", ".LXXXX", "..LXXX", "...LLL"], _
+                    [".....L", ".....L", ".....L", ".....L", ".....L", ".....L", ".....L", ".....L", "..xOOO", ".....X", ".....X", "....OO"], _
+                    ["......", "..XXXX", ".XXXXO", "XXXXOO", "XXLXOo", "XXXXOO", ".XXXXO", "..XXXX", "...XXX", "....XX", ".....X", "......"], _
+                    ["....XX", "..XXXX", ".XXLXX", "XXLLXX", "XXXXXO", "XXXXXX", ".xxLLL", "...LLL", "...LLL", "...LLL", "..xLLL", "......"], _
+                    ["......", ".XX.XX", "XXXXXO", "XXXXXO", "XXOOOO", "XXOOOO", "XXXXXO", ".XXXXO", ".xXXXO", "..xXXO", "....XX", ".....X"], _
+                    ["......", "..OOO.", ".OO.OO", ".O...O", ".OO.OO", "..OOOO", "....OO", ".....O", "....xO", ".....O", "....xO", ".....O"]]
+    ENDSWITCH
+    RETURN [["......", "..x...", "..x.xX", ".xxXXX", ".xXXXX", ".XXLKX", "xXXLLX", "x.XXXX", "xxXXKK", ".xXooo", "..Xxoo", "..XX.."], _
+            ["x.....", "xx..xx", ".x.XXX", "..XXXX", ".XXLXX", ".XXKXX", ".XXXXX", "xXXXKL", "x.XXXX", "..xooo", ".xX.xo", ".XX..x"], _
+            ["......", "......", "...xXX", "..XXXX", ".XXXXX", ".XLKXX", "XXLLXX", "XXXXXX", "XXXKKK", "XoXXXX", "xXoXoX", ".xxXxX"], _
+            ["...x..", "...xx.", "....XX", "..XXXX", ".XXXLL", ".XXXLK", ".XXXXX", "xxXXXX", "x.xxXo", "..x.Xo", ".x..xX", ".x...x"]]
+ENDFUNC
+
+' A picture twice as large in which slanted edges stay smooth.
+FUNC Doubled(px, w, h)
+    DIM out = Blank(w * 2, h * 2)
+    DIM x = 0
+    DIM y = 0
+    FOR y = 0 TO h - 1
+        FOR x = 0 TO w - 1
+            DIM c = px[y * w + x]
+            DIM up = IIF(y > 0, px[MAX([0, y - 1]) * w + x], c)
+            DIM down = IIF(y < h - 1, px[MIN([h - 1, y + 1]) * w + x], c)
+            DIM before = IIF(x > 0, px[y * w + MAX([0, x - 1])], c)
+            DIM behind = IIF(x < w - 1, px[y * w + MIN([w - 1, x + 1])], c)
+            DIM at = y * 2 * w * 2 + x * 2
+            DIM sharp = up = down ORELSE before = behind
+            out[at] = IIF(NOT sharp ANDALSO before = up, before, c)
+            out[at + 1] = IIF(NOT sharp ANDALSO up = behind, behind, c)
+            out[at + w * 2] = IIF(NOT sharp ANDALSO before = down, before, c)
+            out[at + w * 2 + 1] = IIF(NOT sharp ANDALSO down = behind, behind, c)
+        NEXT x
+    NEXT y
+    RETURN out
+ENDFUNC
+
+' A figure that is the same on both sides, made from a seed. It stands in the
+' middle of a picture of w x h in colours of the palette.
+FUNC Figure(kind, seed, w, h, pal)
+    DIM dice = RNG.NEW(seed * 4 + kind)
+    DIM warm = RNG.FILL(dice, 5)
+    DIM shapes = FigureShapes(kind)
+    DIM shape = shapes[RNG.INT(dice, 0, LEN(shapes) - 1)]
+    DIM light = 1
+    DIM dark = 1
+    DIM body = 1
+    DIM accent = 1
+    DIM k = 0
+    FOR k = 2 TO LEN(pal) - 1
+        IF Brightness(pal[k]) > Brightness(pal[light]) THEN light = k
+        IF Brightness(pal[k]) < Brightness(pal[dark]) THEN dark = k
+    NEXT k
+    FOR k = 1 TO 12
+        body = RNG.INT(dice, 1, LEN(pal) - 1)
+        IF Brightness(pal[body]) > 70 ANDALSO Brightness(pal[body]) < 215 THEN EXITFOR
+    NEXT k
+    FOR k = 1 TO 12
+        accent = RNG.INT(dice, 1, LEN(pal) - 1)
+        IF accent <> body ANDALSO accent <> dark ANDALSO ABS(Brightness(pal[accent]) - Brightness(pal[body])) > 25 THEN EXITFOR
+    NEXT k
+    DIM small = MIN([w, h])
+    DIM size = IIF(small < 12, 8, 12)
+    DIM px = Blank(size, size)
+    DIM x = 0
+    DIM y = 0
+    FOR y = 0 TO size - 1
+        FOR x = 0 TO size / 2 - 1
+            DIM c = 0
+            SWITCH MID$(shape[INT((y + 0.5) * 12 / size)], INT((x + 0.5) * 12 / size), 1)
+                CASE "X"
+                    c = body
+                CASE "x"
+                    c = IIF(RNG.NEXT(dice) < 0.55, body, 0)
+                CASE "O"
+                    c = accent
+                CASE "o"
+                    c = IIF(RNG.NEXT(dice) < 0.5, body, accent)
+                CASE "L"
+                    c = light
+                CASE "K"
+                    c = dark
+            ENDSWITCH
+            px[y * size + x] = c
+            px[y * size + size - 1 - x] = c
+        NEXT x
+    NEXT y
+    RNG.FREE(dice)
+    DO WHILE size * 2 <= small
+        px = Doubled(px, size, size)
+        size = size * 2
+    LOOP
+    px = Shaded(px, size, body, NextShade(pal, body, 1), NextShade(pal, body, -1))
+    DIM out = Placed(Blank(w, h), w, h, px, size, size, INT((w - size) / 2), INT((h - size) / 2), FALSE)
+    IF small >= 12 THEN out = WithOutline(out, NeighbourTables(w, h, FALSE), dark, FALSE)
+    RETURN out
+ENDFUNC
+
+' The body colour lighter at upper edges and darker at lower ones.
+FUNC Shaded(px, size, body, light, dark)
+    DIM above = Lookup(px, ShiftTable(size, size, 0, 1)) = 0
+    DIM below = Lookup(px, ShiftTable(size, size, 0, -1)) = 0
+    DIM own = px = body
+    DIM bright = own * above
+    DIM dim_part = own * below * (above = 0)
+    RETURN px * ((bright + dim_part) = 0) + bright * light + dim_part * dark
+ENDFUNC
+
+' ---- a program with the picture in it ----
+
+' The drawing as a program: every frame as rows of text, one letter a colour
+' (two when there are more colours than letters), and MakeSprite, which
+' answers a sprite with all clips.
+FUNC ProgramText$(d, title$)
+    DIM letters$ = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+-*/=<>!?#$%&()[]{}:;,^~|@_"
+    DIM lf$ = CHR$(10)
+    DIM w = d{"w"}
+    DIM h = d{"h"}
+    DIM pal = d{"pal"}
+    DIM used = ZEROS(LEN(pal))
+    DIM px = NONE
+    DIM c = 0
+    DIM k = 0
+    DIM y = 0
+    FOR EACH px IN d{"frames"}
+        FOR EACH c IN UNIQUE(px)
+            used[c] = 1
+        NEXT c
+    NEXT px
+    used[0] = 0
+    DIM wide = IIF(SUM(used) > LEN(letters$), 2, 1)
+    DIM signs = [IIF(wide = 1, ".", "..")]
+    DIM colors = []
+    FOR c = 1 TO LEN(pal) - 1
+        DIM s$ = ""
+        IF used[c] = 1 THEN
+            k = LEN(colors)
+            s$ = IIF(wide = 1, MID$(letters$, k MOD LEN(letters$), 1), MID$(letters$, INT(k / 26), 1) + MID$(letters$, k MOD 26, 1))
+            PUSH(colors, """" + s$ + """: [" + JOIN(pal[c], ", ") + "]")
+        ENDIF
+        PUSH(signs, s$)
+    NEXT c
+    DIM parts = []
+    PUSH(parts, "' " + title$ + ", " + STR$(w) + " x " + STR$(h) + " pixels, made with the sprite editor." + lf$ + _
+        "' Copy everything above the line ""show it"" into your program: MakeSprite()" + lf$ + _
+        "' answers a sprite for SPRITE.PLAY, SPRITE.POS and SPRITE.DRAW." + lf$ + "OPTION ""EXPLICIT""" + lf$ + lf$)
+    PUSH(parts, "CONST FRAME_W = " + STR$(w) + lf$ + "CONST FRAME_H = " + STR$(h) + lf$ + lf$)
+    PUSH(parts, "' Name, frames in the order they play, frames a second, loop." + lf$ + "FUNC Clips()" + lf$ + "    RETURN [")
+    DIM rows = []
+    DIM clip = NONE
+    FOR EACH clip IN SavedClips(d)
+        PUSH(rows, "[""" + REPLACE$(clip{"name"}, """", "'") + """, [" + JOIN(clip{"steps"}, ", ") + "], " + STR$(clip{"fps"}) + ", " + IIF(clip{"loop"}, "TRUE", "FALSE") + "]")
+    NEXT clip
+    PUSH(parts, JOIN(rows, ", _" + lf$ + "            ") + "]" + lf$ + "ENDFUNC" + lf$ + lf$)
+    PUSH(parts, "' A sign is a colour: red, green, blue, alpha." + lf$ + "FUNC Colors()" + lf$ + "    RETURN {" + JOIN(colors, ", _" + lf$ + "            ") + "}" + lf$ + "ENDFUNC" + lf$ + lf$)
+    PUSH(parts, "FUNC Frames()" + lf$ + "    DIM out = []" + lf$)
+    FOR EACH px IN d{"frames"}
+        rows = []
+        DIM text_of = signs[px]
+        DIM cut = RESHAPE(text_of, [h, w])
+        FOR y = 0 TO h - 1
+            PUSH(rows, """" + JOIN(cut[y], "") + """")
+        NEXT y
+        PUSH(parts, "    PUSH(out, [" + JOIN(rows, ", _" + lf$ + "               ") + "])" + lf$)
+    NEXT px
+    PUSH(parts, "    RETURN out" + lf$ + "ENDFUNC" + lf$ + lf$)
+    PUSH(parts, REPLACE$(SpriteMaker$(), "{wide}", STR$(wide)))
+    RETURN JOIN(parts, "")
+ENDFUNC
+
+' The part of the exported program that is the same for every picture.
+FUNC SpriteMaker$()
+    DIM rows = ["FUNC MakeSprite()", _
+        "    DIM pictures = Frames()", _
+        "    DIM colors = Colors()", _
+        "    DIM n = LEN(pictures)", _
+        "    DIM rgba = ZEROS(FRAME_W * n * FRAME_H * 4)", _
+        "    DIM f = 0", _
+        "    DIM x = 0", _
+        "    DIM y = 0", _
+        "    DIM c = 0", _
+        "    FOR f = 0 TO n - 1", _
+        "        FOR y = 0 TO FRAME_H - 1", _
+        "            FOR x = 0 TO FRAME_W - 1", _
+        "                DIM hue = colors{MID$(pictures[f][y], x * {wide}, {wide})}", _
+        "                IF NOT ISNONE(hue) THEN", _
+        "                    FOR c = 0 TO 3", _
+        "                        rgba[((y * n + f) * FRAME_W + x) * 4 + c] = hue[c]", _
+        "                    NEXT c", _
+        "                ENDIF", _
+        "            NEXT x", _
+        "        NEXT y", _
+        "    NEXT f", _
+        "    DIM sheet = SPRITE.CREATE(FRAME_W * n, FRAME_H)", _
+        "    SPRITE.SETBUFFER(sheet, rgba)", _
+        "    DIM path$ = MKTEMP$(""sprite"") + "".png""", _
+        "    SPRITE.SAVE(sheet, path$)", _
+        "    SPRITE.DELETE(sheet)", _
+        "    DIM made = SPRITE.LOAD(path$, FRAME_W, FRAME_H)", _
+        "    KILL path$", _
+        "    DIM clip = NONE", _
+        "    FOR EACH clip IN Clips()", _
+        "        SPRITE.ANIM(made, clip[0], clip[1], clip[2], clip[3])", _
+        "    NEXT clip", _
+        "    RETURN made", _
+        "ENDFUNC", _
+        "", _
+        "' ---- show it ----", _
+        "' A click or Space shows the next clip, Esc ends.", _
+        "SCREEN 480, 360, ""Sprite""", _
+        "DIM hero = MakeSprite()", _
+        "DIM list = Clips()", _
+        "DIM shown = 0", _
+        "DIM was_down = FALSE", _
+        "DIM small = GFX.NEWTARGET(FRAME_W, FRAME_H, FALSE)", _
+        "DIM zoom = MAX([1, INT(MIN([400 / FRAME_W, 280 / FRAME_H]))])", _
+        "SPRITE.POS(hero, 0, 0)", _
+        "SPRITE.PLAY(hero, list[0][0])", _
+        "DO", _
+        "    DIM down = GFX.KEYSTATE(""Space"") ORELSE GFX.MOUSEBUTTON(1)", _
+        "    IF down ANDALSO NOT was_down THEN", _
+        "        shown = (shown + 1) MOD LEN(list)", _
+        "        SPRITE.PLAY(hero, list[shown][0])", _
+        "    ENDIF", _
+        "    was_down = down", _
+        "    SPRITE.UPDATE()", _
+        "    GFX.TARGET small, TRUE", _
+        "    SPRITE.DRAW(hero)", _
+        "    GFX.TARGET", _
+        "    CLS 40, 44, 58", _
+        "    GFX.DRAWIMAGE(small, INT((480 - FRAME_W * zoom) / 2), INT((340 - FRAME_H * zoom) / 2), FRAME_W * zoom, FRAME_H * zoom)", _
+        "    TEXT 10, 338, list[shown][0] + ""   click or Space: next clip, Esc: end"", 210, 214, 226", _
+        "    SCREENFLIP", _
+        "    SLEEP 10", _
+        "LOOP UNTIL GFX.KEYSTATE(""Escape"")", _
+        "GFX.CLOSE", ""]
+    RETURN JOIN(rows, CHR$(10))
+ENDFUNC
+
+' ---- files ----
+
+' "hero.png" -> "hero.json", the file beside the picture that keeps the size
+' of a frame, the speed, the whole palette, clips, times and layers.
+FUNC NotesName$(png_name$)
+    RETURN LEFT$(png_name$, LEN(png_name$) - 4) + ".json"
+ENDFUNC
+
+FUNC ReadNotes(png_name$)
+    IF NOT FILE.EXISTS(NotesName$(png_name$)) THEN RETURN {}
+    TRY
+        DIM notes = JSON.PARSE(TXTREADER$(NotesName$(png_name$)))
+        IF MAP.EXISTS(notes, "frame_w") ANDALSO MAP.EXISTS(notes, "frame_h") THEN RETURN notes
+    CATCH
+    ENDTRY
+    RETURN {}
+ENDFUNC
+
+' A name with letters, digits, - and _ only, ending in ext$.
+FUNC CleanName$(typed$, ext$)
+    DIM out$ = ""
+    DIM ch$ = ""
+    IF LCASE$(RIGHT$(typed$, LEN(ext$))) = ext$ THEN typed$ = LEFT$(typed$, LEN(typed$) - LEN(ext$))
+    FOR EACH ch$ IN -typed$
+        IF INSTR("abcdefghijklmnopqrstuvwxyz0123456789-_", LCASE$(ch$)) >= 0 THEN out$ = out$ + ch$
+    NEXT ch$
+    IF out$ = "" THEN out$ = "untitled"
+    RETURN out$ + ext$
+ENDFUNC
+
+' The clips as they stand in the file: "steps" is ready for SPRITE.ANIM.
+FUNC ClipsWithSteps(d)
+    DIM out = []
+    DIM c = NONE
+    FOR EACH c IN d{"clips"}
+        PUSH(out, {"name": c{"name"}, "frames": c{"frames"}, "fps": c{"fps"}, "loop": c{"loop"}, "play": c{"play"}, "steps": StepsOf(c{"frames"}, d{"times"}, c{"play"})})
+    NEXT c
+    RETURN out
+ENDFUNC
+
+' The clips of an exported program, never none.
+FUNC SavedClips(d)
+    IF LEN(d{"clips"}) > 0 THEN RETURN ClipsWithSteps(d)
+    RETURN [{"name": "all", "fps": d{"fps"}, "loop": TRUE, "steps": StepsOf(IOTA(LEN(d{"frames"}), 0), d{"times"}, "forward")}]
+ENDFUNC
+
+' The frames of a layer as text: two bytes a pixel, first all low ones of a
+' frame, then its high ones, deflated and in base64.
+FUNC PackedCels$(cels)
+    DIM parts = []
+    DIM px = NONE
+    FOR EACH px IN cels
+        PUSH(parts, ByteText$(px MOD 256) + ByteText$(INT(px / 256)))
+    NEXT px
+    RETURN CODEC.BASE64_ENCODE$(CODEC.DEFLATE$(JOIN(parts, ""), 9))
+ENDFUNC
+
+FUNC UnpackedCels(data$, n_frames, size)
+    DIM raw$ = CODEC.INFLATE$(CODEC.BASE64_DECODE$(data$))
+    DIM out = []
+    DIM k = 0
+    IF LEN(raw$) <> n_frames * size * 2 THEN THROW "The layers do not fit the picture"
+    FOR k = 0 TO n_frames - 1
+        PUSH(out, Bytes(MID$(raw$, k * size * 2, size)) + Bytes(MID$(raw$, (k * 2 + 1) * size, size)) * 256)
+    NEXT k
+    RETURN out
+ENDFUNC
+
+FUNC NotesOf(d, png$)
+    DIM notes = {"frame_w": d{"w"}, "frame_h": d{"h"}, "frames": LEN(d{"frames"}), "fps": d{"fps"}, "palette": d{"pal"}}
+    IF MAX(d{"times"}) > 1 THEN
+        notes{"times"} = d{"times"}
+        notes{"steps"} = StepsOf(IOTA(LEN(d{"frames"}), 0), d{"times"}, "forward")
+    ENDIF
+    IF LEN(d{"clips"}) > 0 THEN notes{"clips"} = ClipsWithSteps(d)
+    DIM layers = d{"layers"}
+    IF LEN(layers) > 1 ORELSE NOT layers[0]{"show"} ORELSE layers[0]{"name"} <> "Layer 1" THEN
+        DIM kept = []
+        DIM l = NONE
+        FOR EACH l IN layers
+            PUSH(kept, {"name": l{"name"}, "show": l{"show"}, "data": PackedCels$(l{"cels"})})
+        NEXT l
+        notes{"layers"} = kept
+        notes{"picture"} = CODEC.CRC32$(png$)
+    ENDIF
+    RETURN notes
+ENDFUNC
+
+' Writes the sheet and its notes. Needs the window, as every SPRITE command.
+SUB SaveSheet(d, path$)
+    DIM n = LEN(d{"frames"})
+    DIM sheet = SPRITE.CREATE(d{"w"} * n, d{"h"})
+    SPRITE.SETBUFFER(sheet, SheetRgba(d{"frames"}, d{"w"}, d{"h"}, d{"pal"}))
+    SPRITE.SAVE(sheet, path$)
+    SPRITE.DELETE(sheet)
+    TXTWRITER NotesName$(path$), JSON.STRINGIFY$(NotesOf(d, BINREADER$(path$)))
+ENDSUB
+
+' The drawing from the layers in the notes, or NONE when there are none or the
+' picture beside them was changed by another program.
+FUNC DocFromLayers(notes, data$, w, h)
+    IF NOT MAP.EXISTS(notes, "layers") ORELSE (notes{"picture"} ?? "") <> CODEC.CRC32$(data$) THEN RETURN NONE
+    IF notes{"frame_w"} <> w ORELSE notes{"frame_h"} <> h THEN RETURN NONE
+    TRY
+        DIM n = notes{"frames"}
+        DIM layers = []
+        DIM frames = []
+        DIM l = NONE
+        DIM k = 0
+        FOR EACH l IN TAKE(MIN([MAX_LAYERS, LEN(notes{"layers"})]), notes{"layers"})
+            DIM one = NewLayer(l{"name"}, UnpackedCels(l{"data"}, n, w * h))
+            one{"show"} = l{"show"}
+            IF MAX(FLATTEN(one{"cels"})) >= LEN(notes{"palette"}) THEN RETURN NONE
+            PUSH(layers, one)
+        NEXT l
+        FOR k = 0 TO n - 1
+            PUSH(frames, Merged(layers, k, w, h))
+        NEXT k
+        DIM d = DocOf(w, h, frames, notes{"palette"})
+        d{"layers"} = layers
+        RETURN d
+    CATCH
+    ENDTRY
+    RETURN NONE
+ENDFUNC
+
+' Clips and times of the notes, without what does not fit the frames.
+SUB AddMotion(d, notes)
+    DIM n = LEN(d{"frames"})
+    DIM k = 0
+    DIM c = NONE
+    d{"fps"} = CLAMP(notes{"fps"} ?? 6, 1, 30)
+    IF MAP.EXISTS(notes, "times") THEN
+        FOR k = 0 TO MIN([n, LEN(notes{"times"})]) - 1
+            d{"times"}[k] = CLAMP(INT(notes{"times"}[k]), 1, 20)
+        NEXT k
+    ENDIF
+    IF MAP.EXISTS(notes, "clips") THEN
+        FOR EACH c IN notes{"clips"}
+            DIM frames = FILTER(LAMBDA USE(n) f -> f >= 0 ANDALSO f < n, c{"frames"})
+            DIM play$ = c{"play"} ?? "forward"
+            IF FIND_IN_ARRAY(play_keys, play$) < 0 THEN play$ = "forward"
+            IF LEN(frames) > 0 THEN PUSH(d{"clips"}, {"name": c{"name"}, "frames": frames, "fps": CLAMP(c{"fps"} ?? 6, 1, 30), "loop": c{"loop"} ?? TRUE, "play": play$})
+        NEXT c
+    ENDIF
+ENDSUB
+
+' Reads a sheet cut into frames of w x h. A PNG of another kind goes through
+' GFX.SAVE_IMAGE first, which writes the simple kind.
+FUNC LoadSheet(path$, w, h)
+    DIM data$ = BINREADER$(path$)
+    DIM head = PngHead(data$)
+    DIM notes = ReadNotes(path$)
+    DIM d = DocFromLayers(notes, data$, w, h)
+    IF ISNONE(d) THEN
+        IF head{"w"} * head{"h"} > 64 * 64 * MAX_FRAMES THEN THROW "The picture is too large for frames. Use File, Import picture"
+        DIM rgba = []
+        IF head{"simple"} THEN
+            rgba = PngPixels(data$)
+        ELSE
+            rgba = WithAlpha(PngPixels(SimplePng$(path$)), head{"w"}, head{"h"}, 0, 0, head{"w"}, head{"h"})
+        ENDIF
+        d = DocFromPixels(rgba, head{"w"}, head{"h"}, w, h, notes{"palette"} ?? DefaultPalette())
+    ENDIF
+    AddMotion(d, notes)
+    RETURN d
+ENDFUNC
+
+FUNC SimplePng$(path$)
+    DIM pic = GFX.LOADIMAGE(path$)
+    DIM copy$ = MKTEMP$("sheet") + ".png"
+    GFX.SAVE_IMAGE(pic, copy$)
+    GFX.FREEIMAGE(pic)
+    DIM out$ = BINREADER$(copy$)
+    KILL copy$
+    RETURN out$
+ENDFUNC
+
+' A picture whose file has no alpha, such as a JPG, comes back from the graphics
+' card of a browser with alpha 0 everywhere. Then the part of the w x h pixels
+' that holds the picture, nw x nh at (x, y), is made opaque.
+FUNC WithAlpha(rgba, w, h, x, y, nw, nh)
+    DIM ax = 0
+    DIM ay = 0
+    IF MAX(SLICE(RESHAPE(rgba, [w * h, 4]), 1, 3)) > 0 THEN RETURN rgba
+    FOR ay = MAX([0, y]) TO MIN([h, y + nh]) - 1
+        FOR ax = MAX([0, x]) TO MIN([w, x + nw]) - 1
+            rgba[(ay * w + ax) * 4 + 3] = 255
+        NEXT ax
+    NEXT ay
+    RETURN rgba
+ENDFUNC
+
+' Copies an image into another of nw x nh, transparency included.
+FUNC Scaled(image, nw, nh)
+    DIM made = GFX.NEWTARGET(nw, nh)
+    GFX.TARGET made, TRUE
+    GFX.DRAWQUAD(image, [0, nw, nw, 0], [0, 0, nh, nh], 255, "NONE", 1)
+    GFX.TARGET
+    RETURN made
+ENDFUNC
+
+' Any picture file as an array of palette numbers w x h. It keeps its shape and
+' stands in the middle, or fills the frame and loses its borders. The graphics
+' card scales it in halves, so every pixel of the file counts.
+FUNC ImportPicture(path$, w, h, fill_frame, dither, pal)
+    DIM turned = IMAGE.META(path$){"orientation"} ?? 1
+    DIM shown = IMAGE.SIZE(path$)
+    IF shown[0] < 1 THEN THROW "This is not a picture this tool can read"
+    DIM lies = turned >= 5
+    DIM pw = shown[IIF(lies, 1, 0)]
+    DIM ph = shown[IIF(lies, 0, 1)]
+    DIM tw = IIF(lies, h, w)
+    DIM th = IIF(lies, w, h)
+    DIM factor = IIF(fill_frame, MAX([tw / pw, th / ph]), MIN([tw / pw, th / ph]))
+    IF NOT fill_frame THEN factor = MIN([factor, 1])
+    DIM nw = MAX([1, INT(pw * factor + 0.5)])
+    DIM nh = MAX([1, INT(ph * factor + 0.5)])
+    DIM pic = GFX.LOADIMAGE(path$)
+    DO WHILE pw > nw * 2 ORELSE ph > nh * 2
+        pw = MAX([nw, INT((pw + 1) / 2)])
+        ph = MAX([nh, INT((ph + 1) / 2)])
+        DIM half = Scaled(pic, pw, ph)
+        GFX.FREEIMAGE(pic)
+        pic = half
+    LOOP
+    DIM x = INT((tw - nw) / 2)
+    DIM y = INT((th - nh) / 2)
+    DIM small = GFX.NEWTARGET(tw, th)
+    DIM copy$ = MKTEMP$("small") + ".png"
+    GFX.TARGET small, TRUE
+    GFX.DRAWQUAD(pic, [x, x + nw, x + nw, x], [y, y, y + nh, y + nh], 255, "NONE", 1)
+    GFX.SAVE_SCREENSHOT(copy$, 0, 0, tw, th)
+    GFX.TARGET
+    GFX.FREEIMAGE(pic)
+    GFX.FREEIMAGE(small)
+    DIM rgba = WithAlpha(PngPixels(BINREADER$(copy$)), tw, th, x, y, nw, nh)
+    KILL copy$
+    DIM px = ToPalette(rgba, tw, th, pal, dither)
+    IF turned = 3 THEN px = Mirrored(Mirrored(px, tw, th, TRUE), tw, th, FALSE)
+    IF turned = 6 THEN px = Turned(px, tw, th)
+    IF turned = 8 THEN px = Turned(Mirrored(Mirrored(px, tw, th, TRUE), tw, th, FALSE), tw, th)
+    RETURN px
+ENDFUNC
+
+' ---- the drawing on the table ----
+
+DIM doc = NewDoc(16, 16)
+DIM cur = 0                   ' the frame shown
+DIM lay = 0                   ' the layer drawn on
+DIM ink = 28                  ' the palette number to draw with
+DIM ink2 = 21                 ' the second colour, for ramps and for replacing
+DIM tool = T_PEN
+DIM fill_box = FALSE
+DIM brush_size = 1
+DIM pattern = 0
+DIM sym_x = FALSE
+DIM sym_y = FALSE
+DIM tile_view = FALSE
+DIM undo_list = []
+DIM redo_list = []
+DIM last_label$ = ""
+DIM edits = 0                 ' grows with every change
+DIM dirty = FALSE
+DIM file$ = ""
+DIM note$ = "A new picture, 16 x 16"
+DIM ui = 1                    ' window pixels per drawing unit, for GUI sizes
+DIM running = TRUE
+DIM dialog$ = ""              ' the dialog that is open, or none
+DIM menu$ = ""                ' the menu that is open, or none
+DIM after_save$ = ""          ' what waits until the file is saved
+DIM playing = TRUE
+DIM play_clip = -1            ' the clip in the preview, -1 for all frames
+DIM show_grid = TRUE
+DIM ghosts_before = 0
+DIM ghosts_after = 0
+DIM ghost_level = 50          ' in percent
+DIM zoom_step = 0             ' 0 shows the whole picture, 1 twice as large, ...
+DIM pan_x = 0
+DIM pan_y = 0
+DIM hand_down = FALSE
+DIM hand_x = 0
+DIM hand_y = 0
+DIM strip_first = 0           ' the first frame of the strip
+DIM strip_down = FALSE
+DIM strip_start = 0
+DIM strip_was = 0
+DIM last_px = 0               ' the pixel of the last move
+DIM last_py = 0
+DIM pal_stamp = 0             ' grows when the palette changes
+DIM pal_kind = 0
+DIM place$ = ""               ' the pixel below the pointer
+DIM sel = []                  ' [x, y, w, h] in pixels, empty without one
+DIM sel_from = []             ' where it was when the pointer took it
+DIM board = {}                ' what was copied: "px", "w", "h", "pal"
+DIM lift = {"stamp": -1}      ' the piece that moves and the frame below it
+
+FUNC Cel()
+    RETURN doc{"layers"}[lay]{"cels"}[cur]
+ENDFUNC
+
+FUNC CopyLayers(layers)
+    DIM out = []
+    DIM l = NONE
+    FOR EACH l IN layers
+        PUSH(out, {"name": l{"name"}, "show": l{"show"}, "cels": CopyList(l{"cels"})})
+    NEXT l
+    RETURN out
+ENDFUNC
+
+FUNC Snapshot()
+    RETURN {"w": doc{"w"}, "h": doc{"h"}, "frames": CopyList(doc{"frames"}), "layers": CopyLayers(doc{"layers"}), "pal": CopyPalette(doc{"pal"}), _
+            "fps": doc{"fps"}, "times": doc{"times"} + 0, "clips": CopyList(doc{"clips"}), "cur": cur, "lay": lay}
+ENDFUNC
+
+' Call before a change. Changes with the same label (a slider that moves)
+' make one undo step together.
+SUB Remember(label$)
+    dirty = TRUE
+    edits = edits + 1
+    IF label$ <> "" ANDALSO label$ = last_label$ THEN EXITSUB
+    last_label$ = label$
+    PUSH(undo_list, Snapshot())
+    IF LEN(undo_list) > MAX_UNDO THEN undo_list = DROP(1, undo_list)
+    redo_list = []
+ENDSUB
+
+SUB TakeBack(snap)
+    cur = snap{"cur"}
+    lay = snap{"lay"}
+    MAP.DELETE(snap, "cur")
+    MAP.DELETE(snap, "lay")
+    doc = snap
+    KeepInkValid
+    last_label$ = ""
+    dirty = TRUE
+    edits = edits + 1
+    sel = []
+    play_clip = MIN([play_clip, LEN(doc{"clips"}) - 1])
+    RefreshAll
+ENDSUB
+
+SUB KeepInkValid()
+    ink = MIN([ink, LEN(doc{"pal"}) - 1])
+    ink2 = MIN([ink2, LEN(doc{"pal"}) - 1])
+ENDSUB
+
+SUB Undo()
+    IF LEN(undo_list) = 0 THEN EXITSUB
+    PUSH(redo_list, Snapshot())
+    TakeBack(POP(undo_list))
+ENDSUB
+
+SUB Redo()
+    IF LEN(redo_list) = 0 THEN EXITSUB
+    PUSH(undo_list, Snapshot())
+    TakeBack(POP(redo_list))
+ENDSUB
+
+' Puts px in place of frame k of the current layer, without an undo step.
+SUB PutCel(k, px)
+    doc{"layers"}[lay]{"cels"}[k] = px
+    doc{"frames"}[k] = Merged(doc{"layers"}, k, doc{"w"}, doc{"h"})
+    RefreshFrame(k)
+ENDSUB
+
+' Puts px in place of the current frame as one step.
+SUB SetFrame(px)
+    Remember("")
+    PutCel(cur, px)
+ENDSUB
+
+SUB MergeAll()
+    DIM k = 0
+    FOR k = 0 TO LEN(doc{"frames"}) - 1
+        doc{"frames"}[k] = Merged(doc{"layers"}, k, doc{"w"}, doc{"h"})
+    NEXT k
+    RefreshAll
+ENDSUB
+
+' Frames of another shape than square turn together, as all have one size.
+SUB TurnPicture()
+    DIM w = doc{"w"}
+    DIM h = doc{"h"}
+    IF w = h THEN
+        SetFrame(Turned(Cel(), w, h))
+        EXITSUB
+    ENDIF
+    Remember("")
+    DIM l = 0
+    DIM k = 0
+    FOR l = 0 TO LEN(doc{"layers"}) - 1
+        FOR k = 0 TO LEN(doc{"frames"}) - 1
+            doc{"layers"}[l]{"cels"}[k] = Turned(doc{"layers"}[l]{"cels"}[k], w, h)
+        NEXT k
+    NEXT l
+    doc{"w"} = h
+    doc{"h"} = w
+    sel = []
+    MergeAll
+ENDSUB
+
+SUB ResizePicture(w, h)
+    Remember("")
+    DIM l = 0
+    DIM k = 0
+    FOR l = 0 TO LEN(doc{"layers"}) - 1
+        FOR k = 0 TO LEN(doc{"frames"}) - 1
+            doc{"layers"}[l]{"cels"}[k] = Resized(doc{"layers"}[l]{"cels"}[k], doc{"w"}, doc{"h"}, w, h)
+        NEXT k
+    NEXT l
+    doc{"w"} = w
+    doc{"h"} = h
+    sel = []
+    MergeAll
+ENDSUB
+
+' Lays the frames in a new order; order names old frames, -1 is an empty one.
+SUB ArrangeFrames(order)
+    DIM moved = ZEROS(LEN(doc{"frames"})) - 1
+    DIM times = []
+    DIM l = NONE
+    DIM k = 0
+    FOR k = LEN(order) - 1 TO 0 STEP -1
+        IF order[k] >= 0 THEN moved[order[k]] = k
+    NEXT k
+    FOR k = 0 TO LEN(order) - 1
+        PUSH(times, IIF(order[k] < 0, 1, doc{"times"}[MAX([0, order[k]])]))
+    NEXT k
+    FOR EACH l IN doc{"layers"}
+        DIM cels = []
+        FOR k = 0 TO LEN(order) - 1
+            PUSH(cels, IIF(order[k] < 0, Blank(doc{"w"}, doc{"h"}), l{"cels"}[MAX([0, order[k]])]))
+        NEXT k
+        l{"cels"} = cels
+    NEXT l
+    doc{"times"} = times
+    doc{"clips"} = RenumberedClips(doc{"clips"}, moved)
+    play_clip = MIN([play_clip, LEN(doc{"clips"}) - 1])
+    doc{"frames"} = CopyList(order)
+    sel = []
+    MergeAll
+ENDSUB
+
+' Puts a frame behind the current one: a copy of it or an empty one.
+SUB AddFrame(copied)
+    IF LEN(doc{"frames"}) >= MAX_FRAMES THEN
+        note$ = "There are " + STR$(MAX_FRAMES) + " frames already, more are not possible"
+        EXITSUB
+    ENDIF
+    Remember("")
+    DIM order = []
+    DIM k = 0
+    FOR k = 0 TO LEN(doc{"frames"}) - 1
+        PUSH(order, k)
+        IF k = cur THEN PUSH(order, IIF(copied, k, -1))
+    NEXT k
+    cur = cur + 1
+    ArrangeFrames(order)
+ENDSUB
+
+SUB DropFrame()
+    IF LEN(doc{"frames"}) < 2 THEN EXITSUB
+    Remember("")
+    DIM order = []
+    DIM k = 0
+    FOR k = 0 TO LEN(doc{"frames"}) - 1
+        IF k <> cur THEN PUSH(order, k)
+    NEXT k
+    cur = MIN([cur, LEN(order) - 1])
+    ArrangeFrames(order)
+ENDSUB
+
+' Exchanges the current frame with the one before (-1) or behind it (1).
+SUB ShiftFrame(by)
+    DIM other = cur + by
+    IF other < 0 ORELSE other >= LEN(doc{"frames"}) THEN EXITSUB
+    Remember("")
+    DIM order = IOTA(LEN(doc{"frames"}), 0)
+    order[cur] = other
+    order[other] = cur
+    cur = other
+    ArrangeFrames(order)
+ENDSUB
+
+SUB ShowFrameNumber(k)
+    cur = CLAMP(k, 0, LEN(doc{"frames"}) - 1)
+    IF tool <> T_SELECT THEN sel = []
+    IF cur < strip_first THEN strip_first = cur
+    IF cur >= strip_first + THUMBS_SHOWN THEN strip_first = cur - THUMBS_SHOWN + 1
+ENDSUB
+
+SUB StartDoc(d, name$)
+    doc = d
+    cur = 0
+    lay = LEN(doc{"layers"}) - 1
+    undo_list = []
+    redo_list = []
+    last_label$ = ""
+    edits = edits + 1
+    dirty = FALSE
+    file$ = name$
+    sel = []
+    play_clip = -1
+    strip_first = 0
+    zoom_step = 0
+    KeepInkValid
+    RefreshAll
+ENDSUB
+
+' ---- layers ----
+
+SUB AddLayer()
+    IF LEN(doc{"layers"}) >= MAX_LAYERS THEN EXITSUB
+    Remember("")
+    DIM names = SELECT(LAMBDA l -> l{"name"}, doc{"layers"})
+    DIM n = 1
+    DIM k = 0
+    DO WHILE FIND_IN_ARRAY(names, "Layer " + STR$(n)) >= 0
+        n = n + 1
+    LOOP
+    DIM cels = []
+    FOR k = 0 TO LEN(doc{"frames"}) - 1
+        PUSH(cels, Blank(doc{"w"}, doc{"h"}))
+    NEXT k
+    DIM out = []
+    FOR k = 0 TO LEN(doc{"layers"}) - 1
+        PUSH(out, doc{"layers"}[k])
+        IF k = lay THEN PUSH(out, NewLayer("Layer " + STR$(n), cels))
+    NEXT k
+    doc{"layers"} = out
+    lay = lay + 1
+    MergeAll
+ENDSUB
+
+SUB DropLayer()
+    IF LEN(doc{"layers"}) < 2 THEN EXITSUB
+    Remember("")
+    DIM out = []
+    DIM k = 0
+    FOR k = 0 TO LEN(doc{"layers"}) - 1
+        IF k <> lay THEN PUSH(out, doc{"layers"}[k])
+    NEXT k
+    doc{"layers"} = out
+    lay = MAX([0, lay - 1])
+    MergeAll
+ENDSUB
+
+SUB ShiftLayer(by)
+    DIM other = lay + by
+    IF other < 0 ORELSE other >= LEN(doc{"layers"}) THEN EXITSUB
+    Remember("")
+    DIM moved = doc{"layers"}[lay]
+    doc{"layers"}[lay] = doc{"layers"}[other]
+    doc{"layers"}[other] = moved
+    lay = other
+    MergeAll
+ENDSUB
+
+' Lays the current layer on the one below it; both become one.
+SUB MergeDown()
+    IF lay = 0 THEN EXITSUB
+    Remember("")
+    DIM pair = [doc{"layers"}[lay - 1], doc{"layers"}[lay]]
+    pair[0]{"show"} = TRUE
+    pair[1]{"show"} = TRUE
+    DIM cels = []
+    DIM k = 0
+    FOR k = 0 TO LEN(doc{"frames"}) - 1
+        PUSH(cels, Merged(pair, k, doc{"w"}, doc{"h"}))
+    NEXT k
+    DIM out = []
+    FOR k = 0 TO LEN(doc{"layers"}) - 1
+        IF k <> lay THEN PUSH(out, doc{"layers"}[k])
+    NEXT k
+    doc{"layers"} = out
+    lay = lay - 1
+    doc{"layers"}[lay]{"cels"} = cels
+    MergeAll
+ENDSUB
+
+SUB ToggleLayer(k)
+    Remember("")
+    doc{"layers"}[k]{"show"} = NOT doc{"layers"}[k]{"show"}
+    MergeAll
+ENDSUB
+
+' ---- colours ----
+
+' Gives every pixel of the drawing the number table names for its own.
+SUB RenumberColors(table)
+    DIM l = 0
+    DIM k = 0
+    FOR l = 0 TO LEN(doc{"layers"}) - 1
+        FOR k = 0 TO LEN(doc{"frames"}) - 1
+            doc{"layers"}[l]{"cels"}[k] = table[doc{"layers"}[l]{"cels"}[k]]
+        NEXT k
+    NEXT l
+ENDSUB
+
+SUB UsePalette(pal, recolor)
+    IF LEN(pal) < 2 THEN EXITSUB
+    Remember("")
+    DIM table = PaletteMap(doc{"pal"}, pal, recolor)
+    RenumberColors(table)
+    ink = table[ink]
+    ink2 = table[ink2]
+    doc{"pal"} = pal
+    MergeAll
+ENDSUB
+
+SUB AddColors(colors)
+    DIM rgba = NONE
+    Remember("")
+    FOR EACH rgba IN colors
+        IF LEN(doc{"pal"}) <= MAX_COLORS THEN PUSH(doc{"pal"}, rgba)
+    NEXT rgba
+    pal_stamp = pal_stamp + 1
+ENDSUB
+
+' Colour old_c becomes new_c, in this frame of the layer or in the whole drawing.
+SUB ReplaceColor(old_c, new_c, everywhere)
+    Remember("")
+    DIM table = IOTA(LEN(doc{"pal"}), 0)
+    table[old_c] = new_c
+    IF everywhere THEN
+        RenumberColors(table)
+        MergeAll
+    ELSE
+        PutCel(cur, table[Cel()])
+    ENDIF
+ENDSUB
+
+' Outline or shadow on the current layer, in this frame or in all.
+SUB OutlinePicture(inside, corners, everywhere)
+    DIM k = 0
+    DIM tables = NeighbourTables(doc{"w"}, doc{"h"}, corners)
+    Remember("")
+    FOR k = 0 TO LEN(doc{"frames"}) - 1
+        IF everywhere ORELSE k = cur THEN PutCel(k, WithOutline(doc{"layers"}[lay]{"cels"}[k], tables, ink, inside))
+    NEXT k
+ENDSUB
+
+SUB ShadowPicture(dx, dy, everywhere)
+    DIM k = 0
+    DIM table = ShiftTable(doc{"w"}, doc{"h"}, dx, dy)
+    Remember("")
+    FOR k = 0 TO LEN(doc{"frames"}) - 1
+        IF everywhere ORELSE k = cur THEN PutCel(k, WithShadow(doc{"layers"}[lay]{"cels"}[k], table, ink))
+    NEXT k
+ENDSUB
+
+' ---- selection ----
+
+' What the Picture menu works on: the selection or the whole frame.
+SUB ApplyToPart(what$)
+    DIM w = doc{"w"}
+    DIM h = doc{"h"}
+    IF LEN(sel) = 0 THEN
+        SWITCH what$
+            CASE "mirror"
+                SetFrame(Mirrored(Cel(), w, h, TRUE))
+            CASE "flip"
+                SetFrame(Mirrored(Cel(), w, h, FALSE))
+            CASE "clear"
+                SetFrame(Blank(w, h))
+        ENDSWITCH
+        EXITSUB
+    ENDIF
+    DIM box = InsideBox()
+    IF box[2] < 1 ORELSE box[3] < 1 THEN EXITSUB
+    DIM piece = CutOut(Cel(), w, box[0], box[1], box[2], box[3])
+    IF what$ = "mirror" THEN piece = Mirrored(piece, box[2], box[3], TRUE)
+    IF what$ = "flip" THEN piece = Mirrored(piece, box[2], box[3], FALSE)
+    IF what$ = "clear" THEN piece = piece * 0
+    SetFrame(Placed(Cel(), w, h, piece, box[2], box[3], box[0], box[1], TRUE))
+ENDSUB
+
+' The selection as far as it lies on the picture.
+FUNC InsideBox()
+    DIM x = MAX([0, sel[0]])
+    DIM y = MAX([0, sel[1]])
+    RETURN [x, y, MIN([doc{"w"}, sel[0] + sel[2]]) - x, MIN([doc{"h"}, sel[1] + sel[3]]) - y]
+ENDFUNC
+
+SUB CopyPart()
+    IF LEN(sel) = 0 THEN sel = [0, 0, doc{"w"}, doc{"h"}]
+    DIM box = InsideBox()
+    IF box[2] < 1 ORELSE box[3] < 1 THEN EXITSUB
+    board = {"px": CutOut(Cel(), doc{"w"}, box[0], box[1], box[2], box[3]), "w": box[2], "h": box[3], "pal": CopyPalette(doc{"pal"})}
+    note$ = "Copied " + STR$(box[2]) + " x " + STR$(box[3]) + " pixels"
+ENDSUB
+
+' Lays the copied piece on the frame, where the selection is or at the top
+' left, and selects it, ready to be moved.
+SUB PastePart()
+    IF NOT MAP.EXISTS(board, "px") THEN
+        note$ = "Nothing is copied yet"
+        EXITSUB
+    ENDIF
+    DIM x = 0
+    DIM y = 0
+    IF LEN(sel) > 0 THEN
+        x = sel[0]
+        y = sel[1]
+    ENDIF
+    DIM piece = board{"px"}
+    IF LEN(board{"pal"}) <> LEN(doc{"pal"}) ORELSE SUM(ABS(FLATTEN(board{"pal"}) - FLATTEN(doc{"pal"}))) > 0 THEN piece = PaletteMap(board{"pal"}, doc{"pal"}, TRUE)[piece]
+    DIM below = Cel()
+    tool = T_SELECT
+    SetFrame(Placed(below, doc{"w"}, doc{"h"}, piece, board{"w"}, board{"h"}, x, y, FALSE))
+    sel = [x, y, board{"w"}, board{"h"}]
+    lift = {"stamp": edits, "cur": cur, "lay": lay, "px": piece, "below": below}
+ENDSUB
+
+' Moves the selected pixels. While nothing else changes, what they passed over
+' comes back.
+SUB MovePart(x, y)
+    IF x = sel[0] ANDALSO y = sel[1] THEN EXITSUB
+    IF lift{"stamp"} <> edits ORELSE lift{"cur"} <> cur ORELSE lift{"lay"} <> lay THEN
+        DIM box = InsideBox()
+        sel = box
+        DIM piece = CutOut(Cel(), doc{"w"}, box[0], box[1], box[2], box[3])
+        lift = {"stamp": edits, "cur": cur, "lay": lay, "px": piece, "below": Placed(Cel(), doc{"w"}, doc{"h"}, piece * 0, box[2], box[3], box[0], box[1], TRUE)}
+        sel_from = [sel[0], sel[1]]
+    ENDIF
+    Remember("move" + STR$(stroke_count))
+    lift{"stamp"} = edits
+    sel = [x, y, sel[2], sel[3]]
+    PutCel(cur, Placed(lift{"below"}, doc{"w"}, doc{"h"}, lift{"px"}, sel[2], sel[3], x, y, FALSE))
+ENDSUB
+
+' ---- strokes ----
+
+DIM drawing = FALSE
+DIM stroke_count = 0
+DIM stroke_base = []          ' the layer's frame before the stroke
+DIM live = []                 ' the frame of the layer the stroke paints into
+DIM seen = []                 ' and what is seen of all layers
+DIM done = []                 ' the pixels the stroke has painted already
+DIM stroke_hits = []
+DIM stroke_x = 0
+DIM stroke_y = 0
+DIM drop_x = 0                ' where the spray can stands
+DIM drop_y = 0
+
+FUNC IsShape()
+    RETURN tool = T_LINE ORELSE tool = T_BOX ORELSE tool = T_ELLIPSE
+ENDFUNC
+
+FUNC UsesSize()
+    RETURN tool = T_PEN ORELSE tool = T_ERASER ORELSE tool = T_DITHER ORELSE tool = T_LIGHTER ORELSE tool = T_DARKER ORELSE tool = T_SPRAY ORELSE tool = T_LINE ORELSE ((tool = T_BOX ORELSE tool = T_ELLIPSE) ANDALSO NOT fill_box)
+ENDFUNC
+
+FUNC CurrentBrush()
+    DIM brush = PlainBrush(IIF(tool = T_ERASER, 0, ink))
+    IF UsesSize() ANDALSO tool <> T_SPRAY THEN brush{"tip"} = BrushTip(brush_size)
+    brush{"sym_x"} = sym_x
+    brush{"sym_y"} = sym_y
+    brush{"wrap"} = tile_view
+    IF tool = T_DITHER THEN brush{"pattern"} = pattern
+    IF tool = T_LIGHTER THEN brush{"shade"} = 1
+    IF tool = T_DARKER THEN brush{"shade"} = -1
+    RETURN brush
+ENDFUNC
+
+' Fills at (x, y) and at the places the symmetry adds.
+SUB FillAt(x, y)
+    DIM w = doc{"w"}
+    DIM h = doc{"h"}
+    DIM px = Cel()
+    DIM spots = [[x, y]]
+    IF sym_x THEN PUSH(spots, [w - 1 - x, y])
+    IF sym_y THEN PUSH(spots, [x, h - 1 - y])
+    IF sym_x ANDALSO sym_y THEN PUSH(spots, [w - 1 - x, h - 1 - y])
+    DIM out = px
+    DIM p = NONE
+    FOR EACH p IN spots
+        out = WithFill(out, w, h, p[0], p[1], ink)
+    NEXT p
+    IF SUM(ABS(out - px)) > 0 THEN SetFrame(out)
+ENDSUB
+
+SUB StrokeStart(x, y)
+    DIM w = doc{"w"}
+    DIM h = doc{"h"}
+    IF tile_view ANDALSO tool <> T_SELECT THEN
+        IF tool = T_FILL ORELSE tool = T_PICK THEN
+            x = ((x MOD w) + w) MOD w
+            y = ((y MOD h) + h) MOD h
+        ENDIF
+    ELSEIF x < 0 ORELSE y < 0 ORELSE x >= w ORELSE y >= h THEN
+        IF tool = T_SELECT THEN sel = []
+        EXITSUB
+    ENDIF
+    stroke_count = stroke_count + 1
+    last_px = x
+    last_py = y
+    IF tool = T_PICK THEN
+        ink = doc{"frames"}[cur][y * w + x]
+        EXITSUB
+    ENDIF
+    IF NOT doc{"layers"}[lay]{"show"} THEN
+        note$ = "This layer is hidden. Show it to draw on it"
+        EXITSUB
+    ENDIF
+    stroke_x = x
+    stroke_y = y
+    IF tool = T_FILL THEN
+        FillAt(x, y)
+        EXITSUB
+    ENDIF
+    IF tool = T_SELECT THEN
+        drawing = TRUE
+        sel_from = []
+        IF LEN(sel) > 0 THEN
+            IF x >= sel[0] ANDALSO y >= sel[1] ANDALSO x < sel[0] + sel[2] ANDALSO y < sel[1] + sel[3] THEN sel_from = [sel[0], sel[1]]
+        ENDIF
+        IF LEN(sel_from) = 0 THEN sel = []
+        EXITSUB
+    ENDIF
+    Remember("")
+    drawing = TRUE
+    stroke_base = Cel()
+    live = TAKE(w * h, stroke_base)
+    doc{"layers"}[lay]{"cels"}[cur] = live
+    seen = live
+    IF LEN(doc{"layers"}) > 1 THEN seen = TAKE(w * h, doc{"frames"}[cur])
+    doc{"frames"}[cur] = seen
+    done = Blank(w, h)
+    stroke_hits = []
+    StrokeMove(x, y)
+ENDSUB
+
+' Brings what is seen up to date at the pixels in hits.
+SUB SeeHits(hits)
+    IF LEN(hits) = 0 THEN EXITSUB
+    RefreshFrame(cur)
+    IF LEN(doc{"layers"}) = 1 THEN EXITSUB
+    DIM shown = []
+    DIM l = 0
+    DIM at = 0
+    FOR l = LEN(doc{"layers"}) - 1 TO 0 STEP -1
+        IF doc{"layers"}[l]{"show"} THEN PUSH(shown, doc{"layers"}[l]{"cels"}[cur])
+    NEXT l
+    FOR EACH at IN hits
+        DIM c = 0
+        FOR l = 0 TO LEN(shown) - 1
+            c = shown[l][at]
+            IF c > 0 THEN EXITFOR
+        NEXT l
+        seen[at] = c
+    NEXT at
+ENDSUB
+
+SUB StrokeMove(x, y)
+    IF NOT drawing THEN EXITSUB
+    DIM w = doc{"w"}
+    DIM h = doc{"h"}
+    IF tool = T_SELECT THEN
+        IF LEN(sel_from) > 0 THEN
+            MovePart(sel_from[0] + x - stroke_x, sel_from[1] + y - stroke_y)
+        ELSEIF x <> stroke_x ORELSE y <> stroke_y ORELSE LEN(sel) > 0 THEN
+            x = CLAMP(x, 0, w - 1)
+            y = CLAMP(y, 0, h - 1)
+            sel = [MIN([x, stroke_x]), MIN([y, stroke_y]), ABS(x - stroke_x) + 1, ABS(y - stroke_y) + 1]
+        ENDIF
+        EXITSUB
+    ENDIF
+    DIM points = []
+    DIM at = 0
+    IF IsShape() THEN
+        FOR EACH at IN stroke_hits
+            live[at] = stroke_base[at]
+        NEXT at
+        SeeHits(stroke_hits)
+        done = Blank(w, h)
+        IF tool = T_LINE THEN points = LinePoints(stroke_x, stroke_y, x, y)
+        IF tool = T_BOX THEN points = BoxPoints(stroke_x, stroke_y, x, y, fill_box)
+        IF tool = T_ELLIPSE THEN points = EllipsePoints(stroke_x, stroke_y, x, y, fill_box)
+    ELSEIF tool = T_SPRAY THEN
+        drop_x = x
+        drop_y = y
+        points = SprayPoints(x, y)
+    ELSE
+        points = LinePoints(stroke_x, stroke_y, x, y)
+        stroke_x = x
+        stroke_y = y
+    ENDIF
+    stroke_hits = PaintInto(live, w, h, points, CurrentBrush(), done, doc{"pal"})
+    SeeHits(stroke_hits)
+ENDSUB
+
+SUB StrokeEnd()
+    drawing = FALSE
+    hand_down = FALSE
+    strip_down = FALSE
+ENDSUB
+
+' Some drops at random places of a disc around (x, y).
+FUNC SprayPoints(x, y)
+    DIM out = []
+    DIM reach = brush_size + 1
+    DIM k = 0
+    FOR k = 0 TO INT(reach / 2)
+        DIM turn = RND() * 6.2832
+        DIM far = SQR(RND()) * reach
+        PUSH(out, [FLOOR(x + COS(turn) * far + 0.5), FLOOR(y + SIN(turn) * far + 0.5)])
+    NEXT k
+    RETURN out
+ENDFUNC
+
+' ---- the frames as images ----
+
+DIM has_window = FALSE
+DIM views = []                ' one image per frame, scaled without smoothing
+DIM stale = ZEROS(MAX_FRAMES) ' frames whose image is behind the drawing
+DIM versions = ZEROS(MAX_FRAMES)
+DIM view_w = 0
+DIM view_h = 0
+DIM carrier = -1              ' the sprite that carries pixels into an image
+DIM checker = -1              ' the pattern behind transparent pixels
+DIM table_view = -1           ' the canvas; it cuts off what lies beside it
+DIM ghost_views = []
+DIM ghost_tags = []
+DIM ghost_pals = [[], []]
+DIM ghost_stamp = -1
+
+SUB RefreshFrame(k)
+    stale[k] = 1
+    versions[k] = versions[k] + 1
+ENDSUB
+
+SUB PaintView(target, px, pal)
+    SPRITE.SETBUFFER(carrier, FLATTEN(pal[px]))
+    GFX.TARGET target, TRUE
+    SPRITE.DRAW(carrier)
+    GFX.TARGET
+ENDSUB
+
+' The image of frame k, brought up to date.
+FUNC ViewOf(k)
+    IF stale[k] = 1 THEN
+        PaintView(views[k], doc{"frames"}[k], doc{"pal"})
+        stale[k] = 0
+    ENDIF
+    RETURN views[k]
+ENDFUNC
+
+SUB RefreshAll()
+    DIM k = 0
+    pal_stamp = pal_stamp + 1
+    stale = ZEROS(MAX_FRAMES) + 1
+    versions = versions + 1
+    IF NOT has_window THEN EXITSUB
+    IF view_w <> doc{"w"} ORELSE view_h <> doc{"h"} THEN
+        FOR k = 0 TO LEN(views) - 1
+            GFX.FREEIMAGE(views[k])
+        NEXT k
+        FOR k = 0 TO LEN(ghost_views) - 1
+            GFX.FREEIMAGE(ghost_views[k])
+        NEXT k
+        views = []
+        ghost_views = []
+        view_w = doc{"w"}
+        view_h = doc{"h"}
+        IF carrier >= 0 THEN SPRITE.DELETE(carrier)
+        carrier = SPRITE.CREATE(view_w, view_h)
+        FOR k = 0 TO 5
+            PUSH(ghost_views, GFX.NEWTARGET(view_w, view_h, FALSE))
+        NEXT k
+        ghost_tags = ["", "", "", "", "", ""]
+        IF checker >= 0 THEN GFX.FREEIMAGE(checker)
+        checker = GFX.NEWTARGET(view_w * 2, view_h * 2, FALSE)
+        GFX.TARGET checker
+        CLS 58, 60, 70
+        DIM y = 0
+        FOR y = 0 TO view_h * 2 - 1
+            FOR k = y MOD 2 TO view_w * 2 - 1 STEP 2
+                PSET k, y, 72, 75, 88
+            NEXT k
+        NEXT y
+        GFX.TARGET
+        zoom_step = 0
+    ENDIF
+    DO WHILE LEN(views) < LEN(doc{"frames"})
+        PUSH(views, GFX.NEWTARGET(view_w, view_h, FALSE))
+    LOOP
+ENDSUB
+
+' Frame k in red (side 0, before) or green (side 1, after).
+FUNC GhostOf(k, side, which)
+    IF ghost_stamp <> pal_stamp THEN
+        ghost_stamp = pal_stamp
+        ghost_pals = [TintedPalette(doc{"pal"}, [255, 60, 60, 255]), TintedPalette(doc{"pal"}, [60, 230, 90, 255])]
+    ENDIF
+    DIM tag$ = STR$(k) + "/" + STR$(versions[k])
+    IF ghost_tags[which] <> tag$ THEN
+        PaintView(ghost_views[which], doc{"frames"}[k], ghost_pals[side])
+        ghost_tags[which] = tag$
+    ENDIF
+    RETURN ghost_views[which]
+ENDFUNC
+
+FUNC TintedPalette(pal, tint)
+    DIM out = [[0, 0, 0, 0]]
+    DIM k = 0
+    FOR k = 1 TO LEN(pal) - 1
+        PUSH(out, INT(pal[k] * 0.4 + tint * 0.6))
+    NEXT k
+    RETURN out
+ENDFUNC
+
+' ---- the view: zoom and pan ----
+
+FUNC FitZoom()
+    RETURN MAX([1, INT(CANVAS_SIZE / (MAX([doc{"w"}, doc{"h"}]) * IIF(tile_view, 3, 1)))])
+ENDFUNC
+
+FUNC Zoom()
+    RETURN FitZoom() * (zoom_step + 1)
+ENDFUNC
+
+' The left or upper end of the picture on the canvas, for a picture n pixels
+' long moved by pan. In the 3 x 3 view it is the picture in the middle.
+FUNC Origin(n, pan)
+    DIM all_n = n * Zoom() * IIF(tile_view, 3, 1)
+    DIM at = INT((CANVAS_SIZE - all_n) / 2)
+    IF all_n > CANVAS_SIZE THEN at = CLAMP(at + pan, CANVAS_SIZE - all_n, 0)
+    RETURN at + IIF(tile_view, n * Zoom(), 0)
+ENDFUNC
+
+' Keeps the pan from running on where the view has its end.
+SUB LimitPan()
+    DIM reach_x = MAX([0, (doc{"w"} * Zoom() * IIF(tile_view, 3, 1) - CANVAS_SIZE) / 2])
+    DIM reach_y = MAX([0, (doc{"h"} * Zoom() * IIF(tile_view, 3, 1) - CANVAS_SIZE) / 2])
+    pan_x = CLAMP(pan_x, -reach_x, reach_x)
+    pan_y = CLAMP(pan_y, -reach_y, reach_y)
+ENDSUB
+
+SUB ZoomBy(way)
+    DIM old = Zoom()
+    DIM wanted = CLAMP(zoom_step + way, 0, 7)
+    IF way > 0 ANDALSO wanted > 1 ANDALSO FitZoom() * (wanted + 1) > 120 THEN EXITSUB
+    zoom_step = wanted
+    pan_x = pan_x * Zoom() / old
+    pan_y = pan_y * Zoom() / old
+    LimitPan
+ENDSUB
+
+SUB ZoomFit()
+    zoom_step = 0
+    pan_x = 0
+    pan_y = 0
+ENDSUB
+
+' ---- input ----
+' The handlers only note what happened, the main loop works it off. They
+' write into one of two boxes; the loop switches to the other one before it
+' reads, so nothing gets lost in between.
+
+DIM inbox = [[], []]
+DIM slot = 0
+
+SUB OnDown(info)
+    IF info[0]{"button"} = 1 THEN PUSH(inbox[slot], ["down", info[0]{"x"}, info[0]{"y"}])
+ENDSUB
+SUB OnMove(info)
+    PUSH(inbox[slot], ["move", info[0]{"x"}, info[0]{"y"}])
+ENDSUB
+SUB OnUp(info)
+    IF info[0]{"button"} = 1 THEN PUSH(inbox[slot], ["up", info[0]{"x"}, info[0]{"y"}])
+ENDSUB
+SUB OnKey(info)
+    PUSH(inbox[slot], ["key", info[0]{"key"}, GFX.KEYSTATE("Left Ctrl") ORELSE GFX.KEYSTATE("Right Ctrl")])
+ENDSUB
+SUB OnQuit(info)
+    running = FALSE
+ENDSUB
+
+' The side of a colour field, the largest with which the palette fits.
+FUNC PaletteCell()
+    DIM n = LEN(doc{"pal"})
+    DIM side = 0
+    FOR EACH side IN [26, 22, 18, 15, 13]
+        IF CEIL(n / INT(SIDE_W / side)) * side <= PALETTE_H THEN RETURN side
+    NEXT side
+    RETURN 11
+ENDFUNC
+
+SUB SwapColors()
+    DIM old = ink
+    ink = ink2
+    ink2 = old
+ENDSUB
+
+' A press outside of menus and dialogs, by the place it hits.
+SUB Press(x, y)
+    IF x >= CANVAS_X ANDALSO y >= CANVAS_Y ANDALSO x < CANVAS_X + CANVAS_SIZE ANDALSO y < CANVAS_Y + CANVAS_SIZE THEN
+        IF tool = T_HAND THEN
+            hand_down = TRUE
+            hand_x = x
+            hand_y = y
+        ELSE
+            StrokeStart(PixelX(x), PixelY(y))
+        ENDIF
+        EXITSUB
+    ENDIF
+    IF x >= SIDE_X ANDALSO y >= PALETTE_Y ANDALSO y < PALETTE_Y + PALETTE_H THEN
+        DIM cell = PaletteCell()
+        DIM per_row = INT(SIDE_W / cell)
+        DIM pick = INT((y - PALETTE_Y) / cell) * per_row + INT((x - SIDE_X) / cell)
+        IF x < SIDE_X + per_row * cell ANDALSO pick < LEN(doc{"pal"}) THEN ink = pick
+        EXITSUB
+    ENDIF
+    IF x >= SIDE_X + 180 ANDALSO y >= BOX_Y ANDALSO y < BOX_Y + 100 THEN SwapColors
+    IF y >= THUMB_Y ANDALSO x >= STRIP_X ANDALSO x < STRIP_X + CANVAS_SIZE THEN
+        IF x < STRIP_X + 26 THEN
+            strip_first = strip_first - THUMBS_SHOWN
+        ELSEIF x >= STRIP_X + 456 THEN
+            strip_first = strip_first + THUMBS_SHOWN
+        ELSE
+            strip_down = TRUE
+            strip_start = x
+            strip_was = strip_first
+            DIM k = strip_first + INT((x - STRIP_X - 26) / THUMB_STEP)
+            IF k < LEN(doc{"frames"}) THEN cur = k
+        ENDIF
+        LimitStrip
+    ENDIF
+ENDSUB
+
+SUB LimitStrip()
+    strip_first = CLAMP(strip_first, 0, MAX([0, LEN(doc{"frames"}) - THUMBS_SHOWN]))
+ENDSUB
+
+FUNC PixelX(x)
+    RETURN FLOOR((x - CANVAS_X - Origin(doc{"w"}, pan_x)) / Zoom())
+ENDFUNC
+
+FUNC PixelY(y)
+    RETURN FLOOR((y - CANVAS_Y - Origin(doc{"h"}, pan_y)) / Zoom())
+ENDFUNC
+
+SUB PickTool(k)
+    tool = k
+    IF k <> T_SELECT ANDALSO k <> T_HAND THEN sel = []
+ENDSUB
+
+SUB KeyPress(key$, ctrl)
+    IF key$ = "Escape" ANDALSO (dialog$ <> "" ORELSE menu$ <> "") THEN
+        IF dialog$ <> "working" THEN dialog$ = ""
+        menu$ = ""
+        EXITSUB
+    ENDIF
+    IF dialog$ <> "" THEN EXITSUB
+    IF ctrl THEN
+        DIM jobs = {"Z": "undo", "Y": "redo", "S": "save", "X": "cut", "C": "copy", "V": "paste", "A": "all"}
+        IF MAP.EXISTS(jobs, key$) THEN DoAction(jobs{key$})
+        EXITSUB
+    ENDIF
+    DIM picked = FIND_IN_ARRAY(tool_keys, key$)
+    IF picked >= 0 THEN PickTool(picked)
+    SWITCH key$
+        CASE "Escape"
+            AskClose
+        CASE "Space"
+            PlayPause
+        CASE "X"
+            SwapColors
+        CASE "Delete", "Backspace"
+            IF LEN(sel) > 0 THEN ApplyToPart("clear")
+        CASE ","
+            ShowFrameNumber(cur - 1)
+        CASE "."
+            ShowFrameNumber(cur + 1)
+        CASE "+", "=", "Keypad +"
+            ZoomBy(1)
+        CASE "-", "Keypad -"
+            ZoomBy(-1)
+        CASE "Left"
+            DoAction("left")
+        CASE "Right"
+            DoAction("right")
+        CASE "Up"
+            DoAction("up")
+        CASE "Down"
+            DoAction("down")
+    ENDSWITCH
+ENDSUB
+
+' The menu and dialog flags are those of the picture the user saw when the
+' event came, as only this loop and the buttons change them.
+SUB ReadInput()
+    DIM taken = inbox[slot]
+    slot = 1 - slot
+    DIM k = 0
+    FOR k = 0 TO LEN(taken) - 1
+        DIM e = taken[k]
+        SWITCH e[0]
+            CASE "down"
+                IF menu$ <> "" THEN
+                    IF e[2] >= BAR_H ANDALSO NOT InMenu(e[1], e[2]) THEN menu$ = ""
+                ELSEIF dialog$ = "" THEN
+                    Press(e[1], e[2])
+                ENDIF
+            CASE "move"
+                Follow(e[1], e[2], k < LEN(taken) - 1 ANDALSO taken[MIN([k + 1, LEN(taken) - 1])][0] = "move")
+            CASE "up"
+                StrokeEnd
+            CASE "key"
+                IF NOT drawing THEN KeyPress(e[1], e[2])
+        ENDSWITCH
+    NEXT k
+    inbox[1 - slot] = []
+ENDSUB
+
+' The pointer moved while it is down. What only depends on the last place
+' leaves out the moves that others follow.
+SUB Follow(x, y, more)
+    IF hand_down THEN
+        pan_x = pan_x + x - hand_x
+        pan_y = pan_y + y - hand_y
+        hand_x = x
+        hand_y = y
+        LimitPan
+    ENDIF
+    IF strip_down THEN
+        strip_first = strip_was - INT((x - strip_start) / THUMB_STEP)
+        LimitStrip
+    ENDIF
+    IF drawing AND NOT (more AND (tool = T_SELECT ORELSE IsShape())) THEN
+        IF PixelX(x) <> last_px ORELSE PixelY(y) <> last_py ORELSE tool = T_SPRAY THEN StrokeMove(PixelX(x), PixelY(y))
+        last_px = PixelX(x)
+        last_py = PixelY(y)
+    ENDIF
+ENDSUB
+
+' ---- playing ----
+
+DIM play_from = 0             ' when the preview started, in milliseconds
+DIM play_key$ = ""            ' for what the steps below were made
+DIM play_steps = [0]
+
+SUB PlayPause()
+    playing = NOT playing
+    play_from = TICK()
+ENDSUB
+
+FUNC ClipShown()
+    IF play_clip >= 0 ANDALSO play_clip < LEN(doc{"clips"}) THEN RETURN doc{"clips"}[play_clip]
+    RETURN {"name": "All frames", "frames": IOTA(LEN(doc{"frames"}), 0), "fps": doc{"fps"}, "loop": TRUE, "play": "forward"}
+ENDFUNC
+
+' The frame the preview shows now. A clip that plays once stops at its end.
+FUNC PlayedFrame()
+    IF NOT playing THEN RETURN cur
+    DIM clip = ClipShown()
+    IF play_key$ <> STR$(edits) + "/" + STR$(play_clip) THEN
+        play_key$ = STR$(edits) + "/" + STR$(play_clip)
+        play_steps = StepsOf(clip{"frames"}, doc{"times"}, clip{"play"})
+    ENDIF
+    DIM at = INT((TICK() - play_from) * clip{"fps"} / 1000)
+    IF NOT clip{"loop"} ANDALSO at >= LEN(play_steps) THEN
+        IF at >= LEN(play_steps) + clip{"fps"} THEN playing = FALSE
+        at = LEN(play_steps) - 1
+    ENDIF
+    RETURN play_steps[at MOD LEN(play_steps)]
+ENDFUNC
+
+SUB PlayClip(k)
+    play_clip = k
+    playing = TRUE
+    play_from = TICK()
+ENDSUB
+
+' ---- menus ----
+
+' A line of a menu: text, what it does, whether it is switched on.
+FUNC MenuLines(name$)
+    SWITCH name$
+        CASE "File"
+            RETURN [["New...", "new", FALSE], ["Open...", "open", FALSE], ["Save", "save", FALSE], ["Save as...", "saveas", FALSE], ["Import picture...", "import", FALSE], _
+                    ["Export GIF...", "gif", FALSE], ["Export program...", "code", FALSE], ["Close", "close", FALSE]]
+        CASE "Edit"
+            RETURN [["Undo", "undo", FALSE], ["Redo", "redo", FALSE], ["Cut", "cut", FALSE], ["Copy", "copy", FALSE], ["Paste", "paste", FALSE], ["Delete", "clear", FALSE], _
+                    ["Select all", "all", FALSE], ["Select nothing", "none", FALSE]]
+        CASE "Picture"
+            RETURN [["Mirror", "mirror", FALSE], ["Flip", "flip", FALSE], ["Rotate", "rotate", FALSE], ["Clear", "clear", FALSE], ["", "arrows", FALSE], _
+                    ["Outline...", "outline", FALSE], ["Shadow...", "shadow", FALSE], ["Random figures...", "random", FALSE], ["Size...", "size", FALSE]]
+        CASE "Colours"
+            RETURN [["Ready palettes...", "palettes", FALSE], ["Load palette...", "palopen", FALSE], ["Save palette...", "palsave", FALSE], ["Colour ramp...", "ramp", FALSE], _
+                    ["Replace colour...", "replace", FALSE], ["Swap A and B", "swap", FALSE]]
+    ENDSWITCH
+    RETURN [["Grid", "grid", show_grid], ["Ghosts...", "ghosts", ghosts_before + ghosts_after > 0], ["3 x 3 tiles", "tiles", tile_view], _
+            ["Mirror left/right", "symx", sym_x], ["Mirror top/bottom", "symy", sym_y], ["Zoom in", "zoomin", FALSE], ["Zoom out", "zoomout", FALSE], ["Whole picture", "fit", FALSE]]
+ENDFUNC
+
+CONST MENU_W = 190
+DIM menu_names = ["File", "Edit", "Picture", "Colours", "View"]
+
+FUNC MenuX(name$)
+    RETURN 4 + FIND_IN_ARRAY(menu_names, name$) * 74
+ENDFUNC
+
+FUNC InMenu(x, y)
+    RETURN x >= MenuX(menu$) ANDALSO x < MenuX(menu$) + MENU_W ANDALSO y < BAR_H + 12 + LEN(MenuLines(menu$)) * (ITEM_H + 4)
+ENDFUNC
+
+SUB DoAction(what$)
+    DIM w = doc{"w"}
+    DIM h = doc{"h"}
+    SWITCH what$
+        CASE "undo"
+            Undo
+        CASE "redo"
+            Redo
+        CASE "cut"
+            CopyPart
+            ApplyToPart("clear")
+        CASE "copy"
+            CopyPart
+        CASE "paste"
+            PastePart
+        CASE "all"
+            tool = T_SELECT
+            sel = [0, 0, w, h]
+        CASE "none"
+            sel = []
+        CASE "mirror", "flip", "clear"
+            ApplyToPart(what$)
+        CASE "rotate"
+            TurnPicture
+        CASE "left"
+            SetFrame(Moved(Cel(), w, h, -1, 0))
+        CASE "right"
+            SetFrame(Moved(Cel(), w, h, 1, 0))
+        CASE "up"
+            SetFrame(Moved(Cel(), w, h, 0, -1))
+        CASE "down"
+            SetFrame(Moved(Cel(), w, h, 0, 1))
+        CASE "swap"
+            SwapColors
+        CASE "grid"
+            show_grid = NOT show_grid
+        CASE "tiles"
+            tile_view = NOT tile_view
+            ZoomFit
+        CASE "symx"
+            sym_x = NOT sym_x
+        CASE "symy"
+            sym_y = NOT sym_y
+        CASE "zoomin"
+            ZoomBy(1)
+        CASE "zoomout"
+            ZoomBy(-1)
+        CASE "fit"
+            ZoomFit
+        CASE "save"
+            AskSave
+        CASE "close"
+            AskClose
+        DEFAULT
+            OpenDialog(what$)
+    ENDSWITCH
+ENDSUB
+
+SUB DrawMenu()
+    DIM lines = MenuLines(menu$)
+    DIM entry = NONE
+    GUI.PUSH_STYLE_COLOR(GUI.COL("WINDOWBG"), [18, 20, 27, 255])
+    IF GUI.BEGIN("##menu" + menu$, MenuX(menu$) * ui, BAR_H * ui, MENU_W * ui, (12 + LEN(lines) * (ITEM_H + 4)) * ui, PanelFlags() - GUI.FLAG("NOBRINGTOFRONTONFOCUS") + GUI.FLAG("NOSCROLLBAR")) THEN
+        FOR EACH entry IN lines
+            IF entry[1] = "arrows" THEN
+                IF GUI.BUTTON("Left", 37 * ui, ITEM_H * ui) THEN DoAction("left")
+                GUI.SAME_LINE
+                IF GUI.BUTTON("Up", 37 * ui, ITEM_H * ui) THEN DoAction("up")
+                GUI.SAME_LINE
+                IF GUI.BUTTON("Down", 37 * ui, ITEM_H * ui) THEN DoAction("down")
+                GUI.SAME_LINE
+                IF GUI.BUTTON("Right", 37 * ui, ITEM_H * ui) THEN DoAction("right")
+            ELSEIF WideButton(entry[0] + "##m", MENU_W - 16, ITEM_H, entry[2]) THEN
+                menu$ = ""
+                DoAction(entry[1])
+            ENDIF
+        NEXT entry
+    ENDIF
+    GUI.END
+    GUI.POP_STYLE_COLOR(1)
+ENDSUB
+
+' A button of a given size, lit when what it stands for is on.
+FUNC WideButton(label$, w, h, lit)
+    IF lit THEN GUI.PUSH_STYLE_COLOR(GUI.COL("BUTTON"), [190, 98, 20, 255])
+    DIM hit = GUI.BUTTON(label$, w * ui, h * ui)
+    IF lit THEN GUI.POP_STYLE_COLOR(1)
+    RETURN hit
+ENDFUNC
+
+' A field of a colour that can be pressed.
+FUNC ColorButton(id$, rgba, w, h)
+    DIM shown = [rgba[0], rgba[1], rgba[2], 255]
+    GUI.PUSH_STYLE_COLOR(GUI.COL("BUTTON"), shown)
+    GUI.PUSH_STYLE_COLOR(GUI.COL("BUTTONHOVERED"), shown)
+    GUI.PUSH_STYLE_COLOR(GUI.COL("BUTTONACTIVE"), shown)
+    DIM hit = GUI.BUTTON("##" + id$, w * ui, h * ui)
+    GUI.POP_STYLE_COLOR(3)
+    RETURN hit
+ENDFUNC
+
+' ---- dialogs ----
+
+DIM pick_w = 1
+DIM pick_h = 1
+DIM typed$ = ""
+DIM names = []
+DIM pick_file = 0
+DIM cut_w = 16
+DIM cut_h = 16
+DIM fill_frame = FALSE
+DIM dither = TRUE
+DIM recolor = TRUE
+DIM pick_pal = 0
+DIM ramp_steps = 4
+DIM everywhere = FALSE
+DIM inside = FALSE
+DIM corners = FALSE
+DIM shadow_x = 1
+DIM shadow_y = 1
+DIM gif_scale = 2             ' 0 to 3 for 1, 2, 4 and 8
+DIM gif_clip = 0
+DIM job = {}                  ' the GIF that is being written
+DIM fig_kind = 0
+DIM fig_seed = 1
+DIM fig_done = 0
+DIM fig_px = []
+DIM fig_sprites = []
+DIM fig_size = [0, 0]
+DIM clip_at = -1              ' the clip the dialog changes, -1 for a new one
+DIM clip_frames = []
+DIM clip_fps = 8
+DIM clip_loop = TRUE
+DIM clip_play = 0
+
+FUNC DialogSizes()
+    RETURN {"new": ["New picture", 330, 160], "size": ["Size of the picture", 330, 160], "open": ["Open a PNG", 380, 280], "save": ["Save as PNG", 380, 145], _
+            "close": ["Unsaved work", 340, 95], "import": ["Import a picture", 400, 290], "gif": ["Export an animated GIF", 400, 215], "code": ["Export as a program", 400, 175], _
+            "working": ["Writing the GIF", 340, 115], "palettes": ["Ready palettes", 380, 385], "palopen": ["Load a palette (.hex, .gpl)", 380, 240], "palsave": ["Save the palette", 380, 175], _
+            "ramp": ["Colour ramp from A to B", 400, 160], "replace": ["Replace colour B by A", 400, 160], "outline": ["Outline in colour A", 340, 165], "shadow": ["Shadow in colour A", 340, 180], _
+            "random": ["Random figures", 548, 390], "clip": ["Animation", 440, 380], "layername": ["Name of the layer", 340, 100], "ghosts": ["Ghosts: frames before and after", 380, 185]}
+ENDFUNC
+
+' Files of the user's folder with one of the endings.
+FUNC FilesOf(endings)
+    DIM out = []
+    DIM f$ = ""
+    FOR EACH f$ IN FILE.LIST(home$ + "*")
+        IF FIND_IN_ARRAY(endings, LCASE$(PATH.EXT$(f$))) >= 0 THEN PUSH(out, PATH.BASENAME$(f$))
+    NEXT f$
+    RETURN out
+ENDFUNC
+
+FUNC BareName$()
+    RETURN IIF(file$ = "", "sprite", REPLACE$(file$, ".png", ""))
+ENDFUNC
+
+SUB OpenDialog(what$)
+    names = []
+    pick_file = 0
+    everywhere = FALSE
+    dialog$ = what$
+    SWITCH what$
+        CASE "saveas"
+            typed$ = BareName$()
+            dialog$ = "save"
+        CASE "size"
+            pick_w = MAX([0, FIND_IN_ARRAY(sizes, doc{"w"})])
+            pick_h = MAX([0, FIND_IN_ARRAY(sizes, doc{"h"})])
+        CASE "open"
+            names = FilesOf([".png"])
+            IF LEN(names) > 0 THEN LookUpCut
+        CASE "import"
+            names = FilesOf([".png", ".jpg", ".jpeg", ".bmp", ".gif"])
+        CASE "palopen"
+            names = FilesOf([".hex", ".gpl"])
+        CASE "gif"
+            typed$ = BareName$()
+            gif_clip = play_clip + 1
+        CASE "code", "palsave"
+            typed$ = BareName$()
+        CASE "random"
+            fig_done = 0
+        CASE "layername"
+            typed$ = doc{"layers"}[lay]{"name"}
+    ENDSWITCH
+ENDSUB
+
+SUB AskSave()
+    IF file$ <> "" THEN
+        SaveNow(file$)
+    ELSE
+        OpenDialog("saveas")
+    ENDIF
+ENDSUB
+
+SUB AskClose()
+    IF dirty THEN
+        dialog$ = "close"
+    ELSE
+        running = FALSE
+    ENDIF
+ENDSUB
+
+SUB SaveNow(name$)
+    TRY
+        SaveSheet(doc, home$ + name$)
+        file$ = name$
+        dirty = FALSE
+        note$ = "Saved " + home$ + name$
+        IF after_save$ = "close" THEN running = FALSE
+    CATCH
+        note$ = "Not saved: " + ERRMSG$
+    ENDTRY
+    after_save$ = ""
+ENDSUB
+
+SUB LookUpCut()
+    DIM notes = ReadNotes(home$ + names[pick_file])
+    DIM wh = [16, 16]
+    TRY
+        DIM head = PngHead(BINREADER$(home$ + names[pick_file]))
+        wh = [head{"w"}, head{"h"}]
+    CATCH
+    ENDTRY
+    cut_h = CLAMP(notes{"frame_h"} ?? wh[1], 1, 64)
+    cut_w = CLAMP(notes{"frame_w"} ?? MIN([wh[0], wh[1]]), 1, 64)
+ENDSUB
+
+SUB OpenNow()
+    TRY
+        StartDoc(LoadSheet(home$ + names[pick_file], cut_w, cut_h), names[pick_file])
+        note$ = "Opened " + names[pick_file]
+    CATCH
+        note$ = "Not opened: " + ERRMSG$
+    ENDTRY
+    dialog$ = ""
+ENDSUB
+
+SUB ImportNow()
+    TRY
+        SetFrame(ImportPicture(home$ + names[pick_file], doc{"w"}, doc{"h"}, fill_frame, dither, doc{"pal"}))
+        note$ = "Imported " + names[pick_file] + " into this frame"
+    CATCH
+        GFX.TARGET
+        note$ = "Not imported: " + ERRMSG$
+    ENDTRY
+    dialog$ = ""
+ENDSUB
+
+SUB LoadPaletteFile(name$)
+    TRY
+        DIM txt$ = TXTREADER$(home$ + name$)
+        DIM pal = IIF(LCASE$(RIGHT$(name$, 4)) = ".gpl", PaletteFromGpl(txt$), PaletteFromHex(txt$))
+        IF LEN(pal) < 2 THEN THROW "no colours in it"
+        UsePalette(pal, recolor)
+        note$ = "Palette of " + STR$(LEN(pal) - 1) + " colours from " + name$
+    CATCH
+        note$ = "Not loaded: " + ERRMSG$
+    ENDTRY
+    dialog$ = ""
+ENDSUB
+
+SUB SavePaletteFile(name$)
+    TRY
+        TXTWRITER home$ + name$, IIF(RIGHT$(name$, 4) = ".gpl", PaletteToGpl$(doc{"pal"}, name$), PaletteToHex$(doc{"pal"}))
+        note$ = "Saved " + home$ + name$
+    CATCH
+        note$ = "Not saved: " + ERRMSG$
+    ENDTRY
+    dialog$ = ""
+ENDSUB
+
+SUB SaveProgram(name$)
+    TRY
+        TXTWRITER home$ + name$, ProgramText$(doc, REPLACE$(name$, ".jdb", ""))
+        note$ = "Saved " + home$ + name$ + ". Open and run it"
+    CATCH
+        note$ = "Not saved: " + ERRMSG$
+    ENDTRY
+    dialog$ = ""
+ENDSUB
+
+' Starts writing a GIF; GifStep makes one frame at a time, so that the window
+' stays alive.
+SUB StartGif(name$, clip, scale)
+    DIM table = GifColors(doc{"frames"}, doc{"pal"})
+    job = {"name": name$, "scale": scale, "table": table, "list": GifTimes(clip{"frames"}, doc{"times"}, clip{"play"}, clip{"fps"}), "at": 0, "made": {}, _
+           "parts": [GifHead$(doc{"w"} * scale, doc{"h"} * scale, table, clip{"loop"})]}
+    dialog$ = "working"
+ENDSUB
+
+SUB GifStep()
+    TRY
+        DIM item = job{"list"}[job{"at"}]
+        DIM key$ = STR$(item[0]) + "/" + STR$(item[1])
+        IF NOT MAP.EXISTS(job{"made"}, key$) THEN job{"made"}{key$} = GifFrame$(doc{"frames"}[item[0]], doc{"w"}, doc{"h"}, job{"scale"}, job{"table"}, item[1])
+        PUSH(job{"parts"}, job{"made"}{key$})
+        job{"at"} = job{"at"} + 1
+        IF job{"at"} = LEN(job{"list"}) THEN
+            BINWRITER home$ + job{"name"}, JOIN(job{"parts"}, "") + ";"
+            note$ = "Saved " + home$ + job{"name"}
+            dialog$ = ""
+        ENDIF
+    CATCH
+        note$ = "Not saved: " + ERRMSG$
+        dialog$ = ""
+    ENDTRY
+ENDSUB
+
+' Makes two of the twelve figures of the dialog, until all are there.
+SUB FigureStep()
+    DIM k = 0
+    IF fig_size[0] <> doc{"w"} ORELSE fig_size[1] <> doc{"h"} THEN
+        FOR k = 0 TO LEN(fig_sprites) - 1
+            SPRITE.DELETE(fig_sprites[k])
+        NEXT k
+        fig_sprites = []
+        fig_px = []
+        FOR k = 1 TO 12
+            PUSH(fig_sprites, SPRITE.CREATE(doc{"w"}, doc{"h"}))
+            PUSH(fig_px, [])
+        NEXT k
+        fig_size = [doc{"w"}, doc{"h"}]
+        fig_done = 0
+    ENDIF
+    FOR k = fig_done TO MIN([fig_done + 1, 11])
+        fig_px[k] = Figure(fig_kind, fig_seed + k, doc{"w"}, doc{"h"}, doc{"pal"})
+        SPRITE.SETBUFFER(fig_sprites[k], FLATTEN(doc{"pal"}[fig_px[k]]))
+    NEXT k
+    fig_done = MIN([12, fig_done + 2])
+ENDSUB
+
+SUB EditClip(k)
+    clip_at = k
+    dialog$ = "clip"
+    IF k < 0 THEN
+        DIM used = SELECT(LAMBDA c -> c{"name"}, doc{"clips"})
+        DIM n$ = ""
+        typed$ = "clip" + STR$(LEN(doc{"clips"}) + 1)
+        FOR EACH n$ IN ["idle", "walk", "jump", "run", "hit"]
+            IF FIND_IN_ARRAY(used, n$) < 0 THEN
+                typed$ = n$
+                EXITFOR
+            ENDIF
+        NEXT n$
+        clip_frames = IOTA(LEN(doc{"frames"}), 0)
+        clip_fps = doc{"fps"}
+        clip_loop = TRUE
+        clip_play = 0
+    ELSE
+        DIM c = doc{"clips"}[k]
+        typed$ = c{"name"}
+        clip_frames = CopyList(c{"frames"})
+        clip_fps = c{"fps"}
+        clip_loop = c{"loop"}
+        clip_play = FIND_IN_ARRAY(play_keys, c{"play"})
+    ENDIF
+ENDSUB
+
+SUB KeepClip()
+    IF LEN(clip_frames) = 0 THEN EXITSUB
+    DIM c = {"name": IIF(TRIM$(typed$) = "", "clip", TRIM$(typed$)), "frames": clip_frames, "fps": clip_fps, "loop": clip_loop, "play": play_keys[clip_play]}
+    Remember("")
+    IF clip_at < 0 THEN
+        PUSH(doc{"clips"}, c)
+        clip_at = LEN(doc{"clips"}) - 1
+    ELSE
+        doc{"clips"}[clip_at] = c
+    ENDIF
+    dialog$ = ""
+    PlayClip(clip_at)
+ENDSUB
+
+SUB DropClip(k)
+    IF k < 0 THEN EXITSUB
+    Remember("")
+    DIM out = []
+    DIM j = 0
+    FOR j = 0 TO LEN(doc{"clips"}) - 1
+        IF j <> k THEN PUSH(out, doc{"clips"}[j])
+    NEXT j
+    doc{"clips"} = out
+    play_clip = -1
+ENDSUB
+
+' A slider for whole numbers. Its own text has decimals, so it is hidden and
+' the value stands beside it.
+FUNC IntSlider(label$, value, low, high, width)
+    GUI.SET_NEXT_ITEM_WIDTH(width * ui)
+    GUI.PUSH_STYLE_COLOR(GUI.COL("TEXT"), [0, 0, 0, 0])
+    DIM out = CLAMP(FLOOR(GUI.SLIDER("##" + label$, value, low, high) + 0.5), low, high)
+    GUI.POP_STYLE_COLOR(1)
+    GUI.SAME_LINE
+    GUI.TEXT(STR$(out) + " " + label$)
+    RETURN out
+ENDFUNC
+
+' Two buttons for a small number, with the value and its meaning beside them.
+FUNC Stepper(label$, value, low, high)
+    DIM out = value
+    IF WideButton("-##" + label$, 34, 25, FALSE) THEN out = value - 1
+    GUI.SAME_LINE
+    IF WideButton("+##" + label$, 34, 25, FALSE) THEN out = value + 1
+    GUI.SAME_LINE
+    GUI.TEXT(STR$(value) + " " + label$)
+    RETURN CLAMP(out, low, high)
+ENDFUNC
+
+' The name field of a dialog that saves, with the full name below it.
+FUNC AskName$(ext$)
+    GUI.SET_NEXT_ITEM_WIDTH(220 * ui)
+    typed$ = GUI.INPUT$("Name", typed$)
+    DIM name$ = CleanName$(typed$, ext$)
+    GUI.TEXT_WRAPPED("File: " + home$ + name$)
+    IF FILE.EXISTS(home$ + name$) THEN GUI.TEXT_WRAPPED("It exists already and will be replaced.")
+    RETURN name$
+ENDFUNC
+
+' The list of files; TRUE when another one was chosen.
+FUNC AskFile(rows)
+    DIM was = pick_file
+    GUI.SET_NEXT_ITEM_WIDTH(350 * ui)
+    pick_file = GUI.LISTBOX("##files", pick_file, names, rows)
+    RETURN pick_file <> was
+ENDFUNC
+
+FUNC OkButton(label$)
+    DIM hit = GUI.BUTTON(label$, 100 * ui, 28 * ui)
+    GUI.SAME_LINE
+    RETURN hit
+ENDFUNC
+
+FUNC ScopeChoice(was, one$, all$)
+    IF WideButton(one$, 150, 24, NOT was) THEN was = FALSE
+    GUI.SAME_LINE
+    IF WideButton(all$, 150, 24, was) THEN was = TRUE
+    RETURN was
+ENDFUNC
+
+SUB ColorPair(from_text$, from_rgba, to_text$, to_rgba)
+    GUI.TEXT(from_text$)
+    GUI.SAME_LINE
+    DIM hit = ColorButton("from", from_rgba, 40, 24)
+    GUI.SAME_LINE
+    GUI.TEXT(to_text$)
+    GUI.SAME_LINE
+    hit = ColorButton("to", to_rgba, 40, 24)
+ENDSUB
+
+SUB DrawDialog()
+    DIM shown$ = dialog$
+    DIM look = DialogSizes(){shown$}
+    DIM flags = GUI.FLAG("NORESIZE") + GUI.FLAG("NOCOLLAPSE") + GUI.FLAG("NOSAVEDSETTINGS") + GUI.FLAG("NOMOVE")
+    DIM k = 0
+    IF LEN(names) = 0 ANDALSO (shown$ = "open" ORELSE shown$ = "import" ORELSE shown$ = "palopen") THEN look[2] = 110
+    GUI.PUSH_STYLE_COLOR(GUI.COL("WINDOWBG"), [18, 20, 27, 255])
+    IF GUI.BEGIN(look[0] + "##" + shown$, INT(446 - look[1] / 2) * ui, INT(280 - look[2] / 2) * ui, look[1] * ui, look[2] * ui, flags) THEN
+        SWITCH shown$
+            CASE "new", "size"
+                pick_w = GUI.COMBO("Width", pick_w, size_names)
+                pick_h = GUI.COMBO("Height", pick_h, size_names)
+                IF shown$ = "new" ANDALSO dirty THEN GUI.TEXT_WRAPPED("The picture on the table is not saved and goes away.")
+                IF shown$ = "size" THEN GUI.TEXT_WRAPPED("A smaller size cuts all frames at the right and at the bottom.")
+                IF OkButton("OK") THEN
+                    dialog$ = ""
+                    IF shown$ = "new" THEN
+                        StartDoc(NewDoc(sizes[pick_w], sizes[pick_h]), "")
+                        note$ = "A new picture"
+                    ELSE
+                        ResizePicture(sizes[pick_w], sizes[pick_h])
+                    ENDIF
+                ENDIF
+            CASE "open"
+                IF LEN(names) = 0 THEN
+                    GUI.TEXT_WRAPPED("There is no PNG yet. Save one, or upload it to your files.")
+                ELSE
+                    IF AskFile(7) THEN LookUpCut
+                    GUI.SET_NEXT_ITEM_WIDTH(130 * ui)
+                    cut_w = CLAMP(GUI.INPUT_INT("Frame width", cut_w), 1, 64)
+                    GUI.SET_NEXT_ITEM_WIDTH(130 * ui)
+                    cut_h = CLAMP(GUI.INPUT_INT("Frame height", cut_h), 1, 64)
+                    IF dirty THEN GUI.TEXT_WRAPPED("The picture on the table is not saved and goes away.")
+                    IF OkButton("Open") THEN OpenNow
+                ENDIF
+            CASE "import"
+                IF LEN(names) = 0 THEN
+                    GUI.TEXT_WRAPPED("There is no picture yet. Upload a PNG, JPG, BMP or GIF to your files.")
+                ELSE
+                    DIM other = AskFile(7)
+                    GUI.TEXT_WRAPPED("It is scaled to " + STR$(doc{"w"}) + " x " + STR$(doc{"h"}) + " pixels and replaces this frame of the layer, in the colours of the palette.")
+                    fill_frame = GUI.CHECKBOX("Fill the frame, cut what stands over", fill_frame)
+                    dither = GUI.CHECKBOX("Mix missing colours from dots", dither)
+                    IF OkButton("Import") THEN ImportNow
+                ENDIF
+            CASE "save"
+                DIM png_name$ = AskName$(".png")
+                IF OkButton("Save") THEN
+                    dialog$ = ""
+                    SaveNow(png_name$)
+                ENDIF
+            CASE "code"
+                DIM code_name$ = AskName$(".jdb")
+                GUI.TEXT_WRAPPED("The program holds the picture and all animations and needs no other file.")
+                IF OkButton("Save") THEN SaveProgram(code_name$)
+            CASE "close"
+                GUI.TEXT_WRAPPED("The picture has changes that are not saved.")
+                IF OkButton("Save") THEN
+                    after_save$ = "close"
+                    dialog$ = ""
+                    AskSave
+                ENDIF
+                IF OkButton("Do not save") THEN running = FALSE
+            CASE "gif"
+                DIM choices = ["All frames"]
+                FOR k = 0 TO LEN(doc{"clips"}) - 1
+                    PUSH(choices, STR$(k + 1) + " " + doc{"clips"}[k]{"name"})
+                NEXT k
+                DIM gif_name$ = AskName$(".gif")
+                GUI.SET_NEXT_ITEM_WIDTH(220 * ui)
+                gif_clip = GUI.COMBO("Animation", MIN([gif_clip, LEN(choices) - 1]), choices)
+                GUI.TEXT("Enlarged to " + STR$(doc{"w"} * SHL(1, gif_scale)) + " x " + STR$(doc{"h"} * SHL(1, gif_scale)))
+                FOR k = 0 TO 3
+                    IF WideButton(STR$(SHL(1, k)) + " x", 60, 26, gif_scale = k) THEN gif_scale = k
+                    IF k < 3 THEN GUI.SAME_LINE
+                NEXT k
+                IF OkButton("Save") THEN
+                    DIM was_clip = play_clip
+                    play_clip = gif_clip - 1
+                    StartGif(gif_name$, ClipShown(), SHL(1, gif_scale))
+                    play_clip = was_clip
+                ENDIF
+            CASE "working"
+                GUI.TEXT(job{"name"})
+                GUI.PROGRESS(job{"at"} / LEN(job{"list"}), STR$(job{"at"}) + " of " + STR$(LEN(job{"list"})))
+            CASE "palettes"
+                DIM ready = ReadyNames()
+                GUI.SET_NEXT_ITEM_WIDTH(350 * ui)
+                pick_pal = GUI.LISTBOX("##ready", pick_pal, ready, LEN(ready))
+                DIM pal = PaletteFromHex(ReadyPalette$(ready[pick_pal]))
+                DIM hit = FALSE
+                FOR k = 1 TO LEN(pal) - 1
+                    hit = ColorButton("p" + STR$(k), pal[k], 14, 14)
+                    IF k MOD 16 > 0 ANDALSO k < LEN(pal) - 1 THEN GUI.SAME_LINE
+                NEXT k
+                recolor = AskRecolor()
+                IF OkButton("Use it") THEN
+                    UsePalette(pal, recolor)
+                    note$ = "Palette " + ready[pick_pal]
+                    dialog$ = ""
+                ENDIF
+            CASE "palopen"
+                IF LEN(names) = 0 THEN
+                    GUI.TEXT_WRAPPED("There is no .hex or .gpl file yet. Upload one to your files; lospec.com has many.")
+                ELSE
+                    DIM another = AskFile(6)
+                    recolor = AskRecolor()
+                    IF OkButton("Load") THEN LoadPaletteFile(names[pick_file])
+                ENDIF
+            CASE "palsave"
+                IF WideButton("RRGGBB lines (.hex)", 170, 26, pal_kind = 0) THEN pal_kind = 0
+                GUI.SAME_LINE
+                IF WideButton("GIMP (.gpl)", 120, 26, pal_kind = 1) THEN pal_kind = 1
+                DIM pal_name$ = AskName$(IIF(pal_kind = 0, ".hex", ".gpl"))
+                IF OkButton("Save") THEN SavePaletteFile(pal_name$)
+            CASE "ramp"
+                ColorPair("Colour A", doc{"pal"}[ink], "to colour B", doc{"pal"}[ink2])
+                ramp_steps = Stepper("steps between", ramp_steps, 1, 12)
+                DIM ramp = RampColors(doc{"pal"}[ink], doc{"pal"}[ink2], ramp_steps)
+                FOR k = 0 TO LEN(ramp) - 1
+                    DIM shown_color = ColorButton("r" + STR$(k), ramp[k], 22, 22)
+                    IF k < LEN(ramp) - 1 THEN GUI.SAME_LINE
+                NEXT k
+                IF ink = 0 ORELSE ink2 = 0 THEN
+                    GUI.TEXT_WRAPPED("One of the two is transparent. Choose colours in the palette; the field beside the preview swaps A and B.")
+                ELSEIF LEN(doc{"pal"}) + ramp_steps - 1 > MAX_COLORS THEN
+                    GUI.TEXT_WRAPPED("The palette has no room for them.")
+                ELSEIF OkButton("Add them") THEN
+                    AddColors(ramp)
+                    dialog$ = ""
+                ENDIF
+            CASE "replace"
+                ColorPair("Colour B", doc{"pal"}[ink2], "becomes colour A", doc{"pal"}[ink])
+                GUI.TEXT_WRAPPED("Choose them in the palette; the field beside the preview swaps A and B.")
+                everywhere = ScopeChoice(everywhere, "This frame, layer", "Whole drawing")
+                IF OkButton("Replace") THEN
+                    ReplaceColor(ink2, ink, everywhere)
+                    dialog$ = ""
+                ENDIF
+            CASE "outline"
+                inside = ScopeChoice(inside, "Around it", "On its edge")
+                corners = GUI.CHECKBOX("Also over the corners", corners)
+                GUI.DUMMY(10, 4)
+                everywhere = ScopeChoice(everywhere, "This frame", "All frames")
+                GUI.DUMMY(10, 4)
+                IF OkButton("Draw it") THEN
+                    OutlinePicture(inside, corners, everywhere)
+                    dialog$ = ""
+                ENDIF
+            CASE "shadow"
+                shadow_x = Stepper("to the right", shadow_x, -8, 8)
+                shadow_y = Stepper("down", shadow_y, -8, 8)
+                GUI.DUMMY(10, 4)
+                everywhere = ScopeChoice(everywhere, "This frame", "All frames")
+                GUI.DUMMY(10, 4)
+                IF OkButton("Draw it") THEN
+                    ShadowPicture(shadow_x, shadow_y, everywhere)
+                    dialog$ = ""
+                ENDIF
+            CASE "ghosts"
+                ghosts_before = Stepper("before, red", ghosts_before, 0, 3)
+                ghosts_after = Stepper("after, green", ghosts_after, 0, 3)
+                ghost_level = IntSlider("% strong", ghost_level, 10, 100, 220)
+                GUI.TEXT_WRAPPED("The frames before and after this one shine through where it is empty.")
+            CASE "layername"
+                GUI.SET_NEXT_ITEM_WIDTH(220 * ui)
+                typed$ = GUI.INPUT$("Name", typed$)
+                IF OkButton("OK") ANDALSO TRIM$(typed$) <> "" THEN
+                    Remember("")
+                    doc{"layers"}[lay]{"name"} = TRIM$(typed$)
+                    dialog$ = ""
+                ENDIF
+            CASE "random"
+                RandomDialog
+            CASE "clip"
+                ClipDialog
+        ENDSWITCH
+        IF GUI.BUTTON(IIF(shown$ = "ghosts", "Done", "Cancel"), 100 * ui, 28 * ui) THEN
+            dialog$ = ""
+            after_save$ = ""
+        ENDIF
+    ENDIF
+    GUI.END
+    GUI.POP_STYLE_COLOR(1)
+ENDSUB
+
+FUNC AskRecolor()
+    DIM out = recolor
+    GUI.TEXT("The picture")
+    IF WideButton("takes the nearest colours", 180, 24, out) THEN out = TRUE
+    GUI.SAME_LINE
+    IF WideButton("keeps its numbers", 150, 24, NOT out) THEN out = FALSE
+    RETURN out
+ENDFUNC
+
+SUB RandomDialog()
+    DIM kinds = FigureKinds()
+    DIM k = 0
+    FOR k = 0 TO LEN(kinds) - 1
+        IF WideButton(kinds[k], 80, 26, fig_kind = k) THEN
+            fig_kind = k
+            fig_done = 0
+        ENDIF
+        GUI.SAME_LINE
+    NEXT k
+    GUI.SET_NEXT_ITEM_WIDTH(100 * ui)
+    DIM number = CLAMP(GUI.INPUT_INT("Seed", fig_seed), 0, 999999)
+    IF number <> fig_seed THEN
+        fig_seed = number
+        fig_done = 0
+    ENDIF
+    DIM side = MAX([doc{"w"}, doc{"h"}])
+    FOR k = 0 TO 11
+        GUI.BEGIN_CHILD("fig" + STR$(k), 82 * ui, 140 * ui, TRUE, GUI.FLAG("NOSCROLLBAR"))
+        IF k < fig_done THEN
+            DIM ok = GUI.IMAGE(fig_sprites[k], 64 * doc{"w"} / side * ui, 64 * doc{"h"} / side * ui)
+            IF doc{"h"} < side THEN GUI.DUMMY(8, (60 - 64 * doc{"h"} / side) * ui)
+            GUI.TEXT(STR$(fig_seed + k))
+            IF GUI.BUTTON("Take", 64 * ui, 26 * ui) THEN
+                SetFrame(fig_px[k])
+                note$ = kinds[fig_kind] + " number " + STR$(fig_seed + k)
+                dialog$ = ""
+            ENDIF
+        ENDIF
+        GUI.END_CHILD
+        IF k MOD 6 < 5 THEN GUI.SAME_LINE
+    NEXT k
+    IF OkButton("Twelve more") THEN
+        fig_seed = fig_seed + 12
+        fig_done = 0
+    ENDIF
+ENDSUB
+
+SUB ClipDialog()
+    DIM k = 0
+    DIM n$ = ""
+    GUI.SET_NEXT_ITEM_WIDTH(150 * ui)
+    typed$ = GUI.INPUT$("Name", typed$)
+    FOR EACH n$ IN ["idle", "walk", "jump", "run", "hit"]
+        IF WideButton(n$, 56, 24, typed$ = n$) THEN typed$ = n$
+        GUI.SAME_LINE
+    NEXT n$
+    GUI.TEXT("")
+    GUI.TEXT("Press the frames in the order they play:")
+    FOR k = 0 TO LEN(doc{"frames"}) - 1
+        IF WideButton(STR$(k + 1) + "##f", 44, 24, FIND_IN_ARRAY(clip_frames, k) >= 0) ANDALSO LEN(clip_frames) < 64 THEN PUSH(clip_frames, k)
+        IF k MOD 8 < 7 ANDALSO k < LEN(doc{"frames"}) - 1 THEN GUI.SAME_LINE
+    NEXT k
+    GUI.TEXT_WRAPPED("Order: " + IIF(LEN(clip_frames) = 0, "none yet", JOIN(clip_frames + 1, " ")))
+    IF GUI.BUTTON("One back", 90 * ui, 24 * ui) ANDALSO LEN(clip_frames) > 0 THEN k = POP(clip_frames)
+    GUI.SAME_LINE
+    IF GUI.BUTTON("Empty", 90 * ui, 24 * ui) THEN clip_frames = []
+    GUI.SAME_LINE
+    IF GUI.BUTTON("All frames", 90 * ui, 24 * ui) THEN clip_frames = IOTA(LEN(doc{"frames"}), 0)
+    clip_fps = IntSlider("frames a second", clip_fps, 1, 30, 200)
+    FOR k = 0 TO 2
+        IF WideButton(play_names[k], 90, 24, clip_play = k) THEN clip_play = k
+        GUI.SAME_LINE
+    NEXT k
+    clip_loop = GUI.CHECKBOX("Again and again", clip_loop)
+    IF OkButton("OK") THEN KeepClip
+ENDSUB
+
+' ---- the window ----
+
+FUNC PanelFlags()
+    RETURN GUI.FLAG("NOTITLEBAR") + GUI.FLAG("NORESIZE") + GUI.FLAG("NOMOVE") + GUI.FLAG("NOCOLLAPSE") + GUI.FLAG("NOSAVEDSETTINGS") + GUI.FLAG("NOBRINGTOFRONTONFOCUS") + GUI.FLAG("NONAV")
+ENDFUNC
+
+' A button of a panel; it does nothing while a dialog or a menu is open.
+FUNC PanelButton(label$, w, lit)
+    RETURN WideButton(label$, w, 25, lit) ANDALSO dialog$ = "" ANDALSO menu$ = ""
+ENDFUNC
+
+SUB TopBar()
+    DIM name$ = ""
+    IF GUI.BEGIN("##bar", 0, 0, WIN_W * ui, BAR_H * ui, PanelFlags() + GUI.FLAG("NOSCROLLBAR")) THEN
+        FOR EACH name$ IN menu_names
+            GUI.SET_CURSOR_SCREEN_POS(MenuX(name$) * ui, 3 * ui)
+            IF WideButton(name$ + "##bar", 70, 24, menu$ = name$) ANDALSO dialog$ = "" THEN menu$ = IIF(menu$ = name$, "", name$)
+        NEXT name$
+        GUI.SET_CURSOR_SCREEN_POS(396 * ui, 3 * ui)
+        IF WideButton("Undo", 60, 24, FALSE) ANDALSO dialog$ = "" THEN DoAction("undo")
+        GUI.SET_CURSOR_SCREEN_POS(460 * ui, 3 * ui)
+        IF WideButton("Redo", 60, 24, FALSE) ANDALSO dialog$ = "" THEN DoAction("redo")
+        GUI.SET_CURSOR_SCREEN_POS(524 * ui, 3 * ui)
+        IF WideButton("Save", 60, 24, dirty) ANDALSO dialog$ = "" THEN DoAction("save")
+        GUI.SET_CURSOR_SCREEN_POS(604 * ui, 8 * ui)
+        GUI.TEXT(IIF(file$ = "", "untitled", file$) + IIF(dirty, " *", "") + "   " + STR$(doc{"w"}) + " x " + STR$(doc{"h"}) + "   frame " + STR$(cur + 1) + " of " + STR$(LEN(doc{"frames"})) + place$)
+    ENDIF
+    GUI.END
+ENDSUB
+
+SUB ToolPanel()
+    DIM k = 0
+    IF GUI.BEGIN("##tools", 0, BAR_H * ui, LEFT_W * ui, (WIN_H - BAR_H) * ui, PanelFlags()) THEN
+        FOR k = 0 TO LEN(tool_order) - 1
+            IF k MOD 2 = 1 THEN GUI.SAME_LINE
+            IF PanelButton(tool_names[tool_order[k]], 88, tool = tool_order[k]) THEN PickTool(tool_order[k])
+        NEXT k
+        GUI.SEPARATOR
+        IF UsesSize() THEN
+            brush_size = Stepper(IIF(tool = T_SPRAY, "spray size", "brush size"), brush_size, 1, 8)
+        ENDIF
+        IF tool = T_BOX ORELSE tool = T_ELLIPSE THEN fill_box = GUI.CHECKBOX("Filled", fill_box)
+        IF tool = T_DITHER THEN
+            DIM patterns = ["1/2", "1/4", "3/4", "=", "||"]
+            FOR k = 0 TO 4
+                IF PanelButton(patterns[k] + "##d", 30, pattern = k) THEN pattern = k
+                IF k < 4 THEN GUI.SAME_LINE
+            NEXT k
+        ENDIF
+        IF tool = T_SELECT THEN
+            DIM jobs = [["Copy", "copy"], ["Cut", "cut"], ["Paste", "paste"], ["Delete", "clear"], ["Mirror", "mirror"], ["Flip", "flip"], ["All", "all"], ["Nothing", "none"]]
+            FOR k = 0 TO LEN(jobs) - 1
+                IF k MOD 2 = 1 THEN GUI.SAME_LINE
+                IF PanelButton(jobs[k][0] + "##s", 88, FALSE) THEN DoAction(jobs[k][1])
+            NEXT k
+        ELSEIF tool <> T_HAND ANDALSO tool <> T_PICK THEN
+            GUI.TEXT("Mirror while drawing")
+            IF PanelButton("Left/right", 88, sym_x) THEN sym_x = NOT sym_x
+            GUI.SAME_LINE
+            IF PanelButton("Top/bottom", 88, sym_y) THEN sym_y = NOT sym_y
+        ENDIF
+        GUI.SEPARATOR
+        IF PanelButton("-##zoom", 40, FALSE) THEN ZoomBy(-1)
+        GUI.SAME_LINE
+        IF PanelButton("Zoom " + STR$(zoom_step + 1) + "x", 88, FALSE) THEN ZoomFit
+        GUI.SAME_LINE
+        IF PanelButton("+##zoom", 40, FALSE) THEN ZoomBy(1)
+        IF PanelButton("Grid", 88, show_grid) THEN show_grid = NOT show_grid
+        GUI.SAME_LINE
+        IF PanelButton("3 x 3", 88, tile_view) THEN DoAction("tiles")
+        GUI.SEPARATOR
+        GUI.TEXT_WRAPPED(note$)
+    ENDIF
+    GUI.END
+ENDSUB
+
+SUB ColorTab()
+    DIM parts = ["Red", "Green", "Blue", "Alpha"]
+    DIM k = 0
+    IF ink = 0 THEN
+        GUI.TEXT_WRAPPED("Colour A is transparent. Drawing with it erases.")
+        GUI.DUMMY(10, 62 * ui)
+    ELSE
+        FOR k = 0 TO 3
+            DIM old = doc{"pal"}[ink][k]
+            DIM level = IntSlider(parts[k], old, 0, 255, 170)
+            IF level <> old THEN
+                Remember("ink" + STR$(ink))
+                doc{"pal"}[ink][k] = level
+                RefreshAll
+            ENDIF
+        NEXT k
+    ENDIF
+    IF PanelButton("New colour", 120, FALSE) ANDALSO LEN(doc{"pal"}) <= MAX_COLORS THEN
+        AddColors([IIF(ink = 0, [255, 255, 255, 255], doc{"pal"}[ink] + 0)])
+        ink = LEN(doc{"pal"}) - 1
+    ENDIF
+    GUI.SAME_LINE
+    IF PanelButton("Swap A, B", 120, FALSE) THEN SwapColors
+    IF PanelButton("Ramp A to B...", 120, FALSE) THEN OpenDialog("ramp")
+    GUI.SAME_LINE
+    IF PanelButton("Replace B...", 120, FALSE) THEN OpenDialog("replace")
+    IF PanelButton("Palettes...", 120, FALSE) THEN OpenDialog("palettes")
+    GUI.SAME_LINE
+    GUI.TEXT("#" + IIF(ink = 0, "none", LCASE$(HexColor$(doc{"pal"}[ink]))) + "  " + STR$(ink) + "/" + STR$(LEN(doc{"pal"}) - 1))
+ENDSUB
+
+SUB LayerTab()
+    DIM k = 0
+    FOR k = LEN(doc{"layers"}) - 1 TO 0 STEP -1
+        IF PanelButton(IIF(doc{"layers"}[k]{"show"}, "shown", "hidden") + "##v" + STR$(k), 60, FALSE) THEN ToggleLayer(k)
+        GUI.SAME_LINE
+        IF PanelButton(doc{"layers"}[k]{"name"} + "##l" + STR$(k), 180, k = lay) THEN lay = k
+    NEXT k
+    GUI.SEPARATOR
+    IF PanelButton("Add", 76, FALSE) THEN AddLayer
+    GUI.SAME_LINE
+    IF PanelButton("Delete", 76, FALSE) THEN DropLayer
+    GUI.SAME_LINE
+    IF PanelButton("Name...", 76, FALSE) THEN OpenDialog("layername")
+    IF PanelButton("Up", 76, FALSE) THEN ShiftLayer(1)
+    GUI.SAME_LINE
+    IF PanelButton("Down", 76, FALSE) THEN ShiftLayer(-1)
+    GUI.SAME_LINE
+    IF PanelButton("Merge", 76, FALSE) THEN MergeDown
+    GUI.TEXT_WRAPPED("Merge joins a layer with the one below.")
+ENDSUB
+
+SUB FrameTab()
+    IF PanelButton("New", 56, FALSE) THEN AddFrame(FALSE)
+    GUI.SAME_LINE
+    IF PanelButton("Copy", 56, FALSE) THEN AddFrame(TRUE)
+    GUI.SAME_LINE
+    IF PanelButton("Delete", 60, FALSE) THEN DropFrame
+    GUI.SAME_LINE
+    IF PanelButton("<", 24, FALSE) THEN ShiftFrame(-1)
+    GUI.SAME_LINE
+    IF PanelButton(">", 24, FALSE) THEN ShiftFrame(1)
+    DIM hold = Stepper("x as long", doc{"times"}[cur], 1, 20)
+    IF hold <> doc{"times"}[cur] THEN
+        Remember("time" + STR$(cur))
+        doc{"times"}[cur] = hold
+    ENDIF
+    DIM fps = IntSlider("a second", doc{"fps"}, 1, 30, 150)
+    IF fps <> doc{"fps"} THEN
+        Remember("fps")
+        doc{"fps"} = fps
+    ENDIF
+    GUI.TEXT("Frame " + STR$(cur + 1) + " stays for " + STR$(INT(doc{"times"}[cur] * 1000 / doc{"fps"} + 0.5)) + " ms")
+    IF PanelButton(IIF(playing, "Stop", "Play") + "##f", 120, playing) THEN PlayPause
+    GUI.SAME_LINE
+    IF PanelButton("Ghosts...", 120, ghosts_before + ghosts_after > 0) THEN OpenDialog("ghosts")
+    IF PanelButton("Frame before", 120, FALSE) THEN ShowFrameNumber(cur - 1)
+    GUI.SAME_LINE
+    IF PanelButton("Next frame", 120, FALSE) THEN ShowFrameNumber(cur + 1)
+ENDSUB
+
+SUB ClipTab()
+    DIM lines = ["All frames"]
+    DIM k = 0
+    FOR k = 0 TO LEN(doc{"clips"}) - 1
+        PUSH(lines, STR$(k + 1) + " " + doc{"clips"}[k]{"name"} + ", " + STR$(LEN(doc{"clips"}[k]{"frames"})) + " frames")
+    NEXT k
+    GUI.SET_NEXT_ITEM_WIDTH(246 * ui)
+    DIM chosen = GUI.LISTBOX("##clips", play_clip + 1, lines, 5) - 1
+    IF chosen <> play_clip THEN PlayClip(chosen)
+    IF PanelButton("Add...", 76, FALSE) THEN EditClip(-1)
+    GUI.SAME_LINE
+    IF PanelButton("Change...", 76, FALSE) ANDALSO play_clip >= 0 THEN EditClip(play_clip)
+    GUI.SAME_LINE
+    IF PanelButton("Delete", 76, FALSE) THEN DropClip(play_clip)
+    IF PanelButton(IIF(playing, "Stop", "Play") + "##c", 76, playing) THEN PlayPause
+    GUI.SAME_LINE
+    DIM c = ClipShown()
+    GUI.TEXT(STR$(c{"fps"}) + " a second, " + IIF(c{"loop"}, "loop", "once"))
+    GUI.TEXT(play_names[FIND_IN_ARRAY(play_keys, c{"play"})])
+ENDSUB
+
+SUB SidePanel()
+    IF GUI.BEGIN("##side", (SIDE_X - 4) * ui, TABS_Y * ui, (WIN_W - SIDE_X + 4) * ui, (WIN_H - TABS_Y) * ui, PanelFlags()) THEN
+        IF GUI.BEGIN_TAB_BAR("##tabs") THEN
+            IF GUI.BEGIN_TAB_ITEM("Colour") THEN
+                ColorTab
+                GUI.END_TAB_ITEM
+            ENDIF
+            IF GUI.BEGIN_TAB_ITEM("Layers") THEN
+                LayerTab
+                GUI.END_TAB_ITEM
+            ENDIF
+            IF GUI.BEGIN_TAB_ITEM("Frames") THEN
+                FrameTab
+                GUI.END_TAB_ITEM
+            ENDIF
+            IF GUI.BEGIN_TAB_ITEM("Clips") THEN
+                ClipTab
+                GUI.END_TAB_ITEM
+            ENDIF
+            GUI.END_TAB_BAR
+        ENDIF
+    ENDIF
+    GUI.END
+ENDSUB
+
+DIM grid_key$ = ""
+DIM grid = []
+
+' The canvas, drawn into an image of its own, which cuts off what lies beside.
+SUB DrawCanvas()
+    DIM z = Zoom()
+    DIM w = doc{"w"} * z
+    DIM h = doc{"h"} * z
+    DIM ox = Origin(doc{"w"}, pan_x)
+    DIM oy = Origin(doc{"h"}, pan_y)
+    DIM k = 0
+    DIM j = 0
+    DIM now_view = ViewOf(cur)
+    DIM ghosts = []
+    FOR k = ghosts_before TO 1 STEP -1
+        IF cur - k >= 0 THEN PUSH(ghosts, [GhostOf(cur - k, 0, k - 1), k])
+    NEXT k
+    FOR k = ghosts_after TO 1 STEP -1
+        IF cur + k < LEN(doc{"frames"}) THEN PUSH(ghosts, [GhostOf(cur + k, 1, k + 2), k])
+    NEXT k
+    GFX.TARGET table_view
+    CLS 24, 26, 33
+    IF tile_view THEN
+        FOR k = -1 TO 1
+            FOR j = -1 TO 1
+                GFX.DRAWIMAGE(checker, ox + j * w, oy + k * h, w, h)
+                GFX.DRAWIMAGE(now_view, ox + j * w, oy + k * h, w, h)
+            NEXT j
+        NEXT k
+        RECT ox - 1, oy - 1, w + 2, h + 2, FALSE, 255, 176, 60
+    ELSE
+        GFX.DRAWIMAGE(checker, ox, oy, w, h)
+        DIM g = NONE
+        FOR EACH g IN ghosts
+            GFX.DRAWQUAD(g[0], [ox, ox + w, ox + w, ox], [oy, oy, oy + h, oy + h], ghost_level * 2.55 * (1.3 - g[1] * 0.3), "BLEND", 1)
+        NEXT g
+        GFX.DRAWIMAGE(now_view, ox, oy, w, h)
+    ENDIF
+    IF show_grid ANDALSO z >= 5 THEN
+        DIM key$ = STR$(z) + "/" + STR$(ox) + "/" + STR$(oy) + "/" + STR$(w) + "/" + STR$(h)
+        IF key$ <> grid_key$ THEN
+            grid_key$ = key$
+            grid = []
+            FOR k = ox TO ox + w STEP z
+                IF k >= 0 ANDALSO k <= CANVAS_SIZE THEN PUSH(grid, [k, oy, k, oy + h])
+            NEXT k
+            FOR k = oy TO oy + h STEP z
+                IF k >= 0 ANDALSO k <= CANVAS_SIZE THEN PUSH(grid, [ox, k, ox + w, k])
+            NEXT k
+        ENDIF
+        GFX.BLEND "BLEND"
+        DRAWCOLOR 0, 0, 0, 90
+        LINE grid
+        DRAWCOLOR 255, 255, 255, 255
+        GFX.BLEND "NONE"
+    ENDIF
+    IF sym_x THEN LINE ox + w / 2, oy, ox + w / 2, oy + h, 90, 200, 255
+    IF sym_y THEN LINE ox, oy + h / 2, ox + w, oy + h / 2, 90, 200, 255
+    IF LEN(sel) > 0 THEN
+        RECT ox + sel[0] * z, oy + sel[1] * z, sel[2] * z, sel[3] * z, FALSE, 0, 0, 0
+        RECT ox + sel[0] * z - 1, oy + sel[1] * z - 1, sel[2] * z + 2, sel[3] * z + 2, FALSE, 255, 255, 255
+        RECT ox + sel[0] * z - 2, oy + sel[1] * z - 2, sel[2] * z + 4, sel[3] * z + 4, FALSE, 0, 0, 0
+    ENDIF
+    DIM mx = GFX.MOUSEX()
+    DIM my = GFX.MOUSEY()
+    place$ = ""
+    IF dialog$ = "" ANDALSO menu$ = "" ANDALSO mx >= CANVAS_X ANDALSO my >= CANVAS_Y ANDALSO mx < CANVAS_X + CANVAS_SIZE ANDALSO my < CANVAS_Y + CANVAS_SIZE THEN
+        DIM px = PixelX(mx)
+        DIM py = PixelY(my)
+        IF px >= 0 ANDALSO py >= 0 ANDALSO px < doc{"w"} ANDALSO py < doc{"h"} THEN
+            DIM side = IIF(UsesSize() ANDALSO tool <> T_SPRAY, brush_size, 1)
+            DIM off = INT((side - 1) / 2)
+            RECT ox + (px - off) * z, oy + (py - off) * z, side * z, side * z, FALSE, 255, 255, 255
+            place$ = "   " + STR$(px) + ", " + STR$(py)
+        ENDIF
+    ENDIF
+    GFX.TARGET
+    GFX.DRAWIMAGE(table_view, CANVAS_X, CANVAS_Y, CANVAS_SIZE, CANVAS_SIZE)
+ENDSUB
+
+SUB DrawPreview()
+    DIM w = doc{"w"}
+    DIM h = doc{"h"}
+    DIM shown = ViewOf(MIN([PlayedFrame(), LEN(doc{"frames"}) - 1]))
+    DIM k = 0
+    DIM j = 0
+    RECT SIDE_X, BOX_Y, 100, 100, TRUE, 58, 60, 70
+    IF tile_view THEN
+        DIM fz = 33 / MAX([w, h])
+        IF fz >= 1 THEN fz = INT(fz)
+        FOR k = 0 TO 2
+            FOR j = 0 TO 2
+                GFX.DRAWIMAGE(shown, SIDE_X + 50 + INT((j - 1.5) * w * fz), BOX_Y + 50 + INT((k - 1.5) * h * fz), INT(w * fz + 0.5), INT(h * fz + 0.5))
+            NEXT j
+        NEXT k
+    ELSE
+        DIM pz = MAX([1, INT(100 / MAX([w, h]))])
+        GFX.DRAWIMAGE(shown, SIDE_X + INT((100 - w * pz) / 2), BOX_Y + INT((100 - h * pz) / 2), w * pz, h * pz)
+    ENDIF
+    GFX.DRAWIMAGE(shown, SIDE_X + 110, BOX_Y)
+    TEXT SIDE_X + 110, BOX_Y + 78, "1 : 1", 150, 156, 174
+    DrawSwatch(ink, SIDE_X + 185, BOX_Y + 1, 36)
+    DrawSwatch(ink2, SIDE_X + 227, BOX_Y + 1, 36)
+    TEXT SIDE_X + 198, BOX_Y + 44, "A", 210, 214, 226
+    TEXT SIDE_X + 240, BOX_Y + 44, "B", 210, 214, 226
+    RECT SIDE_X + 184, BOX_Y + 70, 80, 28, TRUE, 36, 68, 110
+    TEXT SIDE_X + 203, BOX_Y + 74, "swap", 230, 234, 244
+ENDSUB
+
+SUB DrawSwatch(k, x, y, side)
+    DIM rgba = doc{"pal"}[k]
+    RECT x - 1, y - 1, side + 2, side + 2, TRUE, 210, 214, 226
+    IF k = 0 THEN
+        GFX.DRAWIMAGE_REGION(checker, 0, 0, 4, 4, x, y, side, side)
+    ELSE
+        RECT x, y, side, side, TRUE, rgba[0], rgba[1], rgba[2]
+    ENDIF
+ENDSUB
+
+DIM fields = []               ' the palette as boxes for RECT
+DIM field_colors = []
+DIM fields_stamp = -1
+
+SUB DrawPalette()
+    DIM cell = PaletteCell()
+    DIM per_row = INT(SIDE_W / cell)
+    DIM k = 0
+    IF fields_stamp <> pal_stamp THEN
+        fields_stamp = pal_stamp
+        fields = []
+        field_colors = []
+        FOR k = 1 TO LEN(doc{"pal"}) - 1
+            PUSH(fields, [SIDE_X + (k MOD per_row) * cell + 1, PALETTE_Y + INT(k / per_row) * cell + 1, cell - 2, cell - 2])
+            PUSH(field_colors, TAKE(3, doc{"pal"}[k]))
+        NEXT k
+    ENDIF
+    RECT fields, TRUE, field_colors
+    GFX.DRAWIMAGE_REGION(checker, 0, 0, 4, 4, SIDE_X + 1, PALETTE_Y + 1, cell - 2, cell - 2)
+    FOR EACH k IN [ink2, ink]
+        DIM x = SIDE_X + (k MOD per_row) * cell
+        DIM y = PALETTE_Y + INT(k / per_row) * cell
+        DIM bright = IIF(k = ink, 255, 150)
+        RECT x, y, cell, cell, FALSE, bright, bright, bright
+        RECT x + 1, y + 1, cell - 2, cell - 2, FALSE, 0, 0, 0
+    NEXT k
+ENDSUB
+
+SUB DrawStrip()
+    DIM n = LEN(doc{"frames"})
+    DIM side = THUMB_STEP - 6
+    DIM tz = side / MAX([doc{"w"}, doc{"h"}])
+    DIM k = 0
+    LimitStrip
+    FOR k = strip_first TO MIN([n, strip_first + THUMBS_SHOWN]) - 1
+        DIM x = STRIP_X + 28 + (k - strip_first) * THUMB_STEP
+        RECT x, THUMB_Y, side, side, TRUE, 58, 60, 70
+        GFX.DRAWIMAGE(views[k], x, THUMB_Y, doc{"w"} * tz, doc{"h"} * tz)
+        IF k = cur THEN
+            RECT x - 1, THUMB_Y - 1, side + 2, side + 2, FALSE, 255, 176, 60
+            RECT x - 2, THUMB_Y - 2, side + 4, side + 4, FALSE, 255, 176, 60
+        ENDIF
+    NEXT k
+    DIM lit = IIF(strip_first > 0, 200, 80)
+    RECT STRIP_X, THUMB_Y, 22, side, TRUE, 44, 60, 84
+    TEXT STRIP_X + 7, THUMB_Y + 11, "<", lit, lit, lit
+    lit = IIF(strip_first + THUMBS_SHOWN < n, 200, 80)
+    RECT STRIP_X + 458, THUMB_Y, 22, side, TRUE, 44, 60, 84
+    TEXT STRIP_X + 465, THUMB_Y + 11, ">", lit, lit, lit
+ENDSUB
+
+' The largest whole factor at which the window fits the display (2 on 4K).
+FUNC UiScale()
+    IF on_web THEN RETURN 1
+    DIM shown = NONE
+    FOR EACH shown IN GFX.DISPLAYS()
+        IF shown{"primary"} THEN RETURN MAX([1, INT(MIN([shown{"w"} / WIN_W, (shown{"h"} - 80) / WIN_H]))])
+    NEXT shown
+    RETURN 1
+ENDFUNC
+
+SUB OpenWindow()
+    ui = UiScale()
+    SCREEN WIN_W, WIN_H, "jdBasic Sprite Editor", ui
+    IF on_web THEN MKDIR "/home/user"
+    GUI.THEME "DARK"
+    has_window = TRUE
+    table_view = GFX.NEWTARGET(CANVAS_SIZE, CANVAS_SIZE, FALSE)
+    ON "MOUSEDOWN" CALL OnDown@
+    ON "MOUSEMOVE" CALL OnMove@
+    ON "MOUSEUP" CALL OnUp@
+    ON "KEYDOWN" CALL OnKey@
+    ON "QUIT" CALL OnQuit@
+    RefreshAll
+ENDSUB
+
+' Brings a few images of frames up to date, so that a change of all of them
+' does not hold up the window.
+SUB CatchUp()
+    DIM k = 0
+    DIM budget = 3
+    DIM shown = NONE
+    FOR k = 0 TO LEN(doc{"frames"}) - 1
+        IF stale[k] = 1 ANDALSO k <> cur THEN
+            shown = ViewOf(k)
+            budget = budget - 1
+            IF budget = 0 THEN EXITSUB
+        ENDIF
+    NEXT k
+ENDSUB
+
+SUB ShowFrame()
+    ReadInput
+    IF NOT running THEN EXITSUB
+    IF drawing ANDALSO tool = T_SPRAY THEN StrokeMove(drop_x, drop_y)
+    IF dialog$ = "random" ANDALSO fig_done < 12 THEN FigureStep
+    CatchUp
+    CLS 30, 32, 40
+    DrawCanvas
+    DrawPreview
+    DrawPalette
+    DrawStrip
+    TopBar
+    ToolPanel
+    SidePanel
+    IF menu$ <> "" THEN DrawMenu
+    IF dialog$ <> "" THEN DrawDialog
+    SCREENFLIP
+    IF dialog$ = "working" THEN GifStep
+ENDSUB
+
+' In a browser the keys and presses meant for the program that ran before can
+' still wait in the queue; they are taken and dropped.
+SUB DropOldInput()
+    DIM k = 0
+    FOR k = 1 TO 3
+        SCREENFLIP
+        SLEEP 5
+    NEXT k
+    inbox = [[], []]
+ENDSUB
+
+SUB RunEditor()
+    OpenWindow
+    DropOldInput
+    DO WHILE running
+        ShowFrame
+        SLEEP 5
+    LOOP
+    GFX.CLOSE
+ENDSUB
+
+' ---- start ----
+RunEditor

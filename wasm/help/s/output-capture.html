@@ -1,0 +1,7 @@
+<h3 id="output-capture">Output capture</h3>
+<p>These three natives redirect <code>PRINT</code>/all script output to an in-memory string buffer instead of letting it leak to stdout. Captures are stacked: each <code id="n-OUTPUT.CAPTURE_BEGIN">OUTPUT.CAPTURE_BEGIN</code> saves the previous output handler so nested captures and host-installed routers (e.g. the Console workspace buffer) restore correctly.</p>
+<ul>
+<li><strong><code>OUTPUT.CAPTURE_BEGIN</code></strong>: Begins capturing all subsequent output to a fresh buffer.</li>
+<li><strong><code id="n-OUTPUT.CAPTURE_END$">OUTPUT.CAPTURE_END$() -&gt; string$</code></strong>: Stops the most recent capture and returns the buffered text. Errors if no capture is active.</li>
+<li><strong><code id="n-OUTPUT.CAPTURE_PEEK$">OUTPUT.CAPTURE_PEEK$() -&gt; string$</code></strong>: Returns the current buffer contents without stopping capture.</li>
+</ul>

@@ -1,0 +1,351 @@
+' The sprite editor's functions, called without its main loop: shapes,
+' brushes, palettes, layers, clips, selection, undo and redo, frames, a sheet
+' written, read by SPRITE.LOAD and opened again, GIF, import and program.
+'   jdBasic tests/wasm/web_tools_sprite.jdb      (from the repository root)
+' A small window opens for a moment, as SPRITE.SAVE needs one. Interpreter
+' only: the editor's source runs through EXECUTE and is called with EVAL.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(what$, got AS VARIANT, want AS VARIANT)
+    IF JSON.STRINGIFY$({"v": got}) = JSON.STRINGIFY$({"v": want}) THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL "; what$; ": "; got; ", want "; want
+    ENDIF
+ENDSUB
+
+DIM source$ AS STRING = TXTREADER$("wasm/programs/tools/sprite.jdb")
+DIM cut_at AS INTEGER = INSTR(source$, "' ---- start ----")
+IF cut_at < 0 THEN THROW "the start line of the editor is missing"
+EXECUTE LEFT$(source$, cut_at)
+
+' ---- drawing ----
+Check("a line along the diagonal", EVAL("WithLine(Blank(3, 3), 3, 3, 0, 0, 2, 2, 5)"), [5,0,0, 0,5,0, 0,0,5])
+Check("a line is cut at the edge", EVAL("WithLine(Blank(3, 1), 3, 1, 1, 0, 9, 0, 2)"), [0,2,2])
+Check("a rectangle", EVAL("WithBox(Blank(4, 3), 4, 3, 3, 2, 0, 0, 1, FALSE)"), [1,1,1,1, 1,0,0,1, 1,1,1,1])
+Check("a filled rectangle", EVAL("WithBox(Blank(3, 3), 3, 3, 1, 1, 7, 7, 1, TRUE)"), [0,0,0, 0,1,1, 0,1,1])
+EXECUTE "DIM ring = WithBox(Blank(4, 4), 4, 4, 0, 0, 3, 3, 1, FALSE)"
+Check("fill stays inside the ring", EVAL("WithFill(ring, 4, 4, 1, 1, 7)"), [1,1,1,1, 1,7,7,1, 1,7,7,1, 1,1,1,1])
+Check("fill of the ring", EVAL("WithFill(ring, 4, 4, 0, 0, 7)"), [7,7,7,7, 7,0,0,7, 7,0,0,7, 7,7,7,7])
+Check("fill with the same colour", EVAL("WithFill(ring, 4, 4, 0, 0, 1)"), EVAL("ring"))
+Check("fill does not wrap at the side", EVAL("WithFill([0,0,1, 1,0,0, 1,1,1], 3, 3, 0, 0, 5)"), [5,5,1, 1,5,5, 1,1,1])
+Check("fill of a whole large frame", EVAL("SUM(WithFill(Blank(64, 64), 64, 64, 31, 31, 1))"), 4096)
+Check("mirror", EVAL("Mirrored([1,2,3, 4,5,6], 3, 2, TRUE)"), [3,2,1, 6,5,4])
+Check("flip", EVAL("Mirrored([1,2,3, 4,5,6], 3, 2, FALSE)"), [4,5,6, 1,2,3])
+Check("rotate", EVAL("Turned([1,2,3, 4,5,6], 3, 2)"), [4,1, 5,2, 6,3])
+Check("move wraps around", EVAL("Moved([1,2,3, 4,5,6], 3, 2, 1, -1)"), [6,4,5, 3,1,2])
+Check("a larger size", EVAL("Resized([1,2, 3,4], 2, 2, 3, 3)"), [1,2,0, 3,4,0, 0,0,0])
+Check("file name", EVAL("CleanName$(""../my hero!.png"", "".png"")"), "myhero.png")
+Check("empty file name", EVAL("CleanName$(""?"", "".png"")"), "untitled.png")
+
+' ---- strokes, undo and redo ----
+EXECUTE "StartDoc(NewDoc(8, 8), """")" + CHR$(10) + "ink = 3" + CHR$(10) + "tool = 0"
+EXECUTE "StrokeStart(0, 0)" + CHR$(10) + "StrokeMove(3, 0)" + CHR$(10) + "StrokeMove(3, 2)" + CHR$(10) + "drawing = FALSE"
+Check("the pen joins its points", EVAL("SUM(doc{""frames""}[0]) / 3"), 6)
+Check("one stroke is one step", EVAL("LEN(undo_list)"), 1)
+EXECUTE "tool = 4" + CHR$(10) + "StrokeStart(7, 7)" + CHR$(10) + "StrokeMove(0, 0)" + CHR$(10) + "StrokeMove(5, 5)" + CHR$(10) + "drawing = FALSE"
+Check("a rectangle follows the pointer", EVAL("SUM(doc{""frames""}[0]) / 3"), 6 + 8)
+EXECUTE "Undo"
+Check("undo", EVAL("SUM(doc{""frames""}[0]) / 3"), 6)
+EXECUTE "Undo" + CHR$(10) + "Undo"
+Check("undo to the start", EVAL("SUM(doc{""frames""}[0])"), 0)
+EXECUTE "Redo" + CHR$(10) + "Redo" + CHR$(10) + "Redo"
+Check("redo", EVAL("SUM(doc{""frames""}[0]) / 3"), 14)
+EXECUTE "Remember(""red"")" + CHR$(10) + "doc{""pal""}[3][0] = 9" + CHR$(10) + "Remember(""red"")" + CHR$(10) + "doc{""pal""}[3][0] = 11" + CHR$(10) + "Undo"
+Check("a slider is one step", EVAL("doc{""pal""}[3][0]"), $45)
+EXECUTE "AddFrame(TRUE)" + CHR$(10) + "SetFrame(Blank(8, 8))"
+Check("a copied frame is its own", EVAL("SUM(doc{""frames""}[0]) / 3"), 14)
+EXECUTE "ShiftFrame(-1)"
+Check("frames change places", EVAL("[SUM(doc{""frames""}[0]), SUM(doc{""frames""}[1]) / 3, cur]"), [0, 14, 0])
+EXECUTE "DropFrame"
+Check("a frame deleted", EVAL("[LEN(doc{""frames""}), SUM(doc{""frames""}[0]) / 3]"), [1, 14])
+EXECUTE "Undo"
+Check("and back", EVAL("LEN(doc{""frames""})"), 2)
+
+' ---- shapes and brushes ----
+SUB Run(code$)
+    EXECUTE REPLACE$(code$, ";", CHR$(10))
+ENDSUB
+' The picture as text, a row after the other: "." is 0, a digit its number.
+FUNC Rows$(px AS VARIANT, w AS INTEGER)
+    DIM out$ = ""
+    DIM k AS INTEGER
+    FOR k = 0 TO LEN(px) - 1
+        IF k > 0 ANDALSO k MOD w = 0 THEN out$ = out$ + "/"
+        out$ = out$ + IIF(px[k] = 0, ".", STR$(px[k]))
+    NEXT k
+    RETURN out$
+ENDFUNC
+Check("an ellipse", Rows$(EVAL("WithEllipse(Blank(6, 5), 6, 5, 0, 0, 5, 4, 1, FALSE)"), 6), ".1111./1....1/1....1/1....1/.1111.")
+Check("a filled ellipse", Rows$(EVAL("WithEllipse(Blank(5, 5), 5, 5, 4, 4, 0, 0, 2, TRUE)"), 5), ".222./22222/22222/22222/.222.")
+Check("an ellipse in one point", EVAL("SUM(WithEllipse(Blank(3, 3), 3, 3, 1, 1, 1, 1, 1, FALSE))"), 1)
+Run("DIM brush = PlainBrush(1);brush{""tip""} = BrushTip(3)")
+Check("a brush of 3", Rows$(EVAL("WithPoints(Blank(4, 4), 4, 4, [[0, 1]], brush, [])"), 4), "11../11../11../....")
+Check("brushes have their size", [LEN(EVAL("BrushTip(1)")), LEN(EVAL("BrushTip(2)")), LEN(EVAL("BrushTip(4)")), LEN(EVAL("BrushTip(8)"))], [1, 4, 12, 60])
+Run("brush = PlainBrush(1);brush{""sym_x""} = TRUE;brush{""sym_y""} = TRUE")
+Check("symmetry both ways", Rows$(EVAL("WithPoints(Blank(4, 3), 4, 3, [[0, 0]], brush, [])"), 4), "1..1/..../1..1")
+Run("brush = PlainBrush(1);brush{""pattern""} = 0")
+Check("dither, a checker", Rows$(EVAL("WithPoints(Blank(4, 2), 4, 2, BoxPoints(0, 0, 3, 1, TRUE), brush, [])"), 4), "1.1./.1.1")
+Run("brush{""pattern""} = 1")
+Check("dither, a quarter", EVAL("SUM(WithPoints(Blank(4, 4), 4, 4, BoxPoints(0, 0, 3, 3, TRUE), brush, []))"), 4)
+Run("brush = PlainBrush(1);brush{""wrap""} = TRUE")
+Check("tiles: over the edge and in again", Rows$(EVAL("WithPoints(Blank(3, 3), 3, 3, [[-1, 0], [4, 5]], brush, [])"), 3), "..1/.../.1.")
+Run("DIM greys = [[0,0,0,0], [0,0,0,255], [80,80,80,255], [160,160,160,255], [255,255,255,255], [250,0,0,255]];brush = PlainBrush(1);brush{""shade""} = 1;brush{""tip""} = BrushTip(2)")
+Check("lighter goes one step a stroke", EVAL("WithPoints([0, 1, 2, 3], 4, 1, [[0, 0], [1, 0], [2, 0]], brush, greys)"), [0, 2, 3, 4])
+Run("brush{""shade""} = -1;brush{""sym_x""} = TRUE")
+Check("darker, with symmetry also one step", EVAL("WithPoints([4, 3, 3], 3, 1, [[0, 0], [1, 0]], brush, greys)"), [3, 2, 2])
+Run("ink = 3;brush_size = 6;DIM drops = SprayPoints(20, 20)")
+Check("the spray can stays in its disc", EVAL("LEN(drops) > 2 ANDALSO MIN(FLATTEN(drops)) >= 13 ANDALSO MAX(FLATTEN(drops)) <= 27"), TRUE)
+Run("brush_size = 1")
+Check("outline around", Rows$(EVAL("WithOutline([0,0,0, 0,5,0, 0,0,0], NeighbourTables(3, 3, FALSE), 2, FALSE)"), 3), ".2./252/.2.")
+Check("outline around, with corners", Rows$(EVAL("WithOutline([0,0,0, 0,5,0, 0,0,0], NeighbourTables(3, 3, TRUE), 2, FALSE)"), 3), "222/252/222")
+Check("outline inside", Rows$(EVAL("WithOutline(Blank(3, 3) + 5, NeighbourTables(3, 3, FALSE), 2, TRUE)"), 3), "222/252/222")
+Check("shadow", Rows$(EVAL("WithShadow([5,5,0, 0,0,0], ShiftTable(3, 2, 1, 1), 1)"), 3), "55./.11")
+
+' ---- palettes ----
+DIM name$ = ""
+DIM sizes_of = {"DB32": 32, "DB16": 16, "PICO-8": 16, "Sweetie 16": 16, "Endesga 32": 32, "NES": 55, "C64": 16, "CGA": 16, "ZX Spectrum": 15, "Game Boy": 4, "Grey 16": 16}
+FOR EACH name$ IN EVAL("ReadyNames()")
+    Check("palette " + name$, LEN(EVAL("PaletteFromHex(ReadyPalette$(""" + name$ + """))")) - 1, sizes_of{name$})
+NEXT name$
+Run("DIM pal = PaletteFromHex(""#ff0000 00FF00 zz1100 "" + CHR$(10) + ""0000ff"")")
+Check("hex colours, others are passed over", EVAL("pal"), [[0,0,0,0], [255,0,0,255], [0,255,0,255], [0,0,255,255]])
+Check("hex file and back", EVAL("PaletteFromHex(PaletteToHex$(pal))"), EVAL("pal"))
+Check("gpl file and back", EVAL("PaletteFromGpl(PaletteToGpl$(pal, ""x""))"), EVAL("pal"))
+Check("gpl with tabs and names", EVAL("PaletteFromGpl(""GIMP Palette"" + CHR$(10) + ""#"" + CHR$(10) + ""  1   2 3"" + CHR$(9) + ""Dark red"")[1]"), [1, 2, 3, 255])
+Check("ramp", EVAL("RampColors([0,0,0,255], [100,200,40,255], 3)"), [[25,50,10,255], [50,100,20,255], [75,150,30,255]])
+Check("the nearest colour", EVAL("[Nearest(pal, [200,30,10,255]), Nearest(pal, [0,0,90,255])]"), [1, 3])
+Run("ink = 1;ink2 = 2;StartDoc(NewDoc(8, 8), """");doc{""pal""} = [[0,0,0,0], [250,0,0,255], [0,0,240,255]];SetFrame([1, 2] + 0);PutCel(0, WithBox(Blank(8, 8), 8, 8, 0, 0, 0, 0, 1, TRUE));PutCel(0, WithBox(Cel(), 8, 8, 1, 0, 1, 0, 2, TRUE))")
+Run("UsePalette([[0,0,0,0], [0,0,255,255], [255,0,0,255]], TRUE)")
+Check("a palette with recolouring", TAKE(3, EVAL("Cel()")), [2, 1, 0])
+Run("Undo;UsePalette([[0,0,0,0], [0,0,255,255], [255,0,0,255]], FALSE)")
+Check("only the palette", TAKE(3, EVAL("Cel()")), [1, 2, 0])
+Run("AddFrame(TRUE);ReplaceColor(1, 2, FALSE)")
+Check("replace in this frame", [TAKE(2, EVAL("doc{""frames""}[0]")), TAKE(2, EVAL("doc{""frames""}[1]"))], [[1, 2], [2, 2]])
+Run("ReplaceColor(2, 1, TRUE)")
+Check("replace everywhere", [TAKE(2, EVAL("doc{""frames""}[0]")), TAKE(2, EVAL("doc{""frames""}[1]"))], [[1, 1], [1, 1]])
+
+' ---- layers ----
+Run("StartDoc(NewDoc(8, 8), """");ink = 3;tool = 0;StrokeStart(0, 0);StrokeMove(3, 0);StrokeEnd;AddLayer;ink = 5;StrokeStart(2, 0);StrokeMove(5, 0);StrokeEnd")
+Check("the upper layer covers", TAKE(7, EVAL("doc{""frames""}[0]")), [3, 3, 5, 5, 5, 5, 0])
+Run("tool = 1;StrokeStart(3, 0);StrokeEnd")
+Check("the eraser shows the layer below", TAKE(7, EVAL("doc{""frames""}[0]")), [3, 3, 5, 3, 5, 5, 0])
+Run("ToggleLayer(1)")
+Check("a hidden layer", TAKE(7, EVAL("doc{""frames""}[0]")), [3, 3, 3, 3, 0, 0, 0])
+Run("DIM before_edits = edits;StrokeStart(3, 0);StrokeEnd")
+Check("nothing is drawn on a hidden layer", EVAL("edits = before_edits"), TRUE)
+Run("ToggleLayer(1);ShiftLayer(-1)")
+Check("another order", [TAKE(7, EVAL("doc{""frames""}[0]")), EVAL("lay")], [[3, 3, 3, 3, 5, 5, 0], 0])
+Run("ShiftLayer(1);MergeDown")
+Check("merged", [LEN(EVAL("doc{""layers""}")), TAKE(7, EVAL("Cel()"))], [1, [3, 3, 5, 3, 5, 5, 0]])
+Run("Undo")
+Check("and apart again", [LEN(EVAL("doc{""layers""}")), TAKE(4, EVAL("doc{""layers""}[0]{""cels""}[0]"))], [2, [3, 3, 3, 3]])
+Run("AddLayer;AddLayer;AddLayer")
+Check("four layers at most", LEN(EVAL("doc{""layers""}")), 4)
+Run("DropLayer;DropLayer")
+Check("a layer deleted", LEN(EVAL("doc{""layers""}")), 2)
+Run("AddFrame(TRUE)")
+Check("a copied frame has all layers", TAKE(6, EVAL("doc{""layers""}[1]{""cels""}[1]")), [0, 0, 5, 0, 5, 5])
+
+' ---- selection ----
+Run("StartDoc(NewDoc(8, 8), """");ink = 4;PutCel(0, WithBox(Blank(8, 8), 8, 8, 0, 0, 1, 1, 4, TRUE));PutCel(0, WithLine(Cel(), 8, 8, 4, 0, 4, 7, 6))")
+Run("tool = T_SELECT;StrokeStart(0, 0);StrokeMove(1, 1);StrokeEnd")
+Check("a rectangle is selected", EVAL("sel"), [0, 0, 2, 2])
+Run("StrokeStart(1, 1);StrokeMove(4, 1);StrokeEnd")
+Check("moved over the line", TAKE(8, EVAL("Cel()")), [0, 0, 0, 4, 4, 0, 0, 0])
+Run("StrokeStart(4, 1);StrokeMove(6, 1);StrokeEnd")
+Check("the line comes back", TAKE(8, EVAL("Cel()")), [0, 0, 0, 0, 6, 4, 4, 0])
+Run("Undo;Undo")
+Check("two moves, two steps back", TAKE(5, EVAL("Cel()")), [4, 4, 0, 0, 6])
+Run("sel = [0, 0, 5, 1];CopyPart;AddFrame(FALSE);tool = T_SELECT;sel = [2, 7, 1, 1];PastePart")
+Check("pasted into another frame", DROP(56, EVAL("Cel()")), [0, 0, 4, 4, 0, 0, 6, 0])
+Run("sel = [2, 7, 5, 1];ApplyToPart(""mirror"")")
+Check("mirrored inside", DROP(56, EVAL("Cel()")), [0, 0, 6, 0, 0, 4, 4, 0])
+Run("sel = [5, 6, 9, 9];DoAction(""cut"")")
+Check("cut", [DROP(56, EVAL("Cel()")), EVAL("board{""w""}")], [[0, 0, 6, 0, 0, 0, 0, 0], 3])
+
+' ---- frames, times and clips ----
+Check("forward", EVAL("StepsOf([0, 1, 2], [1, 3, 1], ""forward"")"), [0, 1, 1, 1, 2])
+Check("backward", EVAL("StepsOf([0, 1, 2], [1, 2, 1], ""backward"")"), [2, 1, 1, 0])
+Check("ping-pong", EVAL("StepsOf([0, 1, 2, 3], [1, 1, 1, 1], ""pingpong"")"), [0, 1, 2, 3, 2, 1])
+Check("ping-pong of two and one", [EVAL("StepsOf([0, 1], [1, 1], ""pingpong"")"), EVAL("StepsOf([1], [1, 2], ""pingpong"")")], [[0, 1], [1, 1]])
+Run("StartDoc(NewDoc(8, 8), """");AddFrame(FALSE);AddFrame(FALSE);AddFrame(FALSE);doc{""times""} = [1, 2, 3, 4];EditClip(-1)")
+Check("a new clip gets a name", EVAL("typed$"), "idle")
+Run("clip_frames = [1, 3, 2];clip_play = 2;clip_fps = 9;clip_loop = FALSE;KeepClip;cur = 1;DropFrame")
+Check("a deleted frame leaves its clip", EVAL("doc{""clips""}[0]{""frames""}"), [2, 1])
+Check("and takes its time along", EVAL("doc{""times""}"), [1, 3, 4])
+Run("ShiftFrame(1)")
+Check("moved frames keep clip and time", [EVAL("doc{""clips""}[0]{""frames""}"), EVAL("doc{""times""}")], [[1, 2], [1, 4, 3]])
+Run("EditClip(0);typed$ = ""Walk"";KeepClip")
+Check("renamed", EVAL("doc{""clips""}[0]{""name""}"), "Walk")
+Run("DropClip(0)")
+Check("deleted", LEN(EVAL("doc{""clips""}")), 0)
+Run("Undo")
+Check("and back again", LEN(EVAL("doc{""clips""}")), 1)
+Run("DIM k = 0;FOR k = 1 TO 40;AddFrame(FALSE);NEXT k")
+Check("32 frames at most", LEN(EVAL("doc{""frames""}")), 32)
+
+' ---- random figures ----
+DIM kind AS INTEGER
+DIM side AS INTEGER
+FOR kind = 0 TO 3
+    FOR EACH side IN [8, 16, 24, 32, 64]
+        Run("DIM fig = Figure(" + STR$(kind) + ", 5, " + STR$(side) + ", " + STR$(side) + ", DefaultPalette())")
+        Check("figure " + STR$(kind) + " of " + STR$(side) + " is the same on both sides", EVAL("SUM(ABS(fig - Mirrored(fig, " + STR$(side) + ", " + STR$(side) + ", TRUE)))"), 0)
+        Check("and has something to see", EVAL("SUM(fig > 0) > " + STR$(INT(side * side / 12))), TRUE)
+    NEXT side
+NEXT kind
+Check("a seed gives the same figure", EVAL("Figure(0, 9, 16, 16, DefaultPalette())"), EVAL("Figure(0, 9, 16, 16, DefaultPalette())"))
+Check("another seed another one", EVAL("SUM(ABS(Figure(0, 9, 16, 16, DefaultPalette()) - Figure(0, 10, 16, 16, DefaultPalette()))) > 0"), TRUE)
+
+' ---- the sheet ----
+SCREEN 64, 64
+DIM made$ AS STRING = MKTEMP$("sprite") + ".png"
+DIM notes$ AS STRING = LEFT$(made$, LEN(made$) - 4) + ".json"
+EXECUTE "StartDoc(NewDoc(8, 12), """")" + CHR$(10) + "doc{""frames""}[0][0] = 5" + CHR$(10) + "AddFrame(FALSE)" + CHR$(10) + "doc{""frames""}[1][8 * 12 - 1] = 9" + CHR$(10) + "PUSH(doc{""pal""}, [10, 20, 30, 128])" + CHR$(10) + "doc{""frames""}[1][3] = 33" + CHR$(10) + "doc{""fps""} = 9"
+DIM before AS VARIANT = EVAL("doc")
+EXECUTE "SaveSheet(doc, """ + REPLACE$(made$, "\", "/") + """)"
+DIM loaded AS INTEGER = SPRITE.LOAD(made$, 8, 12)
+Check("SPRITE.LOAD reads the frames", [SPRITE.WIDTH(loaded), SPRITE.HEIGHT(loaded)], [8, 12])
+Check("the sheet is as wide as its frames", IMAGE.SIZE(made$), [16, 12])
+EXECUTE "DIM again = LoadSheet(""" + REPLACE$(made$, "\", "/") + """, 8, 12)"
+Check("the sheet opens as it was", EVAL("again"), before)
+KILL notes$
+EXECUTE "again = LoadSheet(""" + REPLACE$(made$, "\", "/") + """, 8, 12)"
+Check("without its notes the colours come from the picture", EVAL("[again{""frames""}[1][3], again{""pal""}[33]]"), [33, [10, 20, 30, 128]])
+KILL made$
+
+' PNGs of other programs: every filter, and kinds with a palette or gray.
+DIM folder$ AS STRING = "tests/jdlibs/fixtures/img_png/"
+FOR EACH name$ IN ["rgba8", "rgb8", "p4", "p8", "g8", "rgba8", "rgb8i"]
+    EXECUTE "again = LoadSheet(""" + folder$ + name$ + ".png"", 11, 9)"
+    Check("opens " + name$, EVAL("LEN(again{""frames""}[0])"), 99)
+NEXT name$
+TRY
+    EXECUTE "again = LoadSheet(""tests/wasm/web_tools_sprite.jdb"", 8, 8)"
+    Check("a text file is refused", "opened", "refused")
+CATCH
+    Check("a text file is refused", INSTR(ERRMSG$, "not a PNG") >= 0, TRUE)
+ENDTRY
+' ---- layers, clips and times in the file ----
+Run("StartDoc(NewDoc(8, 8), """");ink = 3;tool = 0;StrokeStart(0, 0);StrokeMove(3, 0);StrokeEnd;AddLayer;ink = 5;StrokeStart(2, 0);StrokeMove(5, 0);StrokeEnd;AddFrame(FALSE)")
+Run("DO WHILE LEN(doc{""pal""}) < 257;PUSH(doc{""pal""}, [LEN(doc{""pal""}) MOD 256, 7, 9, 255]);LOOP;ink = 256;StrokeStart(7, 7);StrokeEnd")
+Run("doc{""times""} = [1, 5];EditClip(-1);clip_play = 1;KeepClip;ToggleLayer(0)")
+Run("SaveSheet(doc, """ + REPLACE$(made$, "\", "/") + """);DIM kept = doc;DIM again2 = LoadSheet(""" + REPLACE$(made$, "\", "/") + """, 8, 8)")
+Check("layers, clips and times open as they were", EVAL("again2"), EVAL("kept"))
+Check("colour 256 is kept", EVAL("again2{""layers""}[1]{""cels""}[1][63]"), 256)
+Check("the picture is what is seen", EVAL("TAKE(7, again2{""frames""}[0])"), [0, 0, 5, 5, 5, 5, 0])
+DIM parsed AS VARIANT = JSON.PARSE(TXTREADER$(notes$))
+Check("the file has steps for SPRITE.ANIM", [parsed{"steps"}, parsed{"clips"}[0]{"steps"}], [[0, 1, 1, 1, 1, 1], [1, 1, 1, 1, 1, 0]])
+Run("DIM other = NewDoc(8, 8);other{""frames""}[0][0] = 9;DIM sheet2 = SPRITE.CREATE(8, 8);SPRITE.SETBUFFER(sheet2, SheetRgba(other{""frames""}, 8, 8, other{""pal""}));SPRITE.SAVE(sheet2, """ + REPLACE$(made$, "\", "/") + """);again2 = LoadSheet(""" + REPLACE$(made$, "\", "/") + """, 8, 8)")
+Check("a picture changed elsewhere wins over the layers", EVAL("[LEN(again2{""layers""}), LEN(again2{""frames""}), again2{""frames""}[0][0] > 0]"), [1, 1, TRUE])
+
+' The form the first version of the editor wrote.
+TXTWRITER notes$, "{""frame_w"":4,""frame_h"":8,""frames"":2,""fps"":11,""palette"":[[0,0,0,0],[1,2,3,255]]}"
+Run("again2 = LoadSheet(""" + REPLACE$(made$, "\", "/") + """, 4, 8)")
+Check("notes of the first version", EVAL("[LEN(again2{""frames""}), again2{""fps""}, again2{""times""}, again2{""clips""}, LEN(again2{""layers""}), again2{""pal""}[1]]"), [2, 11, [1, 1], [], 1, [1, 2, 3, 255]])
+KILL made$
+KILL notes$
+
+' ---- GIF ----
+' Reads the codes of a GIF picture back as any viewer does.
+FUNC Unlzw(data AS VARIANT, bits AS INTEGER) AS ARRAY
+    DIM clear_code AS INTEGER = SHL(1, bits)
+    DIM size AS INTEGER = bits + 1
+    DIM table = []
+    DIM out AS ARRAY = []
+    DIM acc = 0
+    DIM have AS INTEGER = 0
+    DIM last_s = []
+    DIM b = 0
+    DIM k = 0
+    FOR EACH b IN data
+        acc = acc + SHL(b, have)
+        have = have + 8
+        DO WHILE have >= size
+            DIM code = acc BAND (SHL(1, size) - 1)
+            acc = SHR(acc, size)
+            have = have - size
+            IF code = clear_code + 1 THEN RETURN out
+            IF code = clear_code THEN
+                table = []
+                FOR k = 0 TO clear_code + 1
+                    PUSH(table, [k])
+                NEXT k
+                size = bits + 1
+                last_s = []
+            ELSE
+                IF code > LEN(table) THEN THROW "a code before its time"
+                DIM one = IIF(code < LEN(table), table[MIN([code, LEN(table) - 1])], last_s)
+                IF code = LEN(table) THEN one = APPEND(last_s, last_s[0])
+                IF LEN(last_s) > 0 ANDALSO LEN(table) < 4096 THEN PUSH(table, APPEND(last_s, one[0]))
+                IF LEN(table) = SHL(1, size) ANDALSO size < 12 THEN size = size + 1
+                FOR EACH k IN one
+                    PUSH(out, k)
+                NEXT k
+                last_s = one
+            ENDIF
+        LOOP
+    NEXT b
+    THROW "the end code is missing"
+ENDFUNC
+' The first picture of a GIF frame with its sub-blocks joined.
+FUNC GifPixels(frame$, bits AS INTEGER) AS ARRAY
+    DIM at AS INTEGER = 19
+    DIM packed$ = ""
+    DO WHILE ASC(MID$(frame$, at, 1)) > 0
+        packed$ = packed$ + MID$(frame$, at + 1, ASC(MID$(frame$, at, 1)))
+        at = at + 1 + ASC(MID$(frame$, at, 1))
+    LOOP
+    RETURN Unlzw(UNPACK(STR$(LEN(packed$)) + "b", packed$), bits)
+ENDFUNC
+Run("RANDOMSEED 4;DIM noise = Blank(64, 64);FOR k = 0 TO 4095;noise[k] = INT(RND() * 32);NEXT k;DIM table = GifColors([noise], DefaultPalette());DIM one$ = GifFrame$(noise, 64, 64, 1, table, 7)")
+Check("GIF: a noisy picture of 64 x 64 comes back", SUM(ABS(GifPixels(EVAL("one$"), EVAL("table{""bits""}")) - EVAL("table{""of""}[noise]"))), 0)
+Run("one$ = GifFrame$(Blank(8, 8) + 3, 8, 8, 8, table, 7)")
+Check("GIF: one colour, enlarged", GifPixels(EVAL("one$"), EVAL("table{""bits""}")), ZEROS(4096) + EVAL("table{""of""}[3]"))
+Check("GIF: that takes few bytes", LEN(EVAL("one$")) < 200, TRUE)
+Run("DIM wide_pal = [[0,0,0,0]];FOR k = 1 TO 256;PUSH(wide_pal, [k MOD 256, INT(k / 2), 0, 255]);NEXT k;table = GifColors([IOTA(257, 0)], wide_pal)")
+Check("GIF: 256 colours and transparent fit", EVAL("[LEN(table{""colors""}), table{""bits""}, MAX(table{""of""})]"), [256, 8, 255])
+Check("GIF: times in hundredths, rounded without drifting", EVAL("GifTimes([0, 1, 2], [1, 1, 2], ""forward"", 30)"), [[0, 3], [1, 4], [2, 6]])
+
+' ---- import ----
+Check("import: the palette's nearest", EVAL("ToPalette([250,10,10,255, 10,10,250,255, 9,9,9,20, 0,240,0,255], 2, 2, pal, FALSE)"), [1, 3, 0, 2])
+Run("DIM grey = ZEROS(8 * 8 * 4) + 128;FOR k = 3 TO 255 STEP 4;grey[k] = 255;NEXT k;DIM dots = ToPalette(grey, 8, 8, [[0,0,0,0], [0,0,0,255], [255,255,255,255]], TRUE)")
+Check("import: dots mix grey from black and white", EVAL("ABS(SUM(dots = 2) - 32) <= 3"), TRUE)
+Run("DIM photo = GFX.NEWTARGET(100, 50);GFX.TARGET photo;CLS 255, 0, 0;RECT 50, 0, 50, 50, TRUE, 0, 0, 255;GFX.TARGET")
+DIM photo$ AS STRING = REPLACE$(MKTEMP$("photo"), "\", "/")
+Run("GFX.SAVE_IMAGE(photo, """ + photo$ + ".png"")")
+Check("import: a wide picture stands in the middle", Rows$(EVAL("ImportPicture(""" + photo$ + ".png"", 8, 8, FALSE, FALSE, pal)"), 8), "......../......../11113333/11113333/11113333/11113333/......../........")
+Check("import: or fills the frame", Rows$(EVAL("ImportPicture(""" + photo$ + ".png"", 8, 2, TRUE, FALSE, pal)"), 8), "11113333/11113333")
+Run("GFX.TARGET photo;GFX.SAVE_SCREENSHOT(""" + photo$ + ".jpg"", 0, 0, 100, 50);GFX.TARGET")
+Check("import: a JPG", Rows$(EVAL("ImportPicture(""" + photo$ + ".jpg"", 8, 2, TRUE, FALSE, pal)"), 8), "11113333/11113333")
+KILL photo$ + ".png"
+KILL photo$ + ".jpg"
+
+' ---- the exported program ----
+DIM lf$ AS STRING = CHR$(10)
+FUNC Exported$()
+    DIM program$ = EVAL("ProgramText$(doc, ""hero"")")
+    RETURN LEFT$(program$, INSTR(program$, "' ---- show it ----"))
+ENDFUNC
+Run("StartDoc(NewDoc(8, 8), """");doc{""frames""}[0][9] = 28;AddFrame(FALSE);PutCel(1, Blank(8, 8) + 4);doc{""times""} = [2, 1];EditClip(-1);clip_loop = FALSE;KeepClip")
+EXECUTE Exported$()
+Check("program: rows of text", [LEN(Frames()), Frames()[0][1], Frames()[1][7]], [2, ".b......", "aaaaaaaa"])
+Check("program: its clips", Clips(), [["idle", [0, 0, 1], 6, FALSE]])
+DIM hero = MakeSprite()
+Check("program: makes a sprite", [SPRITE.WIDTH(hero), SPRITE.HEIGHT(hero)], [8, 8])
+SPRITE.PLAY(hero, "idle")
+Check("program: and it plays", SPRITE.PLAYING(hero), TRUE)
+DIM many$ AS STRING = ""
+Run("StartDoc(NewDoc(16, 16), """");doc{""pal""} = wide_pal;PutCel(0, IOTA(256));DIM listing$ = ProgramText$(doc, ""many"")")
+many$ = EVAL("listing$")
+Check("program: two signs a pixel for many colours", INSTR(many$, "x * 2, 2") > 0, TRUE)
+Check("program: it is read without an error", INSTR(many$, """aaab") > 0, TRUE)
+GFX.CLOSE
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

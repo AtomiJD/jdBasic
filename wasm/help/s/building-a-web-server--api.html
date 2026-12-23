@@ -1,0 +1,78 @@
+<h3 id="building-a-web-server--api">Building a Web Server &amp; API</h3>
+<p>The built-in HTTP server allows <code>jdBasic</code> to serve websites and create simple JSON APIs. The server runs in the background, handling requests by calling user-defined <code>jdBasic</code> functions.</p>
+<p>Handler functions receive one argument: a <code>Map</code> containing details about the incoming request:</p>
+<ul>
+<li><code>path</code>, <code>method</code>, <code>body</code>, <code>params</code>: request path, method, body bytes, and parsed query parameters.</li>
+<li><code>headers</code>: a map of incoming request headers. <strong>Keys are normalised to lowercase</strong>, since HTTP header names are case-insensitive (RFC 7230). Look up <code>req{&quot;headers&quot;}{&quot;content-type&quot;}</code>, <code>req{&quot;headers&quot;}{&quot;mcp-session-id&quot;}</code>, etc.</li>
+</ul>
+<p>The <code>RETURN</code> value of the function is sent back to the client as the response.</p>
+<ul>
+<li>If the function returns a <code>String</code>, it is sent with <code>Content-Type: text/html</code>.</li>
+<li>If the function returns a <code>Map</code>, the default behaviour is to auto-convert it to JSON with <code>Content-Type: application/json</code> and HTTP 200.</li>
+<li>For custom status codes / response headers / body bytes, return a &quot;rich response&quot; map carrying any of these reserved keys (auto-JSON encoding is suppressed when <code>__http_status</code> is present):
+<ul>
+<li><code>__http_status</code> (number) - the HTTP status code (e.g. <code>202</code>, <code>404</code>).</li>
+<li><code>__http_body</code> (string) - the raw response body. Omit for an empty body.</li>
+<li><code>__http_headers</code> (map) - extra response headers as <code>{name: value}</code>. An array value sends one header line per element, which is how a response sets several cookies: <code>{&quot;Set-Cookie&quot;: [&quot;sid=..; HttpOnly&quot;, &quot;csrf=..; Path=/&quot;]}</code>.</li>
+<li><code>__http_content_type</code> (string) - defaults to <code>application/json</code> when a body is present.</li>
+</ul></li>
+</ul>
+<pre><code class="language-basic">' Custom response: 202 Accepted with no body and a custom session header
+RETURN { _
+    &quot;__http_status&quot;: 202,                              _
+    &quot;__http_headers&quot;: {&quot;Mcp-Session-Id&quot;: new_sid$}     _
+}
+</code></pre>
+<pre><code class="language-basic">' --- Web Server and API Example ---
+ExitMe = FALSE
+
+SUB HandleKeys(data)
+    ExitMe = TRUE
+ENDSUB
+
+ON &quot;KEYDOWN&quot; CALL HandleKeys@
+' Handler for the main web page at &quot;/&quot;
+FUNC HandleWebsite(request)
+    ' Build an HTML string to return as the website
+    html$ = &quot;&lt;!DOCTYPE html&gt;&lt;html&gt;&lt;head&gt;&lt;title&gt;My jdBasic Site&lt;/title&gt;&lt;/head&gt;&quot;
+    html$ = html$ + &quot;&lt;body&gt;&lt;h1&gt;Welcome!&lt;/h1&gt;&lt;p&gt;This page is served by jdBasic.&lt;/p&gt;&quot;
+    html$ = html$ + &quot;&lt;/body&gt;&lt;/html&gt;&quot;
+
+    ' Return the HTML string. The server will send it with Content-Type: text/html.
+    RETURN html$
+ENDFUNC
+
+' Handler for a JSON API endpoint at &quot;/api/info&quot;
+FUNC HandleApi(request)
+    ' Create a response map
+    response_map = { _
+        &quot;server_time&quot;: NOW(), _
+        &quot;status&quot;: &quot;ok&quot;, _
+        &quot;request_path&quot;: request{&quot;path&quot;} _
+    }
+    
+    ' Return the map. The server will convert it to a JSON string.
+    RETURN response_map
+ENDFUNC
+
+' --- Main Program ---
+PRINT &quot;Setting up HTTP server...&quot;
+
+HTTP.SERVER.ON_GET &quot;/&quot;, HandleWebsite@
+HTTP.SERVER.ON_POST &quot;/api/info&quot;, HandleApi@
+
+IF HTTP.SERVER.START(8080) THEN
+    PRINT &quot;Server is running at http://localhost:8080&quot;
+    PRINT &quot;Press any key to stop.&quot;
+    
+    ' Loop to keep the main program alive while the server runs in the background
+    DO
+        SLEEP 100
+    LOOP UNTIL ExitMe = TRUE
+ELSE
+    PRINT &quot;Error starting server: &quot;; ERRMSG$
+ENDIF
+
+PRINT &quot;Shutting down server...&quot;
+HTTP.SERVER.STOP
+</code></pre>

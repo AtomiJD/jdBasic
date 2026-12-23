@@ -1,0 +1,36 @@
+<h2 id="the-node-bus-programs-that-know-each-other">The Node Bus: programs that know each other</h2>
+<p>jdBasic programs on one machine find each other by name, send each other values, call each other and publish streams that others subscribe to. Everything that arrives is an ordinary channel handle, so <code>CHAN.RECV</code>, <code>CHAN.TRY_RECV</code> and <code>CHAN.SELECT</code> wait on another program the way they wait on an <code>ASYNC FUNC</code>. Values travel in the <code>NODE.PACK$</code> encoding, so maps, nested arrays and binary strings arrive as they left, and an array of numbers moves as one block. Part of the <code>NET</code> build flag.</p>
+<p>A program joins under a name and becomes a <strong>node</strong>. Each node has a listening socket (a Unix domain socket, loopback TCP where there is none) and a small file in the node directory that names its socket and the topics it publishes: <code>%LOCALAPPDATA%\jdBasic\nodes</code> on Windows, <code>$XDG_RUNTIME_DIR/jdbasic/nodes</code> (or <code>/tmp/jdbasic-&lt;uid&gt;/nodes</code>) on Linux, <code>$TMPDIR/jdbasic-&lt;uid&gt;/nodes</code> on macOS, or the directory named in <code>JDB_NODE_DIR</code>. On Linux and macOS the directory must belong to the user and be writable by nobody else (for the default ones also the directory above it), or no node joins and no other node is seen there. The file is also the name lock: a second program asking for a name in use gets an error, and the file of a program that died is removed by the next one that looks. Connections open when they are first needed. In the <code>&quot;local&quot;</code> scope only programs of the same user on the same machine reach each other.</p>
+<p>A node joined in the <strong><code>&quot;lan&quot;</code> scope</strong> reaches the lan nodes of other machines as well. It needs a shared key, from <code>JDB_NODE_KEY</code> or the third argument of <code>NODE.JOIN</code>: nodes with another key never see each other, and a link carries nothing until both sides have proven the key (HMAC-SHA256 over the direction of the proof, the ids of both nodes and two fresh nonces). Lan nodes speak handshake version 2 and do not link with lan nodes of builds that speak version 1; a node that answers with another version is not dialed again for 30 seconds, and <code>NODE.SEND</code> or <code>NODE.CALL</code> to it fails at once meanwhile. A link that has not proven the key within 5 seconds is closed, and so is a proven link that starts the handshake again; before the proof a frame may hold at most 64 KiB, and a node takes at most 64 incoming lan connections that have not proven the key yet, 8 of them from one address, closing further ones at once. Dialing a lan node does not hold up the program: a message or call to it waits in the link until the key is proven, and at most 64 dials (8 to one address) are under way at once. When a dial fails or the node does not prove the key, the messages waiting for it are dropped and <code>NODE.ERROR$</code> says so and how many, the calls waiting for it fail at once, and the node is not dialed again for 5 seconds, so <code>NODE.SEND</code> or <code>NODE.CALL</code> to it fails at once meanwhile. A subscription attaches to a lan node once its link has proven the key. The key proves that a node belongs to the bus, not the path its frames take: after the handshake the frames carry no checksum under the key and are not encrypted, so a host on the path between two nodes can read them and, by relaying a handshake it cannot fake, drop, change or add frames on that link. The lan scope is for a network you trust. A lan node listens on a TCP port of its own and announces itself once a second on UDP port 47474: multicast to <code>239.255.74.66</code>, broadcast, and by unicast to every host in <code>JDB_NODE_SEEDS</code> (a comma-separated list, for networks that carry neither). A machine that has not been heard for 3.5 seconds is gone, and one that leaves says so; a node with a proven link stays while that link carries traffic, which its PINGs do every second. While such a link is open the node keeps the address it is linked at and a leave counts only from that address. A beacon announces at most 256 topics of at most 256 bytes, and one with more, an id over 64 bytes, a name over 64 or a host over 255 is ignored. The firewall has to let the program receive on that port and on its TCP port. Every link between machines measures the clock offset with a few PINGs a second at first, then every 2 seconds; <code>NODE.TIME_OF</code> and envelopes put another machine's time on this machine's clock.</p>
+<pre><code class="language-basic">' on the desk machine (JDB_NODE_KEY set on both)
+NODE.JOIN &quot;songgen&quot;, &quot;lan&quot;
+' on the projector machine
+NODE.JOIN &quot;stage&quot;, &quot;lan&quot;
+DIM clock = TOPIC.SUBSCRIBE(&quot;song/clock&quot;, &quot;latest&quot;)
+DIM c = CHAN.RECV(clock, 5000)
+DIM heard_at = NODE.TIME_OF(&quot;songgen&quot;, c{&quot;t&quot;})     ' on this machine's clock
+</code></pre>
+<p>Recipes for the usual shapes (a viewer of a running program, a work queue, a service, a dashboard, big arrays) are in <a href="https://github.com/AtomiJD/jdBasic/blob/main/doc/NodeBus.md">NodeBus.md</a>. <code>jdBasic --nodes</code> lists the nodes of the machine, <code>tools/nodespy.jdb</code> shows every topic live, and the MCP server shows the same through <code>jdb_nodes</code> and <code>jdb_peek</code>.</p>
+<pre><code class="language-basic">' desk.jdb - publishes its clock, answers JUMP
+NODE.JOIN &quot;desk&quot;
+DIM clock = TOPIC.OPEN(&quot;song/clock&quot;)
+TOPIC.RETAIN clock, TRUE
+DIM inbox = NODE.INBOX()
+DO
+    CHAN.SEND clock, {&quot;cycle&quot;: SOUND.CYCLE(), &quot;t&quot;: NODE.TIME()}
+    DIM msg = CHAN.TRY_RECV(inbox)
+    IF NODE.IS_CALL(msg) THEN
+        IF msg{&quot;method&quot;} = &quot;JUMP&quot; THEN DIM jumped = NODE.REPLY(msg, TRUE)
+    ENDIF
+    SLEEP 16
+LOOP
+</code></pre>
+<pre><code class="language-basic">' show.jdb - follows the clock
+NODE.JOIN &quot;show&quot;
+DIM clock = TOPIC.SUBSCRIBE(&quot;song/clock&quot;, &quot;latest&quot;)
+DO
+    DIM c = CHAN.TRY_RECV(clock)
+    IF NOT CHAN.IS_TIMEOUT(c) THEN PRINT c{&quot;cycle&quot;}
+    SLEEP 16
+LOOP
+</code></pre>

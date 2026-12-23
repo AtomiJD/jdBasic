@@ -1,0 +1,18 @@
+<h3 id="higher-order-function">Higher Order Function</h3>
+<pre><code class="language-basic">print &quot;Using higher order functions&quot;
+print
+
+func inc(ab)
+    return ab+1
+endfunc
+func dec(ac)
+    return ac-1
+endfunc
+
+func apply(fa,cc)
+    return fa(cc)
+endfunc
+
+print apply(inc@,10) ' Should return 11
+print apply(dec@,12) ' Should return 11
+</code></pre>

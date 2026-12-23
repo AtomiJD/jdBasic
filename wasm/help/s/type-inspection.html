@@ -1,0 +1,210 @@
+<h3 id="type-inspection">Type Inspection</h3>
+<ul>
+<li><strong><code id="n-TYPEOF">TYPEOF(value) -&gt; string$</code></strong>: Returns the type name as a string: <code>&quot;INT64&quot;</code>, <code>&quot;FLOAT64&quot;</code>, <code>&quot;STRING&quot;</code>, <code>&quot;BOOLEAN&quot;</code>, <code>&quot;ARRAY&quot;</code>, <code>&quot;OBJECT&quot;</code> (every map), <code>&quot;DATE&quot;</code>, <code>&quot;FUNCREF&quot;</code> or <code>&quot;NONE&quot;</code>. There is no <code>&quot;NUMBER&quot;</code>; use <code>ISNUM(v)</code> to test for a number. Compiled with <code>-c</code>, a number read out of an array is <code>FLOAT64</code>, and a function reference held in a variable is <code>FUNCREF</code> (the interpreter answers <code>STRING</code>).</li>
+<li><strong><code id="n-ISNUM">ISNUM(v) -&gt; bool</code></strong>: <code>TRUE</code> if <code>v</code> is a number (integer or double). A truth value is not a number: <code>ISNUM(TRUE)</code> is <code>FALSE</code>, also for <code>true</code> and <code>false</code> read from JSON.</li>
+<li><strong><code id="n-ISSTR">ISSTR(v) -&gt; bool</code></strong>: <code>TRUE</code> if <code>v</code> is a string.</li>
+<li><strong><code id="n-ISARR">ISARR(v) -&gt; bool</code></strong>: <code>TRUE</code> if <code>v</code> is an array. An instance of a user TYPE is not one: <code>ISARR</code> answers <code>FALSE</code> for it, on both backends, while a whole array of instances (<code>DIM ps[2] AS Pt</code>) is an array.</li>
+<li><strong><code id="n-ISMAP">ISMAP(v) -&gt; bool</code></strong>: <code>TRUE</code> if <code>v</code> is a map/object, also an instance of a user TYPE (a variable, a parameter, a cell of a typed array, a map value or a member declared AS a TYPE).</li>
+<li><strong><code id="n-ISBOOL">ISBOOL(v) -&gt; bool</code></strong>: <code>TRUE</code> if <code>v</code> is a boolean.
+These five answer by the kind of the value <code>v</code> has when the program runs, whatever the argument is written as: a calculation (<code>ISNUM(n + 1)</code>, <code>ISARR(a * 2)</code>), a call (<code>ISSTR(UCASE$(s))</code>, <code>ISMAP(Record())</code>), a <code>TYPE</code> member declared as a number, <code>STRING</code> or <code>BOOLEAN</code> (<code>ISNUM(q.x)</code>) or <code>??</code>. Compiled and interpreted answer alike, and the argument runs once. Compiled, the five tests answer <code>FALSE</code> for a member declared <code>AS MAP</code>, <code>AS DATE</code> or as another <code>TYPE</code>; a <code>FUNC</code> that answers NaN is not a number, as <code>TYPEOF</code> calls it <code>NONE</code>.</li>
+<li><strong><code id="n-ISNONE">ISNONE(v) -&gt; bool</code></strong> / <strong><code id="n-ISNULL">ISNULL(v) -&gt; bool</code></strong>: <code>TRUE</code> if <code>v</code> is the <code>NONE</code> value. Like the five tests above it answers by the value <code>v</code> has when the program runs, whatever the argument is written as: a variable, a map key, an array cell, a FUNC's answer, <code>??</code>, <code>IIF</code> or the literal <code>NONE</code>. Compiled and interpreted answer alike, and the argument runs once.</li>
+<li><strong><code id="n-VARS">VARS() -&gt; array</code></strong>: Returns an array of names of all currently defined global variables, for live debugging and the REPL.</li>
+<li><strong><code id="n-FUNCS">FUNCS</code></strong>: Prints every user-defined <code>FUNC</code>, <code>SUB</code> and <code>ASYNC FUNC</code> with its parameter signature, one per line. The companion to <code>VARS</code> for the REPL; names beginning with a double underscore stay hidden.</li>
+<li><strong><code id="n-JDB.GLOBAL_GET">JDB.GLOBAL_GET(name$) -&gt; value</code></strong> / <strong><code id="n-JDB.GLOBAL_SET">JDB.GLOBAL_SET(name$, value)</code></strong>: Read or write a single global by name (case-insensitive). <code>GET</code> returns <code>NONE</code> for an unknown name; <code>SET</code> allocates the slot if the name is new. These back the MCP state-save and state-restore tools, which capture a value copy of each user variable before an experimental snippet runs.</li>
+<li><strong><code id="n-JDB.ALIASES">JDB.ALIASES() -&gt; map</code></strong>: The old names that still resolve, mapped to the names that replaced them. A program that uses an old name runs as before; <code>--lint</code>, <code>jdb_check</code> and <code>-c</code> name each use and its new name, and <code>tools/jdb-fix.jdb</code> rewrites the source.</li>
+<li><strong><code id="n-JDB.CHECK$">JDB.CHECK$(code$) -&gt; string</code></strong>: Validates a snippet without running it and returns the diagnostics: an empty string, <code>&quot;ok&quot;</code> followed by one warning per line for a valid snippet that uses old names, or the error. Backs the MCP <code>jdb_check</code> tool, so a generated snippet can be checked before it touches the persistent VM. Returns an &quot;unavailable&quot; message when the host registered no checker.</li>
+<li><strong><code id="n-JDB.NAMES">JDB.NAMES(code$) -&gt; map</code></strong>: The names a snippet reads and the names it writes, taken from its parse tree without running it, as <code>{&quot;reads&quot;: [...], &quot;writes&quot;: [...], &quot;funcs&quot;: [...]}</code>. Each is an array of names in upper case, in the order they first appear in the source, each name once.
+<ul>
+<li><code>writes</code>: the global variables the snippet assigns or declares at its top level: <code>x = ...</code>, <code>DIM x</code>, a cell or member write <code>x[i] = ...</code> or <code>x{&quot;k&quot;} = ...</code> (which changes x), the variable of a top-level <code>FOR</code> or <code>FOR EACH</code>, and the targets of a destructuring assignment.</li>
+<li><code>funcs</code>: the FUNCs and SUBs it defines.</li>
+<li><code>reads</code>: every other name it reads: global variables, at its top level and inside its FUNC and SUB bodies, and FUNCs and SUBs it calls that it does not define itself. At the top level a name counts as read when a statement reads it before the snippet has written it (<code>x = x + 1</code> reads x, <code>x = 1</code> then <code>PRINT x</code> does not); inside a body, a name the snippet writes at its top level is not listed.</li>
+<li>Never listed: builtins and built-in constants, a FUNC's or SUB's parameters, its own <code>DIM</code>s and <code>FOR</code> variables, the variables of a <code>LAMBDA</code>, and imported module names. Of a dotted name (<code>p.x</code>, <code>p.Move()</code>, a member write <code>p.x = 1</code>) only the part before the first dot is a name.</li>
+<li>A name keeps its suffix (<code>s$</code> is <code>S$</code>). Each list has its own order, the order in which the names first appear in it. <code>FOR EACH k, v IN m</code> writes K, then V.</li>
+<li>The order is the order of the text, not of the run: a write inside an <code>IF</code> counts as done for every later statement. A cell write <code>arr[0] = 9</code> writes ARR and reads only its index and value. A FUNC body's assignment to a name it did not <code>DIM</code> is not a write; what it reads there is read as anywhere in a body. A funcref <code>Name@</code> of a FUNC the snippet does not define is a read of NAME.</li>
+<li>An empty snippet answers three empty arrays. A snippet that does not parse raises the parse error, as <code>EXECUTE</code> would.</li>
+</ul></li>
+</ul>
+<pre><code class="language-basic">DIM n = JDB.NAMES(&quot;total = total + price * qty&quot; + CHR$(10) + &quot;PRINT FORMAT$(&quot;&quot;{}&quot;&quot;, total)&quot;)
+PRINT n{&quot;reads&quot;}     ' [TOTAL, PRICE, QTY]
+PRINT n{&quot;writes&quot;}    ' [TOTAL]
+</code></pre>
+<p>A notebook or a sheet orders its cells from it: a cell depends on the cells that write a name it reads.</p>
+<h4 id="lower-case-keys">Lower-case keys</h4>
+<p>Every map a builtin returns uses lower-case keys: <code>request{&quot;body&quot;}</code>, <code>OS.EXEC(..){&quot;output&quot;}</code>, <code>QR(m){&quot;q&quot;}</code>, <code>NODE.PEERS()[0]{&quot;name&quot;}</code>. For one release a read of the old upper-case key (<code>request{&quot;BODY&quot;}</code>) on such a map still finds the value and prints one warning; <code>tools/jdb-fix.jdb</code> rewrites the keys. A map the program builds keeps its keys exactly as written. The option maps builtins take (<code>OS.SPAWN</code>, <code>SVG.WRITEPNG</code>) accept keys in either case.</p>
+<h4 id="moving-source-to-the-new-names">Moving source to the new names</h4>
+<p><code>tools/jdb-fix.jdb</code> rewrites a file or a directory tree in place:</p>
+<pre><code class="language-text">jdbasic tools/jdb-fix.jdb [--dry-run] [--keys] [--quiet] path...
+</code></pre>
+<p>It rewrites old builtin names where they are called or taken as a funcref, handlers named by a string (<code>ON_GET(&quot;/&quot;, &quot;Home&quot;)</code> becomes <code>ON_GET(&quot;/&quot;, Home@)</code>, <code>ON &quot;TICK&quot; CALL OnTick</code> becomes <code>... CALL OnTick@</code>) and, with <code>--keys</code>, the old upper-case keys of builtin maps that a program's own map is unlikely to share (<code>BODY</code>, <code>HEADERS</code>, <code>PARAMS</code>, <code>METHOD</code>, <code>PATH</code>, <code>OUTPUT</code>, <code>EXIT_CODE</code> and a few more). It reads the source token by token, so strings, comments and members stay as they are. <code>--dry-run</code> lists each change as <code>file:line: old -&gt; new</code> and writes nothing.</p>
+<h4 id="old-names">Old names</h4>
+<p>These names still work for one release. A program that uses one runs as before; <code>--lint</code>, <code>jdb_check</code> and <code>-c</code> name each use with its new name, and <code>tools/jdb-fix.jdb</code> rewrites the source. <code>JDB.ALIASES()</code> returns this table.</p>
+<table>
+<thead>
+<tr>
+<th>Old name</th>
+<th>New name</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>AI.CHAT</code></td>
+<td><code>AI.CHAT$</code></td>
+</tr>
+<tr>
+<td><code>AI.CHAT_RAW</code></td>
+<td><code>AI.CHAT_RAW$</code></td>
+</tr>
+<tr>
+<td><code>AI.CHAT_STREAM</code></td>
+<td><code>AI.CHAT_STREAM$</code></td>
+</tr>
+<tr>
+<td><code>AI.DETOKENIZE</code></td>
+<td><code>AI.DETOKENIZE$</code></td>
+</tr>
+<tr>
+<td><code>AI.RAG_QUERY</code></td>
+<td><code>AI.RAG_QUERY$</code></td>
+</tr>
+<tr>
+<td><code>AI.RAG_QUERY_STREAM</code></td>
+<td><code>AI.RAG_QUERY_STREAM$</code></td>
+</tr>
+<tr>
+<td><code>AI.TOOL_CHAT</code></td>
+<td><code>AI.TOOL_CHAT$</code></td>
+</tr>
+<tr>
+<td><code>CHR</code></td>
+<td><code>CHR$</code></td>
+</tr>
+<tr>
+<td><code>CSTR</code></td>
+<td><code>STR$</code></td>
+</tr>
+<tr>
+<td><code>DIR$</code></td>
+<td><code>FILE.LIST</code></td>
+</tr>
+<tr>
+<td><code>FORMAT_DATE</code></td>
+<td><code>FORMAT_DATE$</code></td>
+</tr>
+<tr>
+<td><code>GFX.POLLEVENT</code></td>
+<td><code>GFX.POLLEVENT$</code></td>
+</tr>
+<tr>
+<td><code>GUI.INPUT</code></td>
+<td><code>GUI.INPUT$</code></td>
+</tr>
+<tr>
+<td><code>GUI.INPUT_MULTILINE</code></td>
+<td><code>GUI.INPUT_MULTILINE$</code></td>
+</tr>
+<tr>
+<td><code>HTTP.GET_ASYNC$</code></td>
+<td><code>HTTP.GET_ASYNC</code></td>
+</tr>
+<tr>
+<td><code>HTTP.POST_ASYNC$</code></td>
+<td><code>HTTP.POST_ASYNC</code></td>
+</tr>
+<tr>
+<td><code>HTTP.PUT_ASYNC$</code></td>
+<td><code>HTTP.PUT_ASYNC</code></td>
+</tr>
+<tr>
+<td><code>INSTR$</code></td>
+<td><code>INSTR</code></td>
+</tr>
+<tr>
+<td><code>JSON.PARSE$</code></td>
+<td><code>JSON.PARSE</code></td>
+</tr>
+<tr>
+<td><code>LCASE</code></td>
+<td><code>LCASE$</code></td>
+</tr>
+<tr>
+<td><code>LEFT</code></td>
+<td><code>LEFT$</code></td>
+</tr>
+<tr>
+<td><code>MID</code></td>
+<td><code>MID$</code></td>
+</tr>
+<tr>
+<td><code>OS.GETOS</code></td>
+<td><code>OS.GETOS$</code></td>
+</tr>
+<tr>
+<td><code>REGEX.REPLACE</code></td>
+<td><code>REGEX.REPLACE$</code></td>
+</tr>
+<tr>
+<td><code>RIGHT</code></td>
+<td><code>RIGHT$</code></td>
+</tr>
+<tr>
+<td><code>SOUND.STATS</code></td>
+<td><code>SOUND.STATS$</code></td>
+</tr>
+<tr>
+<td><code>STR</code></td>
+<td><code>STR$</code></td>
+</tr>
+<tr>
+<td><code>SYS.DF</code></td>
+<td><code>SYS.DF$</code></td>
+</tr>
+<tr>
+<td><code>TILED.LAYERS$</code></td>
+<td><code>TILED.LAYERS</code></td>
+</tr>
+<tr>
+<td><code>TOSTR</code></td>
+<td><code>STR$</code></td>
+</tr>
+<tr>
+<td><code>TRIM</code></td>
+<td><code>TRIM$</code></td>
+</tr>
+<tr>
+<td><code>TUI.INPUT</code></td>
+<td><code>TUI.INPUT$</code></td>
+</tr>
+<tr>
+<td><code>TUI.WAIT_EVENT</code></td>
+<td><code>TUI.WAIT_EVENT$</code></td>
+</tr>
+<tr>
+<td><code>UCASE</code></td>
+<td><code>UCASE$</code></td>
+</tr>
+</tbody>
+</table>
+<h4 id="help-topic-and-help"><code id="n-HELP">HELP [topic$]</code> and <code id="n-HELP$">HELP$()</code></h4>
+<p>Provides access to the built-in help system.</p>
+<ul>
+<li><strong><code>HELP</code></strong> (Procedure):
+<ul>
+<li>Without arguments, <code>HELP</code> lists all available help topics.</li>
+<li>With a <code>topic$</code> argument, it prints the detailed help for that specific command or function.</li>
+</ul></li>
+<li><strong><code>HELP$()</code></strong> (Function):
+<ul>
+<li>Returns a 1D array of strings, where each element is an available help topic.</li>
+</ul></li>
+</ul>
+<pre><code class="language-basic">' Example 1: List all topics
+HELP
+
+' Example 2: Get help for a specific command
+HELP &quot;PRINT&quot;
+
+' Example 3: Use HELP$() to get the list as data
+DIM Topics AS ARRAY
+Topics = HELP$()
+PRINT &quot;There are &quot; + LEN(Topics) + &quot; help topics available.&quot;
+</code></pre>

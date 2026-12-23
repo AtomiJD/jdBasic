@@ -1,0 +1,282 @@
+' The music editor's functions, called without its main loop: notes, steps,
+' chords, scales, sounds, accents, pattern lengths, grooves, the generator,
+' undo, recording, the saved file, the WAV file and the exported program. What
+' sounds is rendered without a sound device and measured.
+'   jdBasic tests/wasm/web_tools_music.jdb       (from the repository root)
+' Opens no window. Interpreter only: the editor's source runs through EXECUTE
+' and is called with EVAL.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(what$, got AS VARIANT, want AS VARIANT)
+    IF JSON.STRINGIFY$({"v": got}) = JSON.STRINGIFY$({"v": want}) THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL "; what$; ": "; got; ", want "; want
+    ENDIF
+ENDSUB
+
+' Runs lines of the editor's language; "|" ends a line, a backquote is a quote.
+SUB Run(lines$)
+    EXECUTE REPLACE$(REPLACE$(lines$, "|", CHR$(10)), "`", CHR$(34))
+ENDSUB
+FUNC Ask(text$)
+    RETURN EVAL(REPLACE$(text$, "`", CHR$(34)))
+ENDFUNC
+
+DIM source$ AS STRING = TXTREADER$("wasm/programs/tools/music.jdb")
+DIM cut_at AS INTEGER = INSTR(source$, "' ---- start ----")
+IF cut_at < 0 THEN THROW "the start line of the editor is missing"
+EXECUTE LEFT$(source$, cut_at)
+DIM n AS INTEGER
+DIM k AS INTEGER
+DIM wrong AS INTEGER = 0
+
+' ---- notes and steps ----
+Check("note names", Ask("[NoteName$(60), NoteName$(45), NoteName$(66)]"), ["c4", "a2", "f#4"])
+FOR n = 12 TO 119
+    IF Ask("NoteNumber(NoteName$(" + STR$(n) + "))") <> n THEN wrong = wrong + 1
+NEXT n
+Check("every note name reads back", wrong, 0)
+Check("other words are no notes", Ask("[NoteNumber(`bd`), NoteNumber(`x1`), NoteNumber(``)]"), [0, 0, 0])
+Check("steps of a drum", Ask("PlainSteps$([`60`, ``, ``, `60`], `sd`)"), "sd ~ ~ sd")
+Check("a held note", Ask("PlainSteps$([``, `60`, `-`, ``, ``], ``)"), "~ c4 _ ~ ~")
+Check("steps read back", Ask("ParseSteps(`c4 _ ~ [e4,g4]`, 16)"), ["60", "-", "", "64 67", "", "", "", "", "", "", "", "", "", "", "", ""])
+
+' ---- editing ----
+Run("StartSong(NewSong(), ``)|DIM isnew = ToggleStep(0, 4)|isnew = ToggleStep(0, 8)|isnew = ToggleStep(0, 8)")
+Check("a step set, one set and cleared", Ask("PlainSteps$(Pattern(){`cells`}[0], `bd`)"), "~ ~ ~ ~ bd ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~")
+Run("trk = 6|isnew = SetNote(2, 64)|HoldNote(2, 5)|HoldNote(2, 4)")
+Check("a note drawn longer and shorter", Ask("LayerText$(song, 6, 0)"), "~ ~ e4 _ _ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~")
+Run("isnew = SetNote(2, 64)")
+Check("the same note again clears it with its hold", Ask("HasHits(Pattern(){`cells`}[6])"), FALSE)
+Run("Undo")
+Check("undo", Ask("Pattern(){`cells`}[6][2]"), "64")
+Run("Undo|Redo")
+Check("redo", Ask("Pattern(){`cells`}[6][4]"), "-")
+
+' ---- 1 chords ----
+Run("StartSong(NewSong(), ``)|trk = 7|brush = 1|isnew = SetNote(0, 60)|brush = 5|isnew = SetNote(4, 57)|brush = 0|add_notes = TRUE|isnew = SetNote(0, 74)|add_notes = FALSE")
+Check("a chord and a note added to it", Ask("LEFT$(LayerText$(song, 7, 0), 30)"), "[c4,e4,g4,d5] ~ ~ ~ [a3,c4,e4,")
+Run("isnew = SetNote(0, 64)")
+Check("one note leaves the chord", Ask("Pattern(){`cells`}[7][0]"), "60 67 74")
+Run("song{`own_chord`} = [0, 5, 12]")
+Check("the own chord", Ask("BrushNotes(song, 12, 60)"), [60, 65, 72])
+Check("the chord of the key", Ask("BrushNotes(song, 10, 57)"), [57, 60, 64])
+
+' ---- 2 key and scale ----
+Run("song{`key`} = 7|song{`scale`} = `Major`|song{`help`} = 2")
+Check("a locked click lands in the scale", Ask("InScale(BrushNotes(song, 0, 65)[0], 7, TonesOf(`Major`))"), TRUE)
+Check("the scale of G major", Ask("FILTER(LAMBDA q -> InScale(q, 7, TonesOf(`Major`)), IOTA(12, 60))"), [60, 62, 64, 66, 67, 69, 71])
+
+' ---- 3 own sounds ----
+Check("ready sounds with notes", Ask("LEN(FILTER(LAMBDA q -> NOT MAP.EXISTS(q, `sound`), sounds))") >= 20, TRUE)
+Run("StartSong(NewSong(), ``)|trk = 5|ChangeSound(`unison`, 0, 5)|ChangeSound(`filter`, 0, 900)|RenameSound(`Big one`)")
+Check("a ready sound becomes an own one", Ask("[song{`tracks`}[5]{`instrument`}, SoundOf(song, `Big one`){`unison`}[0], SoundOf(song, `Pluck`){`unison`}[0]]"), ["Big one", 5, 1])
+Run("Undo|Undo|Undo")
+Check("three undos bring the ready one back", Ask("[song{`tracks`}[5]{`instrument`}, LEN(song{`sounds`})]"), ["Pluck", 0])
+
+' ---- 5 swing, 6 accents: when and how loud ----
+FUNC Onsets(pattern$)
+    DIM out AS ARRAY = []
+    DIM line$ AS STRING = ""
+    FOR EACH line$ IN SPLIT(SOUND.EVENTS$(pattern$, 1), CHR$(10))
+        IF line$ <> "" THEN PUSH(out, VAL(SPLIT(line$, " ")[0]) * 16)
+    NEXT line$
+    RETURN out
+ENDFUNC
+Run("StartSong(NewSong(), ``)|FOR k = 0 TO 3|isnew = ToggleStep(2, k)|NEXT k")
+Check("straight steps", Onsets(Ask("LayerText$(song, 2, 0)")), [0, 1, 2, 3])
+Run("song{`swing`} = 0.25")
+Check("swing brings every second step half a step later", Onsets(Ask("LayerText$(song, 2, 0)")), [0, 1.5, 2, 3.5])
+Run("Pattern(){`loud`}[2][1] = 50")
+Check("an accent is in the text", INSTR(SOUND.EVENTS$(Ask("LayerText$(song, 2, 0)"), 1), "gain=0.5") > 0, TRUE)
+
+' ---- 7 lengths, 11 changes ----
+Run("StartSong(NewSong(), ``)|trk = 6|isnew = SetNote(0, 60)|HoldNote(0, 2)|isnew = SetNote(4, 64)|ChooseLength(8)")
+Check("eight steps", Ask("LayerText$(song, 6, 0)"), "[c4 _ _ ~ e4 ~ ~ ~]/0.5")
+Run("DoubleNow")
+Check("doubled", Ask("LayerText$(song, 6, 0)"), "c4 _ _ ~ e4 ~ ~ ~ c4 _ _ ~ e4 ~ ~ ~")
+Run("ChooseLength(8)|MoveTime(FALSE, 1)")
+Check("one step to the right", Ask("PlainSteps$(Pattern(){`cells`}[6], ``)"), "~ c4 _ _ ~ e4 ~ ~")
+Run("MoveTime(FALSE, -1)|MoveTime(FALSE, 0)")
+Check("backwards, notes keep their length", Ask("PlainSteps$(Pattern(){`cells`}[6], ``)"), "~ ~ ~ e4 ~ c4 _ _")
+Run("MovePitch(FALSE, 12, 0)|MovePitch(FALSE, -1, 0)|song{`key`} = 0|song{`scale`} = `Major`|MovePitch(TRUE, 1, 1)")
+Check("up an octave, down half a tone, up a scale step", Ask("PlainSteps$(Pattern(){`cells`}[6], ``)"), "~ ~ ~ e5 ~ c5 _ _")
+
+' ---- 8 solo ----
+Run("song{`tracks`}[1]{`mute`} = TRUE|song{`tracks`}[1]{`solo`} = TRUE")
+Check("only the solo track sounds, also when it is muted", Ask("[Silent(song, 0), Silent(song, 1), Silent(song, 6)]"), [TRUE, FALSE, TRUE])
+Run("song{`tracks`}[6]{`solo`} = TRUE")
+Check("solo", Ask("[Silent(song, 0), Silent(song, 6)]"), [TRUE, FALSE])
+
+' ---- 9 grooves ----
+Run("StartSong(NewSong(), ``)|UseGroove(0)")
+Check("a groove fills one track with a kit", Ask("[GrooveTrack(), song{`tracks`}[0]{`instrument`}, song{`bpm`}]"), [0, "Drum kit", 124])
+wrong = 0
+FOR n = 0 TO Ask("LEN(grooves)") - 1
+    Run("StartSong(NewSong(), ``)|UseGroove(" + STR$(n) + ")")
+    IF NOT Ask("HasHits(Pattern(){`cells`}[0])") THEN wrong = wrong + 1
+NEXT n
+Check("every groove has hits", wrong, 0)
+Check("so many grooves", Ask("LEN(grooves)") >= 8, TRUE)
+
+' ---- 10 the generator ----
+wrong = 0
+Run("StartSong(NewSong(), ``)|DIM ev = NONE|DIM made = []|DIM off = 0")
+FOR n = 1 TO 40
+    FOR k = 0 TO 2
+        Run("made = Generated(song, Pattern(), 6, " + STR$(k) + ", " + STR$(n) + ")|IF LEN(made) = 0 THEN off = off + 1|FOR EACH ev IN made|IF NOT InScale(VAL(ev[2]), 9, TonesOf(`Minor`)) THEN off = off + 1|NEXT ev")
+    NEXT k
+NEXT n
+Check("120 parts, all in the key", Ask("off"), 0)
+Check("the same seed, the same part", Ask("JSON.STRINGIFY$(Generated(song, Pattern(), 6, 0, 7)) = JSON.STRINGIFY$(Generated(song, Pattern(), 6, 0, 7))"), TRUE)
+Check("another seed, another part", Ask("JSON.STRINGIFY$(Generated(song, Pattern(), 6, 0, 7)) = JSON.STRINGIFY$(Generated(song, Pattern(), 6, 0, 8))"), FALSE)
+
+' ---- 13 recording ----
+Check("played notes snap to straight steps", Ask("SELECT(LAMBDA q -> SnapStep(q, 0), [0.4, 0.6, 1.4, 1.6, 15.7])"), [0, 1, 1, 2, 16])
+Check("and to swung ones", Ask("SELECT(LAMBDA q -> SnapStep(q, 0.33), [0.7, 0.9, 1.7, 1.9])"), [0, 1, 1, 2])
+
+' ---- the file ----
+Run("DIM first = FirstSong()|DIM text$ = JSON.STRINGIFY$(SongData(first))")
+Check("a saved song opens as it was", Ask("SongFromData(JSON.PARSE(text$)){`order`}"), [0, 0, 1, 1])
+Run("DIM again = SongFromData(JSON.PARSE(text$))")
+FOR n = 0 TO 7
+    Check("track " + STR$(n) + " plays the same", Ask("LayerText$(again, " + STR$(n) + ", -1)"), Ask("LayerText$(first, " + STR$(n) + ", -1)"))
+NEXT n
+Check("volumes", Ask("SELECT(LAMBDA t -> t{`volume`}, again{`tracks`})"), [1, 0.8, 0.5, 0.7, 0.7, 0.6, 0.4, 0.4])
+TRY
+    Run("again = SongFromData(JSON.PARSE(`{}`))")
+    Check("another file is refused", "opened", "refused")
+CATCH
+    Check("another file is refused", INSTR(ERRMSG$, "not a song") >= 0, TRUE)
+ENDTRY
+
+' A file of the form the editor wrote before it had chords, swing and effects.
+DIM old$ AS STRING = "{`format`:`jdbasic-song`,`bpm`:118,`order`:[0,1,0],`tracks`:[{`instrument`:`Kick`,`volume`:1,`mute`:false,`patterns`:[`bd ~ ~ ~ bd ~ ~ ~ bd ~ ~ ~ bd ~ ~ ~`,`bd ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~`],`kit`:`SYNTH`}," + _
+    "{`instrument`:`Lead`,`volume`:0.4,`mute`:true,`patterns`:[`~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~`,`e4 _ _ _ g4 _ _ _ d4 _ _ _ b3 _ _ _`],`wave`:`SQUARE`,`adsr`:[0.005,0.1,0.6,0.1],`filter`:[2600,0.1]}]}"
+old$ = REPLACE$(old$, "`", CHR$(34))
+Run("DIM older = SongFromData(JSON.PARSE(old$))")
+Check("an old file: order and steps", Ask("[older{`order`}, LayerText$(older, 1, 1), older{`swing`}, older{`patterns`}[1]{`len`}]"), [[0, 1, 0], "e4 _ _ _ g4 _ _ _ d4 _ _ _ b3 _ _ _", 0, 16])
+Check("an old file: sound and mute", Ask("[older{`tracks`}[1]{`instrument`}, older{`tracks`}[1]{`mute`}, SettingLines(older, 1)]"), ["Lead", TRUE, _
+    ["SOUND.VOICE 1, " + CHR$(34) + "SQUARE" + CHR$(34) + ", 0.005, 0.1, 0.6, 0.1", "SOUND.FILTER 1, 2600, 0.1, " + CHR$(34) + "LP" + CHR$(34), "SOUND.GAIN 1, 0.4"]])
+
+' ---- 14 the example songs ----
+Check("example songs", Ask("LEN(example_names)") >= 5, TRUE)
+wrong = 0
+FOR n = 0 TO Ask("LEN(example_names)") - 1
+    Run("first = ExampleSong(" + STR$(n) + ")")
+    IF NOT Ask("JSON.STRINGIFY$(SongFromData(JSON.PARSE(JSON.STRINGIFY$(SongData(first))))) = JSON.STRINGIFY$(first)") THEN wrong = wrong + 1
+NEXT n
+Check("every example is the same after saving and opening", wrong, 0)
+
+' ---- what sounds ----
+' Renders seconds of what the editor plays now.
+FUNC Heard(seconds)
+    RETURN SOUND.RENDER(CINT(seconds * 44100))
+ENDFUNC
+' The left samples only.
+FUNC Left1(both)
+    RETURN SLICE(RESHAPE(both, [LEN(both) / 2, 2]), 1, 0)
+ENDFUNC
+' The largest difference of two recordings.
+FUNC Apart(a, b)
+    RETURN MAX(ABS(a - b))
+ENDFUNC
+
+Run("speaker$ = `PULL`|OpenSpeaker|StartSong(NewSong(), ``)|trk = 7|song{`tracks`}[7]{`instrument`} = `Flute`|isnew = SetNote(0, 69)|HoldNote(0, 15)|SendSound(7)|PlayAs(`pattern`)")
+DIM tone AS ARRAY = Left1(Heard(1))
+DIM pitch AS DOUBLE = SOUND.PITCHOF(DROP(8820, tone))
+Check("a4 sounds with 440 Hz", ABS(pitch - 440) < 4, TRUE)
+Run("MovePitch(FALSE, 12, 0)|PlayAs(`pattern`)")
+pitch = SOUND.PITCHOF(DROP(8820, Left1(Heard(1))))
+Check("an octave up with 880 Hz", ABS(pitch - 880) < 8, TRUE)
+
+' The first sample louder than a limit, from sample at on.
+FUNC FirstLoud(wave, at, limit)
+    DIM i = at
+    DO WHILE i < LEN(wave) ANDALSO ABS(wave[i]) < limit
+        i = i + 1
+    LOOP
+    RETURN i
+ENDFUNC
+Run("StartSong(NewSong(), ``)|song{`swing`} = 0.33|isnew = ToggleStep(5, 1)|isnew = ToggleStep(5, 5)|Pattern(){`loud`}[5][5] = 50|PlayAs(`pattern`)")
+DIM plucks AS ARRAY = Left1(Heard(1))
+DIM one AS DOUBLE = FirstLoud(plucks, 0, 0.002) / 44100
+Check("a swung step is heard 1.66 steps after the start", ABS(one - 1.66 * 0.125) < 0.004, TRUE)
+DIM ratio AS DOUBLE = MAX(ABS(TAKE(4000, DROP(CINT(5.66 * 5512.5), plucks)))) / MAX(ABS(TAKE(4000, DROP(CINT(1.66 * 5512.5), plucks))))
+Check("a step at half the loudness has half the level", ABS(ratio - 0.5) < 0.06, TRUE)
+
+DIM part AS ARRAY = []
+DIM loudness AS ARRAY = []
+wrong = 0
+FOR n = 0 TO Ask("LEN(example_names)") - 1
+    Run("StartSong(ExampleSong(" + STR$(n) + "), ``)|PlayAs(`song`, 64)")
+    part = Heard(10)
+    PUSH(loudness, SOUND.LOUDNESS(){"integrated"})
+    IF MAX(ABS(part)) > 0.95 ORELSE MIN(SELECT(LAMBDA q -> MAX(ABS(q)), CHUNK(part, 88200))) < 0.02 THEN wrong = wrong + 1
+NEXT n
+Check("no example is silent or clips from its second bar on", wrong, 0)
+Check("the examples are equally loud within 4 LU", MAX(loudness) - MIN(loudness) < 4, TRUE)
+PRINT "loudness of the examples, LUFS: "; SELECT(LAMBDA q -> ROUND(q, 1), loudness)
+
+' The waltz has 24 steps, chords, effects and own settings of the buses.
+' Without its drums: their noise differs from one playing to the next.
+' The second playing is compared: the mixer starts the first one after another
+' song with its slow oscillators at another place.
+Run("first = ExampleSong(3)|first{`tracks`}[0]{`mute`} = TRUE|StartSong(first, ``)|text$ = JSON.STRINGIFY$(SongData(first))|PlayAs(`song`)")
+DIM played AS ARRAY = Heard(12)
+Run("PlayAs(`song`)")
+played = Heard(12)
+DIM program$ AS STRING = Ask("ProgramText$(first, `tune`)")
+program$ = LEFT$(program$, INSTR(program$, "PRINT ""Playing tune"""))
+SOUND.RESET
+EXECUTE REPLACE$(program$, "SOUND.INIT", "SOUND.INIT ""PULL""")
+DIM exported AS ARRAY = Heard(12)
+PRINT "largest difference of the export: "; Apart(played, exported)
+Check("the exported program sounds like the editor", Apart(played, exported) < 0.001, TRUE)
+
+DIM example$ AS STRING = TXTREADER$("wasm/programs/examples/song.jdb")
+example$ = LEFT$(example$, INSTR(example$, "DIM levels = ZEROS"))
+example$ = REPLACE$(REPLACE$(example$, "SCREEN 800, 300, ""Song""", ""), "SOUND.INIT", "SOUND.INIT ""PULL""")
+example$ = REPLACE$(example$, "IF FILE.EXISTS(home$ + ""song.json"") THEN", "")
+SOUND.RESET
+EXECUTE REPLACE$(example$, "TXTREADER$(home$ + ""song.json"")", "text$")
+exported = Heard(12)
+PRINT "largest difference of examples/song.jdb: "; Apart(played, exported)
+Check("so does examples/song.jdb with the saved file", Apart(played, exported) < 0.001, TRUE)
+
+' ---- 12 the WAV file ----
+DIM folder$ AS STRING = MKTEMP$("song")
+Run("home$ = folder$|StartSong(FirstSong(), ``)|StartWav(`.wav`)")
+DIM pieces AS INTEGER = 0
+DO WHILE Ask("TYPEOF(wav)") <> "NONE" ANDALSO pieces < 1000
+    Run("WavPiece")
+    pieces = pieces + 1
+LOOP
+DIM bytes$ AS STRING = BINREADER$(folder$ + ".wav")
+Check("a WAV file of the song and its end", ABS((LEN(bytes$) - 44) / 176400 - 4 * 240 / 118) < 4.2 ANDALSO LEFT$(bytes$, 4) = "RIFF", TRUE)
+Check("written in pieces", pieces > 20, TRUE)
+KILL folder$ + ".wav"
+
+' ---- the exported program of a song that uses nothing new ----
+Run("first = FirstSong()|first{`tracks`}[1]{`mute`} = TRUE")
+program$ = Ask("ProgramText$(first, `tune`)")
+Check("a muted track is left out", INSTR(program$, "sd") < 0, TRUE)
+Check("a used track is there", INSTR(program$, "SOUND.SEQ 4, Track$([" + CHR$(34) + "a1 ~ ~ a1") >= 0, TRUE)
+program$ = REPLACE$(program$, "SOUND.INIT", "SOUND.INIT ""PULL""")
+program$ = REPLACE$(program$, "    SLEEP 20", "    peaks = APPEND(peaks, MAX(SOUND.RENDER(8820)))")
+program$ = REPLACE$(program$, "SOUND.RESET", "ended = SOUND.CYCLE()")
+DIM peaks AS ARRAY = []
+DIM ended AS DOUBLE = 0
+SOUND.RESET
+EXECUTE program$
+Check("it plays four bars and an end", ended > 4.9 ANDALSO ended < 6.2, TRUE)
+Check("every bar sounds", MIN(TAKE(40, peaks)) > 0.05, TRUE)
+Check("it does not start over", MAX(TAKE(-2, peaks)) < 0.02, TRUE)
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

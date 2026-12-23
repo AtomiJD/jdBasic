@@ -1,0 +1,30 @@
+<h3 id="what-a-body-can-see">What a body can see</h3>
+<p>A body reads the globals of its own chunk and writes them <strong>only when the name
+already exists</strong>. An assignment to a name the body has not seen before creates
+a local that is dropped at <code>ENDFUNC</code> / <code>ENDSUB</code>:</p>
+<pre><code class="language-basic">DIM total = 0
+
+SUB Add(n)
+    total = total + n      ' reaches the global: it was declared above
+    carry = n              ' a local; gone at ENDSUB
+ENDSUB
+
+Add(5)
+PRINT total                ' 5
+PRINT TYPEOF(carry)        ' NONE
+</code></pre>
+<p>This is the single most common surprise in jdBasic: a builder <code>SUB</code> that fills
+<code>result = ...</code> without a <code>DIM result</code> above it leaves <code>NONE</code> behind and
+everything downstream reads nothing. Declare every global a body writes, and
+<code>DIM</code> every local the body owns - <code>OPTION &quot;EXPLICIT&quot;</code> makes the second one a
+compile error instead of a silent local.</p>
+<p>A declaration without a value is enough: <code>DIM g AS ARRAY</code> in the main program
+is an empty array <code>[]</code> that every FUNC and SUB of the file reads and writes as
+a whole (<code>g = APPEND(g, n)</code>) or by cell (<code>g[i] = v</code>), on both backends, just as
+<code>DIM g AS ARRAY = []</code> is. The same holds for <code>AS MAP</code> (an empty map <code>{}</code>) and
+for a module's <code>EXPORT DIM name AS ARRAY</code> or <code>AS MAP</code>, which the importing
+program reads and writes as <code>MODULE.name</code>.</p>
+<p><code>STATIC DIM</code> keeps a slot across calls; see <em>STATIC Local Variables</em>.</p>
+<p>A body defined in a dynamic chunk (<code>EXECUTE</code>, an MCP <code>jdb_eval</code>, a REPL line)
+sees only the globals of <strong>that</strong> chunk. Helpers written there take their data
+as parameters.</p>

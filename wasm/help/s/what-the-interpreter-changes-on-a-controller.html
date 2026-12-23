@@ -1,0 +1,15 @@
+<h3 id="what-the-interpreter-changes-on-a-controller">What the interpreter changes on a controller</h3>
+<p>All of these are about memory, none about meaning; a <code>.jdb</code> file that runs on a
+desktop runs on a board until memory runs out.</p>
+<ul>
+<li>A compiled chunk is shrunk to fit and never appended to afterwards; the room
+its vectors kept while doubling measured 22 percent of a loaded program.</li>
+<li>A program is read once, not through a stringstream holding three copies of
+the source.</li>
+<li>The lexer reserves its token vector up front, because a doubling near the
+end needs the old and the new block at once.</li>
+<li>The VM value stack starts at 1024 slots instead of 65536.</li>
+<li><code>INPUT</code> reads a character at a time and echoes, since the board's stdio does
+not echo.</li>
+<li><code>DIR</code> prints name and size only.</li>
+</ul>

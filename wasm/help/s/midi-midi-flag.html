@@ -1,0 +1,225 @@
+<h3 id="midi-midi-flag">MIDI (<code>MIDI</code> flag)</h3>
+<p><code>channel</code> is 0-15. Incoming events are buffered lock-free; drain with <code>MIDI.POLL</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Function</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code id="n-MIDI.PORTS">MIDI.PORTS()</code> -&gt; <code>{ in:[names], out:[names] }</code></td>
+<td>List MIDI ports.</td>
+</tr>
+<tr>
+<td><code id="n-MIDI.OPEN_IN">MIDI.OPEN_IN(portIndex)</code> / <code id="n-MIDI.OPEN_OUT">MIDI.OPEN_OUT(portIndex)</code> -&gt; handle or -1</td>
+<td>Open a port.</td>
+</tr>
+<tr>
+<td><code id="n-MIDI.SEND">MIDI.SEND(handle, status, [data1], [data2])</code> -&gt; bool</td>
+<td>Send a raw message.</td>
+</tr>
+<tr>
+<td><code>MIDI.NOTEON(handle, channel, note, velocity)</code> -&gt; bool</td>
+<td>Note On.</td>
+</tr>
+<tr>
+<td><code>MIDI.NOTEOFF(handle, channel, note)</code> -&gt; bool</td>
+<td>Note Off.</td>
+</tr>
+<tr>
+<td><code>MIDI.CC(handle, channel, cc, value)</code> -&gt; bool</td>
+<td>Control Change.</td>
+</tr>
+<tr>
+<td><code id="n-MIDI.POLL">MIDI.POLL(handle)</code> -&gt; <code>[[status, d1, d2], ...]</code></td>
+<td>Drain incoming events (up to 4096 are kept per port).</td>
+</tr>
+<tr>
+<td><code id="n-MIDI.ROUTE">MIDI.ROUTE(handle, [on], [channel])</code> -&gt; bool</td>
+<td>An input port plays the synth directly: every message goes to the audio thread as it arrives, without the script loop in between. <code>MIDI.POLL</code> still sees the messages. <code>on</code> is TRUE (default), FALSE or <code>&quot;CC&quot;</code>: then only controllers pass, for a port whose pads must not play notes. <code>channel</code> 1-16 moves every routed message to that channel, so a second port whose pads send on the channel of the keys can play its own zone. Needs a sound build.</td>
+</tr>
+<tr>
+<td><code id="n-MIDI.CLOCK">MIDI.CLOCK(handle, mode)</code> -&gt; bool</td>
+<td>MIDI clock out on an output port, 24 ticks per beat in step with the sequencer as it leaves the speaker (<code>SOUND.BPM</code>, <code>SOUND.SEEK</code>), so a drum machine or an arpeggiator plays with the song. <code>mode</code> TRUE or <code>&quot;ON&quot;</code> sends ticks only, <code>&quot;START&quot;</code> also sends Start on the next bar line, <code>&quot;STOP&quot;</code> sends Stop and keeps ticking, FALSE or <code>&quot;OFF&quot;</code> sends Stop and ends the ticks. Needs a sound build.</td>
+</tr>
+<tr>
+<td><code id="n-MIDI.CLOCKIN">MIDI.CLOCKIN(handle)</code> -&gt; <code>{bpm, running, ticks}</code></td>
+<td>The clock an input port receives: <code>bpm</code> from the tick spacing (0 when no tick came for a second), <code>running</code> between Start or Continue and Stop, <code>ticks</code> since the last Start (24 per beat). <code>MIDI.POLL</code> sees Start, Continue and Stop but not the ticks.</td>
+</tr>
+<tr>
+<td><code id="n-MIDI.CLOSE">MIDI.CLOSE(handle)</code></td>
+<td>Close a port.</td>
+</tr>
+</tbody>
+</table>
+<h4 id="playing-the-synth-from-midi">Playing the synth from MIDI</h4>
+<p><code>MIDI.ROUTE</code> and <code>SOUND.MIDIIN</code> feed the same queue. The audio thread plays it at the start of each buffer:</p>
+<ul>
+<li>Note on starts a voice on every zone that holds the key, at the key's velocity (gain = velocity / 127). Note off releases only the voices of that key and channel.</li>
+<li>The sustain pedal (CC 64) holds released keys until it goes up. CC 120 cuts every voice of the channel, CC 123 releases them.</li>
+<li>Pitch bend moves every track of the channel's zones, by 2 semitones at full bend unless the zone sets <code>bend</code>.</li>
+<li>A zone on a kit track (<code>SOUND.KIT</code>) plays drums: each note is a one-shot hit of its General MIDI sound (36 bd, 38 sd, 42 hh, 46 oh, 39 cp ...), at the key's velocity; note off does not stop it. <code>SOUND.PADMAP</code> names other notes.</li>
+<li>The mod wheel (CC 1) drives the <code>mod_vibrato</code> and <code>mod_cutoff</code> of the zones. Every other controller goes to <code>SOUND.CCMAP</code>.</li>
+<li>With the audio device open, a message lands as far into the buffer as it arrived into the last callback period. Every key then waits the same time instead of anywhere between zero and one buffer.</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>Function</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code id="n-SOUND.ZONE">SOUND.ZONE(track, [lo], [hi], [channel], [transpose], [options])</code> -&gt; zone count</td>
+<td>Keys <code>lo</code>..<code>hi</code> (default 0..127) on <code>channel</code> (1-16, default 0 = any) play <code>track</code>, shifted by <code>transpose</code> semitones. Overlapping zones layer. <code>SOUND.ZONE(-1)</code> clears every zone. Without zones every key plays track 0. <code>options</code> is a map, see below.</td>
+</tr>
+<tr>
+<td><code id="n-SOUND.ZONESET">SOUND.ZONESET index, options</code></td>
+<td>New <code>options</code> for zone <code>index</code> (0-based, in the order <code>SOUND.ZONE</code> made them). Options left out keep their values; held keys, a running arp and sounding notes carry on, so a panel or a live edit changes the arp or the chord while it plays.</td>
+</tr>
+<tr>
+<td><code id="n-SOUND.LASTNOTE">SOUND.LASTNOTE()</code> -&gt; map</td>
+<td>The last key played through MIDI input: <code>note</code> (-1 before the first), <code>velocity</code>, <code>channel</code>, and <code>count</code>, the number of keys so far. Waiting for <code>count</code> to grow and then reading <code>note</code> learns a split point.</td>
+</tr>
+<tr>
+<td><code id="n-SOUND.CCMAP">SOUND.CCMAP(cc, track, param$, lo, hi, [curve$], [channel], [pickup])</code> -&gt; mapping count</td>
+<td>Controller <code>cc</code> on <code>channel</code> (default 0 = any) sets <code>param$</code> of <code>track</code> between <code>lo</code> (at 0) and <code>hi</code> (at 127), <code>curve$</code> <code>&quot;LIN&quot;</code> (default) or <code>&quot;EXP&quot;</code> (equal steps per octave, for cutoff and times; <code>lo</code> and <code>hi</code> above 0). The value glides there in about 10 ms, so a knob turn does not crackle. With <code>pickup</code> (default TRUE) a controller only takes over once it passes the present value, so a fader that is not where the sound is does not make it jump. <code>param$</code> takes the names of <code>SOUND.MOD</code>. <code>SOUND.CCMAP(-1)</code> clears every mapping.</td>
+</tr>
+<tr>
+<td><code id="n-SOUND.PADMAP">SOUND.PADMAP track, note, name$</code></td>
+<td>The kit sound a MIDI note plays on a kit track, for pads that send other notes than General MIDI; <code>&quot;&quot;</code> returns the note to its General MIDI drum.</td>
+</tr>
+<tr>
+<td><code id="n-SOUND.PARAM">SOUND.PARAM(track, param$, [value])</code> -&gt; value</td>
+<td>Read a track parameter by the names of <code>SOUND.MOD</code>, or set it first. A value set here stops a <code>SOUND.CCMAP</code> knob still gliding on that parameter. The SYNTHPATCH module (<code>lib/synthpatch.jdb</code>, see <code>lib/synthpatch_lib_readme.md</code>) builds patches, capture and morphing on it.</td>
+</tr>
+<tr>
+<td><code id="n-SOUND.MATRIX">SOUND.MATRIX(source$, track, param$, amount)</code> -&gt; slot count</td>
+<td>A modulation slot: <code>source$</code> moves <code>param$</code> of <code>track</code> around its base value. Cutoff, attack, decay, release and LFORATE move by <code>amount</code> octaves at full source, the rest by <code>amount</code> in their own units; slots on one parameter add up. The base follows every outside write (<code>SOUND.FILTER</code>, <code>SOUND.PARAM</code>, a <code>SOUND.CCMAP</code> knob), so knobs and modulation stack, and <code>SOUND.PARAM</code> reads and sets the base. <code>amount</code> 0 removes the slot; <code>SOUND.MATRIX &quot;OFF&quot;</code> removes them all and returns each parameter to its base. Sources: <code>LFO1</code>, <code>LFO2</code> (-1..1), <code>MODWHEEL</code>, <code>AFTERTOUCH</code>, <code>VELOCITY</code> (of the last key), <code>CC0</code>-<code>CC127</code> (0..1), <code>NOTE</code> (-1..1, 0 at middle C), <code>RANDOM</code> (-1..1, new on every key).</td>
+</tr>
+<tr>
+<td><code id="n-SOUND.MODLFO">SOUND.MODLFO n, rate_hz, [shape$]</code></td>
+<td>Rate and shape of matrix LFO 1 or 2 (the shapes of <code>SOUND.MOD</code>). They run free, at 1 Hz sine and 0.25 Hz triangle until set.</td>
+</tr>
+<tr>
+<td><code id="n-SOUND.MODSRC">SOUND.MODSRC(source$)</code> -&gt; value</td>
+<td>The present value of a matrix source, for meters.</td>
+</tr>
+<tr>
+<td><code id="n-SOUND.MIDIIN">SOUND.MIDIIN(status, [data1], [data2])</code></td>
+<td>Play one raw MIDI message on the synth, the same way a routed port does.</td>
+</tr>
+<tr>
+<td><code id="n-SOUND.MIDISTATS">SOUND.MIDISTATS()</code> -&gt; map</td>
+<td>Latency since the last call, in ms: <code>events</code>, <code>wait_ms</code> / <code>wait_max_ms</code> (arrival until the audio thread took it), <code>offset_ms</code> / <code>offset_max_ms</code> (into the buffer), <code>output_ms</code> (stream plus device), <code>total_ms</code> / <code>total_max_ms</code> (key to speaker).</td>
+</tr>
+</tbody>
+</table>
+<pre><code class="language-basic">SOUND.INIT
+SOUND.VOICE 0, &quot;SAW&quot;, 0.005, 0.2, 0.7, 0.3
+SOUND.VOICE 1, &quot;SQUARE&quot;, 0.01, 0.1, 0.8, 0.2
+SOUND.ZONE 0, 0, 59, 0, -12        ' left hand: bass, an octave down
+SOUND.ZONE 1, 60, 127              ' right hand: lead
+DIM h = MIDI.OPEN_IN(0)
+MIDI.ROUTE(h)
+</code></pre>
+<p>The <code>options</code> of <code>SOUND.ZONE</code>, all optional:</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Default</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>vel_lo</code>, <code>vel_hi</code></td>
+<td>1, 127</td>
+<td>The zone plays only keys struck within this velocity range (velocity split).</td>
+</tr>
+<tr>
+<td><code>bend</code></td>
+<td>2</td>
+<td>Semitones at full pitch bend; 0 ignores the wheel.</td>
+</tr>
+<tr>
+<td><code>sustain</code></td>
+<td>TRUE</td>
+<td>Whether the sustain pedal holds the keys of the zone.</td>
+</tr>
+<tr>
+<td><code>mono</code></td>
+<td>FALSE</td>
+<td>One voice: a new key takes over, and letting go returns to the last key still held.</td>
+</tr>
+<tr>
+<td><code>legato</code></td>
+<td>FALSE</td>
+<td>Mono without restarting the envelope: the voice moves to the new key, gliding over <code>SOUND.GLIDE</code> time.</td>
+</tr>
+<tr>
+<td><code>vel_cutoff</code></td>
+<td>0</td>
+<td>Octaves the filter cutoff closes for the softest key compared with a full one. Needs <code>SOUND.FILTER</code> on the track.</td>
+</tr>
+<tr>
+<td><code>mod_cutoff</code></td>
+<td>0</td>
+<td>Octaves the cutoff opens at full mod wheel (negative closes it).</td>
+</tr>
+<tr>
+<td><code>mod_vibrato</code></td>
+<td>0</td>
+<td>Vibrato depth in semitones at full mod wheel, at 5.5 Hz.</td>
+</tr>
+<tr>
+<td><code>chord</code></td>
+<td>none</td>
+<td>One key plays a chord: an array of semitones above the key (<code>[0, 7, 12]</code>), a name (<code>&quot;maj&quot;</code>, <code>&quot;min&quot;</code>, <code>&quot;dim&quot;</code>, <code>&quot;aug&quot;</code>, <code>&quot;sus2&quot;</code>, <code>&quot;sus4&quot;</code>, <code>&quot;7&quot;</code>, <code>&quot;maj7&quot;</code>, <code>&quot;min7&quot;</code>, <code>&quot;power&quot;</code>, <code>&quot;oct&quot;</code>), or thirds stacked on the track scale (<code>&quot;triad&quot;</code>, <code>&quot;seventh&quot;</code>, <code>&quot;ninth&quot;</code>), which gives the chord of the scale on each key. Key up releases the whole chord. A mono zone takes no chord and no arp.</td>
+</tr>
+<tr>
+<td><code>scale</code></td>
+<td>FALSE</td>
+<td>Scale lock: every note moves to the nearest note of the track scale set with <code>SOUND.SCALE</code> (C major until set); a tie goes down.</td>
+</tr>
+<tr>
+<td><code>arp</code></td>
+<td><code>&quot;off&quot;</code></td>
+<td>Arpeggiator over the held keys (with their chords): <code>&quot;up&quot;</code>, <code>&quot;down&quot;</code>, <code>&quot;updown&quot;</code>, <code>&quot;downup&quot;</code> (the ends once), <code>&quot;random&quot;</code>, <code>&quot;played&quot;</code> (in the order the keys went down). The steps run on the sequencer clock, so they stay on the beat of <code>SOUND.SEQ</code>, <code>SOUND.BPM</code> and <code>MIDI.CLOCK</code>; a first key in the first quarter of a step plays at once, a later one waits for the next step. Each step plays at the velocity of its key.</td>
+</tr>
+<tr>
+<td><code>arp_rate</code></td>
+<td>16</td>
+<td>Steps per cycle (one bar), 1-64, or a note value: <code>&quot;1/8&quot;</code>, <code>&quot;1/16&quot;</code>, <code>&quot;1/8T&quot;</code> (triplets).</td>
+</tr>
+<tr>
+<td><code>arp_octaves</code></td>
+<td>1</td>
+<td>1-4: the notes again one, two or three octaves up.</td>
+</tr>
+<tr>
+<td><code>arp_gate</code></td>
+<td>0.5</td>
+<td>How long each step sounds, as a share of the step (0.05-2).</td>
+</tr>
+<tr>
+<td><code>arp_latch</code></td>
+<td>FALSE</td>
+<td>The arp keeps playing after the keys go up; the next key after a full release starts a new set. The sustain pedal holds released keys in the arp too.</td>
+</tr>
+</tbody>
+</table>
+<pre><code class="language-basic">SOUND.FILTER 1, 1200, 0.3, &quot;LP&quot;
+SOUND.ZONE 0, 0, 47, 0, -12, {&quot;mono&quot;: TRUE, &quot;legato&quot;: TRUE}     ' mono bass
+SOUND.ZONE 1, 48, 127, 0, 0, {&quot;vel_cutoff&quot;: 2, &quot;mod_vibrato&quot;: 0.5}
+SOUND.CCMAP 22, 1, &quot;CUTOFF&quot;, 200, 8000, &quot;EXP&quot;                   ' knob 1
+SOUND.CCMAP 23, 1, &quot;RESONANCE&quot;, 0, 0.9                          ' knob 2
+SOUND.SCALE 1, &quot;A3&quot;, &quot;MINOR&quot;
+SOUND.ZONE 1, 48, 127, 0, 0, {&quot;arp&quot;: &quot;updown&quot;, &quot;arp_rate&quot;: &quot;1/16&quot;, &quot;chord&quot;: &quot;triad&quot;}   ' A minor chords, arpeggiated
+DIM pads = MIDI.OPEN_IN(1)
+MIDI.ROUTE(pads, &quot;CC&quot;)                                          ' knobs only
+</code></pre>

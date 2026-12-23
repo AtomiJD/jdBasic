@@ -79,6 +79,10 @@ void gui_init(SDL_Window* window, SDL_Renderer* renderer, float scale) {
     g_renderer = renderer;
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
+#ifdef __EMSCRIPTEN__
+    // The current folder holds the visitor's files; no imgui.ini goes there.
+    ImGui::GetIO().IniFilename = nullptr;
+#endif
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     ImGui::StyleColorsDark();

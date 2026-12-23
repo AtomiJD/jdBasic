@@ -1,0 +1,23 @@
+<h2 id="constants">Constants</h2>
+<p>The <code>CONST</code> statement declares a named constant whose value cannot be changed after initialization. Constants are always global, even when declared inside a function.</p>
+<p><strong><code>CONST name = expression</code></strong></p>
+<pre><code class="language-basic">CONST MAX_HEALTH = 100
+CONST GREETING$ = &quot;Hello, World!&quot;
+CONST TAX_RATE = 0.19
+CONST GRID_SIZE = 8 * 8
+</code></pre>
+<p>Any attempt to reassign a constant will cause a runtime error:</p>
+<pre><code class="language-basic">CONST SPEED = 5
+SPEED = 10          ' Runtime error: Cannot assign to constant 'SPEED'
+</code></pre>
+<p>Constants are case-insensitive, just like all jdBasic variables:</p>
+<pre><code class="language-basic">CONST myVal = 42
+myval = 99          ' Runtime error: Cannot assign to constant 'MYVAL'
+</code></pre>
+<p>Constants can reference other constants and use any valid expression:</p>
+<pre><code class="language-basic">CONST RADIUS = 10
+CONST AREA = MATH.PI * RADIUS ^ 2
+</code></pre>
+<blockquote>
+<p><strong>Note:</strong> The built-in constants <code>MATH.PI</code>, <code>MATH.E</code>, and <code>VBNEWLINE</code> (see <a href="#built-in-constants">Built-in Constants</a>) are also protected against reassignment using the same mechanism.</p>
+</blockquote>

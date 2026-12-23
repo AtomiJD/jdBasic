@@ -1,0 +1,30 @@
+<h3 id="constructor--destructor-example">Constructor / Destructor example</h3>
+<pre><code class="language-basic">TYPE FileLogger
+    Path  AS STRING
+    Open  AS BOOLEAN
+
+    SUB INIT(p AS STRING)
+        THIS.Path = p
+        THIS.Open = TRUE
+        PRINT &quot;open  &quot; + p
+    ENDSUB
+
+    SUB DISPOSE()
+        IF THIS.Open THEN
+            PRINT &quot;close &quot; + THIS.Path
+            THIS.Open = FALSE
+        ENDIF
+    ENDSUB
+ENDTYPE
+
+SUB use_it()
+    DIM log AS FileLogger(&quot;trace.txt&quot;)
+    PRINT &quot;doing work&quot;
+ENDSUB
+
+use_it()
+' Output:
+'   open  trace.txt
+'   doing work
+'   close trace.txt
+</code></pre>

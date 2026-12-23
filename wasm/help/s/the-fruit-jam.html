@@ -1,0 +1,230 @@
+<h3 id="the-fruit-jam">The Fruit Jam</h3>
+<p>RP2350B with DVI, a USB host port, a TLV320 codec, five addressable LEDs, three
+buttons, an infrared receiver and a card slot. With a monitor and a keyboard it
+is a computer on its own (<code>EDIT</code>, <code>LIST</code>, <code>RUN</code> on the glass); the USB-CDC port
+stays a second console.</p>
+<ul>
+<li><strong>Screen</strong>: 320 by 240, doubled to 640 by 480 at exactly 60 Hz; text 40 by 30
+in an 8 by 8 font. The framebuffer is what the wire reads, so a <code>PSET</code> is
+visible at once; <code>SCREENFLIP</code> is accepted and does nothing.</li>
+<li><strong>Console and drawing</strong> share the framebuffer: <code>GFX.CONSOLE 0</code> takes it for
+the program, <code>GFX.CONSOLE 1</code> gives it back; the prompt keeps running over USB.</li>
+<li><strong>Start page</strong>: chip and clock, free memory, screen and refresh rate, the
+devices on the USB host, the free flash store. Nothing is printed before it.</li>
+<li><strong>Sound</strong> starts on the headphone jack; <code>PLAY.VOLUME</code> starts at 30 of 100.
+<code>BEEP</code>, <code>TONE</code> and <code>PLAY</code> are the same verbs as on every board.</li>
+<li><strong>Keys</strong> repeat when held, after a short pause; Page Up and Page Down move by
+a screen.</li>
+<li><strong>Game controllers</strong>: a DualShock 4 is decoded by its report layout, sticks on
+axes 0 to 3, triggers on 4 and 5. XInput controllers (the Xbox family) are not
+HID and not supported.</li>
+<li><strong>USB host polling</strong> happens from the calls a program already makes, at most
+every half millisecond; without that brake a loop waiting for a key spent a
+fifth of each frame in the stack.</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>Verb</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>DVI.FRAMES</code>, <code>DVI.FRAMEUS</code>, <code>DVI.CLOCK</code></td>
+<td>what the signal is doing</td>
+</tr>
+<tr>
+<td><code>DVI.DIAG$</code></td>
+<td>the scanout registers on one line</td>
+</tr>
+<tr>
+<td><code>DVI.IRQS</code></td>
+<td>scanout interrupts, one per field; more means the command list restarts early</td>
+</tr>
+<tr>
+<td><code>DVI.CACHE$</code></td>
+<td>the scanline cache that feeds the display from PSRAM</td>
+</tr>
+<tr>
+<td><code>DVI.LATE$</code></td>
+<td>frames longer or shorter than the 16.7 ms the signal expects</td>
+</tr>
+<tr>
+<td><code>GFX.PEEK</code></td>
+<td>one pixel read back, which here is the glass as well as the memory</td>
+</tr>
+<tr>
+<td><code>PSRAM.TEST$</code></td>
+<td>writes and reads a pattern at each end of PSRAM: size, mapped address, whether it survived</td>
+</tr>
+<tr>
+<td><code>PSRAM.TORTURE$([rounds])</code></td>
+<td>allocates, fills, verifies and frees pool blocks while scanout and USB host run</td>
+</tr>
+<tr>
+<td><code>BUTTON.GET(n)</code>, <code>BUTTON.COUNT</code></td>
+<td>the three buttons (1 is BOOT, a boot function only while the chip starts); how many</td>
+</tr>
+<tr>
+<td><code>NEOPIXEL.SET(i, r, g, b)</code>, <code>NEOPIXEL.SHOW</code></td>
+<td>sets one of the five LEDs; shows the whole pattern at once</td>
+</tr>
+<tr>
+<td><code>NEOPIXEL.CLEAR</code>, <code>NEOPIXEL.COUNT</code></td>
+<td>clears the LEDs; how many</td>
+</tr>
+<tr>
+<td><code>IR.RAW</code></td>
+<td>the infrared receiver pin level, not a decoded command</td>
+</tr>
+<tr>
+<td><code>SND.OUT(1)</code>, <code>SND.OUT(0)</code></td>
+<td>speaker amplifier; headphone jack (never both)</td>
+</tr>
+<tr>
+<td><code>SND.REG(page, reg)</code></td>
+<td>one codec register</td>
+</tr>
+<tr>
+<td><code>SND.PROBE</code>, <code>SND.STAT</code>, <code>SND.PINS</code></td>
+<td>tell a line carrying nothing from a line nobody hears</td>
+</tr>
+<tr>
+<td><code>USB.KEYBOARDS</code>, <code>USB.DEVICES</code>, <code>USB.KEYS</code>, <code>USB.PENDING</code></td>
+<td>what enumerated and what arrived</td>
+</tr>
+<tr>
+<td><code>KBD.LAYOUT</code>, <code>KBD.LAYOUT(&quot;DE&quot;)</code></td>
+<td>reports the layout; sets it (DE swaps y and z, the digit row and punctuation). US at every power-on, so set it in an <code>AUTORUN</code> program</td>
+</tr>
+<tr>
+<td><code>GFX.KEYSTATE(code)</code></td>
+<td>whether a key is down at this instant, instead of taking one off the queue</td>
+</tr>
+<tr>
+<td><code>JOY.COUNT</code>, <code>JOY.AXIS(id, n)</code>, <code>JOY.BUTTON</code>, <code>JOY.HAT</code>, <code>JOY.NAME$</code></td>
+<td>a USB game controller under the desktop names; axes -1 to 1, the hat as a bitmask</td>
+</tr>
+<tr>
+<td><code>JOY.RAW$(id)</code></td>
+<td>the last raw report as hex, for working out another pad's layout</td>
+</tr>
+<tr>
+<td><code>USB.TIME$</code></td>
+<td>what the host stack costs: calls, calls over 4 ms, worst, mean</td>
+</tr>
+<tr>
+<td><code>USB.DIAG$</code></td>
+<td>enumerated devices with vendor and product ids</td>
+</tr>
+<tr>
+<td><code>ESP.PROBE$</code>, <code>ESP.FW$</code>, <code>ESP.RESET</code></td>
+<td>radio firmware report; version; restart the radio</td>
+</tr>
+</tbody>
+</table>
+<h4 id="radio">Radio</h4>
+<ul>
+<li>The radio is an ESP32-C6 on its own SPI bus with Adafruit's nina firmware,
+which runs the TCP/IP stack itself; there is no lwIP on this board. The first
+command of a session holds the select line high through reset, so the first
+use costs about a second.</li>
+<li><code>WIFI.CONNECT</code>, <code>WIFI.AUTO</code> (ssid and password from <code>/wifi.txt</code>),
+<code>WIFI.STATUS</code> (3 is a live connection), <code>WIFI.IP$</code>, <code>WIFI.MAC$</code>, <code>WIFI.SCAN</code>
+(a row per network: name, signal, channel, open), <code>WIFI.OFF</code>, <code>HTTP.GET$</code>,
+<code>HTTP.POST$</code>, <code>HTTP.STATUS</code> and <code>NTP.SYNC</code> are the verbs of every other
+board. The time comes from the radio's own clock once it is online.</li>
+<li><code>ESP.RESET</code> shares its reset line with the codec, so the codec registers are
+reprogrammed on the way back; the sound engine keeps running.</li>
+</ul>
+<h4 id="console-colours-and-graphics-characters">Console colours and graphics characters</h4>
+<p>These work on every board with a console.</p>
+<ul>
+<li><strong>Colour escapes</strong>, per character cell: <code>ESC[3xm</code> and <code>ESC[9xm</code> set the ink,
+<code>ESC[4xm</code> and <code>ESC[10xm</code> the paper, <code>ESC[7m</code> swaps them, <code>ESC[27m</code> swaps
+back, <code>ESC[0m</code> restores the defaults. <code>PRINT CHR$(27) + &quot;[97;44m&quot; + &quot; menu &quot; +
+CHR$(27) + &quot;[0m&quot;</code> is a white-on-blue bar. The Fruit Jam maps the sixteen
+colours onto RGB332, the PicoCalc and the ES3C28P onto their palettes.</li>
+<li><strong>Graphics characters</strong>: <code>CHR$(n)</code> for n from 152 to 237 in <code>PRINT</code> and
+<code>TEXT</code>, on the panel boards and over DVI. <code>embedded/pico/demos/petscii.jdb</code>
+prints them with their numbers; 238 upwards is empty.</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>Codes</th>
+<th>Characters</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>152-159</td>
+<td>a line across, one code per row</td>
+</tr>
+<tr>
+<td>160-167</td>
+<td>a line down, one code per column</td>
+</tr>
+<tr>
+<td>168-175</td>
+<td>a bar growing up in eighths; a bar chart is <code>CHR$(167 + height)</code></td>
+</tr>
+<tr>
+<td>176-183</td>
+<td>a bar growing right</td>
+</tr>
+<tr>
+<td>184-191</td>
+<td>a bar growing down</td>
+</tr>
+<tr>
+<td>192-199</td>
+<td>a bar growing left</td>
+</tr>
+<tr>
+<td>200-210</td>
+<td>box pieces: corners, tees and the cross, meeting across cell edges</td>
+</tr>
+<tr>
+<td>211-214</td>
+<td>rounded corners</td>
+</tr>
+<tr>
+<td>215-217</td>
+<td>diagonals</td>
+</tr>
+<tr>
+<td>218-221</td>
+<td>shades</td>
+</tr>
+<tr>
+<td>222-225</td>
+<td>the four card suits</td>
+</tr>
+<tr>
+<td>226-229</td>
+<td>a ball, a circle, a plus, a pi</td>
+</tr>
+<tr>
+<td>230-233</td>
+<td>arrows</td>
+</tr>
+<tr>
+<td>234-237</td>
+<td>wedges</td>
+</tr>
+</tbody>
+</table>
+<h4 id="the-markdown-bulletin-board">The markdown bulletin board</h4>
+<ul>
+<li><code>jdb/demos/web/mdbbs.jdb</code> serves markdown: the file to a client that renders
+it, HTML to one that does not. <code>embedded/pico/demos/bbs.jdb</code> is the board
+reader: 40 by 20, links numbered, a number follows one. It is line based, so
+it works on a serial line and before a USB keyboard enumerates. A link to a
+program downloads it into the flash store under its own name.</li>
+<li>Pages may colour a run with <code>{cyan}text{/}</code>; the end of a line ends it. The
+names are red, green, yellow, blue, magenta, cyan, white, gray and orange. The
+HTML side makes spans, the board side escapes that take no columns, so
+wrapping measures what is visible.</li>
+</ul>

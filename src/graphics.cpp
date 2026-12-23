@@ -14,6 +14,7 @@
 #include <SDL_mixer.h>
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
+#include "wasm_host.h"
 #endif
 #include <cmath>
 #include <map>
@@ -226,6 +227,26 @@ void gfx_push_event(const SDL_Event& ev) {
     }
     g_pending_sdl_events.push_back(copy);
 }
+#ifdef __EMSCRIPTEN__
+// Drops keys, text and mouse events a program left unread; the next program
+// in the page would get them as its own.
+void gfx_drop_events() {
+    SDL_FlushEvents(SDL_EVENT_KEY_DOWN, SDL_EVENT_MOUSE_WHEEL);
+    std::lock_guard<std::mutex> guard(g_event_lock);
+    g_pending_sdl_events.clear();
+    g_pending_text.clear();
+}
+
+// A picture without an alpha channel, such as a JPG, as RGBA. WebGL has no
+// texture format for it, and what SDL picks in its place comes out transparent.
+SDL_Surface* gfx_with_alpha(SDL_Surface* surface) {
+    if (SDL_ISPIXELFORMAT_ALPHA(surface->format) || SDL_ISPIXELFORMAT_INDEXED(surface->format)) return surface;
+    SDL_Surface* rgba = SDL_ConvertSurface(surface, SDL_PIXELFORMAT_RGBA32);
+    if (!rgba) return surface;
+    SDL_DestroySurface(surface);
+    return rgba;
+}
+#endif
 // Puts an event of a tape frame into the queue of the handlers and makes it
 // part of what the state readers answer.
 void gfx_tape_hand_out(const SDL_Event& ev) {
@@ -1005,7 +1026,7 @@ void register_graphics_builtins(VM& vm) {
         // Hand a turn to the browser so it composites the freshly presented
         // frame to the canvas. A tight draw/SCREENFLIP loop with no SLEEP would
         // otherwise never let the page paint or deliver input.
-        emscripten_sleep(0);
+        wasm_sleep(0);
 #endif
 #ifdef IMGUI
         gui_new_frame();
@@ -1830,8 +1851,8 @@ void register_graphics_builtins(VM& vm) {
     vm.register_native("GFX.DELAY", 1, 1, [](const std::vector<Value>& args) -> Value {
 #ifdef __EMSCRIPTEN__
         // SDL_Delay busy-waits without handing control back to the browser;
-        // emscripten_sleep yields so the page composites and stays responsive.
-        emscripten_sleep((unsigned)args[0].to_int());
+        // wasm_wait yields so the page composites and stays responsive.
+        wasm_wait((int)args[0].to_int());
 #else
         SDL_Delay((Uint32)args[0].to_int());
 #endif
@@ -1859,6 +1880,9 @@ void register_graphics_builtins(VM& vm) {
         if (!surface)
             throw jdError(ErrCode::RUNTIME_ERROR,
                 std::string("IMG_Load failed: ") + SDL_GetError());
+#ifdef __EMSCRIPTEN__
+        surface = gfx_with_alpha(surface);
+#endif
 
         SDL_Texture* tex = SDL_CreateTextureFromSurface(g_renderer, surface);
         SDL_DestroySurface(surface);
@@ -1924,6 +1948,15 @@ void register_graphics_builtins(VM& vm) {
 
         float tex_w, tex_h;
         SDL_GetTextureSize(ts_it->second, &tex_w, &tex_h);
+
+        // TILEMAP.DRAW divides by the number of tiles in a row of the image.
+        if (tw < 1 || th < 1)
+            throw jdError(ErrCode::RUNTIME_ERROR, "TILEMAP.CREATE: a tile is at least 1 x 1 pixels, not " +
+                std::to_string(tw) + " x " + std::to_string(th));
+        if (tex_w < (float)tw || tex_h < (float)th)
+            throw jdError(ErrCode::RUNTIME_ERROR, "TILEMAP.CREATE: the tileset image (" +
+                std::to_string((int)tex_w) + " x " + std::to_string((int)tex_h) + ") is smaller than one tile (" +
+                std::to_string(tw) + " x " + std::to_string(th) + ")");
 
         Tilemap tm;
         tm.tileset_id = ts_id;

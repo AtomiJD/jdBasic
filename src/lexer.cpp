@@ -205,7 +205,15 @@ Token Lexer::scan() {
             advance();
             if (!last_was_newline) {
                 last_was_newline = true;
+#ifdef __EMSCRIPTEN__
+                // The end of a line belongs to that line, not to the next: the
+                // page marks the line of "got '\n'" in its editor.
+                Token end = make_token(TokenType::NEWLINE, "\\n");
+                end.line = line - 1;
+                return end;
+#else
                 return make_token(TokenType::NEWLINE, "\\n");
+#endif
             }
             continue;
         }

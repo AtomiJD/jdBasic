@@ -1,0 +1,53 @@
+<h3 id="what-differs">What differs</h3>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>RP2350</th>
+<th>ESP32-S3</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>free at a bare prompt</td>
+<td>351720 on a PicoCalc, 209912 on a Fruit Jam</td>
+<td>229615, with 8 MB of PSRAM beside it</td>
+</tr>
+<tr>
+<td>arrays beyond that</td>
+<td>8 MB of PSRAM on the Fruit Jam, none on the PicoCalc</td>
+<td>8 MB of PSRAM</td>
+</tr>
+<tr>
+<td><code>ADC.READ</code> takes</td>
+<td>the channel</td>
+<td>the pin, GPIO 1 to 10</td>
+</tr>
+<tr>
+<td>I2C speed belongs to</td>
+<td>the bus</td>
+<td>the device, so it is named at the transfer</td>
+</tr>
+<tr>
+<td>PIO</td>
+<td>yes, <code>PIO.LOAD</code> and friends</td>
+<td>no; RMT and I2S are the nearest things</td>
+</tr>
+<tr>
+<td>radio</td>
+<td>on a W part, and on the Fruit Jam through its ESP32-C6</td>
+<td>always, and it can be an access point</td>
+</tr>
+<tr>
+<td>working directory</td>
+<td>yes, <code>CD</code></td>
+<td>no; IDF has none, so there is no <code>CD</code></td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>Reserved pins (ESP32-S3)</strong>: GPIO 26 to 32 carry the SPI flash, 33 to 37
+the octal PSRAM, 43 and 44 the console. Writing one takes the board down
+without a diagnostic, so every verb refuses them by name. <code>PIN.FREE</code> lists
+the pins left.</li>
+</ul>

@@ -1,0 +1,43 @@
+<h3 id="the-picocalc">The PicoCalc</h3>
+<p>RP2350 with a 320 by 320 panel, its own keyboard and an SD card at <code>/sd</code>; text
+is 40 by 40. Drawing goes straight to the panel.</p>
+<table>
+<thead>
+<tr>
+<th>Verb</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>GFX.BUFFER(x, y, w, h)</code></td>
+<td>holds one rectangle in memory, sixteen colours at four bits a pixel, so <code>SCREENFLIP</code> sends only what changed</td>
+</tr>
+<tr>
+<td><code>GFX.BUFFER(0)</code>, <code>GFX.BUFFERED</code></td>
+<td>frees it; whether one is held</td>
+</tr>
+<tr>
+<td><code>GFX.CONSOLE 0</code>, <code>GFX.CONSOLE 1</code></td>
+<td>keeps the console off the panel while a program draws; puts it back</td>
+</tr>
+<tr>
+<td><code>LCD.ROW$(y)</code></td>
+<td>one row of the text console as it stands on the glass</td>
+</tr>
+<tr>
+<td><code>LCD.STAT$</code></td>
+<td>the scroll offset and the cursor position</td>
+</tr>
+<tr>
+<td><code>LCD.TAPARM</code>, <code>LCD.TAP$</code></td>
+<td>arms the display bus; the bytes it last carried</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>Buffering</strong>: a whole screen does not fit beside a program; buffer the strip
+that moves, and check <code>SYS.LARGEST</code> before <code>GFX.BUFFER</code>.</li>
+<li><strong>Key codes</strong>: ESC is 177, the arrows are 180 to 183; <code>keycode.jdb</code> in the
+demos prints what a key sends.</li>
+</ul>

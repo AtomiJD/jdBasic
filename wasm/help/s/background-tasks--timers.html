@@ -1,0 +1,6 @@
+<h3 id="background-tasks--timers">Background Tasks &amp; Timers</h3>
+<ul>
+<li><strong><code id="n-RECUR">RECUR(interval_ms, code_string$) -&gt; task_id</code></strong>: Starts a recursive background task that evaluates and executes a string of jdBasic code every <code>interval_ms</code> milliseconds. Returns an integer <code>task_id</code>.</li>
+<li><strong><code id="n-CLEAR_RECUR">CLEAR_RECUR(task_id)</code></strong>: Stops and removes an active recursive background task by its ID.</li>
+<li><strong><code id="n-LIST_RECUR">LIST_RECUR() -&gt; array</code></strong>: Returns a list of all currently active recurring tasks with their <code>id</code>, <code>interval_ms</code> and <code>code</code>.</li>
+</ul>

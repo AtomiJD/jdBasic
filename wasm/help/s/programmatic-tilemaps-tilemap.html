@@ -1,0 +1,10 @@
+<h4 id="programmatic-tilemaps-tilemap">Programmatic Tilemaps (<code>TILEMAP.*</code>)</h4>
+<p>Build a tilemap in code from a 2D array of tile ids, drawn from a tileset image. Use this when you generate levels at runtime instead of loading a Tiled file.</p>
+<ul>
+<li><strong><code id="n-TILEMAP.CREATE">TILEMAP.CREATE(name$, tileset_image_id, data, tile_w, tile_h)</code></strong>: Creates a named tilemap from a 2D array of 1-based tile ids (<code>0</code> = empty) using a tileset image loaded via <code>GFX.LOADIMAGE</code>.</li>
+<li><strong><code id="n-TILEMAP.DRAW">TILEMAP.DRAW(name$, [cam_x], [cam_y])</code></strong>: Draws the tilemap; uses the global camera offset when none is given.</li>
+<li><strong><code id="n-TILEMAP.GET">TILEMAP.GET(name$, col, row) -&gt; tile_id</code></strong> / <strong><code id="n-TILEMAP.SET">TILEMAP.SET(name$, col, row, tile_id)</code></strong>: Reads/writes a single cell (out-of-range reads return <code>0</code>).</li>
+<li><strong><code id="n-TILEMAP.TILE_AT">TILEMAP.TILE_AT(name$, pixel_x, pixel_y) -&gt; tile_id</code></strong>: Returns the tile id at a pixel position (<code>0</code> if out of range).</li>
+<li><strong><code id="n-TILEMAP.SIZE">TILEMAP.SIZE(name$) -&gt; [cols, rows]</code></strong>: Returns the grid dimensions.</li>
+<li><strong><code id="n-TILEMAP.COLLIDES">TILEMAP.COLLIDES(sprite_id, name$) -&gt; boolean</code></strong>: Returns <code>TRUE</code> if the sprite's bounding box overlaps any non-empty tile.</li>
+</ul>

@@ -1,0 +1,62 @@
+<h3 id="live-monitor-miniaudio-flag">Live monitor (<code>MINIAUDIO</code> flag)</h3>
+<p>Duplex device: input -&gt; gain -&gt; FX chain -&gt; output, in a lock-free audio callback.
+Use headphones with a line/instrument input (mic -&gt; speakers howls).</p>
+<table>
+<thead>
+<tr>
+<th>Function</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code id="n-MON.DEVICES">MON.DEVICES()</code> -&gt; <code>{ playback:[names], capture:[names] }</code></td>
+<td>List devices.</td>
+</tr>
+<tr>
+<td><code>MON.BACKEND$()</code> -&gt; string</td>
+<td>Backend in use (WASAPI / CoreAudio / ALSA).</td>
+</tr>
+<tr>
+<td><code id="n-MON.START">MON.START([captureIdx], [playbackIdx])</code> -&gt; bool</td>
+<td>Start monitoring (defaults = system devices).</td>
+</tr>
+<tr>
+<td><code id="n-MON.STOP">MON.STOP()</code> / <code id="n-MON.RUNNING">MON.RUNNING()</code> -&gt; bool</td>
+<td>Stop / query.</td>
+</tr>
+<tr>
+<td><code id="n-MON.SYNTH">MON.SYNTH([frames], [playbackIdx], [exclusive])</code> -&gt; ms or -1</td>
+<td>Plays the synth of <code>SOUND.INIT &quot;PULL&quot;</code> on a playback device with buffers of <code>frames</code> (default 128), instead of the SDL device. <code>playbackIdx</code> -1 (default) is the default device. <code>exclusive</code> = TRUE takes the device alone: on Windows key-to-speaker drops from 20 ms to under 10 ms, but other programs are silent on that device meanwhile. Returns the output latency; -1 when the device does not open or <code>SOUND.INIT</code> opened its own. <code>MON.SYNTH(0)</code> stops it. Needs <code>SOUND</code> too.</td>
+</tr>
+<tr>
+<td><code id="n-MON.SYNTHIN">MON.SYNTHIN([frames], [captureIdx])</code> -&gt; ms or -1</td>
+<td>Opens a capture device (<code>captureIdx</code> into the capture list of <code>MON.DEVICES()</code>, -1 the default) with periods of <code>frames</code> (default 128, at most 8192) and feeds it as mono at 44.1 kHz to the synth's live input, for <code>SOUND.VOCODER track, &quot;INPUT&quot;</code>: talk into the microphone while playing. Returns the capture latency; -1 when the device does not open. <code>MON.SYNTHIN(0)</code> closes it. Runs beside <code>MON.SYNTH</code> and <code>WAV.RECSTART</code>. Needs <code>SOUND</code> too.</td>
+</tr>
+<tr>
+<td><code id="n-MON.GAIN">MON.GAIN(g)</code></td>
+<td>Output gain (lock-free).</td>
+</tr>
+<tr>
+<td><code id="n-MON.FX">MON.FX(chain)</code></td>
+<td>Route the monitor through a chain (0 = bypass; cabinet skipped live).</td>
+</tr>
+<tr>
+<td><code id="n-MON.LEVEL">MON.LEVEL()</code> -&gt; <code>{ in, out }</code></td>
+<td>Decaying peak levels for a VU meter.</td>
+</tr>
+<tr>
+<td><code id="n-MON.SCOPE">MON.SCOPE([count=1024])</code> -&gt; [floats]</td>
+<td>Last output samples for an oscilloscope / FFT spectrum.</td>
+</tr>
+<tr>
+<td><code id="n-MON.PITCH">MON.PITCH()</code> -&gt; Hz</td>
+<td>Detected fundamental of the dry input (autocorrelation), 0 if none.</td>
+</tr>
+<tr>
+<td><code id="n-MON.RECSTART">MON.RECSTART()</code> -&gt; bool / <code id="n-MON.RECSTOP">MON.RECSTOP(path$)</code> -&gt; seconds / <code id="n-MON.RECLEN">MON.RECLEN()</code> -&gt; seconds</td>
+<td>Record the wet output to a WAV while monitoring.</td>
+</tr>
+</tbody>
+</table>
+<p>The full ImGui pedalboard built on these is <code>jdb/demos/audio/fx_rack.jdb</code>.</p>

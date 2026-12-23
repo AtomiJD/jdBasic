@@ -1,0 +1,86 @@
+<h3 id="rag-retrieval-augmented-generation">RAG (Retrieval Augmented Generation)</h3>
+<p>The <code>RAG_*</code> family builds a chunked document store, computes embeddings for
+each chunk, and lets the LLM answer questions grounded in the retrieved
+context. Dense or TF-IDF modes are supported, as is an optional HNSW index
+for fast approximate search on large corpora.</p>
+<h4 id="creating-a-store">Creating a store</h4>
+<ul>
+<li><strong><code id="n-AI.RAG_CREATE">AI.RAG_CREATE(llm_id, [chunk_size=500], [overlap=50], [embed_llm_id=0]) -&gt; rag_id</code></strong>
+<code>llm_id</code> is used for answer generation. If <code>embed_llm_id</code> is provided and
+points to an <code>AI.LOAD_EMBEDDINGS</code> model, the store runs in <strong>dense mode</strong>;
+otherwise it falls back to TF-IDF.</li>
+<li><strong><code id="n-AI.RAG_INFO">AI.RAG_INFO(rag_id) -&gt; object</code></strong>
+Returns statistics including <code>chunks</code>, <code>num_labels</code>, <code>mode</code>
+(<code>&quot;dense&quot;</code>/<code>&quot;tfidf&quot;</code>), <code>embed_dim</code>, <code>chunk_size</code>, <code>index</code>
+(<code>&quot;linear&quot;</code>/<code>&quot;hnsw&quot;</code>/<code>&quot;hnsw_stale&quot;</code>).</li>
+<li><strong><code id="n-AI.RAG_CLEAR">AI.RAG_CLEAR(rag_id)</code></strong>: empties the store.</li>
+<li><strong><code id="n-AI.RAG_FREE">AI.RAG_FREE(rag_id)</code></strong>: destroys the store.</li>
+</ul>
+<h4 id="adding-content">Adding content</h4>
+<ul>
+<li><strong><code id="n-AI.RAG_ADD">AI.RAG_ADD(rag_id, text$, [source$=&quot;inline&quot;]) -&gt; chunks</code></strong>
+Adds a single text, splitting it into overlapping chunks. <code>source$</code> is
+stored with each chunk as an attribution label.</li>
+<li><strong><code id="n-AI.RAG_ADD_FILE">AI.RAG_ADD_FILE(rag_id, filepath$) -&gt; chunks</code></strong>
+Loads a file and adds its contents. Files with a <code>.pdf</code> extension are
+automatically parsed with the built-in PDF extractor (supports
+FlateDecode-compressed streams).</li>
+<li><strong><code id="n-AI.RAG_ADD_DIR">AI.RAG_ADD_DIR(rag_id, dirpath$, [pattern$], [recursive=1]) -&gt; stats</code></strong>
+Indexes a whole directory. <code>pattern$</code> is a simple glob like <code>*.txt</code> or
+<code>*.{md,txt,pdf,cpp,h}</code>; if omitted, a default list of text file
+extensions plus <code>.pdf</code> is used. Returns
+<code>{files_added, files_failed, total_chunks}</code>.</li>
+</ul>
+<h4 id="searching-and-querying">Searching and querying</h4>
+<ul>
+<li><strong><code id="n-AI.RAG_SEARCH">AI.RAG_SEARCH(rag_id, query$, [top_k=3]) -&gt; array</code></strong>
+Raw similarity search. Returns <code>[{score, text, source, index}, ...]</code>.</li>
+<li><strong><code id="n-AI.RAG_QUERY$">AI.RAG_QUERY$(rag_id, question$, [top_k=3]) -&gt; answer$</code></strong>
+Full pipeline: search + build prompt + generate. The system prompt is
+taken from the LLM's <code>system</code> setting (via <code>AI.SET</code>); if unset, a minimal
+neutral default is used.</li>
+<li><strong><code id="n-AI.RAG_QUERY_FULL">AI.RAG_QUERY_FULL(rag_id, question$, [top_k=3]) -&gt; object</code></strong>
+Like <code>AI.RAG_QUERY$</code> but returns <code>{answer, sources}</code> where <code>sources</code> is the
+list of chunks used (with their <code>score</code>, <code>source</code>, <code>text</code>, <code>index</code>).</li>
+<li><strong><code id="n-AI.RAG_QUERY_STREAM$">AI.RAG_QUERY_STREAM$(rag_id, question$, callback, [top_k=3]) -&gt; answer$</code></strong>
+Streaming variant: tokens are delivered to the callback as they are
+generated.</li>
+</ul>
+<h4 id="hnsw-fast-index">HNSW fast index</h4>
+<p>For large corpora (&gt;10k chunks) build an HNSW index once, then all searches
+become approximate-but-fast.</p>
+<ul>
+<li><strong><code id="n-AI.RAG_BUILD_INDEX">AI.RAG_BUILD_INDEX(rag_id, [M=16], [ef_construction=200])</code></strong>
+Builds the index from the currently stored chunks. Requires dense mode.
+New chunks added afterwards invalidate the index (shown as <code>hnsw_stale</code>);
+call again to rebuild.</li>
+</ul>
+<h4 id="persistence">Persistence</h4>
+<p>Indexes are serialized to a single binary file (magic <code>JRAG</code>). The optional
+HNSW graph is saved too, so a restart doesn't need to rebuild it.</p>
+<ul>
+<li><strong><code id="n-AI.RAG_SAVE">AI.RAG_SAVE(rag_id, path$)</code></strong>: writes the store to disk.</li>
+<li><strong><code id="n-AI.RAG_LOAD">AI.RAG_LOAD(path$, [llm_id], [embed_llm_id]) -&gt; rag_id</code></strong>
+Loads a previously saved store. For dense indexes, the <code>embed_llm_id</code>
+must point to the same kind of embedding model used at save time.</li>
+</ul>
+<h5 id="example-rag-over-a-directory">Example: RAG over a directory</h5>
+<pre><code class="language-basic">llm = AI.LOAD_LLM(&quot;models/Phi-3-mini-4k-instruct-q4.gguf&quot;)
+emb = AI.LOAD_EMBEDDINGS(&quot;models/bge-m3-Q4_K_M.gguf&quot;, 2048, 99)
+
+AI.SET llm, &quot;system&quot;, &quot;You are an expert on the jdBasic source code.&quot;
+
+rag = AI.RAG_CREATE(llm, 500, 50, emb)
+AI.RAG_ADD_DIR rag, &quot;src&quot;, &quot;*.{cpp,h}&quot;, 1
+AI.RAG_BUILD_INDEX rag
+
+' Query with sources
+DIM r = AI.RAG_QUERY_FULL(rag, &quot;How does the HALT opcode work?&quot;)
+PRINT r{&quot;answer&quot;}
+FOR i = 0 TO LEN(r{&quot;sources&quot;}) - 1
+  PRINT &quot;  - &quot;; r{&quot;sources&quot;}[i]{&quot;source&quot;}; &quot; (&quot;; r{&quot;sources&quot;}[i]{&quot;score&quot;}; &quot;)&quot;
+NEXT i
+
+' Persist for next run
+AI.RAG_SAVE rag, &quot;src_index.idx&quot;
+</code></pre>

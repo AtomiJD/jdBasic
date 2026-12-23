@@ -7,6 +7,7 @@
 #include <SDL3_image/SDL_image.h>
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
+#include "wasm_host.h"
 #endif
 
 #define NOMINMAX
@@ -693,6 +694,11 @@ void register_opengl_builtins(VM& vm) {
         if (g_picture.width > 0) show_picture();
         SDL_GL_SwapWindow(g_gl_window);
         if (g_picture.width > 0) glBindFramebuffer(GL_FRAMEBUFFER, g_picture.framebuffer);
+#ifdef __EMSCRIPTEN__
+        // The frame is complete here, so a loop that never sleeps gives the
+        // page its turn between two frames.
+        wasm_turn_after(30);
+#endif
         return Value::make_none();
     });
 

@@ -2896,32 +2896,90 @@ int main(int argc, char* argv[]) {
 #include <emscripten.h>
 #include <streambuf>
 
-// Ship raw stdout bytes straight to the page terminal. xterm decodes UTF-8
-// itself (correctly across chunk boundaries), so this avoids Emscripten's
-// per-line string decode that mangles CHR$ high bytes and split multi-byte
-// runes. It also flushes immediately, so PRINT without a trailing newline
-// (e.g. a prompt) shows up right away.
+#include "wasm_host.h"
+
+// Ship raw stdout bytes straight to the page terminal. The page decodes them
+// (UTF-8 where it is valid, Latin-1 for any other byte), so CHR$ high bytes
+// and runes split over two writes both arrive. It also flushes immediately,
+// so PRINT without a trailing newline (e.g. a prompt) shows up right away.
 // ptr is passed as a plain number (uintptr_t), NOT const char*, so EM_JS does
 // not try to UTF8-stringify it - we want the raw bytes.
 EM_JS(void, jdb_term_write_bytes, (uintptr_t ptr, int len), {
     if (Module.jdbTermWrite) Module.jdbTermWrite(HEAPU8.slice(ptr, ptr + len));
 });
+static char g_term_last = '\n';   // the last byte the terminal got
 struct TermBuf : std::streambuf {
     int overflow(int c) override {
-        if (c != EOF) { char ch = (char)c; jdb_term_write_bytes((uintptr_t)&ch, 1); }
+        if (c != EOF) { char ch = (char)c; xsputn(&ch, 1); }
         return c;
     }
     std::streamsize xsputn(const char* s, std::streamsize n) override {
-        jdb_term_write_bytes((uintptr_t)s, (int)n); return n;
+        if (n > 0) {
+            g_term_last = s[n - 1];
+            jdb_term_write_bytes((uintptr_t)s, (int)n);
+        }
+        return n;
     }
 };
+
+// Hands an error of a run to the page, which marks the line in the editor.
+// line is 0 when it is not known; file is empty for the program itself.
+EM_JS(void, jdb_report_error, (const char* message, int line, const char* file), {
+    if (Module.jdbOnError) Module.jdbOnError(UTF8ToString(message), line, UTF8ToString(file));
+});
+
+// The page asked for the stop: one line that says where the program was, on a
+// row of its own, with the colors and the cursor as at the start.
+void wasm_print_break(const std::string& text) {
+    std::cout << (g_term_last == '\n' ? "" : "\r\n")
+              << "\033[0m\033[?25h" << text << "\r\n";
+    std::cout.flush();
+}
+
+// The lexer, the parser and the compiler name the line in their text only:
+// "Line 4: ..." or "... at line 4 ...", for a module with "name.jdb: " before
+// it. 0 when there is none.
+static int line_in_message(const std::string& msg) {
+    size_t at = msg.find(": Line ");
+    if (msg.compare(0, 5, "Line ") == 0) at = 5;
+    else if (at != std::string::npos) at += 7;
+    else {
+        at = msg.find("at line ");
+        if (at == std::string::npos) return 0;
+        at += 8;
+    }
+    int line = 0;
+    while (at < msg.size() && std::isdigit((unsigned char)msg[at]) && line < 10000000)
+        line = line * 10 + (msg[at++] - '0');
+    return line;
+}
 
 // One persistent VM for the whole page session, so state (vars, FUNCs, the
 // SQLite handle, ...) survives across run / REPL calls - like the desktop REPL.
 static VM* g_wasm_vm = nullptr;
 
+// True while a run is on the stack, also while it has given the thread away.
+static bool g_wasm_running = false;
+
 static void wasm_init_vm() {
-    if (g_wasm_vm) { delete g_wasm_vm; g_wasm_vm = nullptr; }
+    if (g_wasm_vm) {
+        // What the program left open or playing outlives the VM otherwise.
+#ifdef GFX
+        sound_shutdown();
+        extern void gfx_drop_events();
+        gfx_drop_events();
+#endif
+#ifdef SQLITE
+        extern void sql_close_all();
+        sql_close_all();
+#endif
+#ifdef OPENGL
+        extern void tape_reset(VM* who);
+        tape_reset(g_wasm_vm);
+#endif
+        delete g_wasm_vm;
+        g_wasm_vm = nullptr;
+    }
     g_wasm_vm = new VM();
     setup_dynamic_code(*g_wasm_vm);
     register_console_builtins(*g_wasm_vm, /*ansi_color=*/true);
@@ -2934,23 +2992,44 @@ extern "C" {
 
 // Run a chunk of jdBasic source on the persistent VM. Output goes to stdout,
 // which Emscripten routes to Module.print -> xterm. Errors print in red.
+// fresh: start with a new VM, without the variables, functions, TYPEs and
+// open resources of the run before.
 EMSCRIPTEN_KEEPALIVE
-void jdb_run(const char* src) {
-    if (!g_wasm_vm) wasm_init_vm();
+void jdb_run(const char* src, int fresh) {
+    if (g_wasm_running) return;
+    g_wasm_running = true;
+    g_wasm_break = false;
+    if (fresh || !g_wasm_vm) wasm_init_vm();
     try {
         run_on_vm(*g_wasm_vm, std::string(src ? src : ""));
     } catch (const jdError& e) {
-        std::cout << "\033[31mError #" << (int)e.code << ": " << e.what();
-        if (e.line > 0) {
-            std::cout << " at line " << e.line;
-            if (!e.file.empty()) std::cout << " of " << e.file;
+        // A builtin that was in the middle of its work when the stop came may
+        // fail on what it gets back; that is no error of the program.
+        if (!g_wasm_break) {
+            std::cout << "\033[31mError #" << (int)e.code << ": " << e.what();
+            if (e.line > 0) {
+                std::cout << " at line " << e.line;
+                if (!e.file.empty()) std::cout << " of " << e.file;
+            }
+            std::cout << "\033[0m\r\n";
+            std::cout.flush();
+            jdb_report_error(e.what(), e.line > 0 ? e.line : line_in_message(e.what()), e.file.c_str());
         }
-        std::cout << "\033[0m\r\n";
-        std::cout.flush();
     } catch (const std::exception& e) {
-        std::cout << "\033[31mError: " << e.what() << "\033[0m\r\n";
-        std::cout.flush();
+        if (!g_wasm_break) {
+            std::cout << "\033[31mError: " << e.what() << "\033[0m\r\n";
+            std::cout.flush();
+            jdb_report_error(e.what(), line_in_message(e.what()), "");
+        }
     }
+#ifdef GFX
+    if (g_wasm_break) sound_shutdown();
+#endif
+#ifdef OPENGL
+    opengl_shutdown();
+#endif
+    g_wasm_break = false;
+    g_wasm_running = false;
 #ifdef GFX
     // Close the graphics window/canvas when the program ends (a no-op if the
     // program never called SCREEN). Fires Module.onScreenClose on the page.
@@ -3017,9 +3096,48 @@ void jdb_list(const char* src) {
     std::cout.flush();
 }
 
+// Reads and compiles a program without running it. Answers "" when it is
+// fine, else line, file (empty for the program itself) and message, each on
+// a line of its own. Modules it imports are read from the current folder.
+EMSCRIPTEN_KEEPALIVE
+const char* jdb_check(const char* src) {
+    static std::string answer;
+    answer.clear();
+    if (g_wasm_running) return answer.c_str();
+    auto problem = [](int line, const std::string& file, const std::string& msg) {
+        answer = std::to_string(line > 0 ? line : line_in_message(msg)) + "\n" + file + "\n" + msg;
+    };
+    try {
+        const std::string code = std::string(src ? src : "") + "\n";
+        Lexer lexer(code);
+        auto tokens = lexer.tokenize();
+        Parser parser(std::move(tokens));
+        setup_parser_modules(parser);
+        auto ast = parser.parse();
+        Compiler compiler;
+        compiler.compile(ast);
+    } catch (const jdError& e) {
+        problem(e.line, e.file, e.what());
+    } catch (const std::exception& e) {
+        problem(0, "", e.what());
+    }
+    return answer.c_str();
+}
+
+// The page calls this when jdb_run ended by a JavaScript error and not by its
+// own return. The VM stands in the middle of an opcode, so it is left as it
+// is and the next run gets a new one.
+EMSCRIPTEN_KEEPALIVE
+void jdb_abandon() {
+    g_wasm_vm = nullptr;
+    g_wasm_running = false;
+    g_wasm_break = false;
+}
+
 // Drop all state and start fresh.
 EMSCRIPTEN_KEEPALIVE
 void jdb_reset() {
+    if (g_wasm_running) return;
     wasm_init_vm();
     std::cout << "Ready.\r\n";
     std::cout.flush();

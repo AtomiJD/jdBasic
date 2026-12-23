@@ -1,0 +1,40 @@
+<h2 id="destructuring-assignment">Destructuring Assignment</h2>
+<p>Destructuring allows you to unpack values from an array into individual variables in a single statement. It is a concise way to assign multiple variables at once.</p>
+<p>[var1, var2, ...]
+Assigns variables from an array expression.</p>
+<pre><code class="language-basic">DIM A, B, C
+
+' Simple assignment from a literal array
+[A, B] = [1, 2]
+PRINT A, B ' Output: 1 2
+
+' Swapping variables in a single line
+[B, A] = [A, B]
+PRINT A, B ' Output: 2 1
+
+' Unpacking the result of a function that returns an array
+FUNC GetValues()
+    RETURN [10, 20, 30]
+ENDFUNC
+
+[A, B, C] = GetValues()
+PRINT A, B, C ' Output: 10 20 30
+</code></pre>
+<p>Targets are not limited to plain variables: an <strong>indexed array element</strong> (<code>arr[i]</code>)
+or a <strong>map value</strong> (<code>m{key}</code>) may also appear on the left, so an in-place swap of
+two array slots (or map entries) is a one-liner. The whole right-hand side is
+evaluated before any assignment, so swaps are safe.</p>
+<pre><code class="language-basic">DIM nums = [10, 20, 30]
+' Swap two array elements in place
+[nums[0], nums[2]] = [nums[2], nums[0]]
+PRINT nums[0], nums[2] ' Output: 30 10
+
+DIM scores AS MAP
+scores{&quot;a&quot;} = 1 : scores{&quot;b&quot;} = 2
+[scores{&quot;a&quot;}, scores{&quot;b&quot;}] = [scores{&quot;b&quot;}, scores{&quot;a&quot;}]   ' swap map values
+
+' Mixed targets and mixed value types in one statement
+DIM x : DIM b = [100, 200]
+[x, b[0]] = [b[1], &quot;hello&quot;]
+PRINT x, b[0] ' Output: 200 hello
+</code></pre>

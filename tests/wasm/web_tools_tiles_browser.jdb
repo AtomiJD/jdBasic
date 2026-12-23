@@ -1,0 +1,559 @@
+' Works in the tile map editor in a browser without a window: with the mouse
+' alone it paints terrain, stamps and mixes, marks solid tiles, sets objects,
+' makes maps, selects, walks, saves and exports, and reads the files back.
+' Then the example map.jdb and the exported program run with what was saved.
+'   jdBasic tests/wasm/web_tools_tiles_browser.jdb [address] [folder for pictures] [part]
+' The parts are paint, objects, files, makers and speed; without one the first three run,
+' each about half a minute. The editor, the example and the tile sets come
+' from the working copy, not from the built page. Start tools/web_serve.jdb
+' first and run from the repository root with JDBASIC_PATH naming lib.
+OPTION "EXPLICIT"
+IMPORT CDP
+
+DIM cli = OS.ARGS()
+DIM base$ AS STRING = "http://127.0.0.1:8190/"
+DIM shots$ AS STRING = ""
+DIM only$ AS STRING = ""
+IF LEN(cli) > 1 THEN base$ = cli[1]
+IF LEN(cli) > 2 THEN shots$ = cli[2]
+IF LEN(cli) > 3 THEN only$ = cli[3]
+DIM failed AS INTEGER = 0
+DIM total AS INTEGER = 0
+DIM page AS MAP
+DIM box AS ARRAY = [0, 0, 1]
+DIM folder$ AS STRING = "wasm/programs/"
+
+SUB Check(what$, okay AS BOOLEAN)
+    total = total + 1
+    IF NOT okay THEN failed = failed + 1
+    PRINT IIF(okay, "PASS ", "FAIL "); what$
+ENDSUB
+
+' What the terminal shows, its rows joined.
+FUNC Screen$()
+    RETURN "" + CDP.JS(page, "[...Array(ide.term.buffer.active.length).keys()].map(i=>ide.term.buffer.active.getLine(i).translateToString(true)).join('\n').trim()")
+ENDFUNC
+
+' Writes a file of the working copy into the page, byte for byte.
+SUB Bring(from$, goal$)
+    DIM done = CDP.JS(page, "ide.fs.writeFile('" + goal$ + "', Uint8Array.from(atob('" + CODEC.BASE64_ENCODE$(BINREADER$(from$)) + "'), c=>c.charCodeAt(0))), 1")
+ENDSUB
+
+SUB LoadPage()
+    DIM name$ = ""
+    CDP.NAVIGATE(page, base$ + "?fs=1", 30000)
+    IF NOT CDP.WAIT_JS(page, "typeof ide !== 'undefined' && !!ide.fs", 40000) THEN THROW "the runtime does not start"
+    SLEEP 500
+    ' The visitor's folder outlives the page; each part starts with it empty.
+    DIM done AS VARIANT = CDP.JS(page, "(()=>{try{for(const n of ide.fs.readdir('/home/user'))if(n[0]!='.')try{ide.fs.unlink('/home/user/'+n)}catch(e){}}catch(e){};return 1})()")
+    FOR EACH name$ IN ["tools/tiles.jdb", "tools/outdoor.png", "tools/outdoor.json", "tools/indoor.png", "tools/indoor.json", "examples/map.jdb"]
+        Bring(folder$ + name$, "/" + name$)
+    NEXT name$
+ENDSUB
+
+' Starts a program that lies in the page and notes where its canvas is.
+FUNC Start(path$, screen_w AS INTEGER) AS BOOLEAN
+    DIM done = CDP.JS(page, "void ide.runCode(ide.fs.readFile('" + path$ + "',{encoding:'utf8'}), '" + PATH.DIRNAME$(path$) + "')")
+    IF NOT CDP.WAIT_JS(page, "document.getElementById('gfx-overlay').classList.contains('open')", 30000) THEN
+        PRINT Screen$()
+        RETURN FALSE
+    ENDIF
+    SLEEP 900
+    Measure(screen_w)
+    RETURN CDP.JS(page, "ide.running")
+ENDFUNC
+
+SUB Measure(screen_w AS INTEGER)
+    DIM r AS ARRAY = CDP.JS(page, "(()=>{const c=document.getElementById('canvas').getBoundingClientRect();return [c.x,c.y,c.width]})()")
+    box = [r[0], r[1], r[2] / screen_w]
+ENDSUB
+
+' Mouse at a point of the program's screen; kind$ is Moved, Pressed or Released.
+SUB Mouse(kind$, x, y, held AS BOOLEAN)
+    DIM done AS MAP = CDP.CMD(page, "Input.dispatchMouseEvent", {"type": "mouse" + kind$, "x": box[0] + x * box[2], "y": box[1] + y * box[2], "button": IIF(held, "left", "none"), "buttons": IIF(held, 1, 0), "clickCount": IIF(kind$ = "Moved", 0, 1)})
+    SLEEP 45
+ENDSUB
+
+SUB Click(x, y)
+    Mouse("Moved", x, y, FALSE)
+    Mouse("Pressed", x, y, TRUE)
+    Mouse("Released", x, y, TRUE)
+    SLEEP 70
+ENDSUB
+
+SUB Drag(x0, y0, x1, y1)
+    DIM k AS INTEGER
+    Mouse("Moved", x0, y0, FALSE)
+    Mouse("Pressed", x0, y0, TRUE)
+    FOR k = 1 TO 4
+        Mouse("Moved", x0 + (x1 - x0) * k / 4, y0 + (y1 - y0) * k / 4, TRUE)
+    NEXT k
+    Mouse("Released", x1, y1, TRUE)
+    SLEEP 70
+ENDSUB
+
+SUB Hold(name$, code AS INTEGER, ms AS INTEGER)
+    DIM done AS MAP = CDP.CMD(page, "Input.dispatchKeyEvent", {"type": "rawKeyDown", "key": name$, "code": name$, "windowsVirtualKeyCode": code})
+    SLEEP ms
+    done = CDP.CMD(page, "Input.dispatchKeyEvent", {"type": "keyUp", "key": name$, "code": name$, "windowsVirtualKeyCode": code})
+ENDSUB
+
+SUB Shot(name$)
+    IF shots$ <> "" THEN CDP.SHOT(page, shots$ + "/" + name$ + ".png")
+ENDSUB
+
+FUNC FileText$(path$)
+    RETURN "" + CDP.JS(page, "(()=>{try{return ide.fs.readFile('" + path$ + "',{encoding:'utf8'})}catch(e){return ''}})()")
+ENDFUNC
+
+FUNC FileSize(path$) AS INTEGER
+    RETURN CDP.JS(page, "(()=>{try{return ide.fs.stat('" + path$ + "').size}catch(e){return -1}})()")
+ENDFUNC
+
+FUNC Ended() AS BOOLEAN
+    RETURN CDP.WAIT_JS(page, "!ide.running && !document.getElementById('gfx-overlay').classList.contains('open')", 4000)
+ENDFUNC
+
+' ---- places in the editor's window ----
+
+SUB ToolAt(k AS INTEGER)
+    Click(36 + (k MOD 2) * 67, 49 + INT(k / 2) * 30)
+ENDSUB
+
+SUB TabAt(k AS INTEGER)
+    Click(SIDE_X + 31 + k * 65, 49)
+ENDSUB
+
+' The item number k of the list on a tab.
+SUB ItemAt(k AS INTEGER)
+    Click(SIDE_X + 60 + (k MOD 2) * 128, 88 + INT(k / 2) * 40)
+ENDSUB
+
+SUB Menu(no AS INTEGER, item AS INTEGER)
+    Click(30 + no * 54, 16)
+    Click(4 + no * 54 + 60, 32 + 21 + item * 30)
+    SLEEP 100
+ENDSUB
+
+' The middle of a cell at zoom 2 with the map at its corner.
+FUNC CX(c)
+    RETURN 142 + c * 32 + 16
+ENDFUNC
+FUNC CY(r)
+    RETURN 36 + r * 32 + 16
+ENDFUNC
+
+CONST SIDE_X = 686
+
+DIM saved_once AS BOOLEAN = FALSE
+
+' Saves with the button and gives the file back as a map.
+FUNC Saved() AS MAP
+    DIM done AS VARIANT = CDP.JS(page, "(()=>{try{ide.fs.unlink('/home/user/map.json')}catch(e){};return 1})()")
+    Click(67, 536)
+    SLEEP 120
+    IF NOT saved_once THEN Click(377, 231)
+    saved_once = TRUE
+    DIM there AS BOOLEAN = CDP.WAIT_JS(page, "(()=>{try{return ide.fs.stat('/home/user/map.json').size>100}catch(e){return false}})()", 5000)
+    SLEEP 60
+    DIM text$ AS STRING = FileText$("/home/user/map.json")
+    IF text$ = "" THEN RETURN {}
+    RETURN JSON.PARSE(text$)
+ENDFUNC
+
+FUNC Cells(d AS MAP, no AS INTEGER) AS ARRAY
+    RETURN d{"layers"}[no]{"data"}
+ENDFUNC
+
+' The tiles of a layer in one order, to compare two moments.
+FUNC Text$(v AS VARIANT) AS STRING
+    RETURN JSON.STRINGIFY$({"v": v})
+ENDFUNC
+
+' TRUE when the picture of the map in the window differs from the one before.
+DIM seen$ AS STRING = ""
+FUNC PictureMoved() AS BOOLEAN
+    DIM path$ AS STRING = MKTEMP$("tiles") + ".png"
+    CDP.SHOT(page, path$)
+    DIM now$ AS STRING = CODEC.SHA256$(BINREADER$(path$))
+    KILL path$
+    DIM moved AS BOOLEAN = now$ <> seen$
+    seen$ = now$
+    RETURN moved
+ENDFUNC
+
+' Lets a program in the page write where its figure is once it has ended.
+SUB AskForFeet(path$)
+    DIM done AS VARIANT = CDP.JS(page, "ide.fs.writeFile('" + path$ + "', ide.fs.readFile('" + path$ + "',{encoding:'utf8'}) + '\nTXTWRITER \""/home/user/feet.txt\"", JSON.STRINGIFY$({\""from\"": start_feet, \""to\"": feet})\n'), 1")
+ENDSUB
+
+FUNC FeetMoved() AS BOOLEAN
+    DIM text$ AS STRING = FileText$("/home/user/feet.txt")
+    IF text$ = "" THEN RETURN FALSE
+    DIM way AS MAP = JSON.PARSE(text$)
+    RETURN Text$(way{"from"}) <> Text$(way{"to"})
+ENDFUNC
+
+SUB TestPaint()
+    DIM set AS MAP = JSON.PARSE(TXTREADER$(folder$ + "tools/outdoor.json"))
+    DIM water AS INTEGER = set{"terrains"}[0]{"first"}
+    DIM d AS MAP
+    LoadPage
+    Check("the tile editor opens", Start("/tools/tiles.jdb", 960))
+    Shot("tiles_new")
+    d = Saved()
+    Check("a new map has the outdoor set", d{"tileset"} = "outdoor.png" ANDALSO LEN(d{"solid"}) = LEN(set{"solid"}))
+    Check("the set lies beside the map", FileSize("/home/user/outdoor.png") = FILE.SIZE(folder$ + "tools/outdoor.png") ANDALSO FileSize("/home/user/outdoor.json") > 1000)
+    DIM fresh$ AS STRING = Text$(d{"layers"})
+
+    ' Menus and dialogs lie over the map.
+    Click(30, 16)
+    Shot("tiles_menu")
+    Click(CX(9), CY(9))
+    Menu(2, 0)
+    Click(CX(1), CY(12))
+    Hold("Escape", 27, 60)
+    d = Saved()
+    Check("a press beside a menu or dialog paints nothing", Text$(d{"layers"}) = fresh$)
+
+    ' Terrain with the rectangle, then the eraser.
+    TabAt(1)
+    ToolAt(1)
+    ItemAt(0)
+    Drag(CX(2), CY(2), CX(5), CY(5))
+    d = Saved()
+    Check("a pond with banks", Cells(d, 0)[3][3] = water + 46 ANDALSO Cells(d, 0)[2][2] <> Cells(d, 0)[5][5] ANDALSO Cells(d, 0)[2][2] >= water ANDALSO Cells(d, 0)[2][2] < water + 46)
+    DIM bank AS INTEGER = Cells(d, 0)[2][3]
+    ToolAt(3)
+    Click(CX(3), CY(3))
+    d = Saved()
+    Check("the eraser repairs the banks", Cells(d, 0)[3][3] = 0 ANDALSO Cells(d, 0)[2][3] <> bank)
+    Click(311, 16)
+    d = Saved()
+    Check("undo with the button", Cells(d, 0)[3][3] = water + 46)
+
+    ' A stamp, a mix, tiles from the picture of the set.
+    TabAt(2)
+    ItemAt(0)
+    Click(CX(10), CY(5))
+    Shot("tiles_stamp")
+    d = Saved()
+    Check("a tree on the layers things and above", MAX(FLATTEN(Cells(d, 1))) > 0 ANDALSO MAX(FLATTEN(Cells(d, 3))) > 0)
+    Click(80, 332)
+    TabAt(3)
+    ItemAt(2)
+    ToolAt(1)
+    Drag(CX(12), CY(9), CX(15), CY(12))
+    d = Saved()
+    Check("a mix of beach tiles", FIND_IN_ARRAY(set{"random"}[2]{"tiles"}, Cells(d, 0)[10][13]) >= 0 ANDALSO FIND_IN_ARRAY(set{"random"}[2]{"tiles"}, Cells(d, 0)[12][15]) >= 0)
+    TabAt(0)
+    Drag(SIDE_X + 24, 106, SIDE_X + 40, 106)
+    ToolAt(0)
+    Click(CX(1), CY(9))
+    d = Saved()
+    Check("two tiles marked by dragging", Cells(d, 0)[9][1] = 2 ANDALSO Cells(d, 0)[9][2] = 3)
+
+    ' Solid and moving tiles.
+    Click(SIDE_X + 300 - 200, 387)
+    Click(SIDE_X + 24, 106)
+    Shot("tiles_solid")
+    Click(SIDE_X + 100, 387)
+    Drag(SIDE_X + 24, 106, SIDE_X + 56, 106)
+    Click(SIDE_X + 200, 387)
+    Shot("tiles_moving")
+    Click(377, 213)
+    d = Saved()
+    Check("a tile marked as solid", FIND_IN_ARRAY(d{"solid"}, 2) >= 0)
+    DIM anim AS MAP = d{"anims"}[LEN(d{"anims"}) - 1]
+    Check("a moving tile", Text$(anim{"tiles"}) = Text$([2, 3, 4]))
+    Click(311, 16)
+    Click(311, 16)
+    d = Saved()
+    Check("both undone", FIND_IN_ARRAY(d{"solid"}, 2) < 0 ANDALSO LEN(d{"anims"}) = LEN(set{"anims"}))
+    Click(364, 16)
+    Hold("Escape", 27, 60)
+    SLEEP 150
+    Shot("tiles_close")
+    Check("unsaved work is asked for", CDP.JS(page, "ide.running"))
+    Click(455, 227)
+    Check("and the editor ends", Ended())
+ENDSUB
+
+SUB TestObjects()
+    DIM d AS MAP
+    LoadPage
+    saved_once = FALSE
+    Check("the tile editor opens", Start("/tools/tiles.jdb", 960))
+    ' The walk through a map where nothing moves but the figure.
+    DIM before$ AS STRING = Text$(Saved())
+    Click(428, 16)
+    SLEEP 300
+    Mouse("Moved", 608 + 40, 442, FALSE)
+    SLEEP 200
+    DIM moved AS BOOLEAN = PictureMoved()
+    Check("the figure waits", NOT PictureMoved())
+    Mouse("Pressed", 608 + 40, 442, TRUE)
+    SLEEP 700
+    Mouse("Released", 608 + 40, 442, TRUE)
+    SLEEP 200
+    Check("the pad moves it", PictureMoved())
+    Click(197, 536)
+    Check("the walk leaves the map as it was", Text$(Saved()) = before$)
+
+    ToolAt(7)
+    Click(167, 536)
+    Click(CX(1), CY(3))
+    Click(220, 536)
+    Click(CX(4), CY(3))
+    Click(379, 536)
+    Drag(CX(6), CY(2), CX(8), CY(4))
+    d = Saved()
+    Check("start, coin and an area of text", LEN(d{"objects"}) = 3 ANDALSO d{"objects"}[0]{"kind"} = "start" ANDALSO d{"objects"}[2]{"w"} = 48)
+    Drag(CX(4), CY(3), CX(3), CY(3))
+    d = Saved()
+    Check("the coin moved one cell", d{"objects"}[1]{"x"} = 56)
+    Click(142 + 423, 536)
+    Shot("tiles_object")
+    Click(400, 108)
+    DIM typed AS MAP = CDP.CMD(page, "Input.insertText", {"text": "x"})
+    Hold("End", 35, 40)
+    Hold("Escape", 27, 60)
+    Click(142 + 490, 536)
+    d = Saved()
+    Check("the coin deleted", LEN(d{"objects"}) = 2)
+    Click(311, 16)
+
+    ' The walk with objects.
+    before$ = Text$(Saved())
+    Click(428, 16)
+    SLEEP 300
+    Shot("tiles_walk")
+    Mouse("Moved", 608 + 40, 442, FALSE)
+    Mouse("Pressed", 608 + 40, 442, TRUE)
+    SLEEP 700
+    Mouse("Released", 608 + 40, 442, TRUE)
+    SLEEP 100
+    Shot("tiles_walked")
+    Click(197, 536)
+    Check("a walk past objects leaves the map as it was", Text$(Saved()) = before$)
+
+    ' The selection.
+    TabAt(1)
+    ItemAt(0)
+    ToolAt(1)
+    Drag(CX(1), CY(6), CX(3), CY(8))
+    ToolAt(6)
+    Drag(CX(1), CY(6), CX(4), CY(8))
+    Click(142 + 105, 536)
+    Click(142 + 199, 536)
+    Mouse("Moved", CX(7), CY(7), FALSE)
+    SLEEP 100
+    Shot("tiles_paste")
+    Click(CX(7), CY(7))
+    Click(177, 536)
+    d = Saved()
+    Check("a pond copied", Cells(d, 0)[8][8] = Cells(d, 0)[7][2] ANDALSO Cells(d, 0)[7][7] = Cells(d, 0)[6][1])
+    DIM left_bank AS INTEGER = Cells(d, 0)[8][7]
+    Drag(CX(8), CY(8), CX(8), CY(10))
+    d = Saved()
+    Check("and moved with the mouse", Cells(d, 0)[10][8] = Cells(d, 0)[7][2] ANDALSO Cells(d, 0)[10][7] = left_bank)
+    Click(142 + 353, 536)
+    d = Saved()
+    Check("mirrored with its banks", Cells(d, 0)[10][10] = Cells(d, 0)[7][3] ANDALSO Cells(d, 0)[10][8] = Cells(d, 0)[7][1])
+
+    ' Layers.
+    Click(110, 222)
+    Click(45, 222)
+    Click(170, 172)
+    Click(230, 150)
+    Click(298, 230)
+    Shot("tiles_layer")
+    Click(203, 296)
+    d = Saved()
+    Check("a new layer, above the figure, weaker and one place down", LEN(d{"layers"}) = 5 ANDALSO d{"layers"}[3]{"name"} = "layer 5" ANDALSO d{"layers"}[3]{"above"} ANDALSO d{"layers"}[3]{"alpha"} < 200)
+
+    ' The small map jumps.
+    ToolAt(0)
+    TabAt(0)
+    Click(80, 254)
+    Click(SIDE_X + 190, 520)
+    Click(CX(8), CY(8))
+    d = Saved()
+    DIM at AS INTEGER = FIND_IN_ARRAY(SELECT(LAMBDA row -> IIF(MAX(row) > 0, 1, 0), Cells(d, 4)), 1)
+    Check("painted far away after a press on the small map", at > 15)
+ENDSUB
+
+SUB TestFiles()
+    DIM d AS MAP
+    DIM before$ AS STRING
+    LoadPage
+    saved_once = FALSE
+    Check("the tile editor opens", Start("/tools/tiles.jdb", 960))
+    ' A map of the older form in the visitor's folder, with the old small set.
+    DIM old$ AS STRING = "{'format':'jdbasic-tilemap','version':1,'tileset':'tiles.png','tile_w':16,'tile_h':16,'cols':20,'rows':15,'layers':[{'name':'ground','data':Array(15).fill(Array(20).fill(1))},{'name':'solid','data':Array(15).fill(Array(20).fill(0).fill(5,8,9))}]}"
+    DIM done AS VARIANT = CDP.JS(page, "ide.fs.writeFile('/home/user/old.json', JSON.stringify(" + old$ + ")), 1")
+    Menu(0, 1)
+    Shot("tiles_open")
+    Click(400, 127)
+    Click(360, 280)
+    SLEEP 300
+    Shot("tiles_old")
+    Menu(0, 3)
+    Click(377, 245)
+    SLEEP 300
+    d = JSON.PARSE(FileText$("/home/user/old.json"))
+    Check("a map of the older form opens and is saved with the new fields", d{"cols"} = 20 ANDALSO Cells(d, 1)[0][8] = 5 ANDALSO d{"layers"}[0]{"alpha"} = 255 ANDALSO LEN(d{"objects"}) = 0)
+    Check("its small tile set was written", FileSize("/home/user/tiles.png") > 100)
+
+    ' A new map with the indoor set, a dungeon in it.
+    Menu(0, 0)
+    Click(400, 207)
+    Shot("tiles_new_dialog")
+    Click(358, 344)
+    SLEEP 500
+    Menu(3, 3)
+    Click(752, 302)
+    SLEEP 600
+    Click(737, 333)
+    d = Saved()
+    Check("a dungeon with start and coins", d{"tileset"} = "indoor.png" ANDALSO LEN(d{"objects"}) > 3)
+    before$ = Text$(d)
+    Menu(0, 1)
+    Click(400, 127)
+    Click(360, 280)
+    SLEEP 400
+    Click(67, 536)
+    SLEEP 300
+    Check("opened and saved again it is the same", Text$(JSON.PARSE(FileText$("/home/user/map.json"))) = before$)
+    Menu(0, 5)
+    Click(377, 231)
+    SLEEP 700
+    DIM size AS ARRAY = CDP.JS(page, "(()=>{try{const b=ide.fs.readFile('/home/user/map_picture.png');return [b[18]*256+b[19],b[22]*256+b[23]]}catch(e){return [0,0]}})()")
+    Check("the picture has the size of the map", Text$(size) = Text$([d{"cols"} * 16, d{"rows"} * 16]))
+    Menu(0, 4)
+    Shot("tiles_program")
+    Click(377, 261)
+    SLEEP 300
+    Check("a program is written", FileSize("/home/user/map_walk.jdb") > 5000)
+    Hold("Escape", 27, 60)
+    Check("the editor ends", Ended())
+
+    AskForFeet("/examples/map.jdb")
+    Check("map.jdb starts with the saved map", Start("/examples/map.jdb", 800))
+    Shot("map_example")
+    Hold("ArrowRight", 39, 500)
+    Hold("ArrowDown", 40, 300)
+    Shot("map_example_walked")
+    Hold("Escape", 27, 100)
+    Check("map.jdb ends", Ended())
+    Check("its figure has walked", FeetMoved())
+
+    ' The exported program alone in a folder with the picture of its tiles.
+    done = CDP.JS(page, "ide.fs.mkdir('/only'), ide.fs.writeFile('/only/walk.jdb', ide.fs.readFile('/home/user/map_walk.jdb')), ide.fs.writeFile('/only/indoor.png', ide.fs.readFile('/home/user/indoor.png')), 1")
+    done = CDP.JS(page, "ide.fs.rename('/home/user/map.json','/home/user/kept.json'), 1")
+    done = CDP.JS(page, "ide.fs.unlink('/home/user/feet.txt'), 1")
+    AskForFeet("/only/walk.jdb")
+    Check("the exported program starts alone", Start("/only/walk.jdb", 800))
+    Shot("map_program")
+    Hold("ArrowRight", 39, 400)
+    Hold("ArrowDown", 40, 400)
+    Shot("map_program_walked")
+    Hold("Escape", 27, 100)
+    Check("the exported program ends", Ended())
+    Check("and its figure has walked", FeetMoved())
+    Check("no error on the terminal", INSTR(Screen$(), "Error") < 0)
+ENDSUB
+
+' Every maker with the indoor set, for pictures to look at.
+SUB TestMakers()
+    DIM k AS INTEGER
+    LoadPage
+    Check("the tile editor opens", Start("/tools/tiles.jdb", 960))
+    Menu(0, 0)
+    Click(400, 207)
+    Click(358, 344)
+    SLEEP 500
+    FOR k = 0 TO 4
+        Menu(3, k)
+        Click(752, 302)
+        SLEEP 700
+        Shot("tiles_make" + STR$(k))
+        Click(737, 333)
+        saved_once = k > 0
+        Check("map " + STR$(k + 1) + " has a start", LEN(FILTER(LAMBDA o -> o{"kind"} = "start", Saved(){"objects"})) = 1)
+        IF k <> 2 THEN Check("and the tile set that suits it", Saved(){"tileset"} = IIF(k < 2, "outdoor.png", "indoor.png"))
+    NEXT k
+ENDSUB
+
+' Draws on the largest map there is: eight full layers, the sea in motion,
+' solid tiles and grid shown. The editor's loop writes how long its frames take.
+SUB TestSpeed()
+    LoadPage
+    DIM done AS VARIANT = CDP.JS(page, "(()=>{let s=ide.fs.readFile('/tools/tiles.jdb',{encoding:'utf8'});" + _
+        "s=s.replace('        ShowFrame\n        SLEEP 5','        DIM t0 = TICK()\n        ShowFrame\n        PUSH(spent, TICK() - t0)\n        IF TICK() - t0 > 200 THEN TXTWRITER \""/home/user/slow.txt\"", STR$(TICK() - t0)\n        IF LEN(spent) = 40 THEN\n            TXTWRITER \""/home/user/speed.txt\"", STR$(MEAN(spent)) + \"" \"" + STR$(MAX(spent)), FALSE\n            spent = []\n        ENDIF\n        SLEEP 5');" + _
+        "s=s.replace('SUB RunEditor()','DIM spent = []\nSUB RunEditor()');ide.fs.writeFile('/tools/tiles.jdb',s);" + _
+        "const n=JSON.parse(ide.fs.readFile('/tools/outdoor.json',{encoding:'utf8'})),w=n.terrains[1].first;const L=[];" + _
+        "for(let k=0;k<8;k++)L.push({name:'l'+k,alpha:k==3?128:255,above:k>5,data:[...Array(128)].map((_,r)=>[...Array(128)].map((_,c)=>k?300+(r*7+c*3+k)%400:w+46))});" + _
+        "ide.fs.writeFile('/tools/map.json',JSON.stringify({format:'jdbasic-tilemap',tileset:'outdoor.png',tile_w:16,tile_h:16,cols:128,rows:128,layers:L,solid:n.solid,anims:n.anims,objects:[]}));return 1})()")
+    Check("the tile editor opens", Start("/tools/tiles.jdb", 960))
+    done = CDP.JS(page, "ide.fs.writeFile('/home/user/map.json', ide.fs.readFile('/tools/map.json')), 1")
+    Menu(0, 1)
+    Click(400, 127)
+    Click(360, 280)
+    SLEEP 1500
+    PRINT "  at rest, zoom 2: "; FileText$("/home/user/speed.txt"); " ms a frame, mean and worst"
+    Click(35, 500)
+    Click(100, 500)
+    Click(18, 470)
+    SLEEP 1500
+    Shot("tiles_large")
+    PRINT "  at rest, zoom 1, solid tiles: "; FileText$("/home/user/speed.txt")
+    TabAt(1)
+    ItemAt(0)
+    ToolAt(0)
+    Click(142 + 114 + 4 * 31 + 14, 536)
+    DIM k AS INTEGER
+    Mouse("Pressed", 200, 100, TRUE)
+    FOR k = 1 TO 90
+        Mouse("Moved", 400 + 230 * COS(k / 6), 270 + 200 * SIN(k / 6), TRUE)
+    NEXT k
+    DIM speed$ AS STRING = FileText$("/home/user/speed.txt")
+    Mouse("Released", 400, 100, TRUE)
+    PRINT "  painting terrain, 4 cells wide: "; speed$
+    Shot("tiles_large_painted")
+    ' The whole map as a copy under the pointer, then a map of this size made.
+    Menu(1, 5)
+    Click(142 + 39, 536)
+    Click(142 + 105, 536)
+    Click(142 + 199, 536)
+    FOR k = 1 TO 90
+        Mouse("Moved", 400 + 100 * COS(k / 6), 270 + 100 * SIN(k / 6), FALSE)
+    NEXT k
+    Shot("tiles_large_copy")
+    PRINT "  the whole map as a copy under the pointer: "; FileText$("/home/user/speed.txt")
+    FOR k = 0 TO 4
+        Menu(3, k)
+        done = CDP.JS(page, "(()=>{try{ide.fs.unlink('/home/user/slow.txt')}catch(e){};return 1})()")
+        Click(752, 302)
+        DIM slow AS BOOLEAN = CDP.WAIT_JS(page, "(()=>{try{return ide.fs.stat('/home/user/slow.txt').size>0}catch(e){return false}})()", 8000)
+        PRINT "  maker "; k + 1; ", 128 x 128: "; FileText$("/home/user/slow.txt"); " ms"
+        Click(737, 333)
+    NEXT k
+    Check("painting on the largest map stays under 80 ms a frame", VAL(SPLIT(speed$, " ")[0]) < 80)
+ENDSUB
+
+page = CDP.LAUNCH(base$, {"width": 1000, "height": 640})
+TRY
+    IF only$ = "" ORELSE only$ = "paint" THEN TestPaint
+    IF only$ = "" ORELSE only$ = "objects" THEN TestObjects
+    IF only$ = "" ORELSE only$ = "files" THEN TestFiles
+    IF only$ = "makers" THEN TestMakers
+    IF only$ = "speed" THEN TestSpeed
+CATCH
+    Check("no error in the run: " + ERRMSG$, FALSE)
+    PRINT Screen$()
+FINALLY
+    CDP.QUIT(page)
+ENDTRY
+PRINT "RESULTS: "; total - failed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

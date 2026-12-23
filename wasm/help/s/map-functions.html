@@ -1,0 +1,150 @@
+<h3 id="map-functions">Map Functions</h3>
+<p>These functions work on <code>Map</code> data structures.</p>
+<h4 id="mapexistsmap-key---boolean"><code id="n-MAP.EXISTS">MAP.EXISTS(map, key$) -&gt; Boolean</code></h4>
+<p>Checks if a given key exists within a map.</p>
+<ul>
+<li><strong><code>map</code></strong>: The Map variable to check.</li>
+<li><strong><code>key$</code></strong>: The key to look for. A number or a truth value stands for its <code>STR$</code> text, as in <code>m{k}</code>.</li>
+<li><strong>Returns</strong>: <code>TRUE</code> if the key is found, otherwise <code>FALSE</code>. A first argument that is not a map (a number, <code>NONE</code>) answers <code>FALSE</code>; <code>-c</code> refuses a variable declared as a number or as a text in that place, with its line.</li>
+</ul>
+<pre><code class="language-basic">DIM MyMap AS MAP = {&quot;Name&quot;: &quot;Atomi&quot;, &quot;Version&quot;: 1.2}
+
+PRINT MAP.EXISTS(MyMap, &quot;Name&quot;)    ' Output: TRUE
+PRINT MAP.EXISTS(MyMap, &quot;Version&quot;) ' Output: TRUE
+PRINT MAP.EXISTS(MyMap, &quot;Author&quot;)  ' Output: FALSE
+</code></pre>
+<hr />
+<h4 id="mapkeysmap---array"><code id="n-MAP.KEYS">MAP.KEYS(map) -&gt; Array</code></h4>
+<p>Retrieves all of the keys from a map and returns them as a 1D array of strings.</p>
+<ul>
+<li><strong><code>map</code></strong>: The Map variable from which to extract keys.</li>
+<li><strong>Returns</strong>: A new 1D array of texts holding all the keys from the map, in the order they were first set, as <code>FOR EACH</code> over the map visits them. Changing the array does not change the map.</li>
+</ul>
+<pre><code class="language-basic">DIM MyMap AS MAP = {&quot;Name&quot;: &quot;Atomi&quot;, &quot;Version&quot;: 1.2, &quot;Active&quot;: TRUE}
+DIM KeysArray
+
+KeysArray = MAP.KEYS(MyMap)
+
+PRINT &quot;Keys in the map:&quot;
+FOR EACH Key IN KeysArray
+    PRINT &quot;- &quot; + Key
+NEXT
+' Output:
+' Keys in the map:
+' - Name
+' - Version
+' - Active
+</code></pre>
+<hr />
+<h4 id="mapvaluesmap---array"><code id="n-MAP.VALUES">MAP.VALUES(map) -&gt; Array</code></h4>
+<p>Retrieves all of the values from a map and returns them as a 1D array.</p>
+<ul>
+<li><strong><code>map</code></strong>: The Map variable from which to extract values.</li>
+<li><strong>Returns</strong>: A 1D array containing all the values from the map. The order corresponds to the order from <code>MAP.KEYS</code>.</li>
+</ul>
+<pre><code class="language-basic">DIM MyMap AS MAP = {&quot;Name&quot;: &quot;Atomi&quot;, &quot;Version&quot;: 1.2, &quot;Active&quot;: TRUE}
+DIM ValuesArray
+
+ValuesArray = MAP.VALUES(MyMap)
+
+PRINT &quot;Values in the map:&quot;
+FOR EACH Value IN ValuesArray
+    PRINT &quot;- &quot; + Value
+NEXT
+' Possible Output:
+' Values in the map:
+' - TRUE
+' - Atomi
+' - 1.2
+</code></pre>
+<hr />
+<h4 id="mapitemsmap---array"><code id="n-MAP.ITEMS">MAP.ITEMS(map) -&gt; Array</code></h4>
+<p>Retrieves all key-value pairs from a map and returns them as a 2D array.</p>
+<ul>
+<li><strong><code>map</code></strong>: The Map variable from which to extract items.</li>
+<li><strong>Returns</strong>: A 2D array where each row is a 2-element array of the form <code>[key, value]</code>.</li>
+</ul>
+<pre><code class="language-basic">DIM MyMap AS MAP = {&quot;Name&quot;: &quot;Atomi&quot;, &quot;Version&quot;: 1.2}
+DIM ItemsArray, Item
+
+ItemsArray = MAP.ITEMS(MyMap)
+
+PRINT &quot;Items in the map:&quot;
+' ItemsArray is now a 2x2 matrix: [[&quot;Name&quot;, &quot;Atomi&quot;], [&quot;Version&quot;, 1.2]]
+FOR EACH Item IN ItemsArray
+    PRINT &quot;Key: &quot; + Item[0] + &quot;, Value: &quot; + Item[1]
+NEXT
+' Output:
+' Items in the map:
+' Key: Name, Value: Atomi
+' Key: Version, Value: 1.2
+</code></pre>
+<hr />
+<h4 id="mapdeletemap-key"><code id="n-MAP.DELETE">MAP.DELETE(map, key$)</code></h4>
+<p>Removes a key-value pair from a map. This is a procedure that modifies the map in place.</p>
+<ul>
+<li><strong><code>map</code></strong>: The Map variable to modify.</li>
+<li><strong><code>key$</code></strong>: The key of the item to remove; a number or a truth value stands for its <code>STR$</code> text, as in <code>m{k}</code>. If the key does not exist, nothing happens.</li>
+</ul>
+<pre><code class="language-basic">DIM MyMap AS MAP = {&quot;Name&quot;: &quot;Atomi&quot;, &quot;Version&quot;: 1.2}
+PRINT &quot;Map size before delete: &quot; + MAP.SIZE(MyMap) ' Output: 2
+
+MAP.DELETE MyMap, &quot;Version&quot;
+
+PRINT &quot;Map size after delete: &quot; + MAP.SIZE(MyMap)  ' Output: 1
+PRINT MAP.EXISTS(MyMap, &quot;Version&quot;)                 ' Output: FALSE
+</code></pre>
+<hr />
+<h4 id="mapclearmap"><code id="n-MAP.CLEAR">MAP.CLEAR(map)</code></h4>
+<p>Removes all key-value pairs from a map, leaving it empty. This is a procedure. It changes the map that is passed, also through an <code>AS MAP</code> parameter or a <code>TYPE</code> member.</p>
+<ul>
+<li><strong><code>map</code></strong>: The Map variable to clear.</li>
+</ul>
+<pre><code class="language-basic">DIM MyMap AS MAP = {&quot;Name&quot;: &quot;Atomi&quot;, &quot;Version&quot;: 1.2}
+PRINT &quot;Map size before clear: &quot; + MAP.SIZE(MyMap) ' Output: 2
+
+MAP.CLEAR MyMap
+
+PRINT &quot;Map size after clear: &quot; + MAP.SIZE(MyMap)  ' Output: 0
+</code></pre>
+<hr />
+<h4 id="mapsizemap---number"><code id="n-MAP.SIZE">MAP.SIZE(map) -&gt; Number</code></h4>
+<p>Returns the number of key-value pairs in a map.</p>
+<ul>
+<li><strong><code>map</code></strong>: The Map variable to measure.</li>
+<li><strong>Returns</strong>: The integer count of items in the map.</li>
+</ul>
+<pre><code class="language-basic">DIM MyMap AS MAP = {&quot;A&quot;: 1, &quot;B&quot;: 2, &quot;C&quot;: 3}
+PRINT MAP.SIZE(MyMap) ' Output: 3
+
+DIM EmptyMap AS MAP
+PRINT MAP.SIZE(EmptyMap) ' Output: 0
+</code></pre>
+<hr />
+<h4 id="mapmergedestination_map-source_map"><code id="n-MAP.MERGE">MAP.MERGE(destination_map, source_map)</code></h4>
+<p>Copies all key-value pairs from a source map into a destination map. This is a procedure. If a key from the source map already exists in the destination, its value will be overwritten and the key keeps its position; new keys follow in the order of the source. It changes the destination that is passed, also through an <code>AS MAP</code> parameter or a <code>TYPE</code> member. A <code>TYPE</code> member declared <code>AS MAP</code> starts as an empty map.</p>
+<ul>
+<li><strong><code>destination_map</code></strong>: The Map variable to be modified.</li>
+<li><strong><code>source_map</code></strong>: The Map variable to copy items from.</li>
+</ul>
+<pre><code class="language-basic">DIM Map1 AS MAP = {&quot;Name&quot;: &quot;Atomi&quot;, &quot;Version&quot;: 1.0}
+DIM Map2 AS MAP = {&quot;Author&quot;: &quot;JD&quot;, &quot;Version&quot;: 1.2}
+
+PRINT &quot;Merging Map2 into Map1...&quot;
+MAP.MERGE Map1, Map2
+
+' Map1 is now {&quot;Name&quot;: &quot;Atomi&quot;, &quot;Version&quot;: 1.2, &quot;Author&quot;: &quot;JD&quot;}
+PRINT FRMV$(MAP.ITEMS(Map1))
+' Output:
+'    Name Atomi
+' Version 1.2
+'  Author JD
+</code></pre>
+<h4 id="mapfromjson_object_string---map"><code id="n-MAP.FROM">MAP.FROM(json_object_string$) -&gt; Map</code></h4>
+<p>Creates a Map directly from a string formatted as a JSON object (e.g., <code>{&quot;key&quot;:&quot;value&quot;}</code>).</p>
+<ul>
+<li><strong><code>json_object_string$</code></strong>: The JSON-formatted string to parse.</li>
+<li><strong>Returns</strong>: A new Map containing the parsed key-value pairs.</li>
+</ul>
+<p>A JSON object is read as <code>JSON.PARSE</code> reads it: nested objects and arrays, numbers with a fraction or an exponent, all string escapes including <code>\uXXXX</code>, and a leading UTF-8 BOM.</p>
+<p>The text must be one complete JSON object and nothing else; white space around it is allowed. Any other text is an error that names the text (its first 40 bytes) and the place: a text that does not start with <code>{</code> (a word, an array, a number, an empty text), an object that is not closed, a key without quotes, a missing colon or comma, a value that is no JSON value, and text after the closing <code>}</code>. <code>MAP.FROM(&quot;hello&quot;)</code> raises <code>MAP.FROM: &quot;hello&quot; is not a JSON object: '{' expected at offset 0</code>. <code>JSON.PARSE</code> reads an array or a scalar.</p>

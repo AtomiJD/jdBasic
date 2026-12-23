@@ -1,0 +1,7 @@
+<h3 id="instantiation-and-usage">Instantiation and Usage</h3>
+<p>You create an instance of your custom type using the <code>DIM</code> command. You can then access its members and call its methods using dot notation (<code>.</code>).</p>
+<p>A method is called with parentheses (<code>obj.Show()</code>, <code>obj.Say(3)</code>) or as a statement without them (<code>obj.Say 3</code>). A method without arguments named alone is that call too: <code>obj.Show</code> calls <code>Show</code>, as <code>obj.Show()</code> does, also as <code>THIS.Show</code> inside a method, through an array cell (<code>list[0].Show</code>) and after <code>THEN</code> on one line, on both backends.</p>
+<p>For arrays of UDTs, constructor arguments are supplied as <strong>vectors</strong> of the same length as the array shape: each slot <code>i</code> receives <code>(vec1[i], vec2[i], ...)</code> and <code>INIT</code> is invoked once per slot.</p>
+<pre><code class="language-basic">DIM hero AS Player(&quot;Hero&quot;, 100)                                  ' scalar
+DIM npc[3] AS T_NPC([&quot;Monster&quot;, &quot;Trader&quot;, &quot;Quest&quot;], [100, 20, 10]) ' array, vectorised
+</code></pre>

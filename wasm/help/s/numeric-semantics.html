@@ -1,0 +1,6 @@
+<h2 id="numeric-semantics">Numeric Semantics</h2>
+<p>jdBasic has two scalar numeric types:</p>
+<ul>
+<li><strong>INTEGER</strong>: signed 64-bit, <code>-9,223,372,036,854,775,808 … 9,223,372,036,854,775,807</code>. <code>DIM x AS INTEGER = value</code> (or <code>AS LONG</code>, <code>AS INT64</code>) keeps all 64 bits of a whole number that arrives at run time, from a map field (<code>m{&quot;id&quot;}</code>), <code>CHAN.RECV</code> or <code>AWAIT</code>, on both backends; a DOUBLE drops its fraction (<code>2.5</code> gives <code>2</code>), <code>TRUE</code> gives <code>1</code> and a text <code>0</code>. An array keeps a whole number past 2^53 exactly on both backends: it prints, sorts, compares and goes to JSON as itself, <code>FORMAT$</code> and <code>HEX$</code> of a cell print every digit, and <code>+</code>, <code>-</code>, <code>*</code>, <code>MOD</code> and the bit operators between such an array and whole numbers answer whole numbers. Compiled, a cell read inside an expression (<code>a[0] + 1</code>) and <code>SUM</code>, <code>MIN</code> or <code>MAX</code> answer a DOUBLE; read the cell, or <code>SUM</code>, <code>MIN</code> or <code>MAX</code> of an array variable, into an <code>INTEGER</code> to keep every digit.</li>
+<li><strong>DOUBLE</strong>: IEEE-754 64-bit floating point</li>
+</ul>

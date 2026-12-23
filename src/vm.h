@@ -178,6 +178,9 @@ public:
     // Periodic tick during execution (for RECUR tasks)
     std::function<void()> on_tick;
     int tick_counter = 0;
+#ifdef __EMSCRIPTEN__
+    void break_program(size_t ip);
+#endif
 
     // Native-mode event dispatch hook. The bridge installs this so
     // that ON-handlers, whose bodies live as LLVM-IR in the .exe,

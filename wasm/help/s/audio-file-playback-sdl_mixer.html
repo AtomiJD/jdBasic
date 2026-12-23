@@ -1,0 +1,37 @@
+<h4 id="audio-file-playback-sdl_mixer">Audio File Playback (SDL_mixer)</h4>
+<p>The <code>AUDIO.*</code> family provides file-based playback for sound effects (WAV) and music (MP3/OGG/FLAC), powered by SDL_mixer. This is separate from the <code>SOUND.*</code> live-coding sequencer/synth described further below. Use <code>AUDIO.*</code> to play pre-recorded audio files, and <code>SOUND.*</code> to programmatically synthesize notes and rhythms.</p>
+<ul>
+<li><strong><code id="n-AUDIO.INIT">AUDIO.INIT</code></strong>: Initialises the audio subsystem (mixer opens at 44.1 kHz, stereo). Must be called before any other <code>AUDIO.*</code> function.</li>
+<li><strong><code id="n-AUDIO.CLOSE">AUDIO.CLOSE</code></strong>: Frees all loaded chunks and music and shuts down the audio subsystem.</li>
+</ul>
+<h5 id="sound-effects-chunks">Sound Effects (Chunks)</h5>
+<ul>
+<li><strong><code id="n-AUDIO.LOADWAV">AUDIO.LOADWAV(path$) -&gt; sfx_id</code></strong>: Loads a short audio file (WAV, OGG, etc.) into a chunk suitable for repeated fire-and-forget playback.</li>
+<li><strong><code id="n-AUDIO.PLAY">AUDIO.PLAY(sfx_id, [loops=0], [channel=-1]) -&gt; channel</code></strong>: Plays the chunk. <code>loops=0</code> means play once; <code>-1</code> means loop forever. Returns the channel index it was scheduled on.</li>
+<li><strong><code id="n-AUDIO.STOP">AUDIO.STOP([channel])</code></strong>: Halts playback on the given channel. With no argument, halts all channels.</li>
+<li><strong><code id="n-AUDIO.PAUSE">AUDIO.PAUSE([channel])</code></strong> / <strong><code id="n-AUDIO.RESUME">AUDIO.RESUME([channel])</code></strong>: Pauses/resumes the given channel (or all if omitted).</li>
+<li><strong><code id="n-AUDIO.VOLUME">AUDIO.VOLUME(level, [channel]) -&gt; previous_volume</code></strong>: Sets the channel volume (0..128). With no channel, sets the master SFX volume. Returns the previous value.</li>
+<li><strong><code id="n-AUDIO.FREE">AUDIO.FREE(sfx_id)</code></strong>: Releases the chunk memory.</li>
+</ul>
+<h5 id="music">Music</h5>
+<ul>
+<li><strong><code id="n-AUDIO.LOADMUS">AUDIO.LOADMUS(path$) -&gt; music_id</code></strong>: Loads a music file (MP3, OGG, FLAC, etc.) as a streaming music track. A Standard MIDI file (<code>.mid</code>) is not taken: play a score through <code>MIDI.*</code> (build flag MIDI) or on the built-in synth with <code>SOUND.MIDIIN</code>.</li>
+<li><strong><code id="n-AUDIO.PLAYMUS">AUDIO.PLAYMUS(music_id, [loops=-1])</code></strong>: Starts playing the music. <code>-1</code> (default) loops forever, <code>0</code> plays once.</li>
+<li><strong><code id="n-AUDIO.STOPMUS">AUDIO.STOPMUS</code></strong>: Halts the current music track.</li>
+<li><strong><code id="n-AUDIO.PAUSEMUS">AUDIO.PAUSEMUS</code></strong> / <strong><code id="n-AUDIO.RESUMEMUS">AUDIO.RESUMEMUS</code></strong>: Pauses/resumes the music track.</li>
+<li><strong><code id="n-AUDIO.VOLUMEMUS">AUDIO.VOLUMEMUS(level) -&gt; previous_volume</code></strong>: Sets the music volume (0..128).</li>
+<li><strong><code id="n-AUDIO.FREEMUS">AUDIO.FREEMUS(music_id)</code></strong>: Releases the music memory.</li>
+</ul>
+<pre><code class="language-basic">AUDIO.INIT
+DIM shoot = AUDIO.LOADWAV(&quot;sfx/laser.wav&quot;)
+DIM bgm   = AUDIO.LOADMUS(&quot;music/theme.ogg&quot;)
+
+AUDIO.VOLUMEMUS 64
+AUDIO.PLAYMUS bgm          ' loops forever
+
+' In the game loop, fire the SFX on demand
+AUDIO.PLAY shoot
+
+' On exit
+AUDIO.CLOSE
+</code></pre>

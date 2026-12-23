@@ -1,0 +1,37 @@
+<h3 id="example-custom-studio-monitor">Example: Custom Studio Monitor</h3>
+<p>You can combine these new features with <strong>ImGui</strong> to create a live dashboard.</p>
+<pre><code class="language-basic">SCREEN 1280, 720, &quot;jdBasic Sequencer&quot;, 2
+SOUND.INIT
+SOUND.BPM 120
+' Setup a pulsing synth with sidechain
+SOUND.SEQ 0, &quot;c2 ~ c2 ~&quot;, &quot;SQUARE&quot;       ' Kick
+SOUND.SEQ 1, &quot;c4 c4 c4 c4&quot;, &quot;SAW&quot;        ' Synth
+SOUND.SIDECHAIN 1, 0, 0.7               ' Duck synth to kick
+
+' Send synth to reverb
+SOUND.REVERB 0.8, 0.5, 1.0, 0.4
+SOUND.REVERBSEND 1, 0.6
+
+DO
+    CLS
+    IF GUI.BEGIN(&quot;Master Mixer&quot;, 0, 0, 400, 300) THEN
+        ' 1. Master Output
+        WaveData = SOUND.GET_WAVE()
+        GUI.TEXT &quot;Master Output (Stereo Mix)&quot;
+        GUI.PLOT_LINES(&quot;Output&quot;, WaveData, &quot;Live Audio&quot;, -1.0, 1.0)
+        
+        GUI.SEPARATOR()
+        
+        ' 2. Reverb Bus (Bus ID 0)
+        ReverbWave = SOUND.GET_BUS_WAVE(0)
+        GUI.PLOT_LINES &quot;Reverb&quot;, ReverbWave, &quot;&quot;, -0.5, 0.5
+    ENDIF
+    GUI.END()
+
+    SCREENFLIP
+    
+    k$ = INKEY$()
+    SLEEP 16 
+LOOP  UNTIL k$ = &quot;q&quot; OR k$ = &quot;Q&quot;
+
+</code></pre>

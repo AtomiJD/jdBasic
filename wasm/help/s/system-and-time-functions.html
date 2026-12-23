@@ -1,0 +1,88 @@
+<h3 id="system-and-time-functions">System and Time Functions</h3>
+<ul>
+<li><strong><code id="n-GETENV$">GETENV$(var_name$)</code></strong>: Gets the value of a system environment variable.</li>
+<li><strong><code id="n-SETENV">SETENV name$, value$</code></strong>: Sets an environment variable for the current process. Passing an empty <code>value$</code> (or omitting it) removes the variable.</li>
+<li><strong><code id="n-MKTEMP$">MKTEMP$([prefix$])</code></strong>: A file path in the OS temp directory that nothing else is using; two calls never answer the same path, however quickly they follow each other. The file itself does <strong>not</strong> exist when you get the path - write to it to create it. On Windows only the first three characters of the prefix are used, so <code>MKTEMP$(&quot;probe&quot;)</code> gives a name beginning <code>&quot;pro&quot;</code>. Default prefix is <code>&quot;jdb&quot;</code>.</li>
+<li><strong><code id="n-SETLOCALE">SETLOCALE(&quot;locale_string&quot;)</code></strong>: Sets the locale for number formatting (e.g., &quot;en-US&quot; or &quot;de-DE&quot;).</li>
+<li><strong><code id="n-TICK">TICK()</code></strong>: Returns the number of milliseconds since the program started.</li>
+<li><strong><code id="n-DATE$">DATE$()</code> / <code id="n-TIME$">TIME$()</code></strong>: Returns the current system date/time as a string.</li>
+<li><strong><code id="n-NOW">NOW()</code></strong>: Returns a <code>DateTime</code> object for the current moment.</li>
+<li><strong><code id="n-NOW_EPOCH">NOW_EPOCH()</code></strong>: Returns the current wallclock time as plain seconds since 1970-01-01 UTC. Unlike <code>TICK()</code> it is comparable across program runs; unlike <code>NOW()</code> it is an untagged number, safe to store in databases or JSON.</li>
+<li><strong><code id="n-DATEADD">DATEADD(part$, num, date [, tz_hours])</code></strong>: Adds an interval to a <code>DateTime</code> object. Interval part$: <code>S</code> seconds, <code>N</code> minutes, <code>H</code> hours, <code>D</code> days, <code>W</code> weeks, <code>M</code> months, <code>Y</code> years (<code>M</code> and <code>Y</code> move along the local calendar and clamp the day, see below). The letter may be upper or lower case; any other part is an error. <code>D</code>, <code>W</code>, <code>M</code> and <code>Y</code> are calendar units and keep the wall clock; <code>H</code>, <code>N</code> and <code>S</code> add elapsed time (see <strong>Calendar units and clock units</strong> below). Of a fractional <code>num</code>, <code>D</code> and <code>W</code> add the fraction of a day as elapsed time: <code>DATEADD(&quot;D&quot;, 0.5, d)</code> is twelve hours later and <code>DATEADD(&quot;W&quot;, 0.5, d)</code> three and a half days later. <code>M</code> and <code>Y</code> cut the fraction off toward zero: <code>1.9</code> months is one month, <code>-1.9</code> months is one month back and <code>0.5</code> years leaves the date as it is. Optional numeric UTC offset (hours, may be fractional e.g. <code>5.5</code>) is accepted for symmetry but has no effect on the arithmetic.</li>
+<li><strong><code id="n-DATEDIFF">DATEDIFF(part$, date1, date2 [, tz_hours]) -&gt; number</code></strong>: Calculates the difference between two dates in the specified unit. Interval part$: <code>D</code>, <code>H</code>, <code>N</code>, <code>S</code> only, in upper or lower case; any other part (<code>M</code>, <code>W</code>, <code>Y</code>) is an error. The result is fractional where the span is not a whole number of units. <code>D</code> counts days on the local clock, so two midnights are always a whole number of days apart, also across a daylight saving change; <code>H</code>, <code>N</code> and <code>S</code> count elapsed time. Optional <code>tz_hours</code> is accepted but has no effect.</li>
+<li><strong><code>CVDATE(date_string$ [, tz_hours])</code></strong>: Converts a string (<code>&quot;YYYY-MM-DD[ HH:MM[:SS]]&quot;</code> or <code>&quot;DD.MM.YYYY[ HH:MM[:SS]]&quot;</code>) to a <code>DateTime</code> object; any other text is an error. When <code>tz_hours</code> is given, the input string is interpreted as wall-clock time in that UTC offset (e.g. <code>CVDATE(&quot;2024-01-15 14:00:00&quot;, 2)</code> yields the same instant as <code>CVDATE(&quot;2024-01-15 12:00:00&quot;, 0)</code>). After <code>YYYY-MM-DD</code> the time may also follow a <code>T</code>, as ISO 8601 writes it: <code>T12:30</code>, <code>T12:30:15</code> or <code>T12:30:15.250</code> (the fraction is dropped), read as local time like the space form. A zone after that time places it: <code>Z</code> is UTC and <code>+HH:MM</code>, <code>-HH:MM</code>, <code>+HHMM</code> or <code>-HHMM</code> that offset, so <code>CVDATE(&quot;2024-01-01T12:30:15+05:00&quot;)</code> is the instant <code>DATE.UTC(2024, 1, 1, 7, 30, 15)</code>. A zone in the text wins over <code>tz_hours</code>. Anything else after the time, a <code>T</code> without <code>HH:MM</code>, and a <code>T</code> after <code>DD.MM.YYYY</code> are an error.</li>
+<li><strong><code id="n-FORMAT_DATE$">FORMAT_DATE$(date, format_string$ [, tz_hours]) -&gt; string$</code></strong>: Formats a <code>DateTime</code> using C-style specifiers (<code>%Y</code>, <code>%m</code>, <code>%d</code>, <code>%H</code>, <code>%M</code>, <code>%S</code>, ...). Without <code>tz_hours</code> the wall-clock is local time; with <code>tz_hours</code> the output reflects the chosen UTC offset (<code>0</code> = UTC, <code>2</code> = UTC+2, <code>-5</code> = UTC−5, <code>5.5</code> = UTC+5:30). A specifier outside the C99 set (<code>%a %A %b %B %c %C %d %D %e %F %g %G %h %H %I %j %m %M %n %p %r %R %S %t %T %u %U %V %w %W %x %X %y %Y %z %Z %%</code>, optionally with the <code>E</code> or <code>O</code> modifier or the <code>#</code> flag) raises an error on every platform, as does a year the C library cannot show.</li>
+<li><strong><code id="n-DATE.UTC">DATE.UTC(year, month, day [, hour [, minute [, second]]]) -&gt; DateTime</code></strong>: Builds a <code>DateTime</code> from UTC components. Month is 1-12, day is 1-31. Omitted time components default to zero.</li>
+<li><strong><code id="n-DATE.PARTS">DATE.PARTS(date [, tz_hours]) -&gt; object</code></strong>: Breaks a <code>DateTime</code> into a map with keys <code>year</code>, <code>month</code>, <code>day</code>, <code>hour</code>, <code>minute</code>, <code>second</code>, <code>weekday</code> (0=Sunday ... 6=Saturday), <code>yday</code> (1..366). With <code>tz_hours</code> the wall-clock fields reflect the chosen offset.</li>
+<li><strong><code id="n-YEAR">YEAR(date)</code></strong>, <strong><code id="n-MONTH">MONTH(date)</code></strong>, <strong><code id="n-DAY">DAY(date)</code></strong>: Extract the year (four digits), month (1-12), or day of month (1-31) from a <code>DateTime</code>. Text in a form <code>CVDATE</code> takes is read as that date, on both backends.</li>
+<li><strong><code id="n-HOUR">HOUR(date)</code></strong>, <strong><code id="n-MINUTE">MINUTE(date)</code></strong>, <strong><code id="n-SECOND">SECOND(date)</code></strong>: Extract the time-of-day components. Text in a form <code>CVDATE</code> takes is read as that date, on both backends.</li>
+<li><strong><code id="n-WEEKDAY">WEEKDAY(date) -&gt; number</code></strong>: Returns the day of the week (0=Sunday ... 6=Saturday). Each of these seven raises &quot;NAME: expected at least 1 argument(s), got 0&quot; when called without an argument, on both backends.</li>
+<li><strong><code id="n-EOMONTH">EOMONTH(date [, offset_months]) -&gt; DateTime</code></strong>: Returns the last day (midnight, local) of the month <code>offset_months</code> away from <code>date</code> (Excel-style; <code>offset</code> defaults to 0). Days-in-month is then just <code>DAY(EOMONTH(d))</code>, with leap years handled and no lookup table. Vectorises element-wise over a date array.</li>
+<li><strong><code id="n-DATERANGE">DATERANGE(start, end [, unit$=&quot;D&quot;] [, step=1]) -&gt; array</code></strong>: Array of <code>DateTime</code>s from <code>start</code> to <code>end</code> <strong>inclusive</strong>, stepping by <code>step</code> units. Calendar units <code>D</code>/<code>W</code>/<code>M</code>/<code>Y</code> advance by whole local calendar days/weeks/months/years (DST-safe: a &quot;day&quot; never drifts by an hour); clock units <code>H</code>/<code>N</code>/<code>S</code> advance by fixed seconds. A negative <code>step</code> counts down. Example: <code>DATERANGE(checkin, checkout, &quot;D&quot;)</code>.</li>
+</ul>
+<p><strong>Calendar units and clock units are different questions.</strong> A <code>DateTime</code> is an
+instant, stored as seconds since 1970-01-01 UTC - the same representation
+interpreted and compiled, so <code>TYPEOF</code> answers <code>DATE</code> in both, through a map
+field and an array cell as well. The variable of a <code>FOR EACH</code> over an array of
+dates holds a date, and so does a parameter without <code>AS</code> of a <code>SUB</code> or <code>FUNC</code>
+that is handed one; a parameter called with a date in one place and a number or
+a text in another answers each call by its own kind. A date written into a map, by key or in a map
+literal, stays a date there, and <code>PRINT</code> of the map shows its date and time.
+The same holds for a map or an array that <code>JSON.PARSE</code> gave: a date written to
+a key, a key of a row, a cell or by <code>PUSH</code> stays a date, and <code>STR$</code> of such a
+cell or map shows it as <code>PRINT</code> does. Such a map still holds the date, at any
+depth, when it is handed to an <code>AS MAP</code> parameter, answered by a <code>FUNC ... AS MAP</code>
+or put into a <code>MAP</code> member of a <code>TYPE</code>.
+<code>IIF</code> with a date in both arms answers a date. Two kinds of arithmetic act on it
+and they do not agree across a daylight saving change, by design:</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>counts</th>
+<th>across a clock change</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>D</code>, <code>W</code>, <code>M</code>, <code>Y</code></td>
+<td>the local calendar</td>
+<td>a day stays a day</td>
+</tr>
+<tr>
+<td><code>H</code>, <code>N</code>, <code>S</code>, and <code>date - date</code></td>
+<td>elapsed time</td>
+<td>an hour stays 3600 seconds</td>
+</tr>
+</tbody>
+</table>
+<pre><code class="language-basic">DIM a = CVDATE(&quot;2026-03-28 12:00:00&quot;)   ' the EU clocks go forward on 03-29
+DIM b = CVDATE(&quot;2026-03-30 12:00:00&quot;)
+PRINT DATEDIFF(&quot;D&quot;, a, b)               ' 2    - two calendar days
+PRINT DATEDIFF(&quot;H&quot;, a, b)               ' 47   - and 47 hours really passed
+PRINT b - a                             ' 169200 seconds, the same span
+PRINT DATEADD(&quot;D&quot;, 2, a) = b            ' TRUE - noon to noon
+</code></pre>
+<p>So <code>DATEADD(&quot;D&quot;, 2, a) - a</code> is <strong>not</strong> <code>2 * 86400</code> on the two days a year the
+clocks change: it answers how much time those two calendar days took. That is
+the same split <code>java.time</code> draws between <code>ChronoUnit.DAYS.between</code> and
+<code>Duration.between</code>.</p>
+<p><strong>To count days, ask for days.</strong> <code>(b - a) / 86400</code> is a stopwatch reading
+divided by a nominal day and lands on <code>1.958333</code> twice a year. Use
+<code>DATEDIFF(&quot;D&quot;, a, b)</code>.</p>
+<p>Subtracting two dates answers a <strong>duration in seconds</strong>, a plain number and
+not a <code>DateTime</code>, so <code>TYPEOF(b - a)</code> is <code>FLOAT64</code>. Adding or subtracting a
+plain number moves the instant by that many seconds and keeps the <code>DATE</code> type.
+To measure how long something took, prefer <code>TICK()</code> (milliseconds since the
+program started) or <code>TIMER</code>.</p>
+<p><strong>Months and years are counted from the start, not from the step before.</strong>
+<code>DATEADD(&quot;M&quot;, 1, ...)</code> and a <code>&quot;M&quot;</code> range keep the day of the month where the
+month it lands in is long enough, and clamp it to that month's last day where
+it is not. So a range from the 31st reads 01-31, 02-28, 03-31, 04-30: it comes
+back on the months that have a 31st rather than walking forward through the
+short ones.</p>
+<p><strong>Dates before 1970 work.</strong> Parsing, formatting, the component accessors and
+the arithmetic all go through the proleptic Gregorian calendar rather than the
+C runtime, whose range starts at 1970 and which answers -1 or nothing for
+anything earlier. Daylight saving for such a date is read from the rules in
+force now, because the rules of the time are not in the machine.</p>

@@ -1,0 +1,8 @@
+<h3 id="function-references">Function references</h3>
+<p><code>name@</code> is a reference to a named <code>FUNC</code> or <code>SUB</code>, and a <code>LAMBDA</code> is written in
+place; both are described under <em>Functional Syntax</em> and <em>Higher Order
+Function</em>.</p>
+<p>An array literal may hold function references, in any combination of variables
+holding one, <code>LAMBDA</code>s written in place and <code>name@</code>: after
+<code>ops = [add7, LAMBDA x -&gt; x * 2, Triple@]</code> the cell read into a variable
+(<code>g = ops[0]</code>) can be called. Both backends answer alike.</p>

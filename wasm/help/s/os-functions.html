@@ -1,0 +1,183 @@
+<h3 id="os-functions">OS Functions</h3>
+<ul>
+<li><strong><code id="n-OS.GETOS$">OS.GETOS$() -&gt; string$</code></strong>: Returns a string identifying the current operating system. Possible values are <code>&quot;WINDOWS&quot;</code>, <code>&quot;LINUX&quot;</code>, and <code>&quot;MACOS&quot;</code>.
+<pre><code class="language-basic">  PRINT &quot;Running on: &quot; + OS.GETOS$()
+</code></pre></li>
+<li><strong><code id="n-OS.ARGS">OS.ARGS() -&gt; array</code></strong>: Returns a 1D array of strings. Element 0 is the path of the script (or of the compiled <code>.exe</code>), the following elements are the arguments given after it on the command line.
+<pre><code class="language-basic">  CmdArgs = OS.ARGS()
+  PRINT &quot;Launched with &quot; + LEN(CmdArgs) + &quot; arguments.&quot;
+</code></pre></li>
+<li><strong><code id="n-OS.EXEC">OS.EXEC(command$, [args_array$]) -&gt; map</code></strong>: Executes an external program or shell command. It returns a <code>Map</code> with two keys: <code>&quot;output&quot;</code> (the captured standard output and error text) and <code>&quot;exit_code&quot;</code> (the integer return code from the program). On Windows <code>&quot;output&quot;</code> is UTF-8: console tools such as <code>schtasks</code> write in the OEM codepage (850 on a German system), and that text is converted; output that is already UTF-8 stays as it is.
+<blockquote>
+<p><strong>Note on Windows</strong>: Internal commands like <code>dir</code> or <code>cls</code> are not standalone programs. To run them, you must execute the command shell <code>cmd.exe</code> with the <code>/c</code> flag, like this: <code>OS.EXEC(&quot;cmd /c dir&quot;)</code>.</p>
+</blockquote>
+<p>Without <code>args_array$</code> the whole line goes to the shell (<code>cmd /c</code> or <code>sh</code>) as written, operators included. With <code>args_array$</code>, <code>command$</code> names the program and every element of the array reaches it as one argument that no shell reads: a file name such as <code>R&amp;D | 2026.pdf</code> cannot start a second command. A <code>.cmd</code> or <code>.bat</code> file runs under <code>cmd</code> with each argument quoted; since <code>cmd</code> still expands <code>%</code> and reads <code>&quot;</code> inside quotes, an argument holding either is refused with an error there. Pass data from files and users through <code>args_array$</code>, never by joining it into <code>command$</code>.</p>
+<pre><code class="language-basic">  ' On Linux/macOS
+  Result = OS.EXEC(&quot;ls -l&quot;)
+
+  ' On Windows
+  Result = OS.EXEC(&quot;ping&quot;, [&quot;-n&quot;, &quot;4&quot;, &quot;google.com&quot;])
+
+  PRINT &quot;Exit Code: &quot; + Result{&quot;exit_code&quot;}
+  PRINT &quot;--- Output ---&quot;
+  PRINT Result{&quot;output&quot;}
+</code></pre></li>
+<li><strong><code id="n-OS.SPAWN">OS.SPAWN(command$, [args_array$], [options]) -&gt; pid</code></strong>: Starts a program and returns its process id at once, while <code>OS.EXEC</code> waits. With <code>args_array$</code> (an empty array too) <code>command$</code> names the program and each element reaches it as one argument, without a shell; without it, <code>command$</code> is a line for <code>cmd /c</code> or <code>sh -c</code> and the pid is that shell's. The child runs on when the program ends. <code>options</code> is a map:
+<ul>
+<li><code>&quot;cwd&quot;</code>: the child's working directory.</li>
+<li><code>&quot;env&quot;</code>: a map of variables added to (or replacing in) the current environment for the child only.</li>
+<li><code>&quot;output&quot;</code>: a file the child's standard output and error are appended to; without it the child writes to the same console. What the program printed before <code>OS.SPAWN</code> comes before anything the child writes there, in a pipe or a file too.</li>
+<li><code>&quot;hidden&quot;</code>: <code>TRUE</code> opens no console window for it (Windows).
+Only the <code>&quot;output&quot;</code> file is handed to the child, never the sockets and files the program holds open. A program that cannot be started, or a missing <code>&quot;cwd&quot;</code>, raises.
+<pre><code class="language-basic">' A second jdBasic program next to this one, its output in a log
+DIM pid = OS.SPAWN(OS.SELF$(), [&quot;stage.jdb&quot;, &quot;--follow&quot;], {&quot;output&quot;: &quot;stage.log&quot;})
+' ... later
+IF OS.ALIVE(pid) THEN DIM ended = OS.KILL(pid)
+PRINT &quot;stage ended with &quot;; OS.WAIT(pid, 5000)
+</code></pre></li>
+</ul></li>
+<li><strong><code id="n-OS.WAIT">OS.WAIT(pid, [timeout_ms]) -&gt; number</code></strong>: Waits for a child <code>OS.SPAWN</code> started and returns its exit code; asked again, it returns the same code. After <code>timeout_ms</code> with the child still running it returns <code>NONE</code> (test with <code>TYPEOF(r) = &quot;NONE&quot;</code>); without a timeout it waits as long as it takes. A process <code>OS.SPAWN</code> did not start raises. A child ended by a signal (POSIX) reports 128 plus the signal number.</li>
+<li><strong><code id="n-OS.ALIVE">OS.ALIVE(pid) -&gt; boolean</code></strong>: <code>TRUE</code> while the process runs, for any process id. A finished child of <code>OS.SPAWN</code> is collected here, so it leaves no zombie behind.</li>
+<li><strong><code id="n-OS.KILL">OS.KILL(pid) -&gt; boolean</code></strong>: Ends the process at once (TerminateProcess on Windows, SIGKILL elsewhere). <code>FALSE</code> when it was gone, may not be ended, or is the program itself.</li>
+<li><strong><code id="n-OS.PID">OS.PID() -&gt; number</code></strong>: The process id of the running program.</li>
+<li><strong><code id="n-OS.SELF$">OS.SELF$() -&gt; string$</code></strong>: The full path of the running executable: <code>jdBasic</code> itself for a script, the program for a compiled one. With <code>OS.SPAWN</code> it starts another script on the same jdBasic without guessing paths.</li>
+<li><strong><code id="n-OS.HOSTNAME$">OS.HOSTNAME$() -&gt; STRING</code></strong>: Returns the network hostname of the local machine.</li>
+<li><strong><code id="n-OS.IP$">OS.IP$() -&gt; STRING</code></strong>: Returns the primary local IPv4 address of the machine.</li>
+<li><strong><code id="n-OS.LOAD">OS.LOAD() -&gt; Number</code></strong>: The CPU load of the whole machine in percent (0 to 100), measured between this call and the previous one; the first call of a program measures over a tenth of a second. A loop that asks every two seconds gets the load of those two seconds. Windows, Linux and macOS.</li>
+<li><strong><code id="n-SYS.MEMORY">SYS.MEMORY() -&gt; map</code></strong>: The physical memory of the machine in bytes: <code>&quot;total&quot;</code>, and <code>&quot;free&quot;</code> for what programs can still have without the system swapping (on Linux <code>MemAvailable</code>, on macOS free, inactive and purgeable pages). Windows, Linux and macOS.</li>
+<li><strong><code id="n-OS.FEATURE">OS.FEATURE(name$) -&gt; BOOLEAN</code></strong>: Returns <code>TRUE</code> when the running binary advertises the named build feature, <code>FALSE</code> otherwise. Useful to gate code paths the current backend cannot run, for example programs that should skip reactive variables or <code>EXECUTE</code>/<code>EVAL</code> blocks when running from a natively compiled <code>.exe</code>. Recognised feature names: <code>&quot;NATIVEC&quot;</code> (running from <code>--compile</code> output), <code>&quot;INTERPRETER&quot;</code> (running in the VM), <code>&quot;COM&quot;</code>, <code>&quot;HTTP&quot;</code>, <code>&quot;NET&quot;</code>, <code>&quot;SERIAL&quot;</code>, <code>&quot;GFX&quot;</code>, <code>&quot;IMGUI&quot;</code>, <code>&quot;FORMS&quot;</code>, <code>&quot;OPENGL&quot;</code>, <code>&quot;JOLT&quot;</code> (the physics engine behind <code>PHYSICS.*</code>), <code>&quot;MESHOPT&quot;</code> (glTF meshopt compression, see Compressed glTF), <code>&quot;MINIAUDIO&quot;</code>, <code>&quot;FX&quot;</code>, <code>&quot;MIDI&quot;</code>, <code>&quot;LLM&quot;</code>, <code>&quot;ONNX&quot;</code>, <code>&quot;SQLITE&quot;</code>, <code>&quot;PYTHON&quot;</code>, <code>&quot;UIA&quot;</code> (Windows UI Automation, see UI Automation), <code>&quot;MCPSERVER&quot;</code> (<code>--mcp</code> over stdio), <code>&quot;LLVMC&quot;</code> (compiler available). Unknown names return <code>FALSE</code>.
+<pre><code class="language-basic">  IF NOT OS.FEATURE(&quot;NATIVEC&quot;) THEN
+      ' VM-only features go here (REACTIVE bindings, EXECUTE, EVAL, ...)
+  ENDIF
+</code></pre></li>
+<li><strong><code id="n-OS.SCREENSHOT">OS.SCREENSHOT(path$, [mode$], [caption$]) -&gt; INTEGER</code></strong>: Captures the screen or a window to an image file and returns <code>0</code> on success (negative on error). <strong>Windows only</strong> (returns <code>-100</code> on other platforms). The image format is chosen from the file extension (<code>.png</code>, <code>.jpg</code>/<code>.jpeg</code>, <code>.bmp</code>, <code>.tif</code>/<code>.tiff</code>, <code>.gif</code>) and encoded via the Windows Imaging Component. <code>mode$</code> selects what to grab:
+<ul>
+<li><code>&quot;screen&quot;</code> (default) - the whole (virtual) desktop.</li>
+<li><code>&quot;window&quot;</code> - a window including its title bar and borders.</li>
+<li><code>&quot;client&quot;</code> - only a window's client area (its content, no frame).
+For <code>&quot;window&quot;</code> / <code>&quot;client&quot;</code>, the optional <code>caption$</code> is a window title matched with <code>FindWindow</code>; if omitted (or empty) the current <strong>foreground</strong> window is captured.
+<pre><code class="language-basic">OS.SCREENSHOT(&quot;desktop.png&quot;)                   ' full screen -&gt; PNG
+OS.SCREENSHOT(&quot;shot.jpg&quot;, &quot;window&quot;)            ' foreground window frame -&gt; JPG
+rc = OS.SCREENSHOT(&quot;calc.bmp&quot;, &quot;client&quot;, &quot;Calculator&quot;)
+IF rc &lt;&gt; 0 THEN PRINT &quot;capture failed: &quot;; rc
+</code></pre></li>
+</ul></li>
+<li><strong><code id="n-IMAGE.CONVERT">IMAGE.CONVERT(src$, dst$) -&gt; INTEGER</code></strong>: Reads the image file <code>src$</code> and writes it to <code>dst$</code> in the format chosen from <code>dst$</code>'s extension, without opening a window. Returns <code>0</code> on success (negative on error). <strong>Windows only</strong> (returns <code>-100</code> on other platforms); reading and writing go through the Windows Imaging Component, so <code>src$</code> may be any format WIC decodes (PNG, JPEG, GIF, BMP, TIFF, ICO, ...) whatever its extension. The target formats and extensions are those of <code>OS.SCREENSHOT</code> (<code>.png</code>, <code>.jpg</code>/<code>.jpeg</code>, <code>.bmp</code>, <code>.tif</code>/<code>.tiff</code>, <code>.gif</code>); any other extension writes PNG. Of an animated GIF or a multi-page TIFF only the first frame is written. Transparency survives into PNG; a JPEG or BMP target has none. <code>dst$</code> is overwritten if it exists, and may be the same file as <code>src$</code>. A JPEG whose EXIF orientation says it is turned or mirrored is written the way it is displayed, so a portrait photo stays upright; otherwise width and height come out as they went in. The target carries no metadata of the source: no EXIF, no GPS position, no XMP.
+Errors: <code>-1</code> an empty <code>dst$</code>, or one that cannot be written; <code>-4</code> the encoder failed; <code>-5</code> the image has more than 100 million pixels; <code>-6</code> <code>src$</code> is empty, missing or not an image WIC can read.
+<pre><code class="language-basic">  rc = IMAGE.CONVERT(&quot;diagram.gif&quot;, &quot;diagram.png&quot;)
+  IF rc &lt;&gt; 0 THEN PRINT &quot;conversion failed: &quot;; rc
+</code></pre></li>
+<li><strong><code id="n-IMAGE.SIZE">IMAGE.SIZE(src$) -&gt; array</code></strong>: The width and height of the image file <code>src$</code> as <code>[width, height]</code>, the way it is displayed: for a JPEG whose EXIF orientation turns it a quarter (orientations 5 to 8), the two are swapped. Read from the file's header without decoding it, on every platform, for JPEG, PNG, GIF and BMP. <code>[0, 0]</code> when <code>src$</code> is missing or not one of these.</li>
+<li><strong><code id="n-IMAGE.CROP">IMAGE.CROP(src$, dst$, x, y, w, h) -&gt; INTEGER</code></strong>: Writes the rectangle of <code>src$</code> that starts <code>x</code> pixels from the left and <code>y</code> from the top and is <code>w</code> wide and <code>h</code> high to <code>dst$</code>, in the format of <code>dst$</code>'s extension as for <code>IMAGE.CONVERT</code>. The coordinates are those of the image as displayed (see <code>IMAGE.SIZE</code>). The target carries no metadata. <code>dst$</code> may be the same file as <code>src$</code>. <strong>Windows only</strong> (<code>-100</code> elsewhere).
+Errors: as for <code>IMAGE.CONVERT</code>, and <code>-2</code> when the rectangle is empty or reaches past the image.</li>
+<li><strong><code id="n-IMAGE.RESIZE">IMAGE.RESIZE(src$, dst$, w, h) -&gt; INTEGER</code></strong>: Writes <code>src$</code> scaled to <code>w</code> by <code>h</code> pixels to <code>dst$</code>, in the format of <code>dst$</code>'s extension. When <code>w</code> or <code>h</code> is <code>0</code> it follows from the other so that the proportions stay; both <code>0</code> is an error. Scaling down averages the pixels it merges, scaling up interpolates. The image is taken as displayed, and the target carries no metadata. <code>dst$</code> may be the same file as <code>src$</code>. <strong>Windows only</strong> (<code>-100</code> elsewhere).
+Errors: as for <code>IMAGE.CONVERT</code>, and <code>-2</code> when <code>w</code> or <code>h</code> is negative, both are <code>0</code>, or the target would have more than 100 million pixels.
+<pre><code class="language-basic">  ' A photo cut to 4:3 from its middle, then made 1200 pixels wide
+  DIM wh = IMAGE.SIZE(&quot;photo.jpg&quot;)
+  DIM cw = wh[0]
+  DIM ch = INT(cw * 3 / 4)
+  IF ch &gt; wh[1] THEN
+      ch = wh[1]
+      cw = INT(ch * 4 / 3)
+  ENDIF
+  rc = IMAGE.CROP(&quot;photo.jpg&quot;, &quot;cut.jpg&quot;, INT((wh[0] - cw) / 2), INT((wh[1] - ch) / 2), cw, ch)
+  IF rc = 0 THEN rc = IMAGE.RESIZE(&quot;cut.jpg&quot;, &quot;cut.jpg&quot;, 1200, 0)
+</code></pre></li>
+<li><strong><code id="n-IMAGE.META">IMAGE.META(src$) -&gt; map</code></strong>: The metadata of the JPEG or PNG file <code>src$</code>, read from its bytes without decoding the image, on every platform. <code>&quot;format&quot;</code> is <code>&quot;jpeg&quot;</code> or <code>&quot;png&quot;</code>; a missing file or another format gives an empty map. Only what the file holds is in the map:
+<ul>
+<li><code>&quot;orientation&quot;</code>: the EXIF orientation, <code>1</code> (upright) to <code>8</code></li>
+<li>text fields of the EXIF: <code>&quot;make&quot;</code>, <code>&quot;model&quot;</code>, <code>&quot;software&quot;</code>, <code>&quot;datetime&quot;</code>, <code>&quot;datetime_original&quot;</code>, <code>&quot;artist&quot;</code>, <code>&quot;copyright&quot;</code>, <code>&quot;description&quot;</code>, <code>&quot;owner&quot;</code> (the camera owner's name), <code>&quot;serial&quot;</code> (the camera's serial number), <code>&quot;lens_serial&quot;</code>, <code>&quot;user_comment&quot;</code>, and the fields Windows writes from a file's properties: <code>&quot;xp_title&quot;</code>, <code>&quot;xp_subject&quot;</code>, <code>&quot;xp_author&quot;</code>, <code>&quot;xp_comment&quot;</code>, <code>&quot;xp_keywords&quot;</code></li>
+<li>the GPS position: <code>&quot;gps_latitude&quot;</code> and <code>&quot;gps_longitude&quot;</code> in decimal degrees, south and west negative, and <code>&quot;gps_altitude&quot;</code> in metres</li>
+<li><code>&quot;xmp&quot;</code>: the XMP packet as text; <code>&quot;iptc&quot;</code>: <code>TRUE</code> when the file holds an IPTC block; <code>&quot;comment&quot;</code>: the JPEG comment</li>
+<li><code>&quot;text&quot;</code>: for a PNG, a map of its text chunks, keyword to text (<code>tEXt</code>, <code>iTXt</code> and <code>zTXt</code>)
+Damaged or truncated metadata is skipped; what could be read is still returned. Of the text chunks of a PNG at most 8 MB of text are read in all.</li>
+</ul></li>
+<li><strong><code id="n-IMAGE.STRIP">IMAGE.STRIP(src$, dst$, [what$]) -&gt; INTEGER</code></strong>: Writes <code>src$</code> to <code>dst$</code> without its metadata. The image itself is copied byte for byte, so a JPEG loses no quality. <code>what$</code> is <code>&quot;all&quot;</code> (the default) or <code>&quot;gps&quot;</code>, in any case.
+<ul>
+<li><code>&quot;all&quot;</code> removes the EXIF, the XMP, the IPTC block (the whole Photoshop segment) and the comment of a JPEG, and every text chunk, <code>eXIf</code> and <code>tIME</code> chunk of a PNG. The colour profile stays. An orientation other than <code>1</code> is kept, alone, so the image is still displayed upright.</li>
+<li><code>&quot;gps&quot;</code> removes the GPS position and leaves the rest: the EXIF (in a PNG its eXIf chunk) without its GPS part, and an XMP packet that names a GPS field is removed whole.
+In both, an EXIF that is written again loses its thumbnail and the camera maker's private block (MakerNote), which often holds a serial number. Returns <code>0</code> on success; <code>-1</code> <code>dst$</code> cannot be written, <code>-3</code> <code>what$</code> is not one of the two, <code>-6</code> <code>src$</code> is missing or not a JPEG or PNG. Every platform; <code>dst$</code> may be the same file as <code>src$</code>.</li>
+</ul></li>
+<li><strong><code id="n-IMAGE.ROTATE">IMAGE.ROTATE(src$, dst$, degrees) -&gt; INTEGER</code></strong>: Writes <code>src$</code> turned clockwise by <code>degrees</code>, a multiple of 90 (<code>-90</code> turns it anticlockwise), to <code>dst$</code>. A JPEG written to a <code>.jpg</code> or <code>.jpeg</code> file is turned without touching its pixels: only its EXIF orientation changes, so it loses no quality, keeps its other metadata (a rewritten EXIF loses its thumbnail and MakerNote) and works on every platform; a program that ignores the EXIF orientation shows it unturned. Any other picture, or a JPEG written to another format, is written turned as displayed and without metadata, as <code>IMAGE.CONVERT</code> writes it (<strong>Windows only</strong>, <code>-100</code> elsewhere). <code>dst$</code> may be the same file as <code>src$</code>. Errors: as for <code>IMAGE.CONVERT</code>, and <code>-2</code> when <code>degrees</code> is not a multiple of 90.</li>
+<li><strong><code id="n-IMAGE.SETMETA">IMAGE.SETMETA(src$, dst$, fields) -&gt; INTEGER</code></strong>: Writes <code>src$</code> to <code>dst$</code> with the text fields of the map <code>fields</code> set; a field given <code>&quot;&quot;</code> is removed. The names, in any case, are <code>&quot;artist&quot;</code>, <code>&quot;copyright&quot;</code>, <code>&quot;description&quot;</code>, <code>&quot;software&quot;</code> and <code>&quot;datetime&quot;</code>. In a JPEG they are EXIF fields; in a PNG they are the text chunks <code>Author</code>, <code>Copyright</code>, <code>Description</code>, <code>Software</code> and <code>Creation Time</code>. The image is copied byte for byte, and everything else the file holds stays, except that a rewritten EXIF loses its thumbnail and MakerNote. Returns <code>0</code> on success; <code>-1</code> <code>dst$</code> cannot be written, <code>-3</code> a name that is not one of these or a value that is not a text, <code>-6</code> <code>src$</code> is missing or not a JPEG or PNG. Every platform; <code>dst$</code> may be the same file as <code>src$</code>.
+<pre><code class="language-basic">  ' What a photo would give away, and a copy that gives none of it away
+  DIM m = IMAGE.META(&quot;photo.jpg&quot;)
+  IF MAP.EXISTS(m, &quot;gps_latitude&quot;) THEN PRINT &quot;taken at &quot;; m{&quot;gps_latitude&quot;}; &quot;, &quot;; m{&quot;gps_longitude&quot;}
+  rc = IMAGE.STRIP(&quot;photo.jpg&quot;, &quot;public.jpg&quot;)
+  rc = IMAGE.SETMETA(&quot;public.jpg&quot;, &quot;public.jpg&quot;, {&quot;copyright&quot;: &quot;CC BY 4.0&quot;, &quot;artist&quot;: &quot;&quot;})
+</code></pre></li>
+</ul>
+<h4 id="setting-exe-file-properties-jdbprops-sidecar">Setting EXE file properties (<code>.jdb.props</code> sidecar)</h4>
+<p>When building a standalone <code>.exe</code> with <code>jdBasic --compile myprog.jdb</code>, the
+compiler looks for an optional sidecar file <code>myprog.jdb.props</code> next to the
+source. If present, its contents are baked into the produced <code>.exe</code> as a
+standard Win32 <code>VERSIONINFO</code> resource (visible in <em>Properties → Details</em> and
+queryable via <code>GetFileVersionInfo</code>). Without the sidecar, the <code>.exe</code> is built
+exactly as before; the file is purely additive.</p>
+<p>The format is one <code>key = value</code> per line; lines starting with <code>#</code> are
+comments, and surrounding double-quotes around values are stripped. Recognised
+keys:</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>FileVersion</code></td>
+<td>&quot;1.2.3.4&quot;-style four-part version (the binary version).</td>
+</tr>
+<tr>
+<td><code>ProductVersion</code></td>
+<td>Product-level version. Defaults to <code>FileVersion</code>.</td>
+</tr>
+<tr>
+<td><code>CompanyName</code></td>
+<td>Publisher / company.</td>
+</tr>
+<tr>
+<td><code>FileDescription</code></td>
+<td>Short description shown in tooltips and Task Manager.</td>
+</tr>
+<tr>
+<td><code>ProductName</code></td>
+<td>Marketing name of the product.</td>
+</tr>
+<tr>
+<td><code>LegalCopyright</code></td>
+<td>Copyright string.</td>
+</tr>
+<tr>
+<td><code>OriginalFilename</code></td>
+<td>Filename the binary was originally built as.</td>
+</tr>
+<tr>
+<td><code>InternalName</code></td>
+<td>Internal name. Defaults to <code>OriginalFilename</code>.</td>
+</tr>
+<tr>
+<td><code>Icon</code></td>
+<td><code>.ico</code> file embedded as the EXE icon (resource 101, which forms windows show too); a relative path is looked up next to the source first.</td>
+</tr>
+<tr>
+<td><code>Subsystem</code></td>
+<td><code>Windows</code> links a GUI program: no console window opens when it starts (a forms app wants this). Default <code>Console</code>.</td>
+</tr>
+</tbody>
+</table>
+<p>Example <code>myprog.jdb.props</code>:</p>
+<pre><code># EXE properties for myprog.exe
+FileVersion     = 2.5.1.0
+ProductVersion  = 2.5.0.0
+CompanyName     = Acme Industries
+FileDescription = Widget Builder
+ProductName     = Acme Widget Builder
+LegalCopyright  = Copyright (C) 2026 Acme Industries
+OriginalFilename= myprog.exe
+Icon            = resources/myprog.ico
+</code></pre>
+<p>If <code>rc.exe</code> (the Windows resource compiler) is unavailable or fails, the
+linker continues without the version resource and a warning is printed to
+stderr. Compilation never fails because of a bad props file.</p>

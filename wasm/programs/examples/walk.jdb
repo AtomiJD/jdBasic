@@ -1,0 +1,107 @@
+' A walking figure. Arrows left and right walk, up jumps, Esc ends; a finger
+' or the mouse works too: hold the left or right third of the picture to walk,
+' the middle to jump.
+' It shows "sprite.png" from the sprite editor when you have saved one,
+' otherwise the figure below. Animations named idle, walk and jump are played
+' when they exist; without them all frames are the walk.
+OPTION "EXPLICIT"
+DIM home$ = IIF(OS.GETOS$() = "WEB", "/home/user/", "")
+DIM file$ = home$ + "sprite.png"
+DIM notes = {"frame_w": 8, "frame_h": 8, "frames": 2, "fps": 6}
+
+SCREEN 800, 480, "Walk"
+
+IF FILE.EXISTS(file$) ANDALSO FILE.EXISTS(home$ + "sprite.json") THEN
+    notes = JSON.PARSE(TXTREADER$(home$ + "sprite.json"))
+ELSE
+    file$ = MakeFigure$()
+ENDIF
+
+' Two frames of 8 x 8 pixels, side by side; a letter is a colour.
+FUNC MakeFigure$()
+    DIM rows = ["..hhh.....hhh...", ".hhsss...hhsss..", "..sks.....sks...", "..rrr.....rrr...", _
+                ".srrrs...srrrs..", "..bbb.....bbb...", "..b.b.....bbb...", ".kk.kk....kk...."]
+    DIM colors = {"h": [90, 50, 30], "s": [240, 190, 150], "k": [30, 30, 40], "r": [220, 60, 60], "b": [60, 90, 200]}
+    DIM sheet = SPRITE.CREATE(16, 8)
+    DIM x = 0
+    DIM y = 0
+    FOR y = 0 TO 7
+        FOR x = 0 TO 15
+            DIM c = colors{MID$(rows[y], x, 1)}
+            IF NOT ISNONE(c) THEN SPRITE.SETPIXEL(sheet, x, y, c[0], c[1], c[2], 255)
+        NEXT x
+    NEXT y
+    DIM path$ = MKTEMP$("walk") + ".png"
+    SPRITE.SAVE(sheet, path$)
+    SPRITE.DELETE(sheet)
+    RETURN path$
+ENDFUNC
+
+' The animations of the file under their names in small letters. "steps" lists
+' the frames as they play, one that lasts longer several times.
+DIM hero = SPRITE.LOAD(file$, notes{"frame_w"}, notes{"frame_h"})
+DIM moves = {}
+DIM clip = NONE
+SPRITE.ANIM(hero, "walk", notes{"steps"} ?? IOTA(notes{"frames"}, 0), notes{"fps"})
+FOR EACH clip IN notes{"clips"} ?? []
+    SPRITE.ANIM(hero, LCASE$(clip{"name"}), clip{"steps"}, clip{"fps"}, clip{"loop"})
+    moves{LCASE$(clip{"name"})} = TRUE
+NEXT clip
+
+CONST GROUND = 76
+DIM x = 60
+DIM height = 0                ' above the ground
+DIM speed_up = 0
+DIM shown$ = ""
+DIM last_ms = TICK()
+
+' Starts an animation unless it is the one that plays; "" stands still.
+SUB Show(name$)
+    IF name$ = shown$ THEN EXITSUB
+    shown$ = name$
+    IF name$ = "" THEN
+        SPRITE.FRAME(hero, 0)
+    ELSE
+        SPRITE.PLAY(hero, name$)
+    ENDIF
+ENDSUB
+
+' Everything is drawn on a small picture that is shown five times as large.
+DIM small = GFX.NEWTARGET(160, 96, FALSE)
+
+DO
+    DIM touched = GFX.MOUSEBUTTON(1)
+    DIM go_right = GFX.KEYSTATE("Right") ORELSE (touched ANDALSO GFX.MOUSEX() > 533)
+    DIM go_left = GFX.KEYSTATE("Left") ORELSE (touched ANDALSO GFX.MOUSEX() < 266)
+    DIM jump = GFX.KEYSTATE("Up") ORELSE (touched ANDALSO GFX.MOUSEX() >= 266 ANDALSO GFX.MOUSEX() <= 533)
+    DIM way = IIF(go_right, 1, 0) - IIF(go_left, 1, 0)
+    DIM spent = MIN([TICK() - last_ms, 50]) / 1000
+    last_ms = TICK()
+
+    IF jump ANDALSO height = 0 THEN speed_up = 110
+    height = MAX([0, height + speed_up * spent])
+    speed_up = IIF(height > 0, speed_up - 300 * spent, 0)
+    x = CLAMP(x + way * spent * 40, 0, 160 - notes{"frame_w"})
+
+    IF way <> 0 THEN SPRITE.FLIP(hero, way < 0)
+    IF height > 0 ANDALSO MAP.EXISTS(moves, "jump") THEN
+        Show("jump")
+    ELSEIF way <> 0 THEN
+        Show("walk")
+    ELSE
+        Show(IIF(MAP.EXISTS(moves, "idle"), "idle", ""))
+    ENDIF
+    SPRITE.UPDATE()
+    SPRITE.POS(hero, INT(x), GROUND - notes{"frame_h"} - INT(height))
+
+    GFX.TARGET small
+    CLS 120, 190, 235
+    RECT 0, GROUND, 160, 20, TRUE, 90, 160, 70
+    SPRITE.DRAW(hero)
+    GFX.TARGET
+    GFX.DRAWIMAGE(small, 0, 0, 800, 480)
+    TEXT 10, 8, "Arrow keys or a finger walk and jump, Esc ends", 20, 40, 60
+    SCREENFLIP
+    SLEEP 10
+LOOP UNTIL GFX.KEYSTATE("Escape")
+GFX.CLOSE

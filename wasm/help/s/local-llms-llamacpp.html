@@ -1,0 +1,124 @@
+<h3 id="local-llms-llamacpp">Local LLMs (llama.cpp)</h3>
+<p>jdBasic embeds llama.cpp with full CUDA acceleration. Models are loaded from
+GGUF files and referenced by an integer id. Two model flavors are supported:</p>
+<ol>
+<li><strong>Generative models</strong> (Phi-3, Llama, Mistral, ...): <code>AI.LOAD_LLM</code></li>
+<li><strong>Embedding models</strong> (nomic-embed, bge-m3, MiniLM, ...): <code>AI.LOAD_EMBEDDINGS</code></li>
+</ol>
+<p>Both return an id that the other <code>AI.*</code> functions consume.</p>
+<h4 id="loading--configuration">Loading &amp; Configuration</h4>
+<ul>
+<li><strong><code id="n-AI.LOAD_LLM">AI.LOAD_LLM(path$, [n_ctx=2048], [n_gpu_layers=99]) -&gt; id</code></strong>
+Loads a generative GGUF model. <code>n_gpu_layers=99</code> puts the whole model on
+the GPU; set to <code>0</code> for pure CPU. <code>n_batch</code> is automatically set to
+<code>n_ctx</code> so long RAG/tool-call prompts fit in a single decode.</li>
+<li><strong><code id="n-AI.LOAD_EMBEDDINGS">AI.LOAD_EMBEDDINGS(path$, [n_ctx=512], [n_gpu_layers=99]) -&gt; id</code></strong>
+Loads an embedding model in encoder mode (mean pooling over the sequence).
+For BERT-based embedders (bge-m3, nomic-embed) set <code>n_ctx</code> to the
+model's training context (e.g. 2048 for nomic, 8192 for bge-m3) to avoid
+quality degradation.</li>
+<li><strong><code id="n-AI.SET">AI.SET(id, key$, value)</code></strong>: sets a generation parameter. Keys:
+<code>&quot;temperature&quot;</code>, <code>&quot;top_p&quot;</code>, <code>&quot;top_k&quot;</code>, <code>&quot;min_p&quot;</code>, <code>&quot;max_tokens&quot;</code>, <code>&quot;seed&quot;</code>,
+<code>&quot;system&quot;</code> (system prompt).</li>
+<li><strong><code id="n-AI.LLM_INFO">AI.LLM_INFO(id) -&gt; object</code></strong>: returns <code>{n_ctx, n_vocab, n_embd, ...}</code>.</li>
+<li><strong><code id="n-AI.FREE_LLM">AI.FREE_LLM(id)</code></strong>: releases the model and frees GPU memory.</li>
+</ul>
+<h4 id="chat">Chat</h4>
+<ul>
+<li><strong><code id="n-AI.CHAT$">AI.CHAT$(id, prompt$) -&gt; response$</code></strong>
+Multi-turn chat. The prompt is built from the model's chat template plus
+the running history maintained in the model itself.</li>
+<li><strong><code id="n-AI.CHAT_STREAM$">AI.CHAT_STREAM$(id, prompt$, callback) -&gt; response$</code></strong>
+Same as <code>AI.CHAT$</code> but tokens are streamed to a user callback
+<code>FUNC OnToken(piece$) RETURN TRUE</code>.
+Returning <code>FALSE</code> from the callback aborts generation.</li>
+<li><strong><code id="n-AI.CHAT_RAW$">AI.CHAT_RAW$(id, raw_prompt$) -&gt; text$</code></strong>
+Bypasses the chat template and history: send a raw prompt, receive raw
+tokens. Useful for custom templating or completion-style use cases.</li>
+<li><strong><code id="n-AI.CLEAR_HISTORY">AI.CLEAR_HISTORY(id)</code></strong>: resets the chat history.</li>
+<li><strong><code id="n-AI.GET_HISTORY">AI.GET_HISTORY(id) -&gt; array</code></strong>: returns the raw history
+<code>[{role, content}, ...]</code>.</li>
+<li><strong><code id="n-AI.TOKEN_COUNT">AI.TOKEN_COUNT(id, text$) -&gt; n</code></strong>: counts tokens without generating.</li>
+</ul>
+<h4 id="tokenizer">Tokenizer</h4>
+<ul>
+<li><strong><code id="n-AI.TOKENIZE">AI.TOKENIZE(id, text$) -&gt; array</code></strong>: returns the token ids.</li>
+<li><strong><code id="n-AI.DETOKENIZE$">AI.DETOKENIZE$(id, tokens) -&gt; text$</code></strong>: converts ids back to text.</li>
+</ul>
+<h4 id="structured-output-gbnf-grammars">Structured Output (GBNF Grammars)</h4>
+<p>llama.cpp's grammar sampler lets you <strong>force</strong> the model output to match a
+context-free grammar, making tool-calling and JSON output reliable even on
+small models.</p>
+<ul>
+<li><strong><code id="n-AI.SET_GRAMMAR">AI.SET_GRAMMAR(id, gbnf$)</code></strong>
+Sets an arbitrary GBNF grammar. All subsequent <code>CHAT</code>/<code>CHAT_RAW</code> calls
+will only produce outputs that match.</li>
+<li><strong><code id="n-AI.CLEAR_GRAMMAR">AI.CLEAR_GRAMMAR(id)</code></strong>: removes the grammar.</li>
+<li><strong><code id="n-AI.SET_JSON_MODE">AI.SET_JSON_MODE(id)</code></strong>
+Convenience form: installs the built-in JSON grammar so the model can only
+emit valid JSON.</li>
+<li><strong><code id="n-AI.CHAT_JSON">AI.CHAT_JSON(id, prompt$) -&gt; object</code></strong>
+One-shot: temporarily enables JSON mode, generates, parses the response
+via <code>JSON.PARSE</code>, returns the parsed object directly. Any previously
+set grammar is restored afterwards.</li>
+</ul>
+<h5 id="example-constrained-output">Example: constrained output</h5>
+<pre><code class="language-basic">llm = AI.LOAD_LLM(&quot;models/Phi-3-mini-4k-instruct-q4.gguf&quot;)
+
+' Option A - one-shot JSON convenience
+DIM obj = AI.CHAT_JSON(llm, &quot;Give me Berlin as a JSON with name, country, population.&quot;)
+PRINT obj{&quot;name&quot;}       ' &quot;Berlin&quot;
+PRINT obj{&quot;population&quot;} ' 3769000
+
+' Option B - custom GBNF: yes or no only
+q$ = CHR$(34)
+AI.SET_GRAMMAR llm, &quot;root ::= (&quot; + q$ + &quot;yes&quot; + q$ + &quot; | &quot; + q$ + &quot;no&quot; + q$ + &quot;)&quot;
+PRINT AI.CHAT$(llm, &quot;Is Berlin the capital of Germany?&quot;)  ' -&gt; &quot;yes&quot;
+AI.CLEAR_GRAMMAR llm
+</code></pre>
+<h4 id="function-calling--tool-use">Function Calling / Tool Use</h4>
+<p>Register jdBasic functions as tools; when the LLM decides it needs one, it
+emits <code>&lt;TOOL&gt;name|arg1|arg2&lt;/TOOL&gt;</code>, which jdBasic intercepts, calls the
+function, and feeds the result back into the conversation.</p>
+<ul>
+<li><strong><code id="n-AI.TOOL_ADD">AI.TOOL_ADD(id, name$, params$, description$, funcref)</code></strong>
+Registers a tool. <code>funcref</code> is a jdBasic function reference (e.g. <code>MyFunc@</code>).
+<code>params$</code> is a human-readable argument description like <code>&quot;city_name&quot;</code> or <code>&quot;x, y&quot;</code>.</li>
+<li><strong><code id="n-AI.TOOL_REMOVE">AI.TOOL_REMOVE(id, name$)</code></strong>: unregisters a tool.</li>
+<li><strong><code id="n-AI.TOOL_LIST">AI.TOOL_LIST(id) -&gt; array</code></strong>: returns <code>[{name, params, description}, ...]</code>.</li>
+<li><strong><code id="n-AI.TOOL_CHAT$">AI.TOOL_CHAT$(id, prompt$, [max_rounds=5]) -&gt; response$</code></strong>
+Like <code>AI.CHAT$</code> but with automatic tool execution. The loop runs up to
+<code>max_rounds</code> iterations: LLM → tool call → result → LLM → ...</li>
+</ul>
+<h5 id="example-weather-tool">Example: weather tool</h5>
+<pre><code class="language-basic">llm = AI.LOAD_LLM(&quot;models/Phi-3-mini-4k-instruct-q4.gguf&quot;)
+
+FUNC GetWeather(city)
+  IF city = &quot;Berlin&quot; THEN RETURN &quot;15C, cloudy&quot;
+  IF city = &quot;Miami&quot;  THEN RETURN &quot;32C, sunny&quot;
+  RETURN &quot;Unknown city&quot;
+ENDFUNC
+
+AI.TOOL_ADD llm, &quot;WEATHER&quot;, &quot;city_name&quot;, &quot;Get current weather for a city&quot;, GetWeather@
+PRINT AI.TOOL_CHAT$(llm, &quot;What is the weather in Berlin right now?&quot;)
+</code></pre>
+<h4 id="dense-embeddings">Dense Embeddings</h4>
+<p>Embedding models produce dense L2-normalized vectors for semantic similarity.</p>
+<ul>
+<li><strong><code id="n-AI.EMBED_LLM">AI.EMBED_LLM(id, text$) -&gt; array of float</code></strong>
+Returns the embedding for a text. Works with both embedding-only models
+(recommended) and generative models (lower quality but possible).</li>
+<li><strong><code id="n-AI.EMBED">AI.EMBED(text$) -&gt; array</code></strong>
+Fallback TF-IDF embedding that doesn't need a loaded model. Sparse,
+represented as <code>[[word, weight], ...]</code>. Good for simple similarity without
+llama.cpp.</li>
+<li><strong><code id="n-AI.COSINE_SIM">AI.COSINE_SIM(a, b) -&gt; number</code></strong>: cosine similarity of two vectors.</li>
+<li><strong><code id="n-AI.NORMALIZE">AI.NORMALIZE(vec) -&gt; vec</code></strong>: L2 normalization.</li>
+<li><strong><code id="n-AI.SIMILARITY">AI.SIMILARITY(text1$, text2$) -&gt; number</code></strong>: quick text similarity using TF-IDF.</li>
+</ul>
+<h5 id="example-1">Example</h5>
+<pre><code class="language-basic">emb = AI.LOAD_EMBEDDINGS(&quot;models/bge-m3-Q4_K_M.gguf&quot;, 2048, 99)
+DIM v1 = AI.EMBED_LLM(emb, &quot;Berlin ist die Hauptstadt von Deutschland&quot;)
+DIM v2 = AI.EMBED_LLM(emb, &quot;Paris ist die Hauptstadt von Frankreich&quot;)
+PRINT AI.COSINE_SIM(v1, v2)         ' ~0.90 - semantically very close
+</code></pre>

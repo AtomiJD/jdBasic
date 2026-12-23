@@ -1,0 +1,9 @@
+<h3 id="literals">Literals</h3>
+<ul>
+<li>Plain digits (no decimal/exponent) → <strong>INTEGER</strong>: <code>0</code>, <code>42</code>, <code>9223372036854775807</code>
+The lowest value can be written as <code>-9223372036854775808</code> (the minus sign and the digits are read together).</li>
+<li>With decimal point → <strong>DOUBLE</strong>: <code>1.0</code></li>
+<li>Hex/bin: <code>$FF</code>, <code>%1010</code> → <strong>INTEGER</strong></li>
+<li>A number that does not fit its type (<code>9223372036854775808</code>, <code>$1FFFFFFFFFFFFFFFF</code>, <code>1E400</code>) is a parse error that names the number and its line, interpreted and under <code>-c</code>; it does not become a DOUBLE.</li>
+<li>Text in double quotes → <strong>STRING</strong>: <code>&quot;hello&quot;</code>. A quote inside the text is written twice: <code>&quot;say &quot;&quot;hi&quot;&quot;&quot;</code>. A string literal ends on the line it starts on: one without its closing quote is a parse error that names the line.</li>
+</ul>

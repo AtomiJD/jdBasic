@@ -1,0 +1,132 @@
+<h3 id="system--flow-control">System &amp; Flow Control</h3>
+<ul>
+<li><strong><code id="n-CLS">CLS [r, g, b]</code></strong>: Clears the console screen. With a graphics window open (<code>SCREEN</code>), <code>CLS</code> clears the window instead, to black or to the colour <code>r, g, b</code> (0-255), and draws nothing on the console. In the console, <code>CLS r, g, b</code> sets that background colour (24-bit escape sequence) before clearing.</li>
+<li><strong><code id="n-COLOR">COLOR fg, bg</code></strong>: Sets the foreground and background colors for text.</li>
+<li><strong><code id="n-CURSOR">CURSOR state</code></strong>: Turns the cursor on (<code>TRUE</code>) or off (<code>FALSE</code>).</li>
+<li><strong><code id="n-GOTO">GOTO label</code></strong>: Jumps execution to a <code>label:</code>.</li>
+<li><strong><code id="n-IF">IF condition THEN ... [ELSEIF ...] [ELSE ...] ENDIF</code></strong>: Conditional execution block. Single-line <code>IF condition THEN statement</code> is also supported.</li>
+<li><strong><code id="n-FOR">FOR variable TO ... STEP ... NEXT</code></strong>: Defines a loop that repeats a specific number of times.</li>
+<li><strong><code>FOR EACH variable IN collection</code></strong>: Walks every element of an array (a matrix row by row), every UTF-8 character of a string, every key of a map in insertion order, or every value a channel delivers until it closes (interpreter only). Each element keeps its own type in both backends, also when the array comes straight from <code>SPLIT</code>, <code>MAP.KEYS</code> or a parameter. A number raises an error; <code>NONE</code> walks nothing.
+<ul>
+<li><strong><code>FOR EACH i, x IN collection</code></strong>: two loop variables. Over an array or a string the first is the 0-based position and the second the element or character; over a map they are key and value (<code>FOR EACH k, v IN m</code>).</li>
+<li>The loop works on what the collection held when it started: an array is walked up to its length at entry (elements added in the body are not visited), a map over the keys and values it had at entry.</li>
+<li>The loop declares its variables (no <code>DIM</code>, also with <code>OPTION &quot;EXPLICIT&quot;</code> and under <code>-c</code>); after the loop they hold the values of the last pass. A name ending in <code>$</code> takes strings. <code id="n-EXITFOR">EXITFOR</code> and <code id="n-CONTINUEFOR">CONTINUEFOR</code> work as in a counted loop.</li>
+<li>A channel is walked only by the interpreter: <code>FOR EACH v IN ch</code> waits for each value until the channel closes. Compiled, it raises an error; use <code>DO ... CHAN.RECV ... IS_EOF</code> there.</li>
+</ul></li>
+<li><strong>Loop variables inside a FUNC or SUB.</strong> Interpreted, the variable of a <code>FOR</code> or <code>FOR EACH</code> inside a FUNC or SUB that the FUNC declares neither with <code>DIM</code> nor as a parameter is always a local of that FUNC, from its first statement on: the loop never writes a global of that name, neither one the main file declares nor, from a module, one of the importing program, and each call (a recursive one too) counts with its own. A <code>STATIC</code> of the name stays the FUNC's static. A loop at the top level counts with the global as before. Compiled (<code>-c</code>), such a loop counts with the global of its name when the top level declares that name with <code>DIM</code>: the loop writes the global on every pass and the global keeps the value of the last pass (a <code>FOR</code> the one past its bound), and <code>-c</code> warns about every such loop on stderr: <code>warning at file:line: FOR I in NAME writes the global I ...</code>. <code>DIM</code> the variable in the FUNC to give the loop its own counter on both backends. Under <code>-c</code> the global's type has to take the loop's values (a <code>FOR</code> over a global that holds text is refused), a <code>FOR EACH</code> in a FUNC may for now write only a global that holds a number, a truth value or a date; one that holds a text, a map, an array or a value of any kind is refused (#1213), and a <code>FOR EACH</code> in a module FUNC writes the importing program's global only when that global is declared <code>AS VARIANT</code>. <code>--lint</code> names every loop that counts with a global when compiled.</li>
+</ul>
+<pre><code class="language-basic">DIM prices AS MAP
+prices{&quot;tea&quot;} = 2.5
+prices{&quot;cake&quot;} = 3
+FOR EACH item, price IN prices
+    PRINT item; &quot;: &quot;; price
+NEXT
+FOR EACH i, name$ IN SPLIT(&quot;ann,bob&quot;, &quot;,&quot;)
+    PRINT i; &quot; &quot;; name$
+NEXT
+</code></pre>
+<ul>
+<li><strong><code id="n-DO">DO ... LOOP [WHILE/UNTIL condition]</code></strong>: Defines a loop that continues as long as a condition is met or until a condition is met. The condition is tested after the body, so the body runs at least once.</li>
+<li><strong><code>DO WHILE condition ... LOOP</code></strong> / <strong><code>DO UNTIL condition ... LOOP</code></strong>: The same loop with the test before the body; if the condition fails at the start, the body never runs.</li>
+<li><strong><code id="n-WHILE">WHILE condition ... WEND</code></strong>: The classic BASIC form of <code>DO WHILE condition ... LOOP</code>; the body runs as long as the condition is true. <code id="n-EXITDO">EXITDO</code> and <code id="n-CONTINUEDO">CONTINUEDO</code> work inside it.</li>
+<li><strong><code id="n-TRY">TRY ... CATCH ... FINALLY ... ENDTRY</code></strong>: Structured error handling. See section below.</li>
+<li><strong><code id="n-EXITSUB">EXITSUB</code>, <code id="n-EXITFUNC">EXITFUNC</code>, <code>EXITDO</code>, <code>EXITFOR</code>, <code id="n-EXITSWITCH">EXITSWITCH</code></strong>: Leave a SUB, a function, a loop or a <code>SWITCH</code> block. Each is one word.</li>
+<li><strong><code>CONTINUEFOR</code>, <code>CONTINUEDO</code>, <code id="n-CONTINUELOOP">CONTINUELOOP</code></strong>: Skips the rest of the current loop iteration and continues with the next one.</li>
+<li>Each of them names the kind of loop it acts on: <code>EXITDO</code> and <code>CONTINUEDO</code> the innermost <code>DO</code> or <code>WHILE</code> loop, <code>EXITFOR</code> and <code>CONTINUEFOR</code> the innermost <code>FOR</code> or <code>FOR EACH</code>, also when a loop of the other kind lies in between. <code>EXITDO</code> inside a <code>FOR</code> inside a <code>DO</code> leaves the <code>DO</code>; <code>CONTINUEFOR</code> inside a <code>WHILE</code> inside a <code>FOR</code> starts the next pass of the <code>FOR</code>. Interpreter and <code>-c</code> alike.</li>
+<li><strong><code id="n-OPTION">OPTION option$</code></strong>: Sets a VM option.
+<ul>
+<li><code>OPTION &quot;NOPAUSE&quot;</code> disables the ESC/Space break/pause functionality.</li>
+<li><code>OPTION &quot;EXPLICIT&quot;</code> asks for declarations: variables are introduced with <code>DIM</code> before first use (read or write). With <strong>EXPLICITOFF</strong> (default), variables are created on first use; a name read before any assignment yields <code>NONE</code> (<code>NONE + 1</code> is <code>1</code>).
+<ul>
+<li>The check is static and runs before the program starts. The interpreter stops with error 20 (<code>Undeclared variable 'X' (OPTION &quot;EXPLICIT&quot;) at line 3</code>), <code>jdBasic -c</code> refuses the name at compile time (<code>undeclared variable 'X'</code>), and <code>jdBasic --lint</code> lists each such name under <code>Undeclared refs</code>. Lambda parameters and the variables of <code>FOR</code> and <code>FOR EACH</code> count as declared; a name that only an <code>EXECUTE</code> string creates needs a <code>DIM</code> in the file. The option applies to the file it stands in; it also switches on the module write check described under <code>EXPORT MODULE</code> below.</li>
+<li><code>DIM</code> always declares (even with EXPLICIT on).</li>
+<li><code>FOR</code> and <code>FOR EACH</code> declare their loop variables themselves, also with EXPLICIT on and under <code>-c</code>; no <code>DIM</code> is needed.</li>
+<li>Disable with <code>OPTION &quot;NOEXPLICIT&quot;</code> or <code>OPTION &quot;EXPLICITOFF&quot;</code>.</li>
+</ul></li>
+</ul></li>
+<li><strong><code id="n-SLEEP">SLEEP milliseconds</code></strong>: Pauses execution for a specified duration, to about half a millisecond on every platform: <code>SLEEP 1</code> waits about 1 ms, <code>SLEEP 16</code> about 16 ms, so a frame loop paced with <code>SLEEP</code> runs at the rate it asks for. The wait is sliced so events still get polled; it blocks and costs no CPU. On Windows it uses a high-resolution waitable timer (Windows 10 1803 or later; older Windows wakes on the 15.6 ms system tick).</li>
+<li><strong><code id="n-STOP">STOP</code></strong>: Halts program execution and returns to the <code>Ready</code> prompt, preserving variable state. Execution can be continued with <code>RESUME</code>.</li>
+<li><strong><code id="n-IMPORT">IMPORT module [, module ...]</code></strong>: Loads the jdBasic module. Ex. IMPORT MATH imports the file math.jdb; <code>IMPORT SCHEMA, LLMAPI, CLI</code> imports three modules in that order, exactly as three IMPORT lines would.
+The module name is matched against <code>NAME.jdb</code> and <code>name.jdb</code> in each of these
+places, in order, and the first hit wins:
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>Location</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>the importing script's own directory</td>
+<td>project-local module</td>
+</tr>
+<tr>
+<td>2</td>
+<td>a <code>modules/</code> subdirectory of it</td>
+<td>project-local module collection</td>
+</tr>
+<tr>
+<td>3</td>
+<td>the working directory, then <code>modules/</code> under it</td>
+<td>REPL and MCP evaluation</td>
+</tr>
+<tr>
+<td>4</td>
+<td>every directory in <code>JDBASIC_PATH</code></td>
+<td>per-project or per-shell override</td>
+</tr>
+<tr>
+<td>5</td>
+<td><code>&lt;user home&gt;/.jdbasic/lib</code></td>
+<td>modules installed for this user</td>
+</tr>
+<tr>
+<td>6</td>
+<td><code>&lt;directory of jdBasic.exe&gt;/lib</code></td>
+<td>modules shipped with the installation</td>
+</tr>
+</tbody>
+</table>
+<p><code>JDBASIC_PATH</code> is separated by <code>;</code> on Windows and by <code>:</code> elsewhere. There is no
+walk-up into parent directories, so a sibling project's module can never be
+picked up by accident.</p>
+<p>A file in one of the first three places shadows a library of the same name,
+and nothing the library defines then exists: <code>IMPORT MAIL</code> beside an own
+<code>mail.jdb</code> gives &quot;Undefined function: MAIL.MESSAGE&quot;. That is allowed - it is
+how a project replaces a library - but it is reported, so it cannot happen in
+silence. The importer writes one line to stderr naming the file it read and
+the library it passed over, in the interpreter and under <code>-c</code> alike.</p>
+<p>Imports are resolved when the program is parsed. For a program compiled with
+<code>-c</code> that means at compile time: the module is baked into the executable, and
+changing <code>JDBASIC_PATH</code> afterwards has no effect on it.</p></li>
+<li><strong><code id="n-EXPORT">EXPORT MODULE [module]</code></strong>: Marks a file as EXPORT for importing with IMPORT
+<ul>
+<li>A <code>FUNC</code> or <code>SUB</code> in a module that assigns a name it never declared gets a <strong>local</strong> of that name; it never writes the importing program's global. A module that carries its own <code>OPTION &quot;EXPLICIT&quot;</code>, and any module of a program compiled with <code>-c</code>, refuses such an assignment with the name and line; the importing program's <code>OPTION</code> does not reach into the module. <code>DIM name</code> (or <code>LET name = value</code>, or a module-level declaration) is the remedy; <code>other.field = value</code> is never meant here. The variable of a <code>FOR</code> or <code>FOR EACH</code> the FUNC does not declare is a local too when interpreted, and the loop never writes the importing program's global; compiled, a <code>FOR</code> counts with the importing program's global of that name and <code>-c</code> warns about it (see loop variables inside a FUNC).</li>
+<li>Modules run their top-level code in the order the IMPORTs reach them, so of two modules that import each other the one imported second runs first. A top-level read of the other module's variable or <code>CONST</code> (<code>DIM a[OTHER.SIZE]</code>) before that module has set it is refused when the program loads. Read it inside a <code>FUNC</code> or <code>SUB</code>, or set it in the other module before its <code>IMPORT</code> line.</li>
+<li>The importing program sees what the module exports. A <code>MODULE.name</code> the module does not have, or declares without <code>EXPORT</code>, is an undeclared name there: under <code>OPTION &quot;EXPLICIT&quot;</code> the interpreter stops with error 20, and <code>jdBasic -c</code> refuses a read of it and a top-level write to it, with or without the option (not with <code>OPTION &quot;EXPLICITOFF&quot;</code>). Without the option the interpreter reads it as <code>NONE</code>. The module's own code may name any of its variables and constants bare or as <code>MODULE.name</code>.</li>
+</ul></li>
+<li><strong><code id="n-DECLARE">DECLARE FUNC name LIB &quot;lib&quot; ALIAS &quot;export_name&quot; (params) AS rettype</code></strong>: Declares a foreign function from a shared library so it can be called from jdBasic. See the <strong>Foreign Function Interface</strong> section below.</li>
+<li><strong><code id="n-CLIPBOARD.SET">CLIPBOARD.SET text$, [rtf$], [html$]</code></strong>: Sets the system clipboard text. The UTF-8 string lands as Unicode text, so other programs see umlauts and the rest intact. <code>rtf$</code> (an RTF document, such as a <code>RICHTEXT</code>'s <code>SELRTF</code>) and <code>html$</code> (an HTML fragment in UTF-8; the clipboard header around it is added) put formatted versions of the same content next to it; an empty one is left out. They go on the clipboard before the text, HTML first, because a program takes the first format it understands: Word pastes the HTML, a plain editor the text. Windows only; elsewhere the call does nothing.</li>
+<li><strong><code id="n-CLIPBOARD.GET$">CLIPBOARD.GET$() -&gt; string$</code></strong>: Returns the text currently in the system clipboard, read as Unicode text and returned as UTF-8.</li>
+<li><strong><code id="n-CLIPBOARD.SETIMAGE">CLIPBOARD.SETIMAGE(path$) -&gt; boolean</code></strong>: Puts the picture in the file <code>path$</code> (any format <code>IMAGE.CONVERT</code> reads, shown as displayed) on the clipboard, as a bitmap with transparency and as PNG, so Paint, Word and browsers all paste it. <code>FALSE</code> when the file cannot be read or the clipboard is busy. <strong>Windows only</strong> (<code>FALSE</code> elsewhere).</li>
+<li><strong><code id="n-CLIPBOARD.GETIMAGE">CLIPBOARD.GETIMAGE(path$) -&gt; boolean</code></strong>: Writes the picture on the clipboard (a 24- or 32-bit bitmap, as a screenshot leaves it) to <code>path$</code>, in the format of its extension as for <code>IMAGE.CONVERT</code>. <code>FALSE</code> when the clipboard holds no picture. <strong>Windows only</strong> (<code>FALSE</code> elsewhere).</li>
+<li><strong><code id="n-END">END [exit_code]</code></strong>: Immediately terminates the program (unlike <code>STOP</code>, which pauses for debugging), from wherever it stands, inside a <code>FUNC</code> or <code>SUB</code> too. The optional expression becomes the process exit status, so a tool can follow the shell convention of 0 for success, 1 for a failure of the work and 2 for being called wrongly. Without it the status is 0.</li>
+<li><strong><code id="n-YIELD">YIELD</code></strong>: Pauses execution and yields to the host environment's event loop for one frame (critical for Web/WASM environments to prevent freezing).</li>
+<li><strong><code id="n-ON">ON event_name$ func_name$</code></strong>: Registers a subroutine to handle system or custom events. The handler must be a <code>SUB</code>. For <code>ON &quot;ERROR&quot;</code>, the function must accept exactly one argument.
+<ul>
+<li>The handler takes one parameter, an array. For the window events of a <code>SCREEN</code> window its first element is a map:
+<ul>
+<li><code>ON &quot;KEYDOWN&quot;</code>: <code>info[0]{&quot;key&quot;}</code> (SDL key name such as <code>&quot;A&quot;</code>, <code>&quot;Left&quot;</code>, <code>&quot;Escape&quot;</code>), <code>{&quot;scancode&quot;}</code> (number, usable with <code>GFX.KEYSTATE</code>), <code>{&quot;keycode&quot;}</code> (SDL keycode, the character code for printable keys: Escape 27, Enter 13, <code>a</code> 97), <code>{&quot;repeat&quot;}</code> (<code>TRUE</code> for an auto-repeat).</li>
+<li><code>ON &quot;KEYUP&quot;</code>: <code>key</code>, <code>scancode</code>, <code>keycode</code>.</li>
+<li><code>ON &quot;TEXTINPUT&quot;</code>: <code>info[0]{&quot;text&quot;}</code>, the text a key press produced, as UTF-8: the keyboard layout, Shift, AltGr and dead keys are already applied, so <code>&quot;G&quot;</code>, <code>&quot;ö&quot;</code>, <code>&quot;?&quot;</code> or <code>&quot;€&quot;</code> arrive as typed. Use it for an entry line; keys without text (Enter, Backspace, the arrows) come through <code>ON &quot;KEYDOWN&quot;</code> alone, and a key with text raises both events. The window delivers text from the moment a handler is registered.</li>
+<li><code>ON &quot;MOUSEDOWN&quot;</code> / <code>ON &quot;MOUSEUP&quot;</code>: <code>button</code> (1 left, 2 middle, 3 right), <code>x</code>, <code>y</code> in the same logical coordinates as <code>GFX.MOUSEX</code> and <code>GFX.MOUSEY</code>.</li>
+<li><code>ON &quot;MOUSEMOVE&quot;</code>: <code>x</code>, <code>y</code>, also logical coordinates.</li>
+<li><code>ON &quot;QUIT&quot;</code>: the array is empty. When <code>SCREENFLIP</code> sees the close it shuts the window, and the handler runs before the statement after <code>SCREENFLIP</code>, so a loop that checks a flag set there stops before it draws into the closed window. <code>SOUND</code> keeps playing.</li>
+<li>Without a window, <code>ON &quot;KEYDOWN&quot;</code> reads the console: the map has <code>key</code> (the character) and <code>scancode</code> (its code).</li>
+</ul></li>
+</ul></li>
+<li><strong><code id="n-RAISEEVENT">RAISEEVENT event_name$, [data1, data2, ...]</code></strong>: Triggers a custom event. The registered handler receives one array holding the data values in the order given, each of its own kind: <code>RAISEEVENT &quot;SAVED&quot;, {&quot;file&quot;: f$}</code> hands <code>[map]</code>, so the handler reads <code>info[0]{&quot;file&quot;}</code>. Without data the array is empty.</li>
+</ul>

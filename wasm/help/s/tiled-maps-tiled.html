@@ -1,0 +1,15 @@
+<h4 id="tiled-maps-tiled">Tiled Maps (<code>TILED.*</code>)</h4>
+<p>Load and render maps authored in the <a href="https://www.mapeditor.org/">Tiled</a> editor. Maps are referenced by a name you choose at load time.</p>
+<ul>
+<li><strong><code id="n-TILED.LOAD">TILED.LOAD(name$, filename$) -&gt; boolean</code></strong>: Loads a Tiled (<code>.tmx</code>) map under <code>name$</code>; returns <code>TRUE</code> on success.</li>
+<li><strong><code id="n-TILED.FREE">TILED.FREE(name$)</code></strong>: Frees a loaded map and its resources.</li>
+<li><strong><code id="n-TILED.DRAW">TILED.DRAW(name$, [cam_x], [cam_y])</code></strong>: Draws all layers in order; uses the global camera offset when none is given.</li>
+<li><strong><code id="n-TILED.DRAW_LAYER">TILED.DRAW_LAYER(name$, layer$, [cam_x], [cam_y])</code></strong>: Draws a single named layer.</li>
+<li><strong><code id="n-TILED.LAYERS">TILED.LAYERS(name$) -&gt; array</code></strong>: Returns the layer name strings in draw order.</li>
+<li><strong><code id="n-TILED.OBJECTS">TILED.OBJECTS(name$, layer$) -&gt; array</code></strong>: Returns the objects of an object layer, each with <code>id, name, type, x, y, width, height, gid</code> and any custom properties.</li>
+<li><strong><code id="n-TILED.PROPERTIES">TILED.PROPERTIES(name$) -&gt; object</code></strong>: Returns the map-level custom properties.</li>
+<li><strong><code id="n-TILED.TILE_AT">TILED.TILE_AT(name$, layer$, pixel_x, pixel_y) -&gt; gid</code></strong>: Returns the tile gid at a pixel position in a layer (<code>0</code> = empty).</li>
+<li><strong><code id="n-TILED.COLLIDES">TILED.COLLIDES(sprite_id, name$, layer$) -&gt; boolean</code></strong>: Returns <code>TRUE</code> if a sprite overlaps a non-empty tile in the layer.</li>
+<li><strong><code id="n-TILED.SIZE">TILED.SIZE(name$) -&gt; [w, h]</code></strong> / <strong><code id="n-TILED.TILE_SIZE">TILED.TILE_SIZE(name$) -&gt; [tile_w, tile_h]</code></strong>: Map size in pixels / single tile size.</li>
+<li><strong><code id="n-TILED.UPDATE">TILED.UPDATE(dt)</code></strong>: Advances animated tiles of all loaded maps by <code>dt</code> seconds.</li>
+</ul>

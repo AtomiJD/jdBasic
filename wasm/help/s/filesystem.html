@@ -1,0 +1,55 @@
+<h3 id="filesystem">Filesystem</h3>
+<ul>
+<li><strong><code id="n-DIR">DIR [path]</code></strong>: Lists files and directories. Supports wildcards like <code>*</code> and <code>?</code>.</li>
+<li><strong><code id="n-FILE.LIST">FILE.LIST(wildcard$, [extended_info]) -&gt; Array</code></strong>: Lists files and directories matching the pattern. A pattern directly under the root, such as <code>&quot;/tm*&quot;</code>, is matched against the entries of <code>/</code>.
+<ul>
+<li>If <code>extended_info</code> is <code>FALSE</code> (default), it returns a <strong>1D Array</strong> of filenames.</li>
+<li>If <code>extended_info</code> is <code>TRUE</code>, it returns a <strong>2D Matrix</strong> (Nx5) containing details for each file:
+<ul>
+<li><strong>Col 0</strong>: Filename (String)</li>
+<li><strong>Col 1</strong>: Size in bytes (Number)</li>
+<li><strong>Col 2</strong>: Type (&quot;FILE&quot;, &quot;DIR&quot;, &quot;LINK&quot;). A symbolic link to a file is <code>&quot;LINK&quot;</code>, with the size, date and attributes of its target; a symbolic link to a directory (on Windows also a junction) is <code>&quot;DIR&quot;</code>, with those of the directory. A link whose target is missing is <code>&quot;LINK&quot;</code>, with the size, date and attributes of the link itself.</li>
+<li><strong>Col 3</strong>: Date of the last change in local time (YYYY-MM-DD HH:MM:SS)</li>
+<li><strong>Col 4</strong>: Attributes (&quot;R&quot;, &quot;W&quot;, &quot;X&quot;, etc.)</li>
+</ul></li>
+</ul></li>
+<li><strong><code id="n-CD">CD &quot;path&quot;</code></strong>: Changes the current working directory. A path that cannot be entered (missing, or a file) raises <code>Cannot change to directory: &lt;path&gt;</code>.</li>
+<li><strong><code id="n-PWD">PWD</code></strong>: Prints the current working directory.</li>
+<li><strong><code id="n-MKDIR">MKDIR &quot;path&quot;</code></strong>: Creates a new directory and any missing parent directories (like <code>mkdir -p</code>). An existing directory is fine; a path that cannot be created raises an error.</li>
+<li><strong><code id="n-RMDIR">RMDIR &quot;path&quot;</code></strong>: Removes an empty directory.</li>
+<li><strong><code id="n-KILL">KILL &quot;filename&quot;</code></strong>: Deletes a file, hidden or not. A file it cannot delete raises an error that says why: no such file, the file is open in another program, the file is read-only.</li>
+<li><strong><code id="n-FILE.MOVE">FILE.MOVE(source$, target$, [overwrite]) -&gt; boolean</code></strong>: Moves or renames a file or a directory. When <code>target$</code> is an existing directory, the file keeps its name inside it. An existing target file is replaced only when <code>overwrite</code> is <code>TRUE</code>; otherwise, and on any other failure, the call raises an error. A file can move to another drive, a directory only within one. Answers <code>TRUE</code>.</li>
+<li><strong><code id="n-FILE.COPY">FILE.COPY(source$, target$, [overwrite]) -&gt; boolean</code></strong>: Copies a file the same way, keeping its modification time. A directory as the source is an error, and so is a source and target that are the same file on disk (another spelling of the path, a symbolic or a hard link); the file stays as it was. Answers <code>TRUE</code>.</li>
+<li><strong><code id="n-FILE.RECYCLE">FILE.RECYCLE(path$) -&gt; boolean</code></strong>: Moves a file or folder to the recycle bin, from where it can be put back, without asking. On Linux it goes to the desktop's trash (<code>~/.local/share/Trash</code>), on macOS to <code>~/.Trash</code>. <code>FALSE</code> when <code>path$</code> does not exist or cannot be moved there (on Linux, a file on another drive than the trash).</li>
+</ul>
+<p>File and directory names are UTF-8 like every other string. On Windows a program, interpreted or compiled with <code>-c</code>, runs with UTF-8 as its code page, so <code>&quot;Rechnung Müller.pdf&quot;</code> reaches the disk with that name and <code>FILE.LIST</code> lists names the way Explorer shows them (Windows 10 version 1903 or later).</p>
+<h4 id="path-functions">Path Functions</h4>
+<ul>
+<li><strong><code id="n-PATH.JOIN$">PATH.JOIN$(part1$, part2$, ...) -&gt; string$</code></strong>: Joins multiple file path components using the correct separator for the current OS (e.g., <code>\</code> on Windows, <code>/</code> on Linux).</li>
+<li><strong><code id="n-PATH.BASENAME$">PATH.BASENAME$(path$) -&gt; string$</code></strong>: Returns the filename part of a path (e.g., <code>&quot;file.txt&quot;</code> from <code>&quot;/dir/file.txt&quot;</code>).</li>
+<li><strong><code id="n-PATH.EXT$">PATH.EXT$(path$) -&gt; string$</code></strong>: Returns the file extension including the dot (e.g., <code>&quot;.txt&quot;</code>).</li>
+<li><strong><code id="n-PATH.DIRNAME$">PATH.DIRNAME$(path$) -&gt; string$</code></strong>: Returns the directory part of a path (e.g., <code>&quot;a/b&quot;</code> from <code>&quot;a/b/c.txt&quot;</code>). Returns <code>&quot;&quot;</code> for a bare filename and <code>&quot;/&quot;</code> for a root-level path like <code>&quot;/x&quot;</code>.</li>
+<li><strong><code id="n-PATH.NORMALIZE$">PATH.NORMALIZE$(path$) -&gt; string$</code></strong>: Normalizes a path by resolving <code>.</code> and <code>..</code> segments and converting to the OS-native separator. Preserves drive prefixes on Windows (e.g., <code>&quot;C:\&quot;</code>).</li>
+<li><strong><code id="n-PATH.ABS$">PATH.ABS$(path$) -&gt; string$</code></strong>: The same place named from the root. A relative path is read against the current directory; <code>.</code> and <code>..</code> are resolved either way, and the file does not have to exist. <code>PATH.ABS$(&quot;.&quot;)</code> answers the current directory as a string. On Windows: an empty string answers the current directory; <code>/</code> in the argument becomes <code>\</code>; a path without a drive gains the current one; a drive without a root (<code>&quot;D:x&quot;</code>, <code>&quot;D:&quot;</code>) is read against the current directory; <code>..</code> stops at the root of a drive or a share; the case of the argument and a closing separator are kept, and at a drive root the answer ends in the separator (<code>&quot;D:\&quot;</code>).</li>
+<li><strong><code id="n-PATH.ISABS">PATH.ISABS(path$) -&gt; boolean</code></strong>: Whether a path names a place on its own, without a current directory to read it against. On Windows that is a drive (<code>&quot;D:\x&quot;</code>), a UNC share (<code>&quot;\\host\share&quot;</code>) or a path rooted on the current drive (<code>&quot;\x&quot;</code>); elsewhere a leading <code>/</code>. An empty string is not absolute. On Windows <code>/</code> counts as <code>\</code>, so <code>&quot;/x&quot;</code> and <code>&quot;D:/x&quot;</code> are absolute, and a drive without a root (<code>&quot;D:x&quot;</code>, <code>&quot;D:&quot;</code>) is not.</li>
+</ul>
+<h4 id="file-inspection-functions">File Inspection Functions</h4>
+<ul>
+<li><strong><code id="n-FILE.EXISTS">FILE.EXISTS(path$) -&gt; boolean</code></strong>: Returns <code>TRUE</code> if the file or directory at <code>path$</code> exists, <code>FALSE</code> otherwise.</li>
+<li><strong><code id="n-FILE.SIZE">FILE.SIZE(path$) -&gt; integer</code></strong>: Returns the size of the file in bytes, or <code>-1</code> if the file does not exist.</li>
+<li><strong><code id="n-FILE.ISDIR">FILE.ISDIR(path$) -&gt; boolean</code></strong>: Returns <code>TRUE</code> if <code>path$</code> is an existing directory, <code>FALSE</code> otherwise.</li>
+<li><strong><code id="n-FILE.STAT">FILE.STAT(path$) -&gt; map</code></strong>: Returns a map describing the file with keys:
+<ul>
+<li><code>&quot;exists&quot;</code> (boolean), <code>&quot;size&quot;</code> (integer bytes), <code>&quot;is_dir&quot;</code> (boolean), <code>&quot;readonly&quot;</code> (boolean), <code>&quot;hidden&quot;</code> (boolean), <code>&quot;mtime&quot;</code> (the last change in local time, string <code>YYYY-MM-DD HH:MM:SS</code>). For missing files, <code>exists</code> is <code>FALSE</code> and other fields are default values.</li>
+</ul></li>
+<li><strong><code id="n-FILE.SET_MTIME">FILE.SET_MTIME(path$, when) -&gt; boolean</code></strong>: Writes the modification time that <code>FILE.STAT</code> reads back, which is how a program tests a rule about the age of a file. A string is read the way <code>CDATE</code> reads one, so in local time; a number is epoch seconds, which is what <code>CDATE</code> and a <code>DATE</code> value carry. The file has to exist - this does not create one - and the call raises when the time cannot be written.
+<pre><code class="language-basic">  TXTWRITER &quot;old.log&quot;, &quot;entry&quot;
+  FILE.SET_MTIME(&quot;old.log&quot;, &quot;2020-01-02 03:04:05&quot;)
+  PRINT FILE.STAT(&quot;old.log&quot;){&quot;mtime&quot;}      ' 2020-01-02 03:04:05
+  FILE.SET_MTIME(&quot;old.log&quot;, CDATE(DATE$) - 30 * 86400)
+</code></pre></li>
+<li><strong><code id="n-SYS.FREEDISK">SYS.FREEDISK([path$]) -&gt; integer</code></strong>: Free space on the volume the path lies on, in bytes. Without a path, the volume of the working directory. The number is what the current user may still write, which on a volume with quotas is less than the volume's own free space.</li>
+<li><strong><code id="n-SYS.DF$">SYS.DF$([path$]) -&gt; string$</code></strong>: The same figures as one line, <code>bytes free of bytes total</code>.</li>
+<li><strong><code id="n-SYS.HEAP">SYS.HEAP() -&gt; integer</code></strong>: Bytes the C heap holds for the process right now, the interpreter, a compiled program, its runtime DLL and the libraries together. Read it after N and after 3N passes of the same work: a figure that grows with the passes is a leak (see <a href="#memory-in-a-compiled-program">Memory in a compiled program</a>). Windows, Linux (glibc 2.33 or later) and macOS.
+On a board both answer for the flash store and take no argument.</li>
+</ul>

@@ -1,0 +1,19 @@
+<h3 id="python-integration-build-flag-python">Python Integration (build flag <code>PYTHON</code>)</h3>
+<p>The <code>PYTHON</code> build flag embeds a CPython interpreter, so jdBasic can borrow the whole Python ecosystem (numpy, scipy, scikit-learn, requests, ...) without leaving the language. Check availability with <code>OS.FEATURE(&quot;PYTHON&quot;)</code>. One namespace persists across every call for the life of the process, mirroring the warm state of the MCP workshop VM: define a function or import a module once and reuse it in later calls.</p>
+<p>The interpreter home is resolved at first use: the <code>JDB_PYTHON_HOME</code> environment variable wins, otherwise the per-user <code>pythoncore</code> package the build is wired against. The matching <code>python3xx.dll</code> must sit next to the executable (or on <code>PATH</code>).</p>
+<p>Values convert recursively in both directions: jdBasic array ↔ Python list, MAP/object ↔ dict, plus scalar strings, integers, floats and booleans. Any Python object exposing <code>tolist()</code> (numpy arrays, <code>array.array</code>) converts to a native (possibly nested) jdBasic array, shape- and dtype-agnostic, so the result is usable straight away (<code>SUM</code>, indexing, vector ops).</p>
+<ul>
+<li><strong><code id="n-PYTHON$">PYTHON$(code$) -&gt; string$</code></strong>: Runs a multi-line code block in the persistent namespace and returns whatever it printed to stdout. A Python exception throws a jdBasic error (catch with <code>TRY</code>). Use <code>CHR$(10)</code> for line breaks; jdBasic strings have no <code>\n</code> escape.</li>
+<li><strong><code id="n-PY.EVAL">PY.EVAL(expr$) -&gt; value</code></strong>: Evaluates a single expression and returns the result converted to a native jdBasic value.</li>
+<li><strong><code id="n-PY.SET">PY.SET(name$, value) -&gt; bool</code></strong>: Injects a jdBasic value into the Python namespace under <code>name$</code>.</li>
+<li><strong><code id="n-PY.GET">PY.GET(name$) -&gt; value</code></strong>: Reads a Python variable back as a jdBasic value (errors if the name is undefined).</li>
+<li><strong><code id="n-PY.DIR$">PY.DIR$([target$]) -&gt; string$</code></strong>: With no argument, lists the namespace's own names; with a target, lists the public members of that object/module, as a comma-separated string.</li>
+<li><strong><code id="n-PY.HELP$">PY.HELP$(target$) -&gt; string$</code></strong>: Returns <code>inspect.getdoc(target)</code> for a module or function.</li>
+</ul>
+<p>All six are <strong>interpreter-only</strong> (the CPython C-API isn't linked into compiled binaries); <code>-c</code> rejects them at compile time.</p>
+<pre><code class="language-basic">IF OS.FEATURE(&quot;PYTHON&quot;) THEN
+    PY.SET(&quot;xs&quot;, [3, 1, 4, 1, 5, 9, 2, 6])
+    PRINT PY.EVAL(&quot;sorted(set(xs))&quot;)            ' [1, 2, 3, 4, 5, 6, 9]
+    PRINT PYTHON$(&quot;import statistics&quot; + CHR$(10) + &quot;print(statistics.mean(xs))&quot;)
+ENDIF
+</code></pre>

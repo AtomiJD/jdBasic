@@ -1,0 +1,3833 @@
+' Music editor: patterns of up to 32 steps for eight tracks of drums, chords
+' and notes, put together to a song. It plays while you change it.
+'
+' Click a step to set or clear it. The chosen track opens below: its notes,
+' the loudness of its steps, its sound, its effects, and a piano to play it.
+'
+' Keys: Space plays and stops the pattern, Enter the song, 1 to 9 choose the
+'       pattern, A W S E D F T G ... play the piano, up and down move it by an
+'       octave, Ctrl+Z undo, Ctrl+Y redo, Ctrl+S save, Esc closes.
+'
+' "Save" writes the song as JSON, "Export program" a jdBasic program that plays
+' it without this editor, "Export WAV" a sound file.
+OPTION "EXPLICIT"
+
+CONST WIN_W = 960
+CONST WIN_H = 560
+CONST N_TRACKS = 8
+CONST N_PATTERNS = 12
+CONST MAX_STEPS = 32
+CONST MAX_BARS = 48
+CONST HOLD$ = "-"             ' a step that holds the notes before it
+CONST MAX_UNDO = 100
+CONST CLICK_TRACK = 15        ' the metronome
+
+DIM on_web = OS.GETOS$() = "WEB"
+DIM home$ = IIF(on_web, "/home/user/", "")
+
+' ---- small helpers ----
+
+FUNC Copied(v)
+    RETURN JSON.PARSE(JSON.STRINGIFY$(v))
+ENDFUNC
+
+' n copies of a text.
+FUNC Texts(n, text$)
+    DIM out = []
+    DIM k = 0
+    FOR k = 1 TO n
+        PUSH(out, text$)
+    NEXT k
+    RETURN out
+ENDFUNC
+
+FUNC Wrapped(n, size)
+    RETURN n - FLOOR(n / size) * size
+ENDFUNC
+
+' A number as jdBasic source, with a point also where the system writes a comma.
+FUNC Num$(v)
+    RETURN JSON.STRINGIFY$(ROUND(v * 1000) / 1000)
+ENDFUNC
+
+FUNC Nums$(list)
+    RETURN JOIN(SELECT(LAMBDA v -> Num$(v), list), ", ")
+ENDFUNC
+
+FUNC Quoted$(text$)
+    RETURN CHR$(34) + text$ + CHR$(34)
+ENDFUNC
+
+' The next number of a fixed random series; dice[0] is its state. The same
+' seed gives the same series on every system.
+FUNC Roll(dice, n)
+    dice[0] = (dice[0] * 16807) MOD 2147483647
+    RETURN INT(dice[0] / 2147483647 * n)
+ENDFUNC
+
+FUNC NewDice(seed)
+    DIM dice = [seed * 7919 + 12345]
+    DIM k = 0
+    DIM thrown = 0
+    FOR k = 1 TO 5
+        thrown = Roll(dice, 6)
+    NEXT k
+    RETURN dice
+ENDFUNC
+
+' ---- sounds ----
+
+' A drum names a sound of the built-in kit, "*" all of them. The others:
+' "adsr" attack, decay, sustain, release in seconds; "filter" cutoff in Hz and
+' resonance, "mode" its kind; "sweep" the octaves a note opens the filter and
+' the seconds until it closed again; "osc2" wave, semitones, mix and cents of a
+' second wave; "unison" voices, detune, spread; "fm" amount and ratio;
+' "vibrato" speed and depth in Hz; "glide" in ms; "level" evens out loudness.
+FUNC SoundTable()
+    DIM out = [{"name": "Kick", "sound": "bd"}, {"name": "Snare", "sound": "sd"}, {"name": "Clap", "sound": "cp"}, _
+            {"name": "Hat", "sound": "hh"}, {"name": "Open hat", "sound": "oh"}, {"name": "Rim", "sound": "rim"}, _
+            {"name": "Cowbell", "sound": "cb"}, {"name": "Low tom", "sound": "lt"}, {"name": "High tom", "sound": "ht"}, _
+            {"name": "Crash", "sound": "cr"}, {"name": "Shaker", "sound": "sh"}, {"name": "Clave", "sound": "cl"}, _
+            {"name": "Drum kit", "sound": "*"}, _
+            {"name": "Bass", "group": "Bass", "wave": "SAW", "adsr": [0.003, 0.15, 0.5, 0.06], "filter": [700, 0.3]}, _
+            {"name": "Sub bass", "group": "Bass", "wave": "SINE", "adsr": [0.005, 0.1, 0.9, 0.08], "filter": [20000, 0]}, _
+            {"name": "Lead", "group": "Lead", "wave": "SQUARE", "adsr": [0.005, 0.1, 0.6, 0.1], "filter": [2600, 0.1]}, _
+            {"name": "Pluck", "group": "Keys", "wave": "SAW", "adsr": [0.002, 0.18, 0, 0.12], "filter": [2800, 0.2]}, _
+            {"name": "Bell", "group": "Keys", "wave": "SINE", "adsr": [0.002, 0.6, 0, 0.5], "filter": [20000, 0]}, _
+            {"name": "Pad", "group": "Pad", "wave": "SAW", "adsr": [0.12, 0.3, 0.8, 0.4], "filter": [1400, 0]}, _
+            {"name": "Flute", "group": "Lead", "wave": "TRIANGLE", "adsr": [0.03, 0.1, 0.8, 0.1], "filter": [20000, 0]}, _
+            {"name": "Chip", "group": "Lead", "wave": "SQUARE", "adsr": [0.001, 0.05, 0.4, 0.02], "filter": [20000, 0]}]
+    DIM more = [ _
+        {"name": "Finger bass", "group": "Bass", "wave": "TRIANGLE", "adsr": [0.004, 0.35, 0.35, 0.08], "filter": [900, 0.1], "sweep": [1.4, 0.12], "osc2": ["SAW", 0, 0.35, 4], "level": 1.3}, _
+        {"name": "Moog bass", "group": "Bass", "wave": "SAW", "adsr": [0.003, 0.3, 0.55, 0.07], "filter": [320, 0.35], "sweep": [2.6, 0.18], "osc2": ["SQUARE", -12, 0.5, 6], "level": 1.1}, _
+        {"name": "Acid bass", "group": "Bass", "wave": "SAW", "adsr": [0.002, 0.2, 0.4, 0.05], "filter": [420, 0.82], "sweep": [2.8, 0.14], "glide": 45, "level": 0.75}, _
+        {"name": "Reese bass", "group": "Bass", "wave": "SAW", "adsr": [0.01, 0.2, 0.85, 0.12], "filter": [620, 0.15], "unison": [4, 0.22, 0.7], "osc2": ["SINE", -12, 0.7, 0], "level": 1.25}, _
+        {"name": "FM bass", "group": "Bass", "wave": "SINE", "adsr": [0.002, 0.3, 0.45, 0.06], "fm": [2.2, 1], "filter": [2400, 0.1], "sweep": [1.0, 0.1], "level": 0.95}, _
+        {"name": "Electric piano", "group": "Keys", "wave": "SINE", "adsr": [0.003, 1.1, 0.18, 0.3], "fm": [0.9, 1], "osc2": ["SINE", 24, 0.12, 3], "filter": [5200, 0], "level": 0.75}, _
+        {"name": "Glass keys", "group": "Keys", "wave": "SINE", "adsr": [0.002, 0.9, 0.12, 0.45], "fm": [1.5, 3], "filter": [7000, 0], "level": 0.55}, _
+        {"name": "Organ", "group": "Keys", "wave": "SINE", "adsr": [0.006, 0.05, 1, 0.06], "osc2": ["SINE", 12, 0.7, 2], "fm": [0.7, 2], "vibrato": [6, 1.2], "level": 0.5}, _
+        {"name": "Music box", "group": "Keys", "wave": "SINE", "adsr": [0.001, 0.8, 0, 0.6], "osc2": ["SINE", 31, 0.25, 0], "filter": [9000, 0], "level": 0.65}, _
+        {"name": "Marimba", "group": "Keys", "wave": "SINE", "adsr": [0.001, 0.32, 0, 0.2], "osc2": ["SINE", 24, 0.3, 0], "filter": [6000, 0], "sweep": [1, 0.05], "level": 1}, _
+        {"name": "Kalimba", "group": "Keys", "wave": "TRIANGLE", "adsr": [0.001, 0.5, 0, 0.3], "fm": [0.8, 5], "filter": [3800, 0.1], "level": 0.9}, _
+        {"name": "Clavinet", "group": "Keys", "wave": "SQUARE", "adsr": [0.001, 0.4, 0.15, 0.04], "filter": [1100, 0.45], "sweep": [1.8, 0.09], "osc2": ["SAW", 12, 0.3, 0], "level": 0.65}, _
+        {"name": "Guitar", "group": "Keys", "wave": "SAW", "adsr": [0.002, 0.7, 0.05, 0.1], "filter": [1500, 0.15], "sweep": [1.6, 0.16], "osc2": ["TRIANGLE", 12, 0.3, 3], "level": 0.9}, _
+        {"name": "Strings", "group": "Pad", "wave": "SAW", "adsr": [0.18, 0.4, 0.85, 0.5], "filter": [2600, 0], "unison": [5, 0.2, 0.9], "vibrato": [5.2, 1.5], "level": 1.2}, _
+        {"name": "Warm pad", "group": "Pad", "wave": "TRIANGLE", "adsr": [0.35, 0.6, 0.85, 0.9], "filter": [1300, 0.1], "osc2": ["SAW", 0, 0.35, 8], "unison": [3, 0.16, 0.8], "level": 1}, _
+        {"name": "Glow pad", "group": "Pad", "wave": "SAW", "adsr": [0.5, 0.8, 0.8, 1.2], "filter": [900, 0.2], "sweep": [1.2, 1.4], "unison": [6, 0.26, 1], "level": 1.65}, _
+        {"name": "Choir", "group": "Pad", "wave": "SQUARE", "adsr": [0.22, 0.3, 0.85, 0.5], "filter": [1050, 0.45], "unison": [4, 0.18, 0.9], "vibrato": [5, 2], "level": 0.65}, _
+        {"name": "Brass", "group": "Pad", "wave": "SAW", "adsr": [0.03, 0.25, 0.7, 0.12], "filter": [900, 0.12], "sweep": [1.5, 0.28], "unison": [3, 0.1, 0.5], "level": 1.35}, _
+        {"name": "Super saw", "group": "Lead", "wave": "SAW", "adsr": [0.005, 0.3, 0.7, 0.2], "filter": [5200, 0.1], "unison": [7, 0.28, 0.9], "level": 1.15}, _
+        {"name": "Trance pluck", "group": "Lead", "wave": "SAW", "adsr": [0.001, 0.24, 0, 0.18], "filter": [800, 0.3], "sweep": [3, 0.16], "osc2": ["SQUARE", -12, 0.45, 0], "unison": [3, 0.12, 0.6], "level": 1.3}, _
+        {"name": "Soft lead", "group": "Lead", "wave": "TRIANGLE", "adsr": [0.02, 0.2, 0.75, 0.14], "filter": [3200, 0], "osc2": ["SQUARE", 0, 0.2, 5], "vibrato": [5.4, 3], "glide": 35, "level": 0.7}, _
+        {"name": "Whistle", "group": "Lead", "wave": "SINE", "adsr": [0.03, 0.1, 0.9, 0.12], "vibrato": [5.6, 5], "glide": 50, "level": 0.55}, _
+        {"name": "Sync lead", "group": "Lead", "wave": "SAW", "adsr": [0.004, 0.2, 0.65, 0.1], "fm": [1.6, 2], "filter": [3600, 0.2], "level": 0.95}, _
+        {"name": "Chip pulse", "group": "Lead", "wave": "SQUARE", "adsr": [0.001, 0.12, 0.3, 0.03], "osc2": ["SQUARE", 12, 0.35, 0], "vibrato": [7, 4], "level": 0.9}, _
+        {"name": "Noise hit", "group": "Lead", "wave": "NOISE", "adsr": [0.001, 0.16, 0, 0.08], "filter": [2400, 0.3], "sweep": [1.5, 0.08], "level": 1.55}]
+    DIM m = NONE
+    FOR EACH m IN more
+        PUSH(out, m)
+    NEXT m
+    DIM k = 0
+    FOR k = 0 TO LEN(out) - 1
+        IF NOT MAP.EXISTS(out[k], "sound") THEN out[k] = FullSound(out[k])
+    NEXT k
+    RETURN out
+ENDFUNC
+
+' A number of a list in a map, or what stands in for it.
+FUNC Part(m, name$, at, instead, lo, hi)
+    TRY
+        IF NOT MAP.EXISTS(m, name$) THEN RETURN instead
+        RETURN CLAMP(m{name$}[at] + 0, lo, hi)
+    CATCH
+        RETURN instead
+    ENDTRY
+ENDFUNC
+
+FUNC Field(m, name$, instead, lo, hi)
+    TRY
+        IF NOT MAP.EXISTS(m, name$) THEN RETURN instead
+        RETURN CLAMP(m{name$} + 0, lo, hi)
+    CATCH
+        RETURN instead
+    ENDTRY
+ENDFUNC
+
+FUNC OneOf$(word$, list)
+    IF FIND_IN_ARRAY(list, word$) >= 0 THEN RETURN word$
+    RETURN list[0]
+ENDFUNC
+
+' A sound with every field, numbers within their limits.
+FUNC FullSound(s)
+    DIM second$ = "OFF"
+    IF MAP.EXISTS(s, "osc2") THEN second$ = OneOf$(s{"osc2"}[0], ["OFF", "SINE", "TRIANGLE", "SAW", "SQUARE", "NOISE"])
+    RETURN {"name": s{"name"}, "group": s{"group"} ?? "Own", "wave": OneOf$(s{"wave"} ?? "SINE", ["SINE", "TRIANGLE", "SAW", "SQUARE", "NOISE"]), _
+            "adsr": [Part(s, "adsr", 0, 0.01, 0.001, 3), Part(s, "adsr", 1, 0.1, 0.005, 4), Part(s, "adsr", 2, 0.7, 0, 1), Part(s, "adsr", 3, 0.2, 0.005, 5)], _
+            "filter": [Part(s, "filter", 0, 20000, 60, 20000), Part(s, "filter", 1, 0, 0, 0.95)], _
+            "mode": OneOf$(s{"mode"} ?? "LP", ["LP", "HP", "BP"]), _
+            "sweep": [Part(s, "sweep", 0, 0, -4, 5), Part(s, "sweep", 1, 0.2, 0.01, 3)], _
+            "osc2": [second$, Part(s, "osc2", 1, 0, -24, 36), Part(s, "osc2", 2, 0.5, 0, 1), Part(s, "osc2", 3, 0, -50, 50)], _
+            "unison": [Part(s, "unison", 0, 1, 1, 8), Part(s, "unison", 1, 0.2, 0, 1), Part(s, "unison", 2, 0.6, 0, 1)], _
+            "fm": [Part(s, "fm", 0, 0, 0, 8), Part(s, "fm", 1, 1, 0.25, 12)], _
+            "vibrato": [Part(s, "vibrato", 0, 5, 0.1, 12), Part(s, "vibrato", 1, 0, 0, 20)], _
+            "glide": Field(s, "glide", 0, 0, 400), "level": Field(s, "level", 1, 0, 2)}
+ENDFUNC
+
+' The effects of a track: "pan" 0 left to 1 right, the shares sent to reverb
+' and delay, "chorus", "bits" (16 clean) and "rate" of the crusher, and "pump",
+' how far the level drops on every beat.
+FUNC FullFx(f)
+    RETURN {"pan": Field(f, "pan", 0.5, 0, 1), "reverb": Field(f, "reverb", 0, 0, 1), "delay": Field(f, "delay", 0, 0, 1), _
+            "chorus": Field(f, "chorus", 0, 0, 1), "bits": Field(f, "bits", 16, 2, 16), "rate": Field(f, "rate", 1, 0.05, 1), "pump": Field(f, "pump", 0, 0, 1)}
+ENDFUNC
+
+DIM delay_times = ["1/16", "1/8t", "1/8", "1/8.", "1/4", "1/4.", "1/2"]
+
+' Both effect buses: "reverb" room, damping, width, level; "delay" note value,
+' feedback, level, side to side. "master" is the level of the whole mix.
+FUNC FullMix(m)
+    DIM echo = ["1/8.", 0.35, 0.5, TRUE]
+    IF MAP.EXISTS(m, "delay") THEN echo = [OneOf$(m{"delay"}[0], delay_times), Part(m, "delay", 1, 0.35, 0, 0.9), Part(m, "delay", 2, 0.5, 0, 1), m{"delay"}[3]]
+    RETURN {"reverb": [Part(m, "reverb", 0, 0.8, 0, 0.98), Part(m, "reverb", 1, 0.4, 0, 1), Part(m, "reverb", 2, 1, 0, 1), Part(m, "reverb", 3, 0.4, 0, 1)], _
+            "delay": echo, "master": Field(m, "master", 0.5, 0.05, 1)}
+ENDFUNC
+
+DIM sounds = SoundTable()
+DIM sound_names = SELECT(LAMBDA i -> i{"name"}, sounds)
+
+' The rows of the drum kit from low to high, with the notes that stand for them.
+CONST KIT_LOW = 36
+DIM kit_words = ["bd", "sd", "rim", "cp", "hh", "oh", "sh", "cl", "cb", "lt", "mt", "ht", "cr"]
+DIM kit_names = ["Kick", "Snare", "Rim", "Clap", "Hat", "Open hat", "Shaker", "Clave", "Cowbell", "Low tom", "Mid tom", "High tom", "Crash"]
+
+' The sound a track plays: one of the song's own first, then a ready one.
+FUNC SoundOf(s, name$)
+    DIM own = NONE
+    FOR EACH own IN s{"sounds"}
+        IF own{"name"} = name$ THEN RETURN own
+    NEXT own
+    RETURN sounds[MAX([0, FIND_IN_ARRAY(sound_names, name$)])]
+ENDFUNC
+
+FUNC IsOwn(s, name$)
+    DIM own = NONE
+    FOR EACH own IN s{"sounds"}
+        IF own{"name"} = name$ THEN RETURN TRUE
+    NEXT own
+    RETURN FALSE
+ENDFUNC
+
+' "" for a track with notes, "*" for the drum kit, else the word of its drum.
+FUNC DrumWord$(s, t)
+    RETURN SoundOf(s, s{"tracks"}[t]{"instrument"}){"sound"} ?? ""
+ENDFUNC
+
+' ---- notes ----
+
+FUNC NoteName$(n)
+    DIM names = ["c", "c#", "d", "d#", "e", "f", "f#", "g", "g#", "a", "a#", "b"]
+    RETURN names[n MOD 12] + STR$(INT(n / 12) - 1)
+ENDFUNC
+
+' The number of a note name such as "f#3"; 0 for anything else.
+FUNC NoteNumber(name$)
+    DIM base = INSTR("c d ef g a b", LEFT$(name$, 1))
+    IF name$ = "" ORELSE base < 0 ORELSE LEFT$(name$, 1) = " " THEN RETURN 0
+    DIM rest$ = MID$(name$, 1, 9)
+    IF LEFT$(rest$, 1) = "#" THEN
+        base = base + 1
+        rest$ = MID$(rest$, 1, 9)
+    ENDIF
+    IF rest$ = "" ORELSE INSTR("0123456789", rest$) < 0 THEN RETURN 0
+    RETURN (VAL(rest$) + 1) * 12 + base
+ENDFUNC
+
+' A step is "" for silence, HOLD$, or its notes from low to high: "60 64 67"
+' (60 is c4). On a drum track any note is a hit.
+FUNC NotesOf(cell$)
+    IF cell$ = "" ORELSE cell$ = HOLD$ THEN RETURN []
+    RETURN SELECT(LAMBDA w -> VAL(w), SPLIT(cell$, " "))
+ENDFUNC
+
+FUNC CellOf$(notes)
+    IF LEN(notes) = 0 THEN RETURN ""
+    RETURN JOIN(SORT(UNIQUE(notes)), " ")
+ENDFUNC
+
+FUNC HasNote(cell$, n)
+    RETURN INSTR(" " + cell$ + " ", " " + STR$(n) + " ") >= 0
+ENDFUNC
+
+FUNC IsHit(cell$)
+    RETURN cell$ <> "" ANDALSO cell$ <> HOLD$
+ENDFUNC
+
+DIM scale_names = ["Major", "Minor", "Harmonic minor", "Dorian", "Phrygian", "Lydian", "Mixolydian", "Major pentatonic", "Minor pentatonic", "Blues", "Arabic"]
+DIM scale_tones = [[0,2,4,5,7,9,11], [0,2,3,5,7,8,10], [0,2,3,5,7,8,11], [0,2,3,5,7,9,10], [0,1,3,5,7,8,10], [0,2,4,6,7,9,11], [0,2,4,5,7,9,10], [0,2,4,7,9], [0,3,5,7,10], [0,3,5,6,7,10], [0,1,4,5,7,8,11]]
+DIM key_names = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
+
+FUNC TonesOf(scale$)
+    RETURN scale_tones[MAX([0, FIND_IN_ARRAY(scale_names, scale$)])]
+ENDFUNC
+
+' The seven tones chords are built from, also for a scale with fewer.
+FUNC ChordTones(scale$)
+    SWITCH scale$
+        CASE "Major pentatonic"
+            RETURN scale_tones[0]
+        CASE "Minor pentatonic", "Blues"
+            RETURN scale_tones[1]
+    ENDSWITCH
+    RETURN TonesOf(scale$)
+ENDFUNC
+
+FUNC InScale(n, root, tones)
+    RETURN FIND_IN_ARRAY(tones, Wrapped(n - root, 12)) >= 0
+ENDFUNC
+
+' The nearest note of the scale, the lower one when two are as near.
+FUNC SnapNote(n, root, tones)
+    DIM d = 0
+    FOR d = 0 TO 6
+        IF InScale(n - d, root, tones) THEN RETURN n - d
+        IF InScale(n + d, root, tones) THEN RETURN n + d
+    NEXT d
+    RETURN n
+ENDFUNC
+
+' A note some steps of the scale higher (lower when negative).
+FUNC ScaleStep(n, by, root, tones)
+    DIM left = ABS(by)
+    n = SnapNote(n, root, tones)
+    DO WHILE left > 0
+        n = n + SGN(by)
+        IF InScale(n, root, tones) THEN left = left - 1
+    LOOP
+    RETURN n
+ENDFUNC
+
+DIM brush_names = ["Single note", "Major", "Minor", "Seventh", "Major 7", "Minor 7", "Sus 2", "Sus 4", "Diminished", "Power chord", "Key chord", "Key 7th", "Own chord"]
+DIM brush_tones = [[0], [0,4,7], [0,3,7], [0,4,7,10], [0,4,7,11], [0,3,7,10], [0,2,7], [0,5,7], [0,3,6], [0,7,12], [], [], []]
+
+' The notes one click sets: the brush on note n, in the scale when it locks.
+FUNC BrushNotes(s, brush, n)
+    DIM tones = TonesOf(s{"scale"})
+    DIM seven = ChordTones(s{"scale"})
+    DIM out = []
+    DIM k = 0
+    IF s{"help"} = 2 THEN n = SnapNote(n, s{"key"}, tones)
+    IF brush = 10 ORELSE brush = 11 THEN
+        FOR k = 0 TO brush - 8
+            PUSH(out, ScaleStep(n, k * 2, s{"key"}, seven))
+        NEXT k
+    ELSE
+        DIM steps_up = IIF(brush = 12, s{"own_chord"}, brush_tones[brush])
+        FOR EACH k IN steps_up
+            PUSH(out, IIF(s{"help"} = 2, SnapNote(n + k, s{"key"}, seven), n + k))
+        NEXT k
+    ENDIF
+    RETURN FILTER(LAMBDA v -> v >= 12 ANDALSO v <= 119, out)
+ENDFUNC
+
+' ---- the song: functions without a window ----
+
+FUNC NewSong()
+    DIM names = ["Kick", "Snare", "Hat", "Clap", "Bass", "Pluck", "Lead", "Pad"]
+    DIM levels = [1, 0.8, 0.5, 0.7, 0.7, 0.6, 0.4, 0.4]
+    DIM tracks = []
+    DIM patterns = []
+    DIM t = 0
+    FOR t = 0 TO N_TRACKS - 1
+        PUSH(tracks, {"instrument": names[t], "volume": levels[t], "mute": FALSE, "solo": FALSE, "fx": FullFx({})})
+    NEXT t
+    FOR t = 0 TO N_PATTERNS - 1
+        PUSH(patterns, NewPattern(16))
+    NEXT t
+    RETURN {"bpm": 120, "swing": 0, "key": 9, "scale": "Minor", "help": 0, "own_chord": [0, 4, 7, 14], "sounds": [], "mix": FullMix({}), _
+            "tracks": tracks, "patterns": patterns, "order": [0]}
+ENDFUNC
+
+' A pattern: its length in sixteenths, the steps of every track, and how loud
+' each step is in percent.
+FUNC NewPattern(size)
+    DIM cells = []
+    DIM loud = []
+    DIM t = 0
+    FOR t = 0 TO N_TRACKS - 1
+        PUSH(cells, Texts(size, ""))
+        PUSH(loud, ZEROS(size) + 100)
+    NEXT t
+    RETURN {"len": size, "cells": cells, "loud": loud}
+ENDFUNC
+
+' Another length: what lies behind the end goes, new steps are empty.
+SUB SetLength(p, size)
+    DIM t = 0
+    DIM k = 0
+    FOR t = 0 TO N_TRACKS - 1
+        DIM cells = Texts(size, "")
+        DIM loud = ZEROS(size) + 100
+        FOR k = 0 TO MIN([size, p{"len"}]) - 1
+            cells[k] = p{"cells"}[t][k]
+            loud[k] = p{"loud"}[t][k]
+        NEXT k
+        p{"cells"}[t] = cells
+        p{"loud"}[t] = loud
+    NEXT t
+    p{"len"} = size
+ENDSUB
+
+FUNC HasHits(cells)
+    DIM c$ = ""
+    FOR EACH c$ IN cells
+        IF IsHit(c$) THEN RETURN TRUE
+    NEXT c$
+    RETURN FALSE
+ENDFUNC
+
+' The word of one step for the sequencer.
+FUNC StepWord$(cell$, drum$)
+    DIM words = []
+    DIM n = 0
+    IF drum$ <> "" ANDALSO drum$ <> "*" THEN RETURN drum$
+    FOR EACH n IN NotesOf(cell$)
+        IF drum$ = "*" THEN
+            PUSH(words, kit_words[CLAMP(n - KIT_LOW, 0, 12)])
+        ELSE
+            PUSH(words, NoteName$(n))
+        ENDIF
+    NEXT n
+    IF LEN(words) = 1 THEN RETURN words[0]
+    RETURN "[" + JOIN(words, ",") + "]"
+ENDFUNC
+
+' The steps of a track as the sequencer reads them: "c4 _ ~ [c4,e4] ..."
+FUNC PlainSteps$(cells, drum$)
+    DIM words = []
+    DIM sounding = FALSE
+    DIM k = 0
+    FOR k = 0 TO LEN(cells) - 1
+        IF IsHit(cells[k]) THEN
+            PUSH(words, StepWord$(cells[k], drum$))
+            sounding = drum$ = ""
+        ELSEIF cells[k] = HOLD$ ANDALSO sounding THEN
+            PUSH(words, "_")
+        ELSE
+            PUSH(words, "~")
+            sounding = FALSE
+        ENDIF
+    NEXT k
+    RETURN JOIN(words, " ")
+ENDFUNC
+
+' The same with the loudness of the steps around it, where it is not 100.
+FUNC StepsText$(cells, loud, drum$)
+    DIM plain$ = PlainSteps$(cells, drum$)
+    DIM levels = []
+    DIM even = TRUE
+    DIM k = 0
+    FOR k = 0 TO LEN(cells) - 1
+        DIM v = IIF(IsHit(cells[k]), loud[k], 100)
+        IF v <> 100 THEN even = FALSE
+        PUSH(levels, Num$(v / 100))
+    NEXT k
+    IF even THEN RETURN plain$
+    RETURN "gain(" + JOIN(levels, " ") + ", " + plain$ + ")"
+ENDFUNC
+
+' The way back from plain steps: a word that is no note, _ or ~ is a drum.
+FUNC ParseSteps(text$, size)
+    DIM out = Texts(size, "")
+    DIM words = SPLIT(text$, " ")
+    DIM k = 0
+    DIM w$ = ""
+    FOR k = 0 TO MIN([LEN(words), size]) - 1
+        SWITCH words[k]
+            CASE "~", ""
+                out[k] = ""
+            CASE "_"
+                out[k] = HOLD$
+            DEFAULT
+                DIM notes = []
+                FOR EACH w$ IN SPLIT(REPLACE$(REPLACE$(words[k], "[", ""), "]", ""), ",")
+                    DIM n = NoteNumber(w$)
+                    PUSH(notes, IIF(n > 0, n, 60))
+                NEXT w$
+                out[k] = CellOf$(notes)
+        ENDSWITCH
+    NEXT k
+    RETURN out
+ENDFUNC
+
+' The steps of a drum kit: "bd ~ [bd,hh] ~".
+FUNC ParseKit(text$, size)
+    DIM out = Texts(size, "")
+    DIM words = SPLIT(text$, " ")
+    DIM k = 0
+    DIM w$ = ""
+    FOR k = 0 TO MIN([LEN(words), size]) - 1
+        DIM notes = []
+        FOR EACH w$ IN SPLIT(REPLACE$(REPLACE$(words[k], "[", ""), "]", ""), ",")
+            DIM at = FIND_IN_ARRAY(kit_words, w$)
+            IF at >= 0 THEN PUSH(notes, KIT_LOW + at)
+        NEXT w$
+        out[k] = CellOf$(notes)
+    NEXT k
+    RETURN out
+ENDFUNC
+
+' Swing delays every second sixteenth. swing is the share of an eighth: 0.33
+' is the shuffle of a triplet.
+FUNC Swung$(text$, swing)
+    IF swing < 0.005 THEN RETURN text$
+    RETURN "swingBy(" + Num$(swing) + ", 8, " + text$ + ")"
+ENDFUNC
+
+FUNC PatternText$(s, p, t)
+    IF NOT HasHits(s{"patterns"}[p]{"cells"}[t]) THEN RETURN "~"
+    RETURN StepsText$(s{"patterns"}[p]{"cells"}[t], s{"patterns"}[p]{"loud"}[t], DrumWord$(s, t))
+ENDFUNC
+
+' What a track plays: one pattern over and over (only >= 0) or the song.
+' A bar of the sequencer has 16 steps. A song whose patterns all have 16 plays
+' one a bar; in any other each pattern gets a share as long as itself.
+' tail is the length of the silence behind it.
+FUNC LayerText$(s, t, only, tail = 0)
+    DIM parts = []
+    DIM p = 0
+    DIM total = tail
+    DIM even = tail MOD 16 = 0
+    IF NOT HasSteps(s, t, only) THEN RETURN "~"
+    IF only >= 0 THEN
+        DIM size = s{"patterns"}[only]{"len"}
+        DIM one$ = PatternText$(s, only, t)
+        RETURN Swung$(IIF(size = 16, one$, "[" + one$ + "]/" + Num$(size / 16)), s{"swing"})
+    ENDIF
+    FOR EACH p IN s{"order"}
+        IF s{"patterns"}[p]{"len"} <> 16 THEN even = FALSE
+        total = total + s{"patterns"}[p]{"len"}
+    NEXT p
+    FOR EACH p IN s{"order"}
+        PUSH(parts, "[" + PatternText$(s, p, t) + "]" + IIF(even, "", "@" + STR$(s{"patterns"}[p]{"len"})))
+    NEXT p
+    IF even THEN
+        FOR p = 1 TO tail / 16
+            PUSH(parts, "~")
+        NEXT p
+        RETURN Swung$("<" + JOIN(parts, " ") + ">", s{"swing"})
+    ENDIF
+    IF tail > 0 THEN PUSH(parts, "~@" + STR$(tail))
+    RETURN Swung$("[" + JOIN(parts, " ") + "]/" + Num$(total / 16), s{"swing"})
+ENDFUNC
+
+FUNC HasSteps(s, t, only)
+    DIM p = 0
+    IF only >= 0 THEN RETURN HasHits(s{"patterns"}[only]{"cells"}[t])
+    FOR EACH p IN s{"order"}
+        IF HasHits(s{"patterns"}[p]{"cells"}[t]) THEN RETURN TRUE
+    NEXT p
+    RETURN FALSE
+ENDFUNC
+
+FUNC SongSteps(s)
+    DIM total = 0
+    DIM p = 0
+    FOR EACH p IN s{"order"}
+        total = total + s{"patterns"}[p]{"len"}
+    NEXT p
+    RETURN total
+ENDFUNC
+
+' Which place of the song plays at a step, and which step of its pattern.
+FUNC PlaceAt(s, at)
+    DIM k = 0
+    at = at MOD SongSteps(s)
+    FOR k = 0 TO LEN(s{"order"}) - 1
+        DIM size = s{"patterns"}[s{"order"}[k]]{"len"}
+        IF at < size THEN RETURN [k, at]
+        at = at - size
+    NEXT k
+    RETURN [0, 0]
+ENDFUNC
+
+' A muted track is silent; when any track is on solo, all others are.
+FUNC Silent(s, t)
+    DIM track = NONE
+    IF s{"tracks"}[t]{"solo"} THEN RETURN FALSE
+    FOR EACH track IN s{"tracks"}
+        IF track{"solo"} THEN RETURN TRUE
+    NEXT track
+    RETURN s{"tracks"}[t]{"mute"}
+ENDFUNC
+
+' ---- the file ----
+
+' The song in bars of 16 steps, for programs that play "order" and "patterns"
+' one pattern a bar: the patterns themselves when all have 16 steps, else the
+' song cut into bars. A note held over a bar line starts anew there.
+FUNC BarTexts(s, t)
+    DIM out = []
+    DIM p = 0
+    DIM k = 0
+    DIM drum$ = DrumWord$(s, t)
+    IF Regular(s) THEN
+        FOR p = 0 TO N_PATTERNS - 1
+            PUSH(out, Swung$(PatternText$(s, p, t), s{"swing"}))
+        NEXT p
+        RETURN out
+    ENDIF
+    DIM cells = []
+    DIM loud = []
+    FOR EACH p IN s{"order"}
+        FOR k = 0 TO s{"patterns"}[p]{"len"} - 1
+            PUSH(cells, s{"patterns"}[p]{"cells"}[t][k])
+            PUSH(loud, s{"patterns"}[p]{"loud"}[t][k])
+        NEXT k
+    NEXT p
+    DO WHILE LEN(cells) MOD 16 > 0
+        PUSH(cells, "")
+        PUSH(loud, 100)
+    LOOP
+    DIM bar_cells = []
+    DIM bar_loud = []
+    DIM last$ = ""
+    DIM last_loud = 100
+    FOR k = 0 TO LEN(cells) - 1
+        IF cells[k] <> HOLD$ THEN
+            last$ = cells[k]
+            last_loud = loud[k]
+        ENDIF
+        PUSH(bar_cells, IIF(k MOD 16 = 0 ANDALSO cells[k] = HOLD$, last$, cells[k]))
+        PUSH(bar_loud, IIF(cells[k] = HOLD$, last_loud, loud[k]))
+        IF k MOD 16 = 15 THEN
+            PUSH(out, Swung$(StepsText$(bar_cells, bar_loud, drum$), s{"swing"}))
+            bar_cells = []
+            bar_loud = []
+        ENDIF
+    NEXT k
+    RETURN out
+ENDFUNC
+
+FUNC Regular(s)
+    DIM p = 0
+    FOR EACH p IN s{"order"}
+        IF s{"patterns"}[p]{"len"} <> 16 THEN RETURN FALSE
+    NEXT p
+    RETURN TRUE
+ENDFUNC
+
+' The song as it is saved. "tracks" holds what a program needs to play it:
+' "play" is the whole song of a track for SOUND.SEQ, beside its sound and
+' effects. "edit" is what the editor reads back.
+FUNC SongData(s)
+    DIM tracks = []
+    DIM steps = []
+    DIM levels = []
+    DIM t = 0
+    DIM p = 0
+    FOR t = 0 TO N_TRACKS - 1
+        DIM track = s{"tracks"}[t]
+        DIM snd = SoundOf(s, track{"instrument"})
+        DIM out = {"instrument": track{"instrument"}, "volume": track{"volume"}, "mute": Silent(s, t), "patterns": BarTexts(s, t), "play": LayerText$(s, t, -1), "fx": track{"fx"}}
+        IF MAP.EXISTS(snd, "sound") THEN
+            out{"kit"} = "SYNTH"
+        ELSE
+            out{"wave"} = snd{"wave"}
+            out{"adsr"} = snd{"adsr"}
+            out{"filter"} = snd{"filter"}
+            out{"sound"} = snd
+        ENDIF
+        PUSH(tracks, out)
+    NEXT t
+    FOR p = 0 TO N_PATTERNS - 1
+        DIM row = []
+        DIM loud_row = []
+        FOR t = 0 TO N_TRACKS - 1
+            DIM cells = s{"patterns"}[p]{"cells"}[t]
+            DIM loud = s{"patterns"}[p]{"loud"}[t]
+            PUSH(row, PlainSteps$(cells, DrumWord$(s, t)))
+            PUSH(loud_row, IIF(MIN(loud) = 100 ANDALSO MAX(loud) = 100, "", JOIN(loud, " ")))
+        NEXT t
+        PUSH(steps, row)
+        PUSH(levels, loud_row)
+    NEXT p
+    RETURN {"format": "jdbasic-song", "bpm": s{"bpm"}, "order": IIF(Regular(s), s{"order"}, IOTA(CEIL(SongSteps(s) / 16), 0)), _
+            "swing": s{"swing"}, "bars": SongSteps(s) / 16, "mix": s{"mix"}, "tracks": tracks, _
+            "edit": {"order": s{"order"}, "lengths": SELECT(LAMBDA q -> q{"len"}, s{"patterns"}), "steps": steps, "loud": levels, _
+                     "mute": SELECT(LAMBDA q -> q{"mute"}, s{"tracks"}), "solo": SELECT(LAMBDA q -> q{"solo"}, s{"tracks"}), _
+                     "key": s{"key"}, "scale": s{"scale"}, "help": s{"help"}, "own_chord": s{"own_chord"}, "sounds": s{"sounds"}}}
+ENDFUNC
+
+FUNC SongFromData(data)
+    IF TYPEOF(data) <> "OBJECT" THEN THROW "This file is not a song"
+    IF (data{"format"} ?? "") <> "jdbasic-song" THEN THROW "This file is not a song"
+    DIM s = NewSong()
+    DIM t = 0
+    DIM p = 0
+    DIM k = 0
+    DIM own = NONE
+    s{"bpm"} = CLAMP(data{"bpm"}, 40, 240)
+    s{"swing"} = Field(data, "swing", 0, 0, 0.45)
+    IF MAP.EXISTS(data, "mix") THEN s{"mix"} = FullMix(data{"mix"})
+    DIM has_edit = MAP.EXISTS(data, "edit")
+    IF has_edit THEN
+        DIM ed = data{"edit"}
+        s{"key"} = CLAMP(ed{"key"}, 0, 11)
+        s{"scale"} = OneOf$(ed{"scale"}, scale_names)
+        s{"help"} = CLAMP(ed{"help"}, 0, 2)
+        s{"own_chord"} = ed{"own_chord"}
+        FOR EACH own IN ed{"sounds"}
+            PUSH(s{"sounds"}, FullSound(own))
+        NEXT own
+    ENDIF
+    FOR t = 0 TO MIN([LEN(data{"tracks"}), N_TRACKS]) - 1
+        DIM track = data{"tracks"}[t]
+        DIM name$ = track{"instrument"}
+        IF NOT IsOwn(s, name$) THEN name$ = sound_names[MAX([0, FIND_IN_ARRAY(sound_names, name$)])]
+        s{"tracks"}[t] = {"instrument": name$, "volume": CLAMP(track{"volume"}, 0, 1.5), "mute": track{"mute"}, "solo": FALSE, "fx": FullFx(track{"fx"} ?? {})}
+        IF has_edit THEN
+            s{"tracks"}[t]{"mute"} = data{"edit"}{"mute"}[t]
+            s{"tracks"}[t]{"solo"} = data{"edit"}{"solo"}[t]
+        ELSE
+            FOR p = 0 TO MIN([LEN(track{"patterns"}), N_PATTERNS]) - 1
+                s{"patterns"}[p]{"cells"}[t] = ParseSteps(track{"patterns"}[p], 16)
+            NEXT p
+        ENDIF
+    NEXT t
+    IF has_edit THEN
+        FOR p = 0 TO MIN([LEN(data{"edit"}{"steps"}), N_PATTERNS]) - 1
+            DIM size = data{"edit"}{"lengths"}[p]
+            IF FIND_IN_ARRAY([8, 12, 16, 24, 32], size) < 0 THEN size = 16
+            s{"patterns"}[p] = NewPattern(size)
+            FOR t = 0 TO N_TRACKS - 1
+                DIM text$ = data{"edit"}{"steps"}[p][t]
+                DIM loud$ = data{"edit"}{"loud"}[p][t]
+                s{"patterns"}[p]{"cells"}[t] = IIF(DrumWord$(s, t) = "*", ParseKit(text$, size), ParseSteps(text$, size))
+                IF loud$ <> "" THEN
+                    DIM levels = SPLIT(loud$, " ")
+                    FOR k = 0 TO MIN([LEN(levels), size]) - 1
+                        s{"patterns"}[p]{"loud"}[t][k] = CLAMP(VAL(levels[k]), 10, 150)
+                    NEXT k
+                ENDIF
+            NEXT t
+        NEXT p
+    ENDIF
+    DIM order = []
+    FOR EACH p IN IIF(has_edit, data{"edit"} ?? {}, data){"order"}
+        IF p >= 0 ANDALSO p < N_PATTERNS ANDALSO LEN(order) < MAX_BARS THEN PUSH(order, p)
+    NEXT p
+    s{"order"} = IIF(LEN(order) > 0, order, [0])
+    RETURN s
+ENDFUNC
+
+' ---- the exported program ----
+
+' The commands that set up a track, without those that would change nothing.
+FUNC SettingLines(s, t)
+    DIM lines = []
+    DIM no$ = STR$(t)
+    DIM track = s{"tracks"}[t]
+    DIM snd = SoundOf(s, track{"instrument"})
+    DIM fx = track{"fx"}
+    DIM level = track{"volume"} * (snd{"level"} ?? 1)
+    IF MAP.EXISTS(snd, "sound") THEN
+        PUSH(lines, "SOUND.KIT " + no$ + ", ""SYNTH""")
+    ELSE
+        PUSH(lines, "SOUND.VOICE " + no$ + ", " + Quoted$(snd{"wave"}) + ", " + Nums$(snd{"adsr"}))
+        PUSH(lines, "SOUND.FILTER " + no$ + ", " + Nums$(snd{"filter"}) + ", " + Quoted$(snd{"mode"}))
+        IF snd{"sweep"}[0] <> 0 THEN PUSH(lines, "SOUND.FENV " + no$ + ", " + Num$(snd{"sweep"}[0]) + ", 0.003, " + Num$(snd{"sweep"}[1]))
+        IF snd{"osc2"}[0] <> "OFF" THEN PUSH(lines, "SOUND.OSC2 " + no$ + ", " + Quoted$(snd{"osc2"}[0]) + ", " + Nums$(DROP(1, snd{"osc2"})))
+        IF snd{"unison"}[0] > 1 THEN PUSH(lines, "SOUND.UNISON " + no$ + ", " + Nums$(snd{"unison"}))
+        IF snd{"fm"}[0] > 0 THEN PUSH(lines, "SOUND.FM " + no$ + ", " + Nums$(snd{"fm"}))
+        IF snd{"vibrato"}[1] > 0 THEN PUSH(lines, "SOUND.LFO " + no$ + ", " + Nums$(snd{"vibrato"}))
+        IF snd{"glide"} > 0 THEN PUSH(lines, "SOUND.GLIDE " + no$ + ", " + Num$(snd{"glide"}))
+    ENDIF
+    PUSH(lines, "SOUND.GAIN " + no$ + ", " + Num$(level))
+    IF fx{"pan"} <> 0.5 THEN PUSH(lines, "SOUND.PAN " + no$ + ", " + Num$(fx{"pan"}))
+    IF fx{"reverb"} > 0 THEN PUSH(lines, "SOUND.REVERBSEND " + no$ + ", " + Num$(fx{"reverb"}))
+    IF fx{"delay"} > 0 THEN PUSH(lines, "SOUND.DELAYSEND " + no$ + ", " + Num$(fx{"delay"}))
+    IF fx{"chorus"} > 0 THEN PUSH(lines, "SOUND.CHORUS " + no$ + ", " + Num$(fx{"chorus"}))
+    IF fx{"bits"} < 16 THEN PUSH(lines, "SOUND.BITCRUSH " + no$ + ", " + Num$(fx{"bits"}) + ", " + Num$(fx{"rate"}))
+    IF fx{"pump"} > 0 THEN PUSH(lines, "SOUND.MOD " + no$ + ", ""GAIN"", ""SAW"", " + Num$(level * (1 - fx{"pump"})) + ", " + Num$(level) + ", 0.25")
+    RETURN lines
+ENDFUNC
+
+FUNC SendsTo(s, bus$)
+    DIM track = NONE
+    FOR EACH track IN s{"tracks"}
+        IF track{"fx"}{bus$} > 0 THEN RETURN TRUE
+    NEXT track
+    RETURN FALSE
+ENDFUNC
+
+' How long the last notes and echoes ring, in bars.
+FUNC TailBars(s)
+    RETURN MIN([2, 3 * s{"bpm"} / 240])
+ENDFUNC
+
+' A program that plays the song once and ends.
+FUNC ProgramText$(s, title$)
+    DIM lines = []
+    DIM t = 0
+    DIM p = 0
+    DIM word$ = ""
+    DIM even = Regular(s)
+    DIM used = MAX(s{"order"})
+    DIM bars = SongSteps(s) / 16
+    PUSH(lines, "' " + title$ + ", made with the music editor. Plays once; a key ends it.")
+    PUSH(lines, "SOUND.INIT")
+    PUSH(lines, "SOUND.MASTER ""FIXED"", " + Num$(s{"mix"}{"master"}))
+    PUSH(lines, "SOUND.BPM " + Num$(s{"bpm"}))
+    IF SendsTo(s, "reverb") THEN PUSH(lines, "SOUND.REVERB " + Nums$(s{"mix"}{"reverb"}))
+    IF SendsTo(s, "delay") THEN
+        DIM echo = s{"mix"}{"delay"}
+        PUSH(lines, "SOUND.DELAY TRUE, " + Quoted$(echo[0]) + ", " + Num$(echo[1]) + ", " + Num$(echo[2]) + ", 0, " + IIF(echo[3], "TRUE", "FALSE"))
+    ENDIF
+    PUSH(lines, "")
+    PUSH(lines, "' The order of the patterns" + IIF(even, ", one bar each", " and how many sixteenths each one has"))
+    PUSH(lines, "DIM order = " + JSON.STRINGIFY$(s{"order"}))
+    IF NOT even THEN PUSH(lines, "DIM steps = " + JSON.STRINGIFY$(SELECT(LAMBDA q -> q{"len"}, TAKE(used + 1, s{"patterns"}))))
+    PUSH(lines, "")
+    PUSH(lines, "' One track: its patterns in the order of the song, silence at the end")
+    PUSH(lines, "FUNC Track$(patterns)")
+    PUSH(lines, "    DIM text$ = " + Quoted$(IIF(even, "<", "[")))
+    PUSH(lines, "    DIM p = 0")
+    PUSH(lines, "    FOR EACH p IN order")
+    PUSH(lines, "        text$ = text$ + ""["" + patterns[p] + " + IIF(even, """] """, """]@"" + STR$(steps[p]) + "" """))
+    PUSH(lines, "    NEXT p")
+    DIM close$ = "text$ + " + IIF(even, """~ ~>""", """~@32]/" + Num$(bars + 2) + """")
+    IF s{"swing"} >= 0.005 THEN close$ = """swingBy(" + Num$(s{"swing"}) + ", 8, "" + " + close$ + " + "")"""
+    PUSH(lines, "    RETURN " + close$)
+    PUSH(lines, "ENDFUNC")
+    PUSH(lines, "")
+    PUSH(lines, "' All commands from here on wait for beat 0, so the tracks start together")
+    PUSH(lines, "SOUND.SEEK 0")
+    PUSH(lines, "SOUND.AT 0")
+    FOR t = 0 TO N_TRACKS - 1
+        IF HasSteps(s, t, -1) ANDALSO NOT Silent(s, t) THEN
+            PUSH(lines, "")
+            PUSH(lines, "' " + s{"tracks"}[t]{"instrument"})
+            FOR EACH word$ IN SettingLines(s, t)
+                PUSH(lines, word$)
+            NEXT word$
+            DIM texts = []
+            FOR p = 0 TO used
+                PUSH(texts, Quoted$(PatternText$(s, p, t)))
+            NEXT p
+            PUSH(lines, "SOUND.SEQ " + STR$(t) + ", Track$([" + JOIN(texts, ", _" + CHR$(10) + "    ") + "]), ""VOICE""")
+        ENDIF
+    NEXT t
+    PUSH(lines, "SOUND.AT")
+    PUSH(lines, "")
+    PUSH(lines, "PRINT ""Playing " + title$ + """")
+    PUSH(lines, "DO WHILE SOUND.CYCLE() < " + Num$(bars + TailBars(s)) + " ANDALSO INKEY$() = """"")
+    PUSH(lines, "    SLEEP 20")
+    PUSH(lines, "LOOP")
+    PUSH(lines, "SOUND.RESET")
+    RETURN JOIN(lines, CHR$(10)) + CHR$(10)
+ENDFUNC
+
+' A name with letters, digits, - and _ only, ending in ext$.
+FUNC CleanName$(typed$, ext$)
+    DIM out$ = ""
+    DIM ch$ = ""
+    IF LCASE$(RIGHT$(typed$, LEN(ext$))) = ext$ THEN typed$ = LEFT$(typed$, LEN(typed$) - LEN(ext$))
+    FOR EACH ch$ IN -typed$
+        IF INSTR("abcdefghijklmnopqrstuvwxyz0123456789-_", LCASE$(ch$)) >= 0 THEN out$ = out$ + ch$
+    NEXT ch$
+    IF out$ = "" THEN out$ = "untitled"
+    RETURN out$ + ext$
+ENDFUNC
+
+' ---- changing whole tracks of a pattern ----
+
+' The notes of a track as [first step, steps, cell, loudness].
+FUNC EventsOf(cells, loud)
+    DIM out = []
+    DIM k = 0
+    DIM open = FALSE
+    FOR k = 0 TO LEN(cells) - 1
+        IF IsHit(cells[k]) THEN
+            PUSH(out, [k, 1, cells[k], loud[k]])
+            open = TRUE
+        ELSEIF cells[k] = HOLD$ ANDALSO open THEN
+            out[LEN(out) - 1][1] = out[LEN(out) - 1][1] + 1
+        ELSE
+            open = FALSE
+        ENDIF
+    NEXT k
+    RETURN out
+ENDFUNC
+
+' Writes notes into an empty track; a hold stops at the next note.
+SUB PutEvents(p, t, events)
+    DIM cells = Texts(p{"len"}, "")
+    DIM loud = ZEROS(p{"len"}) + 100
+    DIM e = NONE
+    DIM k = 0
+    FOR EACH e IN events
+        IF e[0] >= 0 ANDALSO e[0] < p{"len"} THEN
+            cells[e[0]] = e[2]
+            loud[e[0]] = e[3]
+        ENDIF
+    NEXT e
+    FOR EACH e IN events
+        IF e[0] >= 0 ANDALSO e[0] < p{"len"} THEN
+            FOR k = e[0] + 1 TO MIN([e[0] + e[1], p{"len"}]) - 1
+                IF IsHit(cells[k]) THEN EXITFOR
+                cells[k] = HOLD$
+            NEXT k
+        ENDIF
+    NEXT e
+    p{"cells"}[t] = cells
+    p{"loud"}[t] = loud
+ENDSUB
+
+' Moves the notes of a track in pitch: semitones when unit is 0, else steps of
+' the scale. FALSE and no change when a note would leave the keyboard.
+FUNC Transposed(s, p, t, by, unit)
+    DIM tones = TonesOf(s{"scale"})
+    DIM out = []
+    DIM c$ = ""
+    DIM n = 0
+    FOR EACH c$ IN p{"cells"}[t]
+        IF IsHit(c$) THEN
+            DIM notes = []
+            FOR EACH n IN NotesOf(c$)
+                DIM moved = IIF(unit = 0, n + by, ScaleStep(n, by, s{"key"}, tones))
+                IF moved < 12 ORELSE moved > 119 THEN RETURN FALSE
+                PUSH(notes, moved)
+            NEXT n
+            PUSH(out, CellOf$(notes))
+        ELSE
+            PUSH(out, c$)
+        ENDIF
+    NEXT c$
+    p{"cells"}[t] = out
+    RETURN TRUE
+ENDFUNC
+
+' Moves the steps of a track in time; what leaves on one side comes back on the
+' other.
+SUB ShiftTrack(p, t, by)
+    DIM events = EventsOf(p{"cells"}[t], p{"loud"}[t])
+    DIM e = NONE
+    FOR EACH e IN events
+        e[0] = Wrapped(e[0] + by, p{"len"})
+    NEXT e
+    PutEvents(p, t, events)
+ENDSUB
+
+SUB ReverseTrack(p, t)
+    DIM events = EventsOf(p{"cells"}[t], p{"loud"}[t])
+    DIM e = NONE
+    FOR EACH e IN events
+        e[0] = p{"len"} - e[0] - e[1]
+    NEXT e
+    PutEvents(p, t, events)
+ENDSUB
+
+' Twice as long, the second half like the first. FALSE when it is too long.
+FUNC DoublePattern(p)
+    DIM half = p{"len"}
+    DIM t = 0
+    DIM k = 0
+    IF half * 2 > MAX_STEPS THEN RETURN FALSE
+    SetLength(p, half * 2)
+    FOR t = 0 TO N_TRACKS - 1
+        FOR k = 0 TO half - 1
+            p{"cells"}[t][half + k] = p{"cells"}[t][k]
+            p{"loud"}[t][half + k] = p{"loud"}[t][k]
+        NEXT k
+    NEXT t
+    RETURN TRUE
+ENDFUNC
+
+' ---- drum grooves ----
+
+' One text per drum: X loud, x normal, o soft, - silent.
+FUNC GrooveTable()
+    RETURN [ _
+        {"name": "House", "bpm": 124, "swing": 0, "bd": "X---X---X---X---", "cp": "----x-------x---", "oh": "--x---x---x---x-", "hh": "o--oo--oo--oo-oo"}, _
+        {"name": "Deep house", "bpm": 120, "swing": 0.2, "bd": "X---X---X---X---", "rim": "---x--x----x--x-", "cp": "----x-------x---", "oh": "--x---x---x---x-", "sh": "oooooooooooooooo"}, _
+        {"name": "Techno", "bpm": 132, "swing": 0, "bd": "X---X---X---X--o", "hh": "--X---X---X---Xo", "cl": "---o--o----o--o-", "cp": "------------x---"}, _
+        {"name": "Trance", "bpm": 138, "swing": 0, "bd": "X---X---X---X---", "oh": "--X---X---X---X-", "sd": "----x-------x---", "hh": "oo-ooo-ooo-ooo-o"}, _
+        {"name": "Disco", "bpm": 116, "swing": 0, "bd": "X---X---X---X---", "sd": "----X-------X---", "hh": "xo-oxo-oxo-oxo-o", "oh": "--x---x---x---x-", "cb": "------o-------o-"}, _
+        {"name": "Hip hop", "bpm": 92, "swing": 0.2, "bd": "X------x--x-----", "sd": "----X-------X---", "hh": "x-x-x-x-x-x-x-xo"}, _
+        {"name": "Boom bap", "bpm": 88, "swing": 0.3, "bd": "X-o----x-xo-----", "sd": "----X--o-o--X---", "hh": "x-x-x-x-x-x-x---", "oh": "--------------x-"}, _
+        {"name": "Trap", "bpm": 140, "swing": 0, "bd": "X-----x---------X---------x-----", "cp": "--------X---------------X-------", "hh": "x-x-x-x-x-xxx-x-x-x-xxx-x-x-xoxo"}, _
+        {"name": "Drum and bass", "bpm": 174, "swing": 0, "bd": "X---------x-----", "sd": "----X--o-o--X--o", "hh": "x-x-x-x-x-x-x-x-"}, _
+        {"name": "Breakbeat", "bpm": 136, "swing": 0.1, "bd": "X-x-------xx----X-x-------x-----", "sd": "----X--o-o--X--o----X--o-o----X-", "hh": "x-x-x-x-x-x-x-x-x-x-x-x-x-x-x-x-"}, _
+        {"name": "Rock", "bpm": 118, "swing": 0, "bd": "X-------X-x-----", "sd": "----X-------X---", "hh": "X-x-X-x-X-x-X-x-"}, _
+        {"name": "Rock with a fill", "bpm": 118, "swing": 0, "bd": "X-------X-x-----X-------X---X---", "sd": "----X-------X-------X---xxx-----", "hh": "X-x-X-x-X-x-X-x-X-x-X-x---------", "ht": "---------------------------x----", "mt": "----------------------------xx--", "lt": "------------------------------xx"}, _
+        {"name": "Funk", "bpm": 104, "swing": 0.1, "bd": "X-x---x---x--x--", "sd": "----X--o-o-oX--o", "hh": "xoxoxoxoxoxo-oxo", "oh": "------------x---"}, _
+        {"name": "Bossa nova", "bpm": 126, "swing": 0, "bd": "X-----xoX-----xo", "rim": "x-----x-----x-------x-----x-----", "hh": "xoxoxoxoxoxoxoxo"}, _
+        {"name": "Samba", "bpm": 100, "swing": 0.1, "bd": "o--xX--xo--xX--x", "sh": "XooxXooxXooxXoox", "cl": "x-x--x-x-x-x-x--"}, _
+        {"name": "Reggae one drop", "bpm": 76, "swing": 0.2, "bd": "--------X-------", "rim": "--------x-------", "hh": "x-x-x-x-x-x-x-xo"}, _
+        {"name": "Reggaeton", "bpm": 94, "swing": 0, "bd": "X---X---X---X---", "sd": "---x--x----x--x-", "hh": "x-x-x-x-x-x-x-x-"}, _
+        {"name": "Afrobeat", "bpm": 108, "swing": 0.1, "bd": "X-----x---x-X---", "rim": "---x--x----x--o-", "sh": "x-oxx-oxx-oxx-ox", "cb": "x---x-x---x-x---"}, _
+        {"name": "Waltz", "bpm": 100, "swing": 0, "len": 12, "bd": "X-----------", "rim": "----x---x---", "hh": "x-o-x-o-x-o-"}, _
+        {"name": "Blues shuffle", "bpm": 96, "swing": 0.33, "bd": "X-------X--x----", "sd": "----X-------X---", "hh": "x--xx--xx--xx--x"}]
+ENDFUNC
+
+DIM grooves = GrooveTable()
+
+' A groove on the steps of a drum kit: [cells, loudness]. A step is as loud as
+' its loudest drum.
+FUNC GrooveCells(g, size)
+    DIM cells = Texts(size, "")
+    DIM loud = ZEROS(size) + 100
+    DIM k = 0
+    DIM d = 0
+    FOR k = 0 TO size - 1
+        DIM notes = []
+        DIM top = 0
+        FOR d = 0 TO LEN(kit_words) - 1
+            IF MAP.EXISTS(g, kit_words[d]) THEN
+                DIM row$ = g{kit_words[d]}
+                DIM mark$ = MID$(row$, k MOD LEN(row$), 1)
+                IF mark$ <> "-" THEN
+                    PUSH(notes, KIT_LOW + d)
+                    top = MAX([top, IIF(mark$ = "X", 120, IIF(mark$ = "x", 100, 50))])
+                ENDIF
+            ENDIF
+        NEXT d
+        cells[k] = CellOf$(notes)
+        IF top > 0 THEN loud[k] = top
+    NEXT k
+    RETURN [cells, loud]
+ENDFUNC
+
+' ---- phrases built from chords ----
+
+DIM quality_names = ["", "m", "7", "maj7", "m7", "sus2", "sus4", "dim", "6", "m6", "9", "m9", "maj9", "add9", "5", "m7b5"]
+DIM quality_tones = [[0,4,7], [0,3,7], [0,4,7,10], [0,4,7,11], [0,3,7,10], [0,2,7], [0,5,7], [0,3,6], [0,4,7,9], [0,3,7,9], [0,4,10,14], [0,3,10,14], [0,4,11,14], [0,4,7,14], [0,7,12], [0,3,6,10]]
+
+' "F#m7" as [root 0 to 11, tones above it].
+FUNC ChordOf(name$)
+    DIM size = IIF(MID$(name$, 1, 1) = "#", 2, 1)
+    DIM at = FIND_IN_ARRAY(quality_names, MID$(name$, size, 9))
+    RETURN [FIND_IN_ARRAY(key_names, LEFT$(name$, size)), quality_tones[MAX([0, at])]]
+ENDFUNC
+
+' The notes of a chord in the octave from low on, so chords lie close together.
+FUNC Voiced(chord, low)
+    DIM out = []
+    DIM k = 0
+    FOR EACH k IN chord[1]
+        PUSH(out, low + Wrapped(chord[0] + k - low, 12))
+    NEXT k
+    RETURN SORT(UNIQUE(out))
+ENDFUNC
+
+' Which of the chords sounds at step k when they share the pattern evenly.
+FUNC ChordAt(chords, k, size)
+    RETURN chords[INT(k * LEN(chords) / size)]
+ENDFUNC
+
+FUNC MarkLoud(mark$)
+    RETURN IIF(mark$ = "X", 120, IIF(mark$ = "o", 65, 100))
+ENDFUNC
+
+' Chords in a rhythm: x, X and o are strokes, = holds, - is silence.
+FUNC CompPart(chords, rhythm$, low, size)
+    DIM out = []
+    DIM k = 0
+    FOR k = 0 TO size - 1
+        DIM mark$ = MID$(rhythm$, k MOD LEN(rhythm$), 1)
+        IF mark$ = "=" ANDALSO LEN(out) > 0 THEN out[LEN(out) - 1][1] = out[LEN(out) - 1][1] + 1
+        IF INSTR("xXo", mark$) >= 0 THEN PUSH(out, [k, 1, CellOf$(Voiced(ChordAt(chords, k, size), low)), MarkLoud(mark$)])
+    NEXT k
+    RETURN out
+ENDFUNC
+
+' A bass line: r root, o its octave, f fifth, t third, s the seventh or sixth,
+' a the step below the next root, = holds, - is silence.
+FUNC BassPart(chords, rhythm$, low, size)
+    DIM out = []
+    DIM k = 0
+    FOR k = 0 TO size - 1
+        DIM mark$ = MID$(rhythm$, k MOD LEN(rhythm$), 1)
+        DIM chord = ChordAt(chords, k, size)
+        DIM root = low + Wrapped(chord[0] - low, 12)
+        DIM next_root = low + Wrapped(ChordAt(chords, (k + 4) MOD size, size)[0] - low, 12)
+        DIM n = 0
+        SWITCH mark$
+            CASE "r"
+                n = root
+            CASE "o"
+                n = root + 12
+            CASE "f"
+                n = root + chord[1][MIN([2, LEN(chord[1]) - 1])]
+            CASE "t"
+                n = root + chord[1][1]
+            CASE "s"
+                n = root + IIF(LEN(chord[1]) > 3, chord[1][3], 9)
+            CASE "a"
+                n = next_root - 1
+            CASE "="
+                IF LEN(out) > 0 THEN out[LEN(out) - 1][1] = out[LEN(out) - 1][1] + 1
+        ENDSWITCH
+        IF n > 0 THEN PUSH(out, [k, 1, STR$(n), 100])
+    NEXT k
+    RETURN out
+ENDFUNC
+
+' A broken chord: each digit is a tone of the chord counted upwards through the
+' octaves, = holds, - is silence.
+FUNC ArpPart(chords, digits$, low, size)
+    DIM out = []
+    DIM k = 0
+    FOR k = 0 TO size - 1
+        DIM mark$ = MID$(digits$, k MOD LEN(digits$), 1)
+        IF mark$ = "=" ANDALSO LEN(out) > 0 THEN out[LEN(out) - 1][1] = out[LEN(out) - 1][1] + 1
+        IF INSTR("0123456789", mark$) >= 0 THEN
+            DIM notes = Voiced(ChordAt(chords, k, size), low)
+            DIM at = VAL(mark$)
+            PUSH(out, [k, 1, STR$(notes[at MOD LEN(notes)] + 12 * INT(at / LEN(notes))), IIF(k MOD 4 = 0, 105, 85)])
+        ENDIF
+    NEXT k
+    RETURN out
+ENDFUNC
+
+' ---- the generator ----
+
+' The chords a pattern has already, one for every half bar, taken from the
+' tracks with three and more notes at once. Without any, a progression in the key.
+FUNC ChordsUnder(s, p, skip, seed)
+    DIM out = []
+    DIM h = 0
+    DIM t = 0
+    DIM k = 0
+    DIM found = FALSE
+    DIM seven = ChordTones(s{"scale"})
+    DIM minor = FIND_IN_ARRAY(seven, 3) >= 0
+    DIM ways = IIF(minor, [[0,5,2,6], [0,3,6,2], [0,5,3,4], [0,6,5,6], [0,3,0,4]], [[0,4,5,3], [0,5,3,4], [0,3,4,3], [5,3,0,4], [0,2,3,4]])
+    DIM way = ways[seed MOD 5]
+    FOR h = 0 TO p{"len"} / 8 - 1
+        DIM notes = []
+        FOR t = 0 TO N_TRACKS - 1
+            IF t <> skip ANDALSO DrumWord$(s, t) = "" ANDALSO LEN(notes) = 0 THEN
+                FOR k = h * 8 TO MIN([h * 8 + 7, p{"len"} - 1])
+                    IF LEN(notes) = 0 ANDALSO LEN(NotesOf(p{"cells"}[t][k])) >= 3 THEN notes = NotesOf(p{"cells"}[t][k])
+                NEXT k
+            ENDIF
+        NEXT t
+        IF LEN(notes) > 0 THEN
+            found = TRUE
+            PUSH(out, RootedChord(notes))
+        ELSE
+            PUSH(out, NONE)
+        ENDIF
+    NEXT h
+    IF p{"len"} MOD 8 > 0 THEN PUSH(out, NONE)
+    FOR h = 0 TO LEN(out) - 1
+        IF TYPEOF(out[h]) = "NONE" THEN
+            IF found ANDALSO h > 0 THEN
+                out[h] = out[h - 1]
+            ELSE
+                DIM root = ScaleStep(48 + s{"key"}, way[INT(h * 4 / LEN(out))], s{"key"}, seven)
+                out[h] = [root MOD 12, [0, ScaleStep(root, 2, s{"key"}, seven) - root, ScaleStep(root, 4, s{"key"}, seven) - root]]
+            ENDIF
+        ENDIF
+    NEXT h
+    RETURN out
+ENDFUNC
+
+' Root and tones of notes that sound together: the turn of the chord that has a
+' third and a fifth above its lowest note, else the lowest note as the root.
+FUNC RootedChord(notes)
+    DIM root = 0
+    DIM n = 0
+    FOR EACH root IN notes
+        DIM tones = []
+        FOR EACH n IN notes
+            PUSH(tones, Wrapped(n - root, 12))
+        NEXT n
+        tones = SORT(UNIQUE(tones))
+        IF FIND_IN_ARRAY(tones, 7) >= 0 ANDALSO (FIND_IN_ARRAY(tones, 3) >= 0 ORELSE FIND_IN_ARRAY(tones, 4) >= 0) THEN RETURN [root MOD 12, tones]
+    NEXT root
+    DIM plain = []
+    FOR EACH n IN notes
+        PUSH(plain, Wrapped(n - notes[0], 12))
+    NEXT n
+    RETURN [notes[0] MOD 12, SORT(UNIQUE(plain))]
+ENDFUNC
+
+DIM bass_ways = ["r--r--r-r--r--f-", "r-r-r-r-r-r-r-f-", "r-----r-r-f-----", "r--rr-o-r--rr-f-", "--r---r---r---r-", "r==-f==-r==-a==-", "r-o-r-o-r-o-r-o-", "r--o--r--r-o--a-", "r===f===o===a===", "r-rr--o-r-rr-fo-", "r=======r===f===", "rr-r-rr-rr-r-rfa"]
+DIM arp_ways = ["0123", "01234321", "0213", "0-1-2-3-", "3210", "0120", "024135", "0--1--2-", "0131", "02142", "0-2-1-2-", "0=2=4=2="]
+DIM melody_ways = ["x==x==x=x===----", "x=x=x=x=x===x===", "--x=x=x=x=====--", "x=====x=x===x===", "x==xx=x=x==x----", "x===--x=x=x=x===", "x=x==x==x=======", "----x=x=x==x==x=", "x=xxx=--x=xxx=--", "x=======x=x=x==="]
+
+' A part for one track that fits the chords of the pattern. kind is 0 melody,
+' 1 bass line, 2 arpeggio; the same seed gives the same part again.
+FUNC Generated(s, p, t, kind, seed)
+    DIM chords = ChordsUnder(s, p, t, seed)
+    DIM dice = NewDice(seed)
+    DIM size = p{"len"}
+    IF kind = 1 THEN
+        DIM low_part = BassPart(chords, bass_ways[seed MOD LEN(bass_ways)], 28, size)
+        DIM e = NONE
+        FOR EACH e IN low_part
+            IF NOT InScale(VAL(e[2]), s{"key"}, TonesOf(s{"scale"})) ANDALSO InScale(VAL(e[2]) + 1, s{"key"}, TonesOf(s{"scale"})) THEN e[2] = STR$(ScaleStep(VAL(e[2]) + 1, -1, s{"key"}, TonesOf(s{"scale"})))
+        NEXT e
+        RETURN low_part
+    ENDIF
+    IF kind = 2 THEN RETURN ArpPart(chords, arp_ways[seed MOD LEN(arp_ways)], IIF(Roll(dice, 2) = 0, 57, 62), size)
+
+    ' A theme of one bar, repeated with small changes; strong steps take a tone
+    ' of the chord, the others walk through the scale, the end rests on a chord.
+    DIM out = []
+    DIM tones = TonesOf(s{"scale"})
+    DIM first$ = melody_ways[Roll(dice, LEN(melody_ways))]
+    DIM second$ = IIF(Roll(dice, 3) = 0, melody_ways[Roll(dice, LEN(melody_ways))], first$)
+    DIM moves = []
+    DIM k = 0
+    DIM bars = CEIL(size / 16)
+    FOR k = 0 TO 15
+        PUSH(moves, [1, -1, 1, 2, -1, -2, 1, -1, 0, 3, -1, 1][Roll(dice, 12)])
+    NEXT k
+    DIM n = SnapNote(72 + Roll(dice, 5), s{"key"}, tones)
+    DIM start_note = n
+    FOR k = 0 TO size - 1
+        IF k MOD 16 = 0 THEN n = start_note
+        DIM in_bar = k MOD 16
+        DIM mark$ = MID$(IIF(INT(k / 16) MOD 2 = 0, first$, second$), in_bar, 1)
+        IF mark$ = "=" ANDALSO LEN(out) > 0 THEN out[LEN(out) - 1][1] = out[LEN(out) - 1][1] + 1
+        IF mark$ = "x" THEN
+            DIM chord = ChordAt(chords, k, size)
+            DIM turn = IIF(k >= size - 8, -moves[in_bar], moves[in_bar])
+            n = ScaleStep(n, turn, s{"key"}, tones)
+            IF n > 82 THEN n = ScaleStep(n, -4, s{"key"}, tones)
+            IF n < 64 THEN n = ScaleStep(n, 4, s{"key"}, tones)
+            IF in_bar MOD 4 = 0 THEN n = NearTone(n, chord)
+            PUSH(out, [k, 1, STR$(n), IIF(in_bar MOD 4 = 0, 110, 90)])
+        ENDIF
+    NEXT k
+    IF LEN(out) > 0 THEN
+        DIM final = out[LEN(out) - 1]
+        final[2] = STR$(NearTone(VAL(final[2]), ChordAt(chords, final[0], size)))
+    ENDIF
+    RETURN out
+ENDFUNC
+
+' The tone of a chord nearest to a note.
+FUNC NearTone(n, chord)
+    DIM d = 0
+    FOR d = 0 TO 6
+        IF FIND_IN_ARRAY(chord[1], Wrapped(n - d - chord[0], 12)) >= 0 THEN RETURN n - d
+        IF FIND_IN_ARRAY(chord[1], Wrapped(n + d - chord[0], 12)) >= 0 THEN RETURN n + d
+    NEXT d
+    RETURN n
+ENDFUNC
+
+' ---- example songs ----
+
+FUNC ChordList(text$)
+    RETURN SELECT(LAMBDA c -> ChordOf(c), SPLIT(text$, " "))
+ENDFUNC
+
+SUB TrackAs(s, t, name$, volume, fx)
+    s{"tracks"}[t] = {"instrument": name$, "volume": volume, "mute": FALSE, "solo": FALSE, "fx": FullFx(fx)}
+ENDSUB
+
+' Fills pattern no with parts over its chords: [track, kind, what, lowest note].
+SUB Compose(s, no, size, chords$, parts)
+    DIM p = NewPattern(size)
+    DIM part = NONE
+    DIM chords = ChordList(chords$)
+    FOR EACH part IN parts
+        DIM t = part[0]
+        SWITCH part[1]
+            CASE "drums"
+                DIM beat = GrooveCells(part[2], size)
+                p{"cells"}[t] = beat[0]
+                p{"loud"}[t] = beat[1]
+            CASE "chords"
+                PutEvents(p, t, CompPart(chords, part[2], part[3], size))
+            CASE "bass"
+                PutEvents(p, t, BassPart(chords, part[2], part[3], size))
+            CASE "arp"
+                PutEvents(p, t, ArpPart(chords, part[2], part[3], size))
+            CASE "tune"
+                p{"cells"}[t] = ParseSteps(part[2], size)
+        ENDSWITCH
+    NEXT part
+    s{"patterns"}[no] = p
+ENDSUB
+
+' The song the editor starts with.
+FUNC FirstSong()
+    DIM s = NewSong()
+    DIM p = s{"patterns"}[0]
+    s{"bpm"} = 118
+    p{"cells"}[0] = ParseSteps("bd ~ ~ ~ bd ~ ~ ~ bd ~ ~ ~ bd ~ ~ ~", 16)
+    p{"cells"}[1] = ParseSteps("~ ~ ~ ~ sd ~ ~ ~ ~ ~ ~ ~ sd ~ ~ ~", 16)
+    p{"cells"}[2] = ParseSteps("~ ~ hh ~ ~ ~ hh ~ ~ ~ hh ~ ~ ~ hh hh", 16)
+    p{"cells"}[4] = ParseSteps("a1 ~ ~ a1 ~ ~ a1 ~ f1 ~ ~ f1 ~ ~ g1 ~", 16)
+    p{"cells"}[5] = ParseSteps("a3 ~ c4 ~ e4 ~ c4 ~ f3 ~ a3 ~ c4 ~ b3 ~", 16)
+    p = Copied(p)
+    s{"patterns"}[1] = p
+    p{"cells"}[3] = ParseSteps("~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ cp ~ cp ~", 16)
+    p{"cells"}[4] = ParseSteps("c2 ~ ~ c2 ~ ~ c2 ~ g1 ~ ~ g1 ~ ~ g1 ~", 16)
+    p{"cells"}[5] = ParseSteps("c4 ~ e4 ~ g4 ~ e4 ~ g3 ~ b3 ~ d4 ~ b3 ~", 16)
+    p{"cells"}[6] = ParseSteps("e4 _ _ _ g4 _ _ _ d4 _ _ _ b3 _ _ _", 16)
+    s{"order"} = [0, 0, 1, 1]
+    RETURN s
+ENDFUNC
+
+DIM example_names = ["Night drive (synthwave)", "Sunday morning (lo-fi)", "Rooftop (house)", "Paper boats (waltz)", "Market day (bossa nova)", "Boss level (chiptune)"]
+
+FUNC ExampleSong(no)
+    SWITCH no
+        CASE 0
+            RETURN NightDrive()
+        CASE 1
+            RETURN SundayMorning()
+        CASE 2
+            RETURN Rooftop()
+        CASE 3
+            RETURN PaperBoats()
+        CASE 4
+            RETURN MarketDay()
+    ENDSWITCH
+    RETURN BossLevel()
+ENDFUNC
+
+FUNC NightDrive()
+    DIM s = NewSong()
+    DIM beat = {"bd": "X-------X-x-----", "sd": "----X-------X---", "hh": "x-o-x-o-x-o-x-oo"}
+    DIM big = {"bd": "X---X---X---X---", "sd": "----X-------X---", "hh": "o-x-o-x-o-x-o-xo", "cr": "X-------------------------------"}
+    DIM fill = {"bd": "X-------X-x-----X-------X---X---", "sd": "----X-------X-------X-----xxXXXX", "hh": "x-o-x-o-x-o-x-oox-o-x-o---------", "ht": "------------------------x-------", "lt": "-------------------------xx-----"}
+    DIM pulse$ = "r-r-r-o-r-r-r-o-"
+    DIM run$ = "0-2-1-3-2-4-3-2-"
+    s{"bpm"} = 96
+    s{"mix"} = FullMix({"reverb": [0.88, 0.35, 1, 0.4], "delay": ["1/8.", 0.42, 0.5, TRUE], "master": 0.3})
+    TrackAs(s, 0, "Drum kit", 0.95, {"reverb": 0.08})
+    TrackAs(s, 1, "Moog bass", 0.75, {})
+    TrackAs(s, 2, "Strings", 0.34, {"reverb": 0.35, "chorus": 0.3})
+    TrackAs(s, 3, "Trance pluck", 0.36, {"pan": 0.36, "delay": 0.35, "reverb": 0.2})
+    TrackAs(s, 4, "Soft lead", 0.55, {"delay": 0.3, "reverb": 0.3})
+    TrackAs(s, 5, "Glass keys", 0.42, {"pan": 0.62, "delay": 0.25, "reverb": 0.35})
+    TrackAs(s, 6, "Super saw", 0.3, {"reverb": 0.25, "pump": 0.55})
+    Compose(s, 0, 32, "Am F", [[2, "chords", "x===============", 55], [3, "arp", run$, 57]])
+    Compose(s, 1, 32, "Am F", [[0, "drums", beat], [1, "bass", pulse$, 28], [2, "chords", "x===============", 55], [3, "arp", run$, 57], _
+        [5, "tune", "~ ~ e4 _ a4 _ b4 _ c5 _ _ _ b4 _ a4 _ a4 _ _ _ _ _ ~ ~ f4 _ g4 _ a4 _ _ _"]])
+    Compose(s, 2, 32, "C G", [[0, "drums", beat], [1, "bass", pulse$, 28], [2, "chords", "x===============", 55], [3, "arp", run$, 57], _
+        [5, "tune", "~ ~ e4 _ g4 _ c5 _ e5 _ _ _ d5 _ c5 _ d5 _ _ _ b4 _ _ _ g4 _ _ _ ~ ~ ~ ~"]])
+    Compose(s, 3, 32, "Dm E7", [[0, "drums", fill], [1, "bass", pulse$, 28], [2, "chords", "x===============", 55], [3, "arp", run$, 57], _
+        [4, "tune", "d5 _ _ _ f5 _ _ _ e5 _ _ _ d5 _ _ _ b4 _ _ _ d5 _ _ _ e5 _ _ _ _ _ _ _"]])
+    Compose(s, 4, 32, "F G", [[0, "drums", big], [1, "bass", "r-r-o-r-r-r-o-f-", 28], [6, "chords", "x===============", 57], [3, "arp", "0123412301234321", 57], _
+        [4, "tune", "a4 _ _ _ c5 _ _ _ f5 _ _ _ e5 _ c5 _ d5 _ _ _ _ _ b4 _ d5 _ _ _ g5 _ _ _"]])
+    Compose(s, 5, 32, "Am Em", [[0, "drums", big], [1, "bass", "r-r-o-r-r-r-o-f-", 28], [6, "chords", "x===============", 57], [3, "arp", "0123412301234321", 57], _
+        [4, "tune", "e5 _ _ _ _ _ c5 _ a4 _ _ _ c5 _ e5 _ b4 _ _ _ _ _ _ _ g4 _ a4 _ b4 _ _ _"]])
+    Compose(s, 6, 32, "Am E", [[0, "drums", fill], [1, "bass", "r-r-o-r-r-r-o-f-", 28], [6, "chords", "x===============", 57], [3, "arp", "0123412301234321", 57], _
+        [4, "tune", "e5 _ _ _ _ _ c5 _ a4 _ b4 _ c5 _ d5 _ e5 _ _ _ g#5 _ _ _ b5 _ _ _ _ _ ~ ~"]])
+    Compose(s, 7, 32, "Am Am", [[1, "bass", "r===============", 28], [2, "chords", "x===============================", 55], [5, "arp", "0---1---2---3---4---------------", 57]])
+    s{"order"} = [0, 1, 2, 1, 2, 3, 4, 5, 4, 6, 1, 2, 3, 4, 5, 4, 6, 7]
+    s{"scale"} = "Minor"
+    RETURN s
+ENDFUNC
+
+FUNC SundayMorning()
+    DIM s = NewSong()
+    DIM beat = {"bd": "X------x--X-----", "sd": "----x-------x---", "hh": "x-o-x-o-x-o-x-o-"}
+    DIM turn = {"bd": "X------x--X-----X------x--X---x-", "sd": "----x-------x-------x-------x-ox", "hh": "x-o-x-o-x-o-x-o-x-o-x-o-x-o-x---", "oh": "------------------------------o-"}
+    DIM walk$ = "r===--r-f===--a-"
+    DIM comp$ = "x===----o==-o=--"
+    s{"bpm"} = 76
+    s{"swing"} = 0.28
+    s{"key"} = 5
+    s{"scale"} = "Major"
+    s{"mix"} = FullMix({"reverb": [0.7, 0.6, 0.9, 0.35], "delay": ["1/8", 0.3, 0.4, TRUE], "master": 0.36})
+    s{"sounds"} = [FullSound({"name": "Dusty piano", "wave": "SINE", "adsr": [0.004, 1.3, 0.2, 0.25], "fm": [1.1, 1], "osc2": ["TRIANGLE", 12, 0.2, 6], "filter": [2600, 0.05], "vibrato": [4.5, 0.9], "level": 1})]
+    TrackAs(s, 0, "Drum kit", 0.75, {"bits": 10, "rate": 0.55, "reverb": 0.08})
+    TrackAs(s, 1, "Finger bass", 0.8, {})
+    TrackAs(s, 2, "Dusty piano", 0.34, {"chorus": 0.35, "reverb": 0.25, "pan": 0.45})
+    TrackAs(s, 3, "Flute", 0.4, {"reverb": 0.35, "delay": 0.2})
+    TrackAs(s, 4, "Warm pad", 0.26, {"reverb": 0.4})
+    TrackAs(s, 5, "Kalimba", 0.34, {"pan": 0.68, "delay": 0.4, "reverb": 0.3})
+    Compose(s, 0, 32, "Fmaj7 Fmaj7 Em7 A7", [[2, "chords", comp$, 57], [5, "arp", "--2---1---3-----", 65]])
+    Compose(s, 1, 32, "Fmaj7 Fmaj7 Em7 A7", [[0, "drums", beat], [1, "bass", walk$, 28], [2, "chords", comp$, 57], _
+        [3, "tune", "~ ~ ~ ~ c5 _ a4 _ c5 _ d5 _ c5 _ _ _ b4 _ _ _ d5 _ b4 _ c#5 _ _ _ a4 _ _ _"]])
+    Compose(s, 2, 32, "Dm7 Dm7 Cm7 F7", [[0, "drums", turn], [1, "bass", walk$, 28], [2, "chords", comp$, 57], _
+        [3, "tune", "~ ~ ~ ~ a4 _ f4 _ a4 _ c5 _ d5 _ _ _ d#5 _ _ _ d5 _ c5 _ a4 _ _ _ _ _ ~ ~"]])
+    Compose(s, 3, 32, "A#maj7 A#m6 Am7 D7", [[0, "drums", beat], [1, "bass", "r===r-a-", 28], [2, "chords", "x===--o=", 57], [4, "chords", "x=======", 57], [5, "arp", "----3-2-", 65], _
+        [3, "tune", "d5 _ _ _ f5 _ d5 _ c#5 _ _ _ f5 _ _ _ e5 _ _ _ c5 _ a4 _ f#4 _ a4 _ c5 _ _ _"]])
+    Compose(s, 4, 32, "Gm7 Gm7 C9 C7", [[0, "drums", turn], [1, "bass", walk$, 28], [2, "chords", "x===--o=", 57], [4, "chords", "x===============", 57], [5, "arp", "----3-2-", 65], _
+        [3, "tune", "a#4 _ _ _ d5 _ _ _ g5 _ _ _ f5 _ d5 _ e5 _ _ _ _ _ c5 _ a#4 _ g4 _ e4 _ _ _"]])
+    Compose(s, 5, 32, "Gm7 C7 Fmaj7 Fmaj7", [[0, "drums", turn], [1, "bass", "r===f===", 28], [2, "chords", "x===--o=", 57], [4, "chords", "x=======", 57], _
+        [3, "tune", "a#4 _ _ _ d5 _ f5 _ e5 _ _ _ g5 _ e5 _ f5 _ _ _ _ _ _ _ _ _ _ _ ~ ~ ~ ~"]])
+    Compose(s, 6, 32, "Fmaj7 Fmaj7", [[1, "bass", "r===============", 28], [2, "chords", "x===============----------------", 57], [5, "arp", "0---1---2---3---4---------------", 65]])
+    s{"order"} = [0, 1, 2, 1, 2, 3, 4, 1, 2, 3, 4, 3, 5, 0, 6]
+    RETURN s
+ENDFUNC
+
+FUNC Rooftop()
+    DIM s = NewSong()
+    DIM soft = {"bd": "X---X---X---X---", "hh": "--x---x---x---x-", "sh": "o-ooo-ooo-ooo-oo"}
+    DIM beat = {"bd": "X---X---X---X---", "cp": "----x-------x---", "oh": "--x---x---x---x-", "sh": "o-ooo-ooo-ooo-oo"}
+    DIM big = {"bd": "X---X---X---X---", "cp": "----x-------x---", "oh": "--x---x---x---x-", "hh": "ooooooooooooooox", "cr": "X-------------------------------"}
+    DIM rise = {"sd": "o---o---o---o---o-o-o-o-xxxxXXXX", "sh": "o-ooo-ooo-ooo-oo"}
+    DIM off$ = "--r---r---r-r-o-"
+    s{"bpm"} = 122
+    s{"swing"} = 0.08
+    s{"key"} = 0
+    s{"mix"} = FullMix({"reverb": [0.82, 0.4, 1, 0.35], "delay": ["1/8.", 0.4, 0.45, TRUE], "master": 0.31})
+    s{"sounds"} = [FullSound({"name": "House organ", "wave": "SINE", "adsr": [0.002, 0.25, 0.35, 0.08], "osc2": ["SQUARE", 12, 0.25, 3], "fm": [1.4, 2], "filter": [3600, 0.1], "level": 0.8})]
+    TrackAs(s, 0, "Drum kit", 0.9, {"reverb": 0.05})
+    TrackAs(s, 1, "FM bass", 0.85, {})
+    TrackAs(s, 2, "House organ", 0.36, {"delay": 0.2, "reverb": 0.2})
+    TrackAs(s, 3, "Super saw", 0.26, {"pump": 0.7, "reverb": 0.3})
+    TrackAs(s, 4, "Trance pluck", 0.34, {"pan": 0.66, "delay": 0.4, "reverb": 0.2})
+    TrackAs(s, 5, "Whistle", 0.42, {"delay": 0.3, "reverb": 0.35})
+    TrackAs(s, 6, "Warm pad", 0.3, {"reverb": 0.45, "pump": 0.4})
+    Compose(s, 0, 32, "Cm9 G#maj7", [[0, "drums", soft], [6, "chords", "x===============", 55]])
+    Compose(s, 1, 32, "Cm9 G#maj7", [[0, "drums", beat], [1, "bass", off$, 28], [2, "chords", "x--x--x---x--x--", 58]])
+    Compose(s, 2, 32, "Fm7 Gm7", [[0, "drums", beat], [1, "bass", off$, 28], [2, "chords", "x--x--x---x--x--", 58], [4, "arp", "--------3-2-1-0-", 67]])
+    Compose(s, 3, 32, "G#maj7 A#", [[0, "drums", rise], [6, "chords", "x===============", 55], [3, "chords", "x-x-x-x-x-x-x-x-", 60], _
+        [5, "tune", "c5 _ _ _ d#5 _ _ _ g5 _ _ _ _ _ _ _ f5 _ _ _ d5 _ _ _ a#4 _ _ _ _ _ ~ ~"]])
+    Compose(s, 4, 32, "Cm9 G#maj7", [[0, "drums", big], [1, "bass", off$, 28], [2, "chords", "x--x--x---x--x--", 58], [3, "chords", "x===============", 60], [4, "arp", "0-1-2-3-2-3-4-3-", 67], _
+        [5, "tune", "g5 _ _ d#5 _ _ c5 _ ~ ~ d5 _ d#5 _ _ _ g5 _ _ d#5 _ _ c5 _ ~ ~ d#5 _ c5 _ _ _"]])
+    Compose(s, 5, 32, "Fm7 Gm7", [[0, "drums", big], [1, "bass", off$, 28], [2, "chords", "x--x--x---x--x--", 58], [3, "chords", "x===============", 60], [4, "arp", "0-1-2-3-2-3-4-3-", 67], _
+        [5, "tune", "g#5 _ _ f5 _ _ c5 _ ~ ~ d#5 _ f5 _ _ _ d5 _ _ _ f5 _ d5 _ a#4 _ _ _ _ _ ~ ~"]])
+    Compose(s, 6, 32, "Cm9 Cm9", [[0, "drums", soft], [6, "chords", "x===============================", 55], [4, "arp", "0---1---2---3---4---------------", 60]])
+    s{"order"} = [0, 0, 1, 2, 1, 2, 3, 4, 5, 4, 5, 1, 2, 3, 3, 4, 5, 4, 5, 4, 5, 6]
+    RETURN s
+ENDFUNC
+
+FUNC PaperBoats()
+    DIM s = NewSong()
+    DIM brush = {"bd": "x-----------", "sh": "o-o-x-o-x-o-", "rim": "--------o---"}
+    DIM flow$ = "0-1-2-3-2-1-"
+    s{"bpm"} = 96
+    s{"key"} = 7
+    s{"scale"} = "Major"
+    s{"mix"} = FullMix({"reverb": [0.86, 0.45, 1, 0.45], "delay": ["1/4", 0.3, 0.35, TRUE], "master": 0.36})
+    TrackAs(s, 0, "Drum kit", 0.55, {"reverb": 0.2})
+    TrackAs(s, 1, "Finger bass", 0.65, {"reverb": 0.05})
+    TrackAs(s, 2, "Guitar", 0.4, {"pan": 0.38, "reverb": 0.25})
+    TrackAs(s, 3, "Music box", 0.6, {"pan": 0.58, "reverb": 0.4, "delay": 0.2})
+    TrackAs(s, 4, "Strings", 0.34, {"reverb": 0.45})
+    TrackAs(s, 5, "Flute", 0.34, {"pan": 0.46, "reverb": 0.45})
+    Compose(s, 0, 24, "G Em", [[2, "arp", flow$, 55]])
+    Compose(s, 1, 24, "G Em", [[1, "bass", "r=======f===", 31], [2, "arp", flow$, 55], [3, "tune", "b4 _ _ _ d5 _ _ _ g5 _ _ _ f#5 _ e5 _ _ _ _ _ b4 _ _ _"]])
+    Compose(s, 2, 24, "C D", [[1, "bass", "r=======f===", 31], [2, "arp", flow$, 55], [3, "tune", "c5 _ _ _ e5 _ _ _ g5 _ _ _ f#5 _ _ _ _ _ _ _ d5 _ _ _"]])
+    Compose(s, 3, 24, "Em C", [[0, "drums", brush], [1, "bass", "r=======f===", 31], [2, "arp", flow$, 55], [3, "tune", "e5 _ _ _ g5 _ _ _ b5 _ _ _ a5 _ g5 _ _ _ _ _ e5 _ _ _"]])
+    Compose(s, 4, 24, "Am D", [[0, "drums", brush], [1, "bass", "r=======f===", 31], [2, "arp", flow$, 55], [4, "chords", "x===========", 57], [3, "tune", "c5 _ _ _ e5 _ _ _ a5 _ _ _ f#5 _ _ _ a5 _ _ _ _ _ _ _"]])
+    Compose(s, 5, 24, "C D", [[0, "drums", brush], [1, "bass", "r===f===r===", 31], [2, "arp", flow$, 55], [4, "chords", "x===========", 57], [5, "tune", "g5 _ _ _ _ _ e5 _ g5 _ _ _ a5 _ _ _ _ _ f#5 _ a5 _ _ _"], [3, "arp", "----2---3---", 67]])
+    Compose(s, 6, 24, "Bm Em", [[0, "drums", brush], [1, "bass", "r===f===r===", 31], [2, "arp", flow$, 55], [4, "chords", "x===========", 57], [5, "tune", "b5 _ _ _ _ _ f#5 _ b5 _ _ _ g5 _ _ _ e5 _ _ _ _ _ _ _"], [3, "arp", "----2---3---", 67]])
+    Compose(s, 7, 24, "C D", [[0, "drums", brush], [1, "bass", "r===f===r===", 31], [2, "arp", flow$, 55], [4, "chords", "x===========", 57], [5, "tune", "e5 _ _ _ g5 _ _ _ e5 _ _ _ f#5 _ _ _ a5 _ _ _ f#5 _ _ _"], [3, "arp", "----2---3---", 67]])
+    Compose(s, 8, 24, "G G", [[0, "drums", brush], [1, "bass", "r=======f===", 31], [2, "arp", flow$, 55], [4, "chords", "x=======================", 57], [5, "tune", "g5 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ~ ~ ~ ~"], [3, "arp", "------------0-1-2-3-4---", 67]])
+    s{"order"} = [0, 1, 2, 3, 4, 5, 6, 7, 8, 1, 2, 3, 4, 5, 6, 7, 6, 5, 6, 7, 8]
+    RETURN s
+ENDFUNC
+
+FUNC MarketDay()
+    DIM s = NewSong()
+    DIM beat = {"bd": "x-----xxx-----xx", "rim": "x-----x-----x-------x-----x-----", "hh": "x-o-x-o-x-o-x-o-"}
+    DIM full = {"bd": "x-----xxx-----xx", "rim": "x-----x-----x-------x-----x-----", "sh": "xooxxooxxooxxoox"}
+    DIM walk$ = "r=====f=f=====r="
+    DIM comp$ = "x=-x=-x=--x=-x=-"
+    s{"bpm"} = 126
+    s{"mix"} = FullMix({"reverb": [0.65, 0.5, 0.9, 0.35], "delay": ["1/8.", 0.25, 0.35, TRUE], "master": 0.28})
+    TrackAs(s, 0, "Drum kit", 0.6, {"reverb": 0.12})
+    TrackAs(s, 1, "Finger bass", 0.8, {})
+    TrackAs(s, 2, "Guitar", 0.4, {"pan": 0.4, "reverb": 0.15})
+    TrackAs(s, 3, "Flute", 0.44, {"pan": 0.55, "reverb": 0.3, "delay": 0.12})
+    TrackAs(s, 4, "Marimba", 0.42, {"pan": 0.7, "reverb": 0.25})
+    TrackAs(s, 5, "Strings", 0.24, {"reverb": 0.4})
+    Compose(s, 0, 32, "Am7 E7", [[0, "drums", beat], [1, "bass", walk$, 28], [2, "chords", comp$, 57]])
+    Compose(s, 1, 32, "Dm7 G7", [[0, "drums", beat], [1, "bass", walk$, 28], [2, "chords", comp$, 57], [3, "tune", "f5 _ _ _ e5 _ d5 _ ~ ~ a4 _ d5 _ f5 _ e5 _ _ d5 _ _ b4 _ _ _ ~ ~ ~ ~ ~ ~"]])
+    Compose(s, 2, 32, "Cmaj7 Fmaj7", [[0, "drums", beat], [1, "bass", walk$, 28], [2, "chords", comp$, 57], [3, "tune", "e5 _ _ _ d5 _ c5 _ ~ ~ g4 _ c5 _ e5 _ d5 _ _ c5 _ _ a4 _ _ _ ~ ~ ~ ~ ~ ~"]])
+    Compose(s, 3, 32, "Bm7b5 E7", [[0, "drums", beat], [1, "bass", walk$, 28], [2, "chords", comp$, 57], [3, "tune", "d5 _ _ _ c5 _ b4 _ ~ ~ f4 _ b4 _ d5 _ c5 _ _ b4 _ _ g#4 _ _ _ ~ ~ ~ ~ ~ ~"]])
+    Compose(s, 4, 32, "Am7 Am7", [[0, "drums", beat], [1, "bass", walk$, 28], [2, "chords", comp$, 57], [4, "arp", "----------------0-1-2-3-4-3-2---", 69], [3, "tune", "a4 _ _ _ _ _ _ _ c5 _ b4 _ a4 _ _ _ e5 _ _ _ _ _ _ _ ~ ~ ~ ~ ~ ~ ~ ~"]])
+    Compose(s, 5, 32, "Fmaj7 G7", [[0, "drums", full], [1, "bass", walk$, 28], [2, "chords", comp$, 57], [5, "chords", "x===============", 57], [4, "arp", "--1---2---3---2-", 69], [3, "tune", "a5 _ _ _ _ _ g5 _ _ _ e5 _ _ _ ~ ~ b5 _ _ _ _ _ a5 _ _ _ g5 _ _ _ ~ ~"]])
+    Compose(s, 6, 32, "Em7 Am7", [[0, "drums", full], [1, "bass", walk$, 28], [2, "chords", comp$, 57], [5, "chords", "x===============", 57], [4, "arp", "--1---2---3---2-", 69], [3, "tune", "g5 _ _ _ _ _ e5 _ _ _ b4 _ _ _ ~ ~ c5 _ _ _ d5 _ _ _ e5 _ _ _ _ _ ~ ~"]])
+    Compose(s, 7, 32, "Dm7 E7", [[0, "drums", full], [1, "bass", walk$, 28], [2, "chords", comp$, 57], [5, "chords", "x===============", 57], [4, "arp", "--1---2---3---2-", 69], [3, "tune", "f5 _ _ _ _ _ e5 _ _ _ d5 _ _ _ ~ ~ e5 _ _ _ d5 _ _ _ b4 _ _ _ g#4 _ _ _"]])
+    Compose(s, 8, 32, "Am7 Am7", [[0, "drums", full], [1, "bass", "r=====f=o=====f=", 28], [2, "chords", comp$, 57], [5, "chords", "x===============", 57], [3, "tune", "a4 _ _ _ _ _ _ _ _ _ _ _ _ _ ~ ~ ~ ~ ~ ~ a4 _ b4 _ c5 _ _ _ e5 _ _ _"]])
+    Compose(s, 9, 32, "Am6 Am6", [[1, "bass", "r===============", 28], [2, "chords", "x===============----------------", 57], [4, "arp", "0-1-2-3-4-----------------------", 69]])
+    s{"order"} = [0, 0, 1, 2, 3, 4, 1, 2, 3, 4, 5, 6, 7, 8, 5, 6, 7, 8, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    RETURN s
+ENDFUNC
+
+FUNC BossLevel()
+    DIM s = NewSong()
+    DIM beat = {"bd": "X---x---X---x---", "sd": "----X-------X---", "hh": "x-x-x-x-x-x-x-xx"}
+    DIM fast = {"bd": "X-x---x-X-x---x-", "sd": "----X-------X---", "hh": "xoxoxoxoxoxoxoxo", "cr": "x-------------------------------"}
+    DIM fill = {"bd": "X---x---X---x---X---x---X-------", "sd": "----X-------X-------X---x-x-xxXX", "hh": "x-x-x-x-x-x-x-xxx-x-x-x---------"}
+    DIM hop$ = "r-o-r-o-r-o-r-o-"
+    s{"bpm"} = 150
+    s{"key"} = 4
+    s{"mix"} = FullMix({"reverb": [0.5, 0.5, 0.8, 0.2], "delay": ["1/8.", 0.3, 0.4, TRUE], "master": 0.34})
+    TrackAs(s, 0, "Drum kit", 0.7, {"bits": 6, "rate": 0.4})
+    TrackAs(s, 1, "Chip", 0.42, {})
+    TrackAs(s, 2, "Chip pulse", 0.24, {"pan": 0.3, "delay": 0.15})
+    TrackAs(s, 3, "Chip pulse", 0.46, {"pan": 0.55, "delay": 0.25})
+    TrackAs(s, 4, "Chip", 0.22, {"pan": 0.72, "delay": 0.2})
+    Compose(s, 0, 32, "Em Em", [[1, "bass", hop$, 28], [2, "arp", "0120", 64]])
+    Compose(s, 1, 32, "Em C", [[0, "drums", beat], [1, "bass", hop$, 28], [2, "arp", "0120", 64], [3, "tune", "e5 ~ e5 ~ g5 ~ e5 ~ b5 _ _ ~ a5 ~ g5 ~ e5 ~ e5 ~ g5 ~ e5 ~ c6 _ _ ~ b5 ~ g5 ~"]])
+    Compose(s, 2, 32, "D B7", [[0, "drums", beat], [1, "bass", hop$, 28], [2, "arp", "0120", 64], [3, "tune", "f#5 ~ f#5 ~ a5 ~ f#5 ~ d6 _ _ ~ c6 ~ a5 ~ b5 _ _ _ d#5 _ _ _ f#5 _ _ _ a5 _ _ _"]])
+    Compose(s, 3, 32, "C D", [[0, "drums", fast], [1, "bass", "r-ro-rr-r-ro-rf-", 28], [2, "arp", "0123", 64], [3, "tune", "g5 _ _ _ e5 _ _ _ g5 _ c6 _ _ _ b5 _ a5 _ _ _ f#5 _ _ _ a5 _ d6 _ _ _ c6 _"], [4, "tune", "e5 _ _ _ c5 _ _ _ e5 _ g5 _ _ _ g5 _ f#5 _ _ _ d5 _ _ _ f#5 _ a5 _ _ _ a5 _"]])
+    Compose(s, 4, 32, "Em G", [[0, "drums", fast], [1, "bass", "r-ro-rr-r-ro-rf-", 28], [2, "arp", "0123", 64], [3, "tune", "b5 _ _ _ g5 _ _ _ b5 _ e6 _ _ _ d6 _ b5 _ _ _ _ _ _ _ g5 _ a5 _ b5 _ _ _"], [4, "tune", "g5 _ _ _ e5 _ _ _ g5 _ b5 _ _ _ b5 _ g5 _ _ _ _ _ _ _ d5 _ f#5 _ g5 _ _ _"]])
+    Compose(s, 5, 32, "B7 B7", [[0, "drums", fill], [1, "bass", "r-ro-rr-r-ro-rf-", 28], [2, "arp", "0123", 64], [3, "tune", "f#5 _ _ _ a5 _ _ _ b5 _ _ _ d#6 _ _ _ b5 _ _ _ _ _ _ _ _ _ _ _ ~ ~ ~ ~"], [4, "tune", "d#5 _ _ _ f#5 _ _ _ f#5 _ _ _ b5 _ _ _ f#5 _ _ _ _ _ _ _ _ _ _ _ ~ ~ ~ ~"]])
+    Compose(s, 6, 32, "Am B7", [[0, "drums", {"bd": "X-------X-------", "hh": "x---x---x---x---"}], [1, "bass", "r===--r-r===--f-", 28], [3, "tune", "c6 _ _ _ _ _ b5 _ a5 _ _ _ e5 _ _ _ d#5 _ _ _ f#5 _ _ _ b5 _ _ _ _ _ _ _"], [2, "arp", "0-1-2-3-2-1-2-1-", 64]])
+    Compose(s, 7, 32, "Em Em", [[0, "drums", {"bd": "X-------------------------------", "cr": "X-------------------------------"}], [1, "bass", "r===============", 28], [3, "tune", "e5 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~ ~"], [2, "arp", "0123210-------------------------", 64]])
+    s{"order"} = [0, 0, 1, 2, 1, 2, 3, 4, 3, 5, 6, 6, 1, 2, 1, 2, 3, 4, 3, 5, 3, 4, 3, 5, 7]
+    RETURN s
+ENDFUNC
+
+' ---- the song on the table ----
+
+DIM song = FirstSong()
+DIM pat = 0                   ' the pattern shown
+DIM trk = 5                   ' the track that is open below
+DIM bar_at = 0                ' the chosen place in the song
+DIM low_note = 53             ' the lowest row of the notes
+DIM brush = 0                 ' the chord a click sets
+DIM add_notes = FALSE         ' a click adds to the notes of a step
+DIM clip = NONE               ' a copied pattern
+DIM undo_list = []
+DIM redo_list = []
+DIM last_label$ = ""
+DIM dirty = FALSE
+DIM stale = TRUE              ' the pictures of the grids have to be made anew
+DIM file$ = ""
+DIM note$ = "Press Play or the space bar"
+
+' Call before a change. Changes with the same label (a slider that moves)
+' make one undo step together. A step is the whole song as text.
+SUB Remember(label$)
+    dirty = TRUE
+    stale = TRUE
+    IF label$ <> "" ANDALSO label$ = last_label$ THEN EXITSUB
+    last_label$ = label$
+    PUSH(undo_list, JSON.STRINGIFY$(song))
+    IF LEN(undo_list) > MAX_UNDO THEN undo_list = DROP(1, undo_list)
+    redo_list = []
+ENDSUB
+
+SUB TakeBack(text$)
+    song = JSON.PARSE(text$)
+    last_label$ = ""
+    dirty = TRUE
+    stale = TRUE
+    bar_at = MIN([bar_at, LEN(song{"order"}) - 1])
+    SendAll
+ENDSUB
+
+SUB Undo()
+    IF LEN(undo_list) = 0 THEN EXITSUB
+    PUSH(redo_list, JSON.STRINGIFY$(song))
+    TakeBack(POP(undo_list))
+ENDSUB
+
+SUB Redo()
+    IF LEN(redo_list) = 0 THEN EXITSUB
+    PUSH(undo_list, JSON.STRINGIFY$(song))
+    TakeBack(POP(redo_list))
+ENDSUB
+
+SUB StartSong(s, name$)
+    song = s
+    pat = s{"order"}[0]
+    bar_at = 0
+    undo_list = []
+    redo_list = []
+    last_label$ = ""
+    dirty = FALSE
+    stale = TRUE
+    file$ = name$
+    mode$ = ""
+    SetupSound
+    OpenTrack(trk)
+ENDSUB
+
+FUNC Pattern()
+    RETURN song{"patterns"}[pat]
+ENDFUNC
+
+' The notes a click in the grid sets: those of the step before it, else the
+' first of the track, else c4 or the first drum.
+FUNC NearCell$(t, at)
+    DIM cells = song{"patterns"}[pat]{"cells"}[t]
+    DIM k = 0
+    FOR k = at TO 0 STEP -1
+        IF IsHit(cells[k]) THEN RETURN cells[k]
+    NEXT k
+    FOR k = at TO LEN(cells) - 1
+        IF IsHit(cells[k]) THEN RETURN cells[k]
+    NEXT k
+    IF DrumWord$(song, t) = "*" THEN RETURN STR$(KIT_LOW)
+    RETURN CellOf$(BrushNotes(song, 0, 60))
+ENDFUNC
+
+' Clears a step together with the steps that hold its notes.
+SUB ClearStep(t, at)
+    DIM cells = song{"patterns"}[pat]{"cells"}[t]
+    cells[at] = ""
+    ClearHold(cells, at)
+ENDSUB
+
+SUB ClearHold(cells, at)
+    DIM k = 0
+    FOR k = at + 1 TO LEN(cells) - 1
+        IF cells[k] <> HOLD$ THEN EXITSUB
+        cells[k] = ""
+    NEXT k
+ENDSUB
+
+CONST ROLL_ROWS = 16
+
+' Opens a track below, with its notes in sight.
+SUB OpenTrack(t)
+    DIM c$ = ""
+    DIM low = 999
+    DIM high = 0
+    trk = t
+    stale = TRUE
+    IF DrumWord$(song, t) <> "" THEN EXITSUB
+    FOR EACH c$ IN Pattern(){"cells"}[t]
+        IF IsHit(c$) THEN
+            low = MIN([low, MIN(NotesOf(c$))])
+            high = MAX([high, MAX(NotesOf(c$))])
+        ENDIF
+    NEXT c$
+    IF low = 999 THEN EXITSUB
+    IF low < low_note ORELSE high >= low_note + ROLL_ROWS THEN low_note = CLAMP(low - IIF(high - low < ROLL_ROWS - 1, 1, 0), 12, 104)
+ENDSUB
+
+' Sets a step from the grid or clears it. TRUE when it is set now.
+FUNC ToggleStep(t, at)
+    Remember("")
+    DIM cells = song{"patterns"}[pat]{"cells"}[t]
+    DIM set_now = cells[at] = ""
+    IF set_now THEN
+        cells[at] = NearCell$(t, at)
+        Preview(t, cells[at])
+    ELSE
+        ClearStep(t, at)
+    ENDIF
+    OpenTrack(t)
+    SendTracks
+    RETURN set_now
+ENDFUNC
+
+' Sets the brush on note n at a step of the open track, or takes the note away
+' when it is there. TRUE when notes were set.
+FUNC SetNote(at, n)
+    Remember("")
+    DIM cells = song{"patterns"}[pat]{"cells"}[trk]
+    DIM kit = DrumWord$(song, trk) = "*"
+    DIM notes = IIF(kit, [n], BrushNotes(song, brush, n))
+    DIM set_now = TRUE
+    DIM m = 0
+    IF LEN(notes) = 0 THEN RETURN FALSE
+    IF HasNote(cells[at], notes[0]) THEN
+        DIM kept = []
+        FOR EACH m IN NotesOf(cells[at])
+            IF FIND_IN_ARRAY(notes, m) < 0 THEN PUSH(kept, m)
+        NEXT m
+        IF LEN(kept) = 0 THEN
+            ClearStep(trk, at)
+        ELSE
+            cells[at] = CellOf$(kept)
+        ENDIF
+        set_now = FALSE
+    ELSE
+        IF (kit ORELSE add_notes) ANDALSO IsHit(cells[at]) THEN
+            FOR EACH m IN NotesOf(cells[at])
+                PUSH(notes, m)
+            NEXT m
+        ENDIF
+        cells[at] = CellOf$(notes)
+        Preview(trk, IIF(kit, STR$(n), cells[at]))
+    ENDIF
+    SendTracks
+    RETURN set_now
+ENDFUNC
+
+' The notes that start at a step sound up to and with step last_at.
+SUB HoldNote(at, last_at)
+    DIM cells = song{"patterns"}[pat]{"cells"}[trk]
+    DIM k = 0
+    ClearHold(cells, at)
+    FOR k = at + 1 TO MIN([last_at, LEN(cells) - 1])
+        cells[k] = HOLD$
+    NEXT k
+    stale = TRUE
+    SendTracks(trk)
+ENDSUB
+
+' The tracks a change works on: the open one or all; pitch leaves drums alone.
+FUNC Chosen(every, pitch)
+    DIM out = []
+    DIM t = 0
+    FOR t = 0 TO N_TRACKS - 1
+        IF (every ORELSE t = trk) ANDALSO NOT (pitch ANDALSO DrumWord$(song, t) <> "") THEN PUSH(out, t)
+    NEXT t
+    RETURN out
+ENDFUNC
+
+SUB MovePitch(every, by, unit)
+    DIM t = 0
+    DIM stuck = FALSE
+    Remember("")
+    FOR EACH t IN Chosen(every, TRUE)
+        IF NOT Transposed(song, Pattern(), t, by, unit) THEN stuck = TRUE
+    NEXT t
+    note$ = IIF(stuck, "A track is at the end of the keyboard and stays", "Moved")
+    OpenTrack(trk)
+    SendTracks
+ENDSUB
+
+SUB MoveTime(every, by)
+    DIM t = 0
+    Remember("")
+    FOR EACH t IN Chosen(every, FALSE)
+        IF by = 0 THEN
+            ReverseTrack(Pattern(), t)
+        ELSE
+            ShiftTrack(Pattern(), t, by)
+        ENDIF
+    NEXT t
+    SendTracks
+ENDSUB
+
+SUB ChooseLength(size)
+    IF size = Pattern(){"len"} THEN EXITSUB
+    Remember("")
+    SetLength(Pattern(), size)
+    view_part = 0
+    note$ = "Pattern " + Letter$(pat) + " has " + STR$(size) + " steps"
+    SendTracks
+ENDSUB
+
+SUB DoubleNow()
+    IF Pattern(){"len"} * 2 > MAX_STEPS THEN
+        note$ = "A pattern has 32 steps at most"
+        EXITSUB
+    ENDIF
+    Remember("")
+    DIM done = DoublePattern(Pattern())
+    note$ = "Pattern " + Letter$(pat) + " has " + STR$(Pattern(){"len"}) + " steps"
+    SendTracks
+ENDSUB
+
+FUNC Letter$(p)
+    RETURN CHR$(65 + p)
+ENDFUNC
+
+' The track a groove goes to: the open one when it is a drum kit, any other
+' kit, else a track without a step in the whole song, which becomes one. -1
+' when there is none.
+FUNC GrooveTrack()
+    DIM t = 0
+    DIM p = 0
+    IF DrumWord$(song, trk) = "*" THEN RETURN trk
+    FOR t = 0 TO N_TRACKS - 1
+        IF DrumWord$(song, t) = "*" THEN RETURN t
+    NEXT t
+    FOR t = 0 TO N_TRACKS - 1
+        DIM used = FALSE
+        FOR p = 0 TO N_PATTERNS - 1
+            IF HasHits(song{"patterns"}[p]{"cells"}[t]) THEN used = TRUE
+        NEXT p
+        IF NOT used THEN RETURN t
+    NEXT t
+    RETURN -1
+ENDFUNC
+
+' Puts a groove into the pattern in place of its drums. A song without any
+' notes takes tempo and swing from it as well.
+SUB UseGroove(no)
+    DIM g = grooves[no]
+    DIM t = 0
+    DIM empty = TRUE
+    DIM p = NONE
+    FOR EACH p IN song{"patterns"}
+        FOR t = 0 TO N_TRACKS - 1
+            IF HasHits(p{"cells"}[t]) THEN empty = FALSE
+        NEXT t
+    NEXT p
+    DIM goal = GrooveTrack()
+    IF goal < 0 THEN
+        note$ = "No track is free: choose Drum kit as the sound of one"
+        EXITSUB
+    ENDIF
+    Remember("")
+    IF DrumWord$(song, goal) <> "*" THEN
+        song{"tracks"}[goal] = {"instrument": "Drum kit", "volume": 0.8, "mute": FALSE, "solo": FALSE, "fx": FullFx({})}
+        SendSound(goal)
+    ENDIF
+    IF empty ORELSE NOT PatternUsed(Pattern()) THEN SetLength(Pattern(), g{"len"} ?? MAX([16, LEN(g{"bd"})]))
+    FOR t = 0 TO N_TRACKS - 1
+        IF DrumWord$(song, t) <> "" THEN PutEvents(Pattern(), t, [])
+    NEXT t
+    DIM beat = GrooveCells(g, Pattern(){"len"})
+    Pattern(){"cells"}[goal] = beat[0]
+    Pattern(){"loud"}[goal] = beat[1]
+    IF empty THEN
+        song{"bpm"} = g{"bpm"}
+        song{"swing"} = g{"swing"}
+        IF has_sound THEN SOUND.BPM song{"bpm"}
+    ENDIF
+    note$ = g{"name"} + " is on track " + STR$(goal + 1) + IIF(empty, "", ", best at " + STR$(g{"bpm"}) + " beats a minute")
+    OpenTrack(goal)
+    SendTracks
+ENDSUB
+
+FUNC PatternUsed(p)
+    DIM t = 0
+    FOR t = 0 TO N_TRACKS - 1
+        IF HasHits(p{"cells"}[t]) THEN RETURN TRUE
+    NEXT t
+    RETURN FALSE
+ENDFUNC
+
+SUB ChooseSound(t, name$)
+    DIM was$ = DrumWord$(song, t)
+    IF song{"tracks"}[t]{"instrument"} = name$ THEN EXITSUB
+    Remember("instrument" + STR$(t))
+    song{"tracks"}[t]{"instrument"} = name$
+    DIM now$ = DrumWord$(song, t)
+    IF (was$ = "*") <> (now$ = "*") THEN FitNotes(t, now$ = "*")
+    SendSound(t)
+    OpenTrack(t)
+    SendTracks
+ENDSUB
+
+' A kit has notes of its own; what other sounds played becomes its first drum,
+' and drums of a kit become c4.
+SUB FitNotes(t, to_kit)
+    DIM p = NONE
+    DIM k = 0
+    FOR EACH p IN song{"patterns"}
+        FOR k = 0 TO p{"len"} - 1
+            IF IsHit(p{"cells"}[t][k]) THEN p{"cells"}[t][k] = IIF(to_kit, STR$(KIT_LOW), "60")
+        NEXT k
+    NEXT p
+ENDSUB
+
+' The own sound behind a track. A ready sound is copied first, under the first
+' free name.
+FUNC OwnSound(t)
+    DIM name$ = song{"tracks"}[t]{"instrument"}
+    DIM own = NONE
+    DIM no = 1
+    FOR EACH own IN song{"sounds"}
+        IF own{"name"} = name$ THEN RETURN own
+    NEXT own
+    own = Copied(SoundOf(song, name$))
+    DO WHILE IsOwn(song, "My " + name$ + IIF(no = 1, "", " " + STR$(no)))
+        no = no + 1
+    LOOP
+    own{"name"} = "My " + name$ + IIF(no = 1, "", " " + STR$(no))
+    own{"group"} = "Own"
+    PUSH(song{"sounds"}, own)
+    song{"tracks"}[t]{"instrument"} = own{"name"}
+    RETURN own
+ENDFUNC
+
+SUB ResendSound(name$)
+    DIM t = 0
+    FOR t = 0 TO N_TRACKS - 1
+        IF song{"tracks"}[t]{"instrument"} = name$ THEN SendSound(t)
+    NEXT t
+ENDSUB
+
+' Another name for the own sound of the open track.
+SUB RenameSound(new$)
+    DIM old$ = song{"tracks"}[trk]{"instrument"}
+    DIM t = 0
+    new$ = TRIM$(new$)
+    IF new$ = "" ORELSE new$ = old$ THEN EXITSUB
+    IF IsOwn(song, new$) ORELSE FIND_IN_ARRAY(sound_names, new$) >= 0 THEN
+        note$ = "There is a sound with this name already"
+        EXITSUB
+    ENDIF
+    Remember("")
+    DIM own = OwnSound(trk)
+    old$ = own{"name"}
+    own{"name"} = new$
+    FOR t = 0 TO N_TRACKS - 1
+        IF song{"tracks"}[t]{"instrument"} = old$ THEN song{"tracks"}[t]{"instrument"} = new$
+    NEXT t
+ENDSUB
+
+' ---- sound ----
+
+DIM has_sound = FALSE
+DIM mode$ = ""                ' "", "pattern" or "song"
+DIM sent = Texts(N_TRACKS, "")   ' what each track plays, to send only changes
+DIM key_offs = []             ' notes that end by themselves: [time, track, note]
+DIM click_on = FALSE
+DIM wav = NONE                ' the WAV file being written
+
+' Sends the tracks whose text changed, or only one; a playing track changes at the
+' next bar.
+SUB SendTracks(only = 99)
+    stale = TRUE
+    IF NOT has_sound ORELSE mode$ = "" THEN EXITSUB
+    DIM t = 0
+    FOR t = IIF(only = 99, 0, only) TO IIF(only = 99, N_TRACKS - 1, only)
+        DIM text$ = LayerText$(song, t, IIF(mode$ = "song", -1, pat))
+        IF text$ <> sent[t] THEN
+            SOUND.SEQ t, text$, "VOICE"
+            sent[t] = text$
+        ENDIF
+    NEXT t
+ENDSUB
+
+' Everything that shapes the sound of a track, also what is off, so the sound
+' it had before leaves nothing behind.
+SUB SendSound(t)
+    IF NOT has_sound THEN EXITSUB
+    DIM snd = SoundOf(song, song{"tracks"}[t]{"instrument"})
+    IF MAP.EXISTS(snd, "sound") THEN
+        SOUND.KIT t, "SYNTH"
+        SOUND.FILTER t, 20000, 0, "LP1"
+        SOUND.FENV t, 0, 0.003, 0.2
+        SOUND.UNISON t, 1, 0, 0.5
+        SOUND.OSC2 t, "OFF"
+        SOUND.FM t, 0, 1
+        SOUND.LFO t, 0, 0
+        SOUND.GLIDE t, 0
+        DIM k = 0
+        IF snd{"sound"} = "*" THEN
+            FOR k = 0 TO LEN(kit_words) - 1
+                SOUND.PADMAP t, KIT_LOW + k, kit_words[k]
+            NEXT k
+        ELSE
+            SOUND.PADMAP t, 60, snd{"sound"}
+        ENDIF
+    ELSE
+        SOUND.KIT t
+        SOUND.VOICE t, snd{"wave"}, snd{"adsr"}[0], snd{"adsr"}[1], snd{"adsr"}[2], snd{"adsr"}[3]
+        SOUND.FILTER t, snd{"filter"}[0], snd{"filter"}[1], snd{"mode"}
+        SOUND.FENV t, snd{"sweep"}[0], 0.003, snd{"sweep"}[1]
+        SOUND.OSC2 t, snd{"osc2"}[0], snd{"osc2"}[1], snd{"osc2"}[2], snd{"osc2"}[3]
+        SOUND.UNISON t, snd{"unison"}[0], snd{"unison"}[1], snd{"unison"}[2]
+        SOUND.FM t, snd{"fm"}[0], snd{"fm"}[1]
+        SOUND.LFO t, snd{"vibrato"}[0], snd{"vibrato"}[1]
+        SOUND.GLIDE t, snd{"glide"}
+    ENDIF
+    SendLevel(t)
+    SendFx(t)
+ENDSUB
+
+SUB SendLevel(t)
+    IF NOT has_sound THEN EXITSUB
+    DIM track = song{"tracks"}[t]
+    DIM level = track{"volume"} * (SoundOf(song, track{"instrument"}){"level"} ?? 1)
+    SOUND.MOD t, "GAIN", "OFF"
+    SOUND.GAIN t, level
+    IF track{"fx"}{"pump"} > 0 THEN SOUND.MOD t, "GAIN", "SAW", level * (1 - track{"fx"}{"pump"}), level, 0.25
+ENDSUB
+
+SUB SendFx(t)
+    IF NOT has_sound THEN EXITSUB
+    DIM fx = song{"tracks"}[t]{"fx"}
+    SOUND.PAN t, fx{"pan"}
+    SOUND.REVERBSEND t, fx{"reverb"}
+    SOUND.DELAYSEND t, fx{"delay"}
+    SOUND.CHORUS t, fx{"chorus"}
+    SOUND.BITCRUSH t, fx{"bits"}, fx{"rate"}
+ENDSUB
+
+SUB SendMutes()
+    IF NOT has_sound THEN EXITSUB
+    DIM t = 0
+    FOR t = 0 TO N_TRACKS - 1
+        SOUND.MUTE t, Silent(song, t)
+    NEXT t
+ENDSUB
+
+SUB SendMix()
+    IF NOT has_sound THEN EXITSUB
+    DIM m = song{"mix"}
+    SOUND.MASTER "FIXED", m{"master"}
+    SOUND.BPM song{"bpm"}
+    SOUND.REVERB m{"reverb"}[0], m{"reverb"}[1], m{"reverb"}[2], IIF(SendsTo(song, "reverb"), m{"reverb"}[3], 0)
+    SOUND.DELAY SendsTo(song, "delay"), m{"delay"}[0], m{"delay"}[1], m{"delay"}[2], 0, m{"delay"}[3]
+ENDSUB
+
+' The whole song again after an undo; what plays goes on.
+SUB SendAll()
+    DIM t = 0
+    IF has_sound THEN
+        SendMix
+        FOR t = 0 TO N_TRACKS - 1
+            SendSound(t)
+        NEXT t
+        SendMutes
+    ENDIF
+    SendTracks
+ENDSUB
+
+' Silence, then all sounds anew.
+SUB SetupSound()
+    DIM t = 0
+    IF NOT has_sound THEN EXITSUB
+    SOUND.RESET
+    key_offs = []
+    sent = Texts(N_TRACKS, "")
+    SOUND.KIT CLICK_TRACK, "SYNTH"
+    SOUND.GAIN CLICK_TRACK, 0.7
+    DIM zones = 0
+    FOR t = 0 TO N_TRACKS - 1
+        zones = SOUND.ZONE(t, 0, 127, t + 1)
+    NEXT t
+    SendAll
+ENDSUB
+
+' Starts at a step of the pattern or the song. All tracks wait for it, so they
+' begin together.
+SUB PlayAs(new_mode$, from_step = 0)
+    mode$ = ""
+    SetupSound
+    mode$ = new_mode$
+    IF NOT has_sound ORELSE mode$ = "" THEN EXITSUB
+    SOUND.SEEK from_step / 16
+    SOUND.AT from_step / 16
+    SendTracks
+    IF click_on THEN SOUND.SEQ CLICK_TRACK, "gain(1.2 0.6 0.6 0.6, cl*4)", "VOICE"
+    SOUND.AT
+ENDSUB
+
+SUB ToggleClick()
+    click_on = NOT click_on
+    IF has_sound ANDALSO mode$ <> "" THEN SOUND.SEQ CLICK_TRACK, IIF(click_on, "gain(1.2 0.6 0.6 0.6, cl*4)", ""), "VOICE"
+ENDSUB
+
+SUB NoteOn(t, n)
+    IF has_sound THEN SOUND.MIDIIN 144 + t, n, 127
+ENDSUB
+
+SUB NoteOff(t, n)
+    IF has_sound THEN SOUND.MIDIIN 128 + t, n, 0
+ENDSUB
+
+' One hit, note or chord of a track while nothing plays.
+SUB Preview(t, cell$)
+    IF NOT has_sound ORELSE mode$ <> "" THEN EXITSUB
+    DIM n = 0
+    FOR EACH n IN IIF(DrumWord$(song, t) = "" ORELSE DrumWord$(song, t) = "*", NotesOf(cell$), [60])
+        NoteOn(t, n)
+        PUSH(key_offs, [TICK() + 350, t, n])
+    NEXT n
+ENDSUB
+
+SUB EndPreviews()
+    DIM kept = []
+    DIM e = NONE
+    IF LEN(key_offs) = 0 THEN EXITSUB
+    FOR EACH e IN key_offs
+        IF TICK() >= e[0] THEN
+            NoteOff(e[1], e[2])
+        ELSE
+            PUSH(kept, e)
+        ENDIF
+    NEXT e
+    key_offs = kept
+ENDSUB
+
+' ---- playing and recording ----
+
+DIM recording = FALSE
+DIM piano_low = 48            ' the lowest key of the piano
+DIM played = {}               ' keys held down: name -> [track, notes, step]
+DIM piano_letters = "AWSEDFTGYHUJKOLP"
+' The places of these letters on a keyboard, whatever is printed on them.
+DIM piano_codes = [4, 26, 22, 8, 7, 9, 23, 10, 28, 11, 24, 13, 14, 18, 15, 19]
+
+' The step that is heard now, with a fraction: the mixer is ahead of the
+' speaker by late_ms.
+DIM late_ms = 0
+FUNC HeardStep()
+    RETURN MAX([0, SOUND.CYCLE() - late_ms / 1000 * song{"bpm"} / 240]) * 16
+ENDFUNC
+
+' The step nearest to a time in steps, where every second one comes late by the
+' swing.
+FUNC SnapStep(at, swing)
+    DIM base = INT(at / 2) * 2
+    DIM late_at = 1 + 2 * swing
+    IF at - base < late_at / 2 THEN RETURN base
+    IF at - base < (late_at + 2) / 2 THEN RETURN base + 1
+    RETURN base + 2
+ENDFUNC
+
+SUB KeyDown(name$, n)
+    DIM m = 0
+    IF MAP.EXISTS(played, name$) ORELSE n < 12 ORELSE n > 119 THEN EXITSUB
+    DIM word$ = DrumWord$(song, trk)
+    DIM notes = [60]
+    IF word$ = "*" THEN notes = [KIT_LOW + Wrapped(n - piano_low, 13)]
+    IF word$ = "" THEN notes = BrushNotes(song, brush, n)
+    FOR EACH m IN notes
+        NoteOn(trk, m)
+    NEXT m
+    DIM at = -1
+    IF recording ANDALSO mode$ = "pattern" THEN
+        at = SnapStep(HeardStep(), song{"swing"})
+        RecordStart(at MOD Pattern(){"len"}, notes)
+    ENDIF
+    played{name$} = [trk, notes, at]
+ENDSUB
+
+SUB RecordStart(at, notes)
+    DIM cells = Pattern(){"cells"}[trk]
+    DIM every = notes + 0
+    DIM m = 0
+    Remember("record")
+    FOR EACH m IN NotesOf(cells[at])
+        PUSH(every, m)
+    NEXT m
+    cells[at] = CellOf$(every)
+    Pattern(){"loud"}[trk][at] = 100
+    SendTracks(trk)
+ENDSUB
+
+SUB KeyUp(name$)
+    DIM m = 0
+    DIM k = 0
+    IF NOT MAP.EXISTS(played, name$) THEN EXITSUB
+    DIM p = played{name$}
+    MAP.DELETE played, name$
+    FOR EACH m IN p[1]
+        NoteOff(p[0], m)
+    NEXT m
+    IF p[2] < 0 ORELSE p[0] <> trk ORELSE NOT recording ORELSE DrumWord$(song, trk) <> "" THEN EXITSUB
+    DIM cells = Pattern(){"cells"}[trk]
+    DIM first = p[2] MOD LEN(cells)
+    FOR k = first + 1 TO MIN([first + SnapStep(HeardStep(), song{"swing"}) - p[2], LEN(cells)]) - 1
+        IF cells[k] <> "" THEN EXITFOR
+        cells[k] = HOLD$
+    NEXT k
+    SendTracks
+ENDSUB
+
+SUB ReleaseKeys()
+    DIM name$ = ""
+    FOR EACH name$ IN MAP.KEYS(played)
+        KeyUp(name$)
+    NEXT name$
+ENDSUB
+
+SUB ToggleRecord()
+    recording = NOT recording
+    last_label$ = ""
+    IF NOT recording THEN EXITSUB
+    tab$ = "Piano"
+    note$ = "Recording into track " + STR$(trk + 1) + ": play the piano"
+    IF mode$ <> "pattern" THEN PlayAs("pattern")
+    IF has_sound THEN late_ms = SOUND.MIDISTATS(){"output_ms"}
+ENDSUB
+
+' ---- writing a WAV file ----
+
+' The song is mixed without the speaker, a piece in every frame, so the page
+' stays awake: a second mixer clock would only play along in real time.
+SUB StartWav(name$)
+    DIM bars = SongSteps(song) / 16 + TailBars(song)
+    DIM t = 0
+    PlayAs("")
+    recording = FALSE
+    SOUND.SHUTDOWN
+    SOUND.INIT "PULL"
+    has_sound = TRUE
+    SetupSound
+    wav = {"name": name$, "left": INT(bars * 240 / song{"bpm"} * 44100), "all": 0}
+    wav{"all"} = wav{"left"}
+    TRY
+        SOUND.RECORD home$ + name$
+    CATCH
+        note$ = "Not exported: " + ERRMSG$
+        EndWav(FALSE)
+        EXITSUB
+    ENDTRY
+    SOUND.SEEK 0
+    SOUND.AT 0
+    FOR t = 0 TO N_TRACKS - 1
+        SOUND.SEQ t, LayerText$(song, t, -1, 32), "VOICE"
+    NEXT t
+    SOUND.AT
+ENDSUB
+
+SUB WavPiece()
+    DIM frames = MIN([wav{"left"}, 8192])
+    DIM mixed = SOUND.RENDER(frames)
+    wav{"left"} = wav{"left"} - frames
+    IF wav{"left"} <= 0 THEN EndWav(TRUE)
+ENDSUB
+
+' Finishes the file and gives the speaker back.
+SUB EndWav(whole)
+    SOUND.RECORD
+    IF whole THEN
+        note$ = "Exported " + home$ + wav{"name"}
+    ELSEIF FILE.EXISTS(home$ + wav{"name"}) THEN
+        KILL home$ + wav{"name"}
+        note$ = "The export was stopped"
+    ENDIF
+    wav = NONE
+    dialog$ = ""
+    SOUND.SHUTDOWN
+    has_sound = FALSE
+    TRY
+        OpenSpeaker
+    CATCH
+        note$ = note$ + " - no sound now: " + ERRMSG$
+    ENDTRY
+    SetupSound
+ENDSUB
+
+DIM speaker$ = "DEVICE"       ' "PULL" plays into SOUND.RENDER instead
+SUB OpenSpeaker()
+    SOUND.INIT speaker$
+    has_sound = TRUE
+ENDSUB
+
+' ---- input ----
+' The handlers only note what happened, the main loop works it off. They
+' write into one of two boxes; the loop switches to the other one before it
+' reads, so nothing gets lost in between.
+
+DIM inbox = [[], []]
+DIM slot = 0
+DIM waiting = []              ' events the loop has not worked off
+DIM running = TRUE
+
+SUB OnDown(info)
+    IF info[0]{"button"} = 1 THEN PUSH(inbox[slot], ["down", info[0]{"x"}, info[0]{"y"}])
+ENDSUB
+SUB OnMove(info)
+    PUSH(inbox[slot], ["move", info[0]{"x"}, info[0]{"y"}])
+ENDSUB
+SUB OnUp(info)
+    IF info[0]{"button"} = 1 THEN PUSH(inbox[slot], ["up", info[0]{"x"}, info[0]{"y"}])
+ENDSUB
+SUB OnKey(info)
+    IF info[0]{"repeat"} ?? FALSE THEN EXITSUB
+    PUSH(inbox[slot], ["key", info[0]{"key"}, GFX.KEYSTATE("Left Ctrl") ORELSE GFX.KEYSTATE("Right Ctrl"), info[0]{"scancode"}])
+ENDSUB
+SUB OnKeyUp(info)
+    PUSH(inbox[slot], ["keyup", info[0]{"scancode"}])
+ENDSUB
+SUB OnQuit(info)
+    running = FALSE
+ENDSUB
+
+DIM hit = FALSE               ' a press at hit_x, hit_y no part has taken yet
+DIM hit_x = 0
+DIM hit_y = 0
+DIM ptr_x = 0
+DIM ptr_y = 0
+DIM ptr_down = FALSE
+DIM let_go = FALSE            ' the slider in hand ends after this frame
+DIM grab$ = ""                ' what follows the pointer until it goes up
+DIM grab_at = 0               ' the step or row it started on
+DIM grab_set = TRUE           ' painting sets steps, FALSE clears them
+DIM busy = FALSE              ' a menu, list or dialog is open and takes the pointer
+DIM dialog$ = ""              ' the dialog that is wanted, "" for none
+DIM after_save$ = ""          ' what waits until the file is saved
+DIM tab$ = "Notes"
+DIM view_part = 0             ' the steps in sight: 0 all, 1 first half, 2 second half
+
+SUB ChoosePattern(p)
+    pat = p
+    view_part = 0
+    OpenTrack(trk)
+    SendTracks
+ENDSUB
+
+SUB KeyPress(key$, ctrl, code)
+    IF dialog$ <> "" THEN
+        IF key$ = "Escape" ANDALSO dialog$ <> "wav" THEN dialog$ = ""
+        EXITSUB
+    ENDIF
+    IF busy THEN EXITSUB
+    IF ctrl THEN
+        SWITCH key$
+            CASE "Z"
+                Undo
+            CASE "Y"
+                Redo
+            CASE "S"
+                AskSave
+        ENDSWITCH
+        EXITSUB
+    ENDIF
+    SWITCH key$
+        CASE "Escape"
+            AskClose
+        CASE "Space"
+            PlayAs(IIF(mode$ = "", "pattern", ""))
+        CASE "Return"
+            PlayAs(IIF(mode$ = "", "song", ""))
+        CASE "Up"
+            MovePiano(12)
+        CASE "Down"
+            MovePiano(-12)
+        CASE "1", "2", "3", "4", "5", "6", "7", "8", "9"
+            ChoosePattern(VAL(key$) - 1)
+        DEFAULT
+            DIM at = FIND_IN_ARRAY(piano_codes, code)
+            IF at >= 0 THEN KeyDown("key" + STR$(code), piano_low + at)
+    ENDSWITCH
+ENDSUB
+
+SUB MovePiano(by)
+    ReleaseKeys
+    piano_low = CLAMP(piano_low + by, 24, 84)
+ENDSUB
+
+' Works off what happened up to and with the next press; the rest waits for the
+' next frame, so every press is seen by the parts that are drawn.
+SUB ReadInput()
+    DIM taken = inbox[slot]
+    DIM e = NONE
+    slot = 1 - slot
+    FOR EACH e IN taken
+        PUSH(waiting, e)
+    NEXT e
+    inbox[1 - slot] = []
+    IF let_go THEN
+        grab$ = ""
+        last_label$ = ""
+        let_go = FALSE
+    ENDIF
+    hit = FALSE
+    DO WHILE LEN(waiting) > 0 ANDALSO NOT hit ANDALSO NOT let_go
+        e = waiting[0]
+        waiting = DROP(1, waiting)
+        SWITCH e[0]
+            CASE "down"
+                ptr_down = TRUE
+                ptr_x = e[1]
+                ptr_y = e[2]
+                IF NOT busy THEN
+                    hit = TRUE
+                    hit_x = ptr_x
+                    hit_y = ptr_y
+                ENDIF
+            CASE "move"
+                ptr_x = e[1]
+                ptr_y = e[2]
+                IF grab$ = "loud" THEN Follow
+            CASE "up"
+                ptr_down = FALSE
+                ptr_x = e[1]
+                ptr_y = e[2]
+                IF grab$ <> "" THEN Follow
+                IF grab$ = "piano" THEN KeyUp("mouse")
+                IF LEFT$(grab$, 5) = "slide" THEN
+                    let_go = TRUE
+                ELSE
+                    grab$ = ""
+                ENDIF
+            CASE "key"
+                KeyPress(e[1], e[2], e[3])
+            CASE "keyup"
+                KeyUp("key" + STR$(e[1]))
+        ENDSWITCH
+    LOOP
+    IF grab$ <> "" THEN Follow
+ENDSUB
+
+FUNC Hot(x, y, w, h)
+    IF NOT hit THEN RETURN FALSE
+    IF hit_x < x ORELSE hit_x >= x + w ORELSE hit_y < y ORELSE hit_y >= y + h THEN RETURN FALSE
+    hit = FALSE
+    RETURN TRUE
+ENDFUNC
+
+' ---- files ----
+
+DIM typed$ = ""
+DIM names = []
+DIM pick_file = 0
+
+SUB AskSave()
+    IF file$ <> "" THEN
+        SaveNow(file$)
+    ELSE
+        AskName("save")
+    ENDIF
+ENDSUB
+
+SUB AskName(what$)
+    typed$ = IIF(file$ = "", "song", LEFT$(file$, LEN(file$) - 5))
+    dialog$ = what$
+ENDSUB
+
+SUB AskClose()
+    IF dirty THEN
+        dialog$ = "close"
+    ELSE
+        running = FALSE
+    ENDIF
+ENDSUB
+
+SUB SaveNow(name$)
+    TRY
+        TXTWRITER home$ + name$, JSON.STRINGIFY$(SongData(song))
+        file$ = name$
+        dirty = FALSE
+        note$ = "Saved " + home$ + name$
+        IF after_save$ = "close" THEN running = FALSE
+    CATCH
+        note$ = "Not saved: " + ERRMSG$
+    ENDTRY
+    after_save$ = ""
+ENDSUB
+
+SUB ExportNow(name$)
+    TRY
+        TXTWRITER home$ + name$, ProgramText$(song, LEFT$(name$, LEN(name$) - 4))
+        note$ = "Exported " + home$ + name$
+    CATCH
+        note$ = "Not exported: " + ERRMSG$
+    ENDTRY
+ENDSUB
+
+FUNC IsSong(path$)
+    TRY
+        RETURN (JSON.PARSE(TXTREADER$(path$)){"format"} ?? "") = "jdbasic-song"
+    CATCH
+        RETURN FALSE
+    ENDTRY
+ENDFUNC
+
+SUB AskOpen()
+    DIM found = FILE.LIST(home$ + "*.json")
+    names = []
+    DIM f$ = ""
+    FOR EACH f$ IN found
+        IF IsSong(home$ + PATH.BASENAME$(f$)) THEN PUSH(names, PATH.BASENAME$(f$))
+    NEXT f$
+    pick_file = 0
+    dialog$ = "open"
+ENDSUB
+
+SUB OpenNow()
+    dialog$ = ""
+    TRY
+        StartSong(SongFromData(JSON.PARSE(TXTREADER$(home$ + names[pick_file]))), names[pick_file])
+        note$ = "Opened " + names[pick_file]
+    CATCH
+        note$ = "Not opened: " + ERRMSG$
+    ENDTRY
+ENDSUB
+
+' ---- the look: buttons and sliders ----
+
+DIM ui = 1                    ' window pixels per drawing unit, for GUI sizes
+DIM widths = {}               ' how wide each label is
+
+FUNC WidthOf(text$)
+    IF NOT MAP.EXISTS(widths, text$) THEN widths{text$} = GFX.TEXTSIZE(text$)[0]
+    RETURN widths{text$}
+ENDFUNC
+
+' A button. TRUE in the frame it is pressed.
+FUNC Btn(x, y, w, h, label$, lit = FALSE)
+    IF lit THEN
+        RECT x, y, w, h, TRUE, 214, 120, 30
+    ELSE
+        RECT x, y, w, h, TRUE, 54, 60, 80
+    ENDIF
+    TEXT x + INT((w - WidthOf(label$)) / 2), y + INT((h - 17) / 2), label$, 236, 238, 246
+    RETURN Hot(x, y, w, h)
+ENDFUNC
+
+' A slider with its name and value on it. Answers the place of the handle, 0 to
+' 1, when the pointer moves it, else -1.
+FUNC Slide(id$, x, y, w, label$, shown$, share)
+    IF Hot(x, y, w, 22) THEN grab$ = "slide " + id$
+    DIM mine = grab$ = "slide " + id$
+    RECT x, y, w, 22, TRUE, 42, 46, 60
+    RECT x, y, INT(w * CLAMP(share, 0, 1)), 22, TRUE, IIF(mine, 90, 60), IIF(mine, 140, 104), IIF(mine, 190, 146)
+    TEXT x + 6, y + 2, label$, 226, 230, 240
+    TEXT x + w - 6 - WidthOf(shown$), y + 2, shown$, 255, 236, 190
+    IF mine THEN RETURN CLAMP((ptr_x - x) / w, 0, 1)
+    RETURN -1
+ENDFUNC
+
+FUNC Shown$(v, unit$)
+    SWITCH unit$
+        CASE "ms"
+            RETURN IIF(v < 1, STR$(INT(v * 1000 + 0.5)) + " ms", Num$(ROUND(v * 100) / 100) + " s")
+        CASE "Hz"
+            RETURN STR$(INT(v + 0.5)) + " Hz"
+        CASE "%"
+            RETURN STR$(INT(v * 100 + 0.5)) + " %"
+        CASE "pan"
+            IF ABS(v - 0.5) < 0.006 THEN RETURN "middle"
+            RETURN STR$(INT(ABS(v - 0.5) * 200 + 0.5)) + IIF(v < 0.5, " left", " right")
+        CASE "clean"
+            RETURN IIF(v > 15.9, "off", STR$(INT(v)) + " bits")
+        CASE "n"
+            RETURN STR$(INT(v + 0.5))
+    ENDSWITCH
+    RETURN Num$(ROUND(v * 100) / 100) + unit$
+ENDFUNC
+
+' The sliders of a sound: field, place in it (-1 for a plain number), name,
+' lowest, highest value, whether it moves in equal ratios, unit.
+DIM sound_knobs = [ _
+    [["adsr", 0, "Attack", 0.001, 3, TRUE, "ms"], ["adsr", 1, "Decay", 0.005, 4, TRUE, "ms"], ["adsr", 2, "Sustain", 0, 1, FALSE, "%"], ["adsr", 3, "Release", 0.005, 5, TRUE, "ms"], ["level", -1, "Level", 0, 2, FALSE, "%"]], _
+    [["filter", 0, "Cutoff", 60, 20000, TRUE, "Hz"], ["filter", 1, "Resonance", 0, 0.95, FALSE, "%"], ["sweep", 0, "Sweep", -4, 5, FALSE, " oct"], ["sweep", 1, "Sweep time", 0.01, 3, TRUE, "ms"], ["glide", -1, "Glide", 0, 400, FALSE, " ms"]], _
+    [["osc2", 1, "Its pitch", -24, 36, FALSE, "n"], ["osc2", 3, "Fine", -50, 50, FALSE, "n"], ["osc2", 2, "Its share", 0, 1, FALSE, "%"], ["fm", 0, "FM amount", 0, 8, FALSE, ""], ["fm", 1, "FM ratio", 0.25, 12, FALSE, ""]], _
+    [["unison", 0, "Unison voices", 1, 8, FALSE, "n"], ["unison", 1, "Detune", 0, 1, FALSE, "%"], ["unison", 2, "Spread", 0, 1, FALSE, "%"], ["vibrato", 0, "Vibrato speed", 0.1, 12, FALSE, ""], ["vibrato", 1, "Vibrato depth", 0, 20, FALSE, ""]]]
+
+DIM fx_knobs = [["pan", -1, "Pan", 0, 1, FALSE, "pan"], ["reverb", -1, "To reverb", 0, 1, FALSE, "%"], ["delay", -1, "To delay", 0, 1, FALSE, "%"], ["chorus", -1, "Chorus", 0, 1, FALSE, "%"], ["bits", -1, "Crush", 2, 16, FALSE, "clean"], ["rate", -1, "Crush rate", 0.05, 1, FALSE, "%"], ["pump", -1, "Pump on the beat", 0, 1, FALSE, "%"]]
+DIM reverb_knobs = [["reverb", 0, "Room", 0, 0.98, FALSE, "%"], ["reverb", 1, "Damping", 0, 1, FALSE, "%"], ["reverb", 2, "Width", 0, 1, FALSE, "%"], ["reverb", 3, "Level", 0, 1, FALSE, "%"]]
+DIM delay_knobs = [["delay", 1, "Repeats", 0, 0.9, FALSE, "%"], ["delay", 2, "Level", 0, 1, FALSE, "%"]]
+
+FUNC KnobValue(m, k)
+    IF k[1] < 0 THEN RETURN m{k[0]}
+    RETURN m{k[0]}[k[1]]
+ENDFUNC
+
+SUB PutKnob(m, k, v)
+    IF k[1] < 0 THEN
+        m{k[0]} = v
+    ELSE
+        m{k[0]}[k[1]] = v
+    ENDIF
+ENDSUB
+
+' One slider for a field of a map. Answers NONE, or the value it moved to.
+FUNC Knob(m, k, x, y, w)
+    DIM v = KnobValue(m, k)
+    DIM share = IIF(k[5], LOG(MAX([v, k[3], 0.000001]) / MAX([k[3], 0.000001])) / LOG(k[4] / MAX([k[3], 0.000001])), (v - k[3]) / (k[4] - k[3]))
+    DIM moved = Slide(k[0] + STR$(k[1]), x, y, w, k[2], Shown$(v, k[6]), share)
+    IF moved < 0 THEN RETURN NONE
+    DIM new_v = IIF(k[5], k[3] * EXP(moved * LOG(k[4] / MAX([k[3], 0.000001]))), k[3] + moved * (k[4] - k[3]))
+    SWITCH k[6]
+        CASE "n", "Hz", " ms", "clean"
+            new_v = INT(new_v + 0.5)
+        CASE "ms"
+            new_v = ROUND(new_v * 1000) / 1000
+        DEFAULT
+            new_v = ROUND(new_v * 100) / 100
+    ENDSWITCH
+    new_v = CLAMP(new_v, k[3], k[4])
+    IF ABS(new_v - v) < 0.0005 THEN RETURN NONE
+    RETURN new_v
+ENDFUNC
+
+' ---- the grid of all tracks ----
+
+CONST GRID_X = 320
+CONST GRID_Y = 84
+CONST GRID_W = 634
+CONST CELL_H = 25
+CONST TAB_Y = 290
+CONST AREA_Y = 322            ' what belongs to the chosen tab
+CONST ROW_H = 12
+CONST STRIP_Y = 523           ' the order of the patterns
+
+DIM colors = [[236,112,92], [240,160,70], [222,204,90], [124,206,110], [80,196,190], [96,160,236], [160,130,240], [230,120,190]]
+
+FUNC ViewFirst()
+    RETURN IIF(view_part = 2, Pattern(){"len"} / 2, 0)
+ENDFUNC
+FUNC ViewCount()
+    RETURN IIF(view_part = 0, Pattern(){"len"}, Pattern(){"len"} / 2)
+ENDFUNC
+FUNC CellW()
+    RETURN INT(GRID_W / ViewCount())
+ENDFUNC
+
+DIM pic_rects = []            ' the filled steps of both grids, made when something changed
+DIM pic_colors = []
+DIM pic_texts = []
+DIM back_rects = []           ' what lies under them
+DIM back_colors = []
+
+SUB AddRect(x, y, w, h, c)
+    PUSH(pic_rects, [x, y, w, h])
+    PUSH(pic_colors, c)
+ENDSUB
+
+FUNC Faded(c, by)
+    RETURN [INT(c[0] * by), INT(c[1] * by), INT(c[2] * by)]
+ENDFUNC
+
+SUB MakePictures()
+    DIM t = 0
+    DIM k = 0
+    DIM n = 0
+    DIM cw = CellW()
+    DIM first = ViewFirst()
+    DIM n_shown = ViewCount()
+    pic_rects = []
+    pic_colors = []
+    pic_texts = []
+    back_rects = []
+    back_colors = []
+    FOR k = 0 TO n_shown - 1
+        DIM shade = IIF(INT((first + k) / 4) MOD 2 = 0, 62, 48)
+        FOR t = 0 TO N_TRACKS - 1
+            PUSH(back_rects, [GRID_X + k * cw, GRID_Y + t * CELL_H, cw - 2, CELL_H - 2])
+            PUSH(back_colors, [shade, shade + 3, shade + 14])
+        NEXT t
+    NEXT k
+    FOR t = 0 TO N_TRACKS - 1
+        DIM cells = Pattern(){"cells"}[t]
+        DIM loud = Pattern(){"loud"}[t]
+        DIM word$ = DrumWord$(song, t)
+        DIM tint = colors[t]
+        DIM y = GRID_Y + t * CELL_H
+        FOR k = 0 TO n_shown - 1
+            DIM c$ = cells[first + k]
+            DIM x = GRID_X + k * cw
+            IF c$ = HOLD$ THEN
+                AddRect(x - 2, y + 7, cw, CELL_H - 16, Faded(tint, 0.6))
+            ELSEIF c$ <> "" THEN
+                DIM tall = MAX([4, INT((CELL_H - 2) * loud[first + k] / 150)])
+                AddRect(x, y, cw - 2, CELL_H - 2, Faded(tint, 0.42))
+                AddRect(x, y + CELL_H - 2 - tall, cw - 2, tall, tint)
+                IF word$ = "" ANDALSO cw >= 26 THEN
+                    DIM notes = NotesOf(c$)
+                    PUSH(pic_texts, [x + 3, y + 3, NoteName$(notes[0]) + IIF(LEN(notes) > 1 ANDALSO cw > 34, "+", "")])
+                ENDIF
+                IF word$ = "*" THEN
+                    FOR EACH n IN NotesOf(c$)
+                        AddRect(x + 3, y + CELL_H - 5 - INT((n - KIT_LOW) * 1.5), cw - 8, 1, [20, 22, 30])
+                    NEXT n
+                ENDIF
+            ENDIF
+        NEXT k
+    NEXT t
+    IF tab$ = "Notes" THEN MakeRoll
+    IF tab$ = "Accents" ORELSE tab$ = "Notes" ANDALSO NOT HasRoll() THEN MakeLoud
+    stale = FALSE
+ENDSUB
+
+' A single drum has no notes to choose from; its loudness shows instead.
+FUNC HasRoll()
+    DIM word$ = DrumWord$(song, trk)
+    RETURN word$ = "" ORELSE word$ = "*"
+ENDFUNC
+
+FUNC RollRows()
+    RETURN IIF(DrumWord$(song, trk) = "*", 13, ROLL_ROWS)
+ENDFUNC
+FUNC RollRowH()
+    RETURN IIF(DrumWord$(song, trk) = "*", 15, ROW_H)
+ENDFUNC
+FUNC RollLow()
+    RETURN IIF(DrumWord$(song, trk) = "*", KIT_LOW, low_note)
+ENDFUNC
+
+SUB MakeRoll()
+    DIM r = 0
+    DIM k = 0
+    DIM n = 0
+    IF NOT HasRoll() THEN EXITSUB
+    DIM kit = DrumWord$(song, trk) = "*"
+    DIM rows = RollRows()
+    DIM rh = RollRowH()
+    DIM low = RollLow()
+    DIM cw = CellW()
+    DIM first = ViewFirst()
+    DIM tones = TonesOf(song{"scale"})
+    FOR r = 0 TO rows - 1
+        n = low + rows - 1 - r
+        DIM dark = NOT kit ANDALSO INSTR(NoteName$(n), "#") >= 0
+        DIM inside = kit ORELSE song{"help"} = 0 ORELSE InScale(n, song{"key"}, tones)
+        FOR k = 0 TO ViewCount() - 1
+            DIM shade = IIF(dark, 44, 58) + IIF(INT((first + k) / 4) MOD 2 = 0, 7, 0)
+            IF NOT inside THEN shade = 27
+            PUSH(back_rects, [GRID_X + k * cw, AREA_Y + r * rh, cw - 1, rh - 1])
+            PUSH(back_colors, IIF(inside ANDALSO NOT kit ANDALSO song{"help"} > 0 ANDALSO Wrapped(n - song{"key"}, 12) = 0, [shade + 14, shade + 16, shade + 8], [shade, shade + 3, shade + 14]))
+        NEXT k
+        IF NOT kit THEN
+            PUSH(back_rects, [GRID_X - 46, AREA_Y + r * rh, 42, rh - 1])
+            PUSH(back_colors, IIF(dark, [40, 42, 52], [214, 216, 222]))
+        ENDIF
+    NEXT r
+    DIM cells = Pattern(){"cells"}[trk]
+    DIM loud = Pattern(){"loud"}[trk]
+    DIM sounding = []
+    DIM c = colors[trk]
+    FOR k = 0 TO first + ViewCount() - 1
+        IF cells[k] <> HOLD$ THEN sounding = NotesOf(cells[k])
+        IF k >= first THEN
+            FOR EACH n IN sounding
+                r = low + rows - 1 - n
+                IF r >= 0 ANDALSO r < rows THEN
+                    IF cells[k] = HOLD$ THEN
+                        AddRect(GRID_X + (k - first) * cw - 1, AREA_Y + r * rh, cw, rh - 1, Faded(c, 0.72))
+                    ELSE
+                        AddRect(GRID_X + (k - first) * cw, AREA_Y + r * rh, cw - 1, rh - 1, Faded(c, 0.55 + 0.45 * loud[k] / 150))
+                    ENDIF
+                ENDIF
+            NEXT n
+        ENDIF
+    NEXT k
+ENDSUB
+
+CONST LOUD_H = 180
+
+SUB MakeLoud()
+    DIM k = 0
+    DIM cw = CellW()
+    DIM first = ViewFirst()
+    DIM cells = Pattern(){"cells"}[trk]
+    DIM loud = Pattern(){"loud"}[trk]
+    FOR k = 0 TO ViewCount() - 1
+        DIM shade = IIF(INT((first + k) / 4) MOD 2 = 0, 52, 40)
+        PUSH(back_rects, [GRID_X + k * cw, AREA_Y, cw - 2, LOUD_H])
+        PUSH(back_colors, [shade, shade + 3, shade + 12])
+        DIM tall = INT(LOUD_H * loud[first + k] / 150)
+        IF IsHit(cells[first + k]) THEN
+            AddRect(GRID_X + k * cw, AREA_Y + LOUD_H - tall, cw - 2, tall, colors[trk])
+            IF cw > 30 THEN PUSH(pic_texts, [GRID_X + k * cw + 4, AREA_Y + LOUD_H - 18, STR$(loud[first + k])])
+        ENDIF
+    NEXT k
+ENDSUB
+
+FUNC StepUnder(x)
+    RETURN CLAMP(INT((x - GRID_X) / CellW()), 0, ViewCount() - 1) + ViewFirst()
+ENDFUNC
+
+' A press on one of the grids.
+SUB PressGrids()
+    DIM wide = ViewCount() * CellW()
+    DIM at = 0
+    IF Hot(GRID_X, GRID_Y, wide, N_TRACKS * CELL_H) THEN
+        DIM t = INT((hit_y - GRID_Y) / CELL_H)
+        at = StepUnder(hit_x)
+        grab_set = ToggleStep(t, at)
+        grab_at = at
+        held_to = at
+        grab$ = IIF(DrumWord$(song, t) = "", "", "steps")
+    ENDIF
+    IF tab$ = "Notes" ANDALSO HasRoll() THEN
+        IF Hot(GRID_X, AREA_Y, wide, RollRows() * RollRowH()) THEN
+            DIM n = RollLow() + RollRows() - 1 - INT((hit_y - AREA_Y) / RollRowH())
+            at = StepUnder(hit_x)
+            grab_set = SetNote(at, n)
+            grab_at = at
+            grab_note = n
+            held_to = at
+            grab$ = IIF(DrumWord$(song, trk) = "*", "drums", IIF(grab_set, "hold", ""))
+        ENDIF
+    ENDIF
+    IF tab$ = "Accents" ORELSE tab$ = "Notes" THEN
+        IF NOT HasRoll() ORELSE tab$ = "Accents" THEN
+            IF Hot(GRID_X, AREA_Y - 4, wide, LOUD_H + 8) THEN
+                Remember("")
+                grab$ = "loud"
+                held_to = StepUnder(hit_x)
+                Follow
+            ENDIF
+        ENDIF
+    ENDIF
+ENDSUB
+
+DIM grab_note = 0
+
+' The pointer moved while it is down. A quick stroke skips steps; those between
+' the last one and this one are painted too.
+SUB Follow()
+    DIM at = StepUnder(ptr_x)
+    DIM k = 0
+    SWITCH grab$
+        CASE "hold"
+            at = MAX([at, grab_at])
+            IF at <> held_to THEN HoldNote(grab_at, at)
+            held_to = at
+        CASE "steps", "drums", "loud"
+            FOR k = MIN([at, held_to]) TO MAX([at, held_to])
+                IF k <> held_to ORELSE at = held_to THEN PaintStep(k)
+            NEXT k
+            SendTracks(trk)
+            held_to = at
+        CASE "piano"
+            DIM key_n = PianoKey(ptr_x, ptr_y)
+            IF key_n <> grab_note THEN
+                KeyUp("mouse")
+                IF key_n >= 0 THEN KeyDown("mouse", key_n)
+                grab_note = key_n
+            ENDIF
+    ENDSWITCH
+ENDSUB
+
+SUB PaintStep(at)
+    DIM cells = Pattern(){"cells"}[trk]
+    DIM m = 0
+    SWITCH grab$
+        CASE "steps"
+            IF (cells[at] <> "") = grab_set THEN EXITSUB
+            cells[at] = IIF(grab_set, NearCell$(trk, at), "")
+        CASE "drums"
+            IF HasNote(cells[at], grab_note) = grab_set THEN EXITSUB
+            DIM kept = []
+            FOR EACH m IN NotesOf(cells[at])
+                IF m <> grab_note THEN PUSH(kept, m)
+            NEXT m
+            IF grab_set THEN PUSH(kept, grab_note)
+            cells[at] = CellOf$(kept)
+        CASE "loud"
+            DIM v = CLAMP(ROUND((AREA_Y + LOUD_H - ptr_y) / LOUD_H * 15) * 10, 10, 150)
+            IF Pattern(){"loud"}[trk][at] = v THEN EXITSUB
+            Pattern(){"loud"}[trk][at] = v
+    ENDSWITCH
+ENDSUB
+
+DIM held_to = -1
+
+' ---- the parts of the window ----
+
+DIM list$ = ""                ' the list that shall open
+DIM meters = ZEROS(N_TRACKS)
+
+SUB BarRows()
+    DIM p = 0
+    DIM moved = 0
+    IF Btn(8, 26, 108, 24, "Play pattern", mode$ = "pattern") THEN PlayAs("pattern")
+    IF Btn(120, 26, 82, 24, "Play song", mode$ = "song") THEN PlayAs("song")
+    IF Btn(206, 26, 44, 24, "Stop") THEN
+        recording = FALSE
+        PlayAs("")
+    ENDIF
+    IF Btn(254, 26, 62, 24, "Record", recording) THEN ToggleRecord
+    IF Btn(320, 26, 52, 24, "Click", click_on) THEN ToggleClick
+    moved = Slide("tempo", 380, 27, 148, "Tempo", STR$(song{"bpm"}), (song{"bpm"} - 40) / 200)
+    IF moved >= 0 ANDALSO INT(40 + moved * 200 + 0.5) <> song{"bpm"} THEN
+        Remember("bpm")
+        song{"bpm"} = INT(40 + moved * 200 + 0.5)
+        SendMix
+    ENDIF
+    moved = Slide("swing", 534, 27, 144, "Swing", IIF(ABS(song{"swing"} - 0.33) < 0.006, "triplet", STR$(INT(song{"swing"} * 100 + 0.5)) + " %"), song{"swing"} / 0.45)
+    IF moved >= 0 ANDALSO ABS(ROUND(moved * 45) / 100 - song{"swing"}) > 0.004 THEN
+        Remember("swing")
+        song{"swing"} = ROUND(moved * 45) / 100
+        SendTracks
+    ENDIF
+    IF Btn(684, 26, 50, 24, "Undo") THEN Undo
+    IF Btn(738, 26, 50, 24, "Redo") THEN Redo
+    IF Btn(792, 26, 50, 24, "Save") THEN AskSave
+    TEXT 852, 29, PlaceText$(), 150, 220, 170
+
+    TEXT 8, 57, "Show", 170, 176, 194
+    FOR p = 0 TO N_PATTERNS - 1
+        IF Btn(50 + p * 27, 54, 24, 24, Letter$(p), p = pat) THEN ChoosePattern(p)
+        IF p <> pat ANDALSO in_use[p] THEN RECT 56 + p * 27, 74, 12, 2, TRUE, 150, 160, 190
+    NEXT p
+    IF Btn(380, 54, 74, 24, STR$(Pattern(){"len"}) + " steps") THEN list$ = "length"
+    IF Btn(458, 54, 48, 24, "Copy") THEN CopyNow
+    IF Btn(508, 54, 48, 24, "Paste") THEN PasteNow
+    IF Btn(560, 54, 48, 24, "Clear") THEN ClearNow
+    IF Btn(612, 54, 70, 24, "Grooves") THEN list$ = "grooves"
+    IF Btn(686, 54, 78, 24, "Examples") THEN list$ = "examples"
+    IF Pattern(){"len"} > 16 THEN
+        DIM half$ = STR$(Pattern(){"len"} / 2)
+        IF Btn(790, 54, 164, 24, "View: " + IIF(view_part = 0, "all steps", IIF(view_part = 1, "1 to " + half$, STR$(Pattern(){"len"} / 2 + 1) + " to " + STR$(Pattern(){"len"})))) THEN
+            view_part = (view_part + 1) MOD 3
+            stale = TRUE
+        ENDIF
+    ENDIF
+ENDSUB
+
+DIM in_use = []               ' which patterns hold any step
+
+FUNC PlaceText$()
+    IF mode$ = "" THEN RETURN ""
+    DIM at = INT(HeardStep())
+    IF mode$ = "pattern" THEN RETURN "step " + STR$(at MOD Pattern(){"len"} + 1)
+    RETURN "place " + STR$(PlaceAt(song, at)[0] + 1) + " / " + STR$(LEN(song{"order"}))
+ENDFUNC
+
+SUB CopyNow()
+    clip = Copied(Pattern())
+    note$ = "Pattern " + Letter$(pat) + " copied"
+ENDSUB
+
+SUB PasteNow()
+    IF TYPEOF(clip) = "NONE" THEN EXITSUB
+    Remember("")
+    song{"patterns"}[pat] = Copied(clip)
+    view_part = 0
+    SendTracks
+ENDSUB
+
+SUB ClearNow()
+    Remember("")
+    song{"patterns"}[pat] = NewPattern(Pattern(){"len"})
+    SendTracks
+ENDSUB
+
+' The sounding of every track, falling slowly.
+SUB ReadMeters()
+    DIM t = 0
+    IF NOT has_sound THEN EXITSUB
+    DIM heard = SOUND.LEVELS()
+    FOR t = 0 TO N_TRACKS - 1
+        meters[t] = MAX([MIN([heard[t], 1]), meters[t] * 0.9])
+    NEXT t
+ENDSUB
+
+SUB TrackRows()
+    DIM t = 0
+    DIM moved = 0
+    FOR t = 0 TO N_TRACKS - 1
+        DIM y = GRID_Y + t * CELL_H
+        DIM track = song{"tracks"}[t]
+        IF Btn(8, y, 22, 23, STR$(t + 1), t = trk) THEN OpenTrack(t)
+        RECT 32, y, 4, 23, TRUE, colors[t][0], colors[t][1], colors[t][2]
+        IF Btn(38, y, 118, 23, track{"instrument"}) THEN
+            OpenTrack(t)
+            dialog$ = "sounds"
+        ENDIF
+        moved = Slide("volume" + STR$(t), 160, y, 84, "", STR$(INT(track{"volume"} * 100 + 0.5)), track{"volume"} / 1.5)
+        IF moved >= 0 ANDALSO ABS(ROUND(moved * 150) / 100 - track{"volume"}) > 0.004 THEN
+            Remember("volume" + STR$(t))
+            track{"volume"} = ROUND(moved * 150) / 100
+            SendLevel(t)
+        ENDIF
+        IF Btn(248, y, 24, 23, "M", track{"mute"}) THEN
+            Remember("")
+            track{"mute"} = NOT track{"mute"}
+            SendMutes
+        ENDIF
+        IF Btn(275, y, 24, 23, "S", track{"solo"}) THEN
+            Remember("")
+            track{"solo"} = NOT track{"solo"}
+            SendMutes
+        ENDIF
+        RECT 304, y, 8, 23, TRUE, 40, 44, 56
+        DIM tall = INT(23 * SQR(meters[t]))
+        IF tall > 0 THEN RECT 304, y + 23 - tall, 8, tall, TRUE, IIF(meters[t] > 0.8, 240, 90), IIF(meters[t] > 0.8, 110, 210), 90
+    NEXT t
+ENDSUB
+
+DIM tab_names = ["Notes", "Accents", "Change", "Sound", "Effects", "Piano"]
+
+SUB TabRow()
+    DIM k = 0
+    FOR k = 0 TO LEN(tab_names) - 1
+        IF Btn(8 + k * 72, TAB_Y, 70, 26, tab_names[k], tab$ = tab_names[k]) THEN
+            tab$ = tab_names[k]
+            stale = TRUE
+        ENDIF
+    NEXT k
+    IF tab$ = "Notes" ORELSE tab$ = "Piano" ORELSE tab$ = "Change" THEN
+        IF Btn(444, TAB_Y, 132, 26, key_names[song{"key"}] + " " + REPLACE$(REPLACE$(song{"scale"}, "pentatonic", "pent."), "Harmonic", "Harm.")) THEN list$ = "key"
+        IF Btn(579, TAB_Y, 100, 26, ["Scale: free", "Scale: show", "Scale: lock"][song{"help"}], song{"help"} > 0) THEN
+            Remember("")
+            song{"help"} = (song{"help"} + 1) MOD 3
+        ENDIF
+    ENDIF
+    IF tab$ = "Notes" ORELSE tab$ = "Piano" THEN
+        IF Btn(682, TAB_Y, 116, 26, brush_names[brush], brush > 0) THEN list$ = "brush"
+        IF tab$ = "Notes" THEN
+            IF Btn(801, TAB_Y, 50, 26, "Add", add_notes) THEN add_notes = NOT add_notes
+        ENDIF
+        IF Btn(854, TAB_Y, 48, 26, "Down") THEN MoveView(-12)
+        IF Btn(906, TAB_Y, 48, 26, "Up") THEN MoveView(12)
+    ENDIF
+ENDSUB
+
+SUB MoveView(by)
+    IF tab$ = "Piano" THEN
+        MovePiano(by)
+    ELSE
+        low_note = CLAMP(low_note + by, 12, 104)
+        stale = TRUE
+    ENDIF
+ENDSUB
+
+SUB Lines(x, y, texts)
+    DIM k = 0
+    FOR k = 0 TO LEN(texts) - 1
+        TEXT x, y + k * 18, texts[k], 150, 156, 174
+    NEXT k
+ENDSUB
+
+SUB NotesTab()
+    DIM r = 0
+    TEXT 8, AREA_Y, "Track " + STR$(trk + 1) + ": " + song{"tracks"}[trk]{"instrument"}, colors[trk][0], colors[trk][1], colors[trk][2]
+    IF NOT HasRoll() THEN
+        Lines(8, AREA_Y + 24, ["A single drum has no notes.", "Here is how loud each hit is:", "drag up and down."])
+        EXITSUB
+    ENDIF
+    IF DrumWord$(song, trk) = "*" THEN
+        Lines(8, AREA_Y + 24, ["Click sets or clears a drum,", "drag paints more of it."])
+        FOR r = 0 TO 12
+            TEXT GRID_X - 68, AREA_Y + r * 15 - 2, kit_names[12 - r], 190, 196, 212
+        NEXT r
+        EXITSUB
+    ENDIF
+    Lines(8, AREA_Y + 24, ["Click sets or clears a note,", "drag right to hold it.", "", "Add: a click adds to the", "notes that are there.", "The list beside it sets", "whole chords."])
+    FOR r = 0 TO ROLL_ROWS - 1
+        DIM n = low_note + ROLL_ROWS - 1 - r
+        IF n MOD 12 = 0 THEN TEXT GRID_X - 72, AREA_Y + r * ROW_H - 4, NoteName$(n), 190, 196, 212
+    NEXT r
+ENDSUB
+
+SUB LoudTab()
+    DIM k = 0
+    TEXT 8, AREA_Y, "How loud track " + STR$(trk + 1) + " plays each step", colors[trk][0], colors[trk][1], colors[trk][2]
+    Lines(8, AREA_Y + 20, ["Drag up and down over the steps."])
+    DIM words = ["All the same", "Beats loud", "Off-beats loud", "Quiet between", "Like a hand", "Rising"]
+    FOR k = 0 TO 5
+        IF Btn(8 + (k MOD 2) * 146, AREA_Y + 50 + INT(k / 2) * 32, 140, 28, words[k]) THEN AccentTrack(k)
+    NEXT k
+ENDSUB
+
+' Ready accents for the open track.
+SUB AccentTrack(way)
+    DIM k = 0
+    Remember("")
+    DIM loud = Pattern(){"loud"}[trk]
+    DIM dice = NewDice(LEN(undo_list) + 1)
+    FOR k = 0 TO LEN(loud) - 1
+        SWITCH way
+            CASE 0
+                loud[k] = 100
+            CASE 1
+                loud[k] = IIF(k MOD 4 = 0, 130, 80)
+            CASE 2
+                loud[k] = IIF(k MOD 4 = 2, 130, 80)
+            CASE 3
+                loud[k] = IIF(k MOD 2 = 0, 110, 50)
+            CASE 4
+                loud[k] = [100, 70, 90, 70][k MOD 4] + Roll(dice, 4) * 10
+            CASE 5
+                loud[k] = ROUND(4 + 10 * k / LEN(loud)) * 10
+        ENDSWITCH
+    NEXT k
+    SendTracks
+ENDSUB
+
+DIM change_all = FALSE
+DIM gen_kind = 0
+DIM gen_seed = 1
+DIM gen_last = -1
+
+SUB ChangeTab()
+    DIM k = 0
+    DIM y = AREA_Y
+    TEXT 8, y + 3, "Change", 210, 214, 226
+    IF Btn(70, y, 110, 26, "Track " + STR$(trk + 1), NOT change_all) THEN change_all = FALSE
+    IF Btn(184, y, 110, 26, "All tracks", change_all) THEN change_all = TRUE
+    DIM moves = [["Half tone", 1, 0], ["Scale step", 1, 1], ["Octave", 12, 0]]
+    FOR k = 0 TO 2
+        TEXT 8, y + 39 + k * 32, moves[k][0], 170, 176, 194
+        IF Btn(100, y + 36 + k * 32, 94, 28, "down") THEN MovePitch(change_all, -moves[k][1], moves[k][2])
+        IF Btn(200, y + 36 + k * 32, 94, 28, "up") THEN MovePitch(change_all, moves[k][1], moves[k][2])
+    NEXT k
+    TEXT 8, y + 135, "One step", 170, 176, 194
+    IF Btn(100, y + 132, 94, 28, "left") THEN MoveTime(change_all, -1)
+    IF Btn(200, y + 132, 94, 28, "right") THEN MoveTime(change_all, 1)
+    IF Btn(100, y + 164, 94, 28, "Backwards") THEN MoveTime(change_all, 0)
+    IF Btn(200, y + 164, 94, 28, "Double it") THEN DoubleNow
+
+    RECT 312, y, 1, 192, TRUE, 80, 86, 104
+    TEXT 330, y + 3, "Write a part for track " + STR$(trk + 1) + " that fits the key and the chords of the pattern", 210, 214, 226
+    FOR k = 0 TO 2
+        IF Btn(330 + k * 116, y + 32, 110, 28, ["Melody", "Bass line", "Arpeggio"][k], gen_kind = k) THEN
+            gen_kind = k
+            gen_last = -1
+        ENDIF
+    NEXT k
+    FOR k = 0 TO 7
+        IF Btn(330 + k * 76, y + 72, 70, 44, "No. " + STR$(gen_seed + k), gen_last = gen_seed + k) THEN UseGenerated(gen_seed + k)
+    NEXT k
+    IF Btn(330, y + 126, 110, 28, "Others") THEN gen_seed = gen_seed + 8
+    IF gen_seed > 1 THEN
+        IF Btn(446, y + 126, 110, 28, "Back") THEN gen_seed = gen_seed - 8
+    ENDIF
+    IF DrumWord$(song, trk) <> "" THEN
+        TEXT 330, y + 166, "Track " + STR$(trk + 1) + " is a drum. Open a track with notes first.", 240, 170, 110
+    ELSE
+        TEXT 330, y + 166, "Each number is another idea, always the same one. Undo takes it back.", 150, 156, 174
+    ENDIF
+ENDSUB
+
+SUB UseGenerated(seed)
+    IF DrumWord$(song, trk) <> "" THEN EXITSUB
+    Remember("generated" + STR$(trk) + STR$(pat))
+    PutEvents(Pattern(), trk, Generated(song, Pattern(), trk, gen_kind, seed))
+    gen_last = seed
+    OpenTrack(trk)
+    IF mode$ = "" THEN
+        PlayAs("pattern")
+    ELSE
+        SendTracks
+    ENDIF
+ENDSUB
+
+SUB SoundTab()
+    DIM c = 0
+    DIM r = 0
+    DIM k = 0
+    DIM name$ = song{"tracks"}[trk]{"instrument"}
+    DIM snd = SoundOf(song, name$)
+    IF Btn(446, TAB_Y, 150, 26, name$) THEN dialog$ = "sounds"
+    IF MAP.EXISTS(snd, "sound") THEN
+        TEXT 8, AREA_Y + 6, "Track " + STR$(trk + 1) + " plays a drum, which has no settings of its own.", 210, 214, 226
+        Lines(8, AREA_Y + 32, ["Choose another sound to shape one. Accents and Effects work for drums too."])
+        EXITSUB
+    ENDIF
+    IF Btn(600, TAB_Y, 74, 26, "Rename") THEN
+        typed$ = IIF(IsOwn(song, name$), name$, "My " + name$)
+        dialog$ = "rename"
+    ENDIF
+    IF Btn(678, TAB_Y, 80, 26, "Try low") THEN TrySound(45)
+    IF Btn(762, TAB_Y, 80, 26, "Try") THEN TrySound(60)
+    IF Btn(846, TAB_Y, 108, 26, "Try a chord") THEN TryChord
+    FOR k = 0 TO 4
+        IF Btn(8 + k * 47, AREA_Y, 45, 24, ["Sine", "Tri", "Saw", "Sqr", "Noise"][k], snd{"wave"} = ["SINE", "TRIANGLE", "SAW", "SQUARE", "NOISE"][k]) THEN ChangeSound("wave", -1, ["SINE", "TRIANGLE", "SAW", "SQUARE", "NOISE"][k])
+    NEXT k
+    FOR k = 0 TO 2
+        IF Btn([250, 329, 422][k], AREA_Y, [76, 90, 59][k], 24, ["Low pass", "High pass", "Band"][k], snd{"mode"} = ["LP", "HP", "BP"][k]) THEN ChangeSound("mode", -1, ["LP", "HP", "BP"][k])
+    NEXT k
+    FOR k = 0 TO 5
+        IF Btn(490 + k * 39, AREA_Y, 37, 24, ["Off", "Sin", "Tri", "Saw", "Sqr", "Noi"][k], snd{"osc2"}[0] = ["OFF", "SINE", "TRIANGLE", "SAW", "SQUARE", "NOISE"][k]) THEN ChangeSound("osc2", 0, ["OFF", "SINE", "TRIANGLE", "SAW", "SQUARE", "NOISE"][k])
+    NEXT k
+    TEXT 732, AREA_Y + 3, "Unison and vibrato", 170, 176, 194
+    FOR c = 0 TO 3
+        FOR r = 0 TO LEN(sound_knobs[c]) - 1
+            DIM v = Knob(snd, sound_knobs[c][r], [8, 250, 490, 732][c], AREA_Y + 34 + r * 30, [233, 231, 232, 222][c])
+            IF TYPEOF(v) <> "NONE" THEN ChangeSound(sound_knobs[c][r][0], sound_knobs[c][r][1], v)
+        NEXT r
+    NEXT c
+ENDSUB
+
+' Changes a field of the open track's sound; a ready sound becomes an own one.
+SUB ChangeSound(name$, at, v)
+    Remember("sound " + name$ + STR$(at))
+    DIM own = OwnSound(trk)
+    PutKnob(own, [name$, at], v)
+    ResendSound(own{"name"})
+    IF grab$ = "" THEN TrySound(60)
+ENDSUB
+
+SUB TrySound(n)
+    IF NOT has_sound THEN EXITSUB
+    NoteOn(trk, n)
+    PUSH(key_offs, [TICK() + 600, trk, n])
+ENDSUB
+
+SUB TryChord()
+    DIM n = 0
+    FOR EACH n IN BrushNotes(song, IIF(brush = 0, 10, brush), SnapNote(57, song{"key"}, TonesOf(song{"scale"})))
+        TrySound(n)
+    NEXT n
+ENDSUB
+
+SUB EffectsTab()
+    DIM k = 0
+    DIM track = song{"tracks"}[trk]
+    DIM v = NONE
+    TEXT 8, AREA_Y, "Track " + STR$(trk + 1) + ": " + track{"instrument"}, colors[trk][0], colors[trk][1], colors[trk][2]
+    FOR k = 0 TO LEN(fx_knobs) - 1
+        v = Knob(track{"fx"}, fx_knobs[k], 8 + INT(k / 4) * 240, AREA_Y + 26 + (k MOD 4) * 32, 232)
+        IF TYPEOF(v) <> "NONE" THEN
+            Remember("fx" + fx_knobs[k][0] + STR$(trk))
+            track{"fx"}{fx_knobs[k][0]} = v
+            SendFx(trk)
+            SendLevel(trk)
+            SendMix
+        ENDIF
+    NEXT k
+    IF Btn(248, AREA_Y + 122, 232, 24, "No effects on this track") THEN
+        Remember("")
+        track{"fx"} = FullFx({})
+        SendFx(trk)
+        SendLevel(trk)
+        SendMix
+    ENDIF
+    RECT 488, AREA_Y, 1, 190, TRUE, 80, 86, 104
+    TEXT 496, AREA_Y, "Reverb, for all tracks", 210, 214, 226
+    TEXT 734, AREA_Y, "Delay, for all tracks", 210, 214, 226
+    FOR k = 0 TO 3
+        v = Knob(song{"mix"}, reverb_knobs[k], 496, AREA_Y + 26 + k * 32, 230)
+        IF TYPEOF(v) <> "NONE" THEN ChangeMix(reverb_knobs[k], v)
+    NEXT k
+    FOR k = 0 TO 1
+        v = Knob(song{"mix"}, delay_knobs[k], 734, AREA_Y + 26 + k * 32, 220)
+        IF TYPEOF(v) <> "NONE" THEN ChangeMix(delay_knobs[k], v)
+    NEXT k
+    FOR k = 0 TO LEN(delay_times) - 1
+        DIM shown$ = ["1/16", "1/8t", "1/8", "1/8.", "1/4", "1/4.", "1/2"][k]
+        IF Btn(734 + k * 56 - IIF(k > 3, 4 * 56 + (k - 4) * 18, 0), AREA_Y + IIF(k > 3, 122, 90), IIF(k > 3, 36, 52), 24, shown$, song{"mix"}{"delay"}[0] = shown$) THEN ChangeMix(["delay", 0], shown$)
+    NEXT k
+    IF Btn(850, AREA_Y + 122, 104, 24, "Side to side", song{"mix"}{"delay"}[3]) THEN ChangeMix(["delay", 3], NOT song{"mix"}{"delay"}[3])
+    v = Knob(song{"mix"}, ["master", -1, "Level of the whole song", 0.05, 1, FALSE, "%"], 496, AREA_Y + 166, 458)
+    IF TYPEOF(v) <> "NONE" THEN ChangeMix(["master", -1], v)
+ENDSUB
+
+SUB ChangeMix(k, v)
+    Remember("mix" + k[0] + STR$(k[1]))
+    PutKnob(song{"mix"}, k, v)
+    SendMix
+ENDSUB
+
+' The piano: three octaves, white keys 45 wide.
+CONST WHITE_W = 45
+CONST PIANO_H = 180
+
+FUNC PianoKey(x, y)
+    DIM whites = [0, 2, 4, 5, 7, 9, 11]
+    DIM at = INT((x - 8) / WHITE_W)
+    DIM in_key = (x - 8) - at * WHITE_W
+    IF x < 8 ORELSE at > 20 ORELSE y < AREA_Y ORELSE y >= AREA_Y + PIANO_H THEN RETURN -1
+    DIM n = piano_low + INT(at / 7) * 12 + whites[at MOD 7]
+    IF y < AREA_Y + 110 THEN
+        IF in_key < 14 ANDALSO FIND_IN_ARRAY([1, 3, 6, 8, 10], Wrapped(n - 1, 12)) >= 0 ANDALSO at > 0 THEN RETURN n - 1
+        IF in_key >= WHITE_W - 14 ANDALSO FIND_IN_ARRAY([1, 3, 6, 8, 10], Wrapped(n + 1, 12)) >= 0 THEN RETURN n + 1
+    ENDIF
+    RETURN n
+ENDFUNC
+
+FUNC KeyIsDown(n)
+    DIM p = NONE
+    FOR EACH p IN MAP.VALUES(played)
+        IF FIND_IN_ARRAY(p[1], n) >= 0 THEN RETURN TRUE
+    NEXT p
+    RETURN FALSE
+ENDFUNC
+
+SUB PianoTab()
+    DIM k = 0
+    DIM whites = [0, 2, 4, 5, 7, 9, 11]
+    DIM blacks = [1, 3, -1, 6, 8, 10, -1]
+    DIM tones = TonesOf(song{"scale"})
+    DIM word$ = DrumWord$(song, trk)
+    IF Hot(8, AREA_Y, 21 * WHITE_W, PIANO_H) THEN
+        grab$ = "piano"
+        grab_note = PianoKey(hit_x, hit_y)
+        IF grab_note >= 0 THEN KeyDown("mouse", grab_note)
+    ENDIF
+    FOR k = 0 TO 20
+        DIM n = piano_low + INT(k / 7) * 12 + whites[k MOD 7]
+        DIM x = 8 + k * WHITE_W
+        DIM soft = song{"help"} > 0 ANDALSO word$ = "" ANDALSO NOT InScale(n, song{"key"}, tones)
+        IF KeyIsDown(n) THEN
+            RECT x, AREA_Y, WHITE_W - 2, PIANO_H, TRUE, colors[trk][0], colors[trk][1], colors[trk][2]
+        ELSE
+            RECT x, AREA_Y, WHITE_W - 2, PIANO_H, TRUE, IIF(soft, 130, 226), IIF(soft, 132, 228), IIF(soft, 140, 234)
+        ENDIF
+        IF word$ = "*" THEN
+            TEXT x + 6, AREA_Y + 138, UCASE$(kit_words[Wrapped(n - piano_low, 13)]), 60, 64, 80
+        ELSEIF k MOD 7 = 0 THEN
+            TEXT x + 6, AREA_Y + 138, UCASE$(NoteName$(n)), 60, 64, 80
+        ENDIF
+        IF n - piano_low < 16 THEN TEXT x + 16, AREA_Y + 158, MID$(piano_letters, n - piano_low, 1), 20, 90, 160
+    NEXT k
+    FOR k = 0 TO 20
+        IF blacks[k MOD 7] >= 0 ANDALSO k < 20 THEN
+            DIM bn = piano_low + INT(k / 7) * 12 + blacks[k MOD 7]
+            DIM bx = 8 + (k + 1) * WHITE_W - 15
+            IF KeyIsDown(bn) THEN
+                RECT bx, AREA_Y, 28, 110, TRUE, colors[trk][0], colors[trk][1], colors[trk][2]
+            ELSE
+                RECT bx, AREA_Y, 28, 110, TRUE, 24, 26, 34
+            ENDIF
+            IF bn - piano_low < 16 THEN TEXT bx + 9, AREA_Y + 88, MID$(piano_letters, bn - piano_low, 1), 130, 190, 240
+        ENDIF
+    NEXT k
+ENDSUB
+
+FUNC PlaceW()
+    RETURN MIN([30, INT(630 / LEN(song{"order"}))])
+ENDFUNC
+
+SUB SongStrip()
+    DIM k = 0
+    DIM order = song{"order"}
+    DIM bars = LEN(order)
+    DIM w = PlaceW()
+    DIM now_at = -1
+    IF mode$ = "song" THEN now_at = PlaceAt(song, INT(HeardStep()))[0]
+    TEXT 8, STRIP_Y + 5, "Song", 170, 176, 194
+    FOR k = 0 TO bars - 1
+        DIM c = colors[order[k] MOD 8]
+        DIM x = 46 + k * w
+        DIM bright = IIF(k = now_at, 1, 0.5)
+        RECT x, STRIP_Y, w - 2, 28, TRUE, c[0] * bright, c[1] * bright, c[2] * bright
+        IF k = bar_at THEN RECT x, STRIP_Y, w - 2, 28, FALSE, 255, 255, 255
+        TEXT x + INT((w - 2 - WidthOf(Letter$(order[k]))) / 2), STRIP_Y + 5, Letter$(order[k]), 255, 255, 255
+    NEXT k
+    IF Hot(46, STRIP_Y, bars * w, 28) THEN
+        bar_at = CLAMP(INT((hit_x - 46) / w), 0, bars - 1)
+        ChoosePattern(order[bar_at])
+    ENDIF
+    IF Btn(684, STRIP_Y, 58, 28, "Add " + Letter$(pat)) THEN AddPlace
+    IF Btn(746, STRIP_Y, 62, 28, "Remove") THEN RemovePlace
+    IF Btn(811, STRIP_Y, 28, 28, "<") THEN MovePlace(-1)
+    IF Btn(842, STRIP_Y, 28, 28, ">") THEN MovePlace(1)
+    IF Btn(873, STRIP_Y, 81, 28, "From here") THEN PlayFromPlace
+ENDSUB
+
+SUB AddPlace()
+    DIM k = 0
+    DIM longer = []
+    IF LEN(song{"order"}) >= MAX_BARS THEN
+        note$ = "A song has " + STR$(MAX_BARS) + " places at most"
+        EXITSUB
+    ENDIF
+    Remember("")
+    FOR k = 0 TO LEN(song{"order"}) - 1
+        PUSH(longer, song{"order"}[k])
+        IF k = bar_at THEN PUSH(longer, pat)
+    NEXT k
+    song{"order"} = longer
+    bar_at = bar_at + 1
+    SendTracks
+ENDSUB
+
+SUB RemovePlace()
+    DIM k = 0
+    DIM shorter = []
+    IF LEN(song{"order"}) < 2 THEN EXITSUB
+    Remember("")
+    FOR k = 0 TO LEN(song{"order"}) - 1
+        IF k <> bar_at THEN PUSH(shorter, song{"order"}[k])
+    NEXT k
+    song{"order"} = shorter
+    bar_at = MIN([bar_at, LEN(shorter) - 1])
+    SendTracks
+ENDSUB
+
+SUB MovePlace(by)
+    DIM other = bar_at + by
+    IF other < 0 ORELSE other >= LEN(song{"order"}) THEN EXITSUB
+    Remember("")
+    DIM was = song{"order"}[other]
+    song{"order"}[other] = song{"order"}[bar_at]
+    song{"order"}[bar_at] = was
+    bar_at = other
+    SendTracks
+ENDSUB
+
+SUB PlayFromPlace()
+    DIM k = 0
+    DIM steps_before = 0
+    FOR k = 0 TO bar_at - 1
+        steps_before = steps_before + song{"patterns"}[song{"order"}[k]]{"len"}
+    NEXT k
+    PlayAs("song", steps_before)
+ENDSUB
+
+' The step of the shown pattern that sounds now, -1 for none.
+FUNC NowStep()
+    IF mode$ = "" THEN RETURN -1
+    DIM at = INT(HeardStep())
+    IF mode$ = "pattern" THEN RETURN at MOD Pattern(){"len"}
+    DIM spot = PlaceAt(song, at)
+    IF song{"order"}[spot[0]] <> pat THEN RETURN -1
+    RETURN spot[1]
+ENDFUNC
+
+SUB DrawTable()
+    DIM e = NONE
+    DIM now_step = NowStep()
+    DIM p = 0
+    CLS 26, 28, 36
+    PressGrids
+    IF stale THEN
+        in_use = []
+        FOR p = 0 TO N_PATTERNS - 1
+            PUSH(in_use, PatternUsed(song{"patterns"}[p]))
+        NEXT p
+        MakePictures
+    ENDIF
+    RECT back_rects, TRUE, back_colors
+    IF LEN(pic_rects) > 0 THEN RECT pic_rects, TRUE, pic_colors
+    FOR EACH e IN pic_texts
+        TEXT e[0], e[1], e[2], 14, 18, 28
+    NEXT e
+    RECT GRID_X - 3, GRID_Y + trk * CELL_H - 2, ViewCount() * CellW() + 3, CELL_H + 1, FALSE, 255, 200, 90
+    now_step = now_step - ViewFirst()
+    IF now_step >= 0 ANDALSO now_step < ViewCount() THEN
+        GFX.BLEND "BLEND"
+        DRAWCOLOR 255, 255, 255, 60
+        RECT GRID_X + now_step * CellW(), GRID_Y, CellW() - 2, N_TRACKS * CELL_H - 2, TRUE
+        IF tab$ = "Notes" ORELSE tab$ = "Accents" THEN RECT GRID_X + now_step * CellW(), AREA_Y, CellW() - 2, 192, TRUE
+        GFX.BLEND "NONE"
+        DRAWCOLOR 255, 255, 255, 255
+    ENDIF
+ENDSUB
+
+' ---- menus, lists and dialogs ----
+
+SUB Menus()
+    DIM k = 0
+    DIM open = FALSE
+    IF GUI.BEGIN_MAIN_MENU_BAR() THEN
+        IF GUI.BEGIN_MENU("File") THEN
+            open = TRUE
+            IF GUI.MENU_ITEM("New song") THEN dialog$ = "new"
+            IF GUI.MENU_ITEM("Open...") THEN AskOpen
+            GUI.SEPARATOR
+            IF GUI.MENU_ITEM("Save", "Ctrl+S") THEN AskSave
+            IF GUI.MENU_ITEM("Save as...") THEN AskName("save")
+            GUI.SEPARATOR
+            IF GUI.MENU_ITEM("Export program...") THEN AskName("export")
+            IF GUI.MENU_ITEM("Export WAV...", "", FALSE, has_sound) THEN AskName("wavname")
+            GUI.SEPARATOR
+            IF GUI.MENU_ITEM("Close", "Esc") THEN AskClose
+            GUI.END_MENU
+        ENDIF
+        IF GUI.BEGIN_MENU("Edit") THEN
+            open = TRUE
+            IF GUI.MENU_ITEM("Undo", "Ctrl+Z", FALSE, LEN(undo_list) > 0) THEN Undo
+            IF GUI.MENU_ITEM("Redo", "Ctrl+Y", FALSE, LEN(redo_list) > 0) THEN Redo
+            GUI.SEPARATOR
+            IF GUI.MENU_ITEM("Copy pattern") THEN CopyNow
+            IF GUI.MENU_ITEM("Paste pattern", "", FALSE, TYPEOF(clip) <> "NONE") THEN PasteNow
+            IF GUI.MENU_ITEM("Clear pattern") THEN ClearNow
+            IF GUI.MENU_ITEM("Clear track " + STR$(trk + 1) + " in it") THEN
+                Remember("")
+                PutEvents(Pattern(), trk, [])
+                SendTracks
+            ENDIF
+            GUI.END_MENU
+        ENDIF
+        IF GUI.BEGIN_MENU("Pattern") THEN
+            open = TRUE
+            LengthItems
+            GUI.SEPARATOR
+            IF GUI.MENU_ITEM("Double it") THEN DoubleNow
+            IF GUI.MENU_ITEM("Shift left") THEN MoveTime(TRUE, -1)
+            IF GUI.MENU_ITEM("Shift right") THEN MoveTime(TRUE, 1)
+            IF GUI.MENU_ITEM("Backwards") THEN MoveTime(TRUE, 0)
+            GUI.END_MENU
+        ENDIF
+        IF GUI.BEGIN_MENU("Drums") THEN
+            open = TRUE
+            GrooveItems
+            GUI.END_MENU
+        ENDIF
+        IF GUI.BEGIN_MENU("Examples") THEN
+            open = TRUE
+            ExampleItems
+            GUI.END_MENU
+        ENDIF
+        IF GUI.BEGIN_MENU("Help") THEN
+            open = TRUE
+            IF GUI.MENU_ITEM("How to use it") THEN dialog$ = "help"
+            GUI.END_MENU
+        ENDIF
+        GUI.TEXT("   " + IIF(file$ = "", "untitled", file$) + IIF(dirty, " *", "") + "   " + note$)
+        IF list$ <> "" ANDALSO NOT ptr_down THEN
+            GUI.OPEN_POPUP(list$)
+            list$ = ""
+            open = TRUE
+        ENDIF
+        IF Lists() THEN open = TRUE
+        DrawDialog
+        GUI.END_MAIN_MENU_BAR
+    ENDIF
+    busy = open ORELSE dialog$ <> "" ORELSE open_dialog$ <> ""
+ENDSUB
+
+SUB ExampleItems()
+    DIM k = 0
+    FOR k = 0 TO LEN(example_names) - 1
+        IF GUI.MENU_ITEM(example_names[k]) THEN ChooseExample(k)
+    NEXT k
+ENDSUB
+
+SUB ChooseExample(k)
+    pick_file = k
+    IF dirty THEN
+        dialog$ = "example"
+    ELSE
+        OpenExample(k)
+    ENDIF
+ENDSUB
+
+SUB OpenExample(k)
+    StartSong(ExampleSong(k), "")
+    ShowMelody
+    note$ = example_names[k]
+    PlayAs("song")
+ENDSUB
+
+' Opens the last track that plays notes in the first full pattern.
+SUB ShowMelody()
+    DIM t = 0
+    DIM goal = trk
+    pat = song{"order"}[MIN([2, LEN(song{"order"}) - 1])]
+    FOR t = 0 TO N_TRACKS - 1
+        IF DrumWord$(song, t) = "" ANDALSO HasHits(Pattern(){"cells"}[t]) THEN goal = t
+    NEXT t
+    OpenTrack(goal)
+ENDSUB
+
+SUB GrooveItems()
+    DIM k = 0
+    FOR k = 0 TO LEN(grooves) - 1
+        IF GUI.MENU_ITEM(grooves[k]{"name"}, STR$(grooves[k]{"bpm"})) THEN UseGroove(k)
+    NEXT k
+ENDSUB
+
+SUB LengthItems()
+    DIM size = 0
+    FOR EACH size IN [8, 12, 16, 24, 32]
+        IF GUI.MENU_ITEM(STR$(size) + " steps", "", Pattern(){"len"} = size) THEN ChooseLength(size)
+    NEXT size
+ENDSUB
+
+' One entry of a list, a button large enough for a finger. TRUE when it is
+' chosen; the list closes then.
+FUNC Item(label$, lit, wide)
+    DIM chosen_now = FALSE
+    IF lit THEN GUI.PUSH_STYLE_COLOR(GUI.COL("BUTTON"), [214, 120, 30, 255])
+    chosen_now = GUI.BUTTON(label$, wide * ui, 27 * ui)
+    IF lit THEN GUI.POP_STYLE_COLOR(1)
+    IF chosen_now THEN GUI.CLOSE_CURRENT_POPUP
+    RETURN chosen_now
+ENDFUNC
+
+SUB NextCell(k, columns)
+    IF k MOD columns > 0 THEN GUI.SAME_LINE
+ENDSUB
+
+' The lists that open from a button. TRUE while one is open.
+FUNC Lists()
+    DIM k = 0
+    IF GUI.BEGIN_POPUP("length") THEN
+        FOR k = 0 TO 4
+            DIM size = [8, 12, 16, 24, 32][k]
+            IF Item(STR$(size) + " steps", Pattern(){"len"} = size, 120) THEN ChooseLength(size)
+        NEXT k
+        GUI.END_POPUP
+        RETURN TRUE
+    ENDIF
+    IF GUI.BEGIN_POPUP("grooves") THEN
+        FOR k = 0 TO LEN(grooves) - 1
+            NextCell(k, 4)
+            IF Item(grooves[k]{"name"} + " " + STR$(grooves[k]{"bpm"}), FALSE, 150) THEN UseGroove(k)
+        NEXT k
+        GUI.END_POPUP
+        RETURN TRUE
+    ENDIF
+    IF GUI.BEGIN_POPUP("examples") THEN
+        FOR k = 0 TO LEN(example_names) - 1
+            IF Item(example_names[k], FALSE, 230) THEN ChooseExample(k)
+        NEXT k
+        GUI.END_POPUP
+        RETURN TRUE
+    ENDIF
+    IF GUI.BEGIN_POPUP("brush") THEN
+        FOR k = 0 TO LEN(brush_names) - 1
+            NextCell(k, 3)
+            IF Item(brush_names[k], brush = k, 130) THEN
+                brush = k
+                IF k = 12 THEN dialog$ = "chord"
+            ENDIF
+        NEXT k
+        GUI.END_POPUP
+        RETURN TRUE
+    ENDIF
+    IF GUI.BEGIN_POPUP("key") THEN
+        FOR k = 0 TO 11
+            NextCell(k, 6)
+            IF Item(key_names[k], song{"key"} = k, 60) THEN
+                Remember("")
+                song{"key"} = k
+            ENDIF
+        NEXT k
+        GUI.SEPARATOR
+        FOR k = 0 TO LEN(scale_names) - 1
+            NextCell(k, 3)
+            IF Item(scale_names[k], song{"scale"} = scale_names[k], 128) THEN
+                Remember("")
+                song{"scale"} = scale_names[k]
+            ENDIF
+        NEXT k
+        GUI.END_POPUP
+        RETURN TRUE
+    ENDIF
+    RETURN FALSE
+ENDFUNC
+
+DIM open_dialog$ = ""         ' the dialog on the screen
+DIM titles = {"new": "New song", "example": "Example song", "open": "Open a song", "save": "Save the song", "export": "Export a program", "wavname": "Export a WAV file", _
+              "wav": "Writing the WAV file", "close": "Unsaved work", "sounds": "Choose a sound", "rename": "Name of the sound", "chord": "Own chord", "help": "How to use the music editor"}
+
+SUB DrawDialog()
+    IF open_dialog$ = "" THEN
+        IF dialog$ = "" THEN EXITSUB
+        ReleaseKeys
+        open_dialog$ = dialog$
+        GUI.OPEN_POPUP(titles{open_dialog$})
+    ENDIF
+    IF NOT GUI.BEGIN_POPUP_MODAL(titles{open_dialog$}) THEN
+        IF dialog$ = open_dialog$ THEN dialog$ = ""
+        open_dialog$ = ""
+        EXITSUB
+    ENDIF
+    IF dialog$ = open_dialog$ THEN DialogBody(open_dialog$)
+    IF dialog$ <> open_dialog$ THEN
+        GUI.CLOSE_CURRENT_POPUP
+        open_dialog$ = ""
+    ENDIF
+    GUI.END_POPUP
+ENDSUB
+
+FUNC Choice(label$, wide)
+    RETURN GUI.BUTTON(label$, wide * ui, 28 * ui)
+ENDFUNC
+
+SUB CancelButton(label$)
+    IF Choice(label$, 90) THEN
+        dialog$ = ""
+        after_save$ = ""
+    ENDIF
+ENDSUB
+
+SUB DialogBody(which$)
+    GUI.DUMMY(IIF(which$ = "sounds", 820, IIF(which$ = "help", 640, 340)) * ui, 1)
+    SWITCH which$
+        CASE "new", "example"
+            GUI.TEXT(IIF(which$ = "new", "Start an empty song?", "Open the example?"))
+            GUI.TEXT(IIF(dirty, "The song on the table is not saved and goes away.", ""))
+            IF Choice(IIF(which$ = "new", "New song", "Open"), 90) THEN
+                dialog$ = ""
+                IF which$ = "new" THEN
+                    StartSong(NewSong(), "")
+                    note$ = "An empty song"
+                ELSE
+                    OpenExample(pick_file)
+                ENDIF
+            ENDIF
+            GUI.SAME_LINE
+            CancelButton("Cancel")
+        CASE "open"
+            IF LEN(names) = 0 THEN
+                GUI.TEXT("There is no saved song yet.")
+            ELSE
+                GUI.SET_NEXT_ITEM_WIDTH(340 * ui)
+                pick_file = GUI.LISTBOX("##files", pick_file, names, 8)
+                GUI.TEXT(IIF(dirty, "The song on the table is not saved and goes away.", ""))
+                IF Choice("Open", 90) THEN OpenNow
+                GUI.SAME_LINE
+            ENDIF
+            CancelButton("Cancel")
+        CASE "save", "export", "wavname"
+            DIM ext$ = IIF(which$ = "save", ".json", IIF(which$ = "export", ".jdb", ".wav"))
+            GUI.SET_NEXT_ITEM_WIDTH(280 * ui)
+            typed$ = GUI.INPUT$("Name", typed$)
+            DIM name$ = CleanName$(typed$, ext$)
+            GUI.TEXT("File: " + home$ + name$)
+            GUI.TEXT(IIF(FILE.EXISTS(home$ + name$), "It exists already and will be replaced.", ""))
+            IF which$ = "export" THEN GUI.TEXT("It plays the song without the editor.")
+            IF which$ = "wavname" THEN GUI.TEXT(STR$(INT(SongSteps(song) / 16 * 240 / song{"bpm"} + 3)) + " seconds, " + STR$(CEIL(SongSteps(song) / 16 * 240 / song{"bpm"} * 0.1764)) + " MB")
+            IF Choice(IIF(which$ = "save", "Save", "Export"), 90) THEN
+                dialog$ = ""
+                SWITCH which$
+                    CASE "save"
+                        SaveNow(name$)
+                    CASE "export"
+                        ExportNow(name$)
+                    CASE "wavname"
+                        dialog$ = "wav"
+                        StartWav(name$)
+                ENDSWITCH
+            ENDIF
+            GUI.SAME_LINE
+            CancelButton("Cancel")
+        CASE "wav"
+            IF TYPEOF(wav) <> "NONE" THEN GUI.PROGRESS(1 - wav{"left"} / wav{"all"})
+            GUI.TEXT("The song is written faster than it plays.")
+            IF Choice("Stop", 90) THEN EndWav(FALSE)
+        CASE "close"
+            GUI.TEXT("The song has changes that are not saved.")
+            GUI.TEXT("")
+            IF Choice("Save", 90) THEN
+                after_save$ = "close"
+                dialog$ = ""
+                AskSave
+            ENDIF
+            GUI.SAME_LINE
+            IF Choice("Do not save", 100) THEN running = FALSE
+            GUI.SAME_LINE
+            CancelButton("Cancel")
+        CASE "sounds"
+            SoundChoice
+        CASE "rename"
+            GUI.SET_NEXT_ITEM_WIDTH(280 * ui)
+            typed$ = GUI.INPUT$("Name", typed$)
+            GUI.TEXT("It is saved in the song under this name.")
+            IF Choice("Take it", 90) THEN
+                dialog$ = ""
+                RenameSound(typed$)
+            ENDIF
+            GUI.SAME_LINE
+            CancelButton("Cancel")
+        CASE "chord"
+            ChordChoice
+        CASE "help"
+            HelpText
+            CancelButton("Close")
+    ENDSWITCH
+ENDSUB
+
+SUB SoundChoice()
+    DIM group$ = ""
+    DIM snd = NONE
+    DIM k = 0
+    DIM now$ = song{"tracks"}[trk]{"instrument"}
+    GUI.TEXT("For track " + STR$(trk + 1) + ". A click plays the sound and takes it.")
+    FOR EACH group$ IN ["Drums", "Bass", "Keys", "Pad", "Lead", "Own"]
+        DIM found = []
+        IF group$ = "Own" THEN
+            FOR EACH snd IN song{"sounds"}
+                PUSH(found, snd{"name"})
+            NEXT snd
+        ELSE
+            FOR EACH snd IN sounds
+                IF (snd{"group"} ?? "Drums") = group$ THEN PUSH(found, snd{"name"})
+            NEXT snd
+        ENDIF
+        IF LEN(found) > 0 THEN GUI.SEPARATOR_TEXT(IIF(group$ = "Own", "Made in this song", group$))
+        FOR k = 0 TO LEN(found) - 1
+            IF k MOD 7 > 0 THEN GUI.SAME_LINE
+            IF found[k] = now$ THEN GUI.PUSH_STYLE_COLOR(GUI.COL("BUTTON"), [214, 120, 30, 255])
+            IF GUI.BUTTON(found[k] + "##" + group$, 110 * ui, 24 * ui) THEN
+                ChooseSound(trk, found[k])
+                Preview(trk, NearCell$(trk, 0))
+            ENDIF
+            IF found[k] = now$ THEN GUI.POP_STYLE_COLOR(1)
+        NEXT k
+    NEXT group$
+    GUI.DUMMY(1, 4)
+    CancelButton("Done")
+ENDSUB
+
+SUB ChordChoice()
+    DIM k = 0
+    GUI.TEXT("Which half tones above the clicked note sound with it?")
+    FOR k = 1 TO 24
+        DIM at = FIND_IN_ARRAY(song{"own_chord"}, k)
+        IF k MOD 8 <> 1 THEN GUI.SAME_LINE
+        IF at >= 0 THEN GUI.PUSH_STYLE_COLOR(GUI.COL("BUTTON"), [214, 120, 30, 255])
+        IF GUI.BUTTON(STR$(k), 36 * ui, 28 * ui) THEN
+            Remember("chord")
+            DIM kept = []
+            DIM n = 0
+            FOR EACH n IN song{"own_chord"}
+                IF n <> k THEN PUSH(kept, n)
+            NEXT n
+            IF at < 0 THEN PUSH(kept, k)
+            song{"own_chord"} = SORT(kept)
+        ENDIF
+        IF at >= 0 THEN GUI.POP_STYLE_COLOR(1)
+    NEXT k
+    GUI.TEXT("Major 4 7, minor 3 7, seventh 10, octave 12")
+    CancelButton("Done")
+ENDSUB
+
+SUB HelpText()
+    DIM text$ = ""
+    FOR EACH text$ IN ["1. Choose a pattern (A to L) and click steps in the grid. Click a track's number to open it below.", _
+        "2. Click a track's name for another sound; shape it in the tab Sound.", _
+        "3. Put drums in with one click: Grooves. Write melody, bass or arpeggio: tab Change.", _
+        "4. Chords: tab Notes, choose a chord in place of Single note.", _
+        "5. Build the song below: Add puts the shown pattern behind the chosen place.", _
+        "6. Record: the pattern plays round and round while you play the piano into it.", _
+        "", _
+        "Space  play or stop the pattern          Enter  play or stop the song", _
+        "A W S E D F T G Y H U J K O L P  piano   Up, Down  an octave higher, lower", _
+        "1 to 9  pattern          Ctrl+Z  undo    Ctrl+Y  redo          Ctrl+S  save", _
+        "", _
+        "M silences a track, S lets only this one sound. The bar beside them shows its level.", _
+        "Accents, swing, sounds and effects are all in the saved file and in the exported program.", ""]
+        GUI.TEXT(text$)
+    NEXT text$
+ENDSUB
+
+' ---- the window ----
+
+' The largest whole factor at which the window fits the display (2 on 4K).
+FUNC UiScale()
+    IF on_web THEN RETURN 1
+    DIM shown = NONE
+    FOR EACH shown IN GFX.DISPLAYS()
+        IF shown{"primary"} THEN RETURN MAX([1, INT(MIN([shown{"w"} / WIN_W, (shown{"h"} - 80) / WIN_H]))])
+    NEXT shown
+    RETURN 1
+ENDFUNC
+
+SUB OpenWindow()
+    ui = UiScale()
+    SCREEN WIN_W, WIN_H, "jdBasic Music Editor", ui
+    IF on_web THEN MKDIR "/home/user"
+    SETFONT FontPath$(), 14
+    GUI.THEME "DARK"
+    ON "MOUSEDOWN" CALL OnDown@
+    ON "MOUSEMOVE" CALL OnMove@
+    ON "MOUSEUP" CALL OnUp@
+    ON "KEYDOWN" CALL OnKey@
+    ON "KEYUP" CALL OnKeyUp@
+    ON "QUIT" CALL OnQuit@
+    TRY
+        OpenSpeaker
+        SetupSound
+    CATCH
+        note$ = "No sound here: " + ERRMSG$
+    ENDTRY
+ENDSUB
+
+FUNC FontPath$()
+    IF on_web THEN RETURN "/jdbasic_default.ttf"
+    RETURN PATH.DIRNAME$(OS.SELF$()) + "/jdbasic_default.ttf"
+ENDFUNC
+
+SUB ShowFrame()
+    ReadInput
+    IF NOT running THEN EXITSUB
+    IF TYPEOF(wav) <> "NONE" THEN
+        WavPiece
+    ELSE
+        EndPreviews
+        ReadMeters
+    ENDIF
+    DrawTable
+    BarRows
+    TrackRows
+    TabRow
+    SWITCH tab$
+        CASE "Notes"
+            NotesTab
+        CASE "Accents"
+            LoudTab
+        CASE "Change"
+            ChangeTab
+        CASE "Sound"
+            SoundTab
+        CASE "Effects"
+            EffectsTab
+        CASE "Piano"
+            PianoTab
+    ENDSWITCH
+    SongStrip
+    Menus
+    SCREENFLIP
+ENDSUB
+
+SUB RunEditor()
+    OpenWindow
+    DO WHILE running
+        ShowFrame
+        SLEEP 5
+    LOOP
+    IF has_sound THEN SOUND.RESET
+    GFX.CLOSE
+ENDSUB
+
+' ---- start ----
+RunEditor

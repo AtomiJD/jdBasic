@@ -1,0 +1,74 @@
+<h2 id="optional-parameters">Optional parameters</h2>
+<p>A trailing parameter may carry a default, and a call that leaves it out
+gets that value. Builtins have always worked this way (<code>SUM(a)</code> and
+<code>SUM(a, axis)</code>, <code>PWM.SET(pin, hz)</code> with or without a duty), and this is
+the same thing for functions you write.</p>
+<pre><code class="language-basic">FUNC Greet(name$, greeting$ = &quot;Hello&quot;, mark$ = &quot;.&quot;)
+    RETURN greeting$ + &quot;, &quot; + name$ + mark$
+ENDFUNC
+
+PRINT Greet(&quot;world&quot;)                  ' Hello, world.
+PRINT Greet(&quot;world&quot;, &quot;Moin&quot;)          ' Moin, world.
+PRINT Greet(&quot;world&quot;, &quot;Moin&quot;, &quot;!&quot;)     ' Moin, world!
+</code></pre>
+<p>Two rules:</p>
+<ul>
+<li><strong>Optional parameters come last.</strong> Arguments are matched left to right,
+so a required parameter after an optional one could never be reached.
+The parser refuses it.</li>
+<li><strong>A default is a literal</strong>: a number, a string, <code>TRUE</code> or <code>FALSE</code>.
+Anything else would need a scope to be evaluated in, and a function is
+declared before any scope exists. <code>NONE</code> is not among them, because it
+is not a literal either: it reads as absent only because an undeclared
+name does, which the interpreter allows and <code>-c</code> refuses. For a
+computed default, pick a value the caller would never pass and decide
+in the body:</li>
+</ul>
+<pre><code class="language-basic">FUNC Open(path$, mode$ = &quot;&quot;)
+    IF mode$ = &quot;&quot; THEN mode$ = DefaultMode$()
+    ...
+ENDFUNC
+</code></pre>
+<p><code>SUB</code> takes them the same way. Lambdas do not: their parameter list is a
+bare list of names with no room to write one.</p>
+<p>A call through a function reference is a call like any other: <code>t(&quot;x&quot;)</code>
+after <code>t = Greet@</code>, a <code>VARIANT</code> parameter called inside another <code>FUNC</code>,
+and a builtin that calls back with fewer arguments than the function
+declares (<code>SELECT(Scale@, arr)</code>, <code>FILTER</code>, <code>REDUCE</code>, <code>TAKE_WHILE</code>,
+<code>DROP_WHILE</code>, <code>OUTER</code>, <code>AGG</code>) all
+give the parameters they leave out their defaults, in both backends.</p>
+<p>A wrong argument count names the range it wanted:</p>
+<pre><code>Function 'Greet' expects 1 to 3 args, got 4
+</code></pre>
+<p><strong><code>STATIC DIM name [AS type] [= initializer]</code></strong> (inside FUNC/SUB only)</p>
+<pre><code class="language-basic">FUNC counter() AS INTEGER
+    STATIC DIM n AS INTEGER = 0     ' init runs once on first call
+    n = n + 1
+    RETURN n
+ENDFUNC
+
+PRINT counter()    ' 1
+PRINT counter()    ' 2
+PRINT counter()    ' 3
+</code></pre>
+<ul>
+<li>Allowed types: <code>INTEGER</code>/<code>LONG</code>, <code>DOUBLE</code>/<code>SINGLE</code>, <code>STRING</code>, <code>BOOLEAN</code>,
+<code>ARRAY</code>, <code>MAP</code>, plus the usual integer aliases. Initializer can be any
+expression: literals, calls, array/map literals.</li>
+<li>Recursion shares the slot. A <code>STATIC DIM hits = 0</code> increment in a
+recursive <code>FUNC</code> accumulates across every depth in one call chain and
+persists into the next call.</li>
+<li>Cross-module: a <code>STATIC DIM</code> in a module's exported function resolves
+to the same slot regardless of which file calls it (storage is keyed
+on the function identity, not the call site).</li>
+<li>Top-level <code>STATIC DIM</code> is a parse error; STATIC has meaning only
+inside a function body.</li>
+<li>Recursive <code>STATIC</code> initializer (the init expression calls back into the
+enclosing function): the guard is set <strong>before</strong> the initializer runs,
+so the inner call sees a default-zero slot rather than re-entering the
+init block. Don't write initializers that depend on a fully-resolved
+STATIC slot of the same function.</li>
+<li><code>STATIC</code> slots are private to their function. They are not reactive
+(<code>REACT</code> does not track them) and they aren't currently persisted by
+<code>SAVEWS</code> / <code>LOADWS</code>. A workspace reload starts every static fresh.</li>
+</ul>

@@ -40,7 +40,7 @@ CORE="src/lexer.cpp src/parser.cpp src/compiler.cpp src/vm.cpp src/vm_builtins_m
       src/console.cpp src/editor.cpp src/dap.cpp src/ffi.cpp src/sound.cpp \
       src/audio_fx.cpp src/audio_io.cpp src/midi.cpp \
       src/gui.cpp src/ai.cpp src/llm.cpp src/channels.cpp src/file_streams.cpp \
-      src/numerics.cpp src/screencap.cpp src/image_meta.cpp src/pybridge.cpp src/wasm_net.cpp"
+      src/numerics.cpp src/screencap.cpp src/image_meta.cpp src/pybridge.cpp src/wasm_net.cpp src/wasm_host.cpp"
 GFX="src/graphics.cpp src/sprites.cpp src/tiledmap.cpp"
 IMGUI="libs/imgui/imgui.cpp libs/imgui/imgui_draw.cpp \
        libs/imgui/imgui_tables.cpp libs/imgui/imgui_widgets.cpp \
@@ -111,7 +111,7 @@ if [ -d wasm/programs ]; then
     for d in wasm/programs/*.jdb; do
         [ -f "$d" ] && EMBED="$EMBED --embed-file $d@/$(basename "$d")"
     done
-    for d in wasm/programs/*/*.jdb; do
+    for d in wasm/programs/*/*.jdb wasm/programs/*/*.png wasm/programs/*/*.json; do
         [ -f "$d" ] && EMBED="$EMBED --embed-file $d@/$(basename "$(dirname "$d")")/$(basename "$d")"
     done
 fi
@@ -145,8 +145,29 @@ BNUM=0
 [ -f build_number.txt ] && BNUM=$(tr -d '\r\n' < build_number.txt)
 BDATE=$(date +%Y-%m-%d)
 
-emcc $CXXFLAGS $EMFLAGS \
-  -DJDBASIC_BUILD_NUM="\"$BNUM\"" -DJDBASIC_BUILD_DATE="\"$BDATE\"" \
-  $CORE $GFX $SCENE $IMGUI $SQL $ENTRY "$OUT/sqlite3.o" $IMG_OBJ $STUB_OBJ \
+# Every C++ source compiles into its own object, JOBS at a time. An object is
+# built again when its source, a header or the flags are newer.
+JOBS="${JOBS:-24}"
+# emcc and wasm-opt take every core at link time unless told otherwise.
+export EMCC_CORES="$JOBS" BINARYEN_CORES="$JOBS"
+OBJDIR="$OUT/obj"
+mkdir -p "$OBJDIR"
+FLAGS_NOW="$CXXFLAGS -DJDBASIC_BUILD_NUM=\"$BNUM\" -DJDBASIC_BUILD_DATE=\"$BDATE\""
+[ "$(cat "$OBJDIR/flags.txt" 2>/dev/null)" = "$FLAGS_NOW" ] || echo "$FLAGS_NOW" > "$OBJDIR/flags.txt"
+NEWEST_H=$(find src libs/imgui bridges -name '*.h' -printf '%T@ %p\n' 2>/dev/null | sort -n | tail -1 | cut -d' ' -f2-)
+CPP_OBJ=""
+TODO=""
+for s in $CORE $GFX $SCENE $IMGUI $SQL $ENTRY; do
+    o="$OBJDIR/$(echo "${s%.cpp}" | tr '/' '_').o"
+    CPP_OBJ="$CPP_OBJ $o"
+    if [ ! -f "$o" ] || [ "$s" -nt "$o" ] || [ "$OBJDIR/flags.txt" -nt "$o" ] || [ "$NEWEST_H" -nt "$o" ]; then
+        TODO="$TODO$s $o
+"
+    fi
+done
+export CXXFLAGS BNUM BDATE
+printf '%s' "$TODO" | xargs -r -P "$JOBS" -L 1 sh -c 'emcc $CXXFLAGS -DJDBASIC_BUILD_NUM="\"$BNUM\"" -DJDBASIC_BUILD_DATE="\"$BDATE\"" -c "$0" -o "$1.tmp" && mv "$1.tmp" "$1"'
+
+emcc $OPT $PORTS $EMFLAGS $CPP_OBJ "$OUT/sqlite3.o" $IMG_OBJ $STUB_OBJ \
   -o "$OUT/jdbasic.js"
 echo "BUILD OK: $OUT/jdbasic.{js,wasm} (Build $BNUM, $BDATE, factory: createJdBasic)"

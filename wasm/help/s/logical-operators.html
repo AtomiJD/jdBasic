@@ -1,0 +1,16 @@
+<h3 id="logical-operators">Logical Operators</h3>
+<p>These operators are used in conditional logic, such as IF statements.</p>
+<p><strong><code>AND</code></strong>:, <strong><code>OR</code></strong>:, <strong><code>XOR</code></strong>:: Standard logical operators. They evaluate both sides of the expression and support element-wise operations on arrays.</p>
+<p><strong><code>ANDALSO</code></strong>:: A short-circuiting version of AND. If the left side is FALSE, the right side is never evaluated. This is safer for chained conditions.</p>
+<p><strong><code>ORELSE</code></strong>:: A short-circuiting version of OR. If the left side is TRUE, the right side is never evaluated.</p>
+<pre><code class="language-basic">' This is safe because the second part is never run if MyMap is NULL
+IF MyMap &lt;&gt; NULL ANDALSO MAP.EXISTS(MyMap, &quot;key&quot;) THEN ...
+</code></pre>
+<p><strong><code>IN</code></strong>: Evaluates if the left hand value exists in the right hand expression.</p>
+<pre><code class="language-basic">DIM MyMap As MAP 
+MyMap = {&quot;name&quot;: &quot;jd&quot;, &quot;value&quot;: 100}
+IF &quot;Lall&quot; IN MyMap THEN PRINT &quot;Key exists!&quot;
+
+MyArray = [10, 20, 30]
+IF 20 IN MyArray THEN PRINT &quot;Value exists!&quot;
+</code></pre>

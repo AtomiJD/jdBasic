@@ -1,0 +1,54 @@
+<h4 id="sprites">Sprites</h4>
+<p>A sprite is a drawable image handle. Load one from a file or create a blank
+texture; the returned <code>sprite_id</code> is what every other <code>SPRITE.*</code> call expects.</p>
+<p><strong>Loading &amp; creation</strong></p>
+<ul>
+<li><strong><code id="n-SPRITE.LOAD">SPRITE.LOAD(&quot;filename.png&quot;[, frame_w, frame_h]) -&gt; sprite_id</code></strong>: Loads a sprite image, optionally as a spritesheet with the given frame size, and returns its sprite id.</li>
+<li><strong><code id="n-SPRITE.CREATE">SPRITE.CREATE(w, h) -&gt; sprite_id</code></strong>: Allocates a new transparent sprite texture (<code>w</code>, <code>h</code> in <code>1..4096</code>) and returns its sprite id. Fill it with <code>SPRITE.SETPIXEL</code> / <code>SPRITE.SETBUFFER</code>, then optionally <code>SPRITE.SAVE</code>.</li>
+<li><strong><code id="n-SPRITE.DELETE">SPRITE.DELETE(id)</code></strong>: Removes a sprite instance.</li>
+<li><strong><code id="n-SPRITE.SETPIXEL">SPRITE.SETPIXEL(id, x, y, r, g, b, a)</code></strong>: Writes one RGBA pixel into a <code>SPRITE.CREATE</code>'d sprite (components 0-255). Uploads the texture after each write; use <code>SPRITE.SETBUFFER</code> for bulk fills.</li>
+<li><strong><code id="n-SPRITE.SETBUFFER">SPRITE.SETBUFFER(id, rgba_array)</code></strong>: Bulk RGBA-fill from a flat array of length <code>width * height * 4</code>. Length mismatch raises an error; values are clamped to 0-255. This is the fast path (and the one Claude uses when generating sprites via MCP).</li>
+<li><strong><code id="n-SPRITE.SAVE">SPRITE.SAVE(id, path$)</code></strong>: Writes a <code>SPRITE.CREATE</code>'d sprite's RGBA buffer to a PNG. For <code>SPRITE.LOAD</code>'d images use <code>GFX.SAVE_IMAGE</code> instead.</li>
+</ul>
+<p><strong>Position &amp; transform</strong></p>
+<ul>
+<li><strong><code id="n-SPRITE.POS">SPRITE.POS(id, x, y)</code></strong> / <strong><code id="n-SPRITE.MOVE">SPRITE.MOVE(id, x, y)</code></strong>: Sets the absolute position of a sprite.</li>
+<li><strong><code id="n-SPRITE.GET_X">SPRITE.GET_X(id)</code></strong> / <strong><code id="n-SPRITE.GET_Y">SPRITE.GET_Y(id)</code></strong>: Returns the X or Y coordinate of a sprite.</li>
+<li><strong><code id="n-SPRITE.WIDTH">SPRITE.WIDTH(id) -&gt; number</code></strong> / <strong><code id="n-SPRITE.HEIGHT">SPRITE.HEIGHT(id) -&gt; number</code></strong>: Returns the scaled pixel size of a sprite.</li>
+<li><strong><code id="n-SPRITE.SCALE">SPRITE.SCALE(id, scale_x, [scale_y])</code></strong>: Sets the sprite scale; <code>scale_y</code> defaults to <code>scale_x</code>.</li>
+<li><strong><code id="n-SPRITE.ROTATE">SPRITE.ROTATE(id, angle)</code></strong>: Sets the rotation angle in degrees.</li>
+<li><strong><code id="n-SPRITE.SET_ORIGIN">SPRITE.SET_ORIGIN(id, origin_x, origin_y)</code></strong>: Sets the rotation/scale origin point.</li>
+<li><strong><code id="n-SPRITE.FLIP">SPRITE.FLIP(id, flip_h, [flip_v])</code></strong>: Sets the horizontal (and optional vertical) mirror state.</li>
+<li><strong><code id="n-SPRITE.ALPHA">SPRITE.ALPHA(id, alpha)</code></strong>: Sets the per-sprite transparency (0-255).</li>
+<li><strong><code id="n-SPRITE.VISIBLE">SPRITE.VISIBLE(id, visible)</code></strong>: Sets whether the sprite is drawn.</li>
+<li><strong><code id="n-SPRITE.ZORDER">SPRITE.ZORDER(id, z)</code></strong>: Sets the draw order used by <code>SPRITE.DRAW_ALL</code>.</li>
+</ul>
+<p><strong>Animation</strong></p>
+<ul>
+<li><strong><code id="n-SPRITE.ANIM">SPRITE.ANIM(id, name$, frames_array, fps, [loop])</code></strong>: Defines a named animation clip from an array of frame indices played at <code>fps</code>. <code>loop</code> defaults to <code>TRUE</code>.</li>
+<li><strong><code id="n-SPRITE.PLAY">SPRITE.PLAY(id, name$)</code></strong>: Starts playing a named clip (errors if the clip is unknown).</li>
+<li><strong><code id="n-SPRITE.STOP">SPRITE.STOP(id)</code></strong>: Stops the current animation playback.</li>
+<li><strong><code id="n-SPRITE.FRAME">SPRITE.FRAME(id, frame_index)</code></strong>: Sets a fixed frame, stopping any playing animation.</li>
+<li><strong><code id="n-SPRITE.PLAYING">SPRITE.PLAYING(id) -&gt; boolean</code></strong>: Returns <code>TRUE</code> while an animation is playing.</li>
+</ul>
+<p><strong>Velocity &amp; simple physics</strong></p>
+<ul>
+<li><strong><code id="n-SPRITE.VELOCITY">SPRITE.VELOCITY(id, vx, vy)</code></strong>: Sets the velocity in pixels per second. <code>SPRITE.UPDATE</code> advances the position.</li>
+<li><strong><code id="n-SPRITE.GET_VX">SPRITE.GET_VX(id)</code></strong> / <strong><code id="n-SPRITE.GET_VY">SPRITE.GET_VY(id)</code></strong>: Reads back the current velocity.</li>
+<li><strong><code id="n-SPRITE.GRAVITY">SPRITE.GRAVITY(id, gravity)</code></strong>: Sets a per-second vertical gravity acceleration applied during <code>SPRITE.UPDATE</code>.</li>
+<li><strong><code id="n-SPRITE.LAND">SPRITE.LAND(id, ground_y)</code></strong>: Snaps a falling sprite to rest on a ground y-line, zeroing vertical velocity and flagging it on-ground.</li>
+<li><strong><code id="n-SPRITE.ON_GROUND">SPRITE.ON_GROUND(id) -&gt; boolean</code></strong>: Returns <code>TRUE</code> if <code>SPRITE.LAND</code> flagged the sprite as grounded.</li>
+<li><strong><code id="n-SPRITE.UPDATE">SPRITE.UPDATE()</code></strong>: Advances the positions and animations of all sprites from their velocities (and gravity). Takes no arguments: the time step is the real time since the previous call (1/60 s on the first call), capped at 0.1 s so a pause does not make sprites jump.</li>
+</ul>
+<p><strong>Drawing</strong></p>
+<ul>
+<li><strong><code id="n-SPRITE.DRAW">SPRITE.DRAW(id)</code></strong>: Draws a single sprite if visible.</li>
+<li><strong><code id="n-SPRITE.DRAW_ALL">SPRITE.DRAW_ALL([world_x, world_y])</code></strong>: Draws all active sprites in z-order, optionally offset by a camera/world position.</li>
+</ul>
+<p><strong>Collision</strong></p>
+<ul>
+<li><strong><code id="n-SPRITE.COLLISION">SPRITE.COLLISION(id1, id2) -&gt; boolean</code></strong>: Returns <code>TRUE</code> if two sprites' bounding boxes overlap.</li>
+<li><strong><code id="n-SPRITE.GROUP">SPRITE.GROUP(id, group_name$)</code></strong>: Assigns a sprite to a named collision group.</li>
+<li><strong><code id="n-SPRITE.COLLISIONS">SPRITE.COLLISIONS(group1$, group2$) -&gt; array</code></strong>: Returns all colliding pairs between two groups as <code>[[id_a, id_b], ...]</code>.</li>
+<li><strong><code id="n-SPRITE.COLLISION_FIRST">SPRITE.COLLISION_FIRST(id, group$) -&gt; number</code></strong>: Returns the id of the first sprite in <code>group$</code> overlapping <code>id</code>, or <code>-1</code>.</li>
+</ul>

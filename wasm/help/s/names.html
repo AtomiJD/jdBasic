@@ -1,0 +1,7 @@
+<h3 id="names">Names</h3>
+<p>A <code>FUNC</code> or <code>SUB</code> may not take the name of a builtin. All three paths refuse it
+with the same message:</p>
+<pre><code>FUNC FILTER collides with the builtin function FILTER - choose another name
+</code></pre>
+<p><code>--lint</code> reports it without running, which is the cheapest way to find out.
+Identifiers are case-insensitive, so <code>filter</code> collides too.</p>
