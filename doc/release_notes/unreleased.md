@@ -41,6 +41,14 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
 
 ## Fixed
 
+- **Compiled: handed texts no longer leak at six more places** (#1792): a
+  text a FUNC made for its caller is let go when it is handed to `IIF`, to a
+  TYPE method, to a call through a function variable, to `??` in the RETURN
+  of a STRING FUNC, to an array literal with a VARIANT cell, or to `APPEND`
+  into an array that owns its texts (130-260 bytes per call before).
+  `a = APPEND(a, f())` on an array that does not own its texts still keeps
+  the text; that needs texts that carry their owner (#1511).
+
 - **A compiled ASYNC FUNC refuses the program's thread builtins** (#1820):
   windows and screen, `CLS`, `INKEY$`, `WAITKEY$`, GFX, SCENE, TAPE, GUI,
   forms and dialogs, sound and MIDI, COM, Python and `HTTP.SERVER.START`

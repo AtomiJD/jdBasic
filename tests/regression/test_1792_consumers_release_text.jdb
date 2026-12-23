@@ -1,0 +1,299 @@
+' A text a FUNC makes for its caller is let go of by the consumer it is
+' handed to: IIF (the arm it answers and the arm it drops), an argument of a
+' TYPE method, an argument of a call through a function variable, `??` in
+' the RETURN of a STRING FUNC, an array literal with a cell of a VARIANT
+' answer, and APPEND into a variable whose array owns its texts. The text is
+' made by a FUNC AS STRING that always makes it and by a FUNC AS VARIANT
+' whose RETURN waits for FINALLY. A method or a FUNC that keeps its
+' parameter keeps the text. Each consumer runs 3 x 4000 times and the heap
+' stays flat (not checked under JDB_RC_POISON, which keeps what it frees);
+' the values are read back after the calls.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+TYPE Holder
+    seen AS INTEGER
+    SUB Take(t AS STRING)
+        THIS.seen = THIS.seen + LEN(t)
+    ENDSUB
+    SUB TakeAny(t AS VARIANT)
+        THIS.seen = THIS.seen + 1
+    ENDSUB
+    SUB Grow(t AS STRING)
+        t = t + "x"
+        THIS.seen = THIS.seen + LEN(t)
+    ENDSUB
+    FUNC Measure(t AS STRING) AS INTEGER
+        RETURN LEN(t)
+    ENDFUNC
+ENDTYPE
+
+TYPE Keeper
+    kept AS STRING
+    SUB Take(t AS STRING)
+        THIS.kept = t
+    ENDSUB
+    SUB Hold(t AS STRING)
+        THIS.kept = t
+    ENDSUB
+ENDTYPE
+
+DIM big AS STRING = REPEAT$("abcdefgh", 16)
+DIM gv AS VARIANT = NONE
+DIM held AS VARIANT = "held"
+DIM g_fin AS INTEGER = 0
+DIM g_kept AS STRING = ""
+DIM sink AS INTEGER = 0
+
+FUNC SFresh() AS STRING
+    RETURN big + "!"
+ENDFUNC
+
+FUNC VFin() AS VARIANT
+    TRY
+        RETURN big + "?"
+    FINALLY
+        g_fin = g_fin + 1
+    ENDTRY
+ENDFUNC
+
+FUNC TakeStr(t AS STRING) AS INTEGER
+    RETURN LEN(t)
+ENDFUNC
+
+FUNC TakeVar(t AS VARIANT) AS INTEGER
+    RETURN 1
+ENDFUNC
+
+FUNC KeepStr(t AS STRING) AS INTEGER
+    g_kept = t
+    RETURN LEN(t)
+ENDFUNC
+
+FUNC GrowF(t AS STRING) AS INTEGER
+    t = t + "y"
+    RETURN LEN(t)
+ENDFUNC
+
+FUNC Shout(t AS STRING) AS STRING
+    RETURN t + "!"
+ENDFUNC
+
+FUNC CoalesceS(v AS VARIANT) AS STRING
+    RETURN v ?? SFresh()
+ENDFUNC
+
+FUNC CoalesceV(v AS VARIANT) AS STRING
+    RETURN v ?? VFin()
+ENDFUNC
+
+FUNC PickInFunc(flag AS BOOLEAN) AS STRING
+    DIM r AS STRING = IIF(flag, SFresh(), "no")
+    RETURN r
+ENDFUNC
+
+SUB TakeThrough(hh AS Holder, t AS STRING)
+    hh.Take(t)
+    hh.Take(SFresh())
+ENDSUB
+
+' ---- values ----
+
+DIM t AS STRING = ""
+DIM v AS VARIANT = 0
+DIM a AS ARRAY = []
+DIM i AS INTEGER = 0
+DIM h AS Holder
+DIM k AS Keeper
+DIM fn AS VARIANT = TakeStr@
+DIM fk AS VARIANT = KeepStr@
+DIM fs AS VARIANT = Shout@
+DIM lam AS VARIANT = LAMBDA x -> LEN(x)
+
+FOR i = 1 TO 50
+    t = IIF(i > 0, SFresh(), "x")
+NEXT i
+Check(t = big + "!", "IIF answers the made arm")
+t = IIF(i < 0, SFresh(), "x")
+Check(t = "x", "IIF answers the literal arm and drops the made one")
+t = IIF(i > 0, SFresh(), VFin())
+Check(t = big + "!", "IIF of two made arms answers the first")
+t = IIF(i < 0, SFresh(), VFin())
+Check(t = big + "?", "IIF of two made arms answers the second")
+v = IIF(i > 0, VFin(), 5)
+Check(v = big + "?", "IIF of a VARIANT text and a number into a VARIANT")
+v = IIF(i < 0, VFin(), 5)
+Check(v = 5, "IIF of a VARIANT text and a number answers the number")
+v = IIF(held, SFresh(), "y")
+Check(v = big + "!", "IIF with a VARIANT condition answers the made arm")
+Check(LEN(IIF(i > 0, SFresh(), "x")) = 129, "IIF read by LEN")
+Check(PickInFunc(TRUE) = big + "!" ANDALSO PickInFunc(FALSE) = "no", "IIF inside a FUNC")
+
+h.seen = 0
+h.Take(SFresh())
+h.Take(VFin())
+h.TakeAny(SFresh())
+h.TakeAny(VFin())
+Check(h.seen = 260, "a method takes made texts: " + STR$(h.seen))
+Check(h.Measure(SFresh()) = 129 ANDALSO h.Measure(VFin()) = 129, "a method FUNC reads made texts")
+h.seen = 0
+FOR i = 1 TO 30
+    h.Grow(SFresh())
+NEXT i
+Check(h.seen = 30 * 130, "a method that writes its parameter: " + STR$(h.seen))
+h.seen = 0
+TakeThrough(h, SFresh())
+Check(h.seen = 258, "a method called in a SUB through a parameter: " + STR$(h.seen))
+k.Hold(SFresh())
+Check(k.kept = big + "!", "a method that keeps its parameter keeps the text")
+k.Take(VFin())
+FOR i = 1 TO 20
+    h.Take(SFresh())
+NEXT i
+Check(k.kept = big + "?", "a method that keeps its parameter keeps the VARIANT text")
+
+sink = 0
+sink = sink + fn(SFresh()) + fn(VFin())
+Check(sink = 258, "a call through a function variable reads made texts: " + STR$(sink))
+sink = fk(SFresh())
+FOR i = 1 TO 20
+    sink = fn(SFresh())
+NEXT i
+Check(g_kept = big + "!", "a FUNC called through a variable that keeps its parameter keeps the text")
+Check(fs(SFresh()) = big + "!!", "a FUNC called through a variable answers from a made text")
+DIM fg AS VARIANT = GrowF@
+sink = 0
+FOR i = 1 TO 30
+    sink = sink + fg(SFresh())
+NEXT i
+Check(sink = 30 * 130, "a FUNC called through a variable that writes its parameter: " + STR$(sink))
+Check(fn(fs(SFresh())) = 130, "a call through a variable of a made answer of another")
+Check(lam(SFresh()) = 129, "a lambda in a variable reads a made text")
+Check(JOIN(SELECT(Shout@, ["a", "b"]), ",") = "a!,b!", "a reference in SELECT after calls through a variable")
+
+Check(CoalesceS(gv) = big + "!", "?? in a RETURN answers the made side")
+Check(CoalesceS(held) = "held", "?? in a RETURN answers the held side")
+Check(CoalesceV(gv) = big + "?", "?? in a RETURN answers the VARIANT side")
+Check(LEN(CoalesceS(gv) + CoalesceS(held)) = 133, "?? answers joined")
+
+a = [VFin(), VFin()]
+Check(a[0] = big + "?" ANDALSO a[1] = big + "?", "array literal of VARIANT texts")
+DIM bag AS MAP = {"k": "lent"}
+a = [bag{"k"}, VFin(), 1]
+bag{"k"} = "changed"
+Check(a[0] = "lent" ANDALSO a[1] = big + "?" ANDALSO a[2] = 1, "array literal of a map value, a VARIANT text and a number")
+
+DIM start_cells AS ARRAY = ["q"]
+DIM grown AS ARRAY = []
+grown = APPEND(start_cells, SFresh())
+Check(LEN(grown) = 2 ANDALSO grown[0] = "q" ANDALSO grown[1] = big + "!", "APPEND of a made text to an array")
+grown = APPEND(start_cells, VFin())
+Check(grown[1] = big + "?" ANDALSO LEN(start_cells) = 1, "APPEND of a VARIANT text to an array")
+
+' ---- heap stays flat ----
+
+DIM heap_marks AS ARRAY = []
+DIM poison AS BOOLEAN = GETENV$("JDB_RC_POISON") <> ""
+
+SUB HeapCheck(label AS STRING)
+    DIM grew AS INTEGER = heap_marks[2] - heap_marks[0]
+    IF poison THEN grew = 0
+    Check(grew < 100000, label + ": heap grew " + STR$(grew))
+ENDSUB
+
+SUB IifRounds(n AS INTEGER)
+    DIM j AS INTEGER
+    DIM s AS STRING
+    DIM x AS VARIANT
+    FOR j = 1 TO n
+        s = IIF(j > 0, SFresh(), "x")
+        s = IIF(j < 0, VFin(), "x")
+        s = IIF(j > 0, SFresh(), SFresh())
+        x = IIF(j > 0, VFin(), 5)
+        sink = sink + LEN(IIF(j < 0, SFresh(), "x"))
+    NEXT j
+ENDSUB
+
+SUB MethodRounds(n AS INTEGER)
+    DIM j AS INTEGER
+    DIM hh AS Holder
+    FOR j = 1 TO n
+        hh.Take(SFresh())
+        hh.Take(VFin())
+        hh.TakeAny(SFresh())
+        hh.TakeAny(VFin())
+        sink = sink + hh.Measure(SFresh())
+    NEXT j
+ENDSUB
+
+SUB FnVarRounds(n AS INTEGER)
+    DIM j AS INTEGER
+    DIM f1 AS VARIANT = TakeStr@
+    DIM f2 AS VARIANT = TakeVar@
+    FOR j = 1 TO n
+        sink = sink + f1(SFresh()) + f1(VFin())
+        sink = sink + f2(SFresh()) + f2(VFin())
+    NEXT j
+ENDSUB
+
+SUB CoalesceRounds(n AS INTEGER)
+    DIM j AS INTEGER
+    DIM s AS STRING
+    FOR j = 1 TO n
+        s = CoalesceS(gv)
+        s = CoalesceV(gv)
+        s = CoalesceS(held)
+    NEXT j
+ENDSUB
+
+SUB LiteralRounds(n AS INTEGER)
+    DIM j AS INTEGER
+    DIM la AS ARRAY
+    FOR j = 1 TO n
+        la = [VFin(), VFin()]
+        la = [VFin(), 1]
+    NEXT j
+ENDSUB
+
+SUB AppendRounds(n AS INTEGER)
+    DIM j AS INTEGER
+    DIM pa AS ARRAY = []
+    DIM first_cells AS ARRAY = [1]
+    FOR j = 1 TO n
+        pa = APPEND(first_cells, SFresh())
+        pa = APPEND(first_cells, VFin())
+    NEXT j
+ENDSUB
+
+DIM which AS INTEGER = 0
+DIM names AS ARRAY = ["IIF", "TYPE method argument", "call through a function variable", "?? in a RETURN", "array literal of VARIANT texts", "APPEND into an owner"]
+DIM round_no AS INTEGER = 0
+FOR which = 0 TO 5
+    heap_marks = []
+    FOR round_no = 1 TO 3
+        SWITCH which
+            CASE 0 : IifRounds(4000)
+            CASE 1 : MethodRounds(4000)
+            CASE 2 : FnVarRounds(4000)
+            CASE 3 : CoalesceRounds(4000)
+            CASE 4 : LiteralRounds(4000)
+            CASE 5 : AppendRounds(4000)
+        ENDSWITCH
+        heap_marks = APPEND(heap_marks, SYS.HEAP())
+    NEXT round_no
+    HeapCheck(names[which])
+NEXT which
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

@@ -5922,6 +5922,18 @@ extern "C" void jdb_rc_take_cells(int64_t bits) {
     e->owns_cells = 1;
 }
 
+// As jdb_rc_take_cells, for an answer one of whose cells holds `handed`, a
+// text made for the call that built it: once every text cell is the array's
+// own copy, the text goes. An array that takes no copies keeps it.
+extern "C" void jdb_rc_take_cells_handed(int64_t bits, char* handed) {
+    if (!handed) { jdb_rc_take_cells(bits); return; }
+    if (!g_rc.cap || !rc_ready()) return;
+    RcEntry* e = rc_find((uintptr_t)bits);
+    if (!e || e->kind != JD_TAG_ARR || e->owns_cells) return;
+    jdb_rc_take_cells(bits);
+    jdb_str_drop(handed);
+}
+
 // A RETURN says how the receiver of its array may take the texts in it:
 // 1 they were made for it, 2 they are another array's and are copied, 3 as 1
 // with the rows of a table, 4 as 1 for a whole tree. 0 takes none.
