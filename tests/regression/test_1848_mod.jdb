@@ -1,0 +1,15 @@
+' test_1848_mod.jdb - helper of test_1848_cell_ref_array_arg.jdb: a module
+' FUNC that calls a function reference read from an array cell with an
+' array argument.
+EXPORT MODULE TEST_1848_MOD
+
+FUNC Summed(a AS ARRAY) AS INTEGER
+    RETURN SUM(a)
+ENDFUNC
+
+EXPORT FUNC SUM_VIA_CELL(a AS ARRAY) AS INTEGER
+    DIM cells AS ARRAY = [Summed@]
+    DIM f AS VARIANT
+    f = cells[0]
+    RETURN f(a)
+ENDFUNC

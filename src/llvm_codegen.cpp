@@ -21713,7 +21713,54 @@ LLVMValueRef LLVMCodegen::build_compiled_call_wrapper(const std::string& fn_name
                 inner.push_back(as_ptr);
                 break;
             }
-            case JD_TAG_STR: case JD_TAG_ARR: case JD_TAG_FUNCREF:
+            case JD_TAG_ARR: {
+                // An array that came across as a VM value is rebuilt here as
+                // a native tree and counted like the map above. A native
+                // array is taken as it is; any other kind holds no array, its
+                // bits are never read as one, and the FUNC gets an empty
+                // array of its own.
+                auto* conv = get_runtime_func("__jdrt_handle_to_container");
+                LLVMValueRef hg = LLVMGetNamedGlobal(module, "__jdrt_handle");
+                LLVMValueRef as_ptr = LLVMBuildIntToPtr(builder, bits, i8_ptr_type, "cfn_ptr");
+                if (conv && hg) {
+                    LLVMValueRef is_handle = LLVMBuildICmp(builder, LLVMIntEQ, tag,
+                        LLVMConstInt(i32_type, JD_TAG_VM_HANDLE, 0), "cfn_ishandle");
+                    LLVMValueRef is_native = LLVMBuildICmp(builder, LLVMIntEQ, tag,
+                        LLVMConstInt(i32_type, JD_TAG_ARR, 0), "cfn_isarr");
+                    LLVMBasicBlockRef bb_vm = LLVMAppendBasicBlock(current_fn, "cfn.unbox_arr");
+                    LLVMBasicBlockRef bb_chk = LLVMAppendBasicBlock(current_fn, "cfn.chk_arr");
+                    LLVMBasicBlockRef bb_empty = LLVMAppendBasicBlock(current_fn, "cfn.empty_arr");
+                    LLVMBasicBlockRef bb_go = LLVMAppendBasicBlock(current_fn, "cfn.arr");
+                    LLVMBuildCondBr(builder, is_handle, bb_vm, bb_chk);
+                    LLVMPositionBuilderAtEnd(builder, bb_vm);
+                    LLVMValueRef rt = LLVMBuildLoad2(builder, i8_ptr_type, hg, "rt");
+                    LLVMValueRef cargs[] = { rt, bits, LLVMConstInt(i32_type, 0, 0) };
+                    LLVMValueRef built = LLVMBuildCall2(builder, conv->fn_type, conv->fn,
+                                                        cargs, 3, "cfn_unbox_arr");
+                    built = rc_tree_born(built, JD_TAG_ARR);
+                    LLVMBasicBlockRef bb_vm_end = LLVMGetInsertBlock(builder);
+                    LLVMBuildBr(builder, bb_go);
+                    LLVMPositionBuilderAtEnd(builder, bb_chk);
+                    LLVMBuildCondBr(builder, is_native, bb_go, bb_empty);
+                    LLVMPositionBuilderAtEnd(builder, bb_empty);
+                    auto& anew = runtime_funcs["__array_new"];
+                    LLVMValueRef zero = LLVMConstInt(i64_type, 0, 0);
+                    LLVMValueRef empty = LLVMBuildCall2(builder, anew.fn_type, anew.fn,
+                                                        &zero, 1, "cfn_empty_arr");
+                    empty = rc_born(empty, JD_TAG_ARR);
+                    LLVMBasicBlockRef bb_empty_end = LLVMGetInsertBlock(builder);
+                    LLVMBuildBr(builder, bb_go);
+                    LLVMPositionBuilderAtEnd(builder, bb_go);
+                    LLVMValueRef phi = LLVMBuildPhi(builder, i8_ptr_type, "cfn_arr");
+                    LLVMValueRef vals[] = { built, as_ptr, empty };
+                    LLVMBasicBlockRef from[] = { bb_vm_end, bb_chk, bb_empty_end };
+                    LLVMAddIncoming(phi, vals, from, 3);
+                    as_ptr = phi;
+                }
+                inner.push_back(as_ptr);
+                break;
+            }
+            case JD_TAG_STR: case JD_TAG_FUNCREF:
                 inner.push_back(LLVMBuildIntToPtr(builder, bits, i8_ptr_type, "cfn_ptr"));
                 break;
             default: {

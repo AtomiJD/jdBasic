@@ -1,0 +1,158 @@
+' A function reference read from an array cell into a VARIANT and called
+' with an ARRAY or a MAP argument reaches the FUNC with that container,
+' in an expression, inside a FUNC and a SUB, through a parameter and in a
+' module.
+OPTION "EXPLICIT"
+IMPORT TEST_1848_MOD
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+FUNC Grow(m AS MAP, a AS ARRAY) AS INTEGER
+    RETURN MAP.SIZE(m) + LEN(a)
+ENDFUNC
+
+FUNC Cells(a AS ARRAY) AS INTEGER
+    RETURN LEN(a)
+ENDFUNC
+
+FUNC FirstText(a AS ARRAY) AS STRING
+    RETURN a[0]
+ENDFUNC
+
+FUNC Doubled(a AS ARRAY) AS ARRAY
+    RETURN a * 2
+ENDFUNC
+
+FUNC InnerLen(a AS ARRAY) AS INTEGER
+    RETURN LEN(a[1])
+ENDFUNC
+
+FUNC Keys(m AS MAP) AS INTEGER
+    RETURN MAP.SIZE(m)
+ENDFUNC
+
+DIM refs AS ARRAY = [Grow@, Cells@, FirstText@, Doubled@, InnerLen@, Keys@]
+
+DIM kept AS ARRAY = []
+
+FUNC Keep(a AS ARRAY) AS INTEGER
+    kept = a
+    RETURN LEN(a)
+ENDFUNC
+
+FUNC Echo(a AS ARRAY) AS ARRAY
+    RETURN a
+ENDFUNC
+
+FUNC Poke(a AS ARRAY) AS INTEGER
+    a[0] = 99
+    RETURN a[0]
+ENDFUNC
+
+DIM more AS ARRAY = [Keep@, Echo@, Poke@]
+
+FUNC CallCount(a AS ARRAY) AS INTEGER
+    DIM f AS VARIANT
+    f = refs[1]
+    RETURN f(a)
+ENDFUNC
+
+DIM sub_result AS INTEGER = 0
+SUB CallGrowInSub()
+    DIM f AS VARIANT
+    f = refs[0]
+    sub_result = f({"a": 1, "b": 2}, [7, 8, 9])
+ENDSUB
+
+FUNC CallThrough(f AS VARIANT, a AS ARRAY) AS INTEGER
+    RETURN f(a)
+ENDFUNC
+
+DIM g AS VARIANT
+DIM r AS INTEGER
+
+g = refs[0]
+r = g({"k": "v"}, [4, 5, 6])
+Check(r = 4, "a cell's reference called with a map and an array")
+Check(g({"k": "v", "j": 1}, [4, 5, 6]) + 1 = 6, "a cell's reference called with a map and an array in an expression")
+
+g = refs[1]
+Check(g([1, 2, 3, 4]) = 4, "a cell's reference called with an array literal")
+DIM data AS ARRAY = [10, 20]
+Check(g(data) = 2, "a cell's reference called with an array variable")
+Check(g([]) = 0, "a cell's reference called with an empty array")
+Check(data[1] = 20, "the array handed over is unchanged")
+
+g = refs[2]
+DIM t AS STRING = g(["alpha", "beta"])
+Check(t = "alpha", "a cell's reference called with an array of texts")
+
+g = refs[3]
+DIM dbl AS ARRAY = g([1, 2, 3])
+Check(LEN(dbl) = 3, "a cell's reference answering an array: its length")
+Check(dbl[2] = 6, "a cell's reference answering an array: its cells")
+
+g = refs[4]
+Check(g([1, [2, 3, 4]]) = 3, "a cell's reference called with a nested array")
+
+g = refs[5]
+Check(g({"x": 1, "y": 2, "z": 3}) = 3, "a cell's reference called with a map")
+
+Check(CallCount([5, 6, 7]) = 3, "inside a FUNC")
+CallGrowInSub()
+Check(sub_result = 5, "inside a SUB")
+Check(CallThrough(refs[1], [1, 2]) = 2, "through an AS VARIANT parameter")
+Check(CallThrough(refs[1], data) = 2, "through an AS VARIANT parameter, an array variable")
+
+Check(TEST_1848_MOD.SUM_VIA_CELL([1, 2, 3]) = 6, "inside a module FUNC")
+
+DIM h AS VARIANT
+h = Grow@
+Check(h({"k": "v"}, [4, 5, 6]) = 4, "a reference assigned directly")
+
+DIM loop_total AS INTEGER = 0
+g = refs[1]
+FOR i = 1 TO 50
+    loop_total = loop_total + g([i, i])
+NEXT i
+Check(loop_total = 100, "a cell's reference called with an array in a loop")
+
+g = more[0]
+Check(g([3, 4, 5]) = 3, "a FUNC that keeps its array parameter answers its length")
+Check(LEN(kept) = 3 AND kept[2] = 5, "the kept array is readable after the call")
+Check(g([[1, 2], [3]]) = 2, "a second call keeps a nested array")
+Check(LEN(kept[0]) = 2 AND kept[1][0] = 3, "the kept nested array is readable after the call")
+Check(g([{"n": 7}, {"n": 8}]) = 2, "a call keeps an array of maps")
+DIM km AS MAP = kept[1]
+Check(km{"n"} = 8, "a map in the kept array is readable after the call")
+
+g = more[1]
+DIM echoed AS ARRAY = g([6, 7, 8])
+Check(LEN(echoed) = 3 AND echoed[0] = 6 AND echoed[2] = 8, "a FUNC answering its own array parameter")
+Check(g([6, 7, 8])[1] = 7, "a cell of the answer read directly")
+DIM nested AS ARRAY = g([[1, 2, 3], [4]])
+Check(LEN(nested[0]) = 3 AND nested[1][0] = 4, "a FUNC answering its own nested array parameter")
+
+DIM held AS VARIANT = [1, 2, 3, 4, 5]
+g = refs[1]
+Check(g(held) = 5, "an array held in a VARIANT as the argument")
+DIM box AS MAP = {"list": [9, 9]}
+Check(g(box{"list"}) = 2, "an array read from a map value as the argument")
+Check(g(SPLIT("a,b,c", ",")) = 3, "a builtin's answer as the argument")
+
+g = more[2]
+DIM poked AS ARRAY = [1, 2]
+Check(g(poked) = 99, "a FUNC writing a cell of its array parameter sees the write")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
