@@ -396,31 +396,16 @@ static void ensure_help_loaded() {
     std::call_once(once, load_help_file);
 }
 
-// Run source with a fresh VM (for file execution)
-static int run_source(const std::string& source, bool show_timing) {
-    auto t0 = std::chrono::high_resolution_clock::now();
-
-    Lexer lexer(source);
-    auto tokens = lexer.tokenize();
-    auto t1 = std::chrono::high_resolution_clock::now();
-
-    Parser parser(std::move(tokens));
-    setup_parser_modules(parser);
-    auto ast = parser.parse();
-    auto t2 = std::chrono::high_resolution_clock::now();
-
-    Compiler compiler;
-    compiler.compile(ast);
-    auto t3 = std::chrono::high_resolution_clock::now();
-
-    VM vm;
+// A fresh VM for a program the command line names: dynamic code and the
+// program's OS.ARGS.
+static void setup_program_vm(VM& vm) {
     setup_dynamic_code(vm);
     set_os_args(vm, g_argc, g_argv);
-    // The script's own TYPEs must outlive its main chunk: an EXECUTE inside it
-    // compiles separately and would not otherwise know them.
-    for (const auto& t : compiler.types()) vm.known_types.insert(t);
-    vm.dim_globals.insert(compiler.declared_globals().begin(), compiler.declared_globals().end());
-    vm.load(compiler.main_chunk(), compiler.functions());
+}
+
+// Runs the program loaded on vm to its end and returns the exit code that
+// END asked for (0 without END n).
+static int run_loaded_program(VM& vm) {
 #ifdef GFX
     // An error that ends the program stops the audio thread and the window
     // too, before the process tears down what that thread still reads.
@@ -447,6 +432,34 @@ static int run_source(const std::string& source, bool show_timing) {
     sound_shutdown();
     gfx_shutdown();
 #endif
+    return vm.exit_code;
+}
+
+// Run source with a fresh VM (for file execution)
+static int run_source(const std::string& source, bool show_timing) {
+    auto t0 = std::chrono::high_resolution_clock::now();
+
+    Lexer lexer(source);
+    auto tokens = lexer.tokenize();
+    auto t1 = std::chrono::high_resolution_clock::now();
+
+    Parser parser(std::move(tokens));
+    setup_parser_modules(parser);
+    auto ast = parser.parse();
+    auto t2 = std::chrono::high_resolution_clock::now();
+
+    Compiler compiler;
+    compiler.compile(ast);
+    auto t3 = std::chrono::high_resolution_clock::now();
+
+    VM vm;
+    setup_program_vm(vm);
+    // The script's own TYPEs must outlive its main chunk: an EXECUTE inside it
+    // compiles separately and would not otherwise know them.
+    for (const auto& t : compiler.types()) vm.known_types.insert(t);
+    vm.dim_globals.insert(compiler.declared_globals().begin(), compiler.declared_globals().end());
+    vm.load(compiler.main_chunk(), compiler.functions());
+    const int exit_code = run_loaded_program(vm);
     auto t4 = std::chrono::high_resolution_clock::now();
 
     if (show_timing) {
@@ -462,14 +475,14 @@ static int run_source(const std::string& source, bool show_timing) {
         std::cerr << "VM:       " << exec_ms << " ms\n";
         std::cerr << "Total:    " << total_ms << " ms\n";
     }
-    return vm.exit_code;
+    return exit_code;
 }
 
-// Run source on an existing VM (keeps state)
-// An already-compiled program: read the chunk and run it. No lexer, no
-// parser, no compiler. The chunk has to outlive the run, so it is held
-// here rather than inside the call.
-bool run_pcode_file(VM& vm, const std::string& path, std::string& err) {
+// An already-compiled program: read the chunk. No lexer, no parser, no
+// compiler. The chunk has to outlive the run, so it is held here rather
+// than by the caller.
+static bool read_pcode_file(const std::string& path, Chunk*& chunk,
+                            std::vector<FuncProto>*& funcs, std::string& err) {
     std::ifstream in(path, std::ios::binary);
     if (!in.is_open()) { err = "Cannot open file: " + path; return false; }
     static std::vector<std::unique_ptr<Chunk>> kept;
@@ -477,10 +490,37 @@ bool run_pcode_file(VM& vm, const std::string& path, std::string& err) {
     kept.push_back(std::make_unique<Chunk>());
     kept_funcs.push_back(std::make_unique<std::vector<FuncProto>>());
     if (!pcode_read(in, *kept.back(), *kept_funcs.back(), err)) return false;
-    vm.run_code(*kept.back(), *kept_funcs.back());
+    chunk = kept.back().get();
+    funcs = kept_funcs.back().get();
     return true;
 }
 
+// Runs a p-code file on an existing VM (keeps state).
+bool run_pcode_file(VM& vm, const std::string& path, std::string& err) {
+    Chunk* chunk = nullptr;
+    std::vector<FuncProto>* funcs = nullptr;
+    if (!read_pcode_file(path, chunk, funcs, err)) return false;
+    vm.run_code(*chunk, *funcs);
+    return true;
+}
+
+// Runs a p-code file the command line names on a fresh VM, the way
+// run_source runs a source file: same OS.ARGS, same exit code.
+static int run_pcode_program(const std::string& path) {
+    Chunk* chunk = nullptr;
+    std::vector<FuncProto>* funcs = nullptr;
+    std::string err;
+    if (!read_pcode_file(path, chunk, funcs, err)) {
+        std::cerr << "Error: " << err << std::endl;
+        return 1;
+    }
+    VM vm;
+    setup_program_vm(vm);
+    vm.load(*chunk, *funcs);
+    return run_loaded_program(vm);
+}
+
+// Run source on an existing VM (keeps state)
 void run_on_vm(VM& vm, const std::string& source, bool later_definition_wins) {
     Lexer lexer(source);
     auto tokens = lexer.tokenize();
@@ -2272,6 +2312,9 @@ int main(int argc, char* argv[]) {
             Lexer lexer(program_buffer);
             auto tokens = lexer.tokenize();
             Parser parser(std::move(tokens));
+            // IMPORT resolves as in a source run: the modules are parsed into
+            // the program and compiled into the same chunks.
+            setup_parser_modules(parser);
             auto ast = parser.parse();
             Compiler c;
             c.compile(ast);
@@ -2869,16 +2912,7 @@ int main(int argc, char* argv[]) {
 
     // ── Normal file execution ───────────────────────────────────
     try {
-        if (pcode_is_file(filename)) {
-            VM vm;
-            setup_dynamic_code(vm);
-            std::string err;
-            if (!run_pcode_file(vm, filename, err)) {
-                std::cerr << "Error: " << err << std::endl;
-                return 1;
-            }
-            return 0;
-        }
+        if (pcode_is_file(filename)) return run_pcode_program(filename);
         std::string source = read_file(filename);
         return run_source(source, timing);
     } catch (const jdError& e) {

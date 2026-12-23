@@ -1,0 +1,117 @@
+' A .jdpb runs as its source runs: OS.ARGS() holds the same words, the
+' program ends with the exit code END n asked for, and --pcode compiles a
+' program that IMPORTs a module, with the module's code in the file. A
+' module that cannot be found refuses the --pcode run with its name.
+' The exe under test is this interpreter; JDB_PCODE_EXE names another one.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+' A check that runs on one backend only counts a failure and nothing else,
+' so both backends print the same RESULTS line.
+SUB CheckOneSide(ok AS BOOLEAN, label AS STRING)
+    IF NOT ok THEN
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+FUNC Lines$(parts AS ARRAY) AS STRING
+    RETURN JOIN(parts, CHR$(10)) + CHR$(10)
+ENDFUNC
+
+FUNC Quoted$(s AS STRING) AS STRING
+    RETURN CHR$(34) + s + CHR$(34)
+ENDFUNC
+
+DIM exe$ AS STRING = GETENV$("JDB_PCODE_EXE")
+IF exe$ = "" ANDALSO OS.FEATURE("INTERPRETER") THEN exe$ = OS.SELF$()
+IF OS.FEATURE("INTERPRETER") THEN CheckOneSide(exe$ <> "", "the interpreter names an exe to run")
+
+IF exe$ <> "" THEN
+    DIM work$ AS STRING = MKTEMP$("pc1754")
+    MKDIR work$
+
+    ' The module reads OS.ARGS() of the program that imports it.
+    TXTWRITER PATH.JOIN$(work$, "argsmod1754.jdb"), Lines$([ _
+        "EXPORT MODULE argsmod1754", _
+        "EXPORT FUNC ArgCount() AS INTEGER", _
+        "    RETURN LEN(OS.ARGS())", _
+        "ENDFUNC", _
+        "EXPORT FUNC Tail$(a AS ARRAY) AS STRING", _
+        "    RETURN a[LEN(a) - 1]", _
+        "ENDFUNC"])
+
+    ' OS.ARGS() in an expression, in a FUNC, through a parameter of a SUB
+    ' and in the module; END n with n from the last argument, inside a SUB.
+    ' OS.ARGS()[0] is the file name, which differs between .jdb and .jdpb.
+    DIM child_src$ AS STRING = PATH.JOIN$(work$, "child1754.jdb")
+    TXTWRITER child_src$, Lines$([ _
+        "OPTION " + Quoted$("EXPLICIT"), _
+        "IMPORT argsmod1754", _
+        "FUNC Second$() AS STRING", _
+        "    RETURN OS.ARGS()[1]", _
+        "ENDFUNC", _
+        "SUB Show(a AS ARRAY)", _
+        "    PRINT " + Quoted$("words ") + "; LEN(a) - 1; " + Quoted$(" ") + "; a[1]; " + Quoted$(" ") + "; a[2]", _
+        "ENDSUB", _
+        "SUB Finish(code AS INTEGER)", _
+        "    END code", _
+        "ENDSUB", _
+        "PRINT " + Quoted$("args ") + "; LEN(OS.ARGS()) * 10", _
+        "PRINT " + Quoted$("second ") + "; Second$()", _
+        "Show(OS.ARGS())", _
+        "PRINT " + Quoted$("module ") + "; argsmod1754.ArgCount(); " + Quoted$(" ") + "; argsmod1754.Tail$(OS.ARGS())", _
+        "Finish(VAL(argsmod1754.Tail$(OS.ARGS())))", _
+        "PRINT " + Quoted$("not reached")])
+    DIM child_pc$ AS STRING = PATH.JOIN$(work$, "child1754.jdpb")
+
+    DIM made AS MAP = OS.EXEC(exe$, ["--pcode", child_src$])
+    CheckOneSide(made{"exit_code"} = 0 ANDALSO FILE.EXISTS(child_pc$), "--pcode writes a program that IMPORTs: " + made{"output"})
+
+    DIM from_src AS MAP = OS.EXEC(exe$, [child_src$, "alpha", "7"])
+    DIM from_pc AS MAP = OS.EXEC(exe$, [child_pc$, "alpha", "7"])
+    DIM want$ AS STRING = "args 30" + CHR$(10) + "second alpha" + CHR$(10) + "words 2 alpha 7" + CHR$(10) + "module 3 7"
+    CheckOneSide(INSTR(REPLACE$(from_src{"output"}, CHR$(13), ""), want$) >= 0, "the source sees its arguments: " + from_src{"output"})
+    CheckOneSide(from_src{"exit_code"} = 7, "the source ends with END 7, got " + STR$(from_src{"exit_code"}))
+    CheckOneSide(from_pc{"output"} = from_src{"output"}, "the .jdpb prints what the source prints: " + from_pc{"output"})
+    CheckOneSide(from_pc{"exit_code"} = 7, "the .jdpb ends with END 7, got " + STR$(from_pc{"exit_code"}))
+
+    ' Other words, other exit code: the file holds no arguments of its own.
+    DIM again AS MAP = OS.EXEC(exe$, [child_pc$, "beta", "gamma", "3"])
+    CheckOneSide(INSTR(again{"output"}, "args 40") >= 0 ANDALSO INSTR(again{"output"}, "module 4 3") >= 0, "the .jdpb sees the words of its own run: " + again{"output"})
+    CheckOneSide(again{"exit_code"} = 3, "the .jdpb ends with END 3, got " + STR$(again{"exit_code"}))
+
+    ' A program without END n ends with 0.
+    DIM plain_src$ AS STRING = PATH.JOIN$(work$, "plain1754.jdb")
+    TXTWRITER plain_src$, Lines$(["PRINT " + Quoted$("plain ") + "; LEN(OS.ARGS())"])
+    DIM plain_made AS MAP = OS.EXEC(exe$, ["--pcode", plain_src$])
+    DIM plain AS MAP = OS.EXEC(exe$, [PATH.JOIN$(work$, "plain1754.jdpb"), "one"])
+    CheckOneSide(plain_made{"exit_code"} = 0 ANDALSO plain{"exit_code"} = 0 ANDALSO INSTR(plain{"output"}, "plain 2") >= 0, "a .jdpb without END n ends with 0: " + plain{"output"})
+
+    ' A module that is not there refuses --pcode and writes no file.
+    DIM lost_src$ AS STRING = PATH.JOIN$(work$, "lost1754.jdb")
+    TXTWRITER lost_src$, Lines$(["IMPORT nosuchmod1754", "PRINT 1"])
+    DIM lost AS MAP = OS.EXEC(exe$, ["--pcode", lost_src$])
+    CheckOneSide(lost{"exit_code"} = 1 ANDALSO INSTR(UCASE$(lost{"output"}), "NOSUCHMOD1754") >= 0, "a missing module refuses --pcode with its name: " + lost{"output"})
+    CheckOneSide(NOT FILE.EXISTS(PATH.JOIN$(work$, "lost1754.jdpb")), "a refused --pcode writes no file")
+
+    DIM leftover AS STRING
+    FOR EACH leftover IN FILE.LIST(PATH.JOIN$(work$, "*"))
+        KILL PATH.JOIN$(work$, PATH.BASENAME$(leftover))
+    NEXT
+    RMDIR work$
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

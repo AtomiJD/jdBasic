@@ -6591,6 +6591,13 @@ These work on every board with a console.
   desktop build. **`RUN prog.jdpb`** on the board runs it without lexer, parser
   or compiler. A four kilobyte program on a Fruit Jam: 2.53 s from source,
   0.17 s as p-code.
+* **IMPORT** resolves at `--pcode` time as in a source run: the modules are
+  compiled into the file, which then needs no module files where it runs. A
+  module that cannot be found refuses `--pcode` with its name.
+* **On the desktop** `jdbasic prog.jdpb a b` gives the program its arguments
+  in `OS.ARGS()` as a source run does (the first word is the `.jdpb` name), and
+  `END n` ends the process with `n`. The file does not carry the program's
+  `TYPE` names, so an `EXECUTE` or `EVAL` inside it does not know them.
 * **Format**: the file begins with `JDPB` and carries the format revision and
   the opcode count; a file from a different build is refused. The loader
   identifies the file by this header and ignores the extension.
