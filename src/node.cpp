@@ -587,6 +587,7 @@ void push_value(Channel& ch, Value v) {
             }
         }
         ch.buffer.push_back(std::move(v));
+        chan_wake_selectors(ch);
     }
     ch.cv_recv.notify_one();
 }

@@ -1,0 +1,165 @@
+' CHAN.SELECT wakes as soon as one of its channels gets a value or is
+' closed: 200 round trips through a task, each waiting in a select, stay far
+' below the step of the system timer. It answers the index of the first
+' ready channel, -1 once the timeout has passed and not before, -1 at once
+' for a timeout of 0, and waits for as long as it takes without a timeout.
+' Checked in an expression, in a FUNC, in a SUB, through a parameter and
+' inside an ASYNC FUNC.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+' Sends every value it receives back, until its inbox is closed.
+ASYNC FUNC Echo(inbox AS DOUBLE, outbox AS DOUBLE) AS INTEGER
+    DIM n AS INTEGER = 0
+    DIM v AS VARIANT = CHAN.RECV(inbox)
+    WHILE NOT CHAN.IS_EOF(v)
+        CHAN.SEND outbox, v
+        n = n + 1
+        v = CHAN.RECV(inbox)
+    WEND
+    RETURN n
+ENDFUNC
+
+ASYNC FUNC LateSend(ch AS DOUBLE, ms AS INTEGER, value AS INTEGER) AS INTEGER
+    SLEEP ms
+    CHAN.SEND ch, value
+    RETURN 0
+ENDFUNC
+
+ASYNC FUNC LateClose(ch AS DOUBLE, ms AS INTEGER) AS INTEGER
+    SLEEP ms
+    CHAN.CLOSE ch
+    RETURN 0
+ENDFUNC
+
+' A select inside a task, on two channels the program fills later.
+ASYNC FUNC SelectInTask(a AS DOUBLE, b AS DOUBLE) AS INTEGER
+    DIM pair AS ARRAY = [a, b]
+    RETURN CHAN.SELECT(pair, 5000)
+ENDFUNC
+
+FUNC PickOf(chans AS ARRAY, ms AS INTEGER) AS INTEGER
+    RETURN CHAN.SELECT(chans, ms)
+ENDFUNC
+
+DIM sub_pick AS INTEGER = -2
+DIM sub_took AS DOUBLE = 0
+SUB WaitLateInSub(ch AS DOUBLE, idle AS DOUBLE)
+    DIM t0 AS DOUBLE = TICK()
+    DIM task AS INTEGER = LateSend(ch, 40, 7)
+    sub_pick = CHAN.SELECT([idle, ch], 5000)
+    sub_took = TICK() - t0
+    DIM finished AS INTEGER = AWAIT task
+ENDSUB
+
+DIM a AS DOUBLE = CHAN.OPEN(4)
+DIM b AS DOUBLE = CHAN.OPEN(4)
+DIM pair AS ARRAY = [a, b]
+DIM v AS VARIANT
+DIM task AS INTEGER
+DIM t0 AS DOUBLE
+DIM took AS DOUBLE
+DIM which AS INTEGER
+
+' ready channels: the index, the first one when both are ready
+CHAN.SEND b, 1
+Check(CHAN.SELECT(pair, 100) = 1, "a select names the channel with a value")
+CHAN.SEND a, 2
+Check(CHAN.SELECT(pair) = 0, "with both ready, a select names the first")
+v = CHAN.RECV(a)
+v = CHAN.RECV(b)
+Check(PickOf(pair, 0) = -1, "a timeout of 0 on empty channels answers -1 in a FUNC")
+
+' a timeout of 0 answers at once, a timeout answers -1 only after it passed
+t0 = TICK()
+which = CHAN.SELECT(pair, 0)
+took = TICK() - t0
+Check(which = -1, "a timeout of 0 answers -1")
+Check(took < 50, "and does not wait, " + STR$(INT(took)) + " ms")
+t0 = TICK()
+which = CHAN.SELECT(pair, 60)
+took = TICK() - t0
+Check(which = -1, "a timeout of 60 ms on empty channels answers -1")
+Check(took >= 55, "after the timeout has passed, " + STR$(INT(took)) + " ms")
+
+' a value that comes late, with and without a timeout
+t0 = TICK()
+task = LateSend(b, 40, 5)
+which = CHAN.SELECT(pair, 5000)
+took = TICK() - t0
+Check(which = 1, "a late value wakes the select on its channel")
+Check(took >= 30, "which waited for it, " + STR$(INT(took)) + " ms")
+Check(took < 2000, "and woke long before the timeout, " + STR$(INT(took)) + " ms")
+Check(CHAN.RECV(b) = 5, "the value is there to take")
+v = AWAIT task
+task = LateSend(a, 30, 6)
+Check(CHAN.SELECT(pair, -1) = 0, "a negative timeout waits for the late value")
+Check(CHAN.RECV(a) = 6, "which is there to take")
+v = AWAIT task
+task = LateSend(b, 30, 8)
+Check(CHAN.SELECT(pair) + 10 = 11, "no timeout waits for the late value, in an expression")
+Check(CHAN.RECV(b) = 8, "which is there to take afterwards")
+v = AWAIT task
+
+' in a SUB, with the channels as parameters
+WaitLateInSub(b, a)
+Check(sub_pick = 1, "a select in a SUB names the late channel, " + STR$(sub_pick))
+Check(sub_took >= 30 AND sub_took < 2000, "and waited for it, " + STR$(INT(sub_took)) + " ms")
+v = CHAN.RECV(b)
+
+' a close that comes late wakes the select
+DIM shut AS DOUBLE = CHAN.OPEN(1)
+t0 = TICK()
+task = LateClose(shut, 40)
+which = CHAN.SELECT([a, shut], 5000)
+took = TICK() - t0
+Check(which = 1, "a late close wakes the select on its channel")
+Check(took >= 30 AND took < 2000, "when it comes, " + STR$(INT(took)) + " ms")
+v = AWAIT task
+
+' a select inside a task wakes when the program sends
+task = SelectInTask(a, b)
+SLEEP 20
+CHAN.SEND b, 3
+Check(AWAIT task = 1, "a select inside an ASYNC FUNC names the channel the program filled")
+v = CHAN.RECV(b)
+
+' 200 round trips, each waiting in a select, take far less than 200 steps
+' of the system timer
+DIM inbox AS DOUBLE = CHAN.OPEN(1)
+DIM outbox AS DOUBLE = CHAN.OPEN(1)
+DIM idle AS DOUBLE = CHAN.OPEN(1)
+DIM watched AS ARRAY = [idle, outbox]
+DIM echo_task AS INTEGER = Echo(inbox, outbox)
+DIM i AS INTEGER
+DIM named AS INTEGER = 0
+t0 = TICK()
+FOR i = 1 TO 100
+    CHAN.SEND inbox, i
+    IF CHAN.SELECT(watched, 5000) = 1 THEN named = named + 1
+    v = CHAN.RECV(outbox)
+NEXT i
+FOR i = 1 TO 100
+    CHAN.SEND inbox, i
+    IF CHAN.SELECT(watched) = 1 THEN named = named + 1
+    v = CHAN.RECV(outbox)
+NEXT i
+took = TICK() - t0
+CHAN.CLOSE inbox
+Check(AWAIT echo_task = 200, "the echo task answered 200 values")
+Check(named = 200, "each select named the echo channel, " + STR$(named))
+Check(took < 500, "200 round trips through a select take under 500 ms, " + STR$(INT(took)) + " ms")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

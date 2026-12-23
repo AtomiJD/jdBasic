@@ -41,6 +41,13 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
 
 ## Fixed
 
+- **CHAN.SELECT wakes at once; THREAD.GETRESULT lets the server run**
+  (#1828, #1829): `CHAN.SELECT` wakes as soon as one of its channels gets a
+  value or is closed, where it looked every millisecond and woke up to
+  15.6 ms late on Windows (200 round trips: 2.4 s before, 2 ms now).
+  `THREAD.GETRESULT` and `CHAN.SELECT` let an `HTTP.SERVER` handler run
+  while they wait, as `AWAIT` and `CHAN.RECV` do. Both backends.
+
 - **RANDOMSEED spreads, RND has 53 bits** (#1836): `RND`, `RANDOM` and
   `SHUFFLE` draw from xoshiro256** (the generator of `RNG.NEW`), which
   `RANDOMSEED` fills through splitmix64, the same code on both backends.

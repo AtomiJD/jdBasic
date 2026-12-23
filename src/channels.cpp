@@ -75,11 +75,20 @@ void chan_unregister(int64_t handle) {
     if (ch) chan_close(*ch);
 }
 
+void chan_wake_selectors(Channel& ch) {
+    for (auto& w : ch.selectors) {
+        { std::lock_guard<std::mutex> lock(w->mtx);
+          w->fired = true; }
+        w->cv.notify_all();
+    }
+}
+
 void chan_close(Channel& ch) {
     {
         std::lock_guard<std::mutex> lock(ch.mtx);
         if (ch.closed.load()) return;
         ch.closed.store(true);
+        chan_wake_selectors(ch);
     }
     // Wake everyone - RECVers drain the rest of the buffer then see EOF;
     // SENDers learn the channel is dead and throw.

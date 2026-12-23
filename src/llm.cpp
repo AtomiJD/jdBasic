@@ -1349,6 +1349,7 @@ void register_llm_builtins(VM& vm) {
                     if (ch->closed.load()) return false;
                     ch->buffer.push_back(Value::make_string(tok));
                     ch->cv_recv.notify_one();
+                    chan_wake_selectors(*ch);
                     if (ch->capacity == 0) {
                         // Unbuffered rendezvous: wait until receiver drains.
                         ch->cv_send.wait(lock, [&]() {

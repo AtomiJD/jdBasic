@@ -1,0 +1,96 @@
+' THREAD.GETRESULT and CHAN.SELECT let go of the program while they wait, as
+' AWAIT does: a handler of a local HTTP.SERVER runs meanwhile, so a request
+' the program waits for, sent by a task to the program's own server, is
+' answered. Checked in an expression, in a FUNC, in a SUB, through a
+' parameter and with a task that calls the blocking HTTP.GET$.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+DIM hits AS INTEGER = 0
+FUNC Hello(req AS MAP) AS STRING
+    hits = hits + 1
+    RETURN "hello"
+ENDFUNC
+
+ASYNC FUNC Fetch(url AS STRING) AS STRING
+    RETURN HTTP.GET$(url)
+ENDFUNC
+
+ASYNC FUNC FetchInto(url AS STRING, ch AS DOUBLE) AS INTEGER
+    CHAN.SEND ch, HTTP.GET$(url)
+    RETURN 0
+ENDFUNC
+
+FUNC ResultOf(task AS INTEGER) AS STRING
+    TRY
+        RETURN THREAD.GETRESULT(task)
+    CATCH
+        RETURN "caught " + ERRMSG$
+    ENDTRY
+ENDFUNC
+
+DIM sub_got AS STRING = ""
+SUB GetInSub(url AS STRING)
+    DIM task AS INTEGER = HTTP.GET_ASYNC(url)
+    sub_got = ResultOf(task)
+ENDSUB
+
+' a free port on 127.0.0.1
+DIM probe AS INTEGER = NET.LISTEN(0, "127.0.0.1")
+DIM port AS INTEGER = NET.PORT(probe)
+NET.CLOSE(probe)
+HTTP.SERVER.ON_GET "/hello", Hello@
+DIM up AS BOOLEAN = HTTP.SERVER.START(port)
+Check(up, "the server starts")
+DIM url AS STRING = "http://127.0.0.1:" + STR$(port) + "/hello"
+HTTP.SETTIMEOUT(3)
+
+DIM task AS INTEGER
+DIM got AS STRING
+
+' THREAD.GETRESULT of a request to the program's own server
+task = HTTP.GET_ASYNC(url)
+got = ResultOf(task)
+Check(got = "hello", "THREAD.GETRESULT in a FUNC answers the served body [" + got + "]")
+task = HTTP.GET_ASYNC(url)
+Check("got " + THREAD.GETRESULT(task) = "got hello", "THREAD.GETRESULT in an expression answers the served body")
+GetInSub(url)
+Check(sub_got = "hello", "THREAD.GETRESULT in a SUB answers the served body [" + sub_got + "]")
+got = ResultOf(Fetch(url))
+Check(got = "hello", "THREAD.GETRESULT of a task calling HTTP.GET$ [" + got + "]")
+
+' CHAN.SELECT waits for a task whose request the program's server answers
+DIM ch AS DOUBLE = CHAN.OPEN(1)
+DIM idle AS DOUBLE = CHAN.OPEN(1)
+task = FetchInto(url, ch)
+DIM which AS INTEGER = CHAN.SELECT([idle, ch], 10000)
+Check(which = 1, "CHAN.SELECT names the channel the task filled, " + STR$(which))
+DIM sent AS VARIANT = CHAN.RECV(ch, 1000)
+Check(NOT CHAN.IS_TIMEOUT(sent), "a value is there to take")
+IF NOT CHAN.IS_TIMEOUT(sent) THEN Check(sent = "hello", "the value is the served body")
+DIM finished AS VARIANT = -1
+TRY
+    finished = THREAD.GETRESULT(task)
+CATCH
+    finished = -2
+ENDTRY
+Check(finished = 0, "the task that sent the body ended without an error")
+
+Check(hits = 5, "the handler ran five times on the program's globals, " + STR$(hits))
+
+HTTP.SETTIMEOUT(10)
+HTTP.SERVER.STOP()
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
