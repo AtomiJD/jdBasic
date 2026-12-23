@@ -2538,9 +2538,9 @@ All numeric functions are vectorized: they also accept arrays and apply element-
 
 #### Random Numbers
 
-* **`RND()`**: Returns a pseudo-random double in `[0, 1]`, **both ends inclusive**; exactly 1.0 is rare (about 1 in 32768 draws) but real. Arguments are accepted and silently ignored. For a random integer in `[1, n]` use `INT(RND() * n) MOD n + 1` (the `MOD` clamps the 1.0 case).
-* **`RANDOM([lo], [hi])`**: Uniform double in `[lo, hi]` (hi inclusive). `RANDOM()` is `[0, 1]`, `RANDOM(hi)` is `[0, hi]`. All three arities work in both the interpreter and native `-c`.
-* **`RANDOMSEED(seed)`**: Seeds the PRNG that `RND` and `RANDOM` draw from. The same seed twice produces the same sequence, which is what makes a test reproducible. Without a call the sequence is the same on every run, so `RANDOMSEED(NOW_EPOCH())` is how a program picks a different one each time.
+* **`RND()`**: Returns a pseudo-random double in `[0, 1)` with 53 random bits: 0 can come up, 1 never does. Arguments are accepted and silently ignored. For a random integer in `[1, n]` use `INT(RND() * n) + 1`.
+* **`RANDOM([lo], [hi])`**: Uniform double in `[lo, hi)`: `lo` can come up, `hi` never does. `RANDOM()` is `[0, 1)`, `RANDOM(hi)` is `[0, hi)`. All three arities work in both the interpreter and native `-c`.
+* **`RANDOMSEED(seed)`**: Seeds the generator that `RND`, `RANDOM` and `SHUFFLE` draw from (xoshiro256**, the one `RNG.NEW` makes, filled from the seed through splitmix64). The same seed twice produces the same sequence, on both backends and on every platform, which is what makes a test reproducible; seeds that lie next to each other give unrelated sequences, so `RANDOMSEED(NOW_EPOCH())` picks a different first number every second. Without a call the sequence is the same on every run. One generator serves the whole program, its `ASYNC FUNC` tasks included; a task that needs its own reproducible sequence takes an `RNG.NEW` handle.
 
 `RND` and `RANDOM` share one process-wide generator from the C library, so its sequence differs between platforms and between runs that interleave other draws. The `RNG.*` generators are separate objects with a documented algorithm, xoshiro256** seeded through splitmix64: a seed gives the same sequence in the interpreter, in native `-c`, on every platform, and in any other implementation of the pair. They are not suited to secrets; use `CODEC.RANDOMBYTES$` there.
 

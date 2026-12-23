@@ -1,0 +1,95 @@
+' RND, RANDOM and SHUFFLE draw from one generator that RANDOMSEED sets: the
+' first number after a seed is spread over [0, 1) for seeds that lie next to
+' each other, a value has more than 15 random bits, the same seed gives the
+' same numbers, and the RNG.* handles keep their sequences.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+FUNC FirstAfterSeed(seed_value AS INTEGER) AS DOUBLE
+    RANDOMSEED(seed_value)
+    RETURN RND()
+ENDFUNC
+
+FUNC FirstValues(start AS INTEGER, n_seeds AS INTEGER) AS ARRAY
+    DIM firsts AS ARRAY = ZEROS([n_seeds])
+    DIM i AS INTEGER
+    FOR i = 0 TO n_seeds - 1
+        firsts[i] = FirstAfterSeed(start + i)
+    NEXT i
+    RETURN firsts
+ENDFUNC
+
+SUB SeedInSub(seed_value AS INTEGER)
+    RANDOMSEED(seed_value)
+ENDSUB
+
+FUNC Draws(n_draws AS INTEGER) AS ARRAY
+    DIM out AS ARRAY = ZEROS([n_draws])
+    DIM i AS INTEGER
+    FOR i = 0 TO n_draws - 1
+        out[i] = RND()
+    NEXT i
+    RETURN out
+ENDFUNC
+
+' Seeds one second apart, as RANDOMSEED(NOW_EPOCH()) gives them.
+DIM firsts AS ARRAY = FirstValues(1766400000, 10)
+Check(MAX(firsts) - MIN(firsts) > 0.3, "first RND after ten neighbouring seeds spreads, range " + STR$(MAX(firsts) - MIN(firsts)))
+Check(LEN(UNIQUE(firsts)) = 10, "ten neighbouring seeds give ten different first values")
+DIM small_firsts AS ARRAY = FirstValues(1000, 10)
+Check(MAX(small_firsts) - MIN(small_firsts) > 0.3, "first RND after seeds 1000..1009 spreads")
+
+RANDOMSEED(7)
+DIM a AS DOUBLE = RANDOM(100)
+Check(a >= 0 ANDALSO a < 100, "RANDOM(100) stays in [0, 100): " + STR$(a))
+DIM spread AS ARRAY = ZEROS([10])
+DIM s AS INTEGER
+FOR s = 0 TO 9
+    RANDOMSEED(2000 + s)
+    spread[s] = INT(RANDOM(1, 101))
+NEXT s
+Check(LEN(UNIQUE(spread)) >= 6, "first RANDOM(1, 101) after ten neighbouring seeds takes six values or more: " + JOIN(STR$(spread), ","))
+
+RANDOMSEED(3)
+DIM many AS ARRAY = Draws(200)
+Check(MIN(many) >= 0 ANDALSO MAX(many) < 1, "RND stays in [0, 1)")
+DIM fine_bits AS ARRAY = FILTER(LAMBDA v -> v * 32768 <> INT(v * 32768), many)
+Check(LEN(fine_bits) > 190, "RND has more than 15 bits: " + STR$(LEN(fine_bits)) + " of 200 are not a multiple of 1/32768")
+
+RANDOMSEED(11)
+DIM first_run AS ARRAY = Draws(5)
+DIM shuffled AS ARRAY = SHUFFLE(IOTA(20))
+DIM ranged AS DOUBLE = RANDOM(5, 6)
+SeedInSub(11)
+DIM second_run AS ARRAY = Draws(5)
+Check(JOIN(STR$(first_run), ",") = JOIN(STR$(second_run), ","), "the same seed, set in a SUB, gives the same RND values")
+Check(JOIN(STR$(SHUFFLE(IOTA(20))), ",") = JOIN(STR$(shuffled), ","), "the same seed gives the same SHUFFLE")
+Check(RANDOM(5, 6) = ranged, "the same seed gives the same RANDOM(5, 6)")
+Check(SUM(shuffled) = 210 ANDALSO LEN(UNIQUE(shuffled)) = 20, "SHUFFLE keeps every value")
+
+RANDOMSEED(42)
+DIM pinned AS DOUBLE = RND()
+RANDOMSEED(42)
+Check(FORMAT$("{:.17g}", RND()) = FORMAT$("{:.17g}", pinned), "RANDOMSEED(42) repeats its first value to the last digit")
+
+DIM h AS INTEGER = RNG.NEW(42)
+Check(FORMAT$("{:.17g}", RNG.NEXT(h)) = "0.083862971059882163", "RNG.NEW(42) keeps its first value")
+Check(RNG.INT(h, 1, 1000000) = 543103, "RNG.INT keeps its sequence")
+Check(RNG.INT(h, 5, 5) = 5, "RNG.INT of one value")
+Check(FORMAT$("{:.17g}", RNG.NEXT(h)) = "0.92469294532538759", "RNG.INT of one value still draws once")
+Check(RNG.INT(h, -3, 3) = 1, "RNG.INT over negative bounds keeps its sequence")
+RNG.FREE(h)
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

@@ -41,6 +41,17 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
 
 ## Fixed
 
+- **RANDOMSEED spreads, RND has 53 bits** (#1836): `RND`, `RANDOM` and
+  `SHUFFLE` draw from xoshiro256** (the generator of `RNG.NEW`), which
+  `RANDOMSEED` fills through splitmix64, the same code on both backends.
+  The first number after `RANDOMSEED(NOW_EPOCH())` changes from second to
+  second (before, ten neighbouring seeds gave first values within 0.001 of
+  each other and `RANDOM(1, 101)` gave 21 ten times), a value has 53 random
+  bits instead of 15, and a seed gives the same numbers on every platform.
+  A program that seeds gets a different sequence than with 1.4 once.
+  `RND` and `RANDOM` never answer their upper end; the reference said they
+  could.
+
 - **NET and SQL handles shared by a task and the program** (#1826): a call
   keeps its socket or connection alive while it runs, so `NET.CLOSE` in
   the other thread ends a wait with "<NAME>: socket N was closed while the

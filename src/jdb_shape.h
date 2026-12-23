@@ -20,17 +20,15 @@
 #include <string>
 #include <vector>
 #include <cstdlib>
+#include "jdb_random.h"
 
 namespace jdb_shape {
 
-// A position below n from the C generator, as SHUFFLE draws it: one rand()
-// while n fits its range, two put together beyond, so a big array is mixed
-// over all of its positions.
+// A position below n, as SHUFFLE draws it from the generator RANDOMSEED
+// seeds.
 inline int64_t random_below(int64_t n) {
     if (n <= 1) return 0;
-    if (n <= (int64_t)RAND_MAX + 1) return rand() % n;
-    uint64_t r = (uint64_t)rand() * ((uint64_t)RAND_MAX + 1) + (uint64_t)rand();
-    return (int64_t)(r % (uint64_t)n);
+    return (int64_t)jdb_random::next_below((uint64_t)n);
 }
 
 using Lane = std::function<double(const std::vector<double>&)>;

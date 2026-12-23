@@ -788,8 +788,8 @@ double jdb_ceil(double x)      { return ceil(x); }
 double jdb_pow(double x, double y) { return pow(x, y); }
 int64_t jdb_int(double x)      { return (int64_t)x; }
 double jdb_val(const char* s)   { return jdb_num::parse_prefix(s); }
-double jdb_rnd(double ignored)  { (void)ignored; return (double)rand() / ((double)RAND_MAX + 1.0); }
-double jdb_random2(double lo, double hi) { return lo + (double)rand() / ((double)RAND_MAX + 1.0) * (hi - lo); }
+double jdb_rnd(double ignored)  { (void)ignored; return jdb_random::next_unit(); }
+double jdb_random2(double lo, double hi) { return lo + jdb_random::next_unit() * (hi - lo); }
 
 // Extended math
 double jdb_sinh(double x)      { return sinh(x); }
@@ -833,7 +833,10 @@ void jdb_sleep(int64_t ms) {
     jdrt_exec_yield_end(held);
 }
 
+// The C generator follows the seed too, for the particles, sound noise and
+// camera shake that draw from it.
 void jdb_randomseed(int64_t seed) {
+    jdb_random::seed(seed);
     srand((unsigned int)seed);
 }
 

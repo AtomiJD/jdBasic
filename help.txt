@@ -3133,11 +3133,11 @@ Description: Triggers a custom event that can be handled by an ON...CALL stateme
 
 [RANDOM]
 Syntax: RANDOM([lo], [hi])
-Description: Uniform random double in [lo, hi], hi inclusive. RANDOM() gives [0, 1], RANDOM(hi) gives [0, hi]. All arities work in interpreter and native -c.
+Description: Uniform random double in [lo, hi): lo can come up, hi never does. RANDOM() gives [0, 1), RANDOM(hi) gives [0, hi). All arities work in interpreter and native -c.
 
 [RANDOMSEED]
 Syntax: RANDOMSEED(seed)
-Description: Seeds the PRNG that RND and RANDOM draw from. The same seed reproduces the same sequence, and without a call the sequence is the same on every run - RANDOMSEED(NOW_EPOCH()) picks a different one each time.
+Description: Seeds the generator that RND, RANDOM and SHUFFLE draw from (xoshiro256**, as RNG.NEW). The same seed reproduces the same sequence on both backends and every platform; neighbouring seeds give unrelated sequences, so RANDOMSEED(NOW_EPOCH()) picks a different first number every second. Without a call the sequence is the same on every run.
 
 [REACT]
 Syntax: DIM variable AS REACT type
@@ -3221,7 +3221,7 @@ Description: Removes an empty directory.
 
 [RND]
 Syntax: RND()
-Description: Returns a random double in [0, 1], both ends inclusive. Arguments are ignored. For an integer in [1, n] use INT(RND() * n) MOD n + 1. Unseeded the sequence is the same on every run, which is what makes a test repeatable; call RANDOMSEED to pick a different one, for instance RANDOMSEED(NOW_EPOCH()).
+Description: Returns a random double in [0, 1) with 53 random bits; 1 never comes up. Arguments are ignored. For an integer in [1, n] use INT(RND() * n) + 1. Unseeded the sequence is the same on every run, which is what makes a test repeatable; call RANDOMSEED to pick a different one, for instance RANDOMSEED(NOW_EPOCH()).
 
 [RNG.NEW]
 Syntax: RNG.NEW(seed) -> handle
