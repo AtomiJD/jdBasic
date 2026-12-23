@@ -201,6 +201,12 @@ TRY
     Check("with the page's parameters", INSTR("" + CDP.JS(page, "store.readText('/url_params.json')"), "4711") >= 0)
     Check("a program of the page starts without a card", CDP.JS(page, "!store.guest && !document.querySelector('.jd-card') && ide.program.length>20"))
     Eq("a program of the visitor calls it as the page does", CookieRule$(page), "default")
+    ' The page of the same site hands a program over as a blob: address, in a frame.
+    OpenPage(page, base$ + "?prog=blob:http://example.invalid/0a", FALSE)
+    Check("a blob: address of another site counts as foreign", CDP.WAIT_TEXT(page, "This link cannot be opened", 8000) ANDALSO CDP.JS(page, "store.guest"))
+    OpenPage(page, base$ + "?prog=lessons/01a_hello&mode=load", TRUE)
+    CDP.JS(page, "(()=>{const a=URL.createObjectURL(new Blob(['PRINT 6*7\nSCREEN 64, 64\nDO\nSCREENFLIP\nSLEEP 16\nLOOP']))+'#bricks.jdb',f=document.createElement('iframe');f.id='demo';f.src=location.pathname+'?prog='+encodeURIComponent(a)+'&fs=1&lang=en';document.body.append(f)})()")
+    Check("a blob: address of this site runs in a frame, without a card", CDP.WAIT_JS(page, "(w=>!!w.document.querySelector('#gfx-overlay.open') && !w.document.querySelector('.jd-card'))(document.getElementById('demo').contentWindow)", 20000))
 CATCH
     Check("no error in the test: " + ERRMSG$, FALSE)
 ENDTRY
