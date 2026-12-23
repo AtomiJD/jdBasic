@@ -7,6 +7,10 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
 
 ## New
 
+- **TEXT ... ENDTEXT** (#1863): `TEXT name$` on a line of its own declares a
+  string with the lines up to `ENDTEXT` as its value, without escapes. The
+  indentation of `ENDTEXT` is taken off each line. `PRETTY` and `jdb-fix`
+  leave the lines as they are.
 - **SCENE: mirrors, monitors and maps** (#1862): a `"texture"` can hold a
   picture the engine draws. `"camera"` shows what a camera sees, `"mirror"`
   what the plane of a mesh mirrors, with `"width"`, `"height"`, `"scene"` and

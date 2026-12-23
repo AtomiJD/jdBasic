@@ -41,4 +41,5 @@ private:
     Token read_identifier();
     Token scan();
     bool read_alias(Token& out);
+    bool read_text_block(Token& out);
 };

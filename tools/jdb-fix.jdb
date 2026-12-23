@@ -263,6 +263,12 @@ FUNC FixLine$(line$)
     RETURN out$ + MID$(line$, done, n - done)
 ENDFUNC
 
+' The words of a line without its comment, in upper case.
+FUNC LineWords(line$)
+    DIM bare$ = UCASE$(TRIM$(REPLACE$(REPLACE$(SPLIT(line$, "'")[0], CHR$(9), " "), CHR$(13), "")))
+    RETURN FILTER(LAMBDA w -> w <> "", SPLIT(bare$, " "))
+ENDFUNC
+
 FUNC FixFile(path$)
     DIM src$ = TXTREADER$(path$)
     DIM lines = SPLIT(src$, CHR$(10))
@@ -280,9 +286,19 @@ FUNC FixFile(path$)
     ENDIF
     DIM changed = FALSE
     DIM ln = 0
+    DIM in_text = FALSE      ' between TEXT name$ and ENDTEXT nothing is code
     FOR EACH old_line$ IN lines
         gChanges = []
-        DIM new_line$ = FixLine$(old_line$)
+        DIM words = LineWords(old_line$)
+        DIM ends_text = LEN(words) = 1 ANDALSO words[0] = "ENDTEXT"
+        DIM opens_text = LEN(words) = 2 ANDALSO words[0] = "TEXT" ANDALSO IsIdentifier(REPLACE$(words[1], "$", ""))
+        DIM new_line$ = old_line$
+        IF NOT in_text THEN new_line$ = FixLine$(old_line$)
+        IF in_text THEN
+            in_text = NOT ends_text
+        ELSE
+            in_text = opens_text
+        ENDIF
         IF new_line$ <> old_line$ THEN
             lines[ln] = new_line$
             changed = TRUE

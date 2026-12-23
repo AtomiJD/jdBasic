@@ -20,6 +20,7 @@ This document describes the syntax, commands, and functions for the jdBasic inte
 - [Variables and Assignment](#variables-and-assignment)
 - [STATIC Local Variables](#static-local-variables)
 - [$"...": a string with expressions in it](#-a-string-with-expressions-in-it)
+- [TEXT ... ENDTEXT: a string over several lines](#text--endtext-a-string-over-several-lines)
 - [??: the left side unless it is absent](#-the-left-side-unless-it-is-absent)
 - [?. ?{ ?\[: read into something that may not be there](#---read-into-something-that-may-not-be-there)
 - [Optional parameters](#optional-parameters)
@@ -356,6 +357,39 @@ Values render the way `PRINT` renders them, arrays and maps included:
 
 It becomes `text + FORMAT$("{}", expr) + text` at parse time, so nothing
 new exists at runtime and it compiles exactly as it interprets.
+
+## `TEXT ... ENDTEXT`: a string over several lines
+
+```basic
+TEXT letter$
+    Dear {{name}},
+      "quotes", 'apostrophes and \ need no escape.
+    Bye
+    ENDTEXT
+PRINT letter$
+' Dear {{name}},
+'   "quotes", 'apostrophes and \ need no escape.
+' Bye
+PRINT LEN(SPLIT(letter$, CHR$(10)))    ' 3
+```
+
+`TEXT name$` on a line of its own declares `name$` as `DIM name$ AS STRING`
+does, with the lines up to `ENDTEXT` as its value. The lines are taken as
+they stand: nothing in them is a comment, a quote, a keyword or an
+expression. They are joined with `CHR$(10)`, whatever line ends the file has,
+and there is none after the last line; a block without lines is `""`.
+
+The spaces and tabs before `ENDTEXT` are taken off the front of every line,
+as many of them as the line has, so a block can be indented with the code
+around it. `ENDTEXT` stands alone on its line; behind it and behind
+`TEXT name$` only a comment may follow. Upper and lower case do not matter.
+
+The name may do without `$`. The block is a statement like `DIM`: it can
+stand in a `SUB`, a `FUNC`, an `IF` or a loop, and declares the name there.
+A block without `ENDTEXT` is a parse error that names the line of `TEXT`,
+and so is an `ENDTEXT` without its `TEXT`. `text$` stays free as a name of
+your own, and `TEXT x, y, content$` still draws: only a line that holds the
+word `TEXT` and one name opens a block.
 
 ## `??`: the left side unless it is absent
 
