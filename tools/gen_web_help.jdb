@@ -1,8 +1,10 @@
-' Writes the help of the web page from doc/languages.md:
+' Writes the help of the web page from doc/guides/web-tools.md, the guide to
+' the editors, and doc/languages.md:
 '   wasm/help/index.json   headings, builtins and keywords
 '   wasm/help/s/<id>.html  one file per section, loaded when it is shown
 '   wasm/help/text.json    the plain text under every heading, loaded by the
 '                          first full text search
+'   wasm/help/img/         the pictures of the guide
 ' With --check it writes nothing, reports whether the files are current and
 ' exits 1 if not. A link to a heading that does not exist ends the run with
 ' exit code 1. Run from the repository root.
@@ -11,7 +13,9 @@
 
 IMPORT MD
 
-DIM doc_path$ = "doc/languages.md"
+' The documents in the order of the contents, what the ids of their headings
+' begin with, and how many levels deeper the headings go.
+DIM DOCS = [["doc/guides/web-tools.md", "web-", 1], ["doc/languages.md", "", 0]]
 DIM table_path$ = "src/builtin_sigs.h"
 DIM keyword_path$ = "src/token.h"
 DIM out_dir$ = "wasm/help"
@@ -158,35 +162,46 @@ FUNC ReadText$(path$)
     RETURN REPLACE$(TXTREADER$(path$), CHR$(13), "")
 ENDFUNC
 
-' ── the reference as headings with the lines under them ────────
+' ── the documents as headings with the lines under them ────────
 DIM heads = []
 DIM head_rows = []
 DIM seen = {}
-DIM in_fence = FALSE
-DIM in_block = FALSE
-DIM current = []
-FOR EACH row$ IN SPLIT(ReadText$(doc_path$), nl$)
-    IF STARTSWITH(row$, "<!-- TOC:BEGIN") OR STARTSWITH(row$, "<!-- INDEX:BEGIN") THEN in_block = TRUE
-    IF in_block THEN
-        IF row$ = "<!-- TOC:END -->" OR row$ = "<!-- INDEX:END -->" THEN in_block = FALSE
-        CONTINUEFOR
-    ENDIF
-    IF STARTSWITH(LTRIM$(row$), "```") THEN in_fence = NOT in_fence
-    DIM level = 0
-    IF NOT in_fence THEN
-        DIM marks = REGEX.FINDALL("^(#{1,5}) +(.*)$", row$)
-        IF LEN(marks) > 0 THEN level = LEN(marks[0][0])
-    ENDIF
-    IF level = 0 THEN
-        PUSH(current, row$)
-    ELSE
-        IF LEN(heads) > 0 THEN PUSH(head_rows, current)
-        current = []
-        DIM title$ = TRIM$(marks[0][1])
-        PUSH(heads, {"level": level, "title": title$, "id": ""})
-    ENDIF
+
+' Generated lists and the row of links a guide opens with are left out.
+SUB ReadDoc(path$, prefix$, deeper)
+    DIM in_fence = FALSE
+    DIM in_block = FALSE
+    DIM opened = FALSE
+    DIM current = []
+    FOR EACH row$ IN SPLIT(ReadText$(path$), nl$)
+        IF STARTSWITH(row$, "<!-- TOC:BEGIN") OR STARTSWITH(row$, "<!-- INDEX:BEGIN") THEN in_block = TRUE
+        IF in_block THEN
+            IF row$ = "<!-- TOC:END -->" OR row$ = "<!-- INDEX:END -->" THEN in_block = FALSE
+            CONTINUEFOR
+        ENDIF
+        IF deeper > 0 ANDALSO STARTSWITH(row$, "[Docs home]") THEN CONTINUEFOR
+        IF STARTSWITH(LTRIM$(row$), "```") THEN in_fence = NOT in_fence
+        DIM level = 0
+        DIM marks = []
+        IF NOT in_fence THEN
+            marks = REGEX.FINDALL("^(#{1,5}) +(.*)$", row$)
+            IF LEN(marks) > 0 THEN level = LEN(marks[0][0])
+        ENDIF
+        IF level = 0 THEN
+            PUSH(current, row$)
+        ELSE
+            IF opened THEN PUSH(head_rows, current)
+            opened = TRUE
+            current = []
+            PUSH(heads, {"level": level + deeper, "title": TRIM$(marks[0][1]), "id": "", "path": path$, "prefix": prefix$})
+        ENDIF
+    NEXT
+    IF opened THEN PUSH(head_rows, current)
+ENDSUB
+
+FOR EACH source IN DOCS
+    ReadDoc(source[0], source[1], source[2])
 NEXT
-PUSH(head_rows, current)
 DIM n_heads = LEN(heads)
 
 ' The ids of the second and third level are given first, the way the links
@@ -195,7 +210,7 @@ FOR pass = 1 TO 2
     FOR h = 0 TO n_heads - 1
         DIM deep = heads[h]{"level"} > 3
         IF deep = (pass = 1) THEN CONTINUEFOR
-        DIM id$ = Slug$(heads[h]{"title"})
+        DIM id$ = heads[h]{"prefix"} + Slug$(heads[h]{"title"})
         DIM plain$ = id$
         DIM extra = 0
         DO WHILE TYPEOF(seen{id$}) <> "NONE"
@@ -320,24 +335,57 @@ NEXT h
 
 ' ── the files ──────────────────────────────────────────────────
 DIM bad_links = []
+DIM pictures = {}
 
-' Links out of the reference lead to the repository; a link to a heading is
-' checked.
-FUNC FixLinks$(html$)
+' The path from the repository root that a link in a document means.
+FUNC RepoPath$(path$, target$)
+    RETURN REPLACE$(PATH.NORMALIZE$(PATH.DIRNAME$(path$) + "/" + target$), "\", "/")
+ENDFUNC
+
+' The pictures of a document go into the help, with their size, so that the
+' text does not move when they arrive.
+FUNC FixPictures$(html$, path$)
+    DIM out$ = html$
+    FOR EACH hit IN REGEX.FINDALL("<img src=" + q$ + "([^" + q$ + "]+)" + q$, html$)
+        IF INSTR(hit[0], "://") >= 0 THEN CONTINUEFOR
+        DIM from$ = RepoPath$(path$, hit[0])
+        IF NOT FILE.EXISTS(from$) THEN
+            PUSH(bad_links, hit[0])
+            CONTINUEFOR
+        ENDIF
+        DIM name$ = "img/" + PATH.BASENAME$(from$)
+        DIM size = IMAGE.SIZE(from$)
+        pictures{name$} = from$
+        out$ = REPLACE$(out$, "<img src=" + q$ + hit[0] + q$, "<img src=" + q$ + "help/" + name$ + q$ + " width=" + q$ + STR$(size[0]) + q$ + " height=" + q$ + STR$(size[1]) + q$)
+    NEXT
+    RETURN out$
+ENDFUNC
+
+' Links out of the documents lead to the repository, links from one to the
+' other stay in the help; a link to a heading is checked.
+FUNC FixLinks$(html$, path$, prefix$)
     DIM out$ = html$
     DIM targets = {}
     FOR EACH hit IN REGEX.FINDALL("<a href=" + q$ + "([^" + q$ + "]+)" + q$, html$)
         targets{hit[0]} = TRUE
     NEXT
     FOR EACH target$ IN MAP.KEYS(targets)
+        DIM to$ = ""
+        DIM full$ = target$
         IF STARTSWITH(target$, "#") THEN
-            DIM to$ = MID$(target$, 1, LEN(target$))
-            IF to$ <> "index-a-z" ANDALSO TYPEOF(seen{to$}) = "NONE" THEN PUSH(bad_links, target$)
+            to$ = prefix$ + MID$(target$, 1, LEN(target$))
         ELSEIF INSTR(target$, "://") < 0 ANDALSO NOT STARTSWITH(target$, "mailto:") THEN
-            DIM full$ = repo$ + "doc/" + target$
-            IF STARTSWITH(target$, "../") THEN full$ = repo$ + MID$(target$, 3, LEN(target$))
-            out$ = REPLACE$(out$, "<a href=" + q$ + target$ + q$, "<a href=" + q$ + full$ + q$)
+            DIM inside$ = RepoPath$(path$, target$)
+            full$ = repo$ + inside$
+            FOR EACH source IN DOCS
+                IF STARTSWITH(inside$, source[0] + "#") THEN to$ = source[1] + MID$(inside$, LEN(source[0]) + 1, LEN(inside$))
+            NEXT
         ENDIF
+        IF to$ <> "" THEN
+            IF to$ <> "index-a-z" ANDALSO TYPEOF(seen{to$}) = "NONE" THEN PUSH(bad_links, target$)
+            full$ = "#" + to$
+        ENDIF
+        IF full$ <> target$ THEN out$ = REPLACE$(out$, "<a href=" + q$ + target$ + q$, "<a href=" + q$ + full$ + q$)
     NEXT
     RETURN out$
 ENDFUNC
@@ -348,7 +396,7 @@ DIM texts = ["{"]
 FOR h = 0 TO n_heads - 1
     DIM hid$ = heads[h]{"id"}
     DIM tag$ = "h" + STR$(heads[h]{"level"})
-    DIM body$ = FixLinks$(MD.RENDER$(JOIN(head_rows[h], nl$)))
+    DIM body$ = FixPictures$(FixLinks$(MD.RENDER$(JOIN(head_rows[h], nl$)), heads[h]{"path"}, heads[h]{"prefix"}), heads[h]{"path"})
     IF REGEX.MATCH("[\s\S]*<h[1-6]>[\s\S]*", body$) THEN PRINT "a heading was not seen under "; hid$
     DIM html$ = "<" + tag$ + " id=" + q$ + hid$ + q$ + ">" + MD.INLINE$(heads[h]{"title"}) + "</" + tag$ + ">" + nl$ + body$ + nl$
     DIM text$ = TRIM$(REGEX.REPLACE$("\s+", Unescape$(body$), " "))
@@ -419,6 +467,7 @@ DIM stale = []
 IF NOT check_only THEN
     IF NOT FILE.ISDIR(out_dir$) THEN MKDIR out_dir$
     IF NOT FILE.ISDIR(out_dir$ + "/s") THEN MKDIR out_dir$ + "/s"
+    IF NOT FILE.ISDIR(out_dir$ + "/img") THEN MKDIR out_dir$ + "/img"
 ENDIF
 FOR EACH name$ IN MAP.KEYS(files)
     DIM path$ = out_dir$ + "/" + name$
@@ -430,14 +479,31 @@ FOR EACH name$ IN MAP.KEYS(files)
         ENDIF
     ENDIF
 NEXT
+FOR EACH name$ IN MAP.KEYS(pictures)
+    DIM path$ = out_dir$ + "/" + name$
+    DIM bytes$ = BINREADER$(pictures{name$})
+    DIM same = FALSE
+    IF FILE.EXISTS(path$) THEN same = BINREADER$(path$) = bytes$
+    IF same THEN CONTINUEFOR
+    IF check_only THEN
+        PUSH(stale, path$)
+    ELSE
+        BINWRITER path$, bytes$
+    ENDIF
+NEXT
 DIM leftover = []
+IF FILE.ISDIR(out_dir$ + "/img") THEN
+    FOR EACH name$ IN FILE.LIST(out_dir$ + "/img/*.png")
+        IF TYPEOF(pictures{"img/" + PATH.BASENAME$(name$)}) = "NONE" THEN PUSH(leftover, name$)
+    NEXT
+ENDIF
 IF FILE.ISDIR(out_dir$ + "/s") THEN
     FOR EACH name$ IN FILE.LIST(out_dir$ + "/s/*.html")
         IF TYPEOF(files{"s/" + PATH.BASENAME$(name$)}) = "NONE" THEN PUSH(leftover, name$)
     NEXT
 ENDIF
 IF LEN(leftover) > 0 THEN PRINT "no longer part of the help: "; JOIN(leftover, ", ")
-IF LEN(bad_links) > 0 THEN PRINT "links without a heading in "; doc_path$; ": "; JOIN(UNIQUE(bad_links), ", ")
+IF LEN(bad_links) > 0 THEN PRINT "links that lead nowhere: "; JOIN(UNIQUE(bad_links), ", ")
 IF unplaced > 0 THEN PRINT unplaced; " builtins have no place of their own in their section"
 IF LEN(stale) > 0 THEN PRINT "out of date - run jdbasic tools/gen_web_help.jdb: "; JOIN(TAKE(MIN([5, LEN(stale)]), stale), ", ")
 PRINT "web help"; IIF(check_only, "", " written"); ": "; n_heads; " headings in "; LEN(page_ids); " files, "; LEN(name_list); " builtins, "; LEN(words); " keywords"

@@ -21,13 +21,14 @@ Four ways in, depending on where you are:
 
 ## Guides
 
-Task-oriented, each with runnable code. Start with one of these six; the
+Task-oriented, each with runnable code. Start with one of these seven; the
 topic guides below go deeper.
 
 | | |
 |---|---|
 | [Compiling to a native .exe](guides/native.md) | From `jdbasic -c hello.jdb` to a folder you can ship: STRICT and EXPLICIT, type annotations, what stays interpreter-only. |
 | [Graphics and games](guides/graphics-games.md) | A window, the game loop, a complete paddle game, sprites, tile maps and sound. |
+| [The web editors](guides/web-tools.md) | Sprites, tile maps and songs, made in the browser and loaded by your own program. |
 | [Desktop applications](guides/gui.md) | Windows forms, Dear ImGui and the terminal UI: which one for what, and a working program in each. |
 | [Working with data](guides/data.md) | Read CSV and JSON, filter, group, handle dates and write a report. |
 | [jdBasic on a microcontroller](guides/boards.md) | RP2350 and ESP32-S3: firmware, the first session, pins, screen, radio and memory. |

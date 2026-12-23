@@ -1,0 +1,164 @@
+<h3 id="web-sprite-editor">Sprite editor</h3>
+<p><img src="help/img/web_sprite.png" width="960" height="560" alt="The sprite editor with a creature in two frames, the frame before shining through in red" /></p>
+<p>Draws figures of 8 x 8 to 64 x 64 pixels, with up to 32 frames, 4 layers and
+256 colours.</p>
+<h4 id="web-sprites-the-first-five-minutes">Sprites: the first five minutes</h4>
+<ol>
+<li><strong>Picture &gt; Random figures...</strong> shows twelve figures. Press <strong>Take</strong> under
+one you like. It is drawn in colours of the palette.</li>
+<li>Open the tab <strong>Frames</strong> and press <strong>Copy</strong>. The strip below the picture now
+holds two frames, and you are on the second.</li>
+<li>Change a few pixels with <strong>Pen</strong> and <strong>Eraser</strong>, for example the legs. The
+frame before can shine through while you draw: <strong>Ghosts...</strong></li>
+<li>Press <strong>Play</strong>. The preview at the top right shows the animation. The slider
+<strong>a second</strong> sets its speed.</li>
+<li>Press <strong>Save</strong> and keep the name <code>sprite</code>. That writes <code>sprite.png</code> and
+<code>sprite.json</code>.</li>
+<li>Leave the editor with Esc, open <strong>Examples &gt; Walking figure</strong> and run it:
+your figure walks with the arrow keys.</li>
+</ol>
+<h4 id="web-sprites-drawing">Sprites: drawing</h4>
+<table>
+<thead>
+<tr>
+<th>Tool</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Pen, Eraser</td>
+<td>Draw and erase, with a brush of 1 to 8 pixels.</td>
+</tr>
+<tr>
+<td>Line, Rectangle, Ellipse</td>
+<td>Drag from one end to the other. <strong>Filled</strong> fills the last two.</td>
+</tr>
+<tr>
+<td>Fill</td>
+<td>Fills an area of one colour.</td>
+</tr>
+<tr>
+<td>Dither</td>
+<td>Draws in a pattern of dots or lines, for soft transitions.</td>
+</tr>
+<tr>
+<td>Spray</td>
+<td>Scatters pixels, more the longer you hold.</td>
+</tr>
+<tr>
+<td>Lighter, Darker</td>
+<td>Move a pixel to the next lighter or darker colour of the palette.</td>
+</tr>
+<tr>
+<td>Pick</td>
+<td>Takes the colour under the pointer.</td>
+</tr>
+<tr>
+<td>Select</td>
+<td>Marks a part to copy, cut, paste, move, mirror or delete.</td>
+</tr>
+<tr>
+<td>Hand</td>
+<td>Moves the view when it is enlarged.</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>Mirror while drawing</strong> repeats each stroke on the other side, left and
+right, top and bottom, or both.</li>
+<li><strong>3 x 3</strong> shows the picture nine times side by side, to see whether it
+repeats without a seam.</li>
+<li>The menu <strong>Picture</strong> mirrors, flips and rotates, draws an <strong>Outline</strong> or a
+<strong>Shadow</strong> in colour A, and changes the size. The arrow keys move the whole
+picture; what leaves on one side comes back on the other.</li>
+</ul>
+<h4 id="web-sprites-colours">Sprites: colours</h4>
+<p>Two colours are at hand, A and B. You draw with A, X swaps them, and a click in
+the palette chooses A. The first field of the palette is transparent.</p>
+<ul>
+<li><strong>Ready palettes...</strong> has DB32, DB16, PICO-8, Sweetie 16, Endesga 32, NES,
+C64, CGA, ZX Spectrum, Game Boy and 16 greys. The picture either takes the
+nearest colours of the new palette or keeps its colour numbers.</li>
+<li><strong>Load palette...</strong> and <strong>Save palette...</strong> read and write <code>.hex</code> and <code>.gpl</code>
+files. <a href="https://lospec.com/palette-list">lospec.com</a> has many to download.</li>
+<li><strong>Colour ramp...</strong> adds the steps between A and B to the palette.</li>
+<li><strong>Replace colour...</strong> turns B into A, in this frame or in the whole drawing.</li>
+<li>The sliders of the tab <strong>Colour</strong> change colour A everywhere it is used.</li>
+</ul>
+<h4 id="web-sprites-layers-frames-and-clips">Sprites: layers, frames and clips</h4>
+<ul>
+<li><strong>Layers</strong>: up to four, each with a name, shown or hidden. Every layer runs
+through all frames, so a body and a weapon can be drawn apart. <strong>Merge</strong> joins
+a layer with the one below.</li>
+<li><strong>Frames</strong>: new, copy, delete, change the order. <strong>x as long</strong> lets a single
+frame stay longer than the others.</li>
+<li><strong>Ghosts</strong>: up to three frames before in red and three after in green shine
+through where the picture is empty.</li>
+<li><strong>Clips</strong>: named animations. Press <strong>Add...</strong>, choose a name, press the frames
+in the order they play, then set the speed, the direction (forward, backward,
+ping-pong) and whether it repeats. The example <em>Walking figure</em> plays clips
+named <code>idle</code>, <code>walk</code> and <code>jump</code>.</li>
+</ul>
+<h4 id="web-sprites-files-in-and-out">Sprites: files in and out</h4>
+<ul>
+<li><strong>Import picture...</strong> takes a PNG, JPG, BMP or GIF from your files, scales it
+to the size of the frame and draws it in the colours of the palette.</li>
+<li><strong>Export GIF...</strong> writes an animated GIF, enlarged up to 8 times.</li>
+<li><strong>Export program...</strong> writes a program that holds the figure in its own text
+and needs no other file. Copy its upper part into your game: <code>MakeSprite()</code>
+answers the finished sprite.</li>
+<li><strong>Open...</strong> also takes a sprite sheet from elsewhere; set the width and height
+of a frame there.</li>
+</ul>
+<h4 id="web-sprites-keys">Sprites: keys</h4>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>P E F L R O</td>
+<td>pen, eraser, fill, line, rectangle, ellipse</td>
+</tr>
+<tr>
+<td>S D I M H</td>
+<td>spray, dither, pick, select, hand</td>
+</tr>
+<tr>
+<td>X</td>
+<td>swaps the colours A and B</td>
+</tr>
+<tr>
+<td>, and .</td>
+<td>the frame before, the next frame</td>
+</tr>
+<tr>
+<td>Space</td>
+<td>plays and stops</td>
+</tr>
+<tr>
+<td>+ and -</td>
+<td>zoom</td>
+</tr>
+<tr>
+<td>Arrows</td>
+<td>move the picture by a pixel</td>
+</tr>
+<tr>
+<td>Delete</td>
+<td>empties the selection</td>
+</tr>
+<tr>
+<td>Ctrl with Z Y S</td>
+<td>undo, redo, save</td>
+</tr>
+<tr>
+<td>Ctrl with X C V A</td>
+<td>cut, copy, paste, select all</td>
+</tr>
+</tbody>
+</table>

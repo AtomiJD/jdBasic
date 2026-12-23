@@ -260,7 +260,8 @@ score kept in a file.
 ## 4. Sprites and tile maps
 
 Shapes are enough for Paddle. Bigger games use images: sprites for things
-that move, and a tile map for the level.
+that move, and a tile map for the level. The [web editors](web-tools.md) draw
+both in the browser, and the guide to them shows how to load the results.
 
 A sprite is an image handle with a position, scale, rotation and animation.
 `SPRITE.LOAD("hero.png")` loads one from a file; `SPRITE.CREATE(w, h)` makes

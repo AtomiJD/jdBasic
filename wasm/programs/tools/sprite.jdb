@@ -2421,6 +2421,10 @@ SUB PickTool(k)
 ENDSUB
 
 SUB KeyPress(key$, ctrl)
+    IF key$ = "F1" THEN
+        OpenGuide
+        EXITSUB
+    ENDIF
     IF key$ = "Escape" ANDALSO (dialog$ <> "" ORELSE menu$ <> "") THEN
         IF dialog$ <> "working" THEN dialog$ = ""
         menu$ = ""
@@ -3216,6 +3220,15 @@ SUB DrawDialog()
     GUI.POP_STYLE_COLOR(1)
 ENDSUB
 
+' The page shows the guide beside the editor when it finds this file.
+SUB OpenGuide()
+    IF on_web THEN
+        TXTWRITER "/help_request.txt", "web-sprite-editor"
+    ELSE
+        note$ = "The guide is doc/guides/web-tools.md"
+    ENDIF
+ENDSUB
+
 FUNC AskRecolor()
     DIM out = recolor
     GUI.TEXT("The picture")
@@ -3317,7 +3330,9 @@ SUB TopBar()
         IF WideButton("Redo", 60, 24, FALSE) ANDALSO dialog$ = "" THEN DoAction("redo")
         GUI.SET_CURSOR_SCREEN_POS(524 * ui, 3 * ui)
         IF WideButton("Save", 60, 24, dirty) ANDALSO dialog$ = "" THEN DoAction("save")
-        GUI.SET_CURSOR_SCREEN_POS(604 * ui, 8 * ui)
+        GUI.SET_CURSOR_SCREEN_POS(588 * ui, 3 * ui)
+        IF WideButton("Help", 60, 24, FALSE) THEN OpenGuide
+        GUI.SET_CURSOR_SCREEN_POS(660 * ui, 8 * ui)
         GUI.TEXT(IIF(file$ = "", "untitled", file$) + IIF(dirty, " *", "") + "   " + STR$(doc{"w"}) + " x " + STR$(doc{"h"}) + "   frame " + STR$(cur + 1) + " of " + STR$(LEN(doc{"frames"})) + place$)
     ENDIF
     GUI.END

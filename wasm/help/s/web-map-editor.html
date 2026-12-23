@@ -1,0 +1,153 @@
+<h3 id="web-map-editor">Map editor</h3>
+<p><img src="help/img/web_map.png" width="960" height="560" alt="The map editor with an island made from a seed, and the list of terrains" /></p>
+<p>Paints maps of up to 128 x 128 tiles in up to 8 layers. Two tile sets of 16 x 16
+pixels are there from the start: <code>outdoor.png</code> with meadow, water, paths,
+cliffs, trees and houses, <code>indoor.png</code> with walls, floors, furniture and
+everything a dungeon needs.</p>
+<h4 id="web-maps-the-first-five-minutes">Maps: the first five minutes</h4>
+<ol>
+<li>Open <strong>Make &gt; Island...</strong> and press <strong>Make</strong>. <strong>Another one</strong> makes the next.
+Close the dialog when you like the map.</li>
+<li>Press <strong>Walk</strong> at the top. The arrow keys walk through the map, a finger uses
+the round pad. Esc returns to the drawing.</li>
+<li>Open the tab <strong>Terrain</strong> on the right, choose <strong>Path</strong> and draw over the
+meadow. The edges and corners find the fitting tiles by themselves.</li>
+<li>Open the tab <strong>Stamps</strong>, choose a tree or a house and press on the map to put
+it there.</li>
+<li>Press <strong>Save</strong> and keep the name <code>map</code>. That writes <code>map.json</code> and puts the
+tile set beside it.</li>
+<li>Leave with Esc, open <strong>Examples &gt; Scrolling map</strong> and run it: it shows your
+map.</li>
+</ol>
+<h4 id="web-maps-painting">Maps: painting</h4>
+<table>
+<thead>
+<tr>
+<th>Tool</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Pen, Eraser</td>
+<td>Paint and erase, 1 to 4 cells wide.</td>
+</tr>
+<tr>
+<td>Rect</td>
+<td>Fills the rectangle you drag.</td>
+</tr>
+<tr>
+<td>Fill</td>
+<td>Fills an area of one kind.</td>
+</tr>
+<tr>
+<td>Pick</td>
+<td>Takes the tile under the pointer, with its terrain and layer.</td>
+</tr>
+<tr>
+<td>Hand</td>
+<td>Moves the view. The right mouse button does so with every tool.</td>
+</tr>
+<tr>
+<td>Select</td>
+<td>Marks cells to copy, cut, paste, fill, mirror, flip or drag. <strong>All layers</strong> takes every layer along.</td>
+</tr>
+<tr>
+<td>Objects</td>
+<td>Puts in a start, coins, enemies, doors and texts.</td>
+</tr>
+</tbody>
+</table>
+<p>The tabs on the right choose what the tools paint with:</p>
+<ul>
+<li><strong>Tiles</strong>: single tiles, or several at once when you drag over them. The
+arrows go through the groups of the set.</li>
+<li><strong>Terrain</strong>: ground whose edges follow. Switch off <strong>Edges follow</strong> below the
+map to paint without that.</li>
+<li><strong>Stamps</strong>: things of several tiles, such as a tree. <strong>Top above figure</strong> puts
+the upper part on a layer in front of the figure, which then walks behind the
+tree. <strong>From selection</strong> keeps the cells you marked as a stamp of your own.</li>
+<li><strong>Mix</strong>: takes tiles at random, so that a meadow does not look like wallpaper.
+<strong>New mix</strong> makes one from the tiles you marked, <strong>Weights...</strong> sets how often
+each comes.</li>
+</ul>
+<h4 id="web-maps-layers">Maps: layers</h4>
+<p>The list on the left shows them as they lie on each other. The small button
+beside a name hides a layer. <strong>Layer...</strong> gives it a name, a strength and a
+place in the order; <strong>Above the figure</strong> draws it in front of whoever walks.</p>
+<p>Two things stop a figure: every tile on a layer named <code>solid</code>, and every tile
+marked with <strong>Mark solid</strong> in the tab Tiles. The button <strong>Solid</strong> on the left
+shows all of them.</p>
+<h4 id="web-maps-things-that-move-and-things-that-happen">Maps: things that move and things that happen</h4>
+<ul>
+<li><strong>Moving...</strong> in the tab Tiles lets the tiles you marked show one after the
+other, for water or a torch. The water of the ready set moves already.</li>
+<li><strong>Objects</strong> are points or areas with a kind and properties. <strong>Edit...</strong>
+changes them. While you walk, a coin is collected, a text appears, an enemy
+sends the figure back to the start, and a door leads to the object whose name
+stands in its property <code>to</code>. The kind <code>own</code> is for your own program.</li>
+</ul>
+<h4 id="web-maps-made-by-the-editor">Maps: made by the editor</h4>
+<p><strong>Make</strong> builds a whole map: <strong>Island</strong> and <strong>Forest</strong> with the outdoor set,
+<strong>Cave</strong>, <strong>Dungeon</strong> and <strong>House</strong> with the indoor set. The same seed always
+gives the same map. The result is an ordinary map to paint on, and Undo brings
+back what was there before. A map of 128 x 128 takes a few seconds.</p>
+<h4 id="web-maps-files-in-and-out">Maps: files in and out</h4>
+<ul>
+<li><strong>Export program...</strong> writes a program that holds the map and lets a figure
+walk through it. It needs only the PNG of the tile set beside it.</li>
+<li><strong>Export picture...</strong> writes the whole map as a PNG.</li>
+<li><strong>Map &gt; Tile set...</strong> takes a PNG of your own; set the size of a tile there.
+A set without a JSON file has single tiles and mixes, but no terrains.</li>
+</ul>
+<h4 id="web-maps-keys">Maps: keys</h4>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>P R F E</td>
+<td>pen, rectangle, fill, eraser</td>
+</tr>
+<tr>
+<td>I H S O</td>
+<td>pick, hand, select, objects</td>
+</tr>
+<tr>
+<td>W</td>
+<td>walk through the map, and back</td>
+</tr>
+<tr>
+<td>G</td>
+<td>the grid</td>
+</tr>
+<tr>
+<td>1 to 8</td>
+<td>choose a layer</td>
+</tr>
+<tr>
+<td>+ and -</td>
+<td>zoom</td>
+</tr>
+<tr>
+<td>Arrows</td>
+<td>scroll</td>
+</tr>
+<tr>
+<td>Delete</td>
+<td>empties the selection, or deletes the chosen object</td>
+</tr>
+<tr>
+<td>Ctrl with Z Y S</td>
+<td>undo, redo, save</td>
+</tr>
+<tr>
+<td>Ctrl with X C V</td>
+<td>cut, copy, paste</td>
+</tr>
+</tbody>
+</table>

@@ -81,7 +81,12 @@ a PNG alone works as before). The ready ones are `/tools/outdoor.png` and
 sentence}}, "keywords": [...]}`. `help/s/<id>.html`: one section, with the
 heading ids the index of `doc/languages.md` links to. A section may also have `page` (the file that holds the
 heading) and `off` (why it does not apply in the browser), a name may have
-`off`. `help/text.json` is the full text, loaded by the first search.
+`off`. `help/text.json` is the full text, loaded by the first search. The
+guide `doc/guides/web-tools.md` comes first; its ids begin with `web-`, its
+pictures are in `help/img/`.
+
+A program shows a section by writing its id to `/help_request.txt`. The address
+`?help=<id>` opens the page with that section.
 
 ## Who owns which file
 
