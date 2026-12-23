@@ -46,10 +46,10 @@ FUNC GIT$(args) AS STRING
 ENDFUNC
 
 DIM cli = OS.ARGS()
-DIM want_build AS INTEGER = FALSE
-DIM want_parity AS INTEGER = FALSE
-DIM here AS INTEGER = FALSE
-DIM verbose AS INTEGER = FALSE
+DIM want_build AS BOOLEAN = FALSE
+DIM want_parity AS BOOLEAN = FALSE
+DIM here AS BOOLEAN = FALSE
+DIM verbose AS BOOLEAN = FALSE
 DIM targets = []
 DIM a AS INTEGER
 FOR a = 1 TO LEN(cli) - 1
@@ -248,7 +248,7 @@ FOR i = 0 TO LEN(pick) - 1
     NEXT j
 NEXT i
 
-DIM all_ok AS INTEGER = TRUE
+DIM all_ok AS BOOLEAN = TRUE
 DIM report = []
 report = APPEND(report, "farm gate of " + IIF(here, "each machine's HEAD", short$) + ", " + STR$(INT((TICK() - t_start) / 1000)) + " s wall time")
 DIM head_row$ AS STRING = PAD$("", 30)

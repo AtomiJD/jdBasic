@@ -23,11 +23,11 @@ DIM NUM_TRACKS AS INTEGER = 16
 DIM code$ AS STRING = ""
 IF FILE.EXISTS(SESSION$) THEN code$ = REPLACE$(TXTREADER$(SESSION$), CHR$(13), "")
 DIM status$ AS STRING = "Ctrl+Enter plays, Ctrl+. stops, Ctrl+S saves   (" + SESSION$ + ")"
-DIM status_err AS INTEGER = FALSE
-DIM was_eval AS INTEGER = FALSE
-DIM was_hush AS INTEGER = FALSE
-DIM was_save AS INTEGER = FALSE
-DIM started AS INTEGER = FALSE
+DIM status_err AS BOOLEAN = FALSE
+DIM was_eval AS BOOLEAN = FALSE
+DIM was_hush AS BOOLEAN = FALSE
+DIM was_save AS BOOLEAN = FALSE
+DIM started AS BOOLEAN = FALSE
 
 SUB HUSH()
     DIM t AS INTEGER

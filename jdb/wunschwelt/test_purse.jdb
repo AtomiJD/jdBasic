@@ -100,7 +100,7 @@ Check("the keeper lays a purse of Geld", Admin("find_put", {"kind": "coins", "x"
 r = Sync({})
 Check("what lies on the player's field is taken", r{"purse"}{"money"} >= 5 ANDALSO r{"purse"}{"money"} <= 15)
 Check("and the player hears how much", ToldPart("Du hast " + STR$(r{"purse"}{"money"}) + " Geld erhalten."))
-DIM left_here AS INTEGER = FALSE
+DIM left_here AS BOOLEAN = FALSE
 FOR EACH f IN r{"finds"} ?? []
     IF f[2] = ax ANDALSO f[3] = ay THEN left_here = TRUE
 NEXT
@@ -154,7 +154,7 @@ Check("the keeper sets the economy", eco{"ok"} ANDALSO eco{"economy"}{"every_s"}
 SLEEP 2100
 r = Sync({"say": "Ich w" + uml$ + "nsche mir eine Laterne"})
 Check("the potion grows by itself", r{"purse"}{"potion"} >= 71 ANDALSO r{"purse"}{"potion"} <= 76 ANDALSO LEN(Admin("wishes", {}){"wishes"}) = 1)
-DIM heard_enough AS INTEGER = FALSE
+DIM heard_enough AS BOOLEAN = FALSE
 FOR i = 1 TO 80
     SLEEP 200
     r = Sync({})
@@ -162,7 +162,7 @@ FOR i = 1 TO 80
     IF heard_enough THEN EXITFOR
 NEXT i
 Check("Marta says when the potion is enough again", heard_enough)
-DIM heard_full AS INTEGER = FALSE
+DIM heard_full AS BOOLEAN = FALSE
 DIM spend = Admin("purse", {"player": "Anna", "potion": 100})
 SLEEP 2100
 r = Sync({"say": "Ich w" + uml$ + "nsche mir eine Laterne"})

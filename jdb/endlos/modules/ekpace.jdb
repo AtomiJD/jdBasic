@@ -44,7 +44,7 @@ EXPORT FUNC RUN(t AS MAP, opts AS MAP) AS MAP
     DIM samples AS ARRAY = []
     DIM trips AS INTEGER = 0
     DIM first_trip AS INTEGER = -1
-    DIM was_depot AS INTEGER = FALSE
+    DIM was_depot AS BOOLEAN = FALSE
     DIM mark AS ARRAY = []
     DIM still_from AS INTEGER = 0
     DIM longest AS INTEGER = 0

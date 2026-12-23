@@ -124,7 +124,7 @@ DIM p_shell AS INTEGER = OS.SPAWN("exit 3")
 Ok("a shell line returns its exit code", OS.WAIT(p_shell, 30000) = 3)
 
 ' errors
-DIM raised AS INTEGER = FALSE
+DIM raised AS BOOLEAN = FALSE
 TRY
     DIM p_none AS INTEGER = OS.SPAWN("jdb_no_such_program_here", [], hide)
 CATCH

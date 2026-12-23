@@ -97,7 +97,7 @@ FUNC START_CHILD(name$, host$, key_given$) AS INTEGER
     RETURN OS.SPAWN(OS.SELF$(), a, {"HIDDEN": TRUE, "ENV": {"JDB_NODE_HOST": host$, "JDB_NODE_DIR": other_dir$}})
 ENDFUNC
 
-DIM key_needed AS INTEGER = FALSE
+DIM key_needed AS BOOLEAN = FALSE
 TRY
     DIM no_key = NODE.OPEN("lk_" + tag$, "lan", "")
 CATCH

@@ -99,10 +99,10 @@ DIM pad_flip AS DOUBLE = 1
 DIM dead_zone AS DOUBLE = 0.15
 DIM curve_power AS DOUBLE = 1.6
 DIM trigger_at AS DOUBLE = 0.3
-DIM pad_on AS INTEGER = TRUE
+DIM pad_on AS BOOLEAN = TRUE
 DIM pad_id AS INTEGER = 0
-DIM run_toggles AS INTEGER = FALSE
-DIM tool_toggles AS INTEGER = FALSE
+DIM run_toggles AS BOOLEAN = FALSE
+DIM tool_toggles AS BOOLEAN = FALSE
 
 DIM part_ids AS ARRAY = []
 DIM part_kinds AS ARRAY = []
@@ -265,8 +265,8 @@ ENDFUNC
 FUNC Separators(s$ AS STRING) AS INTEGER
     DIM chars AS ARRAY = -s$
     DIM quote$ AS STRING = CHR$(34)
-    DIM in_text AS INTEGER = FALSE
-    DIM escaped AS INTEGER = FALSE
+    DIM in_text AS BOOLEAN = FALSE
+    DIM escaped AS BOOLEAN = FALSE
     DIM seps AS INTEGER = 0
     DIM c$ AS STRING
     FOR EACH c$ IN chars
@@ -476,8 +476,8 @@ EXPORT FUNC READ_DEVICES() AS MAP
     DIM keys AS MAP = {}
     DIM taps AS MAP = {}
     FOR EACH action$ IN MAP.KEYS(BINDINGS)
-        DIM down AS INTEGER = FALSE
-        DIM tapped AS INTEGER = FALSE
+        DIM down AS BOOLEAN = FALSE
+        DIM tapped AS BOOLEAN = FALSE
         FOR EACH name$ IN BINDINGS{action$}
             IF GFX.KEYSTATE(name$) THEN down = TRUE
             IF MAP.EXISTS(key_taps, UCASE$(name$)) THEN tapped = TRUE
@@ -757,7 +757,7 @@ EXPORT FUNC TRANSLATE(frame AS INTEGER, player AS INTEGER, dev AS MAP, aim AS MA
     IF s{"shop"} ANDALSO down THEN s{"held_from_shop"} = TRUE
     IF NOT down THEN s{"held_from_shop"} = FALSE
     DIM working AS INTEGER = down ANDALSO NOT s{"held_from_shop"}
-    DIM click AS INTEGER = (working ANDALSO NOT s{"use"}) ORELSE s{"buffered"}
+    DIM click AS BOOLEAN = (working ANDALSO NOT s{"use"}) ORELSE s{"buffered"}
     s{"buffered"} = FALSE
     DIM switched AS INTEGER = was_shop <> s{"shop"} ORELSE was_build <> s{"build_mode"} ORELSE was_part$ <> s{"part"} ORELSE was_view$ <> s{"view"}
     IF switched ANDALSO click ANDALSO NOT s{"shop"} THEN

@@ -202,7 +202,7 @@ DIM reach_arc AS INTEGER = 0
 DIM arc_seen AS ARRAY = [0.0, 0.0, 0.0, 0.0]
 DIM ARC_POINTS AS INTEGER = 17
 ' the aim ring and the reach arc are drawn (FALSE for camera shots)
-DIM guides_on AS INTEGER = TRUE
+DIM guides_on AS BOOLEAN = TRUE
 DIM puff AS INTEGER = 0
 ' the tool's dust, kicked up and settling, in the colour of the dirt: one
 ' emitter of at most PUFF_RATE * PUFF_LIFE particles

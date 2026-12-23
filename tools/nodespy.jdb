@@ -49,7 +49,7 @@ DIM cli = OS.ARGS()
 DIM pattern$ AS STRING = "*"
 DIM dump$ AS STRING = ""
 DIM seconds AS DOUBLE = 0
-DIM plain AS INTEGER = FALSE
+DIM plain AS BOOLEAN = FALSE
 DIM scope$ AS STRING = "local"
 DIM a AS INTEGER = 1
 DO WHILE a < LEN(cli)

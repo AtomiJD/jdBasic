@@ -18,7 +18,7 @@ SUB Ok(label$, cond AS VARIANT)
 ENDSUB
 
 FUNC RAISES(s$) AS INTEGER
-    DIM hit AS INTEGER = FALSE
+    DIM hit AS BOOLEAN = FALSE
     TRY
         DIM v AS VARIANT = NODE.UNPACK(s$)
     CATCH
@@ -148,7 +148,7 @@ CATCH
     msg$ = ERRMSG$
 ENDTRY
 Ok("the message names the byte", INSTR(msg$, "unknown tag at byte 4") >= 0)
-DIM no_str AS INTEGER = FALSE
+DIM no_str AS BOOLEAN = FALSE
 TRY
     DIM v_num AS VARIANT = NODE.UNPACK(42)
 CATCH
@@ -166,7 +166,7 @@ Ok("60 levels deep", LEN(deep_back) = 1)
 FOR n = 1 TO 10
     deep = [deep]
 NEXT n
-DIM too_deep AS INTEGER = FALSE
+DIM too_deep AS BOOLEAN = FALSE
 TRY
     DIM p_deep$ = NODE.PACK$(deep)
 CATCH
@@ -207,14 +207,14 @@ Ok("a producer never waits on latest", flood_n = 2000)
 Ok("the reader sees the last value", CHAN.RECV(flooded, 1000) = 2000)
 Ok("1999 dropped", CHAN.DROPPED(flooded) = 1999)
 
-DIM bad_policy AS INTEGER = FALSE
+DIM bad_policy AS BOOLEAN = FALSE
 TRY
     DIM c_bad AS VARIANT = CHAN.OPEN(1, "newest")
 CATCH
     bad_policy = TRUE
 ENDTRY
 Ok("an unknown policy raises", bad_policy)
-DIM bad_ring AS INTEGER = FALSE
+DIM bad_ring AS BOOLEAN = FALSE
 TRY
     DIM c_ring0 AS VARIANT = CHAN.OPEN(0, "ring")
 CATCH
@@ -222,7 +222,7 @@ CATCH
 ENDTRY
 Ok("a ring of capacity 0 raises", bad_ring)
 CHAN.CLOSE latest
-DIM closed_send AS INTEGER = FALSE
+DIM closed_send AS BOOLEAN = FALSE
 TRY
     CHAN.SEND latest, 9
 CATCH

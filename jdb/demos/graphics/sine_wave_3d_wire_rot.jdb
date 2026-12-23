@@ -52,7 +52,7 @@ DIM roll    AS DOUBLE = 0.0
 DIM phase   AS DOUBLE = 0.0
 DIM amp     AS DOUBLE = 1.0       ' Q/E scale the wave amplitude
 DIM AMP_STEP AS DOUBLE = 0.15
-DIM running AS INTEGER = 1
+DIM running AS BOOLEAN = TRUE
 
 ' ---- FPS bookkeeping ----------------------------------------
 DIM frames AS INTEGER = 0

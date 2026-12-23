@@ -148,7 +148,7 @@ FUNC RunTwo(upto AS INTEGER, mark AS INTEGER) AS MAP
     DIM n AS INTEGER
     DIM a AS MAP
     DIM q AS INTEGER
-    DIM mixed AS INTEGER = FALSE
+    DIM mixed AS BOOLEAN = FALSE
     DIM mark_hash$ AS STRING = ""
     DIM mark_log$ AS STRING = ""
     FOR n = 1 TO upto
@@ -549,7 +549,7 @@ NEXT k
 TESTKIT.ISTRUE(wh_built >= 3, "a row of belts across the way: " + STR$(wh_built))
 DIM wh_top AS DOUBLE = -1
 DIM wh_after AS DOUBLE = -1
-DIM wh_crossed AS INTEGER = FALSE
+DIM wh_crossed AS BOOLEAN = FALSE
 DIM wh_ys AS ARRAY = []
 FOR k = 1 TO 120
     EKHEAD.FEED({"keys": ["W"]})

@@ -25,8 +25,8 @@ DIM CARD_S AS INTEGER = 10
 DIM BUCKET_FRAMES AS INTEGER = 15
 
 DIM held_keys AS ARRAY = []
-DIM held_left AS INTEGER = FALSE
-DIM held_right AS INTEGER = FALSE
+DIM held_left AS BOOLEAN = FALSE
+DIM held_right AS BOOLEAN = FALSE
 DIM mouse_at AS ARRAY = [0, 0]
 DIM refused AS ARRAY = []
 

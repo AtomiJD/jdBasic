@@ -108,9 +108,9 @@ FUNC RUNTIME_LIB$()
 ENDFUNC
 
 DIM cli = OS.ARGS()
-DIM want_native AS INTEGER = TRUE
-DIM want_parity AS INTEGER = FALSE
-DIM want_smokes AS INTEGER = FALSE
+DIM want_native AS BOOLEAN = TRUE
+DIM want_parity AS BOOLEAN = FALSE
+DIM want_smokes AS BOOLEAN = FALSE
 DIM a AS INTEGER
 FOR a = 1 TO LEN(cli) - 1
     IF cli[a] = "--no-native" THEN want_native = FALSE
@@ -120,7 +120,7 @@ NEXT a
 
 DIM jdb$ AS STRING = OS.SELF$()
 DIM has_native AS INTEGER = OS.FEATURE("LLVMC")
-DIM all_ok AS INTEGER = TRUE
+DIM all_ok AS BOOLEAN = TRUE
 DIM no_env = {}
 DIM t0 AS DOUBLE
 DIM i AS INTEGER
@@ -253,7 +253,7 @@ ELSEIF want_parity THEN
     DIM rp = RUN(sh$, ["tests/parity.sh", "-t", "12"], no_env, 1800000)
     DIM prow = SPLIT(rp{"OUTPUT"}, CHR$(10))
     DIM worse = []
-    DIM in_block AS INTEGER = FALSE
+    DIM in_block AS BOOLEAN = FALSE
     DIM k AS INTEGER
     FOR k = 0 TO LEN(prow) - 1
         IF INSTR(prow[k], "VS BASELINE") >= 0 THEN in_block = TRUE

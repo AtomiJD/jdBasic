@@ -100,7 +100,7 @@ EXPORT FUNC WRITE(path$ AS STRING) AS INTEGER
     CATCH
         RETURN Fail("cannot write " + path$ + ": " + ERRMSG$)
     ENDTRY
-    DIM moved AS INTEGER = FALSE
+    DIM moved AS BOOLEAN = FALSE
     TRY
         moved = FILE.MOVE(tmp$, path$, TRUE)
     CATCH

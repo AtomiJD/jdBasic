@@ -52,14 +52,14 @@ DIM GENRES$ = ["trance", "house", "deep", "acid", "synthwave"]
 DIM genre$ AS STRING = "trance"
 DIM seed AS INTEGER = 1
 DIM wav$ AS STRING = ""
-DIM recipe_only AS INTEGER = FALSE
-DIM live_mode AS INTEGER = FALSE
+DIM recipe_only AS BOOLEAN = FALSE
+DIM live_mode AS BOOLEAN = FALSE
 DIM shot$ AS STRING = ""
 DIM shot_after AS DOUBLE = 6
-DIM stage_mode AS INTEGER = FALSE
+DIM stage_mode AS BOOLEAN = FALSE
 DIM LOOKS$ = ["classic", "purple", "neon", "rainbow"]
 DIM look$ AS STRING = "classic"
-DIM lan_mode AS INTEGER = FALSE
+DIM lan_mode AS BOOLEAN = FALSE
 DIM cli = OS.ARGS()
 DIM spec = CLI.NEW("songgen", "writes a whole track from a genre and a seed, and shows it")
 CLI.OPT(spec, "genre", "g", "trance, house, deep, acid or synthwave", "trance")
@@ -591,7 +591,7 @@ FUNC SCATTER$(snd$, density AS DOUBLE, salt AS INTEGER, skip$) AS STRING
     FOR b = 0 TO 3
         DIM bar$ AS STRING = "["
         FOR s = 0 TO 15
-            DIM hit AS INTEGER = FALSE
+            DIM hit AS BOOLEAN = FALSE
             IF INSTR(skip$, " " + STR$(s) + " ") < 0 THEN hit = GPICK(CUR_PART, salt + b * 16 + s, 1000) < density * 1000
             IF s > 0 THEN bar$ = bar$ + " "
             IF hit THEN
@@ -1134,9 +1134,9 @@ DIM SOLOED = RESHAPE([0], [16])
 DIM SHOWN = RESHAPE([0.0], [16])
 DIM MX AS DOUBLE = 0
 DIM MY AS DOUBLE = 0
-DIM CLICKED AS INTEGER = FALSE
-DIM mouse_was AS INTEGER = FALSE
-DIM desk_closed AS INTEGER = FALSE
+DIM CLICKED AS BOOLEAN = FALSE
+DIM mouse_was AS BOOLEAN = FALSE
+DIM desk_closed AS BOOLEAN = FALSE
 DIM KEY_LIST$ = ["Left", "Right", "G", "R", "Escape", "1", "2", "3", "4", "5", "6", "7", "8", "9", "V", "L"]
 DIM KEY_PREV = RESHAPE([0], [16])
 DIM status$ AS STRING = ""
@@ -1286,7 +1286,7 @@ ENDSUB
 SUB DRAW_STRIPS(cyc AS DOUBLE)
     DIM levels = SOUND.LEVELS()
     DIM playing = SCORE.LIVE_AT(cyc)
-    DIM changed AS INTEGER = FALSE
+    DIM changed AS BOOLEAN = FALSE
     DIM t AS INTEGER
     DESK_FONT 15
     FOR t = 0 TO N_TRACKS - 1
@@ -1384,7 +1384,7 @@ ENDSUB
 ' (when which cycle is heard), song/scope, song/levels and song/log. It
 ' serves JUMP part, REROLL, SEED n, GENRE g$ and MUTE [track, flag].
 
-DIM bus_on AS INTEGER = FALSE
+DIM bus_on AS BOOLEAN = FALSE
 DIM pub_score = NONE
 DIM pub_clock = NONE
 DIM pub_scope = NONE

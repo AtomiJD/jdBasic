@@ -306,7 +306,7 @@ IF mode$ = "do" THEN
 ENDIF
 
 ' The window
-DIM running AS INTEGER = TRUE
+DIM running AS BOOLEAN = TRUE
 SUB ON_QUIT()
     running = FALSE
 ENDSUB

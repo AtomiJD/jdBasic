@@ -47,7 +47,7 @@ FUNC WAIT_EVENT(ch AS DOUBLE, kind$, addr$, ms AS DOUBLE) AS MAP
 ENDFUNC
 
 FUNC RAISES_JOIN(name$, scope$) AS INTEGER
-    DIM hit AS INTEGER = FALSE
+    DIM hit AS BOOLEAN = FALSE
     TRY
         DIM h AS VARIANT = NODE.OPEN(name$, scope$)
     CATCH
@@ -93,7 +93,7 @@ DIM k AS INTEGER
 FOR k = 1 TO 500
     DIM sent_ok AS BOOLEAN = NODE.SEND(nb$, k)
 NEXT k
-DIM in_order AS INTEGER = TRUE
+DIM in_order AS BOOLEAN = TRUE
 FOR k = 1 TO 500
     IF CHAN.RECV(inbox_b, 3000) <> k THEN in_order = FALSE
 NEXT k
@@ -141,7 +141,7 @@ Ok("CALL times out", CHAN.IS_TIMEOUT(nobody_answers))
 Ok("after about the timeout", TICK() - t0 >= 140)
 DIM unanswered AS MAP = CHAN.RECV(NODE.INBOX(c), 1000)
 Ok("the unanswered call is in that inbox", NODE.IS_CALL(unanswered))
-DIM call_raised AS INTEGER = FALSE
+DIM call_raised AS BOOLEAN = FALSE
 TRY
     DIM r_none AS VARIANT = NODE.CALL("nobody_" + tag$, "X", 1, 100)
 CATCH
@@ -156,7 +156,7 @@ SLEEP 300
 FOR k = 1 TO 8
     CHAN.SEND q_pub, k
 NEXT k
-DIM q_ok AS INTEGER = TRUE
+DIM q_ok AS BOOLEAN = TRUE
 FOR k = 1 TO 8
     IF CHAN.RECV(q_sub, 3000) <> k THEN q_ok = FALSE
 NEXT k
@@ -251,14 +251,14 @@ Ok("UNSUBSCRIBE leaves the publisher without subscribers", TOPIC.STATS(q_pub){"s
 CHAN.CLOSE l_pub
 SLEEP 300
 Ok("a closed topic leaves the list", LEN(TOPIC.LIST("l/" + tag$)) = 0)
-DIM send_closed AS INTEGER = FALSE
+DIM send_closed AS BOOLEAN = FALSE
 TRY
     CHAN.SEND l_pub, 1
 CATCH
     send_closed = TRUE
 ENDTRY
 Ok("SEND on a closed topic raises", send_closed)
-DIM bad_policy AS INTEGER = FALSE
+DIM bad_policy AS BOOLEAN = FALSE
 TRY
     DIM s_bad AS VARIANT = TOPIC.SUBSCRIBE("x", "newest")
 CATCH

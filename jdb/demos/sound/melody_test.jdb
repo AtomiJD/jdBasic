@@ -72,13 +72,13 @@ CHECK "one bar per chord", LEN(bars$) = 4, "bars=" + STR$(LEN(bars$))
 DIM chord_pcs = [[9, 0, 4], [5, 9, 0], [0, 4, 7], [7, 11, 2]]
 DIM scale_pcs = [9, 11, 0, 2, 4, 5, 7]
 DIM bi AS INTEGER
-DIM in_scale AS INTEGER = TRUE
-DIM in_range AS INTEGER = TRUE
-DIM firsts_ok AS INTEGER = TRUE
+DIM in_scale AS BOOLEAN = TRUE
+DIM in_range AS BOOLEAN = TRUE
+DIM firsts_ok AS BOOLEAN = TRUE
 FOR bi = 0 TO 3
     DIM steps$ = SPLIT(bars$[bi], " ")
     CHECK "sixteen steps, bar " + STR$(bi), LEN(steps$) = 16, "steps=" + STR$(LEN(steps$))
-    DIM first AS INTEGER = TRUE
+    DIM first AS BOOLEAN = TRUE
     DIM si AS INTEGER
     FOR si = 0 TO LEN(steps$) - 1
         DIM tok$ = steps$[si]
@@ -86,14 +86,14 @@ FOR bi = 0 TO 3
             DIM m AS INTEGER = MELODY.NOTE_MIDI(tok$)
             IF m < 66 OR m > 81 THEN in_range = FALSE
             DIM pc AS INTEGER = m MOD 12
-            DIM hit AS INTEGER = FALSE
+            DIM hit AS BOOLEAN = FALSE
             DIM k AS INTEGER
             FOR k = 0 TO 6
                 IF scale_pcs[k] = pc THEN hit = TRUE
             NEXT k
             IF NOT hit THEN in_scale = FALSE
             IF first THEN
-                DIM on_chord AS INTEGER = FALSE
+                DIM on_chord AS BOOLEAN = FALSE
                 FOR k = 0 TO 2
                     IF chord_pcs[bi, k] = pc THEN on_chord = TRUE
                 NEXT k
@@ -118,7 +118,7 @@ CHECK "the hook ends on the root or third of G", end_pc = 7 OR end_pc = 11, "end
 
 DIM first_a$ = SPLIT(bars$[0], " ")
 DIM first_a2$ = SPLIT(bars$[1], " ")
-DIM same_rhythm AS INTEGER = TRUE
+DIM same_rhythm AS BOOLEAN = TRUE
 FOR bi = 0 TO 15
     IF (first_a$[bi] = "~") <> (first_a2$[bi] = "~") THEN same_rhythm = FALSE
 NEXT bi
@@ -129,9 +129,9 @@ DIM counter$ = MELODY.COUNTER$(7, hook$, prog$, "A minor", 3)
 CHECK_STR "same seed, same answer", counter$, MELODY.COUNTER$(7, hook$, prog$, "A minor", 3)
 DIM cbars$ = BARS$(counter$)
 CHECK "an answer bar per hook bar", LEN(cbars$) = 4, "bars=" + STR$(LEN(cbars$))
-DIM gaps_ok AS INTEGER = TRUE
-DIM few_ok AS INTEGER = TRUE
-DIM low_ok AS INTEGER = TRUE
+DIM gaps_ok AS BOOLEAN = TRUE
+DIM few_ok AS BOOLEAN = TRUE
+DIM low_ok AS BOOLEAN = TRUE
 DIM c_notes AS INTEGER = 0
 FOR bi = 0 TO 3
     DIM hs$ = SPLIT(bars$[bi], " ")
@@ -159,7 +159,7 @@ DIM oct$ = BARS$(MELODY.VARY$(hook$, prog$, "A minor", "octave"))
 CHECK_STR "octave keeps the A bar", bars$[0], oct$[0]
 DIM h1$ = SPLIT(bars$[1], " ")
 DIM o1$ = SPLIT(oct$[1], " ")
-DIM oct_ok AS INTEGER = TRUE
+DIM oct_ok AS BOOLEAN = TRUE
 FOR bi = 0 TO 15
     IF h1$[bi] = "~" OR h1$[bi] = "_" THEN
         IF o1$[bi] <> h1$[bi] THEN oct_ok = FALSE
@@ -179,7 +179,7 @@ CHECK "ending lands on a G chord tone", rise_pc = 7 OR rise_pc = 11 OR rise_pc =
 DIM dense$ = BARS$(MELODY.VARY$(hook$, prog$, "A minor", "dense"))
 DIM d0$ = SPLIT(dense$[0], " ")
 DIM h0$ = SPLIT(bars$[0], " ")
-DIM kept AS INTEGER = TRUE
+DIM kept AS BOOLEAN = TRUE
 DIM more AS INTEGER = 0
 FOR bi = 0 TO 15
     IF h0$[bi] <> "~" AND d0$[bi] <> h0$[bi] THEN kept = FALSE
@@ -197,7 +197,7 @@ DIM acid$ = MELODY.BASS$(prog$, "acid", 5)
 CHECK_STR "acid is seeded", acid$, MELODY.BASS$(prog$, "acid", 5)
 CHECK "acid has slides", INSTR(acid$, "^") >= 0, acid$
 DIM acid_bar$ = SPLIT(BARS$(acid$)[0], " ")
-DIM acid_ok AS INTEGER = TRUE
+DIM acid_ok AS BOOLEAN = TRUE
 FOR bi = 0 TO LEN(acid_bar$) - 1
     DIM at$ = REPLACE$(acid_bar$[bi], "^", "")
     IF at$ <> "~" AND at$ <> "a1" AND at$ <> "a2" AND at$ <> "e2" THEN acid_ok = FALSE
@@ -217,8 +217,8 @@ CHECK "stabs play voiced chords", INSTR(BARS$(stabs$)[1], "[a3,c4,f4]") >= 0, BA
 ' ---------- rhythms and variety ----------
 DIM rh$ = MELODY.RHYTHM$(11, FALSE)
 CHECK_STR "same seed, same rhythm", rh$, MELODY.RHYTHM$(11, FALSE)
-DIM rhythms_ok AS INTEGER = TRUE
-DIM room_ok AS INTEGER = TRUE
+DIM rhythms_ok AS BOOLEAN = TRUE
+DIM room_ok AS BOOLEAN = TRUE
 DIM rs AS INTEGER
 FOR rs = 1 TO 30
     DIM r1$ = REPLACE$(MELODY.RHYTHM$(rs, FALSE), " ", "")
@@ -265,9 +265,9 @@ CHECK "forty seeds, thirty shapes or more", LEN(MAP.KEYS(shapes)) >= 30, "shapes
 ' the answer to a hook with room plays at the end of every bar
 DIM roomy$ = MELODY.HOOK$(1007, prog$, "A minor", MELODY.RHYTHM$(1007, TRUE), 4)
 DIM rbars$ = BARS$(MELODY.COUNTER$(1007, roomy$, prog$, "A minor", 4))
-DIM late_ok AS INTEGER = TRUE
+DIM late_ok AS BOOLEAN = TRUE
 FOR bi = 0 TO 3
-    DIM late AS INTEGER = FALSE
+    DIM late AS BOOLEAN = FALSE
     DIM rsteps$ = SPLIT(rbars$[bi], " ")
     FOR rs = 10 TO 15
         IF rsteps$[rs] <> "~" THEN late = TRUE

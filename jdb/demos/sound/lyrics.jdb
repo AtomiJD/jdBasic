@@ -93,10 +93,10 @@ DIM avoid_syl$ AS STRING = ""
 DIM fallback_depth AS INTEGER = 0
 ' the words of the chorus, which a verse written after it takes up
 DIM ECHO = {}
-DIM echo_on AS INTEGER = FALSE
+DIM echo_on AS BOOLEAN = FALSE
 
 ' the template being filled
-DIM c_ok AS INTEGER = TRUE
+DIM c_ok AS BOOLEAN = TRUE
 DIM c_words$ AS STRING = ""
 DIM c_phons$ AS STRING = ""
 DIM c_slots$ AS STRING = ""
@@ -568,7 +568,7 @@ FUNC STORE_LINE(n AS INTEGER, words$, phons$, slots$, chorus AS INTEGER) AS INTE
     DIM ps$ = SPLIT(phons$, "|")
     DIM last AS INTEGER = LEN(ws$) - 1
     DIM holds AS INTEGER = n - SYLS(phons$)
-    DIM stutter AS INTEGER = FALSE
+    DIM stutter AS BOOLEAN = FALSE
     IF holds > 0 ANDALSO chorus ANDALSO SYLS(ps$[last]) >= 2 ANDALSO RND() < 0.7 THEN stutter = TRUE
     DIM sing$ AS STRING = ""
     DIM under$ AS STRING = ""
@@ -922,7 +922,7 @@ FUNC SPELL_WORD$(word$) AS STRING
             i = i + 1
         ELSEIF IS_VOWEL_CH(c$) THEN
             ' a vowel, long before one consonant and a final e
-            DIM long_v AS INTEGER = FALSE
+            DIM long_v AS BOOLEAN = FALSE
             IF i + 2 = n - 1 ANDALSO MID$(w$, n - 1, 1) = "e" ANDALSO NOT IS_VOWEL_CH(nxt$) THEN long_v = TRUE
             IF c$ = "e" ANDALSO i = n - 1 ANDALSO g2p_nvow > 0 THEN
                 i = i + 1
@@ -981,10 +981,10 @@ FUNC SPELL_WORD$(word$) AS STRING
     DIM ph$ = SPLIT(g2p_out$, ",")
     DIM np AS INTEGER = LEN(ph$)
     DIM out$ AS STRING = ""
-    DIM seen_v AS INTEGER = FALSE
+    DIM seen_v AS BOOLEAN = FALSE
     DIM j AS INTEGER
     FOR j = 0 TO np - 1
-        DIM cut AS INTEGER = FALSE
+        DIM cut AS BOOLEAN = FALSE
         IF seen_v ANDALSO g2p_vow[j] = 0 THEN
             DIM k AS INTEGER = j
             DO WHILE k < np ANDALSO g2p_vow[k] = 0

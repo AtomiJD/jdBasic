@@ -92,7 +92,7 @@ DIM busy_start AS DOUBLE = 0
 DIM log_done AS INTEGER = 0
 DIM log_rest$ AS STRING = ""
 DIM last = {"ACTION": "", "OK": TRUE, "EXIT": 0, "SECONDS": 0, "ENDED": ""}
-DIM restart_wanted AS INTEGER = FALSE
+DIM restart_wanted AS BOOLEAN = FALSE
 DIM t_start AS DOUBLE = TICK()
 
 SUB READ_SLOW()

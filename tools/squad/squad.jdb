@@ -65,11 +65,11 @@ DIM claude$ AS STRING = GETENV$("SQUAD_CLAUDE")
 IF claude$ = "" THEN claude$ = home$ + "/squad/claude/bin/claude"
 
 DIM cli = OS.ARGS()
-DIM scout_only AS INTEGER = FALSE
-DIM dry_run AS INTEGER = FALSE
-DIM want_push AS INTEGER = FALSE
-DIM want_sync AS INTEGER = TRUE
-DIM want_parity AS INTEGER = TRUE
+DIM scout_only AS BOOLEAN = FALSE
+DIM dry_run AS BOOLEAN = FALSE
+DIM want_push AS BOOLEAN = FALSE
+DIM want_sync AS BOOLEAN = TRUE
+DIM want_parity AS BOOLEAN = TRUE
 DIM reuse_ticket AS INTEGER = 0
 DIM until$ AS STRING = ""
 DIM theme_ticket AS INTEGER = 0
@@ -177,7 +177,7 @@ FUNC FOREIGN$(paths, allowed)
     DIM i AS INTEGER
     DIM k AS INTEGER
     FOR i = 0 TO LEN(paths) - 1
-        DIM fits AS INTEGER = FALSE
+        DIM fits AS BOOLEAN = FALSE
         FOR k = 0 TO LEN(allowed) - 1
             IF STARTSWITH(paths[i], allowed[k]) THEN fits = TRUE
         NEXT k
@@ -221,7 +221,7 @@ FUNC AGENT(stage$, model$, prompt$, tools$, secs)
     DIM answer_file$ AS STRING = work$ + "/" + stage$ + ".out.txt"
     TXTWRITER prompt_file$, prompt$
     DIM cmd$ AS STRING = "timeout -k 15 " + STR$(secs) + " " + q$ + claude$ + q$ + " -p --model " + model$
-    DIM has_advisor AS INTEGER = FALSE
+    DIM has_advisor AS BOOLEAN = FALSE
     DIM ad AS INTEGER
     FOR ad = 0 TO LEN(ADVISED) - 1
         IF STARTSWITH(stage$, ADVISED[ad]) THEN has_advisor = TRUE
@@ -243,7 +243,7 @@ FUNC AGENT(stage$, model$, prompt$, tools$, secs)
     TXTWRITER answer_file$, r{"output"}
     IF r{"exit"} <> 0 ANDALSO OUT_OF_USAGE(r{"output"}) THEN OUT_OF_QUOTA(stage$, TAIL$(r{"output"}, 1))
     DIM mins AS INTEGER = INT((TICK() - t0) / 60000)
-    DIM ok AS INTEGER = r{"exit"} = 0
+    DIM ok AS BOOLEAN = r{"exit"} = 0
     DIM why$ AS STRING = ""
     IF r{"exit"} = 124 ORELSE r{"timeout"} THEN why$ = " (time limit)"
     IF GIT$("rev-parse HEAD") <> head_before$ THEN
@@ -509,7 +509,7 @@ DIM sg AS INTEGER
 FOR sg = 0 TO LEN(stale) - 1
     TRY
         DIM stale_id AS INTEGER = CINT(stale[sg]{"id"})
-        DIM was_offered AS INTEGER = FALSE
+        DIM was_offered AS BOOLEAN = FALSE
         FOR ot = 0 TO LEN(offered) - 1
             IF offered[ot]{"id"} = stale_id THEN was_offered = TRUE
         NEXT ot
@@ -594,7 +594,7 @@ DIM test_hash$ AS STRING = CODEC.SHA256$(READ$(test_file$))
 ' ------------------------------------------------------ 4 coder, 5 review
 
 DIM feedback$ AS STRING = "None. This is the first attempt."
-DIM accepted AS INTEGER = FALSE
+DIM accepted AS BOOLEAN = FALSE
 DIM attempt AS INTEGER
 FOR attempt = 1 TO MAX_ATTEMPTS
     DIM stage$ AS STRING = "coder" + STR$(attempt)
