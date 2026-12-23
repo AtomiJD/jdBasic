@@ -115,6 +115,15 @@ SUB FreePictures()
     FOR EACH one IN swaps
         GFX.FREEIMAGE(one{"img"})
     NEXT one
+    DIM cut = 0
+    FOR EACH one IN greys
+        FOR EACH cut IN MAP.VALUES(one{"cuts"})
+            GFX.FREEIMAGE(cut)
+        NEXT cut
+    NEXT one
+    greys = []
+    shelf_spots = {}
+    live_view$ = ""
     swaps = []
     roofs = []
     pic_under = -1
@@ -256,6 +265,9 @@ ENDFUNC
 ' door at its place.
 EXPORT DIM OPENDOOR = NONE
 DIM swaps = []
+DIM shelf_spots = {}
+DIM live_view$ = ""            ' the cells and the moment the moving tiles were laid for
+DIM live_shown = []
 
 SUB MakeSwaps()
     DIM o = NONE
@@ -303,7 +315,9 @@ SUB DrawShelves(cam_x, cam_y)
         DIM stock = BUNNY_RULES.SHOP(shelf{"shop"}){"stock"}
         DIM ids = FILTER(LAMBDA USE(stock) q$ -> stock{q$} > 0, MAP.KEYS(stock))
         FOR k = 0 TO MIN([shelf{"count"}, LEN(ids)]) - 1
-            DIM o = MAPOBJECT(shelf{"spots"} + STR$(k + 1))
+            DIM spot$ = shelf{"spots"} + STR$(k + 1)
+            IF NOT MAP.EXISTS(shelf_spots, spot$) THEN shelf_spots{spot$} = MAPOBJECT(spot$)
+            DIM o = shelf_spots{spot$}
             IF NOT ISNONE(o) THEN
                 IF InView(o{"x"}, o{"y"}) THEN BUNNY_CORE.ICON("icon_items", ids[k], o{"x"} - cam_x - 12, o{"y"} - cam_y - 22)
             ENDIF
@@ -376,7 +390,7 @@ EXPORT SUB OPENMAP(name$, at$)
         lights = []
         sounds = []
         FOR EACH o IN m{"objects"} ?? []
-            IF Props(o){"type"} = "grey" THEN PUSH(greys, {"id": Props(o){"id"}, "x": o{"x"}, "y": o{"y"}, "w": o{"w"}, "h": o{"h"}, "ring": -1, "cx": 0, "cy": 0})
+            IF Props(o){"type"} = "grey" THEN PUSH(greys, {"id": Props(o){"id"}, "x": o{"x"}, "y": o{"y"}, "w": o{"w"}, "h": o{"h"}, "ring": -1, "cx": 0, "cy": 0, "cuts": {}})
         NEXT o
         FindWalls
         Bake
@@ -980,19 +994,45 @@ ENDFUNC
 
 ' The grey lies over the ground in strips of four rows. The edge is torn, and a
 ' growing ring takes a piece out of each strip.
+' From where to where a grey region reaches in the row y: a round, torn edge.
+FUNC GreyRow(g, y)
+    DIM v = (y + 2 - g{"y"}) / g{"h"} * 2 - 1
+    DIM inset = g{"w"} * 0.5 * (1 - MAX([0, 1 - v ^ 6]) ^ 0.35)
+    RETURN [INT(g{"x"} + inset + (y * 7919 MOD 13)), INT(g{"x"} + g{"w"} - inset - (y * 6007 MOD 11))]
+ENDFUNC
+
+' A grey region that does not shrink, cut out once and kept.
+FUNC GreyCut(g, img)
+    DIM key$ = STR$(img)
+    DIM y = 0
+    IF MAP.EXISTS(g{"cuts"}, key$) THEN RETURN g{"cuts"}{key$}
+    DIM cut = GFX.NEWTARGET(g{"w"}, g{"h"}, FALSE)
+    GFX.TARGET cut, TRUE
+    FOR y = INT(g{"y"} / 4) * 4 TO g{"y"} + g{"h"} - 1 STEP 4
+        DIM ends = GreyRow(g, y)
+        IF ends[1] > ends[0] THEN GFX.DRAWIMAGE_REGION(img, ends[0], y, ends[1] - ends[0], 4, ends[0] - g{"x"}, y - g{"y"})
+    NEXT y
+    GFX.TARGET BUNNY_CORE.VIEWIMAGE()
+    g{"cuts"}{key$} = cut
+    RETURN cut
+ENDFUNC
+
 SUB DrawGrey(img, cam_x, cam_y)
     DIM g = NONE
     DIM y = 0
     IF img < 0 THEN EXITSUB
     FOR EACH g IN greys
+        IF IsGrey(g) ANDALSO g{"ring"} <= 0 THEN
+            IF g{"x"} < cam_x + VIEW_W ANDALSO g{"x"} + g{"w"} > cam_x ANDALSO g{"y"} < cam_y + VIEW_H ANDALSO g{"y"} + g{"h"} > cam_y THEN GFX.DRAWIMAGE(GreyCut(g, img), g{"x"} - cam_x, g{"y"} - cam_y)
+            CONTINUEFOR
+        ENDIF
         IF IsGrey(g) ANDALSO g{"x"} < cam_x + VIEW_W ANDALSO g{"x"} + g{"w"} > cam_x ANDALSO g{"y"} < cam_y + VIEW_H ANDALSO g{"y"} + g{"h"} > cam_y THEN
             DIM y1 = MAX([g{"y"}, INT(cam_y / 4) * 4])
             DIM y2 = MIN([g{"y"} + g{"h"}, cam_y + VIEW_H]) - 1
             FOR y = y1 TO y2 STEP 4
-                DIM v = (y + 2 - g{"y"}) / g{"h"} * 2 - 1
-                DIM inset = g{"w"} * 0.5 * (1 - (1 - v ^ 6) ^ 0.35)
-                DIM xa = INT(g{"x"} + inset + (y * 7919 MOD 13))
-                DIM xb = INT(g{"x"} + g{"w"} - inset - (y * 6007 MOD 11))
+                DIM ends = GreyRow(g, y)
+                DIM xa = ends[0]
+                DIM xb = ends[1]
                 IF g{"ring"} > 0 THEN
                     DIM dy = y + 2 - g{"cy"}
                     IF ABS(dy) < g{"ring"} THEN
@@ -1246,12 +1286,20 @@ SUB DrawMoving(cam_x, cam_y)
     DIM cn = MIN([42, INT((view_box[0] + view_box[2]) / TILE) - c0])
     DIM rn = MIN([24, INT((view_box[1] + view_box[3]) / TILE) - r0])
     IF cn < 1 ORELSE rn < 1 THEN EXITSUB
-    FOR k = 0 TO LEN(moving_layers) - 1
-        DIM part = SLICE(SLICE(moving_layers[k], 0, r0, rn), 1, c0, cn)
-        IF MAX(part) > 0 THEN
-            TILEMAP.CREATE("live" + STR$(k), tiles_img, shown[part], TILE, TILE)
-            TILEMAP.DRAW("live" + STR$(k), cam_x - c0 * TILE, cam_y - r0 * TILE)
-        ENDIF
+    DIM view_now$ = JOIN([c0, r0, cn, rn, anim_ms], " ")
+    IF view_now$ <> live_view$ THEN
+        live_view$ = view_now$
+        live_shown = []
+        FOR k = 0 TO LEN(moving_layers) - 1
+            DIM part = SLICE(SLICE(moving_layers[k], 0, r0, rn), 1, c0, cn)
+            IF MAX(part) > 0 THEN
+                TILEMAP.CREATE("live" + STR$(k), tiles_img, shown[part], TILE, TILE)
+                PUSH(live_shown, k)
+            ENDIF
+        NEXT k
+    ENDIF
+    FOR EACH k IN live_shown
+        TILEMAP.DRAW("live" + STR$(k), cam_x - c0 * TILE, cam_y - r0 * TILE)
     NEXT k
 ENDSUB
 

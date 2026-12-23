@@ -140,7 +140,7 @@ SUB PartyPage(st)
         BUNNY_CORE.BAR(254, y + 50, 150, 5, h{"xp"} / BUNNY_RULES.XPNEEDED(h{"level"}), BUNNY_CORE.COLOR_OF("gold"))
         j = 0
         FOR EACH key$ IN ["atk", "def", "mag", "spd"]
-            BUNNY_CORE.SAY(470 + (j MOD 2) * 66, y + 24 + INT(j / 2) * 14, LEFTW$(T$("stat." + key$), 5) + " " + STR$(v{key$}), Ink())
+            BUNNY_CORE.SAY(470 + (j MOD 2) * 66, y + 24 + INT(j / 2) * 14, T$("stat." + key$) + " " + STR$(v{key$}), Ink())
             j = j + 1
         NEXT key$
         j = 0
