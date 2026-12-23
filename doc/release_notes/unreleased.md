@@ -7,6 +7,9 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
 
 ## New
 
+- **Demo: heroes from glTF files** (#1868): `jdb/demos/gl/gltf_heroes.jdb`
+  loads four figures and a hall, plays the clips of another file on them and
+  fades between movements.
 - **SCENE: soft edges, discs, lamps close by, copies with their own look**
   (#1817): `SCENE.MODEL("extrude")` takes a `"bevel"` that rounds the edges of
   any outline, with corners that turn inward and with holes. `"disc"` is a flat

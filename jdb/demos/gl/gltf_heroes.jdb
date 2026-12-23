@@ -1,0 +1,260 @@
+' Models as glTF - four heroes in a hall, every one loaded from a file, and a
+' ghost that is a copy of the mage with materials of its own.
+' The figures and their movements lie in different files: a clip names its
+' bones by path, so it fits every figure with the same skeleton.
+' 1 to 5 change the movement, the mouse turns the camera with the left button
+' held, the arrow keys do too, + and - come nearer and go away, ESC ends it.
+' With GLTF_STILLS set to a folder it draws three pictures into it and opens
+' no window.
+' Models: KayKit by Kay Lousberg (CC0). Run it from the root of the repository
+' or from this folder. Needs a build with GFX OPENGL.
+
+OPTION "EXPLICIT"
+
+DIM assets$ AS STRING = "godot/rpg-native/assets/"
+IF NOT FILE.EXISTS(assets$ + "characters/Mage.glb") THEN assets$ = "../../../" + assets$
+IF NOT FILE.EXISTS(assets$ + "characters/Mage.glb") THEN
+    PRINT "The models in godot/rpg-native/assets are not there."
+    END 1
+ENDIF
+
+DIM world AS INTEGER = SCENE.CREATE("scene", {"background": [16, 18, 30], "fog": "linear", "fogcolor": [16, 18, 30], "fognear": 14, "fogfar": 34})
+DIM eye AS INTEGER = SCENE.CREATE("perspective", {"fov": 42, "position": [0, 3.6, 12.5], "antialias": "msaa", "bloom": 0.5, "occlusion": 0.7})
+DIM target AS ARRAY = [0, 1.5, 0]
+DIM heroes AS ARRAY = []
+DIM clips AS MAP = {}
+DIM playing$ AS STRING = "Idle_B"
+DIM ghost AS INTEGER = 0
+DIM ghost_paints AS ARRAY = []
+DIM flames AS ARRAY = []
+DIM running AS BOOLEAN = TRUE
+DIM held AS BOOLEAN = FALSE
+DIM last_x AS INTEGER = 0
+DIM last_y AS INTEGER = 0
+
+SUB Shade(node AS INTEGER, casts AS BOOLEAN)
+    IF SCENE.GET(node, "kind") = "mesh" THEN
+        SCENE.SET(node, "castshadow", casts)
+        SCENE.SET(node, "receiveshadow", TRUE)
+    ENDIF
+    DIM kid AS INTEGER
+    FOR EACH kid IN SCENE.GET(node, "children")
+        Shade(kid, casts)
+    NEXT
+ENDSUB
+
+FUNC Part(file$) AS INTEGER
+    DIM node AS INTEGER = SCENE.LOAD(assets$ + "dungeon/" + file$ + ".gltf")
+    Shade(node, file$ <> "floor_dirt_large")
+    RETURN node
+ENDFUNC
+
+SUB Put(source AS INTEGER, x AS DOUBLE, y AS DOUBLE, z AS DOUBLE, turned AS DOUBLE, size AS DOUBLE)
+    DIM node AS INTEGER = SCENE.CLONE(source)
+    SCENE.SET(node, "position", [x, y, z])
+    SCENE.SET(node, "rotation", [0, turned, 0])
+    SCENE.SET(node, "scale", [size, size, size])
+    SCENE.ADD(world, node)
+ENDSUB
+
+SUB Hall()
+    DIM ground AS INTEGER = Part("floor_dirt_large"), wall AS INTEGER = Part("wall")
+    DIM pillar AS INTEGER = Part("pillar_decorated"), flag AS INTEGER = Part("banner_patternA_red")
+    DIM i AS INTEGER, k AS INTEGER
+    FOR i = -3 TO 3
+        FOR k = -1 TO 3
+            Put(ground, i * 4, -0.1, k * 4, 0, 1)
+        NEXT k
+        Put(wall, i * 4, 0, -5, 0, 1)
+    NEXT i
+    FOR i = -1 TO 2
+        Put(pillar, i * 4 - 2, 0, -4, 0, 1)
+    NEXT i
+    FOR i = -1 TO 1
+        Put(flag, i * 4, 0, -4.9, 0, 1)
+    NEXT i
+    Put(Part("chest_gold"), 3.9, 0, -2.2, -25, 0.8)
+    Put(Part("barrel_large"), -5.2, 0, -2.6, 0, 0.7)
+    Put(Part("crates_stacked"), 6.2, 0, -2.8, 20, 0.8)
+    Put(Part("bookcase_double"), -8, 0, -4.2, 0, 0.9)
+
+    SCENE.ADD(world, SCENE.CREATE("hemisphere", {"color": [150, 165, 220], "groundcolor": [70, 55, 45], "intensity": 0.55}))
+    SCENE.ADD(world, SCENE.CREATE("directional", {"position": [4, 9, 8], "color": [255, 226, 190], "intensity": 0.75, "castshadow": TRUE, "shadowbox": 12, "shadowsoft": 2}))
+    ' A flame hangs a hand's width before the stone; "mindistance" keeps the stone from burning out.
+    DIM ball AS INTEGER = SCENE.CREATE("sphere", {"radius": 0.11})
+    DIM fire AS INTEGER = SCENE.CREATE("lambert", {"color": [0, 0, 0], "emissive": [255, 150, 60], "emissiveintensity": 2.5})
+    FOR i = -1 TO 2
+        DIM flame AS INTEGER = SCENE.CREATE("point", {"position": [i * 4 - 2, 2.5, -2.9], "color": [255, 140, 60], "intensity": 1.5, "distance": 9, "mindistance": 1.4})
+        SCENE.ADD(flame, SCENE.CREATE("mesh", {"geometry": ball, "material": fire}))
+        SCENE.ADD(world, flame)
+        flames = APPEND(flames, flame)
+    NEXT i
+ENDSUB
+
+SUB LearnClips(file$)
+    DIM rig AS INTEGER = SCENE.LOAD(assets$ + "animations/" + file$ + ".glb")
+    DIM one AS MAP
+    FOR EACH one IN SCENE.GET(rig, "animations")
+        DIM name$ AS STRING = SCENE.GET(one{"clip"}, "name")
+        clips{name$} = one{"clip"}
+    NEXT
+ENDSUB
+
+SUB Play(name$)
+    DIM begun AS DOUBLE = SCENE.TIME()
+    DIM who AS INTEGER
+    DIM i AS INTEGER = 0
+    FOR EACH who IN APPEND(heroes, ghost)
+        DIM fresh AS MAP = {"clip": clips{name$}, "start": begun, "offset": i * 0.37, "fadein": 0.3}
+        IF playing$ = name$ THEN
+            SCENE.SET(who, "animations", [{"clip": clips{name$}, "start": begun, "offset": i * 0.37}])
+        ELSE
+            SCENE.SET(who, "animations", [{"clip": clips{playing$}, "start": begun, "offset": i * 0.37, "end": begun + 0.3, "fadeout": 0.3}, fresh])
+        ENDIF
+        i = i + 1
+    NEXT
+    playing$ = name$
+ENDSUB
+
+' SCENE.LOAD leaves out a picture that lies inside a .glb, so the skin of a
+' figure is set from the file beside it.
+SUB Dress(who AS INTEGER, name$)
+    DIM skin AS INTEGER = SCENE.CREATE("texture", {"file": assets$ + "characters/" + name$ + "_" + LCASE$(name$) + "_texture.png"})
+    DIM kid AS INTEGER
+    FOR EACH kid IN SCENE.GET(who, "children")
+        IF SCENE.GET(kid, "kind") = "mesh" THEN SCENE.SET(SCENE.GET(kid, "material"), "map", skin)
+    NEXT
+ENDSUB
+
+SUB Party()
+    DIM names AS ARRAY = ["Knight", "Mage", "Ranger", "Druid"]
+    DIM i AS INTEGER
+    FOR i = 0 TO 3
+        DIM who AS INTEGER = SCENE.LOAD(assets$ + "characters/" + names[i] + ".glb")
+        Dress(who, names[i])
+        Shade(who, TRUE)
+        SCENE.SET(who, "position", [i * 2.3 - 3.45, 0, 0.6 - ABS(i - 1.5) * 0.5])
+        SCENE.SET(who, "rotation", [0, 12 - i * 8, 0])
+        SCENE.ADD(world, who)
+        heroes = APPEND(heroes, who)
+    NEXT i
+
+    ghost = SCENE.CLONE(heroes[1], TRUE)
+    Shade(ghost, FALSE)
+    SCENE.SET(ghost, "position", [0, 0.7, -2.2])
+    SCENE.SET(ghost, "scale", [1.25, 1.25, 1.25])
+    SCENE.ADD(world, ghost)
+    DIM kid AS INTEGER
+    FOR EACH kid IN SCENE.GET(ghost, "children")
+        IF SCENE.GET(kid, "kind") = "mesh" THEN
+            DIM paint AS INTEGER = SCENE.GET(kid, "material")
+            IF INDEXOF(ghost_paints, paint) < 0 THEN ghost_paints = APPEND(ghost_paints, paint)
+        ENDIF
+    NEXT
+    FOR EACH kid IN ghost_paints
+        SCENE.SET(kid, "transparent", TRUE)
+        SCENE.SET(kid, "color", [150, 210, 255])
+        SCENE.SET(kid, "emissive", [40, 110, 190])
+    NEXT
+ENDSUB
+
+SUB Pose(t AS DOUBLE)
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(flames) - 1
+        SCENE.SET(flames[i], "intensity", 1.5 + 0.25 * SIN(t * 9 + i * 2) + 0.12 * SIN(t * 23 + i))
+    NEXT i
+    SCENE.SET(ghost, "position", [1.2 * SIN(t * 0.5), 0.7 + 0.15 * SIN(t * 1.3), -2.2])
+    DIM paint AS INTEGER
+    FOR EACH paint IN ghost_paints
+        SCENE.SET(paint, "opacity", 0.4 + 0.15 * SIN(t * 1.1))
+    NEXT
+ENDSUB
+
+SUB OnKey(ev AS ARRAY)
+    DIM name$ AS STRING = UCASE$(ev[0]{"key"})
+    SWITCH name$
+        CASE "ESCAPE"
+            running = FALSE
+        CASE "1"
+            Play("Idle_B")
+        CASE "2"
+            Play("Walking_A")
+        CASE "3"
+            Play("Running_A")
+        CASE "4"
+            Play("Jump_Full_Long")
+        CASE "5"
+            Play("Interact")
+        CASE "LEFT"
+            target = SCENE.ORBIT(eye, target, -5, 0)
+        CASE "RIGHT"
+            target = SCENE.ORBIT(eye, target, 5, 0)
+        CASE "UP"
+            target = SCENE.ORBIT(eye, target, 0, 4)
+        CASE "DOWN"
+            target = SCENE.ORBIT(eye, target, 0, -4)
+        CASE "+", "=", "KEYPAD +"
+            target = SCENE.ORBIT(eye, target, 0, 0, 0.9)
+        CASE "-", "KEYPAD -"
+            target = SCENE.ORBIT(eye, target, 0, 0, 1 / 0.9)
+    ENDSWITCH
+ENDSUB
+
+SUB OnDown(ev AS ARRAY)
+    held = TRUE
+    last_x = CINT(ev[0]{"x"})
+    last_y = CINT(ev[0]{"y"})
+ENDSUB
+
+SUB OnUp(ev AS ARRAY)
+    held = FALSE
+ENDSUB
+
+SUB OnMove(ev AS ARRAY)
+    DIM x AS INTEGER = CINT(ev[0]{"x"}), y AS INTEGER = CINT(ev[0]{"y"})
+    IF held THEN target = SCENE.ORBIT(eye, target, (last_x - x) * 0.3, (y - last_y) * 0.3)
+    last_x = x
+    last_y = y
+ENDSUB
+
+SUB OnQuit(ev AS ARRAY)
+    running = FALSE
+ENDSUB
+
+Hall()
+Party()
+LearnClips("Rig_Medium_General")
+LearnClips("Rig_Medium_MovementBasic")
+SCENE.SET(eye, "lookat", target)
+
+DIM stills$ AS STRING = GETENV$("GLTF_STILLS")
+IF stills$ <> "" THEN
+    DIM moves AS ARRAY = ["Idle_B", "Running_A", "Interact"]
+    DIM i AS INTEGER
+    SCENE.TIME(0)
+    Play("Idle_B")
+    FOR i = 0 TO 2
+        Play(moves[i])
+        SCENE.TIME(SCENE.TIME() + 0.6)
+        Pose(SCENE.TIME())
+        SCENE.SNAPSHOT(world, eye, stills$ + "/gltf_" + TRIM$(STR$(i)) + ".png", 1280, 720)
+        target = SCENE.ORBIT(eye, target, 28, 4, 0.8)
+    NEXT i
+    DIM st AS MAP = SCENE.STATS()
+    PRINT "stills: 3, triangles: "; st{"triangles"}; ", warnings: "; st{"warnings"}
+ELSE
+    GL.WINDOW(1280, 720, "SCENE - heroes from glTF files")
+    ON "KEYDOWN" CALL OnKey@
+    ON "MOUSEDOWN" CALL OnDown@
+    ON "MOUSEUP" CALL OnUp@
+    ON "MOUSEMOVE" CALL OnMove@
+    ON "QUIT" CALL OnQuit@
+    Play("Idle_B")
+    DO
+        Pose(SCENE.TIME())
+        SCENE.RENDER(world, eye)
+        GL.FLIP()
+        SLEEP 4
+    LOOP WHILE running
+    GL.CLOSE()
+ENDIF
