@@ -41,6 +41,8 @@ std::vector<Hit> all_hits(int64_t root, const Ray& ray, size_t limit, const char
 
 // Turns, zooms and pans a camera around target; writes the camera and
 // answers the new target.
+// Turns a camera on its place by degrees and moves it: ahead, to its right, up.
+void fly(int64_t camera, double turnx, double turny, const double move[3], double place[3], const char* fn);
 void orbit(int64_t camera, const double target[3], double turnx, double turny, double zoom,
            double panx, double pany, double new_target[3], const char* fn);
 

@@ -1,0 +1,109 @@
+' TEXT name$ ... ENDTEXT: a string over several lines, taken as it stands.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM nl$ AS STRING = CHR$(10)
+DIM q$ AS STRING = CHR$(34)
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB TextCheck(got$, want$, label$)
+    IF got$ <> want$ THEN
+        PRINT "  got:  "; REPLACE$(got$, nl$, "|")
+        PRINT "  want: "; REPLACE$(want$, nl$, "|")
+    ENDIF
+    Check(got$ = want$, label$)
+ENDSUB
+
+TEXT letter$
+    Dear {{name}},
+      "quotes", 'apostrophes and \ need no escape.
+    REM ENDIF NEXT x = STR(5) : END 1
+    ENDTEXT here
+    TEXT inner$
+
+    Bye _
+    ENDTEXT
+TextCheck(letter$, "Dear {{name}}," + nl$ + "  " + q$ + "quotes" + q$ + ", 'apostrophes and \ need no escape." + nl$ + _
+    "REM ENDIF NEXT x = STR(5) : END 1" + nl$ + "ENDTEXT here" + nl$ + "TEXT inner$" + nl$ + nl$ + "Bye _", "the lines are taken as they stand")
+
+TEXT flush$
+  two
+    four
+ one
+none
+  ENDTEXT
+TextCheck(flush$, "two" + nl$ + "  four" + nl$ + "one" + nl$ + "none", "the spaces before ENDTEXT are taken off, as many as a line has")
+
+TEXT kept$
+    all
+ENDTEXT
+TextCheck(kept$, "    all", "ENDTEXT at the edge keeps the indentation")
+
+TEXT empty$
+ENDTEXT
+TextCheck(empty$, "", "a block without lines is empty")
+
+TEXT one_blank$
+
+ENDTEXT
+TextCheck(one_blank$, "", "one empty line is an empty string as well")
+
+TEXT two_blank$
+
+
+ENDTEXT
+TextCheck(two_blank$, nl$, "two empty lines are one line end")
+
+text Plain   ' a comment behind the name
+word
+endText ' a comment behind the end
+TextCheck(plain, "word", "no $, any case, comments behind both lines")
+
+FUNC Nested$(n AS INTEGER) AS STRING
+    DIM all$ AS STRING = ""
+    DIM i AS INTEGER
+    FOR i = 1 TO n
+        IF i MOD 2 = 1 THEN
+            TEXT part$
+                odd
+            ENDTEXT
+            all$ = all$ + part$ + STR$(i) + ";"
+        ENDIF
+    NEXT i
+    RETURN all$
+ENDFUNC
+TextCheck(Nested$(3), "    odd1;    odd3;", "in a FUNC, a loop and an IF")
+
+DIM text$ AS STRING = "a"
+text$ = text$ + "b"
+TextCheck(text$, "ab", "text$ stays a name")
+
+' What the check of a source says, "" for a good one.
+FUNC Verdict$(source$) AS STRING
+    RETURN JDB.CHECK$(source$)
+ENDFUNC
+
+IF OS.FEATURE("INTERPRETER") THEN
+    DIM crlf$ AS STRING = CHR$(13) + nl$
+    DIM tabbed$ AS STRING = "TEXT made$" + crlf$ + CHR$(9) + CHR$(9) + "a" + crlf$ + CHR$(9) + "b  " + crlf$ + CHR$(9) + "ENDTEXT" + crlf$
+    EXECUTE(tabbed$ + "JDB.GLOBAL_SET(" + q$ + "letter$" + q$ + ", made$)" + nl$)
+    TextCheck(letter$, CHR$(9) + "a" + nl$ + "b  ", "line ends of a file do not matter, tabs are taken off, spaces at the end stay")
+
+    Check(INSTR(Verdict$("DIM a AS INTEGER = 1" + nl$ + "TEXT b$" + nl$ + "c" + nl$), "2") >= 0, "a block without ENDTEXT names the line of TEXT")
+    Check(INSTR(Verdict$("TEXT b$" + nl$ + "c" + nl$), "ENDTEXT") >= 0, "and what is missing")
+    Check(INSTR(Verdict$("DIM a AS INTEGER = 1" + nl$ + nl$ + "ENDTEXT" + nl$), "3") >= 0, "ENDTEXT without TEXT names its line")
+    Check(INSTR(Verdict$("TEXT b$" + nl$ + "c" + nl$ + "d" + nl$ + "ENDTEXT" + nl$ + "a = = 1" + nl$), "5") >= 0, "the lines behind a block are counted right")
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

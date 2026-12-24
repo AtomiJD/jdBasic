@@ -1602,7 +1602,25 @@ void console_execute(const std::string& cmd, VM& vm, std::string& program_buffer
         int indent = 0;
         std::string tab = "    ";
 
+        // The lines of a TEXT block stay as they are; ENDTEXT keeps its indentation, which belongs to the text.
+        bool in_text = false;
+        const auto first_words = [](const std::string& l) {
+            std::istringstream words(l.substr(0, l.find('\'')));
+            std::string first, second, third;
+            words >> first >> second >> third;
+            std::transform(first.begin(), first.end(), first.begin(), ::toupper);
+            if (first == "ENDTEXT" && second.empty()) return 2;
+            return first == "TEXT" && !second.empty() && third.empty() &&
+                   second.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_$") == std::string::npos ? 1 : 0;
+        };
         while (std::getline(ss, line)) {
+            const int words = first_words(line);
+            if (in_text) {
+                result += line + "\n";
+                if (words == 2) in_text = false;
+                continue;
+            }
+            in_text = words == 1;
             // Trim
             size_t s = line.find_first_not_of(" \t");
             std::string trimmed = (s != std::string::npos) ? line.substr(s) : "";

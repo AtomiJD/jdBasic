@@ -1,0 +1,158 @@
+' Own surfaces in GLSL - a small garden at dusk: a pond with moving waves, a
+' ball of lava that glows, a marble column, and a hedge ball that dissolves
+' and grows back. Each surface is a text in this program; light, shadows and
+' fog come from the engine.
+' W makes the pond rougher, ESC ends it.
+' With SHADER_STILLS set to a folder it draws two pictures into it and opens
+' no window.
+' Needs a build with GFX OPENGL.
+
+OPTION "EXPLICIT"
+
+TEXT water$
+    float swell(vec2 p) {
+        return sin(p.x * 2.3 + time * 1.1) + 0.6 * sin(p.y * 3.1 - time * 1.4) + 0.35 * sin((p.x + p.y) * 5.7 + time * 2.0);
+    }
+    void surface(inout Surface s) {
+        vec2 p = s.place.xz;
+        float e = 0.02;
+        float h = swell(p);
+        vec2 slope = vec2(swell(p + vec2(e, 0.0)) - h, swell(p + vec2(0.0, e)) - h) / e;
+        s.normal = vec3(-slope.x * waves, 1.0, -slope.y * waves);
+        float grazing = 1.0 - max(dot(normalize(s.normal), s.toCamera), 0.0);
+        s.color = mix(deep, shallow, clamp(0.35 + 0.18 * h, 0.0, 1.0));
+        s.emissive = sky * pow(grazing, 3.0) * 0.6;
+        s.roughness = 0.12;
+    }
+ENDTEXT
+
+TEXT lava$
+    float hash(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
+    float noise(vec3 p) {
+        vec3 i = floor(p), f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(mix(hash(i), hash(i + vec3(1, 0, 0)), f.x), mix(hash(i + vec3(0, 1, 0)), hash(i + vec3(1, 1, 0)), f.x), f.y),
+                   mix(mix(hash(i + vec3(0, 0, 1)), hash(i + vec3(1, 0, 1)), f.x), mix(hash(i + vec3(0, 1, 1)), hash(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+    }
+    void surface(inout Surface s) {
+        vec3 p = s.local * 4.0 + vec3(0.0, -time * 0.25, 0.0);
+        float crack = abs(noise(p) + 0.5 * noise(p * 2.1) - 0.75);
+        float heat = 1.0 - smoothstep(0.0, 0.22, crack);
+        s.color = mix(vec3(0.07, 0.05, 0.05), vec3(0.4, 0.1, 0.02), heat);
+        s.emissive = vec3(1.0, 0.32, 0.05) * heat * heat * 2.6;
+        s.roughness = mix(0.95, 0.4, heat);
+    }
+ENDTEXT
+
+TEXT marble$
+    void surface(inout Surface s) {
+        float vein = 0.0, wide = 1.0;
+        vec3 p = s.local * 3.0;
+        for (int i = 0; i < 5; i++) {
+            vein += wide * abs(sin(p.x + 1.7 * sin(p.y * 1.3 + float(i)) + p.z));
+            p = p.yzx * 1.9 + 1.3;
+            wide *= 0.5;
+        }
+        s.color = mix(vec3(0.28, 0.30, 0.36), vec3(0.93, 0.91, 0.87), smoothstep(0.15, 0.9, vein));
+        s.roughness = 0.25;
+    }
+ENDTEXT
+
+TEXT hedge$
+    float cell(vec3 p) { return fract(sin(dot(floor(p), vec3(12.9, 78.2, 37.7))) * 43758.5); }
+    void surface(inout Surface s) {
+        float grain = cell(s.local * 14.0);
+        s.color = mix(vec3(0.07, 0.24, 0.07), vec3(0.30, 0.52, 0.14), grain);
+        s.roughness = 1.0;
+        float left_over = grain - gone;
+        s.alpha = left_over < 0.0 ? 0.0 : 1.0;
+        s.emissive = vec3(0.5, 1.0, 0.35) * (1.0 - smoothstep(0.0, 0.09, left_over)) * step(0.001, gone);
+    }
+ENDTEXT
+
+DIM world AS INTEGER = 0
+DIM eye AS INTEGER = 0
+DIM pond AS INTEGER = 0
+DIM leaves AS INTEGER = 0
+DIM swell AS DOUBLE = 0.05
+
+FUNC Thing(shape AS INTEGER, paint AS INTEGER, place AS ARRAY) AS INTEGER
+    DIM node AS INTEGER = SCENE.CREATE("mesh", {"geometry": shape, "material": paint, "position": place, "castshadow": TRUE, "receiveshadow": TRUE})
+    SCENE.ADD(world, node)
+    RETURN node
+ENDFUNC
+
+SUB Build()
+    world = SCENE.CREATE("scene", {"background": [58, 62, 92], "fog": "linear", "fogcolor": [58, 62, 92], "fognear": 9, "fogfar": 22})
+    eye = SCENE.CREATE("perspective", {"fov": 42, "tonemap": "aces", "bloom": 0.7, "antialias": "msaa"})
+    DIM ground AS INTEGER = SCENE.CREATE("standard", {"color": [92, 96, 78], "roughness": 1})
+    DIM grass AS INTEGER = Thing(SCENE.CREATE("plane", {"width": 40, "height": 40}), ground, [0, 0, 0])
+    SCENE.SET(grass, "rotation", [-90, 0, 0])
+
+    pond = SCENE.CREATE("shader", {"surface": water$})
+    DIM pool AS INTEGER = Thing(SCENE.CREATE("cylinder", {"radiustop": 2.1, "radiusbottom": 2.1, "height": 0.1, "radialsegments": 64}), pond, [0, 0.1, 1.2])
+    SCENE.SET(pool, "castshadow", FALSE)
+    DIM rim AS INTEGER = SCENE.CREATE("standard", {"color": [150, 146, 138], "roughness": 0.9})
+    DIM ring AS INTEGER = Thing(SCENE.CREATE("torus", {"radius": 2.15, "tube": 0.14, "tubularsegments": 64}), rim, [0, 0.12, 1.2])
+    SCENE.SET(ring, "rotation", [90, 0, 0])
+
+    DIM stone AS INTEGER = SCENE.CREATE("shader", {"surface": marble$})
+    Thing(SCENE.CREATE("cylinder", {"radiustop": 0.38, "radiusbottom": 0.44, "height": 2.2, "radialsegments": 48}), stone, [0, 1.1, -1.9])
+    Thing(SCENE.CREATE("box", {"width": 1.15, "height": 0.22, "depth": 1.15}), stone, [0, 0.11, -1.9])
+    Thing(SCENE.CREATE("box", {"width": 1.05, "height": 0.18, "depth": 1.05}), stone, [0, 2.29, -1.9])
+    Thing(SCENE.CREATE("sphere", {"radius": 0.62, "widthsegments": 64, "heightsegments": 48}), SCENE.CREATE("shader", {"surface": lava$}), [0, 2.98, -1.9])
+
+    leaves = SCENE.CREATE("shader", {"surface": hedge$, "values": {"gone": 0}, "alphatest": 0.5, "side": "both"})
+    DIM bush AS INTEGER = SCENE.CREATE("sphere", {"radius": 0.95, "widthsegments": 48, "heightsegments": 32})
+    Thing(bush, leaves, [-2.7, 0.85, -1.2])
+    Thing(bush, leaves, [2.7, 0.85, -1.2])
+
+    SCENE.ADD(world, SCENE.CREATE("directional", {"color": [255, 206, 160], "intensity": 1.5, "position": [-5, 6, 4], "target": [0, 0, 0], _
+        "castshadow": TRUE, "shadowsize": 2048, "shadowbox": 7}))
+    SCENE.ADD(world, SCENE.CREATE("point", {"color": [255, 110, 40], "intensity": 5, "distance": 7, "position": [0, 3, -0.9]}))
+    SCENE.ADD(world, SCENE.CREATE("hemisphere", {"color": [130, 140, 200], "groundcolor": [70, 64, 54], "intensity": 0.7}))
+ENDSUB
+
+SUB Pose(seconds AS DOUBLE)
+    SCENE.SET(pond, "values", {"waves": swell, "deep": [0.02, 0.10, 0.16], "shallow": [0.06, 0.34, 0.38], "sky": [0.45, 0.45, 0.65]})
+    SCENE.SET(leaves, "values", {"gone": 0.95 * MAX([0, SIN(seconds * 0.5)])})
+    SCENE.SET(eye, "position", [7.4 * SIN(0.3 * SIN(seconds * 0.12)), 3.1, 7.4])
+    SCENE.SET(eye, "lookat", [0, 1.35, -0.6])
+ENDSUB
+
+DIM running AS BOOLEAN = TRUE
+
+SUB OnKey(ev AS VARIANT)
+    DIM name$ AS STRING = UCASE$(ev[0]{"key"})
+    IF name$ = "ESCAPE" THEN running = FALSE
+    IF name$ = "W" THEN swell = IIF(swell > 0.1, 0.02, swell + 0.03)
+ENDSUB
+
+SUB OnQuit(ev AS VARIANT)
+    running = FALSE
+ENDSUB
+
+Build()
+
+DIM stills$ AS STRING = GETENV$("SHADER_STILLS")
+IF stills$ <> "" THEN
+    DIM i AS INTEGER
+    FOR i = 0 TO 1
+        SCENE.TIME(i * 1.3)
+        Pose(i * 1.3)
+        SCENE.SNAPSHOT(world, eye, stills$ + "/shader_" + TRIM$(STR$(i)) + ".png", 1280, 720)
+    NEXT i
+    DIM st AS MAP = SCENE.STATS()
+    PRINT "stills: 2, warnings: "; st{"warnings"}
+ELSE
+    GL.WINDOW(1280, 720, "SCENE - own surfaces")
+    ON "KEYDOWN" CALL OnKey@
+    ON "QUIT" CALL OnQuit@
+    DO
+        Pose(SCENE.TIME())
+        SCENE.RENDER(world, eye)
+        GL.FLIP()
+        SLEEP 4
+    LOOP WHILE running
+    GL.CLOSE()
+ENDIF

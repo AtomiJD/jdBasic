@@ -251,3 +251,65 @@ jobs:
         run: |
           export LD_LIBRARY_PATH="$PWD/build:${LD_LIBRARY_PATH:-}"
           ./tests/parity.sh -t 20 -j 4
+
+  # The picture tests of SCENE on a virtual display with Mesa's software
+  # rendering. tests/scene_gate.sh reads a test that skipped its checks as red.
+  linux-scene:
+    name: SCENE picture tests (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build dependencies, virtual display and Mesa
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build libharfbuzz-dev libfreetype-dev libpng-dev libjpeg-dev \
+            libtiff-dev libwebp-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev \
+            libxfixes-dev libxss-dev libxtst-dev libxinerama-dev libxxf86vm-dev libwayland-dev \
+            libxkbcommon-dev libdecor-0-dev libegl1-mesa-dev libgl1-mesa-dev libgles2-mesa-dev \
+            libgbm-dev libdrm-dev libdbus-1-dev libudev-dev xvfb libgl1-mesa-dri
+
+      - name: Cache the SDL3 stack
+        id: cache-sdl
+        uses: actions/cache@v4
+        with:
+          path: |
+            libs/SDL3
+            libs/SDL3_image
+            libs/SDL3_ttf
+            libs/SDL3_mixer
+          key: scene-sdl3-${{ hashFiles('tools/get_sdl3.sh', 'build_libs.sh') }}-ubuntu
+
+      - name: Build the SDL3 stack
+        if: steps.cache-sdl.outputs.cache-hit != 'true'
+        run: bash tools/get_sdl3.sh
+
+      - name: Cache Jolt Physics
+        id: cache-jolt
+        uses: actions/cache@v4
+        with:
+          path: libs/jolt
+          key: scene-jolt-${{ hashFiles('tools/get_jolt.sh') }}-ubuntu
+
+      - name: Build Jolt Physics
+        if: steps.cache-jolt.outputs.cache-hit != 'true'
+        run: bash tools/get_jolt.sh
+
+      - name: Build with SCENE and PHYSICS
+        run: HTTP=0 GFX=1 OPENGL=1 JOLT=1 MESHOPT=1 ./build.sh
+
+      # The tests look for the default font in build_test/.
+      - name: Copy the build for the tests
+        run: bash tools/snapshot_build.sh
+
+      - name: SCENE tests
+        run: bash tests/scene_gate.sh -j 4
+
+      - name: Output of the tests
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: scene-test-logs
+          path: tmp/scene_gate
+          if-no-files-found: ignore

@@ -1,0 +1,42 @@
+OPTION EXPLICIT
+TEXT letter$   ' a comment behind the name
+    Dear {{name}},
+      "quotes", 'apostrophes and \ need no escape. Grüße
+    REM ENDIF NEXT x = STR(5) : END 1
+  two
+    ENDTEXT here
+    TEXT inner$
+
+    Bye _
+    ENDTEXT ' a comment behind the end
+PRINT letter$
+TEXT kept$
+    all
+ENDTEXT
+text Plain
+word
+endText
+TEXT empty$
+ENDTEXT
+TEXT two_blank$
+
+
+    ENDTEXT
+FUNC Nested$(n AS INTEGER) AS STRING
+    IF n > 0 THEN
+        TEXT part$
+		tabs
+            odd
+            ENDTEXT
+        RETURN part$
+    ENDIF
+    RETURN ""
+ENDFUNC
+DIM text$ AS STRING = "a"
+text$ = text$ + "b"
+TEXT 10, 20, "drawn"
+TEXT 10, 20, text$
+PRINT Nested$(1)
+TEXT last$
+end
+ENDTEXT

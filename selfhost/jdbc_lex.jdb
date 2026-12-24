@@ -226,6 +226,141 @@ SUB READ_RADIX(base AS INTEGER)
     ADDTOK(T_INTEGER_LIT, STR$(v))
 ENDSUB
 
+' ── Text blocks ────────────────────────────────────────────────────────────
+
+FUNC IS_BLANK_C(c AS INTEGER) AS INTEGER
+    IF c = 32 OR c = 9 OR c = 13 THEN RETURN 1
+    RETURN 0
+ENDFUNC
+
+FUNC LINE_END(from AS INTEGER) AS INTEGER
+    DIM at AS INTEGER
+    at = from
+    DO WHILE at < LEN(src)
+        IF BYTEAT(src, at) = 10 THEN EXITDO
+        at = at + 1
+    LOOP
+    RETURN at
+ENDFUNC
+
+' Word n of the line at from, counted from 0, in capitals; "" when the line
+' has fewer words before its comment.
+FUNC LINE_WORD$(from AS INTEGER, n AS INTEGER) AS STRING
+    DIM at AS INTEGER
+    DIM start AS INTEGER
+    DIM k AS INTEGER
+    DIM c AS INTEGER
+    at = from
+    k = 0
+    DO WHILE at < LEN(src)
+        c = CINT(BYTEAT(src, at))
+        IF c = 10 OR c = 39 THEN EXITDO
+        IF IS_BLANK_C(c) = 1 THEN
+            at = at + 1
+            CONTINUEDO
+        ENDIF
+        start = at
+        DO WHILE at < LEN(src)
+            c = CINT(BYTEAT(src, at))
+            IF c = 10 OR c = 39 OR IS_BLANK_C(c) = 1 THEN EXITDO
+            at = at + 1
+        LOOP
+        IF k = n THEN RETURN UCASE$(MID$(src, start, at - start))
+        k = k + 1
+    LOOP
+    RETURN ""
+ENDFUNC
+
+FUNC IS_NAME(w AS STRING) AS INTEGER
+    DIM i AS INTEGER
+    DIM c AS INTEGER
+    IF LEN(w) = 0 THEN RETURN 0
+    IF IS_DIGIT_C(CINT(BYTEAT(w, 0))) = 1 THEN RETURN 0
+    FOR i = 0 TO LEN(w) - 1
+        c = CINT(BYTEAT(w, i))
+        IF IS_ALNUM_C(c) = 0 AND c <> 95 THEN
+            IF c <> 36 OR i = 0 OR i < LEN(w) - 1 THEN RETURN 0
+        ENDIF
+    NEXT i
+    RETURN 1
+ENDFUNC
+
+FUNC IS_TEXT_END(from AS INTEGER) AS INTEGER
+    IF LINE_WORD$(from, 0) = "ENDTEXT" ANDALSO LINE_WORD$(from, 1) = "" THEN RETURN 1
+    RETURN 0
+ENDFUNC
+
+' TEXT name$ on a line of its own, the lines of a text and ENDTEXT become the
+' tokens of DIM name$ AS STRING = "...", all with the place of TEXT. Answers 0
+' when the line at pos opens no block. An error is left in lexError.
+FUNC READ_TEXT_BLOCK() AS INTEGER
+    DIM name AS STRING
+    DIM body AS STRING
+    DIM at AS INTEGER
+    DIM from AS INTEGER
+    DIM last AS INTEGER
+    DIM indent AS INTEGER
+    DIM cut AS INTEGER
+    DIM stopAt AS INTEGER
+    DIM t AS INTEGER
+    DIM discard AS INTEGER
+
+    IF IS_TEXT_END(pos) = 1 THEN
+        lexError = "Parse error at line " + STR$(lineNo) + ": ENDTEXT without TEXT"
+        RETURN 1
+    ENDIF
+    IF LINE_WORD$(pos, 0) <> "TEXT" ORELSE LINE_WORD$(pos, 2) <> "" THEN RETURN 0
+    name = LINE_WORD$(pos, 1)
+    IF IS_NAME(name) = 0 THEN RETURN 0
+
+    last = LINE_END(pos)
+    DO
+        IF last >= LEN(src) THEN
+            lexError = "Parse error at line " + STR$(lineNo) + ": TEXT " + name + " has no ENDTEXT"
+            RETURN 1
+        ENDIF
+        IF IS_TEXT_END(last + 1) = 1 THEN EXITDO
+        last = LINE_END(last + 1)
+    LOOP
+
+    ' last is the line end before ENDTEXT.
+    indent = 0
+    DO WHILE BYTEAT(src, last + 1 + indent) = 32 ORELSE BYTEAT(src, last + 1 + indent) = 9
+        indent = indent + 1
+    LOOP
+
+    body = ""
+    from = LINE_END(pos) + 1
+    DO WHILE from <= last
+        at = LINE_END(from)
+        stopAt = at
+        IF stopAt > from ANDALSO BYTEAT(src, stopAt - 1) = 13 THEN stopAt = stopAt - 1
+        cut = from
+        DO WHILE cut < stopAt AND cut < from + indent
+            IF BYTEAT(src, cut) <> 32 AND BYTEAT(src, cut) <> 9 THEN EXITDO
+            cut = cut + 1
+        LOOP
+        body = body + MID$(src, cut, stopAt - cut)
+        IF at < last THEN body = body + CHR$(10)
+        from = at + 1
+    LOOP
+
+    ADDTOK(CINT(KW_LOOKUP("DIM")), "DIM")
+    t = CINT(KW_LOOKUP(name))
+    IF t < 0 THEN t = T_IDENTIFIER
+    ADDTOK(t, name)
+    ADDTOK(CINT(KW_LOOKUP("AS")), "AS")
+    ADDTOK(CINT(KW_LOOKUP("STRING")), "STRING")
+    ADDTOK(TT_ASSIGN, "=")
+    ADDTOK(T_STRING_LIT, body)
+
+    last = LINE_END(last + 1)
+    DO WHILE pos < last
+        discard = CINT(ADVANCE())
+    LOOP
+    RETURN 1
+ENDFUNC
+
 ' ── The loop ───────────────────────────────────────────────────────────────
 
 EXPORT SUB TOKENIZE()
@@ -238,6 +373,7 @@ ENDSUB
 EXPORT SUB TOKENIZE_MORE()
     DIM c AS INTEGER
     DIM lastWasNewline AS INTEGER
+    DIM startsLine AS INTEGER
     DIM i AS INTEGER
     DIM matched AS INTEGER
     DIM two AS STRING
@@ -279,6 +415,7 @@ EXPORT SUB TOKENIZE_MORE()
             CONTINUEDO
         ENDIF
 
+        startsLine = lastWasNewline
         lastWasNewline = 0
 
         IF c = 39 THEN
@@ -307,6 +444,7 @@ EXPORT SUB TOKENIZE_MORE()
         ENDIF
 
         IF IS_ALPHA_C(c) = 1 OR c = 95 THEN
+            IF startsLine = 1 ANDALSO READ_TEXT_BLOCK() = 1 THEN CONTINUEDO
             READ_IDENT()
             CONTINUEDO
         ENDIF

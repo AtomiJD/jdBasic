@@ -131,7 +131,7 @@ SUB READ_KEYWORDS()
         at = at + LEN(ln) + 1
         ln = STRIP$(ln)
 
-        IF INSTR(ln, "keywords()") >= 0 THEN inKw = 1
+        IF INSTR(ln, "keyword_table(") >= 0 THEN inKw = 1
         IF inKw = 1 ANDALSO INSTR(ln, "TokenType::") >= 0 THEN
             rest = ln
             DO

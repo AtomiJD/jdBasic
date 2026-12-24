@@ -227,7 +227,7 @@ doc/        documentation (doc/README.md), screenshots in doc/img/
 tests/      regression bank; tests/gate/ holds the pre-commit gate
 embedded/   microcontroller ports (RP2350/PicoCalc, ESP32-S3) and bare metal
 embed/      the Godot 4 GDExtension;  godot/ has the Godot projects
-selfhost/   jdbc, a jdBasic compiler written in jdBasic
+selfhost/   jdbc, a jdBasic compiler written in jdBasic (deprecated)
 wasm/       the browser build behind jdbasic.org/live
 fluppi/     "Vallys Reise", a top-down RPG
 tools/      helper scripts (doc index, doc examples, syntax highlighting, ...)

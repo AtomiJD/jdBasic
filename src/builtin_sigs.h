@@ -769,6 +769,7 @@ inline constexpr BuiltinSig kBuiltinSigs[] = {
     {"SCENE.CREATE", BuiltinRet::I64, BF_NO_VEC},
     {"SCENE.DUMP", BuiltinRet::Handle, BF_NO_VEC},
     {"SCENE.FIND", BuiltinRet::I64, BF_NO_VEC},
+    {"SCENE.FLY", BuiltinRet::Arr, BF_NO_VEC},
     {"SCENE.FREE", BuiltinRet::None, BF_NO_VEC},
     {"SCENE.GET", BuiltinRet::Any, BF_NO_VEC},
     {"SCENE.HITS", BuiltinRet::Handle, BF_NO_VEC},

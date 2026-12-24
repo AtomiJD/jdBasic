@@ -1,0 +1,494 @@
+' Pictures inside a glTF file, in the binary part of a .glb or as data: text:
+' loaded, drawn, copied, saved and loaded again. Needs OPENGL.
+
+OPTION "EXPLICIT"
+
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM folder$ AS STRING = MKTEMP$("inside")
+MKDIR folder$
+
+' The picture DecodePng read last.
+DIM picW AS INTEGER = 0
+DIM picH AS INTEGER = 0
+DIM picN AS INTEGER = 0
+DIM picPx AS ARRAY = []
+DIM picWhy$ AS STRING = ""
+
+DIM red AS ARRAY = [255, 0, 0]
+DIM green AS ARRAY = [0, 255, 0]
+DIM blue AS ARRAY = [0, 0, 255]
+DIM yellow AS ARRAY = [255, 255, 0]
+DIM white AS ARRAY = [255, 255, 255]
+DIM black AS ARRAY = [0, 0, 0]
+DIM nul$ AS STRING = CHR$(0)
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB IntCheck(got AS INTEGER, want AS INTEGER, label$)
+    IF got <> want THEN PRINT "  got: "; got; " want: "; want
+    Check(got = want, label$)
+ENDSUB
+
+FUNC PaethOf(a AS INTEGER, b AS INTEGER, c AS INTEGER) AS INTEGER
+    DIM p AS INTEGER = a + b - c
+    DIM pa AS INTEGER = ABS(p - a)
+    DIM pb AS INTEGER = ABS(p - b)
+    DIM pc AS INTEGER = ABS(p - c)
+    IF pa <= pb ANDALSO pa <= pc THEN RETURN a
+    IF pb <= pc THEN RETURN b
+    RETURN c
+ENDFUNC
+
+FUNC Unfilter(raw$, w AS INTEGER, h AS INTEGER, n AS INTEGER) AS ARRAY
+    DIM rowLen AS INTEGER = w * n
+    DIM out AS ARRAY = RESHAPE([0], [rowLen * h])
+    DIM rowNo AS INTEGER
+    DIM i AS INTEGER
+    DIM kindOfRow AS INTEGER
+    DIM src AS INTEGER
+    DIM dst AS INTEGER
+    DIM v AS INTEGER
+    DIM a AS INTEGER
+    DIM b AS INTEGER
+    DIM c AS INTEGER
+    FOR rowNo = 0 TO h - 1
+        src = rowNo * (rowLen + 1)
+        dst = rowNo * rowLen
+        kindOfRow = BYTEAT(raw$, src)
+        FOR i = 0 TO rowLen - 1
+            v = BYTEAT(raw$, src + 1 + i)
+            IF kindOfRow <> 0 THEN
+                a = 0
+                b = 0
+                c = 0
+                IF i >= n THEN a = CINT(out[dst + i - n])
+                IF rowNo > 0 THEN b = CINT(out[dst + i - rowLen])
+                IF i >= n ANDALSO rowNo > 0 THEN c = CINT(out[dst + i - rowLen - n])
+                IF kindOfRow = 1 THEN v = v + a
+                IF kindOfRow = 2 THEN v = v + b
+                IF kindOfRow = 3 THEN v = v + INT((a + b) / 2)
+                IF kindOfRow = 4 THEN v = v + PaethOf(a, b, c)
+                v = v MOD 256
+            ENDIF
+            out[dst + i] = v
+        NEXT i
+    NEXT rowNo
+    RETURN out
+ENDFUNC
+
+FUNC DecodePng(png$) AS BOOLEAN
+    picW = 0
+    picH = 0
+    picN = 0
+    picPx = []
+    picWhy$ = ""
+    DIM total AS INTEGER = LEN(png$)
+    IF total < 57 THEN
+        picWhy$ = "shorter than a PNG"
+        RETURN FALSE
+    ENDIF
+    IF BYTEAT(png$, 0) <> 137 ORELSE BYTEAT(png$, 1) <> 80 ORELSE BYTEAT(png$, 2) <> 78 ORELSE BYTEAT(png$, 3) <> 71 THEN
+        picWhy$ = "no PNG signature"
+        RETURN FALSE
+    ENDIF
+    DIM at AS INTEGER = 8
+    DIM packed$ AS STRING = ""
+    DIM ended AS BOOLEAN = FALSE
+    DIM head AS ARRAY = []
+    DIM bodyLen AS INTEGER = 0
+    DIM tag$ AS STRING = ""
+    DIM bitsPer AS INTEGER = 0
+    DIM colourKind AS INTEGER = 0
+    DIM laced AS INTEGER = 0
+    DO
+        head = UNPACK(">i", png$, at)
+        bodyLen = CINT(head[0])
+        tag$ = MID$(png$, at + 4, 4)
+        IF tag$ = "IHDR" THEN
+            head = UNPACK(">ii", png$, at + 8)
+            picW = CINT(head[0])
+            picH = CINT(head[1])
+            bitsPer = BYTEAT(png$, at + 16)
+            colourKind = BYTEAT(png$, at + 17)
+            laced = BYTEAT(png$, at + 20)
+        ENDIF
+        IF tag$ = "IDAT" THEN packed$ = packed$ + MID$(png$, at + 8, bodyLen)
+        IF tag$ = "IEND" THEN ended = TRUE
+        at = at + 12 + bodyLen
+    LOOP WHILE NOT ended ANDALSO at + 12 <= total
+    IF bitsPer <> 8 ORELSE laced <> 0 THEN
+        picWhy$ = "not an 8-bit picture without interlace"
+        RETURN FALSE
+    ENDIF
+    IF colourKind = 2 THEN picN = 3
+    IF colourKind = 6 THEN picN = 4
+    IF picN = 0 THEN
+        picWhy$ = "neither RGB nor RGBA"
+        RETURN FALSE
+    ENDIF
+    DIM raw$ AS STRING = CODEC.INFLATE$(packed$, "zlib")
+    IF LEN(raw$) <> (picW * picN + 1) * picH THEN
+        picWhy$ = "pixel data of the wrong length"
+        RETURN FALSE
+    ENDIF
+    picPx = Unfilter(raw$, picW, picH, picN)
+    RETURN TRUE
+ENDFUNC
+
+' Draws the scene into picPx.
+SUB Shot(world AS INTEGER, eye AS INTEGER, side AS INTEGER)
+    DIM path$ AS STRING = PATH.JOIN$(folder$, "shot.png")
+    SCENE.SNAPSHOT(world, eye, path$, side, side)
+    IF NOT DecodePng(BINREADER$(path$)) THEN Check(FALSE, "the picture reads: " + picWhy$)
+    KILL path$
+ENDSUB
+
+' Checks the colour of a pixel, row 0 at the top.
+SUB PixelCheck(x AS INTEGER, y AS INTEGER, want AS ARRAY, label$)
+    DIM first AS INTEGER = (y * picW + x) * picN
+    DIM k AS INTEGER
+    DIM ok AS BOOLEAN = first + 2 < LEN(picPx)
+    FOR k = 0 TO 2
+        IF ok THEN ok = ABS(picPx[first + k] - want[k]) <= 3
+    NEXT k
+    IF NOT ok ANDALSO first + 2 < LEN(picPx) THEN
+        PRINT "  got: "; picPx[first]; " "; picPx[first + 1]; " "; picPx[first + 2]; " want: "; want
+    ENDIF
+    Check(ok, label$)
+ENDSUB
+FUNC PngPart$(tag$, body$) AS STRING
+    RETURN PACK$(">I", LEN(body$)) + tag$ + body$ + PACK$(">I", CODEC.CRC32(tag$ + body$))
+ENDFUNC
+
+FUNC Dot4$(tint AS ARRAY, a AS INTEGER) AS STRING
+    RETURN CHR$(tint[0]) + CHR$(tint[1]) + CHR$(tint[2]) + CHR$(a)
+ENDFUNC
+FUNC Ktx2$(vkFormat AS INTEGER, w AS INTEGER, h AS INTEGER, levels$ AS ARRAY, levelCount AS INTEGER, scheme AS INTEGER, orient$, colourModel AS INTEGER) AS STRING
+    DIM nLevels AS INTEGER = LEN(levels$)
+    DIM dfd$ AS STRING = PACK$("<iii", 44, 0, 2 + 40 * 65536) + CHR$(colourModel) + REPEAT$(nul$, 31)
+    DIM kvd$ AS STRING = ""
+    IF orient$ <> "" THEN
+        DIM pair$ AS STRING = "KTXorientation" + nul$ + orient$ + nul$
+        kvd$ = PACK$("<i", LEN(pair$)) + pair$
+        DO WHILE LEN(kvd$) MOD 4 <> 0
+            kvd$ = kvd$ + nul$
+        LOOP
+    ENDIF
+    DIM dfdAt AS INTEGER = 80 + 24 * nLevels
+    DIM kvdAt AS INTEGER = dfdAt + LEN(dfd$)
+    DIM dataAt AS INTEGER = kvdAt + LEN(kvd$)
+    DIM index$ AS STRING = ""
+    DIM payload$ AS STRING = ""
+    DIM i AS INTEGER
+    FOR i = 0 TO nLevels - 1
+        index$ = index$ + PACK$("<lll", dataAt + LEN(payload$), LEN(levels$[i]), LEN(levels$[i]))
+        payload$ = payload$ + levels$[i]
+    NEXT i
+    DIM head$ AS STRING = CHR$(171) + "KTX 20" + CHR$(187) + CHR$(13) + CHR$(10) + CHR$(26) + CHR$(10)
+    head$ = head$ + PACK$("<9i", vkFormat, 1, w, h, 0, 0, 1, levelCount, scheme)
+    head$ = head$ + PACK$("<iiiill", dfdAt, LEN(dfd$), kvdAt, LEN(kvd$), 0, 0)
+    RETURN head$ + index$ + dfd$ + kvd$ + payload$
+ENDFUNC
+
+' 8 x 4 pixels: red and green above, blue and yellow below.
+FUNC FourColours$() AS STRING
+    DIM upper$ AS STRING = CHR$(0) + REPEAT$(Dot4$(red, 255), 4) + REPEAT$(Dot4$(green, 255), 4)
+    DIM lower$ AS STRING = CHR$(0) + REPEAT$(Dot4$(blue, 255), 4) + REPEAT$(Dot4$(yellow, 255), 4)
+    DIM raw$ AS STRING = REPEAT$(upper$, 2) + REPEAT$(lower$, 2)
+    RETURN CHR$(137) + "PNG" + CHR$(13) + CHR$(10) + CHR$(26) + CHR$(10) + PngPart$("IHDR", PACK$(">IIBBBBB", 8, 4, 8, 6, 0, 0, 0)) + _
+        PngPart$("IDAT", CODEC.DEFLATE$(raw$, 6, "zlib")) + PngPart$("IEND", "")
+ENDFUNC
+
+FUNC Js$(text$) AS STRING
+    RETURN REPLACE$(text$, "'", CHR$(34))
+ENDFUNC
+
+FUNC Path$(name$) AS STRING
+    RETURN PATH.JOIN$(folder$, name$)
+ENDFUNC
+
+FUNC Padded$(body$, fill$) AS STRING
+    RETURN body$ + REPEAT$(fill$, (4 - LEN(body$) MOD 4) MOD 4)
+ENDFUNC
+
+' A square from -1 to 1 in x and y: 48 bytes of places, 32 of texture
+' coordinates, 12 of indices.
+FUNC QuadBytes$() AS STRING
+    RETURN PACK$("<12f", -1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0) + PACK$("<8f", 0, 1, 1, 1, 1, 0, 0, 0) + PACK$("<6H", 0, 1, 2, 0, 2, 3)
+ENDFUNC
+
+' The JSON of the square with the unlit materials, textures and images given.
+' `more$` stands behind the three buffer views of the square.
+FUNC QuadDoc$(materials$, textures$, images$, more$, buffer$) AS STRING
+    RETURN Js$("{'asset': {'version': '2.0'}, 'extensionsUsed': ['KHR_materials_unlit', 'KHR_texture_transform'], 'scenes': [{'nodes': [0]}], 'nodes': [{'name': 'quad', 'mesh': 0}], " + _
+        "'meshes': [{'primitives': [{'attributes': {'POSITION': 0, 'TEXCOORD_0': 1}, 'indices': 2, 'material': 0}]}], " + _
+        "'materials': [" + materials$ + "], 'textures': [" + textures$ + "], 'images': [" + images$ + "], " + _
+        "'accessors': [{'bufferView': 0, 'componentType': 5126, 'count': 4, 'type': 'VEC3', 'min': [-1, -1, 0], 'max': [1, 1, 0]}, " + _
+        "{'bufferView': 1, 'componentType': 5126, 'count': 4, 'type': 'VEC2'}, {'bufferView': 2, 'componentType': 5123, 'count': 6, 'type': 'SCALAR'}], " + _
+        "'bufferViews': [{'buffer': 0, 'byteLength': 48}, {'buffer': 0, 'byteOffset': 48, 'byteLength': 32}, {'buffer': 0, 'byteOffset': 80, 'byteLength': 12}" + more$ + "], " + _
+        "'buffers': [" + buffer$ + "]}")
+ENDFUNC
+
+FUNC Paint$() AS STRING
+    RETURN "{'pbrMetallicRoughness': {'baseColorTexture': {'index': 0}}, 'extensions': {'KHR_materials_unlit': {}}}"
+ENDFUNC
+
+SUB WriteGlb(path$, doc$, bin$)
+    DIM text$ AS STRING = Padded$(doc$, " ")
+    DIM bytes$ AS STRING = Padded$(bin$, CHR$(0))
+    BINWRITER path$, PACK$("<III", 1179937895, 2, 28 + LEN(text$) + LEN(bytes$)) + PACK$("<II", LEN(text$), 1313821514) + text$ + PACK$("<II", LEN(bytes$), 5130562) + bytes$
+ENDSUB
+
+' The square as a .glb with a picture in its binary part.
+SUB WritePictureGlb(path$, picture$, mime$)
+    WriteGlb(path$, QuadDoc$(Paint$(), "{'source': 0}", "{'name': 'skin', 'bufferView': 3, 'mimeType': '" + mime$ + "'}", _
+        ", {'buffer': 0, 'byteOffset': 92, 'byteLength': " + STR$(LEN(picture$)) + "}", "{'byteLength': " + STR$(92 + LEN(picture$)) + "}"), QuadBytes$() + picture$)
+ENDSUB
+
+SUB WriteDataGltf(path$, uri$)
+    BINWRITER path$, QuadDoc$(Paint$(), "{'source': 0}", "{'uri': '" + uri$ + "'}", "", "{'byteLength': 92, 'uri': 'data:application/octet-stream;base64," + CODEC.BASE64_ENCODE$(QuadBytes$()) + "'}")
+ENDSUB
+
+FUNC LoadError$(path$) AS STRING
+    TRY
+        SCENE.FREE(SCENE.LOAD(path$))
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN ""
+ENDFUNC
+
+
+FUNC MapOf(node AS INTEGER) AS INTEGER
+    RETURN SCENE.GET(SCENE.GET(node, "material"), "map")
+ENDFUNC
+
+FUNC Embedded(node AS INTEGER) AS INTEGER
+    RETURN SCENE.GET(MapOf(node), "embedded")
+ENDFUNC
+
+FUNC Notes$() AS STRING
+    DIM st AS MAP = SCENE.STATS()
+    DIM texts AS ARRAY = st{"warnings"}
+    IF LEN(texts) = 0 THEN RETURN ""
+    RETURN JOIN(texts, "; ")
+ENDFUNC
+
+FUNC FlatEye() AS INTEGER
+    RETURN SCENE.CREATE("orthographic", {"position": [0, 0, 5], "left": -1, "right": 1, "top": 1, "bottom": -1})
+ENDFUNC
+
+' Draws the node alone and checks the four quarters.
+SUB FourCheck(node AS INTEGER, label$)
+    DIM world AS INTEGER = SCENE.CREATE("scene")
+    SCENE.ADD(world, node)
+    Shot(world, FlatEye(), 64)
+    DIM notes$ AS STRING = Notes$()
+    IF notes$ <> "" THEN PRINT "  warning: "; notes$
+    Check(notes$ = "", label$ + ": no warning")
+    PixelCheck(8, 8, red, label$ + ": red above on the left")
+    PixelCheck(56, 8, green, label$ + ": green above on the right")
+    PixelCheck(8, 52, blue, label$ + ": blue below on the left")
+    PixelCheck(56, 52, yellow, label$ + ": yellow below on the right")
+    SCENE.REMOVE(world, node)
+ENDSUB
+
+SUB Loading()
+    DIM picture$ AS STRING = FourColours$()
+    WritePictureGlb(Path$("a.glb"), picture$, "image/png")
+    DIM a AS INTEGER = SCENE.LOAD(Path$("a.glb"))
+    IntCheck(Embedded(a), LEN(picture$), "embedded is the number of bytes of the picture")
+    Check(SCENE.GET(MapOf(a), "file") = "", "a picture inside the file has no file")
+    FourCheck(a, "in the binary part")
+    WriteDataGltf(Path$("b.gltf"), "data:image/png;base64," + CODEC.BASE64_ENCODE$(picture$))
+    DIM b AS INTEGER = SCENE.LOAD(Path$("b.gltf"))
+    IntCheck(Embedded(b), LEN(picture$), "data: text gives the same bytes")
+    FourCheck(b, "as data: text")
+    DIM levels$ AS ARRAY = [REPEAT$(Dot4$(red, 255), 8) + REPEAT$(Dot4$(blue, 255), 8)]
+    WritePictureGlb(Path$("k.glb"), Ktx2$(37, 4, 4, levels$, 1, 0, "", 1), "image/ktx2")
+    DIM k AS INTEGER = SCENE.LOAD(Path$("k.glb"))
+    DIM world AS INTEGER = SCENE.CREATE("scene")
+    SCENE.ADD(world, k)
+    Shot(world, FlatEye(), 64)
+    Check(Notes$() = "", "a KTX2 picture inside the file: no warning")
+    PixelCheck(8, 8, red, "a KTX2 picture: red above")
+    PixelCheck(8, 52, blue, "a KTX2 picture: blue below")
+    SCENE.REMOVE(world, k)
+    ' A JPG of 8 x 8, red above and blue below.
+    DIM jpg$ AS STRING = "/9j/4AAQSkZJRgABAQEAAAAAAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCAAIAAgDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD42/4Wr/1C/wDyY/8AsaKKK/uH/iCXAH/Qu/8AKtf/AOWH1f8AxF/jf/oP/wDKdH/5Wf/Z"
+    WritePictureGlb(Path$("j.glb"), CODEC.BASE64_DECODE$(jpg$), "image/jpeg")
+    SCENE.ADD(world, SCENE.LOAD(Path$("j.glb")))
+    Shot(world, FlatEye(), 64)
+    Check(Notes$() = "", "a JPG inside the file: no warning")
+    PixelCheck(8, 12, red, "a JPG: red above")
+    PixelCheck(8, 52, blue, "a JPG: blue below")
+ENDSUB
+
+SUB Sharing()
+    DIM picture$ AS STRING = FourColours$()
+    DIM slot$ AS STRING = "{'index': 0, 'extensions': {'KHR_texture_transform': {'scale': [0.5, 0.5]}}}"
+    WriteGlb(Path$("two.glb"), QuadDoc$("{'pbrMetallicRoughness': {'baseColorTexture': {'index': 0}, 'metallicRoughnessTexture': " + slot$ + "}}", "{'source': 0}", "{'bufferView': 3, 'mimeType': 'image/png'}", _
+        ", {'buffer': 0, 'byteOffset': 92, 'byteLength': " + STR$(LEN(picture$)) + "}", "{'byteLength': " + STR$(92 + LEN(picture$)) + "}"), QuadBytes$() + picture$)
+    DIM two AS INTEGER = SCENE.LOAD(Path$("two.glb"))
+    DIM paint AS INTEGER = SCENE.GET(two, "material")
+    Check(SCENE.GET(paint, "map") <> SCENE.GET(paint, "roughnessmap"), "two ways to lay one picture are two textures")
+    IntCheck(SCENE.GET(SCENE.GET(paint, "roughnessmap"), "embedded"), LEN(picture$), "both hold the picture")
+    DIM world AS INTEGER = SCENE.CREATE("scene")
+    SCENE.ADD(world, two)
+    SCENE.ADD(world, SCENE.CREATE("ambient"))
+    Shot(world, FlatEye(), 16)
+    DIM st AS MAP = SCENE.STATS()
+    DIM before AS INTEGER = st{"texture_bytes"}
+    DIM twin AS INTEGER = SCENE.CLONE(two, TRUE)
+    SCENE.ADD(world, twin)
+    Shot(world, FlatEye(), 16)
+    st = SCENE.STATS()
+    IntCheck(st{"texture_bytes"}, before, "a copy brings no second picture to the graphics card")
+    SCENE.ADD(world, SCENE.LOAD(Path$("two.glb")))
+    SCENE.ADD(world, SCENE.LOAD(Path$("two.glb")))
+    Shot(world, FlatEye(), 16)
+    st = SCENE.STATS()
+    IntCheck(st{"texture_bytes"}, before, "loading the file again brings no second picture either")
+    SCENE.SAVE(two, Path$("two_out.glb"))
+    DIM out$ AS STRING = BINREADER$(Path$("two_out.glb"))
+    IntCheck((LEN(out$) - LEN(REPLACE$(out$, picture$, ""))) / LEN(picture$), 1, "a picture two textures share is written once")
+ENDSUB
+
+SUB Saving()
+    DIM a AS INTEGER = SCENE.LOAD(Path$("a.glb"))
+    SCENE.SET(MapOf(a), "filter", "nearest")
+    DIM size AS INTEGER = Embedded(a)
+    DIM ending$ AS STRING
+    FOR EACH ending$ IN ["glb", "gltf", "json"]
+        DIM out$ AS STRING = Path$("out." + ending$)
+        SCENE.SAVE(a, out$)
+        DIM back AS INTEGER = SCENE.LOAD(out$)
+        IntCheck(Embedded(back), size, ending$ + ": the picture comes back whole")
+        Check(SCENE.GET(MapOf(back), "filter") = "nearest", ending$ + ": the properties of the texture come back")
+        FourCheck(back, "saved as " + ending$)
+        SCENE.SAVE(back, Path$("again." + ending$))
+        DIM first$ AS STRING = BINREADER$(out$), second$ AS STRING = BINREADER$(Path$("again." + ending$))
+        IF ending$ = "gltf" THEN second$ = REPLACE$(second$, "again.bin", "out.bin")
+        Check(first$ = second$, ending$ + ": saved again gives the same file")
+    NEXT
+    DIM doc$ AS STRING = BINREADER$(Path$("out.gltf"))
+    Check(INSTR(doc$, Js$("'name': 'skin'")) >= 0 ANDALSO INSTR(doc$, Js$("'mimeType': 'image/png'")) >= 0, "the image keeps its name and says what it is")
+    DIM parsed AS MAP = JSON.PARSE(doc$)
+    DIM images AS ARRAY = parsed{"images"}
+    DIM views AS ARRAY = parsed{"bufferViews"}
+    DIM shown AS MAP = images[0]
+    DIM span AS MAP = views[shown{"bufferView"}]
+    DIM bin$ AS STRING = BINREADER$(Path$("out.bin"))
+    Check(MID$(bin$, span{"byteOffset"}, span{"byteLength"}) = FourColours$(), "the bytes of the picture stand in the binary part unchanged")
+    Check(NOT MAP.EXISTS(span, "target"), "the buffer view of a picture has no target")
+    ' A program that knows nothing of the extras finds the picture too.
+    DIM bare$ AS STRING = REPLACE$(doc$, Js$("'extras'"), Js$("'nothing'"))
+    BINWRITER Path$("bare.gltf"), bare$
+    FourCheck(SCENE.LOAD(Path$("bare.gltf")), "without the extras")
+ENDSUB
+
+SUB Changing()
+    DIM a AS INTEGER = SCENE.LOAD(Path$("a.glb"))
+    DIM skin AS INTEGER = MapOf(a)
+    DIM seen AS MAP = SCENE.DUMP(a)
+    DIM paint AS MAP = seen{"material"}
+    Check(paint{"map"} = skin, "SCENE.DUMP names the texture")
+    DIM refused AS BOOLEAN = FALSE
+    TRY
+        SCENE.SET(skin, "embedded", 3)
+    CATCH
+        refused = TRUE
+    ENDTRY
+    Check(refused, "embedded is read only")
+    IntCheck(SCENE.GET(SCENE.CREATE("texture"), "embedded"), 0, "a texture without a picture inside answers 0")
+    DIM card AS INTEGER = SCENE.CREATE("sprite", {"map": skin, "size": 2, "aspect": 1})
+    FourCheck(card, "on a sprite")
+    BINWRITER Path$("plain.png"), FourColours$()
+    SCENE.SET(skin, "file", Path$("plain.png"))
+    IntCheck(SCENE.GET(skin, "embedded"), 0, "a file takes the place of the picture inside")
+    FourCheck(a, "from the file")
+    DIM b AS INTEGER = SCENE.LOAD(Path$("a.glb"))
+    SCENE.SET(MapOf(b), "file", "")
+    IntCheck(Embedded(b), 0, "the empty text lets go of the picture")
+    ' Two loads after each other never show each other's picture.
+    DIM first AS INTEGER = SCENE.LOAD(Path$("a.glb"))
+    FourCheck(first, "a second load")
+ENDSUB
+
+SUB Surroundings()
+    DIM a AS INTEGER = SCENE.LOAD(Path$("a.glb"))
+    DIM world AS INTEGER = SCENE.CREATE("scene", {"environment": MapOf(a)})
+    DIM ball AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("sphere"), "material": SCENE.CREATE("standard", {"roughness": 1, "metalness": 0})})
+    SCENE.ADD(world, ball)
+    Shot(world, FlatEye(), 32)
+    Check(Notes$() = "", "a picture inside a file serves as the environment")
+    DIM middle AS INTEGER = (16 * picW + 16) * picN
+    Check(picPx[middle] + picPx[middle + 1] + picPx[middle + 2] > 30, "the environment lights a ball")
+ENDSUB
+
+SUB Broken()
+    DIM picture$ AS STRING = FourColours$()
+    WritePictureGlb(Path$("junk.glb"), "this is no picture at all", "image/webp")
+    DIM junk AS INTEGER = SCENE.LOAD(Path$("junk.glb"))
+    DIM world AS INTEGER = SCENE.CREATE("scene")
+    SCENE.ADD(world, junk)
+    Shot(world, FlatEye(), 16)
+    DIM notes$ AS STRING = Notes$()
+    IF INSTR(notes$, "skin") < 0 THEN PRINT "  warning: "; notes$
+    Check(INSTR(notes$, "skin") >= 0 ANDALSO INSTR(notes$, "junk.glb") >= 0 ANDALSO INSTR(notes$, "not a PNG or JPG") >= 0, "bytes that are no picture are a warning that names the picture and the file")
+    WritePictureGlb(Path$("cut.glb"), LEFT$(picture$, 60), "image/png")
+    DIM cut AS INTEGER = SCENE.LOAD(Path$("cut.glb"))
+    SCENE.REMOVE(world, junk)
+    SCENE.ADD(world, cut)
+    Shot(world, FlatEye(), 16)
+    Check(INSTR(Notes$(), "cut.glb") >= 0, "a picture that is cut off is a warning")
+    DIM size$ AS STRING = STR$(92 + LEN(picture$))
+    WriteGlb(Path$("far.glb"), QuadDoc$(Paint$(), "{'source': 0}", "{'bufferView': 3, 'mimeType': 'image/png'}", ", {'buffer': 0, 'byteOffset': 92, 'byteLength': 100000}", "{'byteLength': " + size$ + "}"), QuadBytes$() + picture$)
+    DIM msg$ AS STRING = LoadError$(Path$("far.glb"))
+    IF INSTR(msg$, "outside the binary part") < 0 THEN PRINT "  message: "; msg$
+    Check(INSTR(msg$, "outside the binary part") >= 0 ANDALSO INSTR(msg$, "far.glb") >= 0, "a picture that reaches beyond the binary part is an error that names the file")
+    WriteDataGltf(Path$("text.gltf"), "data:image/png;base64,iVBOR*")
+    Check(INSTR(LoadError$(Path$("text.gltf")), "base64") >= 0, "wrong base64 text is an error")
+    WriteDataGltf(Path$("raw.gltf"), "data:image/png,abc")
+    Check(INSTR(LoadError$(Path$("raw.gltf")), "base64") >= 0, "data: text that is not base64 is an error")
+    WriteDataGltf(Path$("none.gltf"), "data:image/png;base64,")
+    Check(INSTR(LoadError$(Path$("none.gltf")), "no bytes") >= 0, "an empty picture is an error")
+    DIM prefab$ AS STRING = Js$("{'prefab': 1, 'textures': [{@}], 'materials': [{'kind': 'basic', 'map': {'texture': 0}}], 'root': {'kind': 'mesh', 'material': 0}}")
+    BINWRITER Path$("p1.json"), REPLACE$(prefab$, "@", Js$("'data': 'a*b'"))
+    Check(INSTR(LoadError$(Path$("p1.json")), "base64") >= 0, "wrong data in a prefab is an error")
+    BINWRITER Path$("p2.json"), REPLACE$(prefab$, "@", Js$("'data': 'AAAA', 'file': 'x.png'"))
+    Check(INSTR(LoadError$(Path$("p2.json")), "not both") >= 0, "a file and data in one texture is an error")
+    BINWRITER Path$("p3.json"), REPLACE$(prefab$, "@", Js$("'data': 3"))
+    Check(INSTR(LoadError$(Path$("p3.json")), "base64") >= 0, "a number as data is an error")
+ENDSUB
+
+SUB CleanUp()
+    DIM name$ AS STRING
+    FOR EACH name$ IN ["a.glb", "b.gltf", "k.glb", "j.glb", "two.glb", "two_out.glb", "out.glb", "out.gltf", "out.bin", "out.json", "again.glb", "again.gltf", "again.bin", "again.json", "bare.gltf", "plain.png", "junk.glb", "cut.glb", "far.glb", "text.gltf", "raw.gltf", "none.gltf", "p1.json", "p2.json", "p3.json"]
+        IF FILE.EXISTS(Path$(name$)) THEN KILL Path$(name$)
+    NEXT
+    RMDIR folder$
+ENDSUB
+
+IF OS.FEATURE("OPENGL") THEN
+    Loading()
+    Sharing()
+    Saving()
+    Changing()
+    Surroundings()
+    Broken()
+ELSE
+    PRINT "SCENE.* needs the OPENGL build flag, nothing to check"
+ENDIF
+CleanUp()
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

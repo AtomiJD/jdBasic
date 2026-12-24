@@ -13,7 +13,7 @@ namespace scene {
 
 enum class Kind { Scene, Group, Mesh, Perspective, Orthographic, Box, Sphere, Plane, Cylinder, Torus,
                   Geometry, Basic, Normal, Ambient, Hemisphere, Directional, Point, Spot, Lambert, Phong,
-                  Standard, Texture, Emitter, Label, Toon, Lines, Points, Clip };
+                  Standard, Texture, Emitter, Label, Toon, Lines, Points, Clip, Shader, Sprite, Disc };
 
 // What picking keeps between two searches (scene_pick.cpp).
 struct PickTree;
@@ -48,6 +48,16 @@ const size_t kMostMorphVertices = 16000000;
 // and "torus" objects have together, each counted from its segments; a
 // cylinder counts with both ends.
 const size_t kMostShapeVertices = 16000000;
+
+// The most characters of the "surface" of a "shader" and the most of its "values".
+const size_t kMostSurfaceBytes = 65536;
+const size_t kMostShaderValues = 64;
+
+// A number, or two to four, that the text of a "surface" reads by its name.
+struct ShaderValue {
+    std::string name;
+    std::vector<double> numbers;
+};
 
 // A morph target of a "geometry": for each vertex how far it moves, and
 // with `normals` how its normal changes.
@@ -106,13 +116,27 @@ struct MapSlot {
     int64_t texture = 0;
 };
 
+// The bytes of a picture file held in memory; they never change. `key` is
+// the same for the same bytes, `label` says where they came from.
+struct HeldPicture {
+    std::string bytes, name, mime, label, key;
+};
+// `mime` is what the bytes begin like, else `declared`.
+std::shared_ptr<const HeldPicture> hold_picture(std::string bytes, const std::string& name,
+                                                const std::string& declared, const std::string& label);
+
 // A picture file and how it is laid on, as a material slot resolves to it.
-// `file` is empty when the slot holds nothing.
+// `file` is empty when the slot holds nothing or a picture held in memory.
 struct Lookup {
     std::string file;
+    std::shared_ptr<const HeldPicture> held;
     int wraps = 0, wrapt = 0;  // 0 repeat, 1 clamp, 2 mirror
     bool nearest = false, mipmaps = true;
     double repeat[2] = {1, 1}, offset[2] = {0, 0};
+    // The "texture" when its picture is drawn by a camera or a mirror; `file` is empty then.
+    int64_t drawn = 0;
+
+    bool nothing() const { return file.empty() && !held && drawn == 0; }
 };
 
 struct Object {
@@ -207,17 +231,34 @@ struct Object {
     double shadowsize = 1024, shadowbias = 0.002, shadowsoft = 1, shadowbox = 10, shadowfar = 50;
     double cascades = 1, cascadesplit = 0.5;
     double lightsize = 0, lightangle = 0;
+    // a point or spot light: a surface nearer than this gets the light of this distance
+    double mindistance = 0.01;
 
     int fog = 0;  // 0 none, 1 linear, 2 exp2
     double fogcolor[3] = {255, 255, 255};
     double fognear = 1, fogfar = 1000, fogdensity = 0.00025;
 
     std::string file;
+    std::shared_ptr<const HeldPicture> held;  // in place of `file`
     int wraps = 0, wrapt = 0;  // 0 repeat, 1 clamp, 2 mirror
     bool nearest = false, mipmaps = true;
     double repeat[2] = {1, 1}, offset[2] = {0, 0};
     // a "texture": the six pictures of a cube map, or none
     std::vector<std::string> files;
+    // a "texture" whose picture the engine draws: what `picture_camera` sees, or
+    // what the plane of the mesh `picture_mirror` mirrors, of `picture_scene`
+    // (0: the scene being drawn). picture_edit counts the writes to them.
+    int64_t picture_camera = 0, picture_mirror = 0, picture_scene = 0;
+    int picture_width = 512, picture_height = 512;
+    bool picture_live = true;
+    uint64_t picture_edit = 0;
+
+    // a "sprite": the point of its picture that stands at its place
+    double anchor[2] = {0.5, 0.5};
+
+    // a "shader": its GLSL and the numbers that reads
+    std::string surface;
+    std::vector<ShaderValue> values;
 
     // a "geometry": its morph targets, in the order they were made
     std::vector<Morph> morphs;
@@ -290,7 +331,7 @@ struct Object {
 // Boolean and Text occur; a handle arrives as a Number.
 struct Record;
 struct Prop {
-    enum Type { Number, Vector, Boolean, Text, Handle, Handles, Other, Morphs, Weights, Texts, Records } type = Other;
+    enum Type { Number, Vector, Boolean, Text, Handle, Handles, Other, Morphs, Weights, Texts, Records, Values } type = Other;
     double number = 0;
     bool flag = false;
     std::string text;
@@ -300,7 +341,7 @@ struct Prop {
     std::vector<Morph> morphs;                            // Morphs
     std::vector<std::pair<std::string, double>> weights;  // Weights
     std::vector<std::string> texts;                       // Texts
-    std::vector<Record> records;                          // Records: the tracks of a clip, the animations of a node
+    std::vector<Record> records;                          // Records: the tracks of a clip, the animations of a node; Values: one, the values of a shader
 };
 
 // A map of names and values inside a property.
@@ -330,7 +371,8 @@ void remove(int64_t parent, int64_t child, const char* fn);
 void free_object(int64_t handle, const char* fn);
 // A copy of a node and the nodes below it; the meshes share geometry and
 // material with their originals. Answers the copy of the top node.
-int64_t clone_tree(int64_t root, const char* fn);
+// With `own_materials` the meshes of the copy get copies of their materials: one for each material of the tree.
+int64_t clone_tree(int64_t root, bool own_materials, const char* fn);
 
 Object& object_at(int64_t handle, const char* fn);
 // nullptr for 0, an unknown or a freed handle.
@@ -403,6 +445,7 @@ Lookup lookup_of(const Object& material, int slot);
 // or the six of a cube map. Both empty when the scene has none.
 struct Surroundings {
     std::string file;
+    std::shared_ptr<const HeldPicture> held;  // in place of `file`
     std::vector<std::string> files;
 };
 Surroundings surroundings_of(const Object& scene);
@@ -430,6 +473,7 @@ struct Stats {
     int64_t draw_calls = 0, triangles = 0, skipped = 0, culled = 0, lights = 0, programs = 0;
     double cpu_ms = 0, gpu_ms = -1;
     int64_t texture_bytes = 0, shadow_maps = 0, shadow_calls = 0, particles = 0;
+    int64_t targets = 0, target_calls = 0;  // the pictures drawn into textures
     bool lens = false;
     std::string antialias;  // "", "fxaa" or "msaa": what the drawing smoothed with
     int64_t samples = 0;

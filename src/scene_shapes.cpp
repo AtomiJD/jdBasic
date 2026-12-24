@@ -96,6 +96,16 @@ void build_plane(const Object& o, Builder& b) {
         }
 }
 
+void build_disc(const Object& o, Builder& b) {
+    const int around = o.segments_a;
+    const uint32_t centre = b.vertex(0, 0, 0, 0, 0, 1, 0.5, 0.5);
+    for (int x = 0; x <= around; x++) {
+        const double theta = (double)x / around * kTwoPi, c = std::cos(theta), s = std::sin(theta);
+        b.vertex(o.radius * c, o.radius * s, 0, 0, 0, 1, c * 0.5 + 0.5, s * 0.5 + 0.5);
+    }
+    for (int x = 1; x <= around; x++) b.triangle(centre, centre + x, centre + x + 1);
+}
+
 void build_cylinder_end(const Object& o, Builder& b, bool top) {
     const int around = o.segments_a;
     const double radius = top ? o.radius : o.radius2, sign = top ? 1 : -1, y = o.height * 0.5 * sign;
@@ -236,6 +246,7 @@ std::shared_ptr<const Shape> build_shape(const Object& o) {
         case Kind::Plane:    build_plane(o, b); break;
         case Kind::Cylinder: build_cylinder(o, b); break;
         case Kind::Torus:    build_torus(o, b); break;
+        case Kind::Disc:     build_disc(o, b); break;
         case Kind::Geometry: build_own(o, *shape); break;
         default: break;
     }

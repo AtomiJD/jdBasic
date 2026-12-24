@@ -7,6 +7,46 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
 
 ## New
 
+- **SCENE: pictures inside a glTF file** (#1870): `SCENE.LOAD` reads the
+  pictures a `.glb` or `.gltf` holds itself, as Blender writes them: PNG, JPG
+  and KTX2, in the binary part or as `data:` text. The texture keeps the
+  bytes, so nothing is written to the disk; `"embedded"` tells how many they
+  are. `SCENE.SAVE` writes them into the new `.glb`, `.gltf` or prefab. Before,
+  such a model came out white. **Changed:** a glTF file whose picture lies
+  outside its binary part or is wrong base64 text is an error now.
+- **Demo: heroes from glTF files** (#1868): `jdb/demos/gl/gltf_heroes.jdb`
+  loads four figures and a hall, plays the clips of another file on them and
+  fades between movements.
+- **SCENE: soft edges, discs, lamps close by, copies with their own look**
+  (#1817): `SCENE.MODEL("extrude")` takes a `"bevel"` that rounds the edges of
+  any outline, with corners that turn inward and with holes. `"disc"` is a flat
+  round sheet. `"mindistance"` of a point or spot light keeps a wall beside the
+  lamp from burning out. `SCENE.CLONE(node, TRUE)` gives the copy materials of
+  its own, so one copy can fade or glow alone.
+- **PHYSICS in the browser** (#1865): `OPENGL=1 JOLT=1 ./build_wasm.sh` builds
+  the browser runtime with Jolt, `tools/get_jolt.sh web` makes the library for
+  it. Without `JOLT=1` the runtime is as before.
+- **SCENE: sprites and a fly camera** (#1864): the node `"sprite"` shows a
+  picture that always faces the camera, sized in units of the world or in
+  pixels, with an anchor point. `SCENE.FLY` turns a camera on its place and
+  moves it where it looks. Demo: `jdb/demos/gl/sprite_valley.jdb`.
+- **SCENE: own surfaces in GLSL** (#1863): the material `"shader"` takes a
+  `"surface"`, a text with `void surface(inout Surface s)`, and `"values"`, the
+  numbers it reads. The engine adds light, shadows and fog, and the same text
+  runs on the desktop and in the browser. A mistake is a warning with the line
+  of the text. Demo: `jdb/demos/gl/shader_garden.jdb`.
+- **TEXT ... ENDTEXT** (#1863): `TEXT name$` on a line of its own declares a
+  string with the lines up to `ENDTEXT` as its value, without escapes. The
+  indentation of `ENDTEXT` is taken off each line. `PRETTY` and `jdb-fix`
+  leave the lines as they are.
+- **SCENE: mirrors, monitors and maps** (#1862): a `"texture"` can hold a
+  picture the engine draws. `"camera"` shows what a camera sees, `"mirror"`
+  what the plane of a mesh mirrors, with `"width"`, `"height"`, `"scene"` and
+  `"live"`. The pictures are drawn before the drawing that shows them, a
+  picture that shows itself shows its last state, and `SCENE.STATS` counts
+  them as `"targets"` and `"target_calls"`. Demo:
+  `jdb/demos/gl/mirror_room.jdb`.
+
 - **GL.FULLSCREEN and a render size for GL windows** (#1779):
   `GL.FULLSCREEN(on, [width, height])` lays the GL window over the display
   without changing the display's mode; with a size everything is drawn in it

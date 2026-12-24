@@ -27,6 +27,17 @@ if [ "${OPENGL:-0}" = "1" ]; then
     SCENE="src/opengl.cpp src/scene.cpp src/scene_core.cpp src/scene_shapes.cpp src/scene_file.cpp src/scene_gltf.cpp src/scene_model.cpp src/scene_font.cpp src/scene_pick.cpp src/scene_tape.cpp src/scene_gl.cpp"
     LINKEXTRA="${LINKEXTRA:-} -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2"
 fi
+# JOLT=1 adds PHYSICS.* on Jolt Physics, built into libs/jolt/out-web by
+# "tools/get_jolt.sh web". The JPH_ defines are those the library was built with.
+JOLT_LIB=""
+if [ "${JOLT:-0}" = "1" ]; then
+    [ "${OPENGL:-0}" = "1" ] || { echo "ERROR: JOLT=1 requires OPENGL=1 (the scene graph)"; exit 1; }
+    JOLT_LIB="libs/jolt/out-web/libJolt.a"
+    [ -f "$JOLT_LIB" ] || { echo "ERROR: $JOLT_LIB is missing - run tools/get_jolt.sh web first"; exit 1; }
+    DEF="$DEF -DJOLT -DJPH_CROSS_PLATFORM_DETERMINISTIC -DJPH_OBJECT_LAYER_BITS=16"
+    INC="$INC -Ilibs/jolt"
+    SCENE="$SCENE src/scene_physics.cpp"
+fi
 # -O2: the interpreter dispatch + APL array ops are hot; -O0 makes compute
 # demos (universe, mandelbrot, ...) crawl in the browser. -O2 is the sweet
 # spot (much faster than -O0, smaller .wasm than -O3).
@@ -168,6 +179,6 @@ done
 export CXXFLAGS BNUM BDATE
 printf '%s' "$TODO" | xargs -r -P "$JOBS" -L 1 sh -c 'emcc $CXXFLAGS -DJDBASIC_BUILD_NUM="\"$BNUM\"" -DJDBASIC_BUILD_DATE="\"$BDATE\"" -c "$0" -o "$1.tmp" && mv "$1.tmp" "$1"'
 
-emcc $OPT $PORTS $EMFLAGS $CPP_OBJ "$OUT/sqlite3.o" $IMG_OBJ $STUB_OBJ \
+emcc $OPT $PORTS $EMFLAGS $CPP_OBJ "$OUT/sqlite3.o" $IMG_OBJ $STUB_OBJ $JOLT_LIB \
   -o "$OUT/jdbasic.js"
 echo "BUILD OK: $OUT/jdbasic.{js,wasm} (Build $BNUM, $BDATE, factory: createJdBasic)"
