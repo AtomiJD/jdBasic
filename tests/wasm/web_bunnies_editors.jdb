@@ -86,6 +86,7 @@ ENDSUB
 SUB Bring(from$, goal$, names AS ARRAY)
     CDP.JS(page, "window.copied=0, (async()=>{try{ide.fs.mkdir('" + goal$ + "')}catch(e){} for(const n of " + JSON.STRINGIFY$(names) + "){const b=await (await fetch('" + from$ + "'+n)).arrayBuffer(); ide.fs.writeFile('" + goal$ + "/'+n,new Uint8Array(b))} window.copied=1})(), 1")
     IF NOT CDP.WAIT_JS(page, "window.copied===1", 60000) THEN THROW "the files were not copied"
+    IF goal$ = "/bunnies" THEN CDP.JS(page, "ide.fs.writeFile('/bunnies/.complete',''), 1")   ' so the page does not load its pack over them
 ENDSUB
 
 FUNC Start(path$, screen_w AS INTEGER) AS BOOLEAN

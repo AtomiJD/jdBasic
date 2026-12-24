@@ -74,7 +74,7 @@ SUB CopyGame()
     FOR EACH f$ IN FILE.LIST("wasm/programs/bunnies/*")
         IF FIND_IN_ARRAY([".jdb", ".json", ".png"], PATH.EXT$(f$)) >= 0 THEN PUSH(names, PATH.BASENAME$(f$))
     NEXT f$
-    CDP.JS(page, "window.copied=0, (async()=>{try{ide.fs.mkdir('/bunnies')}catch(e){} for(const n of " + JSON.STRINGIFY$(names) + "){const b=await (await fetch('programs/bunnies/'+n)).arrayBuffer(); ide.fs.writeFile('/bunnies/'+n,new Uint8Array(b))} window.copied=1})(), 1")
+    CDP.JS(page, "window.copied=0, (async()=>{try{ide.fs.mkdir('/bunnies')}catch(e){} for(const n of " + JSON.STRINGIFY$(names) + "){const b=await (await fetch('programs/bunnies/'+n)).arrayBuffer(); ide.fs.writeFile('/bunnies/'+n,new Uint8Array(b))} ide.fs.writeFile('/bunnies/.complete',''); window.copied=1})(), 1")
     Check("the game is copied, files: " + STR$(LEN(names)), CDP.WAIT_JS(page, "window.copied===1", 60000))
     ' The core writes what a frame costs, without the wait for the
     ' screen, to a file.
