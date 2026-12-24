@@ -80,7 +80,7 @@ ENDSUB
 
 FUNC NewLook(u, spot, from_left)
     DIM sheet$ = IIF(u{"side"} = "hero", "hero_" + u{"id"} + "_battle", "foe_" + u{"id"})
-    RETURN {"sheet": sheet$, "x": spot[0] + IIF(from_left, -180, 180), "y": spot[1], "home": spot, "clip": "", "since": BUNNY_CORE.NOW_MS, "flash": -9999, "shown": u{"hp"}, "seen": 255, "big": u{"boss"}, "goal": spot, "speed": 420, "ghost": []}
+    RETURN {"sheet": sheet$, "x": spot[0] + IIF(from_left, -180, 180), "y": spot[1], "home": spot, "clip": "", "since": BUNNY_CORE.NOW_MS, "flash": -9999, "shown": u{"hp"}, "seen": 255, "big": u{"boss"}, "boss": B{"bosses"}{u{"id"}} ?? {}, "goal": spot, "speed": 420, "ghost": []}
 ENDFUNC
 
 FUNC RestClip$(k)
@@ -99,26 +99,44 @@ ENDSUB
 
 FUNC ClipMs(k, clip$)
     DIM l = looks[k]
-    RETURN BUNNY_CORE.CLIPLENGTH(IIF(l{"big"}, l{"sheet"} + "_" + B{"boss_parts"}[0], l{"sheet"}), clip$)
+    DIM longest = 0
+    DIM p = NONE
+    IF NOT l{"big"} THEN RETURN BUNNY_CORE.CLIPLENGTH(l{"sheet"}, clip$)
+    FOR EACH p IN l{"boss"}{"parts"}
+        IF BUNNY_CORE.HASCLIP(l{"sheet"} + "_" + p[0], clip$) THEN longest = MAX([longest, BUNNY_CORE.CLIPLENGTH(l{"sheet"} + "_" + p[0], clip$)])
+    NEXT p
+    RETURN IIF(longest > 0, longest, 400)
 ENDFUNC
+
+' Each part of a boss plays its own clip: the one asked for when it has it,
+' otherwise what it does at rest. data_battle.json holds place and order.
+SUB DrawBoss(l, u, clip$, ms, x, y)
+    DIM p = NONE
+    DIM rest = l{"boss"}{"rest"} ?? {}
+    DIM low = u{"hp"} < u{"max"} * 0.35
+    FOR EACH p IN l{"boss"}{"parts"}
+        DIM sheet$ = l{"sheet"} + "_" + p[0]
+        DIM now$ = clip$
+        IF now$ = "idle" ANDALSO low THEN now$ = rest{p[0]} ?? now$
+        IF NOT BUNNY_CORE.HASCLIP(sheet$, now$) THEN now$ = "idle"
+        BUNNY_CORE.DRAWCLIP(sheet$, now$, ms, x + p[1], y + p[2])
+    NEXT p
+ENDSUB
 
 SUB DrawUnit(k)
     DIM l = looks[k]
     DIM u = fight{"units"}[k]
     DIM x = INT(l{"x"})
     DIM y = INT(l{"y"})
-    DIM j = 0
     IF l{"seen"} <= 0 THEN EXITSUB
     DIM clip$ = IIF(l{"clip"} = "", RestClip$(k), l{"clip"})
     DIM ms = BUNNY_CORE.NOW_MS - l{"since"} + IIF(l{"clip"} = "", k * 170, 0)
     DIM still = MAP.EXISTS(u{"states"}, "sleep")
     IF still THEN ms = 0
-    DIM half = IIF(l{"big"}, 46, IIF(clip$ = "down" ANDALSO u{"side"} = "hero", 28, 20))
+    DIM half = IIF(l{"big"}, l{"boss"}{"half"} ?? 46, IIF(clip$ = "down" ANDALSO u{"side"} = "hero", 28, 20))
     BUNNY_CORE.GLASS(x - half, y - 3, half * 2, 6, [20, 16, 44], 90)
     IF l{"big"} THEN
-        FOR j = 0 TO 3
-            BUNNY_CORE.DRAWCLIP(l{"sheet"} + "_" + B{"boss_parts"}[j], clip$, ms, x - 64 + (j MOD 2) * 64, y - 124 + INT(j / 2) * 64)
-        NEXT j
+        DrawBoss(l, u, clip$, ms, x, y)
     ELSE
         BUNNY_CORE.DRAWFEET(l{"sheet"}, clip$, ms, x, y)
     ENDIF
@@ -134,7 +152,7 @@ SUB DrawUnit(k)
 ENDSUB
 
 FUNC TopOf(k)
-    RETURN looks[k]{"y"} - IIF(looks[k]{"big"}, 122, 62)
+    RETURN looks[k]{"y"} - IIF(looks[k]{"big"}, looks[k]{"boss"}{"high"} ?? 122, 62)
 ENDFUNC
 
 SUB MoveLooks()
@@ -371,7 +389,7 @@ SUB ShowEvents(events)
                 BUNNY_SOUND.SFX("chest_find", 0.5, 0.8)
                 Pause(700)
             CASE "phase"
-                BUNNY_SOUND.SFX("king_roar", 0.4, 1)
+                BUNNY_SOUND.SFX(looks[e{"to"}]{"boss"}{"roar"} ?? "king_roar", 0.4, 1)
                 BUNNY_CORE.SHAKE(5, 0.7)
                 SetClip(e{"to"}, "special")
                 Pause(700)
@@ -669,7 +687,7 @@ EXPORT FUNC FIGHTNOW$(foes, surprise$)
     DIM k = 0
     DIM n_hero = 0
     DIM n_foe = 0
-    DIM boss = FALSE
+    DIM song$ = B{"songs"}{"normal"}
     DIM before = BUNNY_CORE.SCENEFUNC()
     DIM was_frozen = BUNNY_WORLD.FROZEN
     BUNNY_WORLD.FROZEN = TRUE
@@ -690,12 +708,12 @@ EXPORT FUNC FIGHTNOW$(foes, surprise$)
             PUSH(looks, NewLook(u, B{"heroes"}[n_hero], FALSE))
             n_hero = n_hero + 1
         ELSE
-            boss = boss ORELSE u{"boss"}
+            IF u{"boss"} THEN song$ = B{"bosses"}{u{"id"}}{"song"}
             PUSH(looks, NewLook(u, IIF(u{"boss"}, B{"boss"}, B{"foes"}[n_foe]), TRUE))
             n_foe = n_foe + 1
         ENDIF
     NEXT k
-    BUNNY_SOUND.SONG(B{"songs"}{IIF(boss, "boss", "normal")})
+    BUNNY_SOUND.SONG(song$)
     BUNNY_CORE.SETSCENE(DRAWBATTLE@)
     Curtained(1, 0, 380)
     head$ = IIF(surprise$ = "hero", BUNNY_CORE.T$("fight.surprise"), BUNNY_CORE.T$("fight.begin", BUNNY_CORE.T$("name." + foes[0][0])))

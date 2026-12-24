@@ -10,6 +10,9 @@ CONST BIG = 2                    ' window pixels for one of the picture
 
 EXPORT DIM NOW_MS = 0            ' time of this frame
 EXPORT DIM SPENT = 0             ' seconds since the last frame
+EXPORT DIM EASE = 1              ' share of mist, rain and moths that is drawn
+DIM slow_for = 0
+DIM quick_for = 0
 EXPORT DIM QUIT_ASKED = FALSE
 EXPORT DIM CLICKED = NONE        ' [x, y] of a click in this frame
 EXPORT DIM FAST = FALSE          ' a test plays: no window is shown, no waiting
@@ -144,6 +147,22 @@ EXPORT SUB DRAWSCENE()
     ENDIF
 ENDSUB
 
+' When frames take long for some seconds, less is drawn in the air; when there
+' is room for a longer while, it comes back. A single long pause does not count.
+SUB KeepPace(took)
+    IF took > 0.5 THEN EXITSUB
+    slow_for = IIF(took > 0.022, slow_for + took, MAX([0, slow_for - took]))
+    quick_for = IIF(took < 0.0185, quick_for + took, 0)
+    IF slow_for > 3 ANDALSO EASE > 0.3 THEN
+        EASE = MAX([0.25, EASE - 0.25])
+        slow_for = 0
+    ENDIF
+    IF quick_for > 30 ANDALSO EASE < 1 THEN
+        EASE = MIN([1, EASE + 0.25])
+        quick_for = 0
+    ENDIF
+ENDSUB
+
 EXPORT SUB STARTFRAME()
     IF FAST THEN
         fast_ms = fast_ms + 40
@@ -153,6 +172,7 @@ EXPORT SUB STARTFRAME()
         NOW_MS = TICK()
         SPENT = CLAMP((NOW_MS - last_ms) / 1000, 0, 0.05)
     ENDIF
+    IF NOT FAST THEN KeepPace((NOW_MS - last_ms) / 1000)
     last_ms = NOW_MS
     GatherKeys
     GFX.TARGET view
@@ -532,6 +552,10 @@ EXPORT FUNC CLIPOF(sh, clip$)
     IF MAP.EXISTS(sh{"clips"}, "idle") THEN RETURN sh{"clips"}{"idle"}
     IF MAP.EXISTS(sh{"clips"}, "neutral") THEN RETURN sh{"clips"}{"neutral"}
     RETURN sh{"clips"}{""}
+ENDFUNC
+
+EXPORT FUNC HASCLIP(name$, clip$) AS BOOLEAN
+    RETURN MAP.EXISTS(SHEET(name$){"clips"}, clip$)
 ENDFUNC
 
 ' How long a clip lasts, in ms.

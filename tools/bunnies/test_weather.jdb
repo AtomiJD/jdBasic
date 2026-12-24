@@ -1,0 +1,119 @@
+' Checks the weather, the water and what a step leaves behind.
+'   jdBasic tools/bunnies/test_weather.jdb <folder with own files> [folder for pictures]
+OPTION "EXPLICIT"
+IMPORT BUNNY_CORE
+IMPORT BUNNY_RULES
+IMPORT BUNNY_WEATHER
+IMPORT BUNNY_WORLD
+IMPORT BUNNY_PLAY
+IMPORT BUNNY_BATTLE
+IMPORT BUNNY_GAME
+IMPORT BUNNY_MENU
+
+DIM args = OS.ARGS()
+DIM good = 0
+DIM bad = 0
+
+SUB Check(what$, ok)
+    IF ok THEN good = good + 1 ELSE bad = bad + 1
+    IF NOT ok THEN PRINT "FAIL: "; what$
+ENDSUB
+
+SUB Frames(n)
+    DIM k = 0
+    FOR k = 1 TO n
+        BUNNY_CORE.STARTFRAME()
+        BUNNY_WORLD.LIVE()
+        BUNNY_WORLD.DRAW()
+        BUNNY_CORE.ENDFRAME()
+    NEXT k
+ENDSUB
+
+SUB Shot(name$)
+    IF LEN(args) > 2 THEN BUNNY_CORE.SNAP(args[2] + name$ + ".png")
+ENDSUB
+
+SUB OpenVale(hour_now, kind$)
+    BUNNY_RULES.S{"clock"} = hour_now * 60
+    BUNNY_WEATHER.CALLWEATHER(kind$, 99999)
+    BUNNY_WORLD.OPENMAP("map_vale", "door_shop")
+    BUNNY_WORLD.FROZEN = FALSE
+ENDSUB
+
+BUNNY_CORE.FAST = TRUE
+BUNNY_PLAY.AUTO = TRUE
+RANDOMSEED(5)
+BUNNY_GAME.PREPARE("wasm/programs/bunnies/", args[1], "weather")
+BUNNY_MENU.USESETTINGS()
+BUNNY_GAME.SHOWTITLE()
+BUNNY_GAME.BEGINNEW()
+DIM W = BUNNY_RULES.D{"weather"}
+DIM id$ = ""
+DIM kind$ = ""
+
+FOR EACH id$ IN MAP.KEYS(W{"climates"})
+    FOR EACH kind$ IN W{"climates"}{id$}{"plan"}
+        Check(id$ + " knows the weather " + kind$, MAP.EXISTS(W{"kinds"}, kind$))
+    NEXT kind$
+NEXT id$
+Frames(3)
+Check("no weather in a room", BUNNY_WEATHER.LEVEL("rain") = 0 ANDALSO BUNNY_WEATHER.LEVEL("mist") = 0)
+BUNNY_RULES.S{"clock"} = 60 * 14.5
+Check("the plan is asked by the hour", BUNNY_WORLD.MAPNAME$() = "map_rooms" ANDALSO BUNNY_WEATHER.KINDNOW$() = "clear")
+BUNNY_WORLD.OPENMAP("map_vale", "door_shop")
+Check("the first afternoon has rain", BUNNY_WEATHER.KINDNOW$() = "rain")
+
+OpenVale(12, "clear")
+Frames(10)
+Check("clear weather is dry", BUNNY_WEATHER.LEVEL("rain") = 0)
+DIM calm = BUNNY_WEATHER.WINDNOW()
+BUNNY_WEATHER.CALLWEATHER("rain", 99999)
+Frames(20)
+Check("rain comes little by little", BUNNY_WEATHER.LEVEL("rain") > 0 ANDALSO BUNNY_WEATHER.LEVEL("rain") < 0.5)
+Frames(400)
+Check("rain makes the ground wet", BUNNY_WEATHER.WETNESS() > 0.9)
+Shot("rain")
+BUNNY_WEATHER.CALLWEATHER("storm", 99999)
+Frames(150)
+Check("a storm has more wind", BUNNY_WEATHER.WINDNOW() > calm * 3)
+Shot("storm")
+BUNNY_WEATHER.CALLWEATHER("clear", 99999)
+Frames(300)
+Shot("rainbow")
+Check("the rain ends", BUNNY_WEATHER.LEVEL("rain") = 0)
+Check("puddles stay for a while", BUNNY_WEATHER.WETNESS() > 0.3)
+Frames(1900)
+Check("then they are dry", BUNNY_WEATHER.WETNESS() = 0)
+
+OpenVale(6.5, "clear")
+Frames(5)
+Check("mist lies in the morning", BUNNY_WEATHER.LEVEL("mist") > 0.5)
+Shot("morning")
+BUNNY_WEATHER.CALLWEATHER("storm", 99999)
+Frames(200)
+Check("a storm sweeps the mist away", BUNNY_WEATHER.LEVEL("mist") = 0)
+
+OpenVale(12, "clear")
+DIM shore = BUNNY_WORLD.SHORES()
+Check("the vale has shores", LEN(shore) > 5)
+BUNNY_WORLD.PUTPARTY(shore[0][0], shore[0][1], "down")
+Frames(10)
+Shot("mirror")
+
+' A map can keep its own hour.
+BUNNY_RULES.S{"map"} = "map_vale"
+BUNNY_RULES.D{"world"}{"maps"}{"map_vale"}{"hour"} = 23
+Check("a map with an hour of its own is dark at noon", BUNNY_RULES.ISNIGHT())
+MAP.DELETE(BUNNY_RULES.D{"world"}{"maps"}{"map_vale"}, "hour")
+Check("without it the clock counts", NOT BUNNY_RULES.ISNIGHT())
+
+DIM boss$ = ""
+DIM p = NONE
+FOR EACH boss$ IN MAP.KEYS(BUNNY_RULES.D{"battle"}{"bosses"})
+    FOR EACH p IN BUNNY_RULES.D{"battle"}{"bosses"}{boss$}{"parts"}
+        Check("part " + p[0] + " of " + boss$, BUNNY_CORE.HASCLIP("foe_" + boss$ + "_" + p[0], "idle"))
+    NEXT p
+NEXT boss$
+
+PRINT "RESULTS: "; good; " passed, "; bad; " failed"
+GFX.CLOSE

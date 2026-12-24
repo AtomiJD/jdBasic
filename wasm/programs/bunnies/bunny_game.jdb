@@ -4,6 +4,7 @@ OPTION "EXPLICIT"
 IMPORT BUNNY_CORE
 IMPORT BUNNY_RULES
 IMPORT BUNNY_SOUND
+IMPORT BUNNY_WEATHER
 IMPORT BUNNY_WORLD
 IMPORT BUNNY_PLAY
 IMPORT BUNNY_BATTLE
@@ -33,6 +34,7 @@ EXPORT SUB PREPARE(program_folder$, own_folder$, title$)
     BUNNY_CORE.SETKEYS(G{"keys"}, G{"pads"})
     BUNNY_CORE.SETFONTDATA(BUNNY_CORE.READ("data_font.json"))
     BUNNY_WORLD.SETWORLD(BUNNY_RULES.D{"world"})
+    BUNNY_WEATHER.SETWEATHER(BUNNY_RULES.D{"weather"})
     BUNNY_BATTLE.SETBATTLE(BUNNY_RULES.D{"battle"})
     BUNNY_CORE.OPENWINDOW(title$)
     BUNNY_SOUND.SETUP(FINDER@)
@@ -74,6 +76,8 @@ ENDSUB
 
 EXPORT SUB HOOKCHAPTER(words)
     DIM start = BUNNY_CORE.NOW_MS
+    DIM done$ = BUNNY_CORE.T$(BUNNY_RULES.CHAPTER(){"done"})
+    DIM more$ = BUNNY_CORE.T$(BUNNY_RULES.CHAPTER(){"more"})
     IF BUNNY_PLAY.AUTO THEN EXITSUB
     BUNNY_SOUND.JINGLE("j_win")
     DO
@@ -81,8 +85,8 @@ EXPORT SUB HOOKCHAPTER(words)
         DIM share = MIN([1, (BUNNY_CORE.NOW_MS - start) / 900])
         BUNNY_CORE.GLASS(0, 0, 640, 360, [18, 14, 34], 150 * share)
         BUNNY_MENU.DRAWLOGO(60)
-        BUNNY_CORE.SAYBIG(320 - BUNNY_CORE.WIDTHOF(BUNNY_CORE.T$("chapter.done")), 190, BUNNY_CORE.T$("chapter.done"), BUNNY_CORE.COLOR_OF("text"), 2)
-        BUNNY_CORE.SAYMID(320, 226, BUNNY_CORE.T$("chapter.more"), BUNNY_CORE.COLOR_OF("text"))
+        BUNNY_CORE.SAYBIG(320 - BUNNY_CORE.WIDTHOF(done$), 190, done$, BUNNY_CORE.COLOR_OF("text"), 2)
+        BUNNY_CORE.SAYMID(320, 226, more$, BUNNY_CORE.COLOR_OF("text"))
         BUNNY_CORE.SAYMID(320, 262, BUNNY_CORE.T$("ui.next", BUNNY_CORE.KEYNAME$("ok")), BUNNY_CORE.COLOR_OF("gold"))
         DIM on_now = share >= 1 ANDALSO (BUNNY_CORE.HIT("ok") ORELSE NOT ISNONE(BUNNY_CORE.CLICKED))
         BUNNY_PLAY.FINISHFRAME()
@@ -111,7 +115,7 @@ SUB RIGHTSONG()
     DIM grey = BUNNY_WORLD.INGREY(BUNNY_WORLD.PLAYER{"x"}, BUNNY_WORLD.PLAYER{"y"})
     IF grey <> grey_now THEN
         grey_now = grey
-        BUNNY_SOUND.TRACKS(IIF(grey, G{"grey_tracks"}, []))
+        BUNNY_SOUND.TRACKS(IIF(grey, BUNNY_RULES.CHAPTER(){"grey_tracks"}, []))
     ENDIF
 ENDSUB
 
@@ -216,15 +220,15 @@ SUB MeetFoe(a)
     IF out$ = "lost" THEN BUNNY_PLAY.LOST = TRUE
 ENDSUB
 
-' Everyone wakes at the start again; nothing is lost but a part of the day.
+' Everyone wakes where the chapter begins; nothing is lost but a part of the day.
 SUB AfterDefeat()
     BUNNY_PLAY.LOST = FALSE
     BUNNY_CORE.FADENOW(1, 0.4)
-    HOOKDOOR([BUNNY_RULES.D{"world"}{"start_map"}, "start"])
+    HOOKDOOR(BUNNY_RULES.CHAPTER(){"wake"})
     DIM ok = BUNNY_RULES.EFFECT("rest")
     ok = BUNNY_RULES.EFFECT("clock 7")
     BUNNY_CORE.FADENOW(0, 0.4)
-    BUNNY_PLAY.SCENENOW(G{"lost_scene"})
+    BUNNY_PLAY.SCENENOW(BUNNY_RULES.CHAPTER(){"lost_scene"})
 ENDSUB
 
 ' One frame of walking about, and what comes of it.

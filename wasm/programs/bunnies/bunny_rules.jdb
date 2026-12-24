@@ -60,6 +60,15 @@ EXPORT SUB LOADSTATE(saved)
     NEWS = []
 ENDSUB
 
+' The entry of the chapter that is played, from data_game.json.
+EXPORT FUNC CHAPTER()
+    RETURN CHAPTEROF(S)
+ENDFUNC
+
+EXPORT FUNC CHAPTEROF(state)
+    RETURN D{"game"}{"chapters"}{state{"chapter"} ?? "vale"}
+ENDFUNC
+
 ' ---- heroines ----
 
 EXPORT FUNC MEMBER(id$)
@@ -401,9 +410,15 @@ EXPORT FUNC HOLDS(text$) AS BOOLEAN
     RETURN FALSE
 ENDFUNC
 
+' A map can keep its own time of day: data_world.json gives it an "hour".
+EXPORT FUNC HOURNOW()
+    DIM maps = (D{"world"} ?? {}){"maps"} ?? {}
+    RETURN (maps{S{"map"} ?? ""} ?? {}){"hour"} ?? S{"clock"} / 60
+ENDFUNC
+
 EXPORT FUNC ISNIGHT() AS BOOLEAN
     DIM hours = D{"game"}{"night"}
-    DIM h = S{"clock"} / 60
+    DIM h = HOURNOW()
     RETURN h >= hours[0] ORELSE h < hours[1]
 ENDFUNC
 

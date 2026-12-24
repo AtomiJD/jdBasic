@@ -4,6 +4,7 @@ OPTION "EXPLICIT"
 IMPORT BUNNY_CORE
 IMPORT BUNNY_RULES
 IMPORT BUNNY_SOUND
+IMPORT BUNNY_WEATHER
 IMPORT BUNNY_WORLD
 EXPORT MODULE BUNNY_PLAY
 
@@ -396,6 +397,8 @@ FUNC DoStep$(text$)
             BUNNY_SOUND.SONG(JOIN(DROP(1, w), ""))
         CASE "jingle"
             BUNNY_SOUND.JINGLE(w[1])
+        CASE "weather"
+            BUNNY_WEATHER.CALLWEATHER(w[1], VAL(w[2]))
         CASE "shake"
             BUNNY_CORE.SHAKE(VAL(w[1]), VAL(w[2]) / 1000)
         CASE "reveal"

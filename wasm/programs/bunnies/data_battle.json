@@ -1,4 +1,4 @@
 {"heroes":[[470,212],[522,250],[566,206]],"foes":[[180,214],[116,252],[92,196]],"boss":[150,244],"calls":[[236,196],[244,268]],
-"boss_parts":["tl","tr","bl","br"],"timing":{"ms":620,"window":95},"zoom":1.28,"stop_ms":70,"slow_last":420,
-"text_ms":780,"songs":{"normal":"battle","boss":"king"},"colors":{"blow":"FFFFFF","crit":"F6CF5A","heal":"9BE07A","mp":"8FC4FF","poison":"C79BEA"},
+"bosses":{"king":{"song":"king","roar":"king_roar","half":46,"high":122,"parts":[["tl",-64,-124],["tr",0,-124],["bl",-64,-60],["br",0,-60]]}},"timing":{"ms":620,"window":95},"zoom":1.28,"stop_ms":70,"slow_last":420,
+"text_ms":780,"songs":{"normal":"battle"},"colors":{"blow":"FFFFFF","crit":"F6CF5A","heal":"9BE07A","mp":"8FC4FF","poison":"C79BEA"},
 "light":{"heal":"green","spark":"warm","stars":"pink","guard":"cool","level":"warm"}}
