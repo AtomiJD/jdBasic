@@ -259,6 +259,28 @@ struct OwnTextNames {
     ~OwnTextNames() { names = std::move(saved); }
 };
 
+// The same for the names declared as a number kind.
+struct OwnNumberNames {
+    std::unordered_map<std::string, uint8_t>& names;
+    std::unordered_map<std::string, uint8_t> saved;
+    explicit OwnNumberNames(std::unordered_map<std::string, uint8_t>& n) : names(n), saved(std::move(n)) {
+        names.clear();
+    }
+    ~OwnNumberNames() { names = std::move(saved); }
+};
+
+// The value type of a number kind or BOOLEAN, 0 for any other declared type.
+static uint8_t number_kind_byte(VarType t) {
+    switch (t) {
+        case VarType::BOOLEAN: case VarType::BYTE: case VarType::CHAR:
+        case VarType::INT16: case VarType::INT32: case VarType::INT64:
+        case VarType::FLOAT16: case VarType::FLOAT32: case VarType::FLOAT64:
+            return vartype_to_valuetype_byte(t);
+        default:
+            return 0;
+    }
+}
+
 // A jump offset that fits the bytecode's 16 bits; a block too large for it
 // is refused instead of jumping into other code.
 static int16_t jump_offset(long long d) {
@@ -338,6 +360,8 @@ void Compiler::collect_globals_stmt(const Stmt& stmt) {
             if (stmt.var_type == VarType::OBJECT && stmt.label.empty())
                 map_typed_globals.insert(stmt.var_name);
             if (stmt.var_type == VarType::INT64) int_typed_globals.insert(stmt.var_name);
+            if (uint8_t k = stmt.declares_variant ? 0 : number_kind_byte(stmt.var_type))
+                number_typed_globals[stmt.var_name] = k;
             break;
         case StmtKind::LET:
         case StmtKind::ASSIGN:
@@ -1160,6 +1184,12 @@ void Compiler::compile_dim(const Stmt& stmt) {
         else map_typed_vars.erase(stmt.var_name);
         if (stmt.var_type == VarType::INT64) int_typed_vars.insert(stmt.var_name);
         else int_typed_vars.erase(stmt.var_name);
+        if (uint8_t k = stmt.declares_variant ? 0 : number_kind_byte(stmt.var_type)) {
+            number_typed_vars[stmt.var_name] = k;
+            if (stmt.expr) emit_number_guard(k, stmt.line);
+        } else {
+            number_typed_vars.erase(stmt.var_name);
+        }
         bool text_dim = (stmt.var_type == VarType::STRING && !date_typed) ||
             (stmt.var_type == VarType::NONE && !stmt.declares_variant &&
              !stmt.var_name.empty() && stmt.var_name.back() == '$');
@@ -1260,6 +1290,12 @@ void Compiler::compile_dim(const Stmt& stmt) {
     else map_typed_vars.erase(stmt.var_name);
     if (stmt.var_type == VarType::INT64) int_typed_vars.insert(stmt.var_name);
     else int_typed_vars.erase(stmt.var_name);
+    if (uint8_t k = stmt.declares_variant ? 0 : number_kind_byte(stmt.var_type)) {
+        number_typed_vars[stmt.var_name] = k;
+        if (stmt.expr) emit_number_guard(k, stmt.line);
+    } else {
+        number_typed_vars.erase(stmt.var_name);
+    }
     bool text_dim = (stmt.var_type == VarType::STRING && !date_typed) ||
         (stmt.var_type == VarType::NONE && !stmt.declares_variant &&
          !stmt.var_name.empty() && stmt.var_name.back() == '$');
@@ -1338,6 +1374,13 @@ void Compiler::emit_text_params(const std::vector<Param>& params, int line) {
         } else if (p.type != VarType::NONE || p.as_variant || !p.type_name.empty()) {
             other_typed_vars.insert(p.name);
         }
+        if (uint8_t k = p.as_variant ? 0 : number_kind_byte(p.type)) {
+            number_typed_vars[p.name] = k;
+            current_chunk().emit(OpCode::LOAD_VAR, line);
+            current_chunk().emit_u16(resolve_local(p.name), line);
+            emit_number_guard(k, line);
+            current_chunk().emit(OpCode::POP, line);
+        }
     }
 }
 
@@ -1356,9 +1399,20 @@ void Compiler::emit_kind_guard(const std::string& name, int line) {
     uint8_t flags = 0;
     if (text_typed_vars.count(name) || (in_func && text_typed_globals.count(name))) flags |= CAST_REFUSE_MARKER;
     if (map_typed_vars.count(name) || (in_func && map_typed_globals.count(name))) flags |= CAST_REFUSE_NONE;
-    if (!flags) return;
+    if (flags) {
+        current_chunk().emit(OpCode::CAST, line);
+        current_chunk().emit_u8(static_cast<uint8_t>(CAST_KEEP | flags), line);
+        return;
+    }
+    auto num = number_typed_vars.find(name);
+    if (num != number_typed_vars.end()) emit_number_guard(num->second, line);
+    else if (in_func && number_typed_globals.count(name)) emit_number_guard(number_typed_globals.at(name), line);
+}
+
+void Compiler::emit_number_guard(uint8_t kind_byte, int line) {
+    if (!kind_byte) return;
     current_chunk().emit(OpCode::CAST, line);
-    current_chunk().emit_u8(static_cast<uint8_t>(CAST_KEEP | flags), line);
+    current_chunk().emit_u8(static_cast<uint8_t>(CAST_REFUSE_NUMBER | kind_byte), line);
 }
 
 bool Compiler::is_int_name(const std::string& name) const {
@@ -1850,6 +1904,7 @@ void Compiler::compile_return(const Stmt& stmt) {
         // variable of the frame.
         compile_expr(*stmt.expr);
         if (current_scope().returns_text) current_chunk().emit(OpCode::NONE_TO_TEXT, stmt.line);
+        emit_number_guard(number_kind_byte(current_scope().return_type), stmt.line);
         if (type_trace && !trace_scope.empty()) {
             current_chunk().emit(OpCode::DUP, stmt.line);
             emit_type_trace("return", trace_scope, trace_scope, stmt.line);
@@ -1872,6 +1927,7 @@ void Compiler::compile_return(const Stmt& stmt) {
     if (stmt.expr) {
         compile_expr(*stmt.expr);
         if (current_scope().returns_text) current_chunk().emit(OpCode::NONE_TO_TEXT, stmt.line);
+        emit_number_guard(number_kind_byte(current_scope().return_type), stmt.line);
         if (type_trace && !trace_scope.empty()) {
             current_chunk().emit(OpCode::DUP, stmt.line);
             emit_type_trace("return", trace_scope, trace_scope, stmt.line);
@@ -1964,6 +2020,7 @@ void Compiler::compile_sub(const Stmt& stmt) {
     outer_nest.swap(nest);
     OwnTextNames own_map_names(map_typed_vars);
     OwnTextNames own_int_names(int_typed_vars);
+    OwnNumberNames own_number_names(number_typed_vars);
     scopes.push_back(CompilerScope{});
     current_scope().is_function = true;
     // Propagate source file for debugger (module file, or inherit from main chunk)
@@ -2037,6 +2094,7 @@ void Compiler::compile_function(const Stmt& stmt) {
     outer_nest.swap(nest);
     OwnTextNames own_map_names(map_typed_vars);
     OwnTextNames own_int_names(int_typed_vars);
+    OwnNumberNames own_number_names(number_typed_vars);
     scopes.push_back(CompilerScope{});
     current_scope().is_function = true;
     current_scope().return_type = stmt.return_type;

@@ -101,6 +101,20 @@ static bool is_number_vartype(VarType t) {
     }
 }
 
+static const char* number_kind_word(VarType t) {
+    switch (t) {
+    case VarType::BOOLEAN: return "BOOLEAN";
+    case VarType::BYTE: case VarType::CHAR: return "BYTE";
+    case VarType::INT16: return "INT16";
+    case VarType::INT32: return "INT32";
+    case VarType::INT64: return "INTEGER";
+    case VarType::FLOAT16: return "FLOAT16";
+    case VarType::FLOAT32: return "FLOAT32";
+    case VarType::FLOAT64: return "DOUBLE";
+    default: return nullptr;
+    }
+}
+
 bool LLVMCodegen::declared_number_expr(const Expr& e) const {
     using K = StaticType::Kind;
     auto number_kind = [](K k) { return k == K::INTEGER || k == K::NUMBER || k == K::BOOLEAN; };
@@ -6941,6 +6955,7 @@ void LLVMCodegen::codegen_program(const std::vector<StmtPtr>& program) {
     // Pre-scan DIM AS TypeName to know which variables are UDT objects
     std::unordered_set<std::string> udt_var_names;
     declared_number_globals.clear();
+    number_slot_globals.clear();
     declared_date_globals.clear();
     declared_container_globals.clear();
     declared_text_globals.clear();
@@ -7007,6 +7022,9 @@ void LLVMCodegen::codegen_program(const std::vector<StmtPtr>& program) {
              stmt->var_type == VarType::FLOAT16 || stmt->var_type == VarType::FLOAT32 ||
              stmt->var_type == VarType::FLOAT64))
             declared_number_globals.insert(stmt->var_name);
+        if (stmt && stmt->kind == StmtKind::DIM && (stmt->label.empty() || stmt->label == "__EXPORT__") &&
+            !stmt->declares_variant && number_kind_word(stmt->var_type))
+            number_slot_globals[stmt->var_name] = stmt->var_type;
         if (stmt && stmt->kind == StmtKind::DIM && names_no_type(*stmt) && !stmt->declares_variant &&
             (stmt->var_type == VarType::ARRAY || stmt->var_type == VarType::OBJECT))
             declared_container_globals[stmt->var_name] =
@@ -10356,12 +10374,20 @@ void LLVMCodegen::codegen_return(const Stmt& stmt) {
         // A function that answers with a tag asks the value for its own
         // kind, so a cell of an array of maps is handed back as a map.
         TypedValue rv;
+        const char* nn_word = (!in_lambda && current_fn_stmt && !current_fn_stmt->declares_variant &&
+                               current_fn_stmt->kind == StmtKind::FUNCTION)
+            ? number_kind_word(current_fn_stmt->return_type) : nullptr;
+        if (nn_word && stmt.expr->kind == ExprKind::VARIABLE && is_none_literal(stmt.expr->str_val))
+            report_error(m_current_stmt_file, stmt.line,
+                std::string("NONE cannot be kept in a FUNC declared AS ") + nn_word + "; declare it AS VARIANT");
         {
             ScopedLeafTag _lt(this, ret_ty == dyn_ret_ty() ? JD_TAG_RUNTIME : -1);
+            ScopedNoneRefused _nr(this, nn_word ? stmt.expr.get() : nullptr, nn_word);
             rv = codegen_expr(*stmt.expr);
         }
         // A read that raised in the bridge leaves before the answer does.
         if (m_raise_pending) emit_read_err_check();
+        refuse_none_number(rv, nn_word);
         if (rv.tag == JD_TAG_STR && rv.owned) return_text_fresh = true;
         if (type_report)
             type_note_key("R\t" + upper_name(current_fn_name), rv, stmt.expr.get());
@@ -11083,6 +11109,10 @@ bool LLVMCodegen::codegen_self_append(const Stmt& stmt) {
 
 void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
     if (!stmt.expr) return;
+    const char* nn_word = stmt.kind == StmtKind::DIM ? nullptr : declared_number_word(stmt.var_name);
+    if (nn_word && stmt.expr->kind == ExprKind::VARIABLE && is_none_literal(stmt.expr->str_val))
+        report_error(stmt.source_file(), stmt.line,
+            std::string("NONE cannot be kept in a variable declared AS ") + nn_word + "; declare it AS VARIANT");
     if (stmt.expr->kind == ExprKind::VARIABLE && is_none_literal(stmt.expr->str_val) &&
         stmt.var_name.find('.') == std::string::npos) {
         VarInfo* target = lookup_var(stmt.var_name);
@@ -11751,6 +11781,7 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
         // an outer frame's pending hint.
         // A cell read into a text slot answers with the cell's own tag: the
         // store below makes the empty text of NONE.
+        ScopedNoneRefused _nr(this, nn_word ? stmt.expr.get() : nullptr, nn_word);
         if (rhs_leaf_hint == JD_TAG_STR && stmt.expr && stmt.expr->kind == ExprKind::INDEX)
             rhs_leaf_hint = JD_TAG_RUNTIME;
         ScopedLeafTag _lt(this, rhs_leaf_hint);
@@ -11796,6 +11827,7 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
         }
     }
     if (stmt.expr && stmt.var_name.find('.') == std::string::npos) copy_field_text(*stmt.expr, rhs);
+    refuse_none_number(rhs, nn_word);
     // A VM value assigned to a variable declared AS ARRAY or AS MAP becomes a
     // native container, as it does in the variable's DIM.
     if (rhs.tag == JD_TAG_VM_HANDLE && stmt.kind != StmtKind::DIM &&
@@ -12639,6 +12671,91 @@ bool LLVMCodegen::declared_as_text(const std::string& name) {
     return (global ? declared_text_globals : declared_text_locals).count(name) > 0;
 }
 
+const char* LLVMCodegen::declared_number_word(const std::string& name) {
+    // A name with the module in front is that module's global wherever it is written.
+    bool dotted = name.find('.') != std::string::npos;
+    for (size_t i = scopes.size(); !dotted && i-- > 1;) {
+        auto it = scopes[i].vars.find(name);
+        if (it == scopes[i].vars.end()) continue;
+        if (!scopes[i].declared_numbers.count(name)) return nullptr;
+        int t = it->second.tag;
+        if (t == JD_TAG_BOOL || (t == JD_TAG_I64 && is_bool_name(name))) return "BOOLEAN";
+        if (t == JD_TAG_I64) return "INTEGER";
+        if (jd_is_f64_tag(t)) return "DOUBLE";
+        return nullptr;
+    }
+    auto g = number_slot_globals.find(name);
+    if (g == number_slot_globals.end() || scopes.empty()) return nullptr;
+    // A FUNC of another file writes a local of its own under that name.
+    if (scopes.size() > 1 && !dotted) {
+        auto gs = global_source_file.find(name);
+        if (gs == global_source_file.end() || gs->second != current_fn_source_file) return nullptr;
+    }
+    return number_kind_word(g->second);
+}
+
+LLVMValueRef LLVMCodegen::tag_says_none(const TypedValue& v) {
+    auto* vk = get_runtime_func("__jdrt_val_kind");
+    LLVMValueRef hg = LLVMGetNamedGlobal(module, "__jdrt_handle");
+    auto vm_none = [&](LLVMValueRef h) -> LLVMValueRef {
+        LLVMValueRef rt = LLVMBuildLoad2(builder, i8_ptr_type, hg, "rt");
+        LLVMValueRef a[] = { rt, h };
+        LLVMValueRef k = LLVMBuildCall2(builder, vk->fn_type, vk->fn, a, 2, "nn_kind");
+        return LLVMBuildICmp(builder, LLVMIntEQ, k, LLVMConstInt(i32_type, kValKindNone, 0), "nn_vmnone");
+    };
+    if (v.tag == JD_TAG_VM_HANDLE && vk && hg)
+        return vm_none(coerce_to(v, i64_type));
+    if (v.tag != JD_TAG_RUNTIME || !v.runtime_tag) return nullptr;
+    LLVMValueRef is_none = LLVMBuildICmp(builder, LLVMIntEQ, v.runtime_tag,
+        LLVMConstInt(i32_type, JD_TAG_NONE, 0), "nn_isnone");
+    if (!vk || !hg) return is_none;
+    // A VM value in a runtime-tagged slot reports its own kind.
+    LLVMValueRef is_vmh = LLVMBuildICmp(builder, LLVMIntEQ, v.runtime_tag,
+        LLVMConstInt(i32_type, JD_TAG_VM_HANDLE, 0), "nn_isvmh");
+    LLVMBasicBlockRef from = LLVMGetInsertBlock(builder);
+    LLVMBasicBlockRef bb_vmh = LLVMAppendBasicBlock(current_fn, "nn.vmh");
+    LLVMBasicBlockRef bb_join = LLVMAppendBasicBlock(current_fn, "nn.join");
+    LLVMBuildCondBr(builder, is_vmh, bb_vmh, bb_join);
+    LLVMPositionBuilderAtEnd(builder, bb_vmh);
+    LLVMValueRef bits = v.val;
+    if (LLVMTypeOf(bits) == f64_type) bits = LLVMBuildBitCast(builder, bits, i64_type, "nn_bits");
+    else if (LLVMTypeOf(bits) != i64_type) bits = LLVMBuildPtrToInt(builder, bits, i64_type, "nn_bits");
+    LLVMValueRef vmh_none = vm_none(bits);
+    LLVMBasicBlockRef vmh_end = LLVMGetInsertBlock(builder);
+    LLVMBuildBr(builder, bb_join);
+    LLVMPositionBuilderAtEnd(builder, bb_join);
+    LLVMValueRef phi = LLVMBuildPhi(builder, LLVMInt1TypeInContext(ctx), "nn_none");
+    LLVMValueRef vals[] = { is_none, vmh_none };
+    LLVMBasicBlockRef bbs[] = { from, vmh_end };
+    LLVMAddIncoming(phi, vals, bbs, 2);
+    return phi;
+}
+
+void LLVMCodegen::refuse_none_number(const TypedValue& v, const char* word) {
+    if (!word || LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(builder))) return;
+    refuse_none_if(tag_says_none(v), word);
+}
+
+void LLVMCodegen::refuse_none_if(LLVMValueRef none, const char* word) {
+    if (!none || !word || LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(builder))) return;
+    if (LLVMTypeOf(none) != LLVMInt1TypeInContext(ctx))
+        none = LLVMBuildICmp(builder, LLVMIntNE, none, LLVMConstNull(LLVMTypeOf(none)), "nn_b");
+    auto* es = get_runtime_func("__err_set");
+    if (!es) return;
+    LLVMBasicBlockRef bb_set = LLVMAppendBasicBlock(current_fn, "nn.refuse");
+    LLVMBasicBlockRef bb_go = LLVMAppendBasicBlock(current_fn, "nn.go");
+    LLVMBuildCondBr(builder, none, bb_set, bb_go);
+    LLVMPositionBuilderAtEnd(builder, bb_set);
+    std::string msg = std::string("NONE cannot be kept in a variable or FUNC declared AS ") + word +
+                      "; declare it AS VARIANT";
+    LLVMValueRef a[] = { LLVMBuildGlobalStringPtr(builder, msg.c_str(), ".nn_msg"),
+                         LLVMConstInt(i64_type, 1, 0) };
+    LLVMBuildCall2(builder, es->fn_type, es->fn, a, 2, "");
+    LLVMBuildBr(builder, bb_go);
+    LLVMPositionBuilderAtEnd(builder, bb_go);
+    emit_err_check();
+}
+
 bool LLVMCodegen::takes_array_join(const std::string& name) {
     VarInfo* vi = lookup_var(name);
     if (!vi) return false;
@@ -12660,6 +12777,11 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
     const bool dim_takes_join = stmt.declares_variant ||
         (stmt.var_type == VarType::ARRAY && names_no_type(stmt));
     ScopedArrayJoin _array_join(this, dim_takes_join ? stmt.expr.get() : nullptr);
+    const char* nn_word = (stmt.expr && names_no_type(stmt) && !stmt.declares_variant)
+        ? number_kind_word(stmt.var_type) : nullptr;
+    if (nn_word && stmt.expr->kind == ExprKind::VARIABLE && is_none_literal(stmt.expr->str_val))
+        report_error(stmt.source_file(), stmt.line,
+            std::string("NONE cannot be kept in a variable declared AS ") + nn_word + "; declare it AS VARIANT");
     if (stmt.expr && stmt.expr->kind == ExprKind::VARIABLE && is_none_literal(stmt.expr->str_val) &&
         stmt.var_type == VarType::OBJECT && names_no_type(stmt) && !stmt.declares_variant) {
         report_error(stmt.source_file(), stmt.line,
@@ -13609,11 +13731,13 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
         if (!bound) {
             const Expr* saved_whole = m_whole_dim_expr;
             m_whole_dim_expr = stmt.var_type == VarType::INT64 ? stmt.expr.get() : nullptr;
+            ScopedNoneRefused _nr(this, nn_word ? stmt.expr.get() : nullptr, nn_word);
             rhs = codegen_expr(*stmt.expr);
             m_whole_dim_expr = saved_whole;
         }
     }
     if (stmt.expr) copy_field_text(*stmt.expr, rhs);
+    refuse_none_number(rhs, nn_word);
     if (rhs.tag == JD_TAG_VM_HANDLE && !stmt.declares_variant &&
         (stmt.label.empty() || stmt.label == "__EXPORT__") &&
         (stmt.var_type == VarType::ARRAY || stmt.var_type == VarType::OBJECT)) {
@@ -19281,6 +19405,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                 // a whole number with all its 64 bits, and the number d of any
                 // other kind.
                 bool whole_read = leaf_hint == 0 && &expr == m_whole_dim_expr;
+                const char* refuse_word = &expr == m_none_refused_expr ? m_none_refused_word : nullptr;
                 auto whole_or_num = [&](const char* whole_fn, std::vector<LLVMValueRef> wargs,
                                         LLVMValueRef d) -> TypedValue {
                     LLVMValueRef num = LLVMBuildFPToSI(builder, d, i64_type, "whole_ftoi");
@@ -19332,6 +19457,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                         m_raise_pending = true;
                         return { tv_val, JD_TAG_RUNTIME, tv_tag };
                     });
+                    if (refuse_word) refuse_none_number(r, refuse_word);
                     // A text the step before read out has no keys and is
                     // done with.
                     drop_read_temp(arr_tv);
@@ -19396,6 +19522,11 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                     }
                     // Known-type fast paths (when ASSIGN / call-arg set the hint).
                     if (leaf_hint == 0 || leaf_hint == 1) {
+                        if (refuse_word) {
+                            auto& mn = runtime_funcs["__map_is_none"];
+                            LLVMValueRef na[] = { arr_tv.val, idx_tv.val };
+                            refuse_none_if(LLVMBuildCall2(builder, mn.fn_type, mn.fn, na, 2, "nn_mnone"), refuse_word);
+                        }
                         auto& gf = runtime_funcs["__map_get_f64"];
                         LLVMValueRef args[] = { arr_tv.val, idx_tv.val };
                         LLVMValueRef d = LLVMBuildCall2(builder, gf.fn_type, gf.fn, args, 2, "mgetf");
@@ -19432,6 +19563,11 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                     }
                     // Known-type fast paths.
                     if (leaf_hint == 0 || leaf_hint == 1) {
+                        if (refuse_word) {
+                            auto& on = runtime_funcs["__jdrt_obj_is_none"];
+                            LLVMValueRef na[] = { rt, arr_tv.val, idx_tv.val };
+                            refuse_none_if(LLVMBuildCall2(builder, on.fn_type, on.fn, na, 3, "nn_onone"), refuse_word);
+                        }
                         auto& gf = runtime_funcs["__jdrt_obj_get_f64"];
                         LLVMValueRef args[] = { rt, arr_tv.val, idx_tv.val };
                         LLVMValueRef d = LLVMBuildCall2(builder, gf.fn_type, gf.fn, args, 3, "ogetf");
@@ -19499,6 +19635,11 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                         { TypedValue mv{ LLVMBuildCall2(builder, gs.fn_type, gs.fn, args, 2, "mget"), JD_TAG_STR }; mv.owned = true; return mv; }
                     }
                     if (leaf_hint == 0 || leaf_hint == 1) {
+                        if (refuse_word) {
+                            auto& mn = runtime_funcs["__map_is_none"];
+                            LLVMValueRef na[] = { obj_ptr, idx_tv.val };
+                            refuse_none_if(LLVMBuildCall2(builder, mn.fn_type, mn.fn, na, 2, "nn_mnone"), refuse_word);
+                        }
                         auto& gf = runtime_funcs["__map_get_f64"];
                         LLVMValueRef args[] = { obj_ptr, idx_tv.val };
                         LLVMValueRef d = LLVMBuildCall2(builder, gf.fn_type, gf.fn, args, 2, "mgetf");
@@ -24630,11 +24771,19 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
             int arg_leaf_hint = cell_for_text ? JD_TAG_RUNTIME : (expected_tag == JD_TAG_STR) ? JD_TAG_STR :
                 (expected_tag == JD_TAG_RUNTIME && call_args[i] &&
                  call_args[i]->kind == ExprKind::INDEX) ? JD_TAG_RUNTIME : -1;
+            const char* nn_word = i < fi.declared_types.size()
+                ? number_kind_word(fi.declared_types[i]) : nullptr;
+            if (nn_word && call_args[i] && call_args[i]->kind == ExprKind::VARIABLE &&
+                is_none_literal(call_args[i]->str_val))
+                report_error(m_current_stmt_file, m_current_stmt_line,
+                    std::string("NONE cannot be kept in a variable declared AS ") + nn_word + "; declare it AS VARIANT");
             {
                 ScopedLeafTag _lt(this, arg_leaf_hint);
                 ScopedArrayJoin _aj(this, fi.takes_join(i) ? call_args[i] : nullptr);
+                ScopedNoneRefused _nr(this, nn_word ? call_args[i] : nullptr, nn_word);
                 av = codegen_expr(*call_args[i]);
             }
+            refuse_none_number(av, nn_word);
             if (type_report)
                 type_note_key("P\t" + upper_name(name) + "\t" + std::to_string(i),
                               av, call_args[i]);

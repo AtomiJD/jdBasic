@@ -1,0 +1,237 @@
+' NONE is refused by a variable, parameter or FUNC answer declared AS a
+' number kind or BOOLEAN: the store raises an error TRY catches, and the
+' variable keeps what it held. A missing map key, a key holding NONE and a
+' VARIANT holding NONE are all refused; ?? gives the number instead.
+OPTION "EXPLICIT"
+IMPORT TEST_1832_MOD
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+FUNC Refused(msg AS STRING, kind AS STRING) AS BOOLEAN
+    RETURN INSTR(msg, "NONE cannot be kept") >= 0 AND INSTR(msg, "AS " + kind) >= 0
+ENDFUNC
+
+FUNC PlusOne(x AS INTEGER) AS INTEGER
+    RETURN x + 1
+ENDFUNC
+
+FUNC Half(x AS DOUBLE) AS DOUBLE
+    RETURN x / 2
+ENDFUNC
+
+FUNC AnswerOf(v AS VARIANT) AS INTEGER
+    RETURN v
+ENDFUNC
+
+FUNC FieldOf(src AS MAP) AS INTEGER
+    RETURN src{"n"}
+ENDFUNC
+
+FUNC FlagOf(src AS MAP) AS BOOLEAN
+    RETURN src{"flag"}
+ENDFUNC
+
+FUNC DimFromKey(src AS MAP) AS INTEGER
+    DIM w AS INTEGER = src{"n"}
+    RETURN w
+ENDFUNC
+
+FUNC LocalKeeps(src AS MAP) AS INTEGER
+    DIM local_n AS INTEGER = 7
+    TRY
+        local_n = src{"n"}
+    CATCH
+        local_n = local_n + 100
+    ENDTRY
+    RETURN local_n
+ENDFUNC
+
+FUNC NoReturn() AS INTEGER
+ENDFUNC
+
+DIM g_count AS INTEGER = 11
+
+SUB SetCount(src AS MAP)
+    g_count = src{"n"}
+ENDSUB
+
+DIM rec AS MAP = {"n": 9007199254740993, "flag": TRUE, "x": 2.5}
+DIM empty AS MAP = {}
+DIM holds AS MAP = {"n": 1}
+holds{"n"} = NONE
+DIM gone AS VARIANT = NONE
+DIM msg AS STRING = ""
+DIM code AS INTEGER = 0
+
+' A missing key into a variable AS INTEGER.
+DIM z AS INTEGER = 5
+msg = ""
+TRY
+    z = empty{"n"}
+CATCH
+    msg = ERRMSG$
+    code = ERR
+ENDTRY
+Check(Refused(msg, "INTEGER"), "missing key into AS INTEGER raises: " + msg)
+Check(code = 1, "the refusal raises error 1, got " + STR$(code))
+Check(z = 5, "the INTEGER keeps 5 after the refused store")
+
+' A key that holds NONE.
+msg = ""
+TRY
+    z = holds{"n"}
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(Refused(msg, "INTEGER"), "key holding NONE into AS INTEGER raises")
+Check(z = 5, "the INTEGER still holds 5")
+
+' A VARIANT holding NONE.
+msg = ""
+TRY
+    z = gone
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(Refused(msg, "INTEGER"), "VARIANT NONE into AS INTEGER raises")
+Check(z = 5, "the INTEGER holds 5 after the VARIANT")
+
+' A present key still arrives with all its bits.
+z = rec{"n"}
+Check(z = 9007199254740993, "a whole number field keeps its 64 bits")
+z = empty{"n"} ?? 0
+Check(z = 0, "?? 0 after a missing key gives 0")
+
+' DOUBLE and BOOLEAN.
+DIM d AS DOUBLE = 1.5
+msg = ""
+TRY
+    d = empty{"x"}
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(Refused(msg, "DOUBLE"), "missing key into AS DOUBLE raises")
+Check(d = 1.5, "the DOUBLE keeps 1.5")
+d = rec{"x"}
+Check(d = 2.5, "a present DOUBLE field is stored")
+DIM b AS BOOLEAN = TRUE
+msg = ""
+TRY
+    b = empty{"flag"}
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(Refused(msg, "BOOLEAN"), "missing key into AS BOOLEAN raises")
+Check(b = TRUE, "the BOOLEAN keeps TRUE")
+
+' DIM initialiser.
+msg = ""
+TRY
+    PRINT DimFromKey(empty)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(Refused(msg, "INTEGER"), "DIM AS INTEGER from a missing key raises")
+Check(DimFromKey(holds{"n"} ?? {"n": 4}) = 4, "DIM AS INTEGER from a present key")
+
+' Parameter AS INTEGER and AS DOUBLE.
+msg = ""
+TRY
+    PRINT PlusOne(gone)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(Refused(msg, "INTEGER"), "VARIANT NONE handed to an AS INTEGER parameter raises")
+msg = ""
+TRY
+    PRINT PlusOne(empty{"n"})
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(Refused(msg, "INTEGER"), "missing key handed to an AS INTEGER parameter raises")
+msg = ""
+TRY
+    PRINT Half(empty{"x"})
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(Refused(msg, "DOUBLE"), "missing key handed to an AS DOUBLE parameter raises")
+Check(PlusOne(rec{"n"} - 9007199254740990) = 4, "a number handed to the parameter")
+
+' FUNC AS INTEGER answering NONE.
+msg = ""
+TRY
+    PRINT AnswerOf(gone)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(Refused(msg, "INTEGER"), "RETURN of a VARIANT NONE from AS INTEGER raises")
+msg = ""
+TRY
+    PRINT FieldOf(empty)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(Refused(msg, "INTEGER"), "RETURN of a missing key from AS INTEGER raises")
+Check(FieldOf({"n": 6}) = 6, "RETURN of a present key from AS INTEGER")
+msg = ""
+TRY
+    PRINT FlagOf(empty)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(Refused(msg, "BOOLEAN"), "RETURN of a missing key from AS BOOLEAN raises")
+Check(NoReturn() = 0, "a typed FUNC without RETURN still answers 0")
+
+' A local in a FUNC, a global written from a SUB.
+Check(LocalKeeps(empty) = 107, "a local AS INTEGER keeps its value when the store is refused")
+msg = ""
+TRY
+    SetCount(empty)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(Refused(msg, "INTEGER"), "a global AS INTEGER written from a SUB refuses NONE")
+Check(g_count = 11, "the global keeps 11")
+
+' A module global and a module FUNC.
+msg = ""
+TRY
+    TEST_1832_MOD.SETTALLY(empty)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(Refused(msg, "INTEGER"), "a module global AS INTEGER refuses NONE")
+Check(TEST_1832_MOD.tally = 3, "the module global keeps 3")
+TEST_1832_MOD.SETTALLY({"tally": 8})
+Check(TEST_1832_MOD.tally = 8, "the module global takes a number")
+msg = ""
+TRY
+    PRINT TEST_1832_MOD.TALLYOF(empty)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(Refused(msg, "INTEGER"), "a module FUNC AS INTEGER refuses to answer NONE")
+
+' What still holds NONE: a VARIANT and a cell of an array.
+DIM keep AS VARIANT = 1
+keep = empty{"n"}
+Check(ISNONE(keep), "a VARIANT holds NONE")
+DIM cells AS ARRAY = [1, 2]
+cells[0] = empty{"n"}
+Check(ISNONE(cells[0]), "a cell of an array holds NONE")
+DIM fresh AS INTEGER
+Check(fresh = 0, "DIM AS INTEGER without a value is 0")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

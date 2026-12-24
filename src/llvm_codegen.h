@@ -186,6 +186,9 @@ public:
     // The initializer of a DIM declared AS INTEGER, LONG or INT64 while it is
     // compiled: a map field read there keeps a whole number's 64 bits.
     const Expr* m_whole_dim_expr = nullptr;
+    // A key read whose NONE is refused, with the kind word of the slot it goes to.
+    const Expr* m_none_refused_expr = nullptr;
+    const char* m_none_refused_word = nullptr;
     // The leaf hint the expression around a call had: its arguments are read
     // without one, a method's owner with this.
     int m_call_leaf_tag = -1;
@@ -1061,6 +1064,19 @@ private:
     // Top-level names DIMmed AS a number, known before any FUNC or SUB that
     // writes them is compiled.
     std::unordered_set<std::string> declared_number_globals;
+    // Top-level names DIMmed AS a number kind or BOOLEAN, with that kind:
+    // NONE stored into one is refused.
+    std::unordered_map<std::string, VarType> number_slot_globals;
+    // The kind word of the variable an assignment writes when it is declared
+    // AS a number kind or BOOLEAN, else nullptr.
+    const char* declared_number_word(const std::string& name);
+    // An i1 that holds when the value's tag says NONE (its runtime tag, or
+    // the kind a VM value reports); nullptr when its static tag says another kind.
+    LLVMValueRef tag_says_none(const TypedValue& v);
+    // Raises before the store when the value is NONE by its tag.
+    void refuse_none_number(const TypedValue& v, const char* word);
+    // Raises when none (an i1 or a nonzero integer) holds.
+    void refuse_none_if(LLVMValueRef none, const char* word);
     // Variables declared AS ARRAY or AS MAP without a user type, with that
     // kind: a VM value stored into one becomes a native container. Globals
     // come from the pre-pass, locals of the body being compiled from their DIM.
@@ -1497,6 +1513,21 @@ struct ScopedLeafTag {
     ~ScopedLeafTag() { gen->m_want_leaf_tag = saved; }
     ScopedLeafTag(const ScopedLeafTag&) = delete;
     ScopedLeafTag& operator=(const ScopedLeafTag&) = delete;
+};
+
+// The key read whose NONE is refused, set for one scope, restored when it ends.
+struct ScopedNoneRefused {
+    LLVMCodegen* gen;
+    const Expr* saved_expr;
+    const char* saved_word;
+    ScopedNoneRefused(LLVMCodegen* g, const Expr* e, const char* w)
+        : gen(g), saved_expr(g->m_none_refused_expr), saved_word(g->m_none_refused_word) {
+        gen->m_none_refused_expr = e;
+        gen->m_none_refused_word = w;
+    }
+    ~ScopedNoneRefused() { gen->m_none_refused_expr = saved_expr; gen->m_none_refused_word = saved_word; }
+    ScopedNoneRefused(const ScopedNoneRefused&) = delete;
+    ScopedNoneRefused& operator=(const ScopedNoneRefused&) = delete;
 };
 
 // A bool hint member set for one scope, restored when it ends.

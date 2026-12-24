@@ -1,0 +1,13 @@
+' IMPORT helper of test_1832_none_into_number.jdb: a module global and a
+' module FUNC declared AS INTEGER that are handed NONE.
+EXPORT MODULE TEST_1832_MOD
+
+EXPORT DIM tally AS INTEGER = 3
+
+EXPORT SUB SETTALLY(src AS MAP)
+    tally = src{"tally"}
+ENDSUB
+
+EXPORT FUNC TALLYOF(src AS MAP) AS INTEGER
+    RETURN src{"tally"}
+ENDFUNC

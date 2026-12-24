@@ -2834,6 +2834,18 @@ void VM::run() {
         case OpCode::CAST: {
             uint8_t target = read_byte();
             Value v = pop();
+            if ((target & CAST_REFUSE_NUMBER) == CAST_REFUSE_NUMBER && (target & 0x0F)) {
+                if (v.type == ValueType::NONE) {
+                    static const char* const kind_words[] = {
+                        "NONE", "BOOLEAN", "BYTE", "INT16", "INT32", "INTEGER",
+                        "FLOAT16", "FLOAT32", "DOUBLE" };
+                    uint8_t k = target & 0x0F;
+                    throw std::runtime_error(std::string("NONE cannot be kept in a variable or FUNC declared AS ") +
+                        (k < 9 ? kind_words[k] : "a number") + "; declare it AS VARIANT");
+                }
+                push(v);
+                break;
+            }
             if (target & (CAST_REFUSE_NONE | CAST_REFUSE_MARKER)) {
                 if ((target & CAST_REFUSE_NONE) && v.type == ValueType::NONE)
                     throw std::runtime_error("NONE cannot be kept in a variable declared AS MAP; declare it AS VARIANT");

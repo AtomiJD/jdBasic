@@ -171,6 +171,10 @@ constexpr uint8_t CAST_KEEP = 0x00;
 // number inside the 64-bit range drops its fraction (toward zero); any
 // other value, among them a number outside that range, is left as it is.
 constexpr uint8_t CAST_TRUNC_INT = 0x0D;
+// Both refuse flags together with a number kind (not CAST_KEEP) in the low
+// bits: NONE is refused as for a variable declared as that kind, and the
+// value itself is left as it is.
+constexpr uint8_t CAST_REFUSE_NUMBER = CAST_REFUSE_NONE | CAST_REFUSE_MARKER;
 
 struct Chunk {
     std::vector<uint8_t> code;
