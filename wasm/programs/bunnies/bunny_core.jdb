@@ -91,8 +91,16 @@ ENDFUNC
 
 ' ---- the window ----
 
+EXPORT DIM WINDOW_TIMES = 1      ' how much larger the window is than the drawing
+DIM full_now = FALSE
+
+EXPORT SUB SETFULL(on_now)
+    IF on_now <> full_now THEN TOGGLE_FULLSCREEN
+    full_now = on_now
+ENDSUB
+
 EXPORT SUB OPENWINDOW(title$)
-    SCREEN VIEW_W * BIG, VIEW_H * BIG, title$
+    SCREEN VIEW_W * BIG, VIEW_H * BIG, title$, WINDOW_TIMES
     view = GFX.NEWTARGET(VIEW_W, VIEW_H, FALSE)
     last_ms = TICK()
 ENDSUB

@@ -9,7 +9,7 @@ IMPORT BUNNY_PLAY
 EXPORT MODULE BUNNY_MENU
 
 EXPORT DIM LEAVE = ""            ' what the main program is asked to do: title, load
-EXPORT DIM SETTINGS = {"language": "", "music": 0.7, "effects": 0.8, "calm": 0}
+EXPORT DIM SETTINGS = {"language": "", "music": 0.7, "effects": 0.8, "calm": 0, "full": 1}
 
 FUNC T$(id$, a = "", b = "")
     RETURN BUNNY_CORE.T$(id$, a, b)
@@ -48,6 +48,7 @@ EXPORT SUB OPENBOOK(first$)
     DIM page_n = MAX([0, FIND_IN_ARRAY(pages, first$)])
     DIM st = {"at": 0, "who": 0, "inside": FALSE, "note": "", "col": 0}
     DIM open_now = TRUE
+    DIM to_title = FALSE
     BUNNY_WORLD.FROZEN = TRUE
     Sfx("page")
     DO WHILE open_now ANDALSO NOT BUNNY_CORE.QUIT_ASKED ANDALSO LEAVE = ""
@@ -78,7 +79,7 @@ EXPORT SUB OPENBOOK(first$)
             Sfx("ok")
         ENDIF
         IF pages[page_n] = "title" ANDALSO st{"inside"} THEN
-            LEAVE = "title"
+            to_title = TRUE
         ELSE
             DrawPage(pages[page_n], st)
         ENDIF
@@ -92,9 +93,55 @@ EXPORT SUB OPENBOOK(first$)
             ENDIF
         ENDIF
         BUNNY_PLAY.FINISHFRAME()
+        IF to_title THEN
+            IF MayLeave() THEN LEAVE = "title"
+            to_title = FALSE
+            st{"inside"} = FALSE
+        ENDIF
     LOOP
     BUNNY_WORLD.FROZEN = FALSE
 ENDSUB
+
+' Asks what to do with a game that is not saved. TRUE when the title may come.
+FUNC MayLeave() AS BOOLEAN
+    DIM kinds = ["save", "drop", "stay"]
+    DIM at = 0
+    DIM slot = -1
+    IF NOT BUNNY_RULES.UNSAVED() THEN RETURN TRUE
+    DO
+        BUNNY_PLAY.BEGINFRAME()
+        BUNNY_CORE.GLASS(0, 0, 640, 360, [18, 14, 34], 120)
+        BUNNY_CORE.PANEL("paper", 170, 96, 300, 60)
+        Rows(186, 108, BUNNY_CORE.WRAPPED(T$("leave.ask"), 268), Ink())
+        at = BUNNY_PLAY.MOVEDCHOICE(at, LEN(kinds))
+        DIM c = BUNNY_PLAY.DRAWLIST(SELECT(LAMBDA q$ -> BUNNY_CORE.T$("leave." + q$), kinds), 210, 164, 220, at)
+        IF c >= 0 THEN at = c
+        DIM sure = c >= 0 ORELSE BUNNY_CORE.HIT("ok")
+        DIM no_now = BUNNY_CORE.HIT("back")
+        BUNNY_PLAY.FINISHFRAME()
+        IF no_now THEN
+            Sfx("cancel")
+            RETURN FALSE
+        ENDIF
+        IF sure THEN
+            Sfx("ok")
+            SWITCH kinds[at]
+                CASE "save"
+                    slot = AskSlot(TRUE)
+                    IF slot >= 0 THEN
+                        SAVEGAME(slot + 1)
+                        Sfx("save")
+                        RETURN TRUE
+                    ENDIF
+                CASE "drop"
+                    RETURN TRUE
+                CASE "stay"
+                    RETURN FALSE
+            ENDSWITCH
+        ENDIF
+    LOOP UNTIL BUNNY_CORE.QUIT_ASKED
+    RETURN FALSE
+ENDFUNC
 
 SUB DrawPage(page$, st)
     SWITCH page$
@@ -353,6 +400,7 @@ EXPORT SUB SAVEGAME(slot)
     BUNNY_RULES.S{"y"} = BUNNY_WORLD.PLAYER{"y"}
     BUNNY_RULES.S{"face"} = BUNNY_WORLD.PLAYER{"face"}
     BUNNY_CORE.KEEP("bunnies_save" + STR$(slot) + ".json", BUNNY_RULES.S)
+    BUNNY_RULES.MARKSAVED()
 ENDSUB
 
 EXPORT FUNC SAVED(slot)
@@ -441,16 +489,32 @@ EXPORT SUB LOADSETTINGS()
     USESETTINGS
 ENDSUB
 
+' The browser has a button of its own for the full screen.
+FUNC OptionKeys()
+    RETURN IIF(OS.GETOS$() = "WEB", ["language", "music", "effects", "calm"], ["language", "music", "effects", "calm", "full"])
+ENDFUNC
+
+' Shows the game on the whole screen or in its window, as the options say.
+EXPORT SUB USESCREEN()
+    BUNNY_CORE.SETFULL(SETTINGS{"full"} = 1)
+ENDSUB
+
+EXPORT SUB TURNSCREEN()
+    SETTINGS{"full"} = 1 - SETTINGS{"full"}
+    USESCREEN
+    BUNNY_CORE.KEEP("bunnies_settings.json", SETTINGS)
+ENDSUB
+
 SUB OptionPage(st)
     DIM k = 0
-    DIM keys = ["language", "music", "effects", "calm"]
+    DIM keys = OptionKeys()
     DIM turn = 0
     IF st{"inside"} THEN
-        st{"at"} = BUNNY_PLAY.MOVEDCHOICE(MIN([st{"at"}, 3]), 4)
+        st{"at"} = BUNNY_PLAY.MOVEDCHOICE(MIN([st{"at"}, LEN(keys) - 1]), LEN(keys))
         IF BUNNY_CORE.HIT("left") THEN turn = -1
         IF BUNNY_CORE.HIT("right") ORELSE BUNNY_CORE.HIT("ok") THEN turn = 1
     ENDIF
-    FOR k = 0 TO 3
+    FOR k = 0 TO LEN(keys) - 1
         DIM y = 44 + k * 40
         IF ClickedIn(165, y, 440, 34) THEN
             st{"at"} = k
@@ -467,8 +531,8 @@ SUB OptionPage(st)
                     names{one[0]} = one[1]
                 NEXT one
                 BUNNY_CORE.SAYRIGHT(590, y + 11, names{SETTINGS{"language"}}, BUNNY_CORE.COLOR_OF("mark"))
-            CASE "calm"
-                BUNNY_CORE.SAYRIGHT(590, y + 11, T$(IIF(SETTINGS{"calm"} = 1, "opt.on", "opt.off")), BUNNY_CORE.COLOR_OF("mark"))
+            CASE "calm", "full"
+                BUNNY_CORE.SAYRIGHT(590, y + 11, T$(IIF(SETTINGS{keys[k]} = 1, "opt.on", "opt.off")), BUNNY_CORE.COLOR_OF("mark"))
             DEFAULT
                 BUNNY_CORE.BAR(440, y + 12, 150, 10, SETTINGS{keys[k]}, BUNNY_CORE.COLOR_OF("gold"))
         ENDSWITCH
@@ -480,6 +544,8 @@ SUB OptionPage(st)
                 SETTINGS{"language"} = ids[(FIND_IN_ARRAY(ids, SETTINGS{"language"}) + turn + LEN(ids)) MOD LEN(ids)]
             CASE "calm"
                 SETTINGS{"calm"} = 1 - SETTINGS{"calm"}
+            CASE "full"
+                TURNSCREEN
             DEFAULT
                 DIM v = ROUND(SETTINGS{keys[st{"at"}]} + turn * 0.1, 1)
                 SETTINGS{keys[st{"at"}]} = IIF(v > 1, 0, MAX([0, v]))
@@ -715,6 +781,7 @@ EXPORT DIM LOADED = NONE
 
 EXPORT FUNC TITLE$()
     DIM kinds = ["new", "load", "workshop", "options"]
+    IF OS.GETOS$() <> "WEB" THEN PUSH(kinds, "quit")
     DIM st = {"at": 0, "inside": TRUE, "note": ""}
     DIM h$ = ""
     LEAVE = ""
@@ -744,6 +811,8 @@ EXPORT FUNC TITLE$()
                     WORKSHOP
                 CASE "options"
                     OptionsAlone
+                CASE "quit"
+                    BUNNY_CORE.QUITCAME()
             ENDSWITCH
         ENDIF
     LOOP
@@ -754,7 +823,7 @@ SUB OptionsAlone()
     DIM st = {"at": 0, "inside": TRUE}
     DO
         BUNNY_PLAY.BEGINFRAME()
-        BUNNY_CORE.PANEL("window", 150, 20, 470, 200)
+        BUNNY_CORE.PANEL("window", 150, 20, 470, 40 + LEN(OptionKeys()) * 40)
         OptionPage(st)
         st{"inside"} = TRUE
         DIM leave_now = BUNNY_CORE.HIT("back")
@@ -764,6 +833,13 @@ SUB OptionsAlone()
 ENDSUB
 
 FUNC PickSlot()
+    DIM n = AskSlot(FALSE)
+    IF n < 0 THEN RETURN NONE
+    RETURN slot_cache[n]
+ENDFUNC
+
+' Answers the number of a slot from 0, or -1.
+FUNC AskSlot(empty_too)
     DIM at = 0
     slot_cache = NONE
     DO
@@ -777,12 +853,12 @@ FUNC PickSlot()
         IF c >= 0 THEN at = c
         BUNNY_PLAY.FINISHFRAME()
         IF sure THEN
-            IF NOT ISNONE(slot_cache[at]) THEN RETURN slot_cache[at]
+            IF empty_too ORELSE NOT ISNONE(slot_cache[at]) THEN RETURN at
             Sfx("locked")
         ENDIF
     LOOP UNTIL leave_now ORELSE BUNNY_CORE.QUIT_ASKED
     Sfx("cancel")
-    RETURN NONE
+    RETURN -1
 ENDFUNC
 
 ' All files a visitor can open in the editors, by kind.
@@ -838,6 +914,8 @@ EXPORT SUB WORKSHOP()
         BUNNY_PLAY.FINISHFRAME()
         IF sure ANDALSO LEN(files) > 0 THEN BackToOriginal(kinds[kind_n], files[at])
     LOOP UNTIL leave_now ORELSE BUNNY_CORE.QUIT_ASKED
+    preview = ""
+    BUNNY_SOUND.SONG(BUNNY_RULES.D{"game"}{"title_song"})
     Sfx("cancel")
 ENDSUB
 
@@ -853,7 +931,9 @@ SUB WorkPreview(kind$, name$)
         BUNNY_CORE.DRAWCLIP(name$, one$, BUNNY_CORE.NOW_MS MOD 1600, 405, 124, IIF(BUNNY_CORE.SHEET(name$){"w"} > 32, 2, 4))
         BUNNY_CORE.SAYMID(469, 284, one$, Ink())
     ELSEIF kind$ = "songs" ANDALSO preview <> name$ THEN
-        BUNNY_SOUND.SONG(REPLACE$(name$, "song_", ""))
+        DIM id$ = REPLACE$(name$, "song_", "")
+        BUNNY_SOUND.SONG(IIF(STARTSWITH(id$, "j_"), "", id$))
+        BUNNY_SOUND.JINGLE(IIF(STARTSWITH(id$, "j_"), id$, ""))
     ELSEIF kind$ = "songs" THEN
         BUNNY_CORE.SAYMID(469, 200, "♪", BUNNY_CORE.COLOR_OF("mark"))
     ENDIF

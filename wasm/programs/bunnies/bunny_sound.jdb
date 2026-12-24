@@ -698,7 +698,8 @@ SUB TurnSong()
         AddJob("piece " + wanted$, {"do": "piece", "file": wanted$, "short": FALSE}, TRUE)
         EXITSUB
     ENDIF
-    IF ISNONE(pieces{wanted$}) THEN
+    ' A short piece has no bars for a loop and is played by JINGLE only.
+    IF ISNONE(pieces{wanted$}) ORELSE LEN(pieces{wanted$}{"texts"}) = 0 THEN
         wanted$ = playing$
         EXITSUB
     ENDIF

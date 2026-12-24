@@ -22,7 +22,29 @@ ENDFUNC
 
 ' ---- a new game ----
 
+DIM saved_mark$ = ""            ' the game as it was saved last
+
+' The game as text, without what changes by itself.
+FUNC MarkNow$()
+    DIM one = COPIED(S)
+    DIM key$ = ""
+    FOR EACH key$ IN ["clock", "played", "steps", "x", "y", "face"]
+        IF MAP.EXISTS(one, key$) THEN MAP.DELETE(one, key$)
+    NEXT key$
+    IF MAP.EXISTS(one{"flags"}, "plates") THEN MAP.DELETE(one{"flags"}, "plates")
+    RETURN JSON.STRINGIFY$(one)
+ENDFUNC
+
+EXPORT SUB MARKSAVED()
+    saved_mark$ = MarkNow$()
+ENDSUB
+
+EXPORT FUNC UNSAVED() AS BOOLEAN
+    RETURN MarkNow$() <> saved_mark$
+ENDFUNC
+
 EXPORT SUB NEWGAME(first)
+    saved_mark$ = ""
     S = COPIED(first)
     DIM party = S{"party"}
     S{"party"} = []
