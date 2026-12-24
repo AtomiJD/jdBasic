@@ -48,3 +48,14 @@
   body.gfx #pad .cross, body.gfx #pad .key{pointer-events:auto;opacity:.72;}
   body.gfx:not(.fs) #gfx-overlay{padding-bottom:env(safe-area-inset-bottom);}
 }
+/* Full screen: the picture and the pad fill the page. */
+#full-bar{display:none;}
+body.full:not(.fs){background:#000;}
+body.full .menubar, body.full #phone-tabs, body.full #key-row, body.full .divider, body.full #files-slot, body.full #editor-overlay,
+body.full #help-slot, body.full #gfx-overlay .ebar, body.full .term-bar, body.full #term, body.full #welcome{display:none !important;}
+body.full #right{display:flex !important;flex:1 1 100% !important;}
+body.full #gfx-overlay{flex:1 1 0 !important;}
+body.full #full-bar{display:flex;gap:6px;position:absolute;top:6px;right:6px;z-index:2;}
+@media (orientation:landscape){ body.full #full-bar{flex-direction:column-reverse;} }
+body.full #full-bar button{min-width:38px;height:38px;padding:0 9px;background:rgba(5,8,5,.6);opacity:.6;}
+body.full #full-bar button:hover, body.full #full-bar button:focus-visible{opacity:1;}
