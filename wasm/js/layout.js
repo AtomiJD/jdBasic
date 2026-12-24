@@ -243,13 +243,35 @@ const layout = (function(){
   function freePicture(){ for (const v of ['--pic-w', '--pic-h']) document.documentElement.style.removeProperty(v); }
   if (window.ResizeObserver) new ResizeObserver(fitPicture).observe(wrap);
   new MutationObserver(fitPicture).observe(canvas, { attributes:true, attributeFilter:['width', 'height'] });
-  document.addEventListener('fullscreenchange', refit);
-  $('btn-full').hidden = !$('gfx-overlay').requestFullscreen;
-  $('btn-full').onclick = ()=>{ $('gfx-overlay').requestFullscreen().catch(()=>{}); canvas.focus(); };
+  // Full screen: the picture and the touch pad fill the page. Where the
+  // browser can give the page the whole display, it does that too.
+  let real = false;
+  function full(on){
+    on = !!on && gfxOpen();
+    if (on === document.body.classList.contains('full')) return;
+    document.body.classList.toggle('full', on);
+    const root = document.documentElement;
+    if (on && root.requestFullscreen)
+      root.requestFullscreen({ navigationUI:'hide' }).then(()=>{
+        if (!document.body.classList.contains('full')){ document.exitFullscreen().catch(()=>{}); return; }
+        real = true;
+        // A phone turns the picture to its longer side.
+        if (matchMedia('(pointer: coarse)').matches && screen.orientation && screen.orientation.lock)
+          screen.orientation.lock(canvas.width >= canvas.height ? 'landscape' : 'portrait').catch(()=>{});
+      }).catch(()=>{});
+    if (!on && document.fullscreenElement) document.exitFullscreen().catch(()=>{});
+    if (gfxOpen()) canvas.focus();
+    refit();
+  }
+  document.addEventListener('fullscreenchange', ()=>{
+    if (real && !document.fullscreenElement){ real = false; full(false); }
+    refit();
+  });
+  $('btn-full').onclick = ()=> full(true);
+  $('full-end').onclick = ()=> full(false);
   ide.on('gfx-open', ()=>{ hideWelcome(); if (narrow.matches) tab('out'); else if (!open.out) show('out');
     document.body.classList.add('gfx'); refit(); });
-  ide.on('gfx-close', ()=>{ document.body.classList.remove('gfx'); freePicture(); refit();
-    if (document.fullscreenElement) document.exitFullscreen().catch(()=>{}); });
+  ide.on('gfx-close', ()=>{ document.body.classList.remove('gfx'); freePicture(); full(false); refit(); });
 
   // ---- toolbar ----
   let starting = false;
@@ -286,5 +308,5 @@ const layout = (function(){
   if (linked) tabNow = 'out';
 
   apply();
-  return Object.assign(api, { show, isOpen, tab, run, refit, gfxOpen });
+  return Object.assign(api, { show, isOpen, tab, run, refit, gfxOpen, full });
 })();

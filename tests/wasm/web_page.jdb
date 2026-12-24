@@ -58,6 +58,9 @@ DIM keys_program$ AS STRING = "SCREEN 400, 300, " + q$ + "keys" + q$ + nl$ + "SU
 DIM screen_js$ AS STRING = "[...Array(ide.term.buffer.active.length).keys()].map(i=>ide.term.buffer.active.getLine(i).translateToString(true)).join('|')"
 
 DIM page AS MAP = CDP.LAUNCH("about:blank", {"width": 1280, "height": 800})
+' Full screen is only given to a page that has the focus.
+CDP.CMD(page, "Page.bringToFront", {})
+CDP.CMD(page, "Emulation.setFocusEmulationEnabled", {"enabled": TRUE})
 TRY
     ' --- panels ---
     Viewport(page, 1280, 800, FALSE)
@@ -209,6 +212,29 @@ TRY
     SLEEP 300
     Expect(page, "held sideways the picture keeps the height", "document.getElementById('canvas').getBoundingClientRect().height>300")
     Shot(page, "p800_gfx")
+    Expect(page, "and no row of keys for the terminal", "!document.getElementById('key-row').offsetHeight")
+    ' Full screen: the picture and the pad, and a way back.
+    DIM fills$ AS STRING = "(c=>Math.abs(c.width-innerWidth)<2||Math.abs(c.height-innerHeight)<2)(document.getElementById('canvas').getBoundingClientRect())&&!document.querySelector('.menubar').offsetHeight&&!document.getElementById('phone-tabs').offsetHeight&&!document.querySelector('#gfx-overlay .ebar').offsetHeight"
+    CDP.CLICK_CSS(page, "#btn-full")
+    Expect(page, "Full screen gives the picture the display", "document.fullscreenElement===document.documentElement&&" + fills$)
+    Expect(page, "the pad stays with it", "document.getElementById('pad').offsetHeight>100")
+    Shot(page, "p800_full")
+    CDP.CLICK_CSS(page, "#full-pad")
+    Expect(page, "and can be put away", "!document.getElementById('pad').offsetHeight")
+    CDP.CLICK_CSS(page, "#full-end")
+    Expect(page, "the button in the corner ends it", "!document.fullscreenElement&&document.querySelector('#gfx-overlay .ebar').offsetHeight>0&&document.activeElement.id==='canvas'")
+    CDP.CLICK_CSS(page, "#btn-full")
+    Expect(page, "it starts again", "!!document.fullscreenElement")
+    CDP.JS(page, "document.exitFullscreen(), 1")
+    Expect(page, "leaving it by the browser brings the page back", "!document.body.classList.contains('full')")
+    ' An iPhone gives a page no full screen of its own.
+    CDP.JS(page, "document.documentElement.requestFullscreen=undefined, 1")
+    Viewport(page, 390, 800, TRUE)
+    CDP.CLICK_CSS(page, "#btn-full")
+    Expect(page, "without the browser's help the picture still fills the page", "!document.fullscreenElement&&" + fills$)
+    Shot(page, "p390_full")
+    CDP.JS(page, "ide.stop(), 1")
+    Expect(page, "the end of the program ends it too", "!ide.running&&!document.body.classList.contains('full')&&document.getElementById('phone-tabs').offsetHeight>0")
 CATCH
     Check("no error in the test: " + ERRMSG$ + " (line " + STR$(ERL) + ")", FALSE)
 ENDTRY
