@@ -1,0 +1,73 @@
+' IMPORT helper of test_1881_module_type_answer.jdb: module FUNCs that
+' answer, read and write a module global of a module TYPE through its
+' members and methods, and a module FUNC with a local named like a global
+' of the importing program.
+EXPORT MODULE TEST_1881_MOD
+OPTION "EXPLICIT"
+
+EXPORT TYPE Cell
+    x AS INTEGER
+ENDTYPE
+
+EXPORT TYPE Counter
+    n AS INTEGER
+    SUB Bump()
+        THIS.n = THIS.n + 1
+    ENDSUB
+ENDTYPE
+
+DIM keep AS Cell
+DIM ctr AS Counter
+
+FUNC MakeCell(k AS INTEGER) AS Cell
+    keep.x = k
+    RETURN keep
+ENDFUNC
+
+FUNC ReadX(p AS Cell) AS INTEGER
+    RETURN p.x
+ENDFUNC
+
+EXPORT FUNC Spin(n AS INTEGER) AS INTEGER
+    DIM i AS INTEGER
+    DIM t AS INTEGER = 0
+    DIM c AS Cell
+    FOR i = 1 TO n
+        c = MakeCell(i)
+        t = t + c.x
+    NEXT i
+    RETURN t + keep.x
+ENDFUNC
+
+EXPORT FUNC Direct(k AS INTEGER) AS INTEGER
+    RETURN MakeCell(k).x
+ENDFUNC
+
+EXPORT FUNC WriteThrough(k AS INTEGER) AS INTEGER
+    DIM c AS Cell
+    c = MakeCell(k)
+    c.x = k * 10
+    RETURN keep.x
+ENDFUNC
+
+EXPORT FUNC SameAsKeep(k AS INTEGER) AS INTEGER
+    DIM c AS Cell = keep
+    c.x = k
+    RETURN keep.x
+ENDFUNC
+
+EXPORT FUNC ViaParam(k AS INTEGER) AS INTEGER
+    RETURN ReadX(MakeCell(k))
+ENDFUNC
+
+EXPORT FUNC BumpTwice() AS INTEGER
+    ctr.Bump()
+    ctr.Bump()
+    RETURN ctr.n
+ENDFUNC
+
+EXPORT FUNC Fresh(k AS INTEGER) AS Cell
+    DIM q AS Cell
+    q.x = k
+    RETURN q
+ENDFUNC

@@ -9294,9 +9294,16 @@ std::unordered_set<std::string> LLVMCodegen::udt_free_candidates(
             if (shadowed) continue;
             for (auto& s : *bodies[b]) {
                 // The FUNCs, SUBs and methods are searched as bodies of their own.
-                if (owners && b == 0 && s && (s->kind == StmtKind::FUNCTION ||
+                if (owners && (b == 0 || !owner) && s && (s->kind == StmtKind::FUNCTION ||
                     s->kind == StmtKind::SUB || s->kind == StmtKind::TYPE_DECL))
                     continue;
+                // A DIM of the name directly in a FUNC, SUB or method body
+                // makes a local of its own: from there on the name is that
+                // local in the body. What the DIM itself reads is searched.
+                if (owner && s && s->kind == StmtKind::DIM && s->var_name == name) {
+                    if (udt_bare_in_stmt(*s, name, true, &text_fields, false, &fresh_calls)) bare = true;
+                    break;
+                }
                 if (s && udt_bare_in_stmt(*s, name, b == 0, &text_fields, false, &fresh_calls)) {
                     bare = true;
                     break;

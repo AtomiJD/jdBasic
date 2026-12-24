@@ -3270,13 +3270,17 @@ static thread_local std::unordered_set<std::string> t_module_ref_params;
 static thread_local std::unordered_set<std::string> t_module_called_params;
 static thread_local std::unordered_set<std::string> t_module_param_renames;
 
-// The new name of `owner.rest` when its owner is a renamed parameter.
+// The new name of `owner.rest` when its owner is a renamed module variable
+// or a renamed parameter: a member, a method or a key of what the owner holds.
+// An owner that names an imported module stays `MODULE.name`, and a builtin
+// such as `MATH.PI` stays the builtin.
 static bool renamed_param_owner(std::string& name,
     const std::unordered_map<std::string, std::string>& var_map) {
     size_t dot = name.find('.');
-    if (dot == std::string::npos || t_module_param_renames.empty()) return false;
+    if (dot == std::string::npos || dot == 0 || builtin_sig(name)) return false;
     std::string owner = name.substr(0, dot);
-    auto it = t_module_param_renames.count(owner) ? var_map.find(owner) : var_map.end();
+    if (t_module_names.count(owner)) return false;
+    auto it = var_map.find(owner);
     if (it == var_map.end()) return false;
     name = it->second + name.substr(dot);
     return true;
