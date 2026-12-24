@@ -1,0 +1,395 @@
+' Draws Glimmer, the honest will-o'-the-wisp, and the portraits.
+'   jdBasic tools/bunnies/gen_sprites_glimmer.jdb look <clips or face> [zoom] [per row] [picture]
+'   jdBasic tools/bunnies/gen_sprites_glimmer.jdb make [folder]
+' Run from the root of the worktree. The body is a flame with a tail that
+' never touches the ground. The heart is the one warm yellow light of the wood
+' that a player can see from the first meeting on.
+OPTION "EXPLICIT"
+IMPORT SPRITE_KIT
+IMPORT SPR
+IMPORT SPRITE_PLUME
+
+CONST BODY = 0
+CONST CLOTHES = 1
+CONST FACE = 2
+CONST GEAR = 3
+
+DIM order AS ARRAY = ["idle_down", "walk_down", "walk_up", "walk_left", "walk_right", "work", "talk", "idle_up", "idle_left", "idle_right"]
+DIM counts AS MAP = {"idle_down": 4, "idle_up": 1, "idle_left": 1, "idle_right": 1, "walk_down": 4, "walk_up": 4, "walk_left": 4, "walk_right": 4, "work": 5, "talk": 4}
+DIM speeds AS MAP = {"idle": 4, "walk": 7, "work": 6, "talk": 6}
+DIM moods AS ARRAY = ["neutral", "happy", "angry", "surprised", "sad"]
+
+DIM px AS ARRAY = []
+DIM py AS ARRAY = []
+DIM skin AS ARRAY = []         ' the inside of the flame drawn last
+
+SUB Size(n)
+    SPR.OPEN(n, n)
+    SPRITE_PLUME.FIELD(n)
+    px = SPRITE_PLUME.COLS()
+    py = SPRITE_PLUME.ROWS()
+ENDSUB
+
+' A spark: a cross that shrinks to a dot while it goes out.
+SUB Ember(x, y, age, ramp$ = "glow")
+    DIM ex AS INTEGER = ROUND(x)
+    DIM ey AS INTEGER = ROUND(y)
+    IF age = 0 THEN SPR.ART(GEAR, ex - 1, ey - 1, [".3.", "353", ".3."], ramp$)
+    IF age = 1 THEN SPR.ART(GEAR, ex, ey, ["54", "43"], ramp$)
+    IF age = 2 THEN SPR.DOT(GEAR, ex, ey, ramp$, 3)
+ENDSUB
+
+' The flame: head at cx, cy, z times the size of the figure. tip is how far
+' the top leans to the right, tail the same for the lower end, tall how long
+' the top is, dim takes light away.
+SUB Flame(cx, cy, z, tip, tail, tall, dim_by, flick, whole AS BOOLEAN)
+    DIM parts AS ARRAY = [SPR.OV(cx, cy, 10.6 * z, 9.6 * z)]
+    PUSH(parts, SPR.LI([[cx - tip * 0.1 * z, cy - 4 * z, 7.6 * z], [cx - tip * 0.9 * z, cy - 11 * z, 5 * z], [cx - tip * 0.3 * z, cy - (7 + tall) * z, 1.6 * z], [cx + tip * z, cy - (8.6 + tall) * z, 0.8 * z]]))
+    ' two licks at the sides stand up like hair
+    PUSH(parts, SPR.LI([[cx - 7 * z, cy - 3 * z, 3.6 * z], [cx - 11 * z, cy - 7 * z, 2 * z], [cx - (9.4 - tip * 0.3) * z, cy - (11.4 + flick) * z, 0.7 * z]]))
+    PUSH(parts, SPR.LI([[cx + 7 * z, cy - 3 * z, 3.6 * z], [cx + 11 * z, cy - 6 * z, 2 * z], [cx + (9.6 + tip * 0.3) * z, cy - (10.4 + flick * 0.6) * z, 0.7 * z]]))
+    IF whole THEN
+        PUSH(parts, SPR.LI([[cx, cy + 6 * z, 7 * z], [cx - tail * 0.2 * z, cy + 13 * z, 5.6 * z], [cx + tail * z, cy + 19.4 * z, 1.1 * z]]))
+    ELSE
+        PUSH(parts, SPR.RO([[cx - 6 * z, cy + 6 * z], [cx + 6 * z, cy + 6 * z], [cx + 8.6 * z, cy + 13 * z], [cx + 9.6 * z, cy + 24 * z], [cx - 9.6 * z, cy + 24 * z], [cx - 8.6 * z, cy + 13 * z]]))
+    ENDIF
+    DIM m AS ARRAY = SPR.ANYOF(parts)
+    ' light from within: brightest behind the face
+    DIM far AS ARRAY = SQR(((px - cx + 0.8 * z) / (10.4 * z)) ^ 2 + ((py - cy + 0.4 * z) / ((9.8 + 3.4 * (py < cy) + 5 * (py > cy)) * z)) ^ 2)
+    skin = SPRITE_PLUME.LAID(BODY, m, "glow", 5.45 - far * 2.1 - dim_by, 1, 2, 5)
+    ' a bright rim where the light of the head leaves it
+    SPR.FLAT(BODY, skin * SPR.LIT(skin, 1) * (py < cy + 4 * z), "glow", IIF(dim_by > 0.6, 3, 4))
+    IF NOT whole THEN SPR.FLAT(BODY, m * (py = 63) * (ABS(px - cx) < 8.6 * z), "glow", 3)
+ENDSUB
+
+SUB Eyes(x, y, state$, gap)
+    DIM j AS INTEGER
+    FOR EACH j IN [-1, 1]
+        DIM ex AS INTEGER = ROUND(x + j * gap - 1.5)
+        SWITCH state$
+            CASE "shut"
+                SPR.ART(FACE, ex, y + 2, ["0..0", ".00."], "night")
+            CASE "glad"
+                SPR.ART(FACE, ex, y + 1, [".00.", "0..0"], "night")
+            CASE "tight"
+                SPR.ART(FACE, ex, y + 1, IIF(j < 0, ["00..", "..00", "00.."], ["..00", "00..", "..00"]), "night")
+            CASE "aside"
+                SPR.ART(FACE, ex - 1, y + 1, [".00.", "ww00", "w000", "0000", ".22."], "night")
+            DEFAULT
+                SPR.ART(FACE, ex, y, [".00.", "0ww0", "0w00", "0000", ".22."], "night")
+        ENDSWITCH
+    NEXT j
+ENDSUB
+
+' A little hand of light at x, y.
+SUB Hand(x, y)
+    SPR.ADD(BODY, SPR.OV(x, y, 2.4, 2.3), "glow", 5, 1, 1)
+ENDSUB
+
+' The scarf: a leaf of last autumn. blow is how far its end flies.
+SUB Scarf(cx, y, blow, lift, way$)
+    DIM side AS DOUBLE = IIF(way$ = "right", -1, 1)
+    IF way$ <> "up" THEN
+        SPR.ADD(CLOTHES, SPR.LI([[cx + side * 4, y, 1.7], [cx + side * (6 + blow * 0.4), y + 3 - lift * 0.4, 2.7], [cx + side * (6.5 + blow), y + 7.4 - lift, 1.3]]), "red", 3, 1)
+        SPR.OVER(CLOTHES, SPR.LI([[cx + side * 4, y, 0.6], [cx + side * (6 + blow * 0.4), y + 3 - lift * 0.4, 0.6], [cx + side * (6.5 + blow), y + 7.4 - lift, 0.6]]), "red", 4)
+    ENDIF
+    DIM wrap AS ARRAY = SPR.LI([[cx - 5.4, y - 1, 1.8], [cx, y + 1.4, 2.1], [cx + 5.4, y - 1, 1.8]])
+    SPR.ADD(CLOTHES, wrap, "red", 3, 1)
+    SPR.OVER(CLOTHES, ((px - INT(cx) + 40) MOD 4 = 1) * (py > y - 1), "red", 2)
+    IF way$ = "up" THEN
+        SPR.ADD(CLOTHES, SPR.LI([[cx + 1, y + 1, 1.6], [cx + 2 + blow * 0.3, y + 4, 2.7], [cx + 2 + blow * 0.6, y + 9 - lift, 1.2]]), "red", 3, 1)
+        SPR.ADD(CLOTHES, SPR.OV(cx + 1, y + 1, 2.2, 1.9), "red", 4, 1)
+    ENDIF
+ENDSUB
+
+SUB Heart(cx, y, beat)
+    SPR.ART(FACE, cx - 2, y, IIF(beat, ["33.33", "35443", ".343.", "..3.."], ["2.2", "343", ".3."]), "gold")
+ENDSUB
+
+SUB Figure(clip$, f)
+    DIM way$ AS STRING = "down"
+    IF INSTR(clip$, "_") >= 0 THEN way$ = SPLIT(clip$, "_")[1]
+    DIM kind$ AS STRING = SPLIT(clip$, "_")[0]
+    DIM walks AS BOOLEAN = kind$ = "walk"
+    DIM bob AS INTEGER = 0
+    DIM cx AS DOUBLE = 23.5
+    DIM tip AS DOUBLE = 2.6
+    DIM tail AS DOUBLE = 1
+    DIM tall AS DOUBLE = 10.6
+    DIM flick AS DOUBLE = 0
+    DIM eyes$ AS STRING = "open"
+    DIM mouth$ AS STRING = "smile"
+    DIM blow AS DOUBLE = 0
+    DIM lift AS DOUBLE = 0
+    DIM beat AS BOOLEAN = FALSE
+    DIM dim_by AS DOUBLE = 0
+    ' where the hands are, seen from the middle of the head
+    DIM ha AS ARRAY = [-2.8, 14]
+    DIM hb AS ARRAY = [2.8, 14]
+    DIM k AS INTEGER
+    IF kind$ = "idle" ANDALSO way$ = "down" THEN
+        bob = [0, -1, -1, 0][f]
+        tip = [2.6, 1.4, -1.4, 0.8][f]
+        tail = [1, 2, 0.4, -1][f]
+        tall = [10.6, 11.4, 11, 10][f]
+        flick = [0, 1, 0, -1][f]
+        blow = [0, 0.4, 1, 0.6][f]
+        eyes$ = ["open", "open", "aside", "shut"][f]
+        beat = f = 1
+        ' the hands fidget
+        ha = [-2.8 + [0, 0, 1, 0][f], 14]
+        hb = [2.8 + [0, 0, -1, 0][f], 14 - [0, 0, 1, 0][f]]
+    ENDIF
+    IF walks THEN
+        bob = [0, -2, -1, 1][f]
+        flick = [0, 1, 0, -1][f]
+        tall = [10, 9.4, 10.6, 11][f]
+        tip = [1.6, -0.6, -2, 0.4][f]
+        tail = [-2.4, -0.6, 2.4, 0.6][f]
+        blow = [1, 2, 1, 0][f]
+        lift = [0, 2, 3, 1][f]
+        ha = [[-8.4, 11], [-8.8, 10], [-8.4, 9], [-8.4, 11]][f]
+        hb = [[8.4, 9], [8.8, 10], [8.4, 11], [8.4, 10]][f]
+    ENDIF
+    DIM side AS INTEGER = IIF(way$ = "right", 1, IIF(way$ = "left", -1, 0))
+    IF side <> 0 THEN
+        tip = -side * ([4, 6, 7, 5][f] + IIF(walks, 0.6, -2))
+        tail = -side * ([4, 6, 5, 3][f] + IIF(walks, 0, -2))
+        tall = 8.6
+        blow = [2, 4, 5, 3][f] - IIF(walks, 0, 2)
+        lift = [1, 4, 5, 2][f] - IIF(walks, 0, 1)
+        ha = [side * 5, 12 + [0, 1, 0, 0][f]]
+        hb = [side * 9, 11 + [0, -1, -1, 0][f]]
+        cx = 23.5 + side * 1.5
+    ENDIF
+    IF clip$ = "talk" THEN
+        bob = [0, -1, 0, -1][f]
+        tip = [2, 0, -1.6, 0.6][f]
+        flick = [0, 1, 0, 1][f]
+        mouth$ = ["open", "smile", "wide", "smile"][f]
+        eyes$ = ["open", "open", "glad", "open"][f]
+        ha = [[-6, 11], [-8, 9], [-9, 7], [-7, 10]][f]
+        hb = [2.8, 14]
+        beat = f = 2
+    ENDIF
+    IF clip$ = "work" THEN
+        ' lights a spark of its own; it is hard work, and then it flies
+        bob = [1, 1, 0, -2, -1][f]
+        tall = [8, 7.4, 9, 12.6, 11][f]
+        tip = [1, -1, 1, 0, 2][f]
+        dim_by = [0.5, 1, 1.3, 0, 0][f]
+        eyes$ = ["shut", "tight", "tight", "glad", "glad"][f]
+        mouth$ = ["flat", "flat", "flat", "wide", "wide"][f]
+        ha = [[-3, 14], [-3.4, 13], [-4, 12], [-9.4, 4], [-9, 6]][f]
+        hb = [[3, 14], [3.4, 13], [4, 12], [9.4, 4], [9, 6]][f]
+        beat = f >= 3
+    ENDIF
+    DIM cy AS INTEGER = 24 + bob
+    IF way$ = "up" THEN
+        Hand(cx + ha[0] * 0.88, cy + ha[1] * 0.84)
+        Hand(cx + hb[0] * 0.88, cy + hb[1] * 0.84)
+    ENDIF
+    Flame(cx, cy, 0.84, tip, tail, tall, dim_by + IIF(way$ = "up", 0.55, 0), flick, TRUE)
+    Scarf(cx, cy + 8, blow, lift, way$)
+    IF way$ <> "up" THEN
+        DIM fx AS DOUBLE = cx + side * 3.4
+        Eyes(fx, cy - 3, eyes$, IIF(side = 0, 4, 3.4))
+        SPR.FLAT(FACE, (SPR.BX(ROUND(fx - 7), cy + 3, ROUND(fx - 5), cy + 3) + SPR.BX(ROUND(fx - 6.6), cy + 4, ROUND(fx - 6), cy + 4) > 0) * skin, "fungus", 4)
+        SPR.FLAT(FACE, (SPR.BX(ROUND(fx + 4), cy + 3, ROUND(fx + 6), cy + 3) + SPR.BX(ROUND(fx + 4), cy + 4, ROUND(fx + 5), cy + 4) > 0) * skin, "fungus", 4)
+        SWITCH mouth$
+            CASE "smile"
+                SPR.ART(FACE, ROUND(fx - 1.5), cy + 3, ["1..1", ".11."], "glow")
+            CASE "flat"
+                SPR.ART(FACE, ROUND(fx - 1.5), cy + 4, ["1111"], "glow")
+            CASE "open"
+                SPR.ART(FACE, ROUND(fx - 0.5), cy + 3, ["11", "33"], "red")
+            CASE "wide"
+                SPR.ART(FACE, ROUND(fx - 1.5), cy + 3, ["1111", ".33."], "red")
+        ENDSWITCH
+        ' a plaster: somebody threw a pine cone
+        IF side >= 0 THEN SPR.ART(FACE, ROUND(cx - 7), cy - 6, ["44.", "424", ".44"], "cream")
+        IF side = 0 THEN Heart(ROUND(cx + 0.4), cy + 11, beat)
+        Hand(cx + ha[0] * IIF(clip$ = "idle_down", 1.8, 0.88), cy + ha[1] * 0.84)
+        Hand(cx + hb[0] * IIF(clip$ = "idle_down" ORELSE clip$ = "talk", 1.8, 0.88), cy + hb[1] * 0.84)
+    ENDIF
+    ' the spark between the hands
+    IF clip$ = "work" THEN
+        IF f = 1 THEN Ember(cx + 0.5, cy + 9, 1)
+        IF f = 2 THEN SPR.ADD(GEAR, SPR.OV(cx, cy + 9, 3, 3), "glow", 5, 0, 3)
+        IF f >= 3 THEN
+            FOR k = 0 TO 6
+                Ember(cx + SIN(k * 0.9 + 0.4) * (17 + (f - 3) * 3), MAX([cy - 6 - COS(k * 0.9 + 0.4) * (10 + (f - 3) * 4), 2]), f - 3 + (k MOD 2))
+            NEXT k
+        ENDIF
+    ENDIF
+    ' two sparks that have always followed; they are a little late
+    IF clip$ <> "work" ORELSE f < 3 THEN
+        DIM late AS DOUBLE = f * 1.5708
+        IF side = 0 THEN
+            Ember(cx + 16 + SIN(late), cy + 5 + COS(late) * 3.4, f MOD 2)
+            Ember(cx - 16.5 + SIN(late + 2.4), cy - 3 + COS(late + 2.4) * 4, 1 + (f MOD 2))
+        ELSE
+            Ember(cx - side * 15 + SIN(late) * 1.6, cy + 6 + COS(late) * 3, f MOD 2)
+            Ember(CLAMP(cx - side * 19 + SIN(late + 2) * 1.6, 3, 44), cy - 5 + COS(late + 2) * 4, 1 + (f MOD 2))
+        ENDIF
+    ENDIF
+    ' what falls from the tail goes out before it reaches the ground
+    IF walks THEN Ember(cx - side * 5 + [2, -2, 1, 0][f], 41, 2)
+ENDSUB
+
+' ---- portraits ----
+
+' Lean and length of the tip, how far the licks stand up, height of the sparks.
+DIM airs AS MAP = {"neutral": [3.6, 8, 0, 0], "happy": [-2.4, 8.4, 1, -6], "angry": [1.4, 8.6, 2.4, -3], "surprised": [-1, 9, 2.4, -8], "sad": [6.6, 5, -5, 12]}
+
+SUB BigEye(x, y, inner, mood$)
+    SWITCH mood$
+        CASE "happy"
+            SPR.FLAT(FACE, SPR.LI([[x - 4, y + 3, 1.1], [x, y - 5, 1.1], [x + 4, y + 3, 1.1]]), "night", 0)
+            EXITSUB
+        CASE "angry"
+            SPR.FLAT(FACE, SPR.OV(x, y + 1, 4.4, 5.2) * (py > y - 2 + inner * (px - x) * 0.5), "night", 0)
+            SPR.FLAT(FACE, SPR.LI([[x - inner * 5, y - 5.6, 1], [x + inner * 4.4, y - 1.8, 1.2]]), "glow", 0)
+            SPR.FLAT(FACE, SPR.OV(x - 1.4, y + 0.6, 1.4, 1.4), "snow", 5)
+        CASE "surprised"
+            SPR.FLAT(FACE, SPR.OV(x, y, 5.6, 7), "night", 0)
+            SPR.FLAT(FACE, SPR.OV(x, y, 4.6, 6), "snow", 5)
+            SPR.FLAT(FACE, SPR.OV(x, y + 0.6, 2.8, 3.6), "night", 0)
+            SPR.FLAT(FACE, SPR.OV(x - 1, y - 1, 1.2, 1.2), "snow", 5)
+        DEFAULT
+            SPR.FLAT(FACE, SPR.OV(x, y, 4.9, 6.6), "night", 0)
+            SPR.FLAT(FACE, SPR.OV(x, y + 3.4, 3.2, 2.4), "moss", 2)
+            SPR.FLAT(FACE, SPR.OV(x + 0.4, y + 4.4, 1.8, 1.3), "glow", 2)
+            SPR.FLAT(FACE, SPR.OV(x - 1.6, y - 2.6, 2, 2.2), "snow", 5)
+            SPR.FLAT(FACE, SPR.OV(x + 2, y + 1.6, 1, 1), "snow", 5)
+    ENDSWITCH
+    IF mood$ = "sad" THEN
+        SPR.FLAT(FACE, SPR.OV(x, y - 6.4, 7, 4.4) * SPR.OV(x, y, 5, 6.7), "glow", 5)
+        SPR.FLAT(FACE, SPR.LI([[x - inner * 4.6, y - 3.4, 0.9], [x + inner * 4, y - 6, 0.9]]), "glow", 0)
+        SPR.FLAT(FACE, SPR.OV(x, y + 6, 4, 1.6), "water", 4)
+        SPR.FLAT(FACE, SPR.OV(x, y + 5.6, 2.6, 0.8), "water", 5)
+    ENDIF
+ENDSUB
+
+SUB Portrait(mood$)
+    DIM cx AS DOUBLE = 31.5
+    DIM cy AS DOUBLE = 33
+    DIM z AS DOUBLE = 1.78
+    DIM k AS INTEGER
+    DIM tip AS DOUBLE = airs{mood$}[0]
+    DIM tall AS DOUBLE = airs{mood$}[1]
+    DIM flick AS DOUBLE = airs{mood$}[2]
+    Flame(cx, cy, z, tip, 0, tall, IIF(mood$ = "sad", 0.7, 0), flick, FALSE)
+    ' the scarf made of a leaf, with its veins and one bite of a caterpillar
+    DIM tail_m AS ARRAY = SPR.LI([[cx + 9, 53, 3], [cx + 15, 57, 5], [cx + 20, 66, 3]])
+    SPR.ADD(CLOTHES, tail_m, "red", 3, 2)
+    SPR.OVER(CLOTHES, SPR.LI([[cx + 9, 53, 0.7], [cx + 15, 57, 0.7], [cx + 19, 66, 0.7]]), "red", 4)
+    SPR.ADD(CLOTHES, SPR.LI([[cx - 13, 48, 3.4], [cx, 55.4, 4.6], [cx + 13, 48, 3.4]]), "red", 3, 2)
+    SPR.OVER(CLOTHES, SPR.LI([[cx - 13, 48, 0.7], [cx, 55, 0.7], [cx + 13, 48, 0.7]]), "red", 4)
+    FOR k = -3 TO 3
+        SPR.OVER(CLOTHES, SPR.LI([[cx + k * 3.8, 53 - ABS(k) * 1.2, 0.6], [cx + k * 3.8 + 1.6, 48 - ABS(k) * 1.2, 0.6]]), "red", 2)
+        SPR.OVER(CLOTHES, SPR.LI([[cx + k * 3.8, 53 - ABS(k) * 1.2, 0.6], [cx + k * 3.8 + 1.6, 58 - ABS(k) * 1.2, 0.6]]), "red", 2)
+    NEXT k
+    ' the heart shines through
+    DIM wide AS DOUBLE = IIF(mood$ = "happy", 1.35, IIF(mood$ = "sad", 0.75, 1))
+    SPR.FLAT(FACE, SPR.ANYOF([SPR.OV(cx - 1.7 * wide, 58, 2 * wide, 1.8 * wide), SPR.OV(cx + 1.7 * wide, 58, 2 * wide, 1.8 * wide), SPR.SH([[cx - 3.6 * wide, 58.4], [cx + 3.6 * wide, 58.4], [cx, 58 + 4 * wide]])]), "gold", 3)
+    SPR.FLAT(FACE, SPR.OV(cx - 1.4, 57.6, 1.2 * wide, 1.1 * wide), "gold", IIF(mood$ = "sad", 4, 5))
+    ' the face
+    DIM look AS DOUBLE = IIF(mood$ = "neutral", 1, 0)
+    BigEye(cx - 8.5 + look, cy - 1, 1, mood$)
+    BigEye(cx + 8.5 + look, cy - 1, -1, mood$)
+    DIM rosy AS DOUBLE = IIF(mood$ = "angry", 4.4, 3.4)
+    SPR.FLAT(FACE, SPR.OV(cx - 14, cy + 7, rosy * 0.9, 2.2) * skin, "fungus", 4)
+    SPR.FLAT(FACE, SPR.OV(cx + 14.5, cy + 7, rosy * 0.9, 2.2) * skin, "fungus", 4)
+    SPR.ART(FACE, cx - 15.5, cy + 7, ["3.3", ".3."], "fungus")
+    SPR.ART(FACE, cx + 13.5, cy + 7, ["3.3", ".3."], "fungus")
+    DIM mx AS INTEGER = cx - 4.5 + look
+    SWITCH mood$
+        CASE "neutral"
+            ' a smile that asks whether it may stay
+            SPR.ART(FACE, mx + 1, cy + 8, ["0.....0", ".0...0.", "..000.."], "glow")
+        CASE "happy"
+            SPR.ART(FACE, mx, cy + 6, ["0000000000", "0NNNNNNNN0", ".0NRRRRN0.", "..0qqqq0..", "...0000..."], "glow")
+        CASE "angry"
+            ' cheeks full of light, and no idea how one shouts
+            SPR.ART(FACE, mx + 1, cy + 9, ["..000..", ".0...0.", "0.....0"], "glow")
+        CASE "surprised"
+            SPR.FLAT(FACE, SPR.OV(cx, cy + 10, 2.8, 3.4), "red", 0)
+            SPR.FLAT(FACE, SPR.OV(cx, cy + 11, 1.7, 1.6), "pink", 3)
+        CASE "sad"
+            SPR.ART(FACE, mx + 1, cy + 9, ["..00.0..", ".0..0.0.", "0......."], "glow")
+            SPR.FLAT(FACE, SPR.OV(cx + 13, cy + 4, 1.6, 2.4), "water", 4)
+            SPR.DOT(FACE, ROUND(cx + 12.4), ROUND(cy + 3), "water", 5)
+    ENDSWITCH
+    ' the plaster over one brow
+    SPR.FLAT(FACE, SPR.LI([[cx - 14, cy - 13, 2.5], [cx - 8, cy - 10.4, 2.5]]), "cream", 1)
+    SPR.FLAT(FACE, SPR.LI([[cx - 14, cy - 13, 1.6], [cx - 8, cy - 10.4, 1.6]]), "cream", 4)
+    SPR.ART(FACE, cx - 12, cy - 13, ["2.2", ".2.", "2.2"], "cream")
+    ' the two sparks that follow
+    DIM high AS DOUBLE = airs{mood$}[3]
+    SPR.ART(GEAR, 4, 24 + high, ["..3..", "..4..", "34543", "..4..", "..3.."], "glow")
+    SPR.ART(GEAR, 55, 17 + high * 0.8, [".3.", "353", ".3."], "glow")
+    IF mood$ = "happy" THEN SPR.ART(GEAR, 8, 7, [".3.", "353", ".3."], "gold")
+    IF mood$ = "happy" THEN SPR.ART(GEAR, 54, 34, [".3.", "353", ".3."], "gold")
+ENDSUB
+
+' ---- frames and files ----
+
+FUNC Frames(clip$) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM f AS INTEGER
+    DIM mood$ AS STRING
+    IF clip$ = "face" THEN
+        Size(64)
+        FOR EACH mood$ IN moods
+            Portrait(mood$)
+            PUSH(out, SPR.TAKEN())
+        NEXT mood$
+        RETURN out
+    ENDIF
+    Size(48)
+    FOR f = 0 TO counts{clip$} - 1
+        Figure(clip$, f)
+        PUSH(out, SPR.TAKEN())
+    NEXT f
+    RETURN out
+ENDFUNC
+
+SUB Make(folder$)
+    DIM names AS ARRAY = ["body", "clothes", "face", "tool"]
+    DIM pictures AS ARRAY = []
+    DIM clips AS ARRAY = []
+    DIM clip$ AS STRING
+    DIM one AS ARRAY
+    SPR.FRESH()
+    FOR EACH clip$ IN order
+        FOR EACH one IN Frames(clip$)
+            PUSH(pictures, one)
+        NEXT one
+        DIM c AS MAP = SPR.CLIP(clip$, counts{clip$}, speeds{SPLIT(clip$, "_")[0]}, TRUE)
+        IF clip$ = "idle_down" THEN c{"times"} = [3, 2, 3, 1]
+        IF clip$ = "work" THEN c{"times"} = [2, 2, 2, 2, 3]
+        PUSH(clips, c)
+    NEXT clip$
+    SPR.SAVE(folder$ + "/npc_glimmer.png", 48, names, pictures, clips)
+    SPR.FRESH()
+    SPR.SAVE(folder$ + "/face_glimmer.png", 64, names, Frames("face"), SELECT(LAMBDA m$ -> SPR.CLIP(m$, 1, 1, TRUE), moods))
+ENDSUB
+
+IF SPR.WORD$(1, "") = "look" THEN
+    DIM clip$ AS STRING
+    DIM shown AS ARRAY = []
+    DIM one AS ARRAY
+    SPR.FRESH()
+    FOR EACH clip$ IN SPLIT(SPR.WORD$(2, "idle_down"), ",")
+        FOR EACH one IN Frames(clip$)
+            PUSH(shown, one)
+        NEXT one
+    NEXT clip$
+    DIM side AS INTEGER = SQR(LEN(shown[0][0]))
+    SPR.LOOK(SPR.WORD$(5, "tmp/bunnies/spr_look_glimmer.png"), shown, side, side, VAL(SPR.WORD$(3, "5")), VAL(SPR.WORD$(4, "4")), "moss", 1)
+ELSEIF SPR.WORD$(1, "") = "make" THEN
+    Make(SPR.WORD$(2, "wasm/programs/bunnies"))
+ELSE
+    PRINT "look <clips or face> [zoom] [per row] [picture]  or  make [folder]"
+ENDIF

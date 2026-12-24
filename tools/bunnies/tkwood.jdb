@@ -1,0 +1,353 @@
+' The ground of Whisper Wood: moss, litter, roots, the worn path, thicket and
+' dark water, with their edges.
+OPTION "EXPLICIT"
+IMPORT TK
+EXPORT MODULE TKWOOD
+
+DIM moss AS ARRAY = TK.TONES("moss")
+DIM bark AS ARRAY = TK.TONES("bark")
+DIM night AS ARRAY = TK.TONES("night")
+DIM violet AS ARRAY = TK.TONES("violet")
+DIM glow AS ARRAY = TK.TONES("glow")
+DIM fungus AS ARRAY = TK.TONES("fungus")
+DIM blue AS ARRAY = TK.TONES("blue")
+
+' Letters for all pictures of the ground: a b c moss from dark to light, r s t u
+' bark, v w violet, g h glow, f p fungus.
+DIM inks AS MAP = {"z": moss[0], "a": moss[1], "b": moss[2], "c": moss[3], "d": moss[4], "e": moss[5], "q": bark[0], "r": bark[1], "s": bark[2], "t": bark[3], "u": bark[4], "x": bark[5], _
+    "v": violet[1], "w": violet[2], "y": violet[3], "g": glow[2], "h": glow[3], "i": glow[4], "j": glow[5], "f": fungus[2], "p": fungus[3], "P": fungus[4]}
+
+SUB Marks(list, dx, dy)
+    DIM one AS ARRAY
+    FOR EACH one IN list
+        TK.WRAPPED(one[0] + dx, one[1] + dy, one[2], inks)
+    NEXT
+ENDSUB
+
+DIM cushion AS ARRAY = [".cc.", "cbbc", ".aab"]
+DIM sprout AS ARRAY = ["c.c", ".ca"]
+DIM blade AS ARRAY = [".c", "ca"]
+DIM dip AS ARRAY = ["aa", ".a"]
+DIM leaf_a AS ARRAY = [".t", "ts"]
+DIM leaf_b AS ARRAY = ["wv", ".v"]
+DIM leaf_c AS ARRAY = ["ut.", ".ts"]
+
+' Moss with cushions, fallen leaves, a twig, a root that breaks the surface.
+SUB MossTile(kind)
+    TK.START(1, 1)
+    TK.BAR(0, 0, 16, 16, moss[2])
+    DIM sets AS ARRAY = [ _
+        [[3, 4, blade], [11, 11, sprout], [8, 1, ["a"]], [1, 12, ["aa"]]], _
+        [[2, 9, sprout], [10, 3, cushion], [13, 12, ["a"]]], _
+        [[5, 2, blade], [12, 8, dip], [2, 12, cushion]], _
+        [[9, 5, leaf_a], [2, 2, dip], [12, 13, blade]], _
+        [[4, 10, leaf_b], [11, 3, sprout], [7, 6, ["a"]]], _
+        [[2, 6, ["..ttu", "tts.s", "s...."]], [11, 12, blade], [10, 2, dip]], _
+        [[5, 5, [".ccc..", "cbdbc.", "cbbbca", ".aaaa."]], [12, 12, leaf_a], [1, 1, ["a"]]], _
+        [[1, 3, ["uu......", "sstu....", ".qsttuu.", "...qssst"]], [10, 11, cushion], [3, 12, blade]]]
+    Marks(sets[kind], 0, 0)
+ENDSUB
+
+' Lighter moss that has caught the moon.
+SUB BrightTile(kind)
+    TK.START(1, 1)
+    TK.BAR(0, 0, 16, 16, moss[3])
+    DIM tuft AS ARRAY = ["d.d", ".db"]
+    DIM pad AS ARRAY = [".dd.", "dccd", ".bbb"]
+    DIM sets AS ARRAY = [[[2, 3, tuft], [10, 9, pad], [7, 13, ["bb"]]], [[4, 9, pad], [11, 2, tuft], [1, 1, ["b"]]], [[2, 11, tuft], [9, 5, tuft], [13, 13, ["bb"]], [4, 3, ["e"]]], [[3, 5, [".ed.", "dccd", "bccb", ".bb."]], [11, 11, tuft]]]
+    Marks(sets[kind], 0, 0)
+ENDSUB
+
+' Leaves of many autumns, lying over each other.
+SUB LitterTile(kind)
+    TK.START(1, 1)
+    TK.BAR(0, 0, 16, 16, bark[1])
+    DIM shapes AS ARRAY = [[".ss.", "ssst", ".rq."], ["ts.", ".ss", "..q"], [".v.", "vwv", ".vq"], ["s.", "ts", ".q"], ["bb.", "abb", ".za"]]
+    DIM k AS INTEGER
+    FOR k = 0 TO 10
+        DIM g AS DOUBLE = TK.GRAIN(k, kind, 31)
+        DIM pick AS INTEGER = INT(g * 4.4)
+        TK.WRAPPED((k * 5 + INT(g * 3)) MOD 16, (k * 7 + kind * 3) MOD 16, shapes[pick], inks)
+    NEXT k
+    IF kind = 1 THEN Marks([[5, 6, leaf_c]], 0, 0)
+    IF kind = 2 THEN Marks([[8, 3, ["tu", "st"]], [2, 11, [".cc", "cba"]]], 0, 0)
+ENDSUB
+
+' Dark soil under a net of old roots.
+SUB RootTile(kind)
+    TK.START(1, 1)
+    TK.BAR(0, 0, 16, 16, moss[1])
+    Marks([[4, 11, ["zz"]], [11, 4, ["zz"]], [2, 5, [".b", "b."]], [12, 12, ["b.b", ".b."]]], kind * 3, kind * 5)
+    DIM x AS INTEGER
+    FOR x = 0 TO 15
+        DIM y1 AS INTEGER = ROUND(4 + 2.4 * SIN(x * 0.3927 + kind) + SIN(x * 0.7854))
+        DIM y2 AS INTEGER = ROUND(11 + 2 * SIN(x * 0.3927 + 2 + kind * 2))
+        DIM root AS INTEGER
+        FOR EACH root IN IIF(kind = 2, [y1], [y1, y2])
+            TK.WRAPPED(x, root, [IIF((x * 3 + kind) MOD 7 < 2, "u", "t"), "s", "z"], inks)
+        NEXT
+        DIM x3 AS INTEGER = ROUND(8 + 2 * SIN(x * 0.3927 + kind))
+        IF kind <> 1 THEN TK.WRAPPED(x3, x, ["ts"], inks)
+    NEXT x
+ENDSUB
+
+' Trodden earth that keeps the light of the moon: tracks, pebbles, old leaves.
+SUB PathTile(kind)
+    TK.START(1, 1)
+    TK.BAR(0, 0, 16, 16, bark[4])
+    Marks([[2, 3, ["tt"]], [9, 1, ["x"]], [12, 6, ["tt"]], [5, 9, ["t"]], [1, 12, ["xx"]], [10, 13, ["tt"]], [14, 10, ["x"]]], kind * 3, kind * 5)
+    IF kind = 1 THEN Marks([[4, 5, [".xx.", "xuut", ".ss."]], [11, 11, ["xu", "st"]]], 0, 0)
+    IF kind = 2 THEN Marks([[1, 7, ["tttt....", "...ttttt"]], [7, 11, ["tt..", ".ttt"]], [10, 3, leaf_b]], 0, 0)
+    IF kind = 3 THEN Marks([[9, 8, ["cb", ".a"]], [3, 11, [".xx", "xtt", ".s."]], [12, 2, ["sr", ".r"]]], 0, 0)
+    IF kind = 4 THEN Marks([[4, 4, ["s.s", ".s."]], [9, 8, ["s.s", ".s."]], [5, 13, ["x"]]], 0, 0)
+ENDSUB
+
+' The top of the thicket: leaves so close that nobody gets through. Each kind
+' has its own order of large and small leaves and gaps between them.
+SUB ThicketTop(kind)
+    TK.START(1, 1)
+    TK.BAR(0, 0, 16, 16, moss[0])
+    DIM shapes AS ARRAY = [[".bb..", "bbaa.", ".aa.."], ["..b.", ".bab", "aa.a"], ["b.", "ab", ".a"], [".aa.", "aabb", ".ab."], ["..bb.", ".baab", "baa..", ".a..."], ["aa", ".a"]]
+    DIM k AS INTEGER
+    FOR k = 0 TO 7 + kind MOD 3
+        DIM x AS INTEGER = (k * 7 + INT(TK.GRAIN(k, kind, 51) * 5)) MOD 16
+        DIM y AS INTEGER = (k * 5 + INT(TK.GRAIN(kind, k, 52) * 5)) MOD 16
+        TK.WRAPPED(x, y, shapes[INT(TK.GRAIN(k, kind, 53) * 6)], inks)
+    NEXT k
+    FOR k = 0 TO 2
+        TK.WRAPPED(INT(TK.GRAIN(k, kind, 54) * 16), INT(TK.GRAIN(k, kind, 55) * 16), [["n"], ["nn", ".n"], ["v"]][(k + kind) MOD 3], {"n": night[0], "v": violet[1]})
+    NEXT k
+    IF kind = 5 THEN TK.WRAPPED(4, 5, ["...c.", ".cb.c", "cbcb.", ".b.a."], inks)
+    IF kind = 6 THEN TK.WRAPPED(3, 6, [".ss..t", "s..ts.", "...s.s"], inks)
+ENDSUB
+
+FUNC ThicketFace() AS ARRAY
+    TK.START(1, 1)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    FOR y = 0 TO 15
+        FOR x = 0 TO 15
+            DIM g AS DOUBLE = TK.GRAIN(INT((x + (y BAND 1)) / 2), y, 5)
+            DIM t AS DOUBLE = 1.9 - y * 0.2 + (g - 0.5) * 1.8
+            TK.DOT(x, y, IIF(t < 0.2, night[0], moss[CLAMP(ROUND(t), 0, 3)]))
+        NEXT x
+    NEXT y
+    RETURN TK.PIXELS()
+ENDFUNC
+
+' One piece of the path: dark at its rim, trodden light in the middle, with
+' tongues of moss. look 0 is the piece of the terrain; the others bend a
+' straight edge between the two ends of the tile, along its columns or rows.
+SUB PathPiece(n, look, by_row AS BOOLEAN)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    PathTile([0, 0, 1, 0, 2][look])
+    DIM inside AS ARRAY = TK.PIXELS()
+    DIM deep AS ARRAY = TK.DEPTHSOF(n, 14, 1.15)
+    TK.START(1, 1)
+    FOR y = 0 TO 15
+        FOR x = 0 TO 15
+            DIM along AS INTEGER = IIF(by_row, y, x)
+            DIM window AS DOUBLE = SIN((along + 0.5) / 16 * 3.14159)
+            DIM d AS DOUBLE = deep[(y + 12) * 16 + x] - 1.6 + [0, 2.4, -2.6, 1.8 * SIN(along * 0.8), -2.2 * SIN(along * 0.42 + 0.5)][look] * window
+            DIM g AS DOUBLE = TK.GRAIN(x, y, 11 + look)
+            DIM tongue AS BOOLEAN = d > -1 ANDALSO d < 3.4 ANDALSO TK.GRAIN(IIF(by_row, INT(x / 3), x), IIF(by_row, y, INT(y / 3)), 12 + look * 7) > 0.68
+            IF tongue THEN
+                TK.DOT(x, y, moss[IIF(g > 0.55, 4, 3)])
+            ELSEIF d < 0 THEN
+                IF d > -2.4 ANDALSO g > 0.8 THEN TK.DOT(x, y, bark[3])
+            ELSEIF d < 1 THEN
+                TK.DOT(x, y, bark[1])
+            ELSEIF d < 2 THEN
+                TK.DOT(x, y, bark[2])
+            ELSE
+                DIM c AS INTEGER = inside[y * 16 + x]
+                ' the worn middle begins in a loose mesh
+                IF d < 5 ORELSE (d < 6.6 ANDALSO (x + y) MOD 2 = 0) ORELSE (d < 8 ANDALSO y MOD 2 = 0 ANDALSO (x + INT(y / 2) * 2) MOD 4 = 0) THEN c = TK.MOVED(c, -1)
+                IF d < 5 ANDALSO g > 0.93 THEN c = bark[4]
+                TK.DOT(x, y, c)
+            ENDIF
+        NEXT x
+    NEXT y
+ENDSUB
+
+SUB PathTerrain()
+    DIM first AS INTEGER = TK.OPENTERRAIN("Path", 0, FALSE)
+    DIM n AS INTEGER
+    DIM k AS INTEGER
+    FOR n = 0 TO 46
+        PathPiece(n, 0, FALSE)
+        k = TK.ADD(TK.PIXELS())
+    NEXT n
+    TK.FILLROW
+ENDSUB
+
+' Further straight edges of the path, four beside the piece of the terrain,
+' some with a stone or leaves of the wood that hang over them.
+EXPORT SUB PATHEDGES(first_piece)
+    DIM all_masks AS ARRAY = TK.ALLMASKS()
+    DIM side AS ARRAY
+    DIM look AS INTEGER
+    DIM first AS INTEGER = TK.NEXTTILE()
+    FOR EACH side IN [["upper", 124, 5, 1], ["lower", 199, 6, 12], ["left", 31, 0, 6], ["right", 241, 11, 7]]
+        DIM n AS INTEGER = FIND_IN_ARRAY(all_masks, side[1])
+        DIM own AS ARRAY = [first_piece + n]
+        FOR look = 1 TO 4
+            PathPiece(n, look, side[2] = 0 ORELSE side[2] = 11)
+            IF look = 2 THEN TK.LETTERS(side[2], side[3], [".xx.", "xuut", ".rr."], inks)
+            IF look = 4 THEN TK.LETTERS(side[2], side[3], ["d.e.", "cdc.", ".cb."], inks)
+            PUSH(own, TK.ADD(TK.PIXELS()))
+        NEXT look
+        TK.MIX("Path, edge " + side[0], own, [3, 3, 2, 3, 3])
+    NEXT
+    TK.GROUP("Path edges", first)
+ENDSUB
+
+' Canes that cross each other in arcs, with thorns, leaves and berries.
+SUB HedgeTop(kind)
+    TK.START(1, 1)
+    TK.BAR(0, 0, 16, 16, moss[0])
+    DIM k AS INTEGER
+    DIM i AS INTEGER
+    FOR k = 0 TO 7
+        TK.WRAPPED((k * 7 + kind * 3) MOD 16, (k * 5 + kind * 5) MOD 16, [["ab.", ".ba"], ["ba", ".a"], [".ab", "ab."]][k MOD 3], inks)
+    NEXT k
+    FOR k = 0 TO 1
+        DIM x0 AS INTEGER = (k * 6 + kind * 5) MOD 16
+        DIM y0 AS INTEGER = (k * 5 + kind * 4 + 9) MOD 16
+        DIM turn AS INTEGER = IIF((k + kind) MOD 2 = 0, 1, -1)
+        FOR i = 0 TO 15
+            DIM x AS INTEGER = x0 + i * turn + 32
+            DIM y AS INTEGER = y0 - ROUND(6 * SIN(i / 15 * 3.14159)) + 32
+            TK.WRAPPED(x MOD 16, y MOD 16, [IIF(i MOD 5 = 2, "x", IIF(i < 6, "u", "t"))], inks)
+            TK.WRAPPED(x MOD 16, (y + 1) MOD 16, ["r"], inks)
+            IF i MOD 5 = 2 THEN TK.WRAPPED((x + turn) MOD 16, (y - 1) MOD 16, ["x"], inks)
+            IF i MOD 5 = 3 THEN TK.WRAPPED((x + 1) MOD 16, (y + 1) MOD 16, [".dc", "dcb", ".b."], inks)
+        NEXT i
+    NEXT k
+    IF kind = 0 THEN Marks([[6, 12, ["pf"]]], 0, 0)
+    IF kind = 1 THEN Marks([[4, 5, ["Pp", "pf"]], [11, 12, ["pp", "pf"]]], 0, 0)
+    IF kind = 2 THEN Marks([[8, 3, [".y.", "yjy", ".y."]]], 0, 0)
+    IF kind = 3 THEN Marks([[2, 10, ["Pp", "pf"]]], 0, 0)
+ENDSUB
+
+FUNC HedgeFace() AS ARRAY
+    TK.START(1, 1)
+    TK.BAR(0, 0, 16, 16, night[0])
+    DIM k AS INTEGER
+    DIM y AS INTEGER
+    FOR k = 0 TO 5
+        DIM x AS INTEGER = k * 3 - 1 + k MOD 2
+        FOR y = 0 TO 8
+            TK.WRAPPED((x + ROUND(1.6 * SIN(y * 0.6 + k * 2)) + 16) MOD 16, y, [IIF(y MOD 4 = 1, "u", IIF(y < 4, "t", "s"))], inks)
+        NEXT y
+    NEXT k
+    RETURN TK.PIXELS()
+ENDFUNC
+
+EXPORT SUB GROUNDS()
+    DIM k AS INTEGER
+    DIM n AS INTEGER
+    FOR k = 0 TO 7
+        MossTile(k)
+        n = TK.ADD(TK.PIXELS())
+    NEXT k
+    TK.MIX("Moss", IOTA(8), [12, 8, 8, 4, 4, 2, 4, 1])
+    FOR k = 0 TO 3
+        BrightTile(k)
+        n = TK.ADD(TK.PIXELS())
+    NEXT k
+    TK.MIX("Bright moss", 8 + IOTA(4), [6, 5, 4, 2])
+    FOR k = 0 TO 3
+        LitterTile(k)
+        n = TK.ADD(TK.PIXELS())
+    NEXT k
+    TK.MIX("Leaf litter", 12 + IOTA(4), [5, 4, 3, 4])
+    TK.GROUP("Moss and leaves", 1)
+    FOR k = 0 TO 4
+        PathTile(k)
+        n = TK.ADD(TK.PIXELS())
+    NEXT k
+    TK.MIX("Worn path", 16 + IOTA(5), [8, 3, 3, 2, 1])
+    TK.GROUP("Worn path", 17)
+    FOR k = 0 TO 2
+        RootTile(k)
+        n = TK.ADD(TK.PIXELS())
+    NEXT k
+    TK.MIX("Roots", 21 + IOTA(3), [4, 3, 3])
+    TK.GROUP("Roots", 22)
+    DIM tops AS ARRAY = []
+    FOR k = 0 TO 6
+        ThicketTop(k)
+        PUSH(tops, TK.ADD(TK.PIXELS()))
+        TK.BLOCKS(tops[k])
+    NEXT k
+    TK.MIX("Thicket", tops, [4, 5, 5, 4, 4, 2, 2])
+    TK.GROUP("Thicket", tops[0])
+    tops = []
+    FOR k = 0 TO 3
+        HedgeTop(k)
+        PUSH(tops, TK.ADD(TK.PIXELS()))
+        TK.BLOCKS(tops[k])
+    NEXT k
+    TK.MIX("Bramble hedge", tops, [6, 3, 1, 3])
+    TK.GROUP("Bramble hedge", tops[0])
+ENDSUB
+
+' ---- water ----
+
+' Black water: long slow lines, a glint now and then; level 1 is the pool, 0
+' its depth, 2 the shallows.
+EXPORT FUNC SURFACE(level, phase) AS ARRAY
+    TK.START(1, 1)
+    DIM tones AS ARRAY = [moss[0], blue[0], blue[1], blue[2], glow[2], glow[3]]
+    TK.BAR(0, 0, 16, 16, tones[level])
+    DIM looks AS MAP = {"a": tones[level + 1], "d": tones[MAX([0, level - 1])], "h": glow[1], "k": glow[3]}
+    DIM go AS INTEGER = [0, 1, 2, 1][phase]
+    TK.WRAPPED(1 + go, 3, [["aaaaa...", "....aaa."], [".aaaaa..", "...aaaa."], ["..aaaaa.", "..aaaa.."], [".aaaaaa.", "...aaa.."]][phase], looks)
+    TK.WRAPPED(8 - go, 11, [["..aaaaa", "aaa...."], [".aaaaa.", "aaaa..."], ["aaaaa..", ".aaaa.."], [".aaaaa.", ".aaa..."]][phase], looks)
+    TK.WRAPPED(4 + go, 7, ["ddddd"], looks)
+    TK.WRAPPED(12 - go, 14, ["dddd"], looks)
+    IF level > 0 THEN
+        TK.WRAPPED(12, 6, [["h.."], [".hh"], [".k."], ["hh."]][phase], looks)
+        TK.WRAPPED(3, 13, [[".h."], ["..."], ["h.."], ["hh."]][phase], looks)
+    ENDIF
+    RETURN TK.PIXELS()
+ENDFUNC
+
+FUNC Shallows(phase) AS ARRAY
+    DIM base AS ARRAY = SURFACE(2, phase)
+    Marks([[4, 10, [".uu.", "uttr", ".rr."]], [11, 1, ["ut", "rr"]], [0, 6, ["ts.", ".rr"]]], 0, 0)
+    RETURN TK.PIXELS()
+ENDFUNC
+
+EXPORT SUB WATERS()
+    DIM mud AS ARRAY = [bark[0], bark[1], bark[2], moss[2]]
+    DIM lip AS ARRAY = [moss[4], moss[3]]
+    TK.SUNKEN("Dark water", SELECT(LAMBDA p -> SURFACE(1, p), IOTA(4, 0)), TRUE, mud, 4, [night[0], blue[2], glow[1]], glow[2], lip, 2)
+    TK.INNER("Deep dark water", [SURFACE(0, 0), SURFACE(0, 2)], TRUE, 1)
+    TK.INNER("Deep still water", SELECT(LAMBDA p -> SURFACE(1, p), IOTA(4, 0)), TRUE, 2)
+    TK.SUNKEN("Shallow water", [Shallows(0), Shallows(2)], FALSE, mud, 3, [blue[0], blue[3], glow[1]], glow[2], lip, 1)
+ENDSUB
+
+EXPORT SUB FLATS()
+    DIM first AS INTEGER
+    MossTile(0)
+    DIM plain AS ARRAY = TK.PIXELS()
+    BrightTile(0)
+    first = TK.FLAT("Moonlit moss", TK.PIXELS(), {"outside": plain, "outside_no": 1, "inset": 2.4, "blades": [moss[3], moss[4]], "crumbs": moss[3]})
+    LitterTile(0)
+    first = TK.FLAT("Leaf litter", TK.PIXELS(), {"outside": plain, "outside_no": 1, "inset": 2.2, "blades": [moss[2], moss[3]], "crumbs": bark[3], "edges": [bark[0]]})
+    RootTile(0)
+    first = TK.FLAT("Root floor", TK.PIXELS(), {"outside": plain, "outside_no": 1, "inset": 2.2, "blades": [moss[2], moss[3]], "crumbs": bark[2]})
+    DIM path_first AS INTEGER = TK.NEXTTILE()
+    PathTerrain
+    PATHEDGES(path_first)
+    ThicketTop(0)
+    TK.RAISED("Thicket", TK.PIXELS(), FALSE, 1.4, moss[3], moss[0], ThicketFace(), 8, TRUE)
+    HedgeTop(0)
+    TK.RAISED("Bramble hedge", TK.PIXELS(), FALSE, 1.2, moss[4], bark[0], HedgeFace(), 7, TRUE)
+    TK.START(1, 1)
+    TK.BAR(0, 0, 16, 16, night[1])
+    first = TK.FLAT("Shadow", TK.PIXELS(), {"wave": 0.3, "inset": 1})
+ENDSUB

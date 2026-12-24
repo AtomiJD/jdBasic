@@ -4,6 +4,7 @@ OPTION "EXPLICIT"
 IMPORT BUNNY_CORE
 IMPORT BUNNY_RULES
 IMPORT BUNNY_SOUND
+IMPORT BUNNY_WEATHER
 IMPORT BUNNY_WORLD
 IMPORT BUNNY_PLAY
 IMPORT BUNNY_BATTLE
@@ -13,7 +14,7 @@ EXPORT MODULE BUNNY_GAME
 DIM G = {}                       ' data_game.json
 DIM door_ready = FALSE
 DIM song_now$ = "?"
-DIM grey_now = FALSE
+DIM tracks_now$ = ""
 DIM place_text$ = ""
 DIM place_ms = -9999
 DIM near_now = NONE
@@ -33,12 +34,14 @@ EXPORT SUB PREPARE(program_folder$, own_folder$, title$)
     BUNNY_CORE.SETKEYS(G{"keys"}, G{"pads"})
     BUNNY_CORE.SETFONTDATA(BUNNY_CORE.READ("data_font.json"))
     BUNNY_WORLD.SETWORLD(BUNNY_RULES.D{"world"})
+    BUNNY_WEATHER.SETWEATHER(BUNNY_RULES.D{"weather"})
     BUNNY_BATTLE.SETBATTLE(BUNNY_RULES.D{"battle"})
     BUNNY_CORE.OPENWINDOW(title$)
     BUNNY_SOUND.SETUP(FINDER@)
     BUNNY_MENU.LOADSETTINGS()
     BUNNY_PLAY.SETHOOK("battle", HOOKBATTLE@)
     BUNNY_PLAY.SETHOOK("shop", HOOKSHOP@)
+    BUNNY_PLAY.SETHOOK("pot", HOOKPOT@)
     BUNNY_PLAY.SETHOOK("door", HOOKDOOR@)
     BUNNY_PLAY.SETHOOK("save", HOOKSAVE@)
     BUNNY_PLAY.SETHOOK("chapter", HOOKCHAPTER@)
@@ -61,6 +64,10 @@ EXPORT SUB HOOKSHOP(words)
     BUNNY_MENU.OPENSHOP(words[0])
 ENDSUB
 
+EXPORT SUB HOOKPOT(words)
+    BUNNY_MENU.OPENPOT()
+ENDSUB
+
 EXPORT SUB HOOKDOOR(words)
     BUNNY_WORLD.OPENMAP(words[0], words[1])
     door_ready = FALSE
@@ -69,25 +76,27 @@ EXPORT SUB HOOKDOOR(words)
 ENDSUB
 
 EXPORT SUB HOOKSAVE(words)
-    BUNNY_MENU.SAVEGAME(1)
+    DIM kept = BUNNY_MENU.SAVEOWN()
 ENDSUB
 
 EXPORT SUB HOOKCHAPTER(words)
     DIM start = BUNNY_CORE.NOW_MS
+    DIM done$ = BUNNY_CORE.T$(BUNNY_RULES.CHAPTER(){"done"})
+    DIM more$ = BUNNY_CORE.T$(BUNNY_RULES.CHAPTER(){"more"})
     IF BUNNY_PLAY.AUTO THEN EXITSUB
-    BUNNY_SOUND.JINGLE("j_win")
+    BUNNY_SOUND.JINGLE(BUNNY_RULES.CHAPTER(){"jingle"} ?? "j_win")
     DO
         BUNNY_PLAY.BEGINFRAME()
         DIM share = MIN([1, (BUNNY_CORE.NOW_MS - start) / 900])
         BUNNY_CORE.GLASS(0, 0, 640, 360, [18, 14, 34], 150 * share)
         BUNNY_MENU.DRAWLOGO(60)
-        BUNNY_CORE.SAYBIG(320 - BUNNY_CORE.WIDTHOF(BUNNY_CORE.T$("chapter.done")), 190, BUNNY_CORE.T$("chapter.done"), BUNNY_CORE.COLOR_OF("text"), 2)
-        BUNNY_CORE.SAYMID(320, 226, BUNNY_CORE.T$("chapter.more"), BUNNY_CORE.COLOR_OF("text"))
+        BUNNY_CORE.SAYBIG(320 - BUNNY_CORE.WIDTHOF(done$), 190, done$, BUNNY_CORE.COLOR_OF("text"), 2)
+        BUNNY_CORE.SAYMID(320, 226, more$, BUNNY_CORE.COLOR_OF("text"))
         BUNNY_CORE.SAYMID(320, 262, BUNNY_CORE.T$("ui.next", BUNNY_CORE.KEYNAME$("ok")), BUNNY_CORE.COLOR_OF("gold"))
         DIM on_now = share >= 1 ANDALSO (BUNNY_CORE.HIT("ok") ORELSE NOT ISNONE(BUNNY_CORE.CLICKED))
         BUNNY_PLAY.FINISHFRAME()
     LOOP UNTIL on_now ORELSE BUNNY_CORE.QUIT_ASKED
-    BUNNY_MENU.SAVEGAME(1)
+    DIM kept = BUNNY_MENU.SAVEOWN()
 ENDSUB
 
 ' ---- the display ----
@@ -108,10 +117,18 @@ SUB RIGHTSONG()
         song_now$ = want$
         BUNNY_SOUND.SONG(want$)
     ENDIF
-    DIM grey = BUNNY_WORLD.INGREY(BUNNY_WORLD.PLAYER{"x"}, BUNNY_WORLD.PLAYER{"y"})
-    IF grey <> grey_now THEN
-        grey_now = grey
-        BUNNY_SOUND.TRACKS(IIF(grey, G{"grey_tracks"}, []))
+    ' In the grey only some tracks are left; a map can hold back others until
+    ' its condition holds.
+    DIM tracks = []
+    DIM rule = here{"tracks"} ?? NONE
+    IF BUNNY_WORLD.INGREY(BUNNY_WORLD.PLAYER{"x"}, BUNNY_WORLD.PLAYER{"y"}) THEN
+        tracks = BUNNY_RULES.CHAPTER(){"grey_tracks"}
+    ELSEIF NOT ISNONE(rule) THEN
+        IF NOT BUNNY_RULES.HOLDS(rule{"until"}) THEN tracks = rule{"list"}
+    ENDIF
+    IF JOIN(tracks, " ") <> tracks_now$ THEN
+        tracks_now$ = JOIN(tracks, " ")
+        BUNNY_SOUND.TRACKS(tracks)
     ENDIF
 ENDSUB
 
@@ -153,8 +170,16 @@ ENDSUB
 
 ' ---- walking about ----
 
-SUB UseDoor(o)
+EXPORT SUB UseDoor(o)
     DIM p = o{"props"}
+    ' data_world.json may close a door and name the scene that is played there.
+    DIM rule = (BUNNY_WORLD.MAPDATA(){"doors"} ?? {}){o{"name"}} ?? NONE
+    IF NOT ISNONE(rule) THEN
+        IF NOT BUNNY_RULES.HOLDS(rule{"need"}) THEN
+            BUNNY_PLAY.SCENENOW(rule{"scene"})
+            EXITSUB
+        ENDIF
+    ENDIF
     IF (p{"lock"} ?? "") <> "" THEN
         IF BUNNY_RULES.AMOUNT(p{"lock"}) < 1 THEN
             BUNNY_SOUND.SFX("locked", 0.5, 0.9)
@@ -164,7 +189,7 @@ SUB UseDoor(o)
     ENDIF
     IF NOT BUNNY_RULES.HOLDS(p{"need"} ?? "") THEN
         BUNNY_SOUND.SFX("locked", 0.5, 0.9)
-        BUNNY_PLAY.SAYTEXT("", "", BUNNY_CORE.T$("door.shut"))
+        BUNNY_PLAY.SAYTEXT("", "", BUNNY_CORE.T$(p{"shut"} ?? "door.shut"))
         EXITSUB
     ENDIF
     BUNNY_SOUND.SFX("door", 0.5, 0.8)
@@ -176,13 +201,23 @@ SUB UseDoor(o)
     BUNNY_WORLD.FROZEN = FALSE
 ENDSUB
 
+DIM triggers_of$ = ""            ' the map the list belongs to
+DIM triggers_here = []
+DIM triggers_ms = -9999
+
 SUB Triggers()
     DIM t = NONE
+    IF BUNNY_WORLD.HOPPING() ORELSE ABS(BUNNY_CORE.NOW_MS - triggers_ms) < 60 THEN EXITSUB
+    triggers_ms = BUNNY_CORE.NOW_MS
+    IF triggers_of$ <> BUNNY_WORLD.MAPNAME$() THEN
+        triggers_of$ = BUNNY_WORLD.MAPNAME$()
+        triggers_here = FILTER(LAMBDA q -> q{"map"} = triggers_of$, BUNNY_RULES.D{"world"}{"triggers"})
+    ENDIF
     DIM plates = BUNNY_WORLD.PLATES()
     BUNNY_RULES.S{"flags"}{"plates"} = IIF(plates[1] > 0 ANDALSO plates[0] = plates[1], 1, 0)
-    FOR EACH t IN BUNNY_RULES.D{"world"}{"triggers"}
-        IF t{"map"} = BUNNY_WORLD.MAPNAME$() ANDALSO (t{"place"} ?? BUNNY_RULES.S{"at"}) = BUNNY_RULES.S{"at"} THEN
-            IF NOT MAP.EXISTS(t, "area") ORELSE BUNNY_WORLD.INAREA(t{"area"} ?? "") THEN
+    FOR EACH t IN triggers_here
+        IF (t{"place"} ?? BUNNY_RULES.S{"at"}) = BUNNY_RULES.S{"at"} THEN
+            IF (NOT MAP.EXISTS(t, "area") ORELSE BUNNY_WORLD.INAREA(t{"area"} ?? "")) ANDALSO (NOT MAP.EXISTS(t, "near") ORELSE BUNNY_WORLD.NEARTO(t{"near"} ?? ["", 0])) THEN
                 IF BUNNY_RULES.HOLDS(t{"when"}) THEN
                     BUNNY_PLAY.SCENENOW(t{"scene"})
                     EXITSUB
@@ -216,15 +251,41 @@ SUB MeetFoe(a)
     IF out$ = "lost" THEN BUNNY_PLAY.LOST = TRUE
 ENDSUB
 
-' Everyone wakes at the start again; nothing is lost but a part of the day.
+' The first place of the chapter whose condition holds.
+FUNC WakeAt()
+    DIM one = NONE
+    FOR EACH one IN BUNNY_RULES.CHAPTER(){"wake"}
+        IF BUNNY_RULES.HOLDS(one[0]) THEN RETURN [one[1], one[2]]
+    NEXT one
+    THROW "a chapter has no place to wake"
+ENDFUNC
+
+' Everyone wakes in a safe place; nothing is lost but a part of the day.
 SUB AfterDefeat()
     BUNNY_PLAY.LOST = FALSE
     BUNNY_CORE.FADENOW(1, 0.4)
-    HOOKDOOR([BUNNY_RULES.D{"world"}{"start_map"}, "start"])
+    HOOKDOOR(WakeAt())
     DIM ok = BUNNY_RULES.EFFECT("rest")
     ok = BUNNY_RULES.EFFECT("clock 7")
     BUNNY_CORE.FADENOW(0, 0.4)
-    BUNNY_PLAY.SCENENOW(G{"lost_scene"})
+    BUNNY_PLAY.SCENENOW(BUNNY_RULES.CHAPTER(){"lost_scene"})
+ENDSUB
+
+DIM hint_step$ = ""
+DIM hint_at = 0
+
+' Who gets no further for some minutes hears again what the quest asks for.
+SUB Remind()
+    DIM id$ = REPLACE$(BUNNY_RULES.CHAPTER(){"quest"}, "quest.", "")
+    IF NOT MAP.EXISTS(BUNNY_RULES.S{"quests"}, id$) THEN EXITSUB
+    DIM step$ = BUNNY_RULES.STEPOF$(id$)
+    IF step$ <> hint_step$ THEN
+        hint_step$ = step$
+        hint_at = BUNNY_RULES.S{"played"} + G{"hint_after"}
+    ELSEIF step$ <> "" ANDALSO BUNNY_RULES.S{"played"} > hint_at THEN
+        hint_at = BUNNY_RULES.S{"played"} + G{"hint_after"}
+        IF BUNNY_CORE.HASTEXT("quest." + id$ + "." + step$) THEN BUNNY_PLAY.TOAST("icon_ui", "quest", BUNNY_CORE.T$("quest." + id$ + "." + step$))
+    ENDIF
 ENDSUB
 
 ' One frame of walking about, and what comes of it.
@@ -237,6 +298,7 @@ EXPORT SUB GAMEFRAME()
     near_now = BUNNY_WORLD.NEARBY()
     DrawDisplay
     RIGHTSONG
+    Remind
     DIM use_it = BUNNY_CORE.HIT("ok") ORELSE NOT ISNONE(BUNNY_CORE.CLICKED)
     DIM book = BUNNY_CORE.HIT("menu")
     DIM chart = BUNNY_CORE.HIT("map")
@@ -300,6 +362,7 @@ ENDSUB
 
 EXPORT SUB BEGINNEW()
     BUNNY_RULES.NEWGAME(G{"first"})
+    BUNNY_MENU.SLOT_NOW = 0
     BUNNY_PLAY.LOST = FALSE
     BUNNY_CORE.SETSCENE(WORLDSCENE@)
     HOOKDOOR([BUNNY_RULES.S{"map"}, "start"])

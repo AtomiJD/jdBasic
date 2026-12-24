@@ -1,0 +1,290 @@
+' Draws the mist shark of Whisper Wood: grey mist in the form of a shark that
+' swims through the fog on the ground, bored and glad of any company.
+'   jdBasic tools/bunnies/gen_sprites_fogshark.jdb look <clips> [zoom] [per row] [picture]
+'   jdBasic tools/bunnies/gen_sprites_fogshark.jdb make [folder]
+' Run from the root of the worktree.
+OPTION "EXPLICIT"
+IMPORT SPRITE_KIT
+IMPORT SPR
+IMPORT SPRITE_PLUME
+
+CONST BODY = 0
+CONST CLOTHES = 1
+CONST FACE = 2
+CONST GEAR = 3
+CONST GROUND = 59
+CONST SEA = 49                  ' where the fog closes over the shark
+
+DIM order AS ARRAY = ["idle", "move", "attack", "special", "hurt", "down", "fin"]
+DIM counts AS MAP = {"idle": 4, "move": 4, "attack": 5, "special": 6, "hurt": 2, "down": 5, "fin": 4}
+DIM speeds AS MAP = {"idle": 4, "move": 7, "attack": 9, "special": 9, "hurt": 8, "down": 7, "fin": 6}
+DIM px AS ARRAY = SPRITE_PLUME.COLS()
+DIM py AS ARRAY = SPRITE_PLUME.ROWS()
+
+' The fin on the back; bend lets its tip fall to the rear.
+FUNC FinShape(x, y, bend) AS ARRAY
+    IF bend > 8 THEN RETURN SPR.RO([[x - 9, y + 3], [x - 9, y - 2], [x - 13, y], [x - 17, y + 5], [x - 18, y - 2], [x - 13, y - 7], [x - 4, y - 8], [x + 5, y - 4], [x + 11, y + 3]])
+    RETURN SPR.RO([[x - 9, y + 3], [x - 8, y - 5 + bend * 0.3], [x - 12 - bend * 0.5, y - 16 + bend], [x - 3, y - 13 + bend * 0.7], [x + 5, y - 5], [x + 11, y + 3]])
+ENDFUNC
+
+SUB Fin(x, y, bend)
+    DIM m AS ARRAY = FinShape(x, y, bend)
+    SPR.ADD(BODY, m, "stone", 3, 3)
+    ' a light front edge, a nick from a game that went too far
+    SPR.OVER(BODY, SPR.LI([[x - 9 - bend * 0.4, y - 14 + bend, 0.7], [x - 1, y - 10 + bend * 0.5, 0.7], [x + 8, y + 1, 0.8]]), "stone", 5)
+    SPR.OVER(BODY, SPR.LI([[x - 4, y - 7 + bend * 0.5, 0.6], [x + 1, y - 2, 0.6]]), "stone", 2)
+    SPR.CLEAR(SPR.OV(x - 8.6, y - 8 + bend * 0.6, 1.9, 1.3))
+ENDSUB
+
+' The fog on the ground in banks of puffs. rise lifts it at one place, where
+' something comes through.
+SUB Fog(f, from_x, to_x, rise_x, rise, thick)
+    DIM k AS INTEGER
+    DIM n AS INTEGER = 9
+    DIM back AS ARRAY = []
+    DIM fore AS ARRAY = []
+    DIM mid_x AS DOUBLE = (from_x + to_x) / 2
+    FOR k = 0 TO n
+        DIM x AS DOUBLE = from_x + 5 + (to_x - from_x - 10) * k / n
+        ' the bank thins out to both sides
+        DIM side AS DOUBLE = ABS(k - n / 2) / (n / 2)
+        DIM thin AS DOUBLE = 1 - side ^ 3 * 0.55
+        DIM up AS DOUBLE = rise * EXP(-((x - rise_x) / 8) ^ 2)
+        IF k > 0 ANDALSO k < n THEN PUSH(back, SPR.OV(x + 3, SEA + 2.6 + side * side * 3 + SIN(k * 2.1 + f * 1.57) * 1.5 - up, 4.4 + (k MOD 3), 3.4 + (k MOD 2)))
+        PUSH(fore, SPR.OV(x, SEA + 6.6 + side ^ 4 * 1.6 + SIN(k * 1.7 - f * 1.57) * 1.1 - up * 0.4, (4 + (k * 2 MOD 3)) * thin, (3.4 + (k MOD 3) * 0.6) * thin))
+    NEXT k
+    DIM low AS ARRAY = SPR.ANYOF([SPR.ANYOF(fore), SPR.OV(mid_x, SEA + 7, (to_x - from_x) * 0.42, 3.6)]) * SPR.BX(1, 0, 62, GROUND)
+    DIM m AS ARRAY = SPR.ANYOF([SPR.ANYOF(back), low]) * SPR.BX(1, 0, 62, GROUND)
+    SPR.FLAT(CLOTHES, m, "snow", 0)
+    SPR.FLAT(CLOTHES, low, "snow", 1)
+    ' light on each puff, and shade where the bank meets the ground
+    DIM one AS ARRAY
+    FOR EACH one IN fore
+        SPR.FLAT(CLOTHES, SPRITE_KIT.CORE(one) * SPR.LIT(one, 2) * SPR.BX(2, 0, 61, SEA + 6), "snow", 2)
+    NEXT one
+    SPR.FLAT(CLOTHES, m * (py >= GROUND - 1) * ((px + f * 2) MOD 7 < 5), "snow", 0)
+    ' wisps that lie on it, and one that has lost its bank
+    FOR k = 0 TO 2
+        DIM wx AS DOUBLE = from_x + 12 + ((k * 17 + f * 3) MOD 34)
+        SPR.FLAT(CLOTHES, SPR.BX(wx, SEA + 6 + k * 2, wx + 6 - k, SEA + 6 + k * 2) * m, "snow", 3)
+    NEXT k
+    SPR.FLAT(CLOTHES, SPR.BX(from_x + f, SEA + 3, from_x + 3 + f, SEA + 3) + SPR.BX(to_x - 5 - f, SEA + 2, to_x - 2 - f, SEA + 2) > 0, "snow", 0)
+ENDSUB
+
+' A wave of fog thrown to one side.
+SUB Splash(x, y, size, way)
+    DIM k AS INTEGER
+    FOR k = 0 TO 3
+        SPR.FLAT(GEAR, SPR.OV(CLAMP(x + way * k * size * 0.5, 4, 59), MAX([y - SIN(k * 0.8 + 0.4) * size, 4]), 3 - k * 0.55, 2.5 - k * 0.45), "snow", 1 + (k MOD 2) + 1)
+    NEXT k
+ENDSUB
+
+' The shark without the fog, its middle moved by dx, dy. jaw opens the mouth,
+' lid 0 is wide awake and 1 asleep, wag swings the tail, bend the fin.
+SUB Shark(dx, dy, jaw, lid, wag, bend, lean, state$, chew)
+    DIM k AS INTEGER
+    SPRITE_KIT.ASIDE()
+    ' the tail fin, half of it already mist
+    SPR.ADD(BODY, SPR.RO([[14, 36], [8, 30 + wag], [3, 21 + wag], [11, 25 + wag], [17, 32], [13, 41], [7, 45 + wag * 0.5]]), "stone", 3, 2)
+    Fin(33, 23, bend)
+    ' the body; the upper jaw stays, the lower one falls
+    DIM m AS ARRAY = SPR.RO([[59, 33 - jaw * 0.35], [54, 26 - jaw * 0.35], [45, 21], [33, 20], [21, 26], [12, 34], [10, 38], [20, 46], [34, 51], [46, 48], [53, 41 + jaw * 0.2]])
+    IF jaw > 0 THEN
+        SPR.ADD(BODY, SPR.RO([[40, 42], [50, 40 + jaw * 0.5], [55, 40 + jaw], [53, 44 + jaw], [44, 49 + jaw * 0.4], [36, 50]]), "snow", 4, 2)
+    ENDIF
+    DIM t AS ARRAY = SPRITE_PLUME.ROUNDED(34, 33, 25, 14, 3.1, 1.5)
+    DIM inside AS ARRAY = SPRITE_PLUME.LAID(BODY, m, "stone", t, 0, 2, 5)
+    ' the white of the belly up to the snout
+    DIM belly AS ARRAY = inside * (py > 36 + 3 * SIN((px - 14) / 7) + (px < 24) * (24 - px) * 0.6 - (px > 50) * (px - 50) * 0.35)
+    SPR.FLAT(BODY, belly, "snow", 4)
+    SPR.FLAT(BODY, belly * (1 - SPRITE_KIT.SLID(inside, -2, -3)), "snow", 2)
+    ' streaks of mist drift along the back
+    FOR k = 0 TO 3
+        DIM sx AS DOUBLE = 18 + ((k * 9 + chew * 3) MOD 26)
+        SPR.FLAT(BODY, inside * SPR.BX(sx, 26 + k * 2.6, sx + 5 - k, 26 + k * 2.6), "stone", 5)
+    NEXT k
+    ' the rear comes apart in ribbons of mist
+    DIM frayed AS ARRAY = ZEROS(4096)
+    FOR k = 0 TO 8
+        DIM cut_x AS DOUBLE = [9, 14, 11, 18, 12, 21, 15, 23, 16][(k + chew * 2) MOD 9]
+        frayed = frayed + SPR.BX(0, 28 + k * 2 + (k MOD 3 = 1), cut_x, 28 + k * 2 + (k MOD 3 = 1))
+    NEXT k
+    SPR.CLEAR((frayed > 0) * (m + (px > 9) > 0) * (py > 28))
+    FOR k = 0 TO 3
+        DIM rib AS DOUBLE = 3 + ((k * 5 + chew * 2) MOD 7)
+        SPR.FLAT(BODY, SPR.BX(rib, 32 + k * 4, rib + 6 - k, 32 + k * 4), "stone", 4 - (k MOD 2))
+    NEXT k
+    ' gills
+    FOR k = 0 TO 2
+        SPR.FLAT(BODY, SPR.LI([[38 - k * 3, 31, 0.7], [36.6 - k * 3, 34, 0.7], [37.6 - k * 3, 37.4, 0.7]]), "stone", 1)
+    NEXT k
+    ' a small glow cap has grown on the back, nobody has told the shark
+    SPR.ART(GEAR, 42, 16, ["..333..", ".34453.", "3533443", "1111111", "...4...", "...4..."], "glow")
+    ' mouth
+    IF jaw > 0 THEN
+        DIM throat AS ARRAY = SPR.SH([[41, 41], [58, 36 - jaw * 0.3], [54, 40 + jaw], [46, 43 + jaw * 0.6]])
+        SPR.FLAT(FACE, throat, "red", 0)
+        SPR.FLAT(FACE, SPR.OV(48.5, 42 + jaw * 0.55, 4.6, 1 + jaw * 0.22) * throat, "pink", 3)
+        FOR k = 0 TO 4
+            IF k <> 2 THEN SPR.FLAT(FACE, SPR.SH([[43 + k * 3, 40.4 - k * (0.9 + jaw * 0.06)], [46 + k * 3, 39.6 - k * (0.9 + jaw * 0.06)], [44.8 + k * 3, 43.4 - k * (0.9 + jaw * 0.06)]]), "snow", 5)
+            IF k < 4 ANDALSO jaw > 4 THEN SPR.FLAT(FACE, SPR.SH([[46 + k * 2.4, 43.6 + jaw * 0.62], [48.6 + k * 2.4, 43 + jaw * 0.72], [47.4 + k * 2.4, 40 + jaw * 0.62]]), "snow", 5)
+        NEXT k
+    ELSE
+        ' the grin, one tooth is missing
+        SPR.FLAT(FACE, SPR.SH([[39.5, 36], [45, 40.6], [52, 39], [58, 35], [53, 42], [45, 44.4], [41, 41]]), "red", 0)
+        FOR k = 0 TO 4
+            IF k <> 1 THEN SPR.FLAT(FACE, SPR.SH([[42.6 + k * 2.8, 39.4 - ABS(k - 1) * 0.6 + (k = 0)], [45.4 + k * 2.8, 39.4 - ABS(k - 0.6) * 0.7 + 1], [44 + k * 2.8, 43 - k * 0.6]]), "snow", 5)
+        NEXT k
+    ENDIF
+    ' nostril and blush
+    SPR.DOT(FACE, 55, 31 - jaw * 0.3, "night", 1)
+    SPR.FLAT(FACE, SPR.OV(42.6, 35, 2, 1.1), "pink", 3)
+    ' the eye
+    SWITCH state$
+        CASE "tight"
+            SPR.ART(FACE, 45, 27, ["00...", "..00.", "...00", "..00.", "00..."], "night")
+        CASE "glad"
+            SPR.ART(FACE, 45, 28, [".000.", "0...0", "0...0"], "night")
+        CASE "asleep"
+            SPR.ART(FACE, 45, 30, ["0...0", ".000."], "night")
+        DEFAULT
+            SPR.FLAT(FACE, SPR.OV(47, 29.5, 4.9, 4.9), "night", 0)
+            SPR.FLAT(FACE, SPR.OV(47, 29.5, 3.9, 3.9), "snow", 5)
+            SPR.FLAT(FACE, SPR.OV(48.5, 30.5, 2.1, 2.6), "night", 0)
+            SPR.DOT(FACE, 48, 30, "snow", 5)
+            SPR.FLAT(FACE, SPR.OV(47, 29.5, 4.9, 4.9) * (py < 24.6 + lid * 9.8), "stone", 2)
+            SPR.FLAT(FACE, SPR.OV(47, 29.5, 4.9, 4.9) * (py = FLOOR(24.6 + lid * 9.8)), "night", 0)
+            IF state$ = "wild" THEN SPR.FLAT(FACE, SPR.LI([[43, 24, 0.9], [51, 27, 0.9]]), "stone", 0)
+            IF lid >= 1 THEN
+                SPR.FLAT(FACE, SPR.OV(47, 29.5, 4.9, 4.9), "stone", 3)
+                SPR.FLAT(FACE, SPR.OV(47, 29.5, 4.4, 4.4) * (py < 30), "stone", 2)
+                SPR.ART(FACE, 43, 31, ["0.......0", ".000.000.", "...000..."], "night")
+            ENDIF
+    ENDSWITCH
+    ' a stalk of grass to chew on while nothing happens
+    IF jaw = 0 ANDALSO state$ = "calm" THEN
+        DIM nod AS INTEGER = chew MOD 2
+        SPR.RAY(GEAR, 54, 39, 58, 38 - nod, "moss", 5)
+        SPR.RAY(GEAR, 58, 38 - nod, 60, 34 - nod, "moss", 5)
+        SPR.ART(GEAR, 59, 29 - nod, [".5.", "545", "454", ".4."], "moss")
+    ENDIF
+    SPRITE_KIT.BACK(dx, dy, lean, 46)
+ENDSUB
+
+' The near side fin lies on the fog like an arm on a counter.
+SUB SideFin(x, y, lift)
+    SPR.ADD(GEAR, SPR.RO([[x + 4, y - 3], [x + 1, y + 3], [x - 6, y + 7 - lift], [x - 13, y + 8 - lift * 1.6], [x - 8, y + 1 - lift * 0.6]]), "stone", 3, 2)
+ENDSUB
+
+SUB Draw(clip$, f)
+    DIM k AS INTEGER
+    DIM q AS ARRAY
+    DIM sea_only AS ARRAY = SPR.BX(0, SEA + 3, 63, 63)
+    SWITCH clip$
+        CASE "idle"
+            Shark(0, [0, 1, 1, 0][f], 0, [0.44, 0.44, 0.6, 1][f], [0, 1, 2, 1][f], [0, 0, 1, 1][f], 0, "calm", f)
+            SPR.CLEAR(sea_only)
+            Fog(f, 1, 62, 40, 1, 1)
+            SideFin(34, 46 + [0, 1, 1, 0][f], [0, 0, 3, 0][f])
+        CASE "move"
+            Shark([0, 1, 0, -1][f], [1, 0, 1, 2][f], 0, 0.3, [-4, 0, 4, 0][f], [2, 0, 2, 3][f], [0.03, 0, -0.03, 0][f], "calm", f)
+            SPR.CLEAR(sea_only)
+            Fog(f, 1, 62, 52, [3, 4, 3, 2][f], 1)
+            SideFin(34, 46, [0, 3, 5, 2][f])
+            Splash(55, 50, 4, 1)
+        CASE "attack"
+            q = [[-3, 6, 0, 0.5], [-4, 9, 0, 0.3], [2, -5, 9, 0], [2, 0, 0, 0.1], [1, 1, 0, 0.4]][f]
+            Shark(q[0], q[1], q[2], q[3], [2, 4, -4, -2, 0][f], [3, 5, -1, 3, 1][f], [0, -0.05, 0.12, 0.04, 0][f], IIF(f = 4, "calm", "wild"), f)
+            SPR.CLEAR(sea_only)
+            Fog(f, 1, 62, [30, 30, 26, 50, 44][f], [0, 2, 4, 4, 1][f], 1)
+            IF f = 2 THEN
+                Splash(22, 45, 11, -1)
+            ENDIF
+            IF f = 3 THEN Splash(52, 47, 9, 1)
+            IF f <> 2 THEN SideFin(33 + q[0], 46 + MIN([q[1], 2]), 0)
+        CASE "special"
+            ' dives, circles as a fin, and comes up where nobody looked
+            IF f = 0 THEN Shark(0, 13, 0, 0.2, 2, 0, -0.05, "wild", f)
+            IF f = 1 THEN Fin(20, 47, 1)
+            IF f = 2 THEN Fin(47, 48, 3)
+            IF f = 3 THEN Shark(0, -5, 9, 0, 3, -1, 0.2, "glad", f)
+            IF f = 4 THEN Shark(0, -1, 7, 0, 0, 2, 0.08, "glad", f)
+            IF f = 5 THEN Shark(0, 1, 0, 0.3, 1, 2, 0, "glad", f)
+            SPR.CLEAR(sea_only)
+            Fog(f, 1, 62, [40, 20, 46, 34, 40, 40][f], [3, 3, 3, 5, 2, 0][f], 1)
+            IF f = 0 THEN Splash(56, 49, 8, 1)
+            IF f = 2 THEN Splash(38, 48, 7, -1)
+            IF f = 3 THEN
+                Splash(46, 44, 13, 1)
+                Splash(18, 44, 13, -1)
+            ENDIF
+            IF f = 4 THEN Splash(56, 50, 7, 1)
+        CASE "hurt"
+            Shark([-1, 0][f], [3, 2][f], [4, 0][f], 0, [4, 1][f], [5, 3][f], [-0.12, -0.05][f], "tight", f)
+            ' the blow goes through and leaves holes of mist
+            SPR.CLEAR(SPR.ANYOF([SPR.OV(30, 34, 4 - f, 3.4 - f), SPR.OV(24, 29, 2, 1.7), SPR.OV(36, 41, 2.2 - f * 0.6, 1.8)]))
+            SPR.CLEAR(sea_only)
+            Fog(f, 1, 62, 30, 2, 1)
+            Splash(24, 30, 14 + f * 3, -1)
+        CASE "down"
+            ' tired out and happy: chin on the fog, tongue out, the fin falls over
+            Shark(0, [3, 5, 8, 9, 9][f], [4, 2, 0, 0, 0][f], 0, [3, 1, 0, 0, 0][f], [4, 8, 12, 14, 14][f], [-0.06, 0, 0, 0, 0][f], ["tight", "glad", "glad", "asleep", "asleep"][f], f)
+            IF f >= 2 THEN SPR.ADD(FACE, SPR.LI([[52, 49, 2], [55, 50, 2.3], [56, 53, 2.1]]), "pink", 3, 1)
+            SPR.CLEAR(SPR.BX(0, SEA + 6, 63, 63))
+            Fog(f, 1, 62, 20, [2, 2, 3, 3, 2][f], 1)
+            IF f >= 2 THEN SPR.ADD(FACE, SPR.LI([[52, 49, 2.2], [55, 50.4, 2.3], [56, 54 + (f MOD 2), 2.1]]), "pink", 3, 1)
+            IF f < 3 THEN Splash(14, 44, 9 - f * 2, -1)
+        CASE "fin"
+            ' alone for the map: it cuts the fog and draws a wake
+            DIM sx AS INTEGER = [0, 1, 0, -1][f]
+            Fin(33 + sx, 51 + [0, 1, 1, 0][f], [0, 1, 2, 1][f])
+            SPR.CLEAR(SPR.BX(0, 54, 63, 63))
+            FOR k = 0 TO 4
+                DIM wx AS DOUBLE = 11 + k * 7.6 + SIN(f * 1.57 + k) * 0.8
+                DIM r AS DOUBLE = [2.4, 3.2, 3.8, 4, 3][k]
+                SPR.FLAT(CLOTHES, SPR.OV(wx + sx, 56, r + 1.4, r * 0.8 + 0.4) * SPR.BX(1, 0, 62, GROUND), "snow", 0)
+                SPR.FLAT(CLOTHES, SPR.OV(wx + sx - 0.6, 55.4, r, r * 0.6) * SPR.BX(1, 0, 62, GROUND), "snow", 1)
+                SPR.FLAT(CLOTHES, SPR.OV(wx + sx - 1.4, 54.8, r * 0.6, r * 0.3), "snow", 2)
+            NEXT k
+            SPR.FLAT(CLOTHES, SPR.LI([[44 + sx, 53, 1.4], [49 + sx, 55, 1.8], [52 + sx, 58, 1]]), "snow", 2)
+            IF f MOD 2 = 0 THEN SPR.FLAT(GEAR, SPR.OV(50, 50 - f * 0.5, 1.4, 1.2), "snow", 2)
+    ENDSWITCH
+ENDSUB
+
+FUNC Frames(clip$) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM f AS INTEGER
+    FOR f = 0 TO counts{clip$} - 1
+        Draw(clip$, f)
+        SPR.CLEAR(SPR.BX(0, 0, 0, 63) + SPR.BX(63, 0, 63, 63))
+        PUSH(out, SPR.TAKEN())
+    NEXT f
+    RETURN out
+ENDFUNC
+
+SPR.OPEN(64, 64)
+SPR.FRESH()
+DIM clip$ AS STRING
+DIM one AS ARRAY
+DIM pictures AS ARRAY = []
+IF SPR.WORD$(1, "") = "look" THEN
+    FOR EACH clip$ IN SPLIT(SPR.WORD$(2, "idle"), ",")
+        FOR EACH one IN Frames(clip$)
+            PUSH(pictures, one)
+        NEXT one
+    NEXT clip$
+    SPR.LOOK(SPR.WORD$(5, "tmp/bunnies/spr_look_shark.png"), pictures, 64, 64, VAL(SPR.WORD$(3, "4")), VAL(SPR.WORD$(4, "4")), "moss", 1)
+ELSEIF SPR.WORD$(1, "") = "make" THEN
+    DIM clips AS ARRAY = []
+    FOR EACH clip$ IN order
+        FOR EACH one IN Frames(clip$)
+            PUSH(pictures, one)
+        NEXT one
+        DIM c AS MAP = SPR.CLIP(clip$, counts{clip$}, speeds{clip$}, clip$ = "idle" ORELSE clip$ = "move" ORELSE clip$ = "fin")
+        IF clip$ = "idle" THEN c{"times"} = [3, 2, 3, 1]
+        PUSH(clips, c)
+    NEXT clip$
+    SPR.SAVE(SPR.WORD$(2, "wasm/programs/bunnies") + "/foe_fogshark.png", 64, ["body", "clothes", "face", "tool"], pictures, clips)
+ELSE
+    PRINT "look <clips> [zoom] [per row] [picture]  or  make [folder]"
+ENDIF

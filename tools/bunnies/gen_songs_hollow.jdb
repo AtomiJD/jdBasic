@@ -1,0 +1,150 @@
+' The score of the owl's library and the short pieces of Whisper Wood.
+' In the library a clock counts the seconds and the note b stays, as in the wood.
+' The owl's motif still stops one step before the key note; only j_wood_saved
+' takes the last step. The choir of frogs sings one piece twice, first with
+' holes where the bass belongs, then with the bass.
+OPTION "EXPLICIT"
+EXPORT MODULE GEN_SONGS_HOLLOW
+
+EXPORT FUNC LIBRARY() AS MAP
+    DIM clock AS MAP = {"cl": "o-------o-------", "rim": "----o-------o---"}
+    RETURN {"id": "wood_library", "bpm": 60, "swing": 0, "key": 4, "scale": "Minor", "lufs": -19, _
+        "mix": {"reverb": [0.93, 0.38, 1, 0.55], "delay": ["1/4", 0.36, 0.38, TRUE], "master": 0.4}, _
+        "motifs": "owl: b3 b3 b3 c4 b3 g3 f#3 / Moehrchen: b4 b4 b4 a#4 b4 e5 g5 / Hasi: g4 e5 d5 c5 b4 / Vally on tiptoe: g4 a4 b4 g4, the d5 comes from the celesta / Baron: e3 b3 f3 e3", _
+        "tracks": [["Drum kit", 0.62, {"reverb": 0.3}], ["Plucked bass", 0.62, {"reverb": 0.15}], ["Night piano", 0.5, {"pan": 0.38, "reverb": 0.35}], _
+            ["Owl clarinet", 0.46, {"pan": 0.54, "reverb": 0.45, "delay": 0.16}], ["Harp", 0.52, {"pan": 0.28, "reverb": 0.35}], ["Celesta", 0.78, {"pan": 0.68, "reverb": 0.45, "delay": 0.26}], _
+            ["Staying note", 0.26, {"reverb": 0.5}], ["Star bell", 0.36, {"pan": 0.8, "reverb": 0.6, "delay": 0.35}]], _
+        "form": "clock 0, owl 1 2, shelves 3 4 5, heart 6, owl in the celesta 7 2, a glow 8, link 9", _
+        "patterns": [ _
+        {"name": "clock", "harm": "Em9:16 | Cmaj7:16", "0": clock, _
+            "1": "@76 e2:12 ~:4 | c3:12 ~:4", _
+            "2": "@72 ~:8 d4.g4.b4:8 | ~:8 e4.g4.b4:8", _
+            "5": "@88 b5:8 ~:4 g5:4 | b5:6 ~:2 e5:4 ~:4", _
+            "6": "@80 b3.b4:32"}, _
+        {"name": "owl 1", "harm": "Em9:16 | Am69:16", "0": clock, _
+            "1": "@80 e2:12 ~:4 | a2:12 ~:4", _
+            "2": "@74 d4.g4.b4:12 ~:4 | c4.f#4.b4:12 ~:4", _
+            "3": "@98 b3:6! ~:2 b3' b3' c4' ~ b3:4 | g3:4 f#3:8! ~:4", _
+            "5": "@78 ~:4 e5:2 g5:2 ~:4 b5:4 | ~:8 e5:2 a5:2 b5:4", _
+            "6": "@80 b4:32"}, _
+        {"name": "owl 2", "harm": "Cmaj7:16 | Fmaj7#11:16", "0": clock, _
+            "1": "@80 c3:12 ~:4 | f2:12 ~:4", _
+            "2": "@74 e4.g4.b4:12 ~:4 | a3.e4.b4:12 ~:4", _
+            "3": "@98 e4:6! ~:2 e4' e4' f4' ~ e4:4 | c4:4 b3:8! ~:4", _
+            "5": "@78 ~:4 g5:2 b5:2 ~:4 e5:4 | ~:8 a5:2 c6:2 b5:4", _
+            "6": "@80 b4:32"}, _
+        {"name": "shelf: Moehrchen", "harm": "Em:16 | C#m7b5:16", "0": clock, _
+            "1": "@76 e2:12 ~:4 | c#3:12 ~:4", _
+            "2": "@68 e4.g4.b4:12 ~:4 | e4.g4.b4:12 ~:4", _
+            "4": "@96 b4:2' b4:2' b4:2' a#4' b4' e5:4 g5:4 | ~:16", _
+            "5": "@84 ~:16 | ~:4 b5:2' b5:2' b5:2' a#5' b5' e6:4", _
+            "6": "@80 b4:32"}, _
+        {"name": "shelf: Hasi", "harm": "Cmaj7:16 | Am69:8 B7sus4:8", "0": clock, _
+            "1": "@76 c3:12 ~:4 | a2:6 ~:2 b2:6 ~:2", _
+            "2": "@68 e4.g4.b4:12 ~:4 | e4.f#4.b4:6 ~:2 a3.e4.b4:6 ~:2", _
+            "4": "@94 g4:4 e5:6! d5:2 c5:4 | b4:10 ~:6", _
+            "5": "@80 ~:12 g5:4 | ~:4 e5:4 ~:4 a5:4", _
+            "6": "@80 b3:32"}, _
+        {"name": "shelf: Vally on tiptoe", "harm": "G:16 | Em:16", "0": {"cl": "o-------o---------------o-------", "rim": "----o-----------------------o---", "bd": "--------------x---o.------------", "lt": "--------------X-----------------"}, _
+            "1": "@76 g2:8 ~:8 | ~:8 e2:8", _
+            "2": "@68 d4.g4.b4:12 ~:4 | ~:8 e4.g4.b4:8", _
+            "3": "@72 ~:16 | ~:12 b3' ~ g3:2", _
+            "4": "@66 g4:3 a4' b4:3 g4' ~:8 | ~:16", _
+            "5": "@84 b5:4? ~:12 | ~:4 d5:8 ~:4", _
+            "6": "@80 b3.b4:32"}, _
+        {"name": "her own heart", "harm": "E5:16 | Fmaj7#11:8 E5:8", "0": {"bd": "x.------x.------"}, _
+            "1": "@76 e2:14 ~:2 | f2:6 ~:2 e2:6 ~:2", _
+            "2": "@68 b3.e4.b4:12 ~:4 | a3.e4.b4:8 b3.e4.b4:8", _
+            "3": "@94 e3:8! b3:6 ~:2 | f3:8! e3:6 ~:2", _
+            "5": "@78 b5:8 ~:8 | a5:4 ~:4 b5:4 e5:4", _
+            "6": "@88 b3.b4:32"}, _
+        {"name": "owl in the celesta", "harm": "Em9:16 | Am69:16", "0": clock, _
+            "1": "@80 e2:12 ~:4 | a2:12 ~:4", _
+            "2": "@74 d4.g4.b4:12 ~:4 | c4.f#4.b4:12 ~:4", _
+            "3": "@70 ~:16 | ~:8 b3' b3' c4' ~ b3:4", _
+            "5": "@98 b5:6 ~:2 b5' b5' c6' ~ b5:4 | g5:4 f#5:8 ~:4", _
+            "6": "@80 b4:32", _
+            "7": "@70 ~:12 g5:4 | ~:16"}, _
+        {"name": "a glow", "harm": "Emaj7:16 | C#m7:16", "0": clock, _
+            "1": "@80 e2:12 ~:4 | c#3:12 ~:4", _
+            "2": "@76 e4.g#4.b4:12 ~:4 | e4.g#4.b4:12 ~:4", _
+            "3": "@98 g#3:4 e4:8! d#4:4 | c#4:4 b3:10! ~:2", _
+            "5": "@74 fig 71 0---2---3---4---", _
+            "6": "@74 b3.g#4.b4:32", _
+            "7": "@74 ~:12 e6:4 | ~:8 b5:4 e5:4"}, _
+        {"name": "link", "harm": "Am69:16 | B7sus4:8 B7:8", "0": clock, _
+            "1": "@76 a2:12 ~:4 | b2:12 ~:4", _
+            "2": "@72 e4.f#4.b4:12 ~:4 | a3.e4.b4:8 a3.d#4.b4:8", _
+            "3": "@86 b3:6 ~:6 b3:3? ~ | a3:8 f#3:6? ~:2", _
+            "5": "@78 b5:4 a5:4 f#5:4 e5:4 | b4:8 ~:4 a5:4", _
+            "6": "@80 b4:32"}], _
+        "order": [0, 1, 2, 3, 4, 5, 6, 7, 2, 8, 9]}
+ENDFUNC
+
+FUNC Piece(id$, lufs AS DOUBLE, motifs$, tracks AS ARRAY, patterns AS ARRAY, order AS ARRAY) AS MAP
+    RETURN {"id": id$, "bpm": 124, "swing": 0, "bar": 24, "key": 0, "scale": "Major", "lufs": lufs, "motifs": motifs$, "form": "once", "tracks": tracks, "patterns": patterns, "order": order, _
+        "mix": {"reverb": [0.88, 0.4, 1, 0.45], "delay": ["1/8.", 0.3, 0.35, TRUE], "master": 0.4}}
+ENDFUNC
+
+' The glow runs up, two birds of sound fly past, and the owl's motif goes to the
+' key note at last.
+EXPORT FUNC SAVED() AS MAP
+    RETURN Piece("j_wood_saved", -16.5, "the owl's motif in major, finished: g g g a g e d c", [["Drum kit", 0.5, {}], ["Plucked bass", 0.7, {}], ["Harp", 0.6, {"pan": 0.36, "reverb": 0.35}], _
+            ["Owl clarinet", 0.72, {"pan": 0.52, "reverb": 0.4}], ["Concertina", 0.4, {}], ["Mushroom glass", 0.62, {"pan": 0.68, "reverb": 0.5}], ["Staying note", 0.3, {"reverb": 0.5}], ["Tin whistle", 0.3, {"pan": 0.76, "reverb": 0.5}]], [ _
+        {"len": 24, "harm": "Cmaj9:24", _
+            "1": "@88 c3:22 ~:2", _
+            "2": "@84 e4.g4.b4:12 d4.g4.b4:12", _
+            "5": "@92 fig 60 0-1-2-3-4-5-6-7-89abcdef", _
+            "6": "@84 g3.g4:24", _
+            "7": "@84 ~:15 g5' b5' d6' ~ e6' d6' e6' ~:2"}, _
+        {"len": 24, "harm": "C:8 Fadd9:10 C/E:6", _
+            "1": "@88 c3:8 f2:10 e2:6", _
+            "2": "@84 e4.g4.c5:8 f4.g4.c5:10 e4.g4.c5:6", _
+            "3": "@106 g3:7! ~ g3:2' g3:2' a3:2' g3:4 e3:6", _
+            "5": "@74 ~:7 g5' e5' ~:9 g5:3 e5:3", _
+            "6": "@80 g4:24", _
+            "7": "@70 ~:3 d6' e6' g6' ~:18"}, _
+        {"len": 16, "harm": "G7sus4:5 C:11", _
+            "1": "@84 g2:5 c2:11", _
+            "2": "@80 f4.g4.c5:5 e4.g4.c5:11", _
+            "3": "@96 d3:5 c3:10? ~", _
+            "5": "@78 ~:5 c5:2 e5:2 g5:2 c6:5", _
+            "6": "@76 g3.g4:16"}], [0, 1, 2])
+ENDFUNC
+
+' Three frogs off the beat. Without the bass the cantor taps where he is missing
+' and the smallest frog ends on a question.
+FUNC Choir(id$, with_bass AS BOOLEAN) AS MAP
+    DIM rows AS ARRAY = [ _
+        {"len": 24, "harm": "C:12 F:12", "0": {"rim": "o-----o-----"}, _
+            "1": "@112 c3:4 ~:2 g2:4 ~:2 f2:4 ~:2 c3:4 ~:2", _
+            "3": "@100 ~:3 e4:2' ~ ~:3 e4' e4' g4' ~:3 a4:2' ~ ~:3 a4' a4' f4'", _
+            "4": "@96 ~:3 c4:2' ~ ~:3 c4' c4' e4' ~:3 f4:2' ~ ~:3 f4' f4' c4'", _
+            "7": "@96 ~:3 g3:2' ~ ~:3 g3' g3' c4' ~:3 c4:2' ~ ~:3 c4' c4' a3'"}, _
+        {"len": 24, "harm": "G7:18 C:6", "0": {"rim": "o-----o-----------------", "cl": IIF(with_bass, "------------------------", "------------x-x-x-------")}, _
+            "1": "@116 g2:4 ~:2 d3:4 ~:2 g2:2 a2:2 b2:2 c3:6", _
+            "3": "@100 ~:3 f4:2' ~ ~:3 f4' f4' d4' ~:6 g4:5! ~", _
+            "4": "@96 ~:3 d4:2' ~ ~:3 d4' d4' b3' ~:6 e4:5! ~", _
+            "7": "@96 ~:3 b3:2' ~ ~:3 b3' b3' g3' ~:6 c4:5! ~"}, _
+        {"len": 8, "harm": "C:8", _
+            "1": "@118 c3:2' ~:2 c2:4", _
+            "3": IIF(with_bass, "@104 g4:2' ~:2 c5:4", "@76 ~:4 b4' c#5:2 ~"), _
+            "4": IIF(with_bass, "@100 e4:2' ~:2 g4:4", "~:8"), _
+            "7": IIF(with_bass, "@100 c4:2' ~:2 e4:4", "~:8")}]
+    DIM row AS MAP = {}
+    IF NOT with_bass THEN
+        FOR EACH row IN rows
+            MAP.DELETE(row, "1")
+        NEXT row
+    ENDIF
+    RETURN Piece(id$, IIF(with_bass, -17, -18), "three frogs off the beat, the bass on it", [["Drum kit", 0.6, {"reverb": 0.2}], ["Snoring bass", 0.46, {"pan": 0.5, "reverb": 0.15}], ["Harp", 0.5, {}], _
+        ["Frog choir", 0.62, {"pan": 0.68, "reverb": 0.3}], ["Frog choir", 0.6, {"pan": 0.5, "reverb": 0.3}], ["Celesta", 0.5, {}], ["Staying note", 0.3, {}], ["Frog choir", 0.6, {"pan": 0.32, "reverb": 0.3}]], rows, [0, 1, 2])
+ENDFUNC
+
+EXPORT FUNC CHOIRHOLE() AS MAP
+    RETURN Choir("j_choir", FALSE)
+ENDFUNC
+
+EXPORT FUNC CHOIRFULL() AS MAP
+    RETURN Choir("j_choir_bass", TRUE)
+ENDFUNC

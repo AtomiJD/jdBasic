@@ -5,6 +5,7 @@ OPTION "EXPLICIT"
 IMPORT BUNNY_CORE
 IMPORT BUNNY_RULES
 IMPORT BUNNY_SOUND
+IMPORT BUNNY_WEATHER
 EXPORT MODULE BUNNY_WORLD
 
 CONST TILE = 16
@@ -41,11 +42,18 @@ DIM pic_grey_above = -1
 DIM moving_layers = []
 DIM shown = []
 DIM anim_ms = -1000
+DIM anim_ids = []
+DIM anim_base = []
+DIM anim_pos = []
+DIM anim_len = []
+DIM anim_fps = []
+DIM layer_at = []                ' of each moving layer: [column, row, ms it was laid, seen]
 DIM roof_cells = []
 DIM roofs = []                   ' [image, x, y, w, h, alpha]
 DIM ground_name = []             ' step sound of a tile
 DIM greys = []
 DIM lights = []
+DIM caps = []                    ' the mushrooms that answer to steps
 DIM sounds = []
 DIM trail = []
 DIM glow_img = -1
@@ -53,6 +61,7 @@ DIM cloud_img = -1
 DIM air = {}
 DIM dust = []                    ' small clouds at the feet
 DIM pushing = 0
+DIM sun_shift = 0                ' how far the shadows reach to the side
 DIM step_ms = 0
 
 EXPORT SUB SETWORLD(content)
@@ -124,11 +133,12 @@ SUB FreePictures()
     NEXT one
     greys = []
     shelf_spots = {}
-    live_view$ = ""
+    layer_at = []
     IF map_pic >= 0 THEN GFX.FREEIMAGE(map_pic)
     map_pic = -1
     swaps = []
     roofs = []
+    near_roofs = []
     pic_under = -1
     pic_over = -1
     pic_above = -1
@@ -158,6 +168,23 @@ SUB Bake()
             moves[t] = 1
         NEXT t
     NEXT a
+    ' Every moving tile with its place in its own row of pictures, as columns.
+    anim_ids = []
+    anim_base = []
+    anim_pos = []
+    anim_len = []
+    anim_fps = []
+    FOR EACH a IN m{"anims"} ?? []
+        DIM row_len = LEN(a{"tiles"})
+        DIM row_at = LEN(anim_ids)
+        FOR t = 0 TO row_len - 1
+            PUSH(anim_ids, a{"tiles"}[t])
+            PUSH(anim_base, row_at)
+            PUSH(anim_pos, t)
+            PUSH(anim_len, row_len)
+            PUSH(anim_fps, a{"fps"})
+        NEXT t
+    NEXT a
     tiles_img = GFX.LOADIMAGE(BUNNY_CORE.FIND$(m{"tileset"}))
     IF MAP.EXISTS(here, "grey") ANDALSO BUNNY_CORE.THERE(here{"grey"}) ANDALSO LEN(greys) > 0 THEN grey_img = GFX.LOADIMAGE(BUNNY_CORE.FIND$(here{"grey"}))
     moving_layers = []
@@ -173,7 +200,7 @@ SUB Bake()
         DIM data = l{"data"}
         DIM alpha = LayerAlpha(l)
         IF l{"name"} = "roof" THEN
-            BakeRoofs(data)
+            BakeRoofs(data, PieceCells(data))
             IF grey_img >= 0 THEN BakeLayer(pic_grey_above, grey_img, data, 255)
         ELSEIF alpha > 0 ANDALSO l{"name"} <> "solid" THEN
             IF l{"above"} ?? FALSE THEN
@@ -192,9 +219,19 @@ SUB Bake()
     GFX.TARGET BUNNY_CORE.VIEWIMAGE()
 ENDSUB
 
-' Each connected roof becomes a picture of its own, so it can fade alone.
-SUB BakeRoofs(data)
-    DIM labels = Labelled(IIF(data > 0, 1, 0))
+' A layer "pieces" says by its numbers which cells of a roof belong together;
+' without it everything that touches is one piece.
+FUNC PieceCells(data)
+    DIM l = NONE
+    FOR EACH l IN m{"layers"}
+        IF l{"name"} = "pieces" THEN RETURN l{"data"} * IIF(data > 0, 1, 0)
+    NEXT l
+    RETURN IIF(data > 0, 1, 0)
+ENDFUNC
+
+' Each piece of a roof becomes a picture of its own, so it can fade alone.
+SUB BakeRoofs(data, pieces)
+    DIM labels = Labelled(pieces)
     DIM k = 0
     roof_cells = labels
     FOR k = 1 TO MAX(labels)
@@ -208,7 +245,7 @@ SUB BakeRoofs(data)
     NEXT k
 ENDSUB
 
-' Numbers the connected areas of a grid of 0 and 1.
+' Numbers the areas of a grid that touch and hold the same number; 0 is none.
 FUNC Labelled(grid)
     DIM out = ZEROS([rows_n, cols_n])
     DIM r = 0
@@ -217,7 +254,7 @@ FUNC Labelled(grid)
     DIM d = NONE
     FOR r = 0 TO rows_n - 1
         FOR c = 0 TO cols_n - 1
-            IF grid[r][c] = 1 ANDALSO out[r][c] = 0 THEN
+            IF grid[r][c] > 0 ANDALSO out[r][c] = 0 THEN
                 n = n + 1
                 DIM todo = [[r, c]]
                 DIM at = 0
@@ -229,7 +266,7 @@ FUNC Labelled(grid)
                         DIM rr = cell[0] + d[0]
                         DIM cc = cell[1] + d[1]
                         IF rr >= 0 ANDALSO cc >= 0 ANDALSO rr < rows_n ANDALSO cc < cols_n THEN
-                            IF grid[rr][cc] = 1 ANDALSO out[rr][cc] = 0 THEN
+                            IF grid[rr][cc] = grid[r][c] ANDALSO out[rr][cc] = 0 THEN
                                 out[rr][cc] = n
                                 PUSH(todo, [rr, cc])
                             ENDIF
@@ -271,8 +308,6 @@ DIM swaps = []
 DIM map_pic = -1
 DIM map_pic_sign$ = ""
 DIM shelf_spots = {}
-DIM live_view$ = ""            ' the cells and the moment the moving tiles were laid for
-DIM live_shown = []
 
 SUB MakeSwaps()
     DIM o = NONE
@@ -409,6 +444,7 @@ EXPORT SUB OPENMAP(name$, at$)
         SortObjects
         greys = []
         lights = []
+        caps = []
         sounds = []
         FOR EACH o IN m{"objects"} ?? []
             IF Props(o){"type"} = "grey" THEN PUSH(greys, {"id": Props(o){"id"}, "x": o{"x"}, "y": o{"y"}, "w": o{"w"}, "h": o{"h"}, "ring": -1, "cx": 0, "cy": 0, "cuts": {}})
@@ -434,6 +470,10 @@ EXPORT SUB OPENMAP(name$, at$)
         IF a{"kind"} = "hero" THEN k = BUNNY_CORE.SHEET(REPLACE$(a{"sheet"}, "_walk", "_act")){"w"}
     NEXT a
     MakeAir
+    BUNNY_WEATHER.OPENWEATHER(here{"climate"} ?? "", dry_spots)
+    prints = []
+    shadow = NONE
+    wave_ms = -1
     LOOKAT = NONE
     dust = []
     MoveCamera(1)
@@ -475,15 +515,74 @@ SUB FindWalls()
             ENDIF
         NEXT word$
     NEXT g
+    FindGround(named)
 ENDSUB
+
+DIM GRASSY = 0
+DIM WATERY = 1
+DIM EARTHY = 2
+DIM ground_kind = []             ' of each cell, row by row
+DIM dry_spots = []               ' where a puddle can lie
+DIM water_n = 0
+
+' Which cells are water and which are bare earth or stone, by the names of the
+' terrains; the uppermost of the layers under the figures counts.
+SUB FindGround(named)
+    DIM of_tile = ZEROS(5000)
+    DIM g = NONE
+    DIM word$ = ""
+    DIM l = NONE
+    DIM k = 0
+    FOR EACH g IN named
+        DIM kind = -1
+        FOR EACH word$ IN W{"ground"}{"water"}
+            IF INSTR(LCASE$(g{"name"}), word$) >= 0 THEN kind = WATERY
+        NEXT word$
+        FOR EACH word$ IN W{"ground"}{"earth"}
+            IF INSTR(LCASE$(g{"name"}), word$) >= 0 THEN kind = EARTHY
+        NEXT word$
+        IF kind >= 0 THEN of_tile[IOTA(g{"count"} ?? 1, g{"first"})] = kind
+    NEXT g
+    DIM grid = ZEROS([rows_n, cols_n])
+    DIM free = ONES([rows_n, cols_n])
+    FOR EACH l IN m{"layers"}
+        IF l{"name"} = "ground" ORELSE l{"name"} = "detail" THEN
+            DIM here_kind = of_tile[l{"data"}]
+            grid = IIF(here_kind > 0, here_kind, grid)
+        ELSEIF l{"name"} <> "solid" ANDALSO l{"name"} <> "pieces" THEN
+            free = free * IIF(l{"data"} > 0, 0, 1)
+        ENDIF
+    NEXT l
+    ' A bridge or a stone over the water is no water.
+    grid = IIF(grid = WATERY, grid * free, grid)
+    ground_kind = FLATTEN(grid)
+    water_n = SUM(IIF(ground_kind = WATERY, 1, 0))
+    DIM dry = IIF(grid = EARTHY, 1, 0) * free * IIF(walls > 0, 0, 1)
+    DIM inner = dry * SHIFT(dry, [1, 0]) * SHIFT(dry, [-1, 0]) * SHIFT(dry, [0, 1]) * SHIFT(dry, [0, -1])
+    dry_spots = []
+    DIM flat = FLATTEN(inner)
+    FOR k = 0 TO LEN(flat) - 1
+        IF flat[k] > 0 THEN PUSH(dry_spots, [(k MOD cols_n) * TILE + 8, INT(k / cols_n) * TILE + 8])
+    NEXT k
+ENDSUB
+
+FUNC GroundAt(x, y)
+    IF x < 0 ORELSE y < 0 ORELSE x >= cols_n * TILE ORELSE y >= rows_n * TILE THEN RETURN GRASSY
+    RETURN ground_kind[INT(y / TILE) * cols_n + INT(x / TILE)]
+ENDFUNC
 
 SUB MakeActors(at$)
     DIM o = NONE
     DIM h = NONE
     DIM k = 0
     ACTORS = []
+    looked_at = [-9999, -9999, -9999]
+    roof_under = -1
+    near_actors = NONE
     lights = []
+    caps = []
     sounds = []
+    BUNNY_RULES.S{"flags"}{"followers"} = 0
     TOUCHED = NONE
     FOR EACH o IN m{"objects"} ?? []
         MakeOne(o)
@@ -505,7 +604,7 @@ SUB MakeActors(at$)
     DIM r = CLAMP(INT(free[1] / TILE), 0, rows_n - 1)
     DIM box = BoxOf(parts, parts[r][c])
     view_box = [box[0] * TILE, box[1] * TILE, box[2] * TILE, box[3] * TILE]
-    spot_info = W{"places"}{at$} ?? {}
+    spot_info = W{"places"}{map_name$ + "/" + at$} ?? W{"places"}{at$} ?? {}
     IF MAP.EXISTS(spot_info, "sound") THEN BUNNY_SOUND.SFX(spot_info{"sound"}, 0.5, 1)
 ENDSUB
 
@@ -518,6 +617,15 @@ EXPORT FUNC LOOKOF$(id$)
     RETURN id$
 ENDFUNC
 
+' What a person does all the time once a condition holds, "" for the usual.
+FUNC ClipFor$(id$)
+    DIM one = NONE
+    FOR EACH one IN (W{"clips"} ?? {}){id$} ?? []
+        IF BUNNY_RULES.HOLDS(one[0]) THEN RETURN one[1]
+    NEXT one
+    RETURN ""
+ENDFUNC
+
 SUB MakeOne(o)
     DIM p = Props(o)
     DIM id$ = p{"id"} ?? ""
@@ -528,15 +636,37 @@ SUB MakeOne(o)
     SWITCH p{"type"} ?? ""
         CASE "person"
             IF NOT ISNONE(BUNNY_RULES.MEMBER(id$)) THEN EXITSUB
+            ' Persons move on with the story; the place "" means that they left.
+            DIM stand = NONE
+            FOR EACH stand IN (here{"stands"} ?? {}){id$} ?? []
+                IF BUNNY_RULES.HOLDS(stand[0]) THEN
+                    IF stand[1] = "" THEN EXITSUB
+                    mid_x = MAPOBJECT(stand[1]){"x"}
+                    foot_y = MAPOBJECT(stand[1]){"y"}
+                    EXITFOR
+                ENDIF
+            NEXT stand
             a = NewActor(o{"name"}, "person", id$, IIF(MAP.EXISTS(BUNNY_RULES.D{"heroes"}, id$), "hero_" + id$ + "_walk", "npc_" + LOOKOF$(id$)), mid_x, foot_y)
             a{"face"} = p{"face"} ?? "down"
             a{"solid"} = TRUE
+            a{"clip"} = ClipFor$(id$)
             IF (p{"path"} ?? "") <> "" THEN a{"path"} = SPLIT(p{"path"}, " ")
         CASE "animal"
+            ' An animal may have places of its own for the hours of the day.
+            DIM spot = NONE
+            FOR EACH spot IN (here{"haunts"} ?? {}){o{"name"}} ?? []
+                IF BUNNY_RULES.HOURNOW() >= spot[0] THEN
+                    mid_x = spot[1]
+                    foot_y = spot[2]
+                ENDIF
+            NEXT spot
             a = NewActor(o{"name"}, "animal", id$, "animal_" + id$, mid_x, foot_y)
         CASE "foe"
             IF (BUNNY_RULES.S{"taken"}{map_name$ + "/" + o{"name"}} ?? -1) = BUNNY_RULES.S{"day"} THEN EXITSUB
+            ' Some there is only one of.
+            IF (BUNNY_RULES.D{"foes"}{id$}{"once"} ?? FALSE) ANDALSO (BUNNY_RULES.S{"beaten"}{id$} ?? 0) > 0 THEN EXITSUB
             a = NewActor(o{"name"}, "foe", id$, "foe_" + id$, mid_x, foot_y)
+            a{"asleep"} = (p{"sleep"} ?? 0) = 1
         CASE "chest"
             a = NewActor(o{"name"}, "chest", id$, "prop_chest", mid_x, foot_y)
             a{"clip"} = IIF(Taken(o{"name"}), "open", "idle")
@@ -545,11 +675,19 @@ SUB MakeOne(o)
             a = NewActor(o{"name"}, "prop", id$, "prop_" + id$, mid_x, foot_y)
             a{"front"} = (p{"front"} ?? 0) = 1
             a{"clip"} = p{"clip"} ?? "idle"
+            IF id$ = "bouncecap" ORELSE id$ = "glowcap" THEN PUSH(caps, a)
+            IF id$ = "glowcap" ANDALSO MAP.EXISTS(here, "glows") THEN
+                ' From some moment on the caps of a map glow all the time.
+                IF BUNNY_RULES.HOLDS(here{"glows"}) THEN
+                    a{"clip"} = "on"
+                    a{"lit"} = 1E15
+                ENDIF
+            ENDIF
         CASE "push"
             a = NewActor(o{"name"}, "push", id$, "", mid_x, foot_y)
             a{"solid"} = TRUE
         CASE "light"
-            PUSH(lights, {"x": o{"x"}, "y": o{"y"}, "color": p{"color"} ?? "warm", "size": p{"size"} ?? 90, "flicker": p{"flicker"} ?? 0, "night": p{"night"} ?? 0})
+            PUSH(lights, {"x": o{"x"}, "y": o{"y"}, "color": p{"color"} ?? "warm", "size": p{"size"} ?? 90, "flicker": p{"flicker"} ?? 0, "breathe": p{"breathe"} ?? 0, "night": p{"night"} ?? 0, "moths": p{"moths"} ?? 0, "mirror": p{"mirror"} ?? 0})
         CASE "sound"
             PUSH(sounds, {"id": id$, "x": o{"x"}, "y": o{"y"}, "size": p{"size"} ?? 160})
     ENDSWITCH
@@ -646,7 +784,178 @@ EXPORT SUB TURNTO(a, x, y)
     a{"face"} = FaceOf$(x - a{"x"}, y - a{"y"})
 ENDSUB
 
+DIM hop = NONE                   ' a jump from a cap: [x, y, goal x, goal y, ms, length in ms]
+DIM hop_ready = TRUE
+
+EXPORT FUNC HOPPING() AS BOOLEAN
+    RETURN NOT ISNONE(hop)
+ENDFUNC
+
+' A cap that bounces throws the player to the place it names.
+SUB HopFrom(cap)
+    DIM o = MAPOBJECT(cap{"props"}{"to"})
+    IF ISNONE(o) THEN THROW "a cap leads to no place: " + cap{"props"}{"to"}
+    DIM goal = [o{"x"} + (o{"w"} ?? 0) / 2, o{"y"} + (o{"h"} ?? 0)]
+    hop = [PLAYER{"x"}, PLAYER{"y"}, goal[0], goal[1], BUNNY_CORE.NOW_MS, W{"caps"}{"hop_ms"}]
+    hop_ready = FALSE
+    cap{"clip"} = "on"
+    cap{"lit"} = BUNNY_CORE.NOW_MS + 500
+    BUNNY_SOUND.SFX("bounce", 0.5, 0.9)
+ENDSUB
+
+SUB Fly()
+    DIM share = MIN([1, (BUNNY_CORE.NOW_MS - hop[4]) / hop[5]])
+    DIM p = PLAYER
+    p{"x"} = LERP(hop[0], hop[2], share)
+    p{"y"} = LERP(hop[1], hop[3], share)
+    p{"lift"} = SIN(share * MATH.PI) * W{"caps"}{"high"}
+    p{"moving"} = TRUE
+    PUSH(trail, [p{"x"}, p{"y"}, p{"face"}, p{"lift"}])
+    IF share >= 1 THEN
+        p{"lift"} = 0
+        hop = NONE
+        PUSH(dust, [p{"x"}, p{"y"}, BUNNY_CORE.NOW_MS, W{"ground"}{"dust"}[0]])
+    ENDIF
+ENDSUB
+
+' Caps answer to steps: some bounce, others glow for a while.
+SUB FeelCaps()
+    DIM a = NONE
+    DIM p = PLAYER
+    DIM on_one = FALSE
+    IF FROZEN ORELSE HOPPING() THEN EXITSUB
+    FOR EACH a IN caps
+        DIM far = ABS(a{"x"} - p{"x"}) + ABS(a{"y"} - p{"y"}) * 1.4
+        IF a{"id"} = "bouncecap" THEN
+            IF far < W{"caps"}{"touch"} THEN
+                on_one = TRUE
+                IF hop_ready THEN
+                    HopFrom(a)
+                    EXITSUB
+                ENDIF
+            ENDIF
+        ELSEIF far < W{"caps"}{"near"} THEN
+            IF a{"clip"} <> "on" THEN BUNNY_SOUND.SFX("glow_on", CLAMP(0.5 + (a{"x"} - p{"x"}) / 400, 0, 1), 0.5)
+            a{"clip"} = "on"
+            a{"lit"} = MAX([a{"lit"} ?? 0, BUNNY_CORE.NOW_MS + W{"caps"}{"glow_ms"}])
+        ENDIF
+        IF a{"clip"} = "on" ANDALSO BUNNY_CORE.NOW_MS > (a{"lit"} ?? 0) THEN a{"clip"} = "idle"
+    NEXT a
+    IF NOT on_one THEN hop_ready = TRUE
+ENDSUB
+
+DIM wave_ms = -1                 ' when the glow began to run from cap to cap
+
+' All glow caps light up in turn, the nearest first.
+EXPORT SUB GLOWALL()
+    DIM a = NONE
+    wave_ms = BUNNY_CORE.NOW_MS
+    FOR EACH a IN caps
+        a{"turn"} = MIN([W{"caps"}{"wave_ms"} * 0.9, SQR((a{"x"} - PLAYER{"x"}) ^ 2 + (a{"y"} - PLAYER{"y"}) ^ 2) * W{"caps"}{"wave"}])
+    NEXT a
+ENDSUB
+
+EXPORT FUNC GLOWING() AS BOOLEAN
+    RETURN wave_ms >= 0 ANDALSO BUNNY_CORE.NOW_MS - wave_ms < W{"caps"}{"wave_ms"}
+ENDFUNC
+
+SUB RunGlow()
+    DIM a = NONE
+    IF wave_ms < 0 THEN EXITSUB
+    FOR EACH a IN caps
+        IF a{"id"} = "glowcap" ANDALSO MAP.EXISTS(a, "turn") THEN
+            IF BUNNY_CORE.NOW_MS - wave_ms > a{"turn"} THEN
+                MAP.DELETE(a, "turn")
+                a{"clip"} = "on"
+                a{"lit"} = 1E15
+                IF InView(a{"x"}, a{"y"}) THEN BUNNY_SOUND.SFX("glow_on", 0.5, 0.6)
+            ENDIF
+        ENDIF
+    NEXT a
+    IF NOT GLOWING() THEN wave_ms = -1
+ENDSUB
+
+' ---- the shadow from above ----
+
+DIM shadow_img = -1
+DIM shadow = NONE                ' the pass that is going on: [x of its middle, y, ms, seen]
+DIM shadow_next = 0
+
+' Under a cap or a crown nobody is seen from above.
+EXPORT FUNC HIDDENHERE() AS BOOLEAN
+    DIM a = NONE
+    FOR EACH a IN caps
+        IF ABS(a{"x"} - PLAYER{"x"}) + ABS(a{"y"} - PLAYER{"y"}) * 1.4 < here{"shadow"}{"hide"} THEN RETURN TRUE
+    NEXT a
+    IF LEN(roof_cells) = 0 THEN RETURN FALSE
+    RETURN roof_cells[CLAMP(INT((PLAYER{"y"} - 6) / TILE), 0, rows_n - 1)][CLAMP(INT(PLAYER{"x"} / TILE), 0, cols_n - 1)] > 0
+ENDFUNC
+
+EXPORT FUNC SHADOWNOW()
+    RETURN shadow
+ENDFUNC
+
+' A call, then a shadow crosses the place where the player was. Whom it finds in
+' the open, for them it wakes the sleepers round about.
+SUB PassShadow()
+    DIM rule = here{"shadow"} ?? NONE
+    DIM now = BUNNY_CORE.NOW_MS
+    DIM a = NONE
+    IF ISNONE(rule) ORELSE FROZEN THEN EXITSUB
+    IF ISNONE(shadow) THEN
+        IF NOT INAREA(rule{"area"}) ORELSE BUNNY_RULES.HOLDS(rule{"until"}) THEN
+            shadow_next = now + rule{"first"}
+        ELSEIF now > shadow_next THEN
+            shadow = [PLAYER{"x"}, PLAYER{"y"}, now, FALSE]
+            BUNNY_SOUND.SFX(rule{"call"}, 0.2, 0.8)
+        ENDIF
+        EXITSUB
+    ENDIF
+    DIM share = (now - shadow[2]) / rule{"ms"}
+    IF share >= 1 THEN
+        shadow = NONE
+        shadow_next = now + rule{"every"}[0] + RND() * (rule{"every"}[1] - rule{"every"}[0])
+    ELSEIF share > 0.5 ANDALSO NOT shadow[3] THEN
+        shadow[3] = TRUE
+        IF HIDDENHERE() THEN
+            BUNNY_SOUND.SFX("flutter", 0.8, 0.6)
+        ELSE
+            BUNNY_RULES.S{"flags"}{"shadow_seen"} = (BUNNY_RULES.S{"flags"}{"shadow_seen"} ?? 0) + 1
+            SHOWEMOTE(PLAYER, "alert")
+            BUNNY_SOUND.SFX("owl_roar", 0.5, 0.5)
+            FOR EACH a IN ACTORS
+                IF a{"kind"} = "foe" ANDALSO (a{"asleep"} ?? FALSE) ANDALSO ABS(a{"x"} - PLAYER{"x"}) + ABS(a{"y"} - PLAYER{"y"}) < rule{"wakes"} THEN WakeUp(a)
+            NEXT a
+        ENDIF
+    ENDIF
+ENDSUB
+
+SUB DrawShadow(cam_x, cam_y)
+    DIM k = 0
+    IF ISNONE(shadow) THEN EXITSUB
+    IF shadow_img < 0 THEN
+        shadow_img = GFX.NEWTARGET(240, 110, FALSE)
+        GFX.TARGET shadow_img, TRUE
+        ELLIPSE 120, 58, 24, 40, TRUE, 10, 10, 34
+        ELLIPSE 120, 22, 19, 15, TRUE, 10, 10, 34
+        FOR k = 0 TO 5
+            ELLIPSE 98 - k * 15, 46 + k * k, 22, 20 - k * 2, TRUE, 10, 10, 34
+            ELLIPSE 142 + k * 15, 46 + k * k, 22, 20 - k * 2, TRUE, 10, 10, 34
+        NEXT k
+        GFX.TARGET BUNNY_CORE.VIEWIMAGE()
+    ENDIF
+    DIM share = (BUNNY_CORE.NOW_MS - shadow[2]) / here{"shadow"}{"ms"}
+    DIM x = shadow[0] + (share - 0.5) * 1000 - cam_x
+    DIM y = shadow[1] - cam_y + SIN(share * MATH.PI * 3) * 14
+    DIM beat = 46 + SIN(BUNNY_CORE.NOW_MS / 210) * 9
+    GFX.DRAWQUAD(shadow_img, [x - 120, x + 120, x + 120, x - 120], [y - beat, y - beat, y + beat, y + beat], 120, "BLEND", 1)
+ENDSUB
+
 SUB WalkPlayer()
+    IF HOPPING() THEN
+        Fly
+        EXITSUB
+    ENDIF
     DIM dx = IIF(BUNNY_CORE.HELD("right"), 1, 0) - IIF(BUNNY_CORE.HELD("left"), 1, 0)
     DIM dy = IIF(BUNNY_CORE.HELD("down"), 1, 0) - IIF(BUNNY_CORE.HELD("up"), 1, 0)
     StepPlayer(dx, dy, BUNNY_CORE.HELD("run"))
@@ -685,15 +994,53 @@ EXPORT SUB StepPlayer(dx, dy, fast)
     ENDIF
     PushCrate(hit_one, dx, dy)
     IF old_x <> p{"x"} ORELSE old_y <> p{"y"} THEN
-        PUSH(trail, [p{"x"}, p{"y"}, p{"face"}])
+        PUSH(trail, [p{"x"}, p{"y"}, p{"face"}, 0])
         IF LEN(trail) > 120 THEN trail = DROP(LEN(trail) - 90, trail)
         step_ms = step_ms + SPENTNOW() * 1000
         IF step_ms > IIF(fast, 210, 310) THEN
             step_ms = 0
             BUNNY_SOUND.SFX(GroundSound$(p{"x"}, p{"y"}), 0.5, 0.5)
-            PUSH(dust, [p{"x"} - dx * 4, p{"y"}, BUNNY_CORE.NOW_MS])
+            StepOn(p, dx, dy)
         ENDIF
     ENDIF
+ENDSUB
+
+DIM prints = []                  ' footprints: [x, y, ms, wet, sideways]
+DIM rings_out = []               ' rings on water: [x, y, ms]
+DIM wet_steps = 0
+DIM left_foot = FALSE
+
+' What a step leaves behind: dust of the colour of the ground, a print on earth,
+' rings in the water, and wet prints for a while after it.
+SUB StepOn(p, dx, dy)
+    DIM kind = GroundAt(p{"x"}, p{"y"} - 1)
+    DIM side = IIF(left_foot, 2, -2)
+    left_foot = NOT left_foot
+    IF kind = WATERY THEN
+        wet_steps = 14
+        PUSH(rings_out, [p{"x"}, p{"y"}, BUNNY_CORE.NOW_MS])
+        EXITSUB
+    ENDIF
+    IF wet_steps > 0 THEN wet_steps = wet_steps - 1
+    IF BUNNY_WEATHER.WETNESS() < 0.3 ANDALSO wet_steps = 0 THEN PUSH(dust, [p{"x"} - dx * 4, p{"y"}, BUNNY_CORE.NOW_MS, W{"ground"}{"dust"}[kind]])
+    IF kind = EARTHY ORELSE wet_steps > 0 THEN
+        PUSH(prints, [p{"x"} + IIF(dx = 0, side, 0), p{"y"} - 2 + IIF(dx = 0, 0, side * 0.5), BUNNY_CORE.NOW_MS, IIF(wet_steps > 0, 1, 0)])
+        IF LEN(prints) > 48 THEN prints = DROP(1, prints)
+    ENDIF
+ENDSUB
+
+SUB DrawPrints(cam_x, cam_y)
+    DIM p = NONE
+    DIM life = W{"ground"}{"print_ms"}
+    IF LEN(prints) = 0 THEN EXITSUB
+    IF BUNNY_CORE.NOW_MS - prints[0][2] > life THEN
+        prints = DROP(1, prints)
+        EXITSUB
+    ENDIF
+    FOR EACH p IN prints
+        DIM left_over = 1 - (BUNNY_CORE.NOW_MS - p[2]) / life
+        IF left_over > 0 THEN BUNNY_CORE.GLASS(INT(p[0] - cam_x) - 1, INT(p[1] - cam_y), 2, 2, IIF(p[3] = 1, [40, 60, 100], [70, 44, 40]), 110 * left_over)
+    NEXT p
 ENDSUB
 
 ' At a corner the walk slips round it.
@@ -804,7 +1151,7 @@ ENDFUNC
 SUB MoveOthers()
     DIM a = NONE
     DIM p = PLAYER
-    FOR EACH a IN ACTORS
+    FOR EACH a IN Around()
         SWITCH a{"kind"}
             CASE "hero"
                 IF a{"rank"} > 0 THEN Follow(a, a{"rank"} * W{"walk"}{"follow"})
@@ -813,12 +1160,24 @@ SUB MoveOthers()
                     IF GoOn(a, a{"speed"}) ANDALSO PLATES()[0] > 0 THEN BUNNY_SOUND.SFX("plate", 0.5, 0.6)
                 ENDIF
             CASE "person"
-                IF NOT ISNONE(a{"goal"}) THEN
+                IF a{"follows"} ?? FALSE THEN
+                    Follow(a, (LEN(BUNNY_RULES.S{"party"}) + a{"order"}) * W{"walk"}{"follow"})
+                ELSEIF NOT ISNONE(a{"goal"}) THEN
                     IF GoOn(a, a{"speed"}) THEN a{"wait"} = BUNNY_CORE.NOW_MS + 1500 + RND() * 4000
                 ELSEIF LEN(a{"path"}) > 0 ANDALSO NOT FROZEN ANDALSO BUNNY_CORE.NOW_MS > a{"wait"} THEN
                     DIM next_spot = MAPOBJECT(a{"path"}[a{"at"} MOD LEN(a{"path"})])
                     a{"at"} = a{"at"} + 1
                     IF NOT ISNONE(next_spot) THEN a{"goal"} = [next_spot{"x"}, next_spot{"y"}]
+                ELSEIF NOT FROZEN ANDALSO NOT INGREY(a{"x"}, a{"y"}) THEN
+                    ' Who is idle looks round at the player, and back again later.
+                    DIM near_by = ABS(a{"x"} - p{"x"}) + ABS(a{"y"} - p{"y"}) < W{"walk"}{"notice"}
+                    IF near_by THEN
+                        TURNTO(a, p{"x"}, p{"y"})
+                        a{"turned"} = TRUE
+                    ELSEIF a{"turned"} ?? FALSE THEN
+                        a{"face"} = a{"props"}{"face"} ?? "down"
+                        a{"turned"} = FALSE
+                    ENDIF
                 ENDIF
             CASE "animal"
                 Roam(a)
@@ -842,11 +1201,53 @@ SUB Follow(a, behind)
     a{"x"} = trail[k][0]
     a{"y"} = trail[k][1]
     a{"face"} = trail[k][2]
+    a{"lift"} = IIF(LEN(trail[k]) > 3, trail[k][LEN(trail[k]) - 1], 0)
     a{"fast"} = PLAYER{"fast"} ?? FALSE
 ENDSUB
 
+' A bird that is startled flies off and comes back to its place later.
+FUNC Startled(a) AS BOOLEAN
+    DIM shy = W{"shy"}{a{"id"}} ?? NONE
+    IF ISNONE(shy) THEN RETURN FALSE
+    IF MAP.EXISTS(a, "flight") THEN
+        DIM share = (BUNNY_CORE.NOW_MS - a{"flight"}[2]) / shy{"ms"}
+        IF share >= 1 THEN
+            MAP.DELETE(a, "flight")
+            a{"clip"} = ""
+            a{"lift"} = 0
+            a{"wait"} = BUNNY_CORE.NOW_MS + shy{"rests"}
+            RETURN FALSE
+        ENDIF
+        a{"x"} = a{"flight"}[0] + a{"flight"}[3] * share
+        a{"y"} = a{"flight"}[1] + a{"flight"}[4] * share
+        a{"lift"} = SIN(share * MATH.PI) * shy{"high"}
+        RETURN TRUE
+    ENDIF
+    IF FROZEN ORELSE NOT (PLAYER{"moving"} ?? FALSE) THEN RETURN FALSE
+    IF ABS(a{"x"} - PLAYER{"x"}) + ABS(a{"y"} - PLAYER{"y"}) > shy{"near"} * IIF(PLAYER{"fast"} ?? FALSE, 1.6, 1) THEN RETURN FALSE
+    DIM away = IIF(a{"x"} < PLAYER{"x"}, -1, 1)
+    DIM to_x = CLAMP(a{"x"} + away * shy{"far"}, 16, cols_n * TILE - 16)
+    DIM to_y = CLAMP(a{"y"} + (RND() - 0.5) * shy{"far"}, 24, rows_n * TILE - 8)
+    IF STUCK(to_x, to_y) THEN
+        to_x = a{"home"}[0]
+        to_y = a{"home"}[1]
+    ENDIF
+    a{"flight"} = [a{"x"}, a{"y"}, BUNNY_CORE.NOW_MS, to_x - a{"x"}, to_y - a{"y"}]
+    a{"goal"} = NONE
+    a{"clip"} = "move"
+    BUNNY_SOUND.SFX(shy{"sound"}, CLAMP(0.5 + (a{"x"} - PLAYER{"x"}) / 400, 0, 1), 0.5)
+    RETURN TRUE
+ENDFUNC
+
+' Small animals that do not like rain are not to be seen in it.
+FUNC Sheltered(a) AS BOOLEAN
+    IF a{"kind"} <> "animal" THEN RETURN FALSE
+    RETURN BUNNY_WEATHER.LEVEL("rain") > 0.25 ANDALSO FIND_IN_ARRAY(W{"dry_animals"}, a{"id"}) >= 0 ANDALSO NOT (a{"follows"} ?? FALSE)
+ENDFUNC
+
 SUB Roam(a)
     DIM roam = a{"props"}{"roam"} ?? 30
+    IF Startled(a) THEN EXITSUB
     IF a{"follows"} ?? FALSE THEN
         Follow(a, (LEN(BUNNY_RULES.S{"party"}) + a{"order"}) * W{"walk"}{"follow"})
         EXITSUB
@@ -861,11 +1262,44 @@ SUB Roam(a)
     ENDIF
 ENDSUB
 
+' Running is loud, unless somebody carries the slippers.
+EXPORT FUNC NOISY() AS BOOLEAN
+    RETURN (PLAYER{"moving"} ?? FALSE) ANDALSO (PLAYER{"fast"} ?? FALSE) ANDALSO BUNNY_RULES.AMOUNT(W{"quiet"}{"hushed_by"}) < 1
+ENDFUNC
+
+' Who wakes is angry, and some kinds wake the others round them.
+SUB WakeUp(a)
+    DIM b = NONE
+    DIM all_too = FIND_IN_ARRAY(W{"quiet"}{"callers"}, a{"id"}) >= 0
+    a{"asleep"} = FALSE
+    a{"chase"} = TRUE
+    a{"calm"} = BUNNY_CORE.NOW_MS + W{"quiet"}{"yawn_ms"}
+    SHOWEMOTE(a, "alert")
+    BUNNY_SOUND.SFX("wake", 0.5, 0.8)
+    IF NOT all_too THEN EXITSUB
+    FOR EACH b IN ACTORS
+        IF b{"kind"} = "foe" ANDALSO (b{"asleep"} ?? FALSE) ANDALSO ABS(b{"x"} - a{"x"}) + ABS(b{"y"} - a{"y"}) < W{"quiet"}{"calls"} THEN
+            b{"asleep"} = FALSE
+            b{"chase"} = TRUE
+            b{"calm"} = BUNNY_CORE.NOW_MS + W{"quiet"}{"yawn_ms"} * 1.5
+            SHOWEMOTE(b, "alert")
+        ENDIF
+    NEXT b
+ENDSUB
+
 SUB Hunt(a)
     DIM p = PLAYER
     DIM far = SQR((a{"x"} - p{"x"}) ^ 2 + (a{"y"} - p{"y"}) ^ 2)
     DIM see = W{"walk"}{"see"} * IIF(p{"fast"} ?? FALSE, 1.3, 1)
     IF BUNNY_CORE.NOW_MS < (a{"calm"} ?? 0) THEN EXITSUB
+    IF a{"asleep"} ?? FALSE THEN
+        a{"moving"} = FALSE
+        IF far > IIF(NOISY(), W{"quiet"}{"wakes"}, 11) THEN EXITSUB
+        IF NOISY() THEN
+            WakeUp(a)
+            EXITSUB
+        ENDIF
+    ENDIF
     IF far < 15 THEN
         ' Reached from the back: the foe was not chasing.
         a{"surprised"} = NOT a{"chase"}
@@ -906,6 +1340,7 @@ EXPORT SUB FOLLOWME(a)
         IF one{"follows"} ?? FALSE THEN n = n + 1
     NEXT one
     a{"follows"} = TRUE
+    a{"solid"} = FALSE
     a{"order"} = n
     BUNNY_RULES.S{"flags"}{"followers"} = n + 1
 ENDSUB
@@ -952,7 +1387,7 @@ EXPORT FUNC NEARBY()
     DIM px = p{"x"} + ahead[0]
     DIM py = p{"y"} + ahead[1]
     DIM far = 0
-    FOR EACH a IN FILTER(LAMBDA USE(px, py) q -> ABS(q{"x"} - px) < 28 ANDALSO ABS(q{"y"} - py) < 28, ACTORS)
+    FOR EACH a IN FILTER(LAMBDA USE(px, py) q -> ABS(q{"x"} - px) < 28 ANDALSO ABS(q{"y"} - py) < 28, Around())
         IF NOT a{"hidden"} ANDALSO a{"kind"} <> "hero" ANDALSO a{"kind"} <> "foe" ANDALSO a{"kind"} <> "push" ANDALSO NOT (a{"follows"} ?? FALSE) THEN
             far = SQR((a{"x"} - px) ^ 2 + (a{"y"} - py) ^ 2)
             IF a{"kind"} = "prop" ANDALSO NOT MAP.EXISTS(a{"props"}, "talk") THEN far = 999
@@ -998,6 +1433,13 @@ EXPORT FUNC INAREA(name$) AS BOOLEAN
     DIM o = MAPOBJECT(name$)
     IF ISNONE(o) THEN RETURN FALSE
     RETURN Inside(o, PLAYER{"x"}, PLAYER{"y"})
+ENDFUNC
+
+' near_to is the name of a place or figure and how far away is still near.
+EXPORT FUNC NEARTO(near_to) AS BOOLEAN
+    DIM o = ACTOR(near_to[0]) ?? MAPOBJECT(near_to[0])
+    IF ISNONE(o) THEN RETURN FALSE
+    RETURN SQR((o{"x"} + (o{"w"} ?? 0) / 2 - PLAYER{"x"}) ^ 2 + (o{"y"} + (o{"h"} ?? 0) / 2 - PLAYER{"y"}) ^ 2) < near_to[1]
 ENDFUNC
 
 EXPORT FUNC MAPNAME$()
@@ -1137,17 +1579,25 @@ SUB DrawAir(cam_x, cam_y)
     DIM t = BUNNY_CORE.NOW_MS / 1000
     FOR EACH one IN MAP.VALUES(air)
         DIM kind = one{"kind"}
-        IF TimeFits(kind{"when"}) THEN
+        DIM carried = BUNNY_WEATHER.DRIFT * (kind{"carry"} ?? 0)
+        DIM n_now = one{"n"}
+        IF MAP.EXISTS(kind, "by") THEN n_now = INT(n_now * BUNNY_WEATHER.LEVEL(kind{"by"}))
+        IF (kind{"dry"} ?? FALSE) ANDALSO BUNNY_WEATHER.LEVEL("rain") > 0.1 THEN n_now = 0
+        IF n_now > 0 ANDALSO TimeFits(kind{"when"}) THEN
             IF MAP.EXISTS(kind, "shadows") THEN
                 FOR k = 0 TO one{"n"} - 1
-                    DIM cx = Wrapped01(one{"x"}[k] * 2.4 + t * kind{"vx"} - cam_x, VIEW_W + 400) - 220
+                    DIM cx = Wrapped01(one{"x"}[k] * 2.4 + t * kind{"vx"} + carried - cam_x, VIEW_W + 400) - 220
                     DIM cy = Wrapped01(one{"y"}[k] * 2 + k * 90 - cam_y, VIEW_H + 260) - 140
                     GFX.DRAWQUAD(cloud_img, [cx, cx + 220, cx + 220, cx], [cy, cy, cy + 110, cy + 110], 34, "BLEND", 1)
                 NEXT k
             ELSE
-                DIM xs = Wrapped01(one{"x"} + t * kind{"vx"} + SIN(t + one{"p"}) * kind{"sway"} - cam_x, VIEW_W)
+                DIM xs = Wrapped01(one{"x"} + t * kind{"vx"} + carried + SIN(t + one{"p"}) * kind{"sway"} - cam_x, VIEW_W)
                 DIM ys = Wrapped01(one{"y"} + t * kind{"vy"} + COS(t * 0.7 + one{"p"} * 2) * kind{"sway"} * 0.6 - cam_y, VIEW_H)
                 IF kind{"blink"} ?? FALSE THEN ys = ys + IIF(SIN(t * 1.7 + one{"p"} * 5) > 0.1, 0, 2000)
+                IF n_now < one{"n"} THEN
+                    xs = TAKE(n_now, xs)
+                    ys = TAKE(n_now, ys)
+                ENDIF
                 DIM pts = INT(STACK(1, xs, ys))
                 DRAWCOLOR one{"color"}[0], one{"color"}[1], one{"color"}[2], 255
                 PSET pts
@@ -1160,10 +1610,10 @@ ENDSUB
 
 ' The colour that lies over everything, between two entries of the sky list.
 EXPORT FUNC SKYNOW()
-    DIM hour_now = BUNNY_RULES.S{"clock"} / 60
+    DIM hour_now = BUNNY_RULES.HOURNOW()
     DIM sky = W{"sky"}
     DIM k = 0
-    IF NOT (here{"sky"} ?? FALSE) THEN RETURN spot_info{"tint"} ?? [0, 0, 0, 0]
+    IF NOT (here{"sky"} ?? FALSE) THEN RETURN spot_info{"tint"} ?? here{"tint"} ?? [0, 0, 0, 0]
     FOR k = 1 TO LEN(sky) - 1
         IF hour_now <= sky[k][0] THEN
             DIM share = (hour_now - sky[k - 1][0]) / (sky[k][0] - sky[k - 1][0])
@@ -1215,6 +1665,202 @@ EXPORT SUB GLOW(color$, x, y, size, strength)
     GFX.DRAWQUAD(GlowOf(color$), [x - h, x + h, x + h, x - h], [y - h, y - h, y + h, y + h], CLAMP(INT(strength), 0, 255), "ADD", 1)
 ENDSUB
 
+' ---- water ----
+
+DIM mirror_img = -1
+DIM mirror_at = [0, 0, -9999, FALSE]
+DIM laid_ms = -1                 ' the frame that last laid moving tiles
+DIM upside = {}
+DIM next_fish = 0
+DIM fish = NONE
+
+' A sheet with every frame standing on its head.
+FUNC UpsideDown(sheet$)
+    IF NOT MAP.EXISTS(upside, sheet$) THEN
+        DIM sh = BUNNY_CORE.SHEET(sheet$)
+        DIM img = GFX.NEWTARGET(sh{"w"} * sh{"n"}, sh{"h"}, FALSE)
+        GFX.TARGET img, TRUE
+        GFX.DRAWIMAGE_EX(sh{"img"}, 0, 0, sh{"w"} * sh{"n"}, sh{"h"}, 180, TRUE)
+        GFX.TARGET mirror_img
+        upside{sheet$} = img
+    ENDIF
+    RETURN upside{sheet$}
+ENDFUNC
+
+' The figure in the water below its feet, in thin strips that sway, only where
+' the cells are water. TRUE when something was drawn.
+FUNC Mirrored(a, cam_x, cam_y) AS BOOLEAN
+    DIM any_drawn = FALSE
+    DIM dy = 0
+    DIM c = 0
+    DIM foot = INT(a{"y"})
+    DIM ahead = MAX([GroundAt(a{"x"}, foot + 4), GroundAt(a{"x"}, foot + 18), GroundAt(a{"x"}, foot + 30)])
+    IF a{"sheet"} = "" ORELSE ahead = GRASSY THEN RETURN FALSE
+    DIM sh = BUNNY_CORE.SHEET(a{"sheet"})
+    IF sh{"img"} < 0 THEN RETURN FALSE
+    DIM cl = BUNNY_CORE.CLIPOF(sh, ClipNow$(a))
+    DIM k = cl{"steps"}[INT((BUNNY_CORE.NOW_MS - a{"since"}) * cl{"fps"} / 1000) MOD LEN(cl{"steps"})]
+    DIM wide = sh{"w"}
+    DIM x0 = INT(a{"x"} - wide / 2)
+    DIM img = UpsideDown(a{"sheet"})
+    DIM row = -1
+    DIM x1 = 0
+    DIM x2 = 0
+    FOR dy = 0 TO MIN([44, sh{"h"} - 8]) STEP 4
+        ' The water of one row of cells is looked up once for all its strips.
+        IF INT((foot + dy) / TILE) <> row THEN
+            row = INT((foot + dy) / TILE)
+            x1 = x0 + wide
+            x2 = x0
+            FOR c = INT(x0 / TILE) TO INT((x0 + wide - 1) / TILE)
+                IF GroundAt(c * TILE + 1, foot + dy) = WATERY THEN
+                    x1 = MIN([x1, MAX([x0, c * TILE])])
+                    x2 = MIN([x0 + wide, c * TILE + TILE])
+                ENDIF
+            NEXT c
+        ENDIF
+        IF x2 > x1 THEN
+            GFX.DRAWIMAGE_REGION(img, k * wide + x1 - x0, dy + 4, x2 - x1, 4, x1 - cam_x + INT(SIN(BUNNY_CORE.NOW_MS / 260 + dy * 0.5) * (1 + dy / 22)), foot + dy - cam_y)
+            any_drawn = TRUE
+        ENDIF
+    NEXT dy
+    RETURN any_drawn
+ENDFUNC
+
+' The moon lies in the water where there is water at its place of the picture.
+FUNC MoonInWater(cam_x, cam_y) AS BOOLEAN
+    DIM any_drawn = FALSE
+    DIM dy = 0
+    DIM c = 0
+    DIM mx = cam_x + W{"water"}{"moon"}[0]
+    DIM my = cam_y + W{"water"}{"moon"}[1]
+    DIM r = W{"water"}{"moon"}[2]
+    FOR dy = -r TO r - 1 STEP 2
+        DIM half = INT(SQR(r * r - dy * dy) + SIN(BUNNY_CORE.NOW_MS / 300 + dy) * 1.5)
+        FOR c = INT((mx - half) / TILE) TO INT((mx + half) / TILE)
+            IF GroundAt(c * TILE + 1, my + dy) = WATERY THEN
+                DIM x1 = MAX([mx - half, c * TILE])
+                DIM x2 = MIN([mx + half, c * TILE + TILE])
+                IF x2 > x1 THEN RECT x1 - cam_x, my + dy - cam_y, x2 - x1, 2, TRUE, 236, 240, 255
+                any_drawn = TRUE
+            ENDIF
+        NEXT c
+    NEXT dy
+    RETURN any_drawn
+ENDFUNC
+
+' Points spread over the picture that stay in their place on the map, only
+' those that lie on water.
+FUNC WaterPoints(n, seed, move_x, cam_x, cam_y)
+    DIM ids = IOTA(n)
+    DIM xs = INT(Wrapped01(ids * 137.5 + seed * 61 + move_x - cam_x, VIEW_W))
+    DIM ys = INT(Wrapped01(ids * 83.7 + seed * 29 - cam_y, VIEW_H))
+    DIM cells = CLAMP(INT((ys + cam_y) / TILE), 0, rows_n - 1) * cols_n + CLAMP(INT((xs + cam_x) / TILE), 0, cols_n - 1)
+    ys = IIF(ground_kind[cells] = WATERY, ys, -50)
+    RETURN STACK(1, xs, ys)
+ENDFUNC
+
+SUB DrawFish(cam_x, cam_y)
+    DIM now = BUNNY_CORE.NOW_MS
+    DIM f = W{"water"}{"fish"}
+    IF now > next_fish THEN
+        IF next_fish > 0 THEN
+            DIM x = INT(cam_x + 60 + RND() * 520)
+            DIM y = INT(cam_y + 40 + RND() * 280)
+            IF GroundAt(x, y) = WATERY ANDALSO GroundAt(x + 26, y) = WATERY ANDALSO GroundAt(x + 13, y + 14) = WATERY ANDALSO GroundAt(x, y - 14) = WATERY THEN
+                fish = [x, y, now]
+                PUSH(rings_out, [x, y, now])
+                PUSH(rings_out, [x + 26, y, now + f{"ms"}])
+                BUNNY_SOUND.SFX(f{"sound"}, CLAMP((x - cam_x) / VIEW_W, 0, 1), 0.4)
+            ENDIF
+        ENDIF
+        next_fish = now + LERP(f{"every"}[0], f{"every"}[1], RND())
+    ENDIF
+    IF ISNONE(fish) THEN EXITSUB
+    DIM share = (now - fish[2]) / f{"ms"}
+    IF share >= 1 THEN
+        fish = NONE
+        EXITSUB
+    ENDIF
+    DIM px = fish[0] + 26 * share - cam_x
+    DIM py = fish[1] - SIN(share * MATH.PI) * 15 - cam_y
+    DIM tilt = (share - 0.5) * 8
+    LINE px - 5, py - tilt, px + 3, py + tilt * 0.6, 58, 90, 130
+    LINE px - 4, py - tilt - 1, px + 3, py + tilt * 0.6 - 1, 168, 206, 226
+    LINE px - 7, py - tilt - 2, px - 5, py - tilt, 58, 90, 130
+    LINE px - 7, py - tilt + 2, px - 5, py - tilt, 58, 90, 130
+ENDSUB
+
+SUB DrawWater(near, cam_x, cam_y)
+    DIM a = NONE
+    DIM r = NONE
+    DIM now = BUNNY_CORE.NOW_MS
+    IF water_n = 0 THEN EXITSUB
+    DIM z = W{"water"}
+    IF near_water ANDALSO BUNNY_CORE.EASE > 0.4 THEN
+        DIM night = BUNNY_RULES.ISNIGHT()
+        IF mirror_img < 0 THEN mirror_img = GFX.NEWTARGET(VIEW_W, VIEW_H, FALSE)
+        ' The mirror picture lasts for some frames and moves with the camera.
+        ' Not in the frame that also lays a layer of moving tiles, if it can wait.
+        IF now - mirror_at[2] > z{"mirror_ms"} * IIF(laid_ms = now, 2, 1) ORELSE ABS(cam_x - mirror_at[0]) + ABS(cam_y - mirror_at[1]) > 24 THEN
+            GFX.TARGET mirror_img, TRUE
+            DIM any_drawn = FALSE
+            IF night ANDALSO BUNNY_WEATHER.LEVEL("dark") < 0.3 THEN any_drawn = MoonInWater(cam_x, cam_y)
+            FOR EACH a IN near
+                IF a{"kind"} <> "push" ANDALSO Mirrored(a, cam_x, cam_y) THEN any_drawn = TRUE
+            NEXT a
+            GFX.TARGET BUNNY_CORE.VIEWIMAGE()
+            mirror_at = [cam_x, cam_y, now, any_drawn]
+        ENDIF
+        IF mirror_at[3] THEN
+            DIM ox = mirror_at[0] - cam_x
+            DIM oy = mirror_at[1] - cam_y
+            GFX.DRAWQUAD(mirror_img, [ox, ox + VIEW_W, ox + VIEW_W, ox], [oy, oy, oy + VIEW_H, oy + VIEW_H], z{"mirror"}, "BLEND", 1)
+        ENDIF
+        ' Glitter by day, stars by night: each point shines for a moment.
+        DIM c = IIF(night, z{"stars"}, z{"glitter"})
+        DIM turn = INT(now / z{"glitter_ms"})
+        GFX.BLEND "BLEND"
+        DRAWCOLOR c[0], c[1], c[2], INT(c[3] * SIN(((now / z{"glitter_ms"}) - turn) * MATH.PI))
+        PSET WaterPoints(z{"points"}, turn MOD 5, 0, cam_x, cam_y)
+        GFX.BLEND "NONE"
+        ' Fallen leaves go with the current.
+        DRAWCOLOR 222, 148, 60, 255
+        DIM floating = WaterPoints(z{"leaves"}, 11, now / 1000 * z{"current"}, cam_x, cam_y)
+        PSET floating
+        PSET floating + RESHAPE([1, 0], [z{"leaves"}, 2])
+        DRAWCOLOR 255, 255, 255, 255
+        DrawFish(cam_x, cam_y)
+    ENDIF
+    IF LEN(rings_out) = 0 THEN EXITSUB
+    GFX.BLEND "BLEND"
+    FOR EACH r IN rings_out
+        DIM age = (now - r[2]) / 900
+        IF age >= 0 ANDALSO age < 1 THEN
+            DRAWCOLOR 220, 240, 255, INT(170 * (1 - age))
+            ELLIPSE r[0] - cam_x, r[1] - cam_y, 3 + age * 13, 1 + age * 6, FALSE
+        ENDIF
+    NEXT r
+    GFX.BLEND "NONE"
+    DRAWCOLOR 255, 255, 255, 255
+    IF now - rings_out[0][2] > 1000 THEN rings_out = DROP(1, rings_out)
+ENDSUB
+
+' Light that falls through the crowns: wide slanting beams that come and go.
+SUB DrawRays(cam_x, cam_y)
+    DIM ray = here{"rays"} ?? NONE
+    DIM k = 0
+    IF ISNONE(ray) THEN EXITSUB
+    DIM hour_now = BUNNY_RULES.HOURNOW()
+    IF hour_now < ray{"from"} ORELSE hour_now > ray{"to"} ORELSE BUNNY_WEATHER.LEVEL("dark") > 0.3 THEN EXITSUB
+    FOR k = 0 TO ray{"count"} - 1
+        DIM x = Wrapped01(k * 271 - cam_x * 0.9, VIEW_W + 300) - 60
+        DIM strength = ray{"strength"} * (0.6 + 0.4 * SIN(BUNNY_CORE.NOW_MS / 2600 + k * 1.9))
+        DIM wide = 40 + (k * 23) MOD 50
+        GFX.DRAWQUAD(GlowOf(ray{"color"}), [x + 90, x + 90 + wide, x + wide - 50, x - 50 - wide], [-120, -120, VIEW_H, VIEW_H], INT(strength), "ADD", 1)
+    NEXT k
+ENDSUB
+
 ' What lies around a small room stays dark.
 SUB Surround(cam_x, cam_y)
     DIM x1 = CLAMP(view_box[0] - cam_x, 0, VIEW_W)
@@ -1227,19 +1873,42 @@ SUB Surround(cam_x, cam_y)
     IF x2 < VIEW_W THEN RECT x2, y1, VIEW_W - x2, y2 - y1, TRUE, 14, 12, 28
 ENDSUB
 
+SUB DrawMoths(l, cam_x, cam_y)
+    DIM t = BUNNY_CORE.NOW_MS / 1000
+    DIM q = IOTA(l{"moths"}) * 2.4 + l{"x"}
+    DIM xs = l{"x"} - cam_x + COS(t * 1.9 + q) * (9 + 4 * SIN(t * 0.8 + q * 3))
+    DIM ys = l{"y"} - cam_y + SIN(t * 2.6 + q) * 7
+    DRAWCOLOR 250, 238, 206, 255
+    PSET INT(STACK(1, xs, ys))
+    PSET INT(STACK(1, xs + IIF(SIN(t * 30 + q) > 0, 1, -1), ys - 1))
+    DRAWCOLOR 255, 255, 255, 255
+ENDSUB
+
 SUB DrawLight(cam_x, cam_y)
     DIM sky = SKYNOW()
     DIM l = NONE
-    DIM night = BUNNY_RULES.ISNIGHT() ORELSE sky[3] > 60
+    DIM night = BUNNY_RULES.ISNIGHT() ORELSE sky[3] > 60 ORELSE BUNNY_WEATHER.LEVEL("dark") > 0.5
     IF sky[3] > 0 THEN BUNNY_CORE.GLASS(0, 0, VIEW_W, VIEW_H, INT(TAKE(3, sky)), sky[3])
-    FOR EACH l IN lights
-        IF (night ORELSE l{"night"} = 0) ANDALSO InView(l{"x"}, l{"y"}) THEN
+    DrawRays(cam_x, cam_y)
+    BUNNY_WEATHER.DRAWWEATHER(cam_x, cam_y)
+    FOR EACH l IN near_lights
+        IF night ORELSE l{"night"} = 0 THEN
             DIM strength = IIF(night, 150, 60)
             IF l{"flicker"} = 1 THEN strength = strength * (0.88 + 0.12 * SIN(BUNNY_CORE.NOW_MS / 90 + l{"x"}) * SIN(BUNNY_CORE.NOW_MS / 37))
+            IF l{"breathe"} = 1 THEN strength = strength * (0.78 + 0.22 * SIN(BUNNY_CORE.NOW_MS / 1100 + l{"x"} * 0.7))
+            ' What glows by itself brightens when somebody comes near.
+            IF l{"breathe"} = 1 THEN strength = strength * (1 + 0.6 * MAX([0, 1 - (ABS(l{"x"} - PLAYER{"x"}) + ABS(l{"y"} - PLAYER{"y"})) / 90]))
             GLOW(l{"color"}, l{"x"} - cam_x, l{"y"} - cam_y, l{"size"} * 1.6, strength)
+            ' A true light has moths round it and lies in the water below it.
+            IF l{"mirror"} > 0 THEN GLOW(l{"color"}, l{"x"} - cam_x + SIN(BUNNY_CORE.NOW_MS / 420) * 2, l{"y"} + l{"mirror"} - cam_y, l{"size"} * 0.7, strength * 0.7)
+            IF l{"moths"} > 0 THEN DrawMoths(l, cam_x, cam_y)
         ENDIF
     NEXT l
-    IF spot_info{"lamp"} ?? FALSE THEN GLOW(W{"lamp"}{"color"}, PLAYER{"x"} - cam_x, PLAYER{"y"} - 14 - cam_y, W{"lamp"}{"size"} * 1.6, W{"lamp"}{"strength"})
+    DIM cap = NONE
+    FOR EACH cap IN caps
+        IF cap{"id"} = "glowcap" ANDALSO cap{"clip"} = "on" ANDALSO InView(cap{"x"}, cap{"y"}) THEN GLOW("glow", cap{"x"} - cam_x, cap{"y"} - 12 - cam_y, 170, 190 * CLAMP(((cap{"lit"} ?? 0) - BUNNY_CORE.NOW_MS) / 700, 0, 1))
+    NEXT cap
+    IF (spot_info{"lamp"} ?? FALSE) ORELSE ((here{"dark"} ?? FALSE) ANDALSO BUNNY_RULES.AMOUNT(W{"lamp"}{"carried"}) > 0) THEN GLOW(W{"lamp"}{"color"}, PLAYER{"x"} - cam_x, PLAYER{"y"} - 14 - cam_y, W{"lamp"}{"size"} * 1.6, W{"lamp"}{"strength"})
 ENDSUB
 
 SUB HearPlaces()
@@ -1249,6 +1918,9 @@ SUB HearPlaces()
         loud{one[0]} = [IIF(TimeFits(IIF(one[2] = "day", "day", one[2])), one[1], 0), 0.5]
     NEXT one
     FOR EACH one IN spot_info{"ambient"} ?? []
+        loud{one[0]} = [one[1], 0.5]
+    NEXT one
+    FOR EACH one IN BUNNY_WEATHER.HEARD()
         loud{one[0]} = [one[1], 0.5]
     NEXT one
     FOR EACH one IN FILTER(LAMBDA q -> InView(q{"x"}, q{"y"}), sounds)
@@ -1264,6 +1936,55 @@ SUB HearPlaces()
 ENDSUB
 
 ' ---- one frame ----
+
+' What lies round the view: a big map has many more lights and crowns than a
+' picture shows. It is looked for again after some steps of the camera.
+DIM looked_at = [-9999, -9999, -9999]
+DIM near_lights = []
+DIM near_roofs = []
+DIM near_water = FALSE
+DIM roof_under = -1              ' the crown the player stands under, from 1
+DIM roof_until = 0
+DIM near_actors = NONE
+DIM near_calls = []              ' things in the view that ask to be read
+
+' A thing that has news shows a sign over it until its condition ends.
+SUB DrawCalls(cam_x, cam_y)
+    DIM o = NONE
+    IF FROZEN THEN EXITSUB
+    FOR EACH o IN near_calls
+        BUNNY_CORE.ICON("icon_emotes", "alert", o{"x"} + (o{"w"} ?? 0) / 2 - 8 - cam_x, o{"y"} - 66 - cam_y - ABS(SIN(BUNNY_CORE.NOW_MS / 300)) * 5)
+    NEXT o
+ENDSUB
+
+' The figures that count now. In a scene anybody may be called from far away.
+FUNC Around()
+    IF FROZEN ORELSE ISNONE(near_actors) THEN RETURN ACTORS
+    RETURN near_actors
+ENDFUNC
+
+SUB LookAround(cam_x, cam_y)
+    DIM k = 0
+    IF ABS(cam_x - looked_at[0]) + ABS(cam_y - looked_at[1]) <= 24 ANDALSO BUNNY_CORE.NOW_MS - looked_at[2] < 1000 THEN EXITSUB
+    looked_at = [cam_x, cam_y, BUNNY_CORE.NOW_MS]
+    near_lights = FILTER(LAMBDA USE(cam_x, cam_y) l -> ABS(l{"x"} - cam_x - 320) < 344 + l{"size"} * 0.8 ANDALSO ABS(l{"y"} - cam_y - 180) < 204 + l{"size"} * 0.8 + l{"mirror"} ANDALSO InView(l{"x"}, l{"y"}) ANDALSO NOT (l{"breathe"} = 1 ANDALSO INGREY(l{"x"}, l{"y"})), lights)
+    FOR EACH k IN near_roofs
+        roofs[k][5] = IIF(roofs[k][1] < cam_x + VIEW_W ANDALSO roofs[k][1] + roofs[k][3] > cam_x ANDALSO roofs[k][2] < cam_y + VIEW_H ANDALSO roofs[k][2] + roofs[k][4] > cam_y, roofs[k][5], 255)
+    NEXT k
+    near_actors = FILTER(LAMBDA USE(cam_x, cam_y) q -> q{"kind"} = "hero" ORELSE (q{"follows"} ?? FALSE) ORELSE (ABS(q{"x"} - cam_x - 320) < 560 ANDALSO ABS(q{"y"} - cam_y - 180) < 420), ACTORS)
+    near_calls = []
+    DIM call_ = NONE
+    FOR EACH call_ IN here{"calls"} ?? []
+        DIM o = MAPOBJECT(call_[0])
+        IF NOT ISNONE(o) ANDALSO ABS(o{"x"} - cam_x - 320) < 380 ANDALSO ABS(o{"y"} - cam_y - 180) < 280 ANDALSO BUNNY_RULES.HOLDS(call_[1]) THEN PUSH(near_calls, o)
+    NEXT call_
+    near_roofs = []
+    FOR k = 0 TO LEN(roofs) - 1
+        DIM r = roofs[k]
+        IF r[1] < cam_x + VIEW_W + 26 ANDALSO r[1] + r[3] > cam_x - 26 ANDALSO r[2] < cam_y + VIEW_H + 26 ANDALSO r[2] + r[4] > cam_y - 26 THEN PUSH(near_roofs, k)
+    NEXT k
+    IF water_n > 0 THEN near_water = MAX(IIF(WaterPoints(60, 3, 0, cam_x, cam_y) >= 0, 1, 0) * RESHAPE([0, 1], [60, 2])) > 0
+ENDSUB
 
 SUB MoveCamera(share)
     DIM goal_x = IIF(ISNONE(LOOKAT), PLAYER{"x"}, (LOOKAT ?? [0, 0])[0]) - VIEW_W / 2
@@ -1284,7 +2005,9 @@ ENDSUB
 ' Everything that moves without the player: figures, time, sounds, rings.
 EXPORT SUB LIVE()
     DIM k = 0
+    BUNNY_WEATHER.PASSWEATHER()
     MoveOthers
+    RunGlow
     GrowRings
     HearPlaces
     MoveCamera(MIN([1, SPENTNOW() * IIF(ISNONE(LOOKAT), 9, 3)]))
@@ -1293,7 +2016,13 @@ EXPORT SUB LIVE()
     DIM r = CLAMP(INT((PLAYER{"y"} - 6) / TILE), 0, rows_n - 1)
     DIM under = 0
     IF LEN(roof_cells) > 0 ANDALSO LEN(roofs) > 0 THEN under = MAX([roof_cells[r][c], roof_cells[MAX([0, r - 1])][c]])
-    FOR k = 0 TO LEN(roofs) - 1
+    ' A crown fades for a moment after the player came under it or left it.
+    IF under <> roof_under THEN
+        roof_under = under
+        roof_until = BUNNY_CORE.NOW_MS + 500
+    ENDIF
+    IF BUNNY_CORE.NOW_MS > roof_until THEN EXITSUB
+    FOR EACH k IN near_roofs
         DIM goal = IIF(k + 1 = under, 96, 255)
         roofs[k][5] = CLAMP(roofs[k][5] + SGN(goal - roofs[k][5]) * SPENTNOW() * 600, 96, 255)
     NEXT k
@@ -1301,43 +2030,41 @@ ENDSUB
 
 EXPORT SUB PLAY()
     WalkPlayer
+    FeelCaps
+    PassShadow
     LIVE
 ENDSUB
 
 SUB DrawMoving(cam_x, cam_y)
     DIM k = 0
-    DIM a = NONE
-    DIM t = 0
+    DIM laid = FALSE
+    DIM now = BUNNY_CORE.NOW_MS
     IF LEN(moving_layers) = 0 THEN EXITSUB
-    IF BUNNY_CORE.NOW_MS - anim_ms > 60 THEN
-        anim_ms = BUNNY_CORE.NOW_MS
-        FOR EACH a IN m{"anims"}
-            DIM n = LEN(a{"tiles"})
-            DIM step_now = INT(BUNNY_CORE.NOW_MS * a{"fps"} / 1000)
-            FOR t = 0 TO n - 1
-                shown[a{"tiles"}[t]] = a{"tiles"}[(t + step_now) MOD n]
-            NEXT t
-        NEXT a
-    ENDIF
-    DIM c0 = CLAMP(INT(MAX([cam_x, view_box[0]]) / TILE), 0, cols_n - 1)
-    DIM r0 = CLAMP(INT(MAX([cam_y, view_box[1]]) / TILE), 0, rows_n - 1)
-    DIM cn = MIN([42, INT((view_box[0] + view_box[2]) / TILE) - c0])
-    DIM rn = MIN([24, INT((view_box[1] + view_box[3]) / TILE) - r0])
-    IF cn < 1 ORELSE rn < 1 THEN EXITSUB
-    DIM view_now$ = JOIN([c0, r0, cn, rn, anim_ms], " ")
-    IF view_now$ <> live_view$ THEN
-        live_view$ = view_now$
-        live_shown = []
-        FOR k = 0 TO LEN(moving_layers) - 1
-            DIM part = SLICE(SLICE(moving_layers[k], 0, r0, rn), 1, c0, cn)
-            IF MAX(part) > 0 THEN
-                TILEMAP.CREATE("live" + STR$(k), tiles_img, shown[part], TILE, TILE)
-                PUSH(live_shown, k)
+    ' A layer is laid a little wider than the view, so it lasts for some steps
+    ' of the camera; in one frame only one is laid anew, unless it is missing.
+    DIM c0 = CLAMP(INT(cam_x / TILE), 0, cols_n - 1)
+    DIM r0 = CLAMP(INT(cam_y / TILE), 0, rows_n - 1)
+    DIM c_end = MIN([cols_n, c0 + 41])
+    DIM r_end = MIN([rows_n, r0 + 24])
+    FOR k = 0 TO LEN(moving_layers) - 1
+        IF k >= LEN(layer_at) THEN PUSH(layer_at, [-99, -99, -9999, FALSE])
+        DIM at = layer_at[k]
+        DIM covers = at[0] <= c0 ANDALSO at[1] <= r0 ANDALSO at[0] + 46 >= c_end ANDALSO at[1] + 28 >= r_end
+        IF NOT covers ORELSE (NOT laid ANDALSO now - at[2] > 125) THEN
+            IF now - anim_ms > 60 THEN
+                anim_ms = now
+                shown[anim_ids] = anim_ids[anim_base + (anim_pos + INT(now * anim_fps / 1000)) MOD anim_len]
             ENDIF
-        NEXT k
-    ENDIF
-    FOR EACH k IN live_shown
-        TILEMAP.DRAW("live" + STR$(k), cam_x - c0 * TILE, cam_y - r0 * TILE)
+            DIM cl = MAX([0, c0 - 2])
+            DIM rl = MAX([0, r0 - 2])
+            DIM part = SLICE(SLICE(moving_layers[k], 0, rl, MIN([28, rows_n - rl])), 1, cl, MIN([46, cols_n - cl]))
+            DIM has_some = MAX(part) > 0
+            IF has_some THEN TILEMAP.CREATE("live" + STR$(k), tiles_img, shown[part], TILE, TILE)
+            layer_at[k] = [cl, rl, now, has_some]
+            laid = TRUE
+            laid_ms = now
+        ENDIF
+        IF layer_at[k][3] THEN TILEMAP.DRAW("live" + STR$(k), cam_x - layer_at[k][0] * TILE, cam_y - layer_at[k][1] * TILE)
     NEXT k
 ENDSUB
 
@@ -1359,6 +2086,7 @@ FUNC ClipNow$(a)
             ENDIF
             RETURN IIF(a{"moving"}, "walk_", "idle_") + a{"face"}
         CASE "animal", "foe"
+            IF (a{"asleep"} ?? FALSE) ANDALSO BUNNY_CORE.HASCLIP(a{"sheet"}, "sleep") THEN RETURN "sleep"
             RETURN IIF(a{"moving"}, "move", "idle")
     ENDSWITCH
     RETURN "idle"
@@ -1398,7 +2126,7 @@ SUB DrawActor(a, cam_x, cam_y)
     IF a{"kind"} = "hero" ORELSE a{"kind"} = "person" ORELSE a{"kind"} = "foe" THEN
         GFX.BLEND "BLEND"
         DRAWCOLOR 26, 20, 50, 80
-        ELLIPSE x, y - 1, IIF(a{"kind"} = "foe", 12, 8), 3, TRUE
+        ELLIPSE x + sun_shift, y - 1, IIF(a{"kind"} = "foe", 12, 8) + ABS(sun_shift), 3, TRUE
         GFX.BLEND "NONE"
         DRAWCOLOR 255, 255, 255, 255
     ENDIF
@@ -1409,13 +2137,14 @@ SUB DrawActor(a, cam_x, cam_y)
         IF act[1] = "push" ANDALSO a{"face"} = "left" THEN
             DrawTurned(act[0], act[1], act[2], x, y)
         ELSE
-            BUNNY_CORE.DRAWFEET(act[0], act[1], act[2], x, y)
+            BUNNY_CORE.DRAWFEET(act[0], act[1], act[2], x, y - INT(a{"lift"} ?? 0))
         ENDIF
     ELSEIF a{"kind"} = "foe" ANDALSO a{"face"} = "left" THEN
         DrawTurned(a{"sheet"}, ClipNow$(a), ms, x, y)
     ELSE
-        BUNNY_CORE.DRAWFEET(a{"sheet"}, ClipNow$(a), ms, x, y)
+        BUNNY_CORE.DRAWFEET(a{"sheet"}, ClipNow$(a), ms, x, y - INT(a{"lift"} ?? 0))
     ENDIF
+    IF a{"kind"} = "person" ORELSE (a{"kind"} = "hero" ANDALSO FIND_IN_ARRAY(W{"umbrella_heroes"}, a{"id"}) >= 0) THEN BUNNY_WEATHER.DRAWUMBRELLA(a{"id"}, x, y, ms)
     IF a{"emote"} <> "" THEN
         IF BUNNY_CORE.NOW_MS - a{"emote_ms"} > 1300 THEN
             a{"emote"} = ""
@@ -1447,19 +2176,26 @@ EXPORT SUB DRAW()
     DIM d = NONE
     DIM k = 0
     IF glow_img < 0 THEN MakeLightPictures
+    ' Low sun in the morning and evening throws long shadows to the side.
+    sun_shift = 0
+    IF (here{"sky"} ?? FALSE) ANDALSO NOT BUNNY_RULES.ISNIGHT() THEN sun_shift = INT(CLAMP((BUNNY_RULES.HOURNOW() - 13) / 6, -1, 1) ^ 3 * 9)
+    LookAround(cam_x, cam_y)
     CLS 14, 12, 28
     DrawPic(pic_under, cam_x, cam_y)
     DrawMoving(cam_x, cam_y)
     DrawPic(pic_over, cam_x, cam_y)
     DrawSwaps("under", cam_x, cam_y)
     DrawShelves(cam_x, cam_y)
+    DIM near = FILTER(LAMBDA USE(cam_x, cam_y) q -> NOT q{"hidden"} ANDALSO q{"x"} > cam_x - 40 ANDALSO q{"x"} < cam_x + 680 ANDALSO q{"y"} > cam_y - 20 ANDALSO q{"y"} < cam_y + 430 ANDALSO InView(q{"x"}, q{"y"} - 4) ANDALSO NOT Sheltered(q), Around())
+    DrawWater(near, cam_x, cam_y)
+    BUNNY_WEATHER.DRAWWET(cam_x, cam_y)
+    DrawPrints(cam_x, cam_y)
     DrawGrey(pic_grey, cam_x, cam_y)
     FOR EACH d IN dust
         DIM age = (BUNNY_CORE.NOW_MS - d[2]) / 380
-        BUNNY_CORE.GLASS(d[0] - cam_x - 2 - age * 3, d[1] - cam_y - 2 - age * 4, 3, 2, [240, 230, 200], 130 * (1 - age))
-        BUNNY_CORE.GLASS(d[0] - cam_x + 1 + age * 3, d[1] - cam_y - 1 - age * 3, 2, 2, [240, 230, 200], 130 * (1 - age))
+        BUNNY_CORE.GLASS(d[0] - cam_x - 2 - age * 3, d[1] - cam_y - 2 - age * 4, 3, 2, d[3], 130 * (1 - age))
+        BUNNY_CORE.GLASS(d[0] - cam_x + 1 + age * 3, d[1] - cam_y - 1 - age * 3, 2, 2, d[3], 130 * (1 - age))
     NEXT d
-    DIM near = FILTER(LAMBDA USE(cam_x, cam_y) q -> NOT q{"hidden"} ANDALSO q{"x"} > cam_x - 40 ANDALSO q{"x"} < cam_x + 680 ANDALSO q{"y"} > cam_y - 20 ANDALSO q{"y"} < cam_y + 430 ANDALSO InView(q{"x"}, q{"y"} - 4), ACTORS)
     IF LEN(near) > 0 THEN
         DIM order = FLATTEN(GRADE(SELECT(LAMBDA q -> q{"y"} + IIF(q{"front"}, 9999, 0) - (q{"rank"} ?? 0) * 0.01, near)))
         FOR EACH k IN order
@@ -1468,7 +2204,8 @@ EXPORT SUB DRAW()
     ENDIF
     DrawPic(pic_above, cam_x, cam_y)
     DrawSwaps("above", cam_x, cam_y)
-    FOR EACH r IN roofs
+    FOR EACH k IN near_roofs
+        r = roofs[k]
         IF r[1] < cam_x + VIEW_W ANDALSO r[1] + r[3] > cam_x ANDALSO r[2] < cam_y + VIEW_H ANDALSO r[2] + r[4] > cam_y THEN
             DIM rx = r[1] - cam_x
             DIM ry = r[2] - cam_y
@@ -1478,21 +2215,23 @@ EXPORT SUB DRAW()
                 GFX.DRAWQUAD(r[0], [rx, rx + r[3], rx + r[3], rx], [ry, ry, ry + r[4], ry + r[4]], INT(r[5]), "BLEND", 1)
             ENDIF
         ENDIF
-    NEXT r
+    NEXT k
     DrawSwaps("roof", cam_x, cam_y)
     DrawGrey(pic_grey_above, cam_x, cam_y)
     FOR EACH a IN near
         IF a{"front"} THEN DrawActor(a, cam_x, cam_y)
     NEXT a
+    DrawShadow(cam_x, cam_y)
     DrawAir(cam_x, cam_y)
     DrawLight(cam_x, cam_y)
+    DrawCalls(cam_x, cam_y)
     Surround(cam_x, cam_y)
 ENDSUB
 
 ' A scene leads a heroine, who otherwise goes by the keys or the trail.
 EXPORT SUB WALKTOGOAL(a)
     IF ISNONE(a{"goal"}) THEN EXITSUB
-    IF GoOn(a, a{"speed"}) ANDALSO a{"rank"} = 0 THEN PUSH(trail, [a{"x"}, a{"y"}, a{"face"}])
+    IF GoOn(a, a{"speed"}) ANDALSO a{"rank"} = 0 THEN PUSH(trail, [a{"x"}, a{"y"}, a{"face"}, 0])
 ENDSUB
 
 ' A picture of the whole map for the menu, and the part of it to show. It is
@@ -1541,4 +2280,17 @@ ENDSUB
 
 EXPORT FUNC ALLOBJECTS()
     RETURN m{"objects"} ?? []
+ENDFUNC
+
+' Places to stand with water before the feet.
+EXPORT FUNC SHORES()
+    DIM out = []
+    DIM r = 0
+    DIM c = 0
+    FOR r = 1 TO rows_n - 3
+        FOR c = 1 TO cols_n - 2
+            IF walls[r][c] = 0 ANDALSO GroundAt(c * TILE, r * TILE + TILE) = WATERY ANDALSO GroundAt(c * TILE, r * TILE + 2 * TILE) = WATERY ANDALSO GroundAt(c * TILE, r * TILE) <> WATERY THEN PUSH(out, [c * TILE + 8, r * TILE + 14])
+        NEXT c
+    NEXT r
+    RETURN out
 ENDFUNC

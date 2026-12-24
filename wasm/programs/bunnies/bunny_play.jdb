@@ -4,6 +4,7 @@ OPTION "EXPLICIT"
 IMPORT BUNNY_CORE
 IMPORT BUNNY_RULES
 IMPORT BUNNY_SOUND
+IMPORT BUNNY_WEATHER
 IMPORT BUNNY_WORLD
 EXPORT MODULE BUNNY_PLAY
 
@@ -115,7 +116,7 @@ ENDSUB
 
 FUNC FaceSheet$(who$)
     IF who$ = "" THEN RETURN ""
-    who$ = BUNNY_WORLD.LOOKOF$(who$)
+    IF BUNNY_CORE.THERE("face_" + BUNNY_WORLD.LOOKOF$(who$) + ".png") THEN who$ = BUNNY_WORLD.LOOKOF$(who$)
     RETURN IIF(BUNNY_CORE.THERE("face_" + who$ + ".png"), "face_" + who$, "")
 ENDFUNC
 
@@ -138,7 +139,7 @@ SUB DrawBox(who$, mood$, rows, letters_shown, done)
     FOR k = 0 TO LEN(rows) - 1
         IF count > 0 THEN
             DIM part$ = LEFTW$(REPLACE$(rows[k], "*", ""), count)
-            BUNNY_CORE.SAYPART(text_x, BOX_Y + 14 + k * 14, rows[k], Ink(), BUNNY_CORE.WIDTHOF(part$) + 1)
+            BUNNY_CORE.SAYPART(text_x, BOX_Y + 14 + k * 14 * LARGE, rows[k], Ink(), BUNNY_CORE.WIDTHOF(part$) + 1, LARGE)
             count = count - LENW(rows[k])
         ENDIF
     NEXT k
@@ -149,18 +150,20 @@ FUNC GoesOn() AS BOOLEAN
     RETURN BUNNY_CORE.HIT("ok") ORELSE BUNNY_CORE.HIT("back") ORELSE NOT ISNONE(BUNNY_CORE.CLICKED)
 ENDFUNC
 
+EXPORT DIM LARGE = 1             ' how large the letters of a talk are, 1 or 2
+
 ' Shows a text letter by letter, page by page, and waits for the key.
 EXPORT SUB SAYTEXT(who$, mood$, text$)
     DIM wide = BOX_W - IIF(FaceSheet$(who$) = "", 44, 116)
     DIM page = NONE
     IF AUTO THEN
         BEGINFRAME
-        DrawBox(who$, mood$, TAKE(4, BUNNY_CORE.WRAPPED(text$, wide)), 999, TRUE)
+        DrawBox(who$, mood$, TAKE(4 / LARGE, BUNNY_CORE.WRAPPED(text$, INT(wide / LARGE))), 999, TRUE)
         FINISHFRAME
         EXITSUB
     ENDIF
     BUNNY_SOUND.DUCK(TRUE)
-    FOR EACH page IN CHUNK(BUNNY_CORE.WRAPPED(text$, wide), 4)
+    FOR EACH page IN CHUNK(BUNNY_CORE.WRAPPED(text$, INT(wide / LARGE)), 4 / LARGE)
         DIM all_letters = LENW(JOIN(page, ""))
         DIM letters = []
         DIM shown = 0
@@ -190,12 +193,12 @@ EXPORT SUB SAYTEXT(who$, mood$, text$)
 ENDSUB
 
 ' A list to choose from; answers the number, -1 for back.
-EXPORT FUNC CHOOSE(items, x, y, wide, start = 0, can_leave = TRUE)
+EXPORT FUNC CHOOSE(items, x, y, wide, start = 0, can_leave = TRUE, icons = FALSE)
     DIM at = start
     DO
         BEGINFRAME
         at = MOVEDCHOICE(at, LEN(items))
-        DIM clicked = DRAWLIST(items, x, y, wide, at)
+        DIM clicked = DRAWLIST(items, x, y, wide, at, icons)
         IF clicked >= 0 THEN at = clicked
         IF clicked >= 0 ORELSE BUNNY_CORE.HIT("ok") THEN
             BUNNY_SOUND.SFX("ok", 0.5, 0.6)
@@ -221,8 +224,9 @@ EXPORT FUNC MOVEDCHOICE(at, n, before$ = "up", after$ = "down")
     RETURN (out + n) MOD n
 ENDFUNC
 
-' Draws a list in a window; answers the entry that was clicked, or -1.
-EXPORT FUNC DRAWLIST(items, x, y, wide, at)
+' Draws a list in a window; answers the entry that was clicked, or -1. With
+' icons every entry has its picture from icon_ui before the text.
+EXPORT FUNC DRAWLIST(items, x, y, wide, at, icons = FALSE)
     DIM k = 0
     DIM out = -1
     DIM c = BUNNY_CORE.CLICKED
@@ -233,7 +237,8 @@ EXPORT FUNC DRAWLIST(items, x, y, wide, at)
             BUNNY_CORE.GLASS(x + 8, row_y, wide - 16, 16, BUNNY_CORE.COLOR_OF("gold"), 110)
             BUNNY_CORE.ICON("icon_ui", "cursor", x + 4 + INT(BUNNY_CORE.NOW_MS / 220) MOD 2, row_y)
         ENDIF
-        BUNNY_CORE.SAY(x + 24, row_y + 2, items[k], Ink())
+        IF ISARR(icons) THEN BUNNY_CORE.ICON("icon_ui", icons[k], x + 22, row_y)
+        BUNNY_CORE.SAY(x + IIF(ISARR(icons), 42, 24), row_y + 2, items[k], Ink())
         IF NOT ISNONE(c) THEN
             IF c[0] > x ANDALSO c[0] < x + wide ANDALSO c[1] >= row_y ANDALSO c[1] < row_y + 17 THEN out = k
         ENDIF
@@ -396,6 +401,8 @@ FUNC DoStep$(text$)
             BUNNY_SOUND.SONG(JOIN(DROP(1, w), ""))
         CASE "jingle"
             BUNNY_SOUND.JINGLE(w[1])
+        CASE "weather"
+            BUNNY_WEATHER.CALLWEATHER(w[1], VAL(w[2]))
         CASE "shake"
             BUNNY_CORE.SHAKE(VAL(w[1]), VAL(w[2]) / 1000)
         CASE "reveal"
@@ -409,6 +416,12 @@ FUNC DoStep$(text$)
             BUNNY_WORLD.FOLLOWME(Who(w[1]))
         CASE "home"
             DIM done = BUNNY_RULES.EFFECT("add " + w[2] + " " + STR$(BUNNY_WORLD.BRINGHOME(w[1])))
+        CASE "glow"
+            BUNNY_WORLD.GLOWALL()
+            DO
+                BEGINFRAME
+                FINISHFRAME
+            LOOP UNTIL NOT BUNNY_WORLD.GLOWING() ORELSE AUTO ORELSE Over()
         CASE "gone"
             BUNNY_WORLD.TAKE_AWAY(w[1])
             Who(w[1]){"hidden"} = TRUE
@@ -419,7 +432,7 @@ FUNC DoStep$(text$)
             RUNSTEPS(inner, "")
         CASE "game"
             DIM won_it = BUNNY_RULES.EFFECT("flag " + w[2] + IIF(PLAYGAME(w[1]), " 1", " 0"))
-        CASE "shop", "battle", "door", "save", "chapter"
+        CASE "shop", "battle", "door", "save", "chapter", "pot"
             DIM f = hooks{w[0]}
             f(DROP(1, w))
         DEFAULT
@@ -460,7 +473,10 @@ SUB PlayAct(a, clip$)
     a{"clip"} = ""
 ENDSUB
 
-FUNC Ask$(options)
+' "text>label", or "text>label?condition" for an answer that is only there when
+' the condition, one word of the rules, holds.
+FUNC Ask$(all_options)
+    DIM options = SELECT(LAMBDA o$ -> SPLIT(o$, "?")[0], FILTER(LAMBDA o$ -> INSTR(o$, "?") < 0 ORELSE BUNNY_RULES.HOLDS(MID$(o$ + "?", INSTR(o$ + "?", "?") + 1, MAX([0, LEN(o$) - INSTR(o$ + "?", "?") - 1]))), all_options))
     DIM texts = SELECT(LAMBDA o$ -> BUNNY_CORE.T$(LEFT$(o$, INSTR(o$, ">"))), options)
     DIM goals = SELECT(LAMBDA o$ -> MID$(o$, INSTR(o$, ">") + 1), options)
     DIM ids = SELECT(LAMBDA o$ -> LEFT$(o$, INSTR(o$, ">")), options)
@@ -610,7 +626,11 @@ EXPORT SUB USENEAR(near)
             ENDIF
             TALK(IIF(MAP.EXISTS(p, "talk"), p{"talk"}, near{"name"}), p{"id"} ?? "")
         CASE "sign"
-            RUNSTEPS(["sound page", "tell " + p{"text"}], "")
+            IF MAP.EXISTS(BUNNY_RULES.D{"talk"}, near{"name"}) THEN
+                TALK(near{"name"}, "")
+            ELSE
+                RUNSTEPS(["sound page", "tell " + p{"text"}], "")
+            ENDIF
         CASE "chest"
             BUNNY_SOUND.SFX("chest_open", 0.5, 1)
             a{"clip"} = "open"
@@ -620,6 +640,11 @@ EXPORT SUB USENEAR(near)
             GetThing(p)
             SHOWNEWS
         CASE "search"
+            ' A thing with a talk of its own can be used again and again.
+            IF MAP.EXISTS(BUNNY_RULES.D{"talk"}, near{"name"}) THEN
+                TALK(near{"name"}, "")
+                EXITSUB
+            ENDIF
             IF (p{"text"} ?? "") <> "" THEN RUNSTEPS(["tell " + p{"text"}], "")
             BUNNY_SOUND.SFX("search", 0.5, 0.8)
             BUNNY_WORLD.TAKE_AWAY(near{"name"})

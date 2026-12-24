@@ -9,7 +9,58 @@
 "hasi":[
  {"when":"!with.moehrchen","do":["say hasi surprised hasi.0"]},
  {"when":"!with.hasi","do":["say hasi thinking hasi.1","say keeper angry hasi.2","say hasi sad hasi.3","say moehrchen surprised hasi.4","say hasi surprised hasi.5","say vally happy hasi.6","ask hasi.pay>pay hasi.kind>kind",":pay","if coins<5 then goto kind","coins -5","say keeper happy hasi.7","flag paid_hat","goto join",":kind","say moehrchen neutral hasi.8","say keeper neutral hasi.9",":join","say hasi happy hasi.10","say vally surprised hasi.11","say hasi thinking hasi.12","join hasi","refresh","say moehrchen neutral hasi.13"]}],
+"flunker":[
+ {"when":"!flag.over_brook & !flag.met_flunker","do":["say flunker happy flunker.1","say vally thinking flunker.2","goto offer",":offer","say flunker happy flunker.3","flag met_flunker","ask flunker.follow>go flunker.no>no",":no","say flunker neutral flunker.4","add trust_flunker 1","flag flunker_tip","end",":go","scene flunker_way"]},
+ {"when":"!flag.over_brook & !flag.flunker_led","do":["say flunker happy flunker.16","ask flunker.follow>go flunker.no>no",":no","say flunker neutral flunker.4","end",":go","scene flunker_way"]},
+ {"when":"!flag.over_brook","do":["say flunker neutral flunker.10"]},
+ {"when":"!flag.flunker_thanked","do":["flag flunker_thanked","flag met_flunker","if flag.flunker_led then goto led","say flunker happy flunker.15","if !flag.flunker_tip then add trust_flunker 1","goto choose",":led","say flunker happy flunker.12",":choose","ask flunker.thank>thank flunker.tease>tease",":thank","say flunker sad flunker.13","add trust_flunker 1","emote flunker heart","end",":tease","say flunker happy flunker.14"]},
+ {"do":["say flunker happy flunker.17"]}],
+"glimmer":[
+ {"when":"!flag.asked_glimmer","do":["if flag.met_glimmer then goto pick","say glimmer sad gl.1","say vally angry gl.2","say glimmer sad gl.3","flag met_glimmer",":pick","ask gl.ask>ask gl.go>go",":go","say glimmer sad gl.4","end",":ask","say glimmer surprised gl.5","say hasi happy gl.6","say glimmer neutral gl.7","flag asked_glimmer","add trust_glimmer 1","emote glimmer heart"]},
+ {"when":"!flag.over_brook","do":["say glimmer happy gl.5"]},
+ {"when":"!flag.glimmer_checked","do":["say glimmer surprised gl.8","say moehrchen happy gl.9","say glimmer happy gl.10","add trust_glimmer 1","flag glimmer_checked","emote glimmer star"]},
+ {"do":["say glimmer happy gl.11"]}],
+"unke":[
+ {"when":"!flag.met_unke","do":["say unke angry unke.1","say vally happy unke.2","say unke angry unke.3","flag met_unke","ask unke.laugh>laugh unke.rude>rude",":rude","say unke angry unke.5","goto on",":laugh","say unke neutral unke.4","add trust_unke 1",":on","say unke angry unke.6","quest soup"]},
+ {"when":"flag.saw_door & flag.hasi_letter & !flag.library_word","do":["say hasi neutral unke.10","say unke angry unke.11","shake 2 300","say hasi sad unke.12","say moehrchen surprised unke.13","flag library_word"]},
+ {"when":"quest.soup=active & item.mushroom_blue & item.mushroom_red & item.mushroom_poison","do":["say unke neutral soup.1","take mushroom_blue 1","take mushroom_red 1","take mushroom_poison 1","sound cook","say moehrchen surprised soup.2","say unke angry soup.3","say vally thinking soup.4","say unke angry soup.5","emote unke heart","say unke happy soup.6","say unke angry soup.7","sound cook_done","add trust_unke 1","flag soup_done"]},
+ {"do":["if !flag.soup_done then say unke angry unke.9","if flag.soup_done then say unke neutral unke.14","ask unke.pot>pot?flag.soup_done unke.rest>rest unke.bye>bye",":pot","pot","end",":rest","fade out","jingle j_rest","rest","wait 900","fade in","tell unke.15","end",":bye"]}],
+"pot":[
+ {"when":"flag.soup_done","do":["pot"]},
+ {"do":["tell search.pot","if flag.met_unke then say unke angry pot.1"]}],
+"puschel":[
+ {"when":"!flag.met_puschel","do":["say puschel happy post.1","say puschel neutral post.2","flag met_puschel","quest post","scene hasi_letter"]},
+ {"when":"quest.post=active & item.letter>=5","do":["say puschel happy post.3","game post post_game","if !flag.post_game then end","say puschel happy post.4","take letter 5","flag post_sorted"]},
+ {"when":"quest.post=active","do":["say puschel neutral post.5"]},
+ {"do":["say puschel happy post.6"]}],
+"hasi_letter":[
+ {"when":"flag.hasi_letter","do":["say puschel neutral hl.7"]},
+ {"do":["tell search.hasi_letter"]}],
+"quabbel":[
+ {"when":"!flag.met_quabbel","do":["jingle j_choir","wait 1200","say quabbel angry quabbel.1","say quabbel sad quabbel.2","say quabbel neutral quabbel.3","flag met_quabbel","give bass_horn 1","quest choir"]},
+ {"when":"flag.bass_found & !flag.frogs_sing","do":["say quabbel happy quabbel.5","jingle j_choir_bass","clip quabbel work","clip frog_a work","clip frog_b work","wait 6800","clip quabbel","clip frog_a","clip frog_b","take bass_horn 1","flag frogs_sing","say quabbel happy quabbel.6"]},
+ {"when":"!flag.frogs_sing","do":["say quabbel neutral quabbel.4"]},
+ {"do":["say quabbel happy quabbel.7"]}],
+"frog_a":[{"do":["say frog_a neutral frog.a"]}],
+"frog_b":[{"do":["sound plink","say frog_b neutral frog.b"]}],
+"prickle":[
+ {"when":"!flag.met_prickle","do":["say prickle angry prickle.1","say vally thinking prickle.2","say prickle sad prickle.3","say prickle neutral prickle.4","flag met_prickle","quest light"]},
+ {"when":"item.lantern & !flag.prickle_out","do":["say prickle happy prickle.5","say hasi surprised prickle.6","say prickle angry prickle.7","ask prickle.promise>promise prickle.truth>truth",":promise","say prickle happy prickle.8","goto go",":truth","say prickle sad prickle.9",":go","flag prickle_out","follow prickle"]},
+ {"when":"flag.prickle_out","do":["emote prickle heart","follow prickle"]},
+ {"do":["say prickle neutral prickle.4"]}],
+"badger":[
+ {"when":"!flag.met_badger","do":["flag met_badger","say badger neutral badger.1","shop badger"]},
+ {"when":"flag.frogs_sing","do":["say badger happy badger.3","shop badger"]},
+ {"do":["say badger sad badger.2","shop badger"]}],
+"old_lamp":[
+ {"when":"flag.lamp_covered","do":["tell lamp.5"]},
+ {"when":"flag.lamp_scared","do":["tell search.lamp"]},
+ {"do":["quest lamp","tell lamp.1","say hasi thinking lamp.2","ask lamp.cover>cover lamp.shoo>shoo lamp.leave>leave",":leave","end",":shoo","sound flutter","tell lamp.3","coins 10","flag lamp_scared","end",":cover","sound page","flag lamp_covered","tell lamp.4"]}],
+"stone_a":[{"do":["sound whisper_true","tell search.stone_a","flag stone_a","if flag.stone_b & !flag.stones_read then scene stones"]}],
+"stone_b":[{"do":["sound whisper_true","tell search.stone_b","flag stone_b","if flag.stone_a & !flag.stones_read then scene stones"]}],
+"owl":[{"do":["say owl neutral osleep.1","tell osleep.2"]}],
 "keeper":[
+ {"when":"flag.met_badger & !flag.told_badger","do":["flag told_badger","say keeper happy keeper.5","shop keeper"]},
  {"when":"!flag.met_keeper","do":["flag met_keeper","say keeper happy keeper.1","shop keeper"]},
  {"when":"flag.vale_saved","do":["say keeper happy keeper.3","shop keeper"]},
  {"do":["say keeper neutral keeper.2","shop keeper"]}],
@@ -29,6 +80,8 @@
  {"when":"quest.chicks=none","do":["say granny sad granny.1","say vally happy granny.2","say granny neutral granny.3","quest chicks"]},
  {"when":"quest.chicks=active & flag.chicks_home>=5","do":["say granny happy granny.5","flag chicks_thanked","if with.moehrchen then say moehrchen happy granny.6"]},
  {"when":"quest.chicks=active","do":["say granny neutral granny.4"]},
+ {"when":"flag.prickle_home","do":["say granny happy granny.8"]},
+ {"when":"flag.met_prickle","do":["say granny neutral granny.9"]},
  {"do":["say granny happy granny.7"]}],
 "kid":[
  {"when":"flag.scarecrow","do":["say kid happy kid.3"]},
@@ -41,12 +94,19 @@
  {"do":["say farmer happy farmer.5"]}],
 "cat_lady":[
  {"when":"quest.chicks=active & !flag.cat_told","do":["flag cat_told","say cat_lady happy catlady.1","say cat_lady neutral catlady.2"]},
+ {"when":"flag.met_flunker","do":["say cat_lady happy catlady.4"]},
  {"do":["say cat_lady neutral catlady.3"]}],
 "cat":[{"when":"flag.chicks_thanked","do":["tell cat.2"]},{"do":["emote @ sleep","tell cat.1"]}],
 "chick":[
  {"when":"flag.home_@","do":["emote @ heart"]},
  {"when":"quest.chicks=none","do":["tell chick.wild"]},
  {"do":["emote @ heart","sound voice_chick","follow @"]}],
+"way_square":[
+ {"when":"flag.vale_saved","do":["sound page","tell sign.to_wood","flag read_way"]},
+ {"do":["sound page","tell sign.square"]}],
+"way_west":[
+ {"when":"flag.vale_saved","do":["sound page","tell sign.to_wood","flag read_way"]},
+ {"do":["sound page","tell sign.square"]}],
 "scarecrow":[
  {"when":"flag.scarecrow","do":["tell scare.4"]},
  {"do":["quest song","tell scare.1","ask scare.play>play scare.leave>leave",":leave","end",":play","game song scarecrow","if !flag.scarecrow then tell scare.2","if !flag.scarecrow then end","clip @ on","jingle j_find","tell scare.3"]}]}

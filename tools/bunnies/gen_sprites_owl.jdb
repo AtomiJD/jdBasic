@@ -1,0 +1,590 @@
+' Draws the Grey Owl, librarian of Whisper Wood, in five parts that the game
+' moves on their own: body_t body_b wing_l wing_r head.
+'   jdBasic tools/bunnies/gen_sprites_owl.jdb look <part> <clips> [zoom] [per row] [picture]
+'   jdBasic tools/bunnies/gen_sprites_owl.jdb make <part> [folder]
+' Run from the root of the worktree. owl_parts.json holds the place of each
+' part. Every part ends in feathers that hang over the part below it, and the
+' part below goes on behind them, so parts that are out of step leave no gap.
+OPTION "EXPLICIT"
+IMPORT SPRITE_KIT
+IMPORT SPR
+IMPORT SPRITE_PLUME
+
+CONST BODY = 0
+CONST CLOTHES = 1
+CONST FACE = 2
+CONST GEAR = 3
+CONST CENTRE = 31.5
+CONST GROUND = 59
+
+DIM shared_clips AS ARRAY = ["idle", "attack", "special", "hurt", "down"]
+DIM head_clips AS ARRAY = ["closed", "turn", "tired"]
+DIM counts AS MAP = {"idle": 4, "attack": 5, "special": 6, "hurt": 2, "down": 4, "closed": 2, "turn": 6, "tired": 3}
+DIM speeds AS MAP = {"idle": 4, "attack": 9, "special": 9, "hurt": 8, "down": 6, "closed": 2, "turn": 10, "tired": 4}
+' How many steps each picture stays.
+DIM holds AS MAP = {"idle": [4, 2, 4, 1], "attack": [1, 1, 1, 1, 1], "special": [1, 1, 1, 1, 1, 1], "hurt": [1, 2], "down": [1, 1, 1, 2], "closed": [2, 2], "turn": [1, 1, 1, 1, 1, 1], "tired": [4, 2, 1]}
+
+DIM px AS ARRAY = SPRITE_PLUME.COLS()
+DIM py AS ARRAY = SPRITE_PLUME.ROWS()
+DIM yaw AS DOUBLE = 10          ' where the head looks to, see OnBall
+
+' ---- body, lower part: belly, tail, legs ----
+
+SUB Talon(x, y, near)
+    DIM k AS INTEGER
+    FOR EACH k IN [-1, 1, 0]
+        SPR.ADD(BODY, SPR.LI([[x, y - 3, 2.6], [x + k * 3.6 + 0.6, y - 2.4, 2.5], [x + k * 5.4 + 0.8, y - 1.4, 1.9]]), "plaster", IIF(near, 3, 2), 1)
+        SPR.FLAT(BODY, SPR.BX(ROUND(x + k * 5.4 + 0.4), y - 1, ROUND(x + k * 5.4 + 1.4), y), "night", 1)
+    NEXT k
+ENDSUB
+
+SUB LowerBody(clip$, f)
+    DIM k AS INTEGER
+    DIM j AS INTEGER
+    DIM sit AS DOUBLE = 0
+    DIM swell AS DOUBLE = 0
+    DIM sway AS DOUBLE = 0
+    IF clip$ = "down" THEN sit = [2, 6, 9, 9][f]
+    IF clip$ = "idle" THEN swell = [0, 0.4, 0.8, 0.4][f]
+    IF clip$ = "idle" THEN sway = [0, 1, 1, 0][f]
+    IF clip$ = "attack" THEN sit = [2, 0, 3, 2, 1][f]
+    IF clip$ = "attack" THEN sway = [-2, -3, 3, 2, 0][f]
+    IF clip$ = "special" THEN sit = [1, 0, 0, 2, 1, 0][f]
+    IF clip$ = "special" THEN sway = [0, -1, -2, 3, 1, 0][f]
+    IF clip$ = "hurt" THEN sway = [-3, -1][f]
+    ' the tail, a fan behind the left leg
+    FOR k = 0 TO 3
+        SPRITE_PLUME.QUILL(BODY, CENTRE - 9 + k * 2, 36, CENTRE - 21 + k * 6 + sway * (4 - k) * 0.4, 55 - ABS(k - 1.5) + MIN([sit * 0.2, 1]), 4.2, "stone", 2, 3)
+    NEXT k
+    ' feet, one ring with the number under which she filed herself
+    IF sit < 5 THEN
+        FOR j = 0 TO 1
+            DIM fx AS DOUBLE = CENTRE + IIF(j = 0, 13, -7)
+            SPR.ADD(BODY, SPR.LI([[fx, 40, 7], [fx, 50, 4.6], [fx, 53, 3]]), "ash", IIF(j = 0, 2, 3), 2)
+            Talon(fx, GROUND, j = 1)
+        NEXT j
+        SPR.FLAT(GEAR, SPR.BX(CENTRE - 9.5, 53, CENTRE - 4.5, 54), "teal", 3)
+        SPR.FLAT(GEAR, SPR.BX(CENTRE - 9.5, 53, CENTRE - 8.5, 53), "teal", 5)
+        SPR.FLAT(GEAR, SPR.BX(CENTRE - 5.5, 53, CENTRE - 4.5, 54), "teal", 1)
+    ENDIF
+    ' the belly
+    DIM low AS DOUBLE = 48 + sit
+    DIM half AS DOUBLE = 26 + swell + sit * 0.35
+    DIM edges AS ARRAY = [SPR.RO([[CENTRE - 21, 2], [CENTRE + 21, 2], [CENTRE + half - 2.4, 13], [CENTRE + half, 26 + sit * 0.8], [CENTRE + half * 0.72, low - 4], [CENTRE + 8, low], [CENTRE - 8, low], [CENTRE - half * 0.72, low - 4], [CENTRE - half, 26 + sit * 0.8], [CENTRE - half + 2.4, 13]])]
+    FOR k = -3 TO 3
+        PUSH(edges, SPR.OV(CENTRE + k * 5.4 + sway * 0.15, low - 1 - k * k * 0.55, 3.2, 4.4))
+    NEXT k
+    DIM m AS ARRAY = SPR.ANYOF(edges) * SPR.BX(0, 0, 63, GROUND)
+    DIM t AS ARRAY = SPRITE_PLUME.ROUNDED(CENTRE, 20, 27, 30, 2.6, 1.5)
+    t = SPRITE_PLUME.FEATHERS(t, CENTRE, 24, 28, 28, 0, 9, 7, -5, 1)
+    DIM inside AS ARRAY = SPRITE_PLUME.LAID(BODY, m, "stone", t, 0, 1, 4)
+    ' the light front of the belly with its dark marks
+    DIM front AS ARRAY = SPR.OV(CENTRE + 3, 20, 18.5, 30 + sit) * inside
+    t = SPRITE_PLUME.ROUNDED(CENTRE + 4, 18, 20, 28, 3.7, 1.4)
+    t = SPRITE_PLUME.FEATHERS(t, CENTRE + 4, 24, 21, 28, 2, 8, 7, -5, 1.3)
+    DIM pale AS ARRAY = SPRITE_PLUME.LAID(BODY, front, "ash", t, -1, 1, 5)
+    ' light down at the lower edge
+    SPR.FLAT(BODY, inside * (1 - SPRITE_KIT.SLID(inside, 0, -3)) * SPR.OV(CENTRE + 1, low, 17, 8), "ash", 4)
+    SPR.FLAT(BODY, (m - SPRITE_KIT.CORE(m)) * SPR.OV(CENTRE + 1, low, 17, 8), "ash", 1)
+    IF sit >= 5 THEN
+        ' sitting: the feet look out in front
+        FOR j = 0 TO 1
+            DIM gx AS DOUBLE = CENTRE + IIF(j = 0, 13, -7)
+            SPR.ADD(BODY, SPR.OV(gx, GROUND - 3, 5.6, 3.8), "plaster", IIF(j = 0, 2, 3), 1)
+            FOR k = -1 TO 1
+                SPR.FLAT(BODY, SPR.BX(ROUND(gx + k * 3), GROUND - 4, ROUND(gx + k * 3) + 1, GROUND - 3), "night", 1)
+            NEXT k
+        NEXT j
+    ENDIF
+    IF clip$ = "hurt" THEN SPR.ART(GEAR, 5 - f * 3, 32 + f * 11, ["5....", "555..", "34455", ".3344", "...22"], "ash")
+ENDSUB
+
+' ---- body, upper part: breast, shawl, chain ----
+
+' The tile of the wood on its chain: a mushroom that glows in the night.
+SUB WoodTile(x, y, lit)
+    SPR.ADD(GEAR, SPR.BX(x - 6, y - 6, x + 6, y + 6), "stone", 5, 1)
+    SPR.FLAT(GEAR, SPR.BX(x - 4, y - 4, x + 4, y + 4), "moss", 1)
+    SPR.ART(GEAR, x - 4, y - 4, ["....4....", "..34443..", ".3454543.", ".4444444.", ".1.545.1.", "...5.....", "...5..2..", "2..5.222.", "222522222"], "glow")
+    IF lit THEN
+        DIM c AS ARRAY
+        FOR EACH c IN [[-9, -8], [9, -8], [-9, 8], [9, 8], [0, -9], [0, 9]]
+            SPR.DOT(GEAR, x + c[0], y + c[1], "glow", 4)
+        NEXT c
+    ENDIF
+ENDSUB
+
+SUB UpperBody(clip$, f)
+    DIM k AS INTEGER
+    DIM j AS INTEGER
+    DIM sink AS DOUBLE = 0
+    DIM puff AS DOUBLE = 0
+    DIM swing AS DOUBLE = 0
+    IF clip$ = "idle" THEN puff = [0, 0.7, 1.3, 0.7][f]
+    IF clip$ = "idle" THEN swing = [0, 0, 1, 1][f]
+    IF clip$ = "attack" THEN puff = [1, 1.5, 0, 0, 0][f]
+    IF clip$ = "attack" THEN swing = [-1, -3, 4, 5, -2][f]
+    IF clip$ = "special" THEN puff = [0.6, 1.4, 1.8, 0, 0, 0][f]
+    IF clip$ = "special" THEN swing = [0, -1, -1, 4, -3, 1][f]
+    IF clip$ = "hurt" THEN swing = [-5, -2][f]
+    IF clip$ = "down" THEN sink = [1, 3, 5, 5][f]
+    IF clip$ = "down" THEN puff = [0, 0.5, 1, 1.4][f]
+    ' back and sides
+    DIM h AS DOUBLE = 28.6 + puff
+    DIM m AS ARRAY = SPR.RO([[CENTRE - 14, 4 + sink], [CENTRE + 14, 4 + sink], [CENTRE + 23, 11 + sink], [CENTRE + h, 24 + sink], [CENTRE + h, 40 + sink], [CENTRE + h - 2, 50 + sink], [CENTRE, 53 + sink], [CENTRE - h + 2, 50 + sink], [CENTRE - h, 40 + sink], [CENTRE - h, 24 + sink], [CENTRE - 23, 11 + sink]])
+    DIM rim AS ARRAY = [m]
+    FOR k = -3 TO 3
+        PUSH(rim, SPR.OV(CENTRE + k * 7.6, 51 + sink - ABS(k) * 0.9, 4.6, 6.4))
+    NEXT k
+    m = SPR.ANYOF(rim)
+    DIM t AS ARRAY = SPRITE_PLUME.ROUNDED(CENTRE, 28 + sink, 28, 34, 2.7, 1.5)
+    t = SPRITE_PLUME.FEATHERS(t, CENTRE, 29 + sink, 30, 30, 0, 9, 7, -4, 1)
+    DIM inside AS ARRAY = SPRITE_PLUME.LAID(BODY, m, "stone", t, 0, 1, 4)
+    ' the pale breast; each feather has its dark mark
+    DIM front AS ARRAY = SPR.ANYOF([SPR.OV(CENTRE + 4, 32 + sink, 19 + puff, 22), SPR.OV(CENTRE - 3.6, 51 + sink, 4.6, 5.4), SPR.OV(CENTRE + 4, 52 + sink, 4.6, 5.4), SPR.OV(CENTRE + 11.6, 51 + sink, 4.6, 5.4)]) * inside
+    t = SPRITE_PLUME.ROUNDED(CENTRE + 4, 30 + sink, 20, 28, 3.9, 1.4)
+    t = SPRITE_PLUME.FEATHERS(t, CENTRE + 4, 29 + sink, 21 + puff, 26, 2, 8, 7, -4, 1.3)
+    DIM pale AS ARRAY = SPRITE_PLUME.LAID(BODY, front, "ash", t, -1, 1, 5)
+    ' the breast hangs over the belly in light tips, without a dark line
+    SPR.FLAT(BODY, (m - SPRITE_KIT.CORE(m)) * SPR.BX(CENTRE - 9, 46 + sink, CENTRE + 17, 63), "ash", 1)
+    ' a knitted shawl against the cold of the reading room
+    DIM shawl AS ARRAY = SPR.RO([[CENTRE - 15, 5 + sink], [CENTRE + 16, 5 + sink], [CENTRE + 25, 13 + sink], [CENTRE + 28, 26 + sink], [CENTRE + 19, 28 + sink], [CENTRE + 10, 34 + sink], [CENTRE + 4, 38 + sink], [CENTRE - 4, 34 + sink], [CENTRE - 14, 29 + sink], [CENTRE - 28, 27 + sink], [CENTRE - 25, 13 + sink]])
+    ' fringes swing behind her breath
+    FOR k = 0 TO 10
+        DIM tx AS DOUBLE = CENTRE - 25 + k * 5
+        DIM ty AS DOUBLE = 27 + sink + MAX([0, 9 - ABS(k - 5.8) * 2.4])
+        SPR.FLAT(CLOTHES, SPR.LI([[tx, ty, 1.5], [tx + swing * 0.3 + (k MOD 2) * 0.5, ty + 5, 1.5]]) * inside, "violet", 0)
+        SPR.FLAT(CLOTHES, SPR.LI([[tx, ty, 0.7], [tx + swing * 0.3 + (k MOD 2) * 0.5, ty + 5, 0.7]]) * inside, "violet", 3)
+    NEXT k
+    SPR.ADD(CLOTHES, shawl, "violet", 2, 3)
+    ' stitches in rows, a light border, a darn in another wool
+    SPR.OVER(CLOTHES, (py MOD 3 = 1) * ((px + INT(py / 3)) MOD 4 < 2), "violet", 3)
+    SPR.OVER(CLOTHES, SPR.DARK(shawl, 3) * (1 - SPR.DARK(shawl, 2)) * SPR.BX(0, 14 + sink, 63, 63), "violet", 4)
+    SPR.OVER(CLOTHES, SPR.BX(CENTRE - 21, 15 + sink, CENTRE - 16, 19 + sink) * ((px + py) MOD 2 = 0), "fungus", 3)
+    ' the clasp: a stone from the wood
+    SPR.ADD(GEAR, SPR.OV(CENTRE + 4, 32 + sink, 4.4, 4), "stone", 5, 1)
+    SPR.FLAT(GEAR, SPR.OV(CENTRE + 4, 32 + sink, 2.4, 2.1), "fungus", 2)
+    SPR.DOT(GEAR, CENTRE + 3.5, 31 + sink, "fungus", 5)
+    ' the chain with the tile and a key
+    DIM tx1 AS DOUBLE = CENTRE + 4 + swing * 0.8
+    DIM ty1 AS DOUBLE = 47 + sink
+    FOR j = 0 TO 1
+        DIM links AS ARRAY = SPR.LI(IIF(j = 0, [[CENTRE - 5, 35 + sink, 1.1], [CENTRE - 8 + swing * 0.5, 41 + sink, 1.1], [tx1 - 4, ty1 - 5, 1.1]], [[CENTRE + 13, 35 + sink, 1.1], [CENTRE + 16 + swing * 0.5, 41 + sink, 1.1], [tx1 + 4, ty1 - 5, 1.1]]))
+        SPR.FLAT(GEAR, links, "stone", 0)
+        SPR.FLAT(GEAR, links * ((px + py * 2) MOD 5 < 4), "stone", 3)
+        SPR.FLAT(GEAR, links * ((px + py * 2) MOD 5 = 1), "stone", 5)
+    NEXT j
+    SPR.ART(GEAR, ROUND(CENTRE - 14 + swing * 0.6), 37 + sink, [".000.", "04440", "04040", "04440", ".040.", ".040.", ".0440", ".040.", ".0440", ".000."], "stone")
+    WoodTile(ROUND(tx1), ty1, clip$ = "special" ORELSE (clip$ = "down" ANDALSO f >= 2) ORELSE (clip$ = "idle" ANDALSO f = 2))
+ENDSUB
+
+' ---- a wing ----
+
+' All wings are drawn as the left one; the shoulder lies at 50, 20 in every
+' picture. elbow and wrist are [x, y], a0 and a1 the directions of the first
+' and the last long feather in degrees, 0 to the right and 90 down.
+SUB OpenWing(elbow, wrist, a0, a1, long_n, short_n)
+    DIM k AS INTEGER
+    DIM j AS INTEGER
+    DIM a AS DOUBLE
+    DIM s AS ARRAY = [50, 20]
+    ' long feathers from the wrist, the outermost last
+    FOR k = 5 TO 0 STEP -1
+        a = (a0 + (a1 - a0) * k / 5) * 0.0174533
+        DIM n AS DOUBLE = long_n * (1 - 0.05 * ABS(k - 2))
+        SPRITE_PLUME.QUILL(BODY, wrist[0], wrist[1], CLAMP(wrist[0] + COS(a) * n, 5, 59), CLAMP(wrist[1] + SIN(a) * n, 5, 59), 4.6, "stone", 2 + (k MOD 2), 3, -1.5)
+    NEXT k
+    ' two rows of shorter ones along the arm, from the shoulder out
+    FOR j = 0 TO 1
+        FOR k = 0 TO 5
+            DIM q AS DOUBLE = k / 5
+            DIM bx AS DOUBLE = s[0] - 1 + (wrist[0] - s[0] + 1) * q
+            DIM by AS DOUBLE = s[1] + 2 + (wrist[1] - s[1]) * q + (elbow[1] - (s[1] + wrist[1]) / 2) * 2 * q * (1 - q)
+            a = (90 + (a1 + 6 - 90) * q) * 0.0174533
+            DIM far AS DOUBLE = short_n * IIF(j = 0, 1.12, 0.66)
+            SPRITE_PLUME.QUILL(BODY, bx, by, CLAMP(bx + COS(a) * far, 5, 59), CLAMP(by + SIN(a) * far, 5, 59), 4.4, "stone", IIF(j = 0, 2, 3), 2 - j * 2, 1, j)
+        NEXT k
+    NEXT j
+    ' the arm under small feathers, its front edge in the light
+    DIM arm AS ARRAY = SPR.ANYOF([SPR.LI([[s[0], s[1], 7.6], [elbow[0], elbow[1], 7], [wrist[0], wrist[1], 4.6]]), SPR.OV(s[0], s[1], 8.4, 9)])
+    DIM t AS ARRAY = SPRITE_PLUME.ROUNDED((s[0] + wrist[0]) / 2, (s[1] + wrist[1]) / 2 + 1, 34, 9, 3.4, 1.7)
+    t = SPRITE_PLUME.FEATHERS(t, 32, 20, 60, 30, 0, 7, 5, 0, 1)
+    DIM inside AS ARRAY = SPRITE_PLUME.LAID(BODY, arm, "stone", t, 0, 1, 5)
+    SPR.FLAT(BODY, (arm - SPRITE_KIT.CORE(arm)) * SPRITE_KIT.SLID(arm, 0, 1), "stone", 1)
+ENDSUB
+
+' A small feather that came loose.
+SUB Loose(x, y, k)
+    SPR.ART(GEAR, x, y, IIF(k = 0, ["...55", "..544", ".5443", "2443.", ".22.."], ["5....", "555..", "34455", ".3344", "...22"]), "ash", TRUE)
+ENDSUB
+
+' Folded along the body: lift opens the tips, low lets it sink.
+SUB ShutWing(lift, low)
+    DIM k AS INTEGER
+    DIM parts AS ARRAY = [SPR.RO([[48, 9 + low * 0.5], [54, 12 + low * 0.5], [58, 22 + low], [58, 36 + low], [56, 47], [50, 55], [42, 55], [37 - lift * 0.6, 48], [34 - lift * 0.4, 33 + low], [34 - lift * 0.2, 22 + low], [40, 12 + low * 0.5]])]
+    ' the tips of the long feathers
+    DIM tips AS ARRAY = [[35.6, 45], [38, 51], [42, 55], [47, 57], [51.6, 55], [55, 50]]
+    FOR k = 0 TO 5
+        DIM out AS DOUBLE = lift * MAX([0, 3 - k]) * 0.3
+        PUSH(parts, SPR.OV(tips[k][0] - out, tips[k][1] + low * 0.5 - out * 0.3, 3, 6.5))
+    NEXT k
+    DIM m AS ARRAY = SPR.ANYOF(parts)
+    DIM x AS ARRAY = SPRITE_PLUME.COLS()
+    DIM t AS ARRAY = SPRITE_PLUME.ROUNDED(46, 30, 13, 28, 2.7, 1.5)
+    DIM small AS ARRAY = SPRITE_PLUME.FEATHERS(t + 0.3, 46, 21 + low, 14, 16, 1, 7, 5, -3, 1)
+    DIM middle AS ARRAY = SPRITE_PLUME.FEATHERS(t, 46, 38 + low, 14, 16, 2, 7, 11, -4, 1.4)
+    ' the long feathers fan out from the shoulder, light and dark in turn
+    DIM fan AS ARRAY = (x - 49) / CLAMP(py - 6, 6, 60) * 9.4 + 20.5
+    DIM next_fan AS ARRAY = (x - 48) / CLAMP(py - 6, 6, 60) * 9.4 + 20.5
+    DIM long_n AS ARRAY = t + 0.5 * (FLOOR(fan) MOD 2) - 1.5 * (FLOOR(fan) <> FLOOR(next_fan)) - 0.7 * ((py + FLOOR(fan) * 2) MOD 6 = 0)
+    ' where one row ends and the next begins
+    DIM u AS ARRAY = (x - 46) / 13
+    DIM first AS ARRAY = 27 + low + 3 * (1 - u * u)
+    DIM row_two AS ARRAY = 36 + low + 4 * (1 - u * u)
+    t = IIF(py < first, small, IIF(py < row_two, middle, long_n))
+    DIM inside AS ARRAY = SPRITE_PLUME.LAID(BODY, m, "stone", t, 0, 1, 5)
+    ' two pale bars, as if someone had underlined her
+    SPR.FLAT(BODY, inside * (ABS(py - row_two) < 0.9) * ((x + 1) MOD 4 > 0), "ash", 4)
+    SPR.FLAT(BODY, inside * (py > row_two + 0.9) * (py <= row_two + 1.9), "stone", 1)
+    SPR.FLAT(BODY, inside * (ABS(py - first) < 0.9) * ((x + 3) MOD 4 > 0), "ash", 3)
+    SPR.FLAT(BODY, inside * (1 - SPRITE_KIT.SLID(inside, 0, -2)) * (py > 44), "ash", 4)
+ENDSUB
+
+DIM strokes AS MAP = { _
+    "attack_r": [[[43, 16], [37, 20], 160, 95, 23, 22], [[41, 12], [30, 12], 205, 112, 24, 24], [[40, 26], [29, 32], 172, 82, 23, 23], [[43, 28], [35, 36], 145, 76, 22, 21]], _
+    "attack_l": [[[43, 17], [37, 21], 150, 92, 22, 22], [[41, 14], [30, 14], 192, 107, 24, 24], [[41, 13], [29, 12], 206, 115, 24, 24], [[42, 15], [32, 16], 180, 102, 24, 23]], _
+    "special": [[[43, 17], [38, 22], 142, 90, 22, 21], [[41, 14], [31, 14], 186, 102, 25, 24], [[41, 13], [30, 11], 206, 110, 23, 26], [[41, 17], [29, 19], 186, 98, 24, 25], [[42, 19], [31, 23], 170, 94, 24, 24], [[43, 19], [38, 25], 134, 88, 21, 21]], _
+    "hurt": [[[43, 16], [36, 19], 165, 94, 23, 22], [[43, 19], [39, 24], 136, 88, 20, 20]]}
+
+SUB Wing(clip$, f, on_right AS BOOLEAN)
+    DIM rests AS BOOLEAN = clip$ = "idle" ORELSE clip$ = "down" ORELSE (clip$ = "attack" ANDALSO f = 4)
+    IF clip$ = "idle" THEN
+        ShutWing([0, 1, 2.4, 1][f], [0, 0, 0.6, 0.6][f])
+    ELSEIF clip$ = "down" THEN
+        ShutWing([5, 3, 1, 0][f], [1, 2, 3, 3][f])
+    ELSEIF clip$ = "attack" ANDALSO f = 4 THEN
+        ShutWing(4, 1)
+    ELSE
+        DIM q AS ARRAY = strokes{clip$ + IIF(clip$ = "attack", IIF(on_right, "_r", "_l"), "")}[f]
+        OpenWing(q[0], q[1], q[2], q[3], q[4], q[5])
+    ENDIF
+    ' ink on the tips of her writing wing, a tag from the shelves on the other
+    IF rests ANDALSO on_right THEN
+        DIM at AS ARRAY = SPR.ANYOF([SPR.LI([[40, 54, 1.6], [42, 57, 1.8]]), SPR.LI([[46.5, 52, 1.2], [47, 57, 2.4]])])
+        SPR.FLAT(BODY, at * SPRITE_KIT.CORE(SPR.ANYOF([SPR.OV(47, 54, 4, 6.4), SPR.OV(42, 52, 3.4, 6)])), "blue", 1)
+        SPR.FLAT(BODY, at * SPR.OV(46.4, 55, 1.2, 2.6), "blue", 3)
+    ELSEIF rests THEN
+        DIM sw AS INTEGER = IIF(clip$ = "idle" ANDALSO f >= 2, 1, 0)
+        SPR.FLAT(GEAR, SPR.LI([[44, 24, 0.8], [40 - sw, 31, 0.8]]), "red", 3)
+        SPR.ADD(GEAR, SPR.SH([[37 - sw, 33], [40 - sw, 30], [44 - sw, 33], [44 - sw, 42], [37 - sw, 42]]), "cream", 5, 1)
+        SPR.FLAT(GEAR, SPR.BX(39 - sw, 35, 42 - sw, 35) + SPR.BX(39 - sw, 37, 41 - sw, 37) + SPR.BX(39 - sw, 39, 42 - sw, 39), "blue", 3)
+    ENDIF
+    ' feathers that come loose
+    IF clip$ = "attack" ANDALSO (f = 2 ORELSE f = 3) THEN Loose(16 - f * 4, 40 + f * 5, f MOD 2)
+    IF clip$ = "hurt" THEN
+        Loose(18 - f * 7, 44 + f * 5, f)
+        Loose(10 - f * 4, 2 + f * 6, 1 - f)
+    ENDIF
+ENDSUB
+
+' ---- the head ----
+
+CONST BALL = 27.0
+
+' Where something on the ball of the head lies: [column, share of its width].
+' a is the direction it looks to in degrees, 0 to the viewer, 90 to the right.
+FUNC OnBall(a, out = 1) AS ARRAY
+    RETURN [CENTRE + SIN(a * 0.0174533) * BALL * out, COS(a * 0.0174533)]
+ENDFUNC
+
+' One eye: lid 0 is wide open, 1 shut. tilt lowers the lid towards the beak,
+' look moves the pupil, broad is the size of the pupil.
+SUB OwlEye(a, y, lid, tilt, look, broad, squeeze AS BOOLEAN)
+    DIM at AS ARRAY = OnBall(a, 0.82)
+    DIM f AS DOUBLE = at[1]
+    IF f < 0.2 THEN EXITSUB
+    DIM cx AS DOUBLE = ROUND(at[0] * 2) / 2
+    DIM rx AS DOUBLE = MAX([8.6 * MIN([1, f + 0.12]), 3])
+    DIM ry AS DOUBLE = 8.6
+    DIM inward AS INTEGER = IIF(SIN((a - yaw) * 0.0174533) < 0, 1, -1)
+    DIM ball AS ARRAY = SPR.OV(cx, y, rx, ry)
+    DIM inside AS ARRAY = SPRITE_KIT.CORE(ball)
+    DIM k AS INTEGER
+    IF squeeze THEN
+        SPR.FLAT(FACE, SPR.ANYOF([SPR.LI([[cx - inward * 5, y - 5, 1.1], [cx + inward * 4, y, 1.1]]), SPR.LI([[cx - inward * 5, y + 5, 1.1], [cx + inward * 4, y, 1.1]])]), "night", 0)
+        EXITSUB
+    ENDIF
+    IF lid < 1 THEN
+        SPR.FLAT(FACE, ball, "night", 0)
+        SPR.FLAT(FACE, inside, "pumpkin", 3)
+        SPR.FLAT(FACE, inside * (py < y - 1), "pumpkin", 2)
+        SPR.FLAT(FACE, inside * (py > y + ry * 0.45), "pumpkin", 4)
+        DIM ex AS DOUBLE = cx + look[0] * f
+        DIM ey AS DOUBLE = y + look[1]
+        SPR.FLAT(FACE, SPR.OV(ex, ey, broad * MIN([1, f + 0.15]), broad) * inside, "night", 0)
+        SPR.FLAT(FACE, SPR.BX(ROUND(ex - 2.4), ROUND(ey - 1.6), ROUND(ex - 1.4), ROUND(ey - 0.6)) * ball, "snow", 5)
+        SPR.DOT(FACE, ROUND(ex + 1.6), ROUND(ey + 1.6), "pumpkin", 5)
+    ENDIF
+    ' the lid with its fold and its lashes
+    DIM line_y AS ARRAY = y - ry + lid * 2 * ry + tilt * inward * (px - cx) / rx
+    IF lid >= 1 THEN
+        line_y = y + 3.2 + 2.6 * (1 - ((px - cx) / rx) ^ 2)
+        SPR.FLAT(FACE, ball, "ash", 3)
+    ENDIF
+    SPR.FLAT(FACE, ball * (py <= line_y), "ash", 2)
+    SPR.FLAT(FACE, ball * (py <= line_y - 4) * (px < cx + 1), "ash", 3)
+    SPR.FLAT(FACE, ball * (1 - inside) * (py <= line_y), "ash", 0)
+    SPR.FLAT(FACE, ball * (ABS(py - line_y) < 0.8), "night", 0)
+    IF lid >= 1 THEN
+        FOR k = -1 TO 1
+            SPR.DOT(FACE, ROUND(cx + k * rx * 0.55), ROUND(y + 6.4 + 1.8 * (1 - k * k * 0.5)), "night", 0, 1, 2)
+        NEXT k
+    ENDIF
+ENDSUB
+
+' A plume over the eye that ends in a tip like a horn.
+SUB Horn(a, y, rise, spread)
+    DIM root AS ARRAY = OnBall(a * 0.55 + yaw * 0.45, 0.7)
+    DIM base AS ARRAY = OnBall(a, 0.94)
+    DIM way AS DOUBLE = (base[0] - CENTRE) / BALL
+    DIM tip_x AS DOUBLE = CLAMP(base[0] + way * spread, 4, 59)
+    SPR.ADD(BODY, SPR.LI([[root[0], y - 9, 2.4], [base[0], y - 16, 6.6], [tip_x, y - 17 - rise, 1.5]]), "stone", 3, 2)
+    SPR.OVER(BODY, SPR.LI([[root[0], y - 8, 1], [base[0] - way * 0.6, y - 14, 2.6], [base[0] + (tip_x - base[0]) * 0.85, y - 15 - rise * 0.85, 0.7]]), "ash", 4)
+    SPR.OVER(BODY, SPR.LI([[root[0] + 1, y - 8, 0.6], [base[0], y - 13, 0.6], [base[0] + (tip_x - base[0]) * 0.8, y - 15 - rise * 0.8, 0.6]]), "ash", 2)
+ENDSUB
+
+' Spectacles, pushed up on the forehead where she never looks for them, on a
+' ribbon that is tied at the back of the head.
+SUB Glasses(cy, slip)
+    DIM j AS INTEGER
+    DIM k AS INTEGER
+    DIM y AS DOUBLE = cy - 14 + slip
+    DIM far AS DOUBLE = SQR(MAX([1 - ((y - 36) / 24) ^ 2, 0.2])) * 27
+    DIM strap AS ARRAY = SPR.LI([[CENTRE - far, y - 1, 1.3], [CENTRE, y + 2.4, 1.3], [CENTRE + far, y - 1, 1.3]])
+    SPR.FLAT(CLOTHES, strap, "violet", 1)
+    SPR.FLAT(CLOTHES, strap * SPRITE_KIT.SLID(strap, 0, 1) * (px < 40), "violet", 3)
+    ' the bow
+    DIM bow AS ARRAY = OnBall(yaw + 180, 0.96)
+    IF bow[1] > 0.1 THEN
+        SPR.ADD(CLOTHES, SPR.LI([[bow[0], y + 2, 1.4], [bow[0] - 5 * bow[1], y + 9, 1.9]]), "violet", 2, 1)
+        SPR.ADD(CLOTHES, SPR.LI([[bow[0], y + 2, 1.4], [bow[0] + 4 * bow[1], y + 11, 1.9]]), "violet", 2, 1)
+        SPR.ADD(CLOTHES, SPR.OV(bow[0] - 5 * bow[1], y, 5 * bow[1] + 0.6, 3.6), "violet", 3, 1)
+        SPR.ADD(CLOTHES, SPR.OV(bow[0] + 5 * bow[1], y, 5 * bow[1] + 0.6, 3.6), "violet", 3, 1)
+        SPR.ADD(CLOTHES, SPR.OV(bow[0], y + 0.6, 2.2, 2.4), "violet", 4, 1)
+    ENDIF
+    FOR EACH j IN [1, -1]
+        DIM g AS ARRAY = OnBall(yaw + j * 17, 0.94)
+        IF g[1] > 0.2 THEN
+            DIM gx AS DOUBLE = ROUND(g[0] * 2) / 2
+            DIM lens AS ARRAY = SPR.OV(gx, y, 6.2 * MIN([1, g[1] + 0.06]), 5.6)
+            SPR.FLAT(GEAR, lens, "violet", 0)
+            DIM glass AS ARRAY = SPRITE_KIT.CORE(lens)
+            SPR.FLAT(GEAR, glass, "snow", 1)
+            SPR.FLAT(GEAR, glass * (px + py < gx + y - 1), "snow", 2)
+            SPR.FLAT(GEAR, glass * (ABS(px + py - gx - y + 3) < 0.8), "snow", 5)
+        ENDIF
+    NEXT j
+ENDSUB
+
+SUB Head(clip$, f)
+    DIM k AS INTEGER
+    DIM j AS INTEGER
+    DIM bob AS DOUBLE = 0
+    DIM lids AS ARRAY = [0.42, 0.42]
+    DIM tilt AS DOUBLE = 1
+    DIM beak AS DOUBLE = 0
+    DIM rise AS DOUBLE = 9
+    DIM look AS ARRAY = [1, 0.6]
+    DIM pupil AS DOUBLE = 4.2
+    DIM squeeze AS BOOLEAN = FALSE
+    DIM slip AS DOUBLE = 0
+    DIM lean AS DOUBLE = 0
+    yaw = 10
+    SWITCH clip$
+        CASE "idle"
+            ' one eye is always later than the other
+            lids = [[0.42, 0.42], [0.5, 0.42], [0.74, 0.5], [0.46, 0.74]][f]
+            bob = [0, 0, 1, 1][f]
+            rise = [9, 9, 8, 8.4][f]
+        CASE "attack"
+            lids = [[0.3, 0.3], [0.1, 0.1], [0.16, 0.16], [0.36, 0.36], [0.62, 0.62]][f]
+            tilt = [2.4, 3, 3.4, 2.6, 1][f]
+            beak = [0, 2, 6, 4, 0][f]
+            rise = [10, 12, 6, 7, 8][f]
+            yaw = [2, -4, 20, 18, 12][f]
+            pupil = [4, 3.2, 3, 3.6, 4.2][f]
+            slip = [0, 0, 1, 1, 0][f]
+            bob = [0, -1, 2, 1, 0][f]
+        CASE "special"
+            lids = [[0.6, 0.6], [0.3, 0.3], [0, 0], [0, 0], [0.1, 0.1], [0.36, 0.36]][f]
+            tilt = [1, 0, 0, 2, 2, 1][f]
+            beak = [0, 1, 3, 7, 6, 1][f]
+            rise = [8, 11, 13, 13, 12, 10][f]
+            pupil = [4.2, 5, 6, 2.6, 3, 4][f]
+            bob = [1, 0, -1, 0, 0, 0][f]
+        CASE "hurt"
+            squeeze = TRUE
+            beak = [5, 3][f]
+            rise = [3, 5][f]
+            yaw = [-8, 0][f]
+            slip = [4, 3][f]
+            lean = [-0.08, -0.04][f]
+        CASE "down"
+            lids = [[0.8, 0.9], [0.8, 0.86], [1, 1], [1, 1]][f]
+            rise = [6, 4, 2, 2][f]
+            bob = [2, 4, 5, 5][f]
+            slip = [2, 4, 6, 6][f]
+            lean = [0, 0.03, 0.07, 0.07][f]
+            beak = [7, 1, 0, 1.4][f]
+        CASE "closed"
+            lids = [1, 1]
+            bob = f
+            rise = 8 - f
+        CASE "turn"
+            yaw = 10 + 51.43 * (f + 1)
+            lids = [0.36, 0.36]
+        CASE "tired"
+            lids = [[0.6, 0.54], [0.66, 0.6], [0.24, 0.5]][f]
+            bob = [3, 5, 1][f]
+            rise = [4, 2, 7][f]
+            tilt = -1.4
+            slip = [3, 4, 5][f]
+            lean = [0, 0.05, -0.03][f]
+            beak = [0, 0, 1][f]
+            look = [1, 3.4]
+    ENDSWITCH
+    DIM cy AS DOUBLE = 36
+    SPRITE_KIT.ASIDE()
+    DIM away AS BOOLEAN = COS(yaw * 0.0174533) < 0.1
+    ' the plumes stand behind the head when it looks away
+    IF away THEN
+        Horn(yaw - 46, cy, rise, 7)
+        Horn(yaw + 46, cy, rise, 7)
+    ENDIF
+    ' the ball of the head with a ruff that falls over the shawl
+    DIM parts AS ARRAY = [SPR.RO([[CENTRE - 12, 17], [CENTRE + 12, 17], [CENTRE + 24, 24], [CENTRE + 28, 36], [CENTRE + 25, 48], [CENTRE + 14, 53], [CENTRE - 14, 53], [CENTRE - 25, 48], [CENTRE - 28, 36], [CENTRE - 24, 24]])]
+    FOR k = -3 TO 3
+        PUSH(parts, SPR.OV(CENTRE + k * 6.6, 52 - ABS(k) * 1.1, 4, 5))
+    NEXT k
+    DIM t AS ARRAY = SPRITE_PLUME.ROUNDED(CENTRE, 34, 28, 24, 3, 1.6)
+    t = SPRITE_PLUME.FEATHERS(t, CENTRE, 34, 28.5, 24, -yaw * 0.47, 7, 5, 4, 0.9)
+    DIM inside AS ARRAY = SPRITE_PLUME.LAID(BODY, SPR.ANYOF(parts), "stone", t, 0, 1, 4)
+    ' light tips on the ruff
+    FOR k = -3 TO 3
+        SPR.FLAT(BODY, inside * SPR.LI([[CENTRE + k * 6.6, 50 - ABS(k) * 1.1, 0.7], [CENTRE + k * 6.6, 54 - ABS(k) * 1.1, 1.7]]), "stone", IIF(k > 0, 4, 5))
+    NEXT k
+    ' a red pencil behind the plume
+    DIM pen AS ARRAY = OnBall(yaw - 66, 0.96)
+    pen[0] = CLAMP(pen[0], 8, 55)
+    IF pen[1] > -0.4 THEN
+        DIM edge AS DOUBLE = IIF(pen[0] < CENTRE, -1, 1)
+        SPR.ADD(GEAR, SPR.LI([[pen[0] - edge * 6, 33, 1.9], [pen[0] + edge * 3, 17, 1.9]]), "red", 3, 1)
+        SPR.ADD(GEAR, SPR.LI([[pen[0] + edge * 3, 17, 1.7], [pen[0] + edge * 4, 14, 1.2]]), "cream", 4, 0, 1)
+        SPR.DOT(GEAR, ROUND(pen[0] + edge * 4), 13, "night", 0)
+    ENDIF
+    ' the discs around the eyes, each with a rim of dark feathers
+    FOR EACH j IN [1, -1]
+        DIM at AS ARRAY = OnBall(yaw + j * 30, 0.74)
+        IF at[1] > 0.3 THEN
+            DIM dw AS DOUBLE = 14.4 * MIN([1, at[1] + 0.08])
+            SPR.FLAT(BODY, SPR.OV(at[0], cy + 1, dw, 15) * inside, "stone", 1)
+            t = SPRITE_PLUME.ROUNDED(at[0], cy + 1, dw, 15, 4.2, 1)
+            DIM ring AS ARRAY = SQR(((px - at[0]) / dw) ^ 2 + ((py - cy - 1) / 15) ^ 2)
+            t = t - (ring > 0.74) * ((px * 2 + py * 3 + 50) MOD 5 < 2)
+            DIM drawn AS ARRAY = SPRITE_PLUME.LAID(BODY, SPR.OV(at[0], cy + 1, dw - 1.3, 13.8) * inside, "ash", t, -1, 2, 5)
+        ENDIF
+    NEXT j
+    IF NOT away THEN
+        Horn(yaw - 46, cy, rise, 7)
+        Horn(yaw + 46, cy, rise, 7)
+    ENDIF
+    ' one feather that no comb has ever tamed
+    DIM crest AS ARRAY = OnBall(yaw - 6, 0.3)
+    SPR.ADD(BODY, SPR.LI([[crest[0], 19, 1.8], [crest[0] - 1, 13, 2], [crest[0] + 4 + (f MOD 2), 11, 1]]), "stone", 4, 1)
+    ' beak
+    DIM bk AS ARRAY = OnBall(yaw, 1.02)
+    IF bk[1] > -0.1 THEN
+        DIM bx AS DOUBLE = CLAMP(bk[0], 7, 56)
+        DIM hook AS DOUBLE = SIN(yaw * 0.0174533) * 3
+        IF beak > 0 THEN
+            SPR.ADD(FACE, SPR.OV(bx, cy + 9 + beak * 0.5, 3.8, 3 + beak * 0.62), "red", 1, 0)
+            SPR.OVER(FACE, SPR.OV(bx, cy + 10 + beak, 2.2, 1.6), "pink", 3)
+        ENDIF
+        SPR.ADD(FACE, SPR.RO([[bx - 4.4, cy + 2], [bx, cy - 1], [bx + 4.4, cy + 2], [bx + 3.4 + hook * 0.4, cy + 7], [bx + hook * 0.8, cy + 12], [bx - 3, cy + 7]]), "bark", 4, 2)
+        SPR.OVER(FACE, SPR.LI([[bx - 1.4, cy + 2, 0.8], [bx - 1.2, cy + 6, 0.8]]), "bark", 5)
+    ENDIF
+    ' eyes, and shadows under them from a hundred nights
+    FOR EACH j IN [1, -1]
+        DIM ep AS ARRAY = OnBall(yaw + j * 33, 0.82)
+        IF ep[1] > 0.2 THEN
+            DIM bag AS ARRAY = SPR.OV(ep[0], cy + 3.6, 7.6 * ep[1], 9.4) * (1 - SPR.OV(ep[0], cy + 1.4, 8 * ep[1] + 1, 9)) * (py > cy + 4)
+            SPR.FLAT(FACE, bag, "violet", 4)
+            OwlEye(yaw + j * 33, cy, lids[IIF(j = 1, 0, 1)], tilt, look, pupil, squeeze)
+        ENDIF
+    NEXT j
+    Glasses(cy, slip)
+    SPRITE_KIT.BACK(0, bob, lean, 54)
+ENDSUB
+
+' ---- frames and files ----
+
+SUB Draw(part$, clip$, f)
+    SWITCH part$
+        CASE "body_b"
+            LowerBody(clip$, f)
+        CASE "body_t"
+            UpperBody(clip$, f)
+        CASE "wing_l"
+            Wing(clip$, f, FALSE)
+        CASE "wing_r"
+            SPRITE_PLUME.FLIP(TRUE)
+            Wing(clip$, f, TRUE)
+            SPRITE_PLUME.FLIP(FALSE)
+        CASE "head"
+            Head(clip$, f)
+    ENDSWITCH
+ENDSUB
+
+FUNC Frames(part$, clip$) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM f AS INTEGER
+    FOR f = 0 TO counts{clip$} - 1
+        Draw(part$, clip$, f)
+        PUSH(out, SPR.TAKEN())
+    NEXT f
+    RETURN out
+ENDFUNC
+
+SUB Make(part$, folder$)
+    DIM pictures AS ARRAY = []
+    DIM clips AS ARRAY = []
+    DIM clip$ AS STRING
+    DIM one AS ARRAY
+    FOR EACH clip$ IN IIF(part$ = "head", FLATTEN([shared_clips, head_clips]), shared_clips)
+        FOR EACH one IN Frames(part$, clip$)
+            PUSH(pictures, one)
+        NEXT one
+        DIM c AS MAP = SPR.CLIP(clip$, counts{clip$}, speeds{clip$}, clip$ = "idle" ORELSE clip$ = "closed" ORELSE clip$ = "tired")
+        c{"times"} = holds{clip$}
+        PUSH(clips, c)
+    NEXT clip$
+    SPR.SAVE(folder$ + "/foe_owl_" + part$ + ".png", 64, ["body", "clothes", "face", "tool"], pictures, clips)
+ENDSUB
+
+SPR.OPEN(64, 64)
+SPR.FRESH()
+IF SPR.WORD$(1, "") = "look" THEN
+    DIM clip$ AS STRING
+    DIM shown AS ARRAY = []
+    DIM one AS ARRAY
+    FOR EACH clip$ IN SPLIT(SPR.WORD$(3, "idle"), ",")
+        FOR EACH one IN Frames(SPR.WORD$(2, "head"), clip$)
+            PUSH(shown, one)
+        NEXT one
+    NEXT clip$
+    SPR.LOOK(SPR.WORD$(6, "tmp/bunnies/spr_look_owl.png"), shown, 64, 64, VAL(SPR.WORD$(4, "4")), VAL(SPR.WORD$(5, "4")), "moss", 1)
+ELSEIF SPR.WORD$(1, "") = "make" THEN
+    Make(SPR.WORD$(2, "head"), SPR.WORD$(3, "wasm/programs/bunnies"))
+ELSE
+    PRINT "look <part> <clips> [zoom] [per row] [picture]  or  make <part> [folder]"
+ENDIF

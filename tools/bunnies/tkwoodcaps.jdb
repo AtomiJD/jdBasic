@@ -1,0 +1,335 @@
+' The mushrooms of Whisper Wood: from the one as big as a house down to the
+' glow caps, whose tiles breathe.
+OPTION "EXPLICIT"
+IMPORT TK
+EXPORT MODULE TKWOODCAPS
+
+DIM moss AS ARRAY = TK.TONES("moss")
+DIM bark AS ARRAY = TK.TONES("bark")
+DIM night AS ARRAY = TK.TONES("night")
+DIM violet AS ARRAY = TK.TONES("violet")
+DIM glow AS ARRAY = TK.TONES("glow")
+DIM fungus AS ARRAY = TK.TONES("fungus")
+
+' Stalks from their shadow to the light that falls on them from the cap.
+DIM pale AS ARRAY = [bark[0], bark[2], bark[3], bark[4], violet[4], violet[5]]
+
+FUNC Dome(u) AS DOUBLE
+    RETURN SQR(MAX([0, 1 - u * u]))
+ENDFUNC
+
+' The underside: ribs that run to the stalk, brightest beside it.
+EXPORT SUB GILLS(cx, cy, rx, ry, ramp)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    FOR y = FLOOR(cy - ry) TO CEIL(cy + ry)
+        FOR x = FLOOR(cx - rx) TO CEIL(cx + rx)
+            DIM u AS DOUBLE = (x + 0.5 - cx) / rx
+            DIM v AS DOUBLE = (y + 0.5 - cy) / ry
+            DIM far AS DOUBLE = SQR(u * u + v * v)
+            IF far < 1 THEN
+                DIM rib AS INTEGER = INT((ATAN2(v, u) + 3.2) * (3 + rx * 0.13))
+                DIM t AS DOUBLE = 5.2 - far * 2.1 - IIF(rib MOD 2 = 0, 1, 0)
+                IF far > 0.93 THEN t = 2
+                TK.DOT(x, y, ramp[CLAMP(ROUND(t), 1, 5)])
+            ENDIF
+        NEXT x
+    NEXT y
+ENDSUB
+
+' A stalk, lit from above by the gills; hung is the length of the light.
+EXPORT SUB STALK(cx, top, foot, w0, w1, lean, hung)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    FOR y = top TO foot
+        DIM s AS DOUBLE = (y - top) / (foot - top)
+        DIM mid AS DOUBLE = cx + lean * SIN(s * 3.14159)
+        DIM half AS DOUBLE = (w0 + (w1 - w0) * s ^ 2.2) / 2
+        IF foot - y < 3 THEN half = half - (3 - (foot - y)) * w1 * 0.035
+        FOR x = ROUND(mid - half) TO ROUND(mid + half) - 1
+            DIM u AS DOUBLE = (x + 0.5 - mid) / half
+            DIM t AS DOUBLE = 3.1 - u * 1.2 - ABS(u) * 0.4 + 2.2 * MAX([0, 1 - (y - top) / hung]) - s * 0.5
+            IF TK.GRAIN(INT((u + 1) * w0 / 3), INT(y / 9), 4) > 0.7 THEN t = t - 0.8
+            TK.DOT(x, y, pale[CLAMP(ROUND(t), 0, 5)])
+        NEXT x
+    NEXT y
+ENDSUB
+
+' A torn skirt round the stalk.
+EXPORT SUB SKIRT(cx, y0, rx, drop)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    FOR x = ROUND(cx - rx) TO ROUND(cx + rx) - 1
+        DIM u AS DOUBLE = (x + 0.5 - cx) / rx
+        DIM low AS INTEGER = ROUND(y0 + drop * Dome(u) + ABS(SIN(x * 0.8)) * 2.4)
+        FOR y = ROUND(y0 - 1.5 * Dome(u)) TO low
+            TK.DOT(x, y, pale[CLAMP(ROUND(4.6 - u * 0.9 - IIF(x MOD 3 = 0, 1, 0) - IIF(y > low - 1, 2, 0)), 0, 5)])
+        NEXT y
+    NEXT x
+ENDSUB
+
+' The cap: up rows above its rim at cy, bulge below it in front. spots is a
+' list of [across -1 to 1, up 0 to 1, size].
+EXPORT SUB CAP(cx, cy, rx, up, bulge, ramp, spots, spot_ramp)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    FOR x = ROUND(cx - rx) TO ROUND(cx + rx) - 1
+        DIM u AS DOUBLE = (x + 0.5 - cx) / rx
+        DIM arch AS DOUBLE = (1 - ABS(u) ^ 2.3) ^ 0.5
+        DIM y0 AS INTEGER = ROUND(cy - up * arch)
+        DIM y1 AS INTEGER = ROUND(cy + bulge * Dome(u) + ABS(SIN(x * 0.33)) * 1.2)
+        FOR y = y0 TO y1
+            DIM v AS DOUBLE = (y - y0) / MAX([1, y1 - y0])
+            DIM light AS DOUBLE = 3.55 - u * 1.15 - (y - (cy - up)) / (up + bulge) * 2.3 - IIF(u > 0.55, (u - 0.55) * 1.6, 0)
+            ' soft clouds in the skin and a darker belt above the rim
+            light = light + 0.42 * SIN(x * 0.19 + y * 0.12 + rx) * SIN(y * 0.27 - x * 0.08)
+            IF v > 0.74 THEN light = light - (v - 0.74) * 2.6
+            DIM t AS INTEGER = CLAMP(ROUND(light), 1, 4)
+            ' the rim is thin and lets the light of the gills through
+            IF y1 - y < 2 THEN t = IIF(ABS(u) < 0.86, 4, 3)
+            IF y1 - y >= 2 ANDALSO y1 - y < 4 ANDALSO (x + y) MOD 2 = 0 THEN t = MAX([t, 3])
+            TK.DOT(x, y, ramp[t])
+        NEXT y
+    NEXT x
+    DIM s AS ARRAY
+    FOR EACH s IN spots
+        DIM sx AS DOUBLE = cx + s[0] * rx
+        DIM sy AS DOUBLE = cy - s[1] * up
+        DIM sw AS DOUBLE = MAX([1.4, s[2] * (1.08 - ABS(s[0]) * 0.6)])
+        DIM sh AS DOUBLE = MAX([1, s[2] * (0.5 + s[1] * 0.25)])
+        FOR y = FLOOR(sy - sh) TO CEIL(sy + sh + 1)
+            FOR x = FLOOR(sx - sw) TO CEIL(sx + sw + 1)
+                DIM su AS DOUBLE = (x + 0.5 - sx) / sw
+                DIM sv AS DOUBLE = (y + 0.5 - sy) / sh
+                DIM inside AS BOOLEAN = su * su + sv * sv < 1
+                DIM cast AS BOOLEAN = ((x - 0.5 - sx) / sw) ^ 2 + ((y - 0.5 - sy) / sh) ^ 2 < 1
+                IF TK.AT(x, y) > 1 THEN
+                    IF inside THEN
+                        TK.DOT(x, y, spot_ramp[IIF(su + sv < -0.2, 5, IIF(su + sv < 0.8, 4, 3))])
+                    ELSEIF cast THEN
+                        TK.DOT(x, y, ramp[1])
+                    ENDIF
+                ENDIF
+            NEXT x
+        NEXT y
+    NEXT
+ENDSUB
+
+' Drops of light that hang and fall under a cap.
+EXPORT SUB DRIPS(cx, y0, rx, depth_px, ramp, salt)
+    DIM k AS INTEGER
+    FOR k = 0 TO INT(rx / 3)
+        DIM x AS INTEGER = ROUND(cx + (TK.GRAIN(k, salt, 1) * 2 - 1) * rx)
+        DIM y AS INTEGER = ROUND(y0 + TK.GRAIN(k, salt, 2) * depth_px)
+        IF TK.AT(x, y) = 0 THEN TK.DOT(x, y, ramp[IIF(TK.GRAIN(k, salt, 3) > 0.5, 4, 3)])
+    NEXT k
+ENDSUB
+
+EXPORT SUB SMALLCAP(x, y, size, ramp)
+    DIM looks AS MAP = TK.LEGEND(ramp)
+    looks{"s"} = pale[4]
+    looks{"S"} = pale[2]
+    IF size = 0 THEN TK.LETTERS(x, y, [".33.", "3543", "2442", ".sS."], looks)
+    IF size = 1 THEN TK.LETTERS(x, y, ["..33..", ".3543.", "354332", "244442", "..sS..", "..sS.."], looks)
+    IF size = 2 THEN TK.LETTERS(x, y, ["...333...", ".3354332.", "335433322", "334333222", ".2444442.", "...ssS...", "...ssS...", "...ssS..."], looks)
+ENDSUB
+
+DIM HOUSE_SPOTS AS ARRAY = [[-0.44, 0.62, 9.5], [0.04, 0.80, 8.5], [0.44, 0.54, 9], [-0.1, 0.38, 11], [-0.75, 0.25, 7.5], [0.73, 0.18, 6.5], [0.27, 0.16, 6], [-0.42, 0.12, 5], [0.27, 0.93, 3.2], [-0.24, 0.92, 3], [-0.62, 0.48, 2.6], [0.6, 0.36, 2.8], [0.17, 0.54, 2.6], [-0.22, 0.13, 2.2], [0.5, 0.80, 2.6]]
+
+' As big as a house: ten tiles wide.
+SUB HouseCap()
+    TK.START(10, 10)
+    Gills(80, 83, 66, 18, fungus)
+    Stalk(80, 84, 150, 36, 54, -4, 32)
+    Skirt(77, 108, 24, 8)
+    Cap(80, 74, 77, 70, 11, fungus, HOUSE_SPOTS, violet)
+    ' feet of the stalk that hold on to the ground
+    TK.BEAM(56, 146, 44, 151, 4, pale, 2)
+    TK.BEAM(102, 146, 116, 151, 4, pale, 1)
+    TK.BEAM(76, 149, 70, 154, 3, pale, 2)
+    ' a round window somebody has cut, with a sill, and guests on the stalk
+    TK.OVAL(74, 130, 7.6, 8.2, bark[4])
+    TK.OVAL(74, 130.4, 6.2, 6.8, bark[1])
+    TK.OVAL(74, 131, 5.2, 5.8, night[0])
+    TK.BAR(73, 124, 1, 13, bark[2])
+    TK.BAR(68, 130, 12, 1, bark[2])
+    TK.BLOCK(65, 137, 18, 3, bark, 4)
+    TK.LETTERS(91, 122, ["..33..", ".3443.", "344443", ".1221."], TK.LEGEND(glow))
+    TK.LETTERS(96, 129, [".33.", "3443", "1221"], TK.LEGEND(glow))
+    TK.LETTERS(90, 134, ["33.", "443", "22."], TK.LEGEND(glow))
+    TK.OUTLINE(0)
+    TK.LETTERS(47, 145, ["4..3...", ".43.34.", "3.434..", ".2332.3"], TK.LEGEND(moss))
+    TK.LETTERS(103, 147, ["..4..3.", "4..43..", ".43433.", "..2332."], TK.LEGEND(moss))
+    SmallCap(35, 143, 1, fungus)
+    SmallCap(42, 149, 0, fungus)
+    SmallCap(113, 141, 2, fungus)
+    SmallCap(123, 147, 0, fungus)
+    Drips(80, 102, 60, 30, fungus, 5)
+    TK.SHADOW(82, 151, 48, 7)
+ENDSUB
+
+' A wide flat parasol of turquoise on a thin leaning stalk, a young one beside.
+SUB MoonCap()
+    TK.START(5, 6)
+    Gills(18, 66, 12, 4.4, glow)
+    Stalk(18, 66, 88, 5, 8, -1, 12)
+    Cap(18, 64, 15, 10, 3, glow, [[-0.3, 0.55, 2.4], [0.4, 0.4, 2]], glow)
+    Gills(44, 33, 28, 9, glow)
+    Stalk(44, 34, 89, 9, 15, 4, 24)
+    Skirt(45, 45, 7, 3)
+    Cap(44, 29, 34, 24, 5, glow, [[-0.5, 0.52, 4], [0.05, 0.78, 4.4], [0.5, 0.48, 3.6], [-0.1, 0.32, 3.4], [0.24, 0.14, 2.6], [-0.74, 0.14, 2.4]], glow)
+    TK.OUTLINE(0)
+    TK.LETTERS(48, 84, ["4..3.", ".434.", ".233."], TK.LEGEND(moss))
+    Drips(44, 44, 26, 26, glow, 3)
+    TK.SHADOW(40, 89, 26, 5)
+ENDSUB
+
+' Three bells of violet with a fringe that glows.
+SUB Bell(cx, top, w, h, foot)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    Stalk(cx, top + h - 3, foot, w * 0.24, w * 0.34, 1.5, 14)
+    FOR y = 0 TO h
+        DIM s AS DOUBLE = y / h
+        DIM half AS DOUBLE = w / 2 * (0.18 + 0.82 * SIN(MIN([1, s * 1.12]) * 1.5708) ^ 0.8)
+        IF s > 0.86 THEN half = half + (s - 0.86) * w * 0.55
+        FOR x = ROUND(cx - half) TO ROUND(cx + half) - 1
+            DIM u AS DOUBLE = (x + 0.5 - cx) / half
+            DIM fold AS INTEGER = INT((ASIN(CLAMP(u, -1, 1)) + 1.6) * 4.6)
+            DIM t AS DOUBLE = 3.7 - u * 1.2 - s * 1.7 - IIF(fold MOD 2 = 0, 0.8, 0)
+            IF y > h - 2 - ABS(SIN(fold * 1.7)) * 3 THEN
+                IF y <= h - ABS(SIN(x * 0.9)) * 2 THEN TK.DOT(x, top + y, fungus[IIF(fold MOD 2 = 0, 3, 4)])
+            ELSE
+                TK.DOT(x, top + y, violet[CLAMP(ROUND(t), 0, 4)])
+            ENDIF
+        NEXT x
+    NEXT y
+ENDSUB
+
+SUB BellCaps()
+    TK.START(4, 6)
+    Bell(38, 5, 34, 42, 88)
+    Bell(14, 34, 21, 26, 86)
+    Bell(52, 58, 14, 15, 90)
+    TK.OUTLINE(0)
+    TK.LETTERS(20, 84, ["4..3.4", ".434..", ".2332."], TK.LEGEND(moss))
+    Drips(37, 50, 14, 18, fungus, 8)
+    TK.SHADOW(34, 89, 25, 4.6)
+ENDSUB
+
+' A springy cushion: rings on a low cap that sinks and swells.
+FUNC BounceCap(phase) AS ARRAY
+    TK.START(3, 2)
+    DIM dip AS INTEGER = [0, 1, 2, 1][phase]
+    DIM k AS INTEGER
+    Gills(24, 21 + dip * 0.5, 16, 5, fungus)
+    Stalk(24, 20, 28, 17, 21, 0, 7)
+    TK.OVAL(24, 13 + dip, 22.5 + dip * 0.4, 10 - dip * 0.8, violet[1])
+    TK.BALL(24, 12 + dip, 22.5 + dip * 0.4, 9.6 - dip * 0.8, violet, 2, 4, 0)
+    FOR k = 0 TO 2
+        DIM rx AS DOUBLE = [17.5, 11.5, 5][k]
+        TK.OVAL(23.5, 10.6 + dip, rx, rx * 0.41, IIF(k MOD 2 = 0, fungus[3], violet[4]))
+        TK.OVAL(23.5, 11.2 + dip, rx - 1.6, (rx - 1.6) * 0.38, IIF(k = 2, fungus[5], violet[3]))
+    NEXT k
+    TK.OUTLINE(0)
+    TK.LETTERS(12, 26, ["4.3", ".3."], TK.LEGEND(moss))
+    TK.SHADOW(25, 28, 19, 3)
+    RETURN TK.TAKEN()
+ENDFUNC
+
+' ---- glow caps ----
+
+' One breath in six pictures; the light goes from the heart outwards.
+CONST BREATH = 6
+DIM depth_of AS ARRAY = [0, 0, 1, 2, 2, 1]
+
+SUB GlowCap(cx, foot, size, ramp, phase)
+    DIM lit AS INTEGER = depth_of[phase]
+    DIM r AS DOUBLE = [2.6, 3.7, 5.2][size]
+    DIM tall AS INTEGER = [3, 5, 7][size]
+    DIM top AS DOUBLE = foot - tall
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    TK.BAR(ROUND(cx) - 1, ROUND(top), 2, tall + 1, pale[3 + INT(lit / 2)])
+    TK.BAR(ROUND(cx), ROUND(top) + 1, 1, tall, pale[2])
+    FOR y = FLOOR(top - r * 1.1) TO ROUND(top) + 1
+        FOR x = FLOOR(cx - r) TO CEIL(cx + r)
+            DIM u AS DOUBLE = (x + 0.5 - cx) / r
+            DIM v AS DOUBLE = (y + 0.5 - top - 1) / (r * 1.15)
+            IF u * u + v * v < 1 THEN
+                DIM t AS DOUBLE = 2.3 + lit * 0.75 - u * 0.7 - v * 0.6 - IIF(y > top, -1, 0)
+                IF v > -0.35 THEN t = t + 0.6
+                TK.DOT(x, y, ramp[CLAMP(ROUND(t), 1, 5)])
+            ENDIF
+        NEXT x
+    NEXT y
+    IF size > 0 THEN TK.DOT(ROUND(cx - r * 0.3), ROUND(top - r * 0.6), ramp[5])
+    IF size = 2 THEN TK.DOT(ROUND(cx + r * 0.4), ROUND(top - r * 0.3), ramp[5])
+ENDSUB
+
+SUB Spores(cx, cy, ramp, phase, salt)
+    DIM k AS INTEGER
+    FOR k = 0 TO 4
+        DIM age AS INTEGER = (phase + k * 2) MOD BREATH
+        DIM x AS INTEGER = ROUND(cx + (TK.GRAIN(k, salt, 1) - 0.5) * 13)
+        DIM y AS INTEGER = ROUND(cy - age * 1.2)
+        IF age < 5 ANDALSO TK.AT(x, y) = 0 THEN TK.DOT(x, y, ramp[[3, 4, 4, 3, 2][age]])
+    NEXT k
+ENDSUB
+
+FUNC GlowCaps(kind, phase) AS ARRAY
+    DIM ramp AS ARRAY = IIF(kind = 2, fungus, glow)
+    TK.START(1, 1)
+    IF kind = 0 THEN
+        GlowCap(6, 12, 1, ramp, phase)
+        GlowCap(12, 14, 0, ramp, (phase + 1) MOD BREATH)
+    ELSEIF kind = 1 THEN
+        GlowCap(8, 12, 2, ramp, phase)
+        GlowCap(2.6, 14, 0, ramp, (phase + 1) MOD BREATH)
+        GlowCap(13.4, 14, 0, ramp, (phase + 2) MOD BREATH)
+    ELSE
+        GlowCap(10, 11, 1, ramp, phase)
+        GlowCap(4, 13, 1, ramp, (phase + 1) MOD BREATH)
+        GlowCap(13, 15, 0, ramp, (phase + 2) MOD BREATH)
+    ENDIF
+    Spores(8, 7, ramp, phase, kind)
+    TK.SHADOW(8.5, 14, 6, 1.6)
+    RETURN TK.TAKEN()
+ENDFUNC
+
+' A troop on a mound, two tiles wide.
+FUNC GlowTroop(phase, ramp) AS ARRAY
+    TK.START(2, 2)
+    TK.BALL(16, 27, 13, 5, moss, 1, 4, 0.4)
+    GlowCap(16, 24, 2, ramp, phase)
+    GlowCap(8, 26, 1, ramp, (phase + 1) MOD BREATH)
+    GlowCap(24, 26, 1, ramp, (phase + 1) MOD BREATH)
+    GlowCap(12.4, 29, 0, ramp, (phase + 2) MOD BREATH)
+    GlowCap(20, 30, 0, ramp, (phase + 2) MOD BREATH)
+    Spores(11, 14, ramp, phase, 7)
+    Spores(21, 12, ramp, (phase + 3) MOD BREATH, 9)
+    TK.SHADOW(17, 29, 14, 2.6)
+    RETURN TK.TAKEN()
+ENDFUNC
+
+SUB Moving(name$, block$, frames, fps)
+    TK.GIVE(frames[0])
+    TK.STAMP(name$, block$, DROP(1, frames), fps)
+ENDSUB
+
+EXPORT SUB CAPS()
+    DIM six AS ARRAY = IOTA(BREATH, 0)
+    HouseCap
+    TK.STAMP("House cap", "..xxxxxx.. ..xxxxxx..")
+    MoonCap
+    TK.STAMP("Moon cap", ".xx..")
+    BellCaps
+    TK.STAMP("Bell caps", "xxxx")
+    Moving("Bounce cap", "... xxx", SELECT(LAMBDA p -> BounceCap(p), IOTA(4, 0)), 3)
+    Moving("Glow caps", ".", SELECT(LAMBDA p -> GlowCaps(0, p), six), 4)
+    Moving("Glow caps, three", ".", SELECT(LAMBDA p -> GlowCaps(1, p), six), 4)
+    Moving("Pink glow caps", ".", SELECT(LAMBDA p -> GlowCaps(2, p), six), 4)
+    Moving("Glow troop", ".. xx", SELECT(LAMBDA p -> GlowTroop(p, glow), six), 4)
+    Moving("Pink glow troop", ".. xx", SELECT(LAMBDA p -> GlowTroop(p, fungus), six), 4)
+    TK.PLACESTAMPS("Mushrooms")
+ENDSUB

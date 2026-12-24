@@ -1,0 +1,313 @@
+' The old trees of Whisper Wood: wide trunks with something like a face, pads
+' of leaves on bent boughs, spruces, dead and fallen wood.
+OPTION "EXPLICIT"
+IMPORT TK, TKPLANTS
+EXPORT MODULE TKWOODTREES
+
+DIM moss AS ARRAY = TK.TONES("moss")
+DIM bark AS ARRAY = TK.TONES("bark")
+DIM night AS ARRAY = TK.TONES("night")
+DIM violet AS ARRAY = TK.TONES("violet")
+DIM glow AS ARRAY = TK.TONES("glow")
+DIM fungus AS ARRAY = TK.TONES("fungus")
+
+' Leaves from shadow to moonlight; the last tone is rare.
+DIM green_pad AS ARRAY = [moss[0], moss[0], moss[1], moss[2], moss[3], moss[4]]
+DIM violet_pad AS ARRAY = [violet[0], bark[0], violet[0], bark[2], violet[1], violet[2]]
+
+' The same trees further in, where less light comes.
+DIM deep_pad AS ARRAY = [night[0], moss[0], moss[0], moss[1], moss[2], moss[3]]
+
+' A trunk along a bent line. bend and turn give the line, face the look of the
+' hollows: 0 none, 1 asleep, 2 awake, 3 yawning.
+EXPORT SUB OLDTRUNK(cx, top, foot, w, bend, turn, face)
+    DIM y AS INTEGER
+    DIM x AS INTEGER
+    FOR y = top TO foot
+        DIM up AS DOUBLE = foot - y
+        DIM mid AS DOUBLE = cx + bend * SIN(up / 17 + turn) * MIN([1, up / 14])
+        DIM half AS DOUBLE = w / 2 * (1 - 0.22 * up / (foot - top)) + 7 * EXP(-up / 4.5) + 0.7 * SIN(up * 0.45)
+        FOR x = ROUND(mid - half) TO ROUND(mid + half) - 1
+            DIM u AS DOUBLE = (x + 0.5 - mid) / half
+            DIM t AS DOUBLE = 2.9 - u * 1.5 - ABS(u) * 0.5
+            DIM ridge AS INTEGER = INT(ASIN(CLAMP(u, -1, 1)) * w * 0.42 + 1.4 * SIN(up / 7 + turn) + 60)
+            IF ridge MOD 3 = 0 ANDALSO TK.GRAIN(ridge, INT(y / 7), 4) > 0.25 THEN t = t - 1.2
+            IF ridge MOD 3 = 1 ANDALSO TK.GRAIN(ridge, INT(y / 5), 9) > 0.6 THEN t = t + 0.8
+            IF y - top < 9 THEN t = t - (9 - (y - top)) * 0.16
+            TK.DOT(x, y, bark[CLAMP(ROUND(t), 0, 5)])
+            ' moss climbs up on the side of the light
+            IF u < 0.1 - up / 34 ANDALSO TK.GRAIN(INT(x / 2), INT(y / 2), 8) > 0.42 THEN TK.DOT(x, y, moss[IIF(TK.GRAIN(x, y, 2) > 0.62, 4, 3)])
+        NEXT x
+    NEXT y
+    IF face = 0 THEN EXITSUB
+    DIM fy AS INTEGER = foot - 25
+    DIM fx AS INTEGER = ROUND(cx + bend * SIN(25 / 17 + turn)) - 7
+    DIM looks AS MAP = {"0": bark[0], "1": bark[1], "2": bark[2], "3": bark[3], "4": bark[4], "5": bark[5]}
+    IF face = 1 THEN TK.LETTERS(fx, fy, [".333....333..", "3111....1113.", ".0000..0000..", "..33....33...", ".....34......", ".....32......", "......1......", "...1.....1...", "...000000....", "....3333....."], looks)
+    IF face = 2 THEN TK.LETTERS(fx, fy, ["33.......333.", ".332...233...", ".0003..0003..", "00003..00003.", ".003....003..", ".....44......", ".....33......", "..........0..", "..000000000..", "...33333333.."], looks)
+    IF face = 3 THEN TK.LETTERS(fx, fy, ["..33....33...", ".300....003..", "..003..300...", ".....34......", "....000......", "...00000.....", "...00000.....", "...300003....", "....3333....."], looks)
+ENDSUB
+
+' A root that runs out over the ground from the foot of a trunk.
+EXPORT SUB ROOT(points)
+    DIM k AS INTEGER
+    FOR k = 0 TO LEN(points) - 2
+        TK.BEAM(points[k][0], points[k][1], points[k + 1][0], points[k + 1][1], MAX([1, 4 - k]), bark, 2)
+    NEXT k
+ENDSUB
+
+EXPORT SUB BOUGH(points, w)
+    DIM k AS INTEGER
+    FOR k = 0 TO LEN(points) - 2
+        TK.BEAM(points[k][0], points[k][1], points[k + 1][0], points[k + 1][1], MAX([2, w - k * 2]), bark, 1)
+    NEXT k
+ENDSUB
+
+' Beards of lichen that hang from the lower edge of the leaves between x0 and x1.
+EXPORT SUB BEARDS(x0, x1, ramp, salt, longest)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    FOR x = x0 TO x1
+        DIM g AS DOUBLE = TK.GRAIN(INT(x / 2), salt, 8)
+        IF g > 0.52 THEN
+            DIM low AS INTEGER = -1
+            FOR y = TK.PICH() - 34 TO 6 STEP -1
+                DIM c AS INTEGER = TK.AT(x, y)
+                IF c > 1 ANDALSO FIND_IN_ARRAY(ramp, c) >= 0 THEN
+                    low = y
+                    EXITFOR
+                ENDIF
+            NEXT y
+            IF low > 0 THEN
+                FOR y = low TO low + INT((g - 0.5) * 2 * longest) - x MOD 2
+                    TK.DOT(x, y, ramp[IIF(x MOD 2 = 0, 4, 2) - IIF((y + x) MOD 5 = 0, 1, 0)])
+                NEXT y
+            ENDIF
+        ENDIF
+    NEXT x
+ENDSUB
+
+' Single leaves on the edge of the moonlight.
+SUB Sparkle(cx, cy, rx, ry, ramp, many, salt)
+    DIM k AS INTEGER
+    FOR k = 0 TO many - 1
+        DIM a AS DOUBLE = TK.GRAIN(k, salt, 1) * 6.28318
+        DIM r AS DOUBLE = SQR(TK.GRAIN(k, salt, 2)) * 0.85
+        DIM x AS INTEGER = ROUND(cx + COS(a) * r * rx)
+        DIM y AS INTEGER = ROUND(cy + SIN(a) * r * ry)
+        DIM c AS INTEGER = TK.AT(x, y)
+        IF c > 1 ANDALSO FIND_IN_ARRAY(ramp, c) >= 0 THEN
+            DIM t AS INTEGER = IIF(y < cy ANDALSO x < cx + rx * 0.3, 5, 3)
+            TK.DOT(x, y, ramp[t])
+            TK.DOT(x + 1, y, ramp[t])
+            TK.DOT(x + 1, y + 1, ramp[t - 2])
+        ENDIF
+    NEXT k
+ENDSUB
+
+' pads: list of [cx, cy, rx, ry, lift, behind the trunk]
+EXPORT SUB PADS(pads, ramp, seed, behind)
+    DIM one AS ARRAY
+    DIM n AS INTEGER = 0
+    FOR EACH one IN pads
+        n = n + 1
+        IF one[5] = behind THEN
+            TKPLANTS.CROWN(one[0], one[1], one[2], one[3], ramp, seed + n * 3, one[4])
+            Sparkle(one[0], one[1], one[2], one[3], ramp, INT(one[2] * 0.5), seed + n)
+        ENDIF
+    NEXT
+ENDSUB
+
+DIM shelf AS ARRAY = [".33.", "3443", "1221"]
+
+SUB Elder(seed, ramp, face, bend)
+    TK.START(6, 7)
+    Pads([[48, 22, 33, 18, -0.03, 1]], ramp, seed, 1)
+    Bough([[44, 66], [32, 58], [20, 46]], 6)
+    Bough([[52, 66], [66, 56], [77, 45]], 6)
+    OldTrunk(48, 40, 104, 22, bend, seed, face)
+    Root([[38, 102], [28, 104], [19, 103], [14, 106]])
+    Root([[57, 102], [68, 105], [78, 104], [84, 107]])
+    Root([[46, 104], [43, 108], [36, 110]])
+    Pads([[20, 43, 18, 13, -0.08, 0], [77, 41, 17, 13, -0.13, 0], [48, 34, 30, 17, -0.01, 0]], ramp, seed, 0)
+    Beards(8, 34, ramp, seed, 13)
+    Beards(62, 90, ramp, seed + 2, 13)
+    TK.LETTERS(55, 88, shelf, TK.LEGEND(glow))
+    TK.LETTERS(53, 93, [".33", "344", ".22"], TK.LEGEND(glow))
+    TK.OUTLINE(0)
+    TK.SHADOW(50, 105, 40, 6)
+ENDSUB
+
+SUB Crooked(seed, ramp, face)
+    TK.START(5, 6)
+    Pads([[42, 18, 25, 14, -0.05, 1]], ramp, seed, 1)
+    Bough([[36, 52], [24, 44], [15, 33]], 5)
+    Bough([[42, 50], [54, 44], [64, 36]], 5)
+    OldTrunk(39, 32, 88, 17, 5, seed, face)
+    Root([[31, 86], [21, 89], [12, 88]])
+    Root([[46, 87], [56, 89], [65, 92]])
+    Pads([[63, 34, 15, 11, -0.12, 0], [17, 31, 15, 11, -0.05, 0], [40, 26, 23, 14, 0, 0]], ramp, seed, 0)
+    Beards(4, 30, ramp, seed, 11)
+    Beards(52, 76, ramp, seed + 4, 11)
+    TK.OUTLINE(0)
+    TK.SHADOW(41, 89, 31, 5)
+ENDSUB
+
+' A spruce whose boughs hang down, tier over tier.
+SUB Spruce(cols, rows, tiers, seed, ramp)
+    TK.START(cols, rows)
+    DIM cx AS DOUBLE = cols * 8
+    DIM foot AS INTEGER = rows * 16 - 7
+    OldTrunk(cx, foot - 18, foot, 8, 0, 0, 0)
+    DIM high AS DOUBLE = (foot - 10) / tiers
+    DIM tier AS INTEGER
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    FOR tier = tiers - 1 TO 0 STEP -1
+        DIM reach AS DOUBLE = 4 + (cols * 8 - 6) * (tier + 0.7) / tiers
+        DIM tall AS INTEGER = ROUND(high * 1.8)
+        FOR y = 0 TO tall
+            DIM half AS DOUBLE = reach * ((y + 1) / (tall + 1)) ^ 1.1
+            FOR x = -CEIL(half) TO CEIL(half)
+                DIM u AS DOUBLE = x / half
+                DIM hang AS DOUBLE = ABS(SIN((x + seed + tier * 3) * 0.52)) * 6 * (1 - ABS(u) * 0.6)
+                IF ABS(u) <= 1 ANDALSO y <= tall - hang THEN
+                    DIM t AS DOUBLE = 3.2 - u * 1.1 - (y / tall) * 1.7
+                    DIM g AS DOUBLE = TK.GRAIN(INT((x + y) / 2), INT((y - ABS(x) * 0.8) / 2), 6 + tier)
+                    t = t + IIF(g > 0.74, 1, 0) - IIF(g < 0.24, 1, 0)
+                    IF y > tall - hang - 1.6 THEN t = t + IIF(u < 0.2, 1.4, 0.3)
+                    TK.DOT(cx + x, 1 + tier * high * 0.95 + y, ramp[CLAMP(ROUND(t), 0, 5)])
+                ENDIF
+            NEXT x
+        NEXT y
+    NEXT tier
+    TK.OUTLINE(0)
+    TK.SHADOW(cx + 2, foot, cols * 6, 4.6)
+ENDSUB
+
+' A dead trunk with an opening; two eyes look out of the dark.
+FUNC HollowTree(phase) AS ARRAY
+    TK.START(4, 6)
+    DIM one AS ARRAY
+    FOR EACH one IN [[28, 42, 14, 22, 5], [14, 22, 7, 14, 3], [15, 24, 20, 12, 2], [36, 40, 50, 24, 5], [50, 24, 57, 17, 2], [48, 26, 46, 10, 3], [32, 38, 32, 16, 4], [32, 18, 27, 6, 2], [32, 22, 39, 9, 2]]
+        TK.BEAM(one[0], one[1], one[2], one[3], one[4], bark, 2)
+    NEXT
+    OldTrunk(32, 34, 88, 28, 2, 1, 0)
+    Root([[18, 86], [9, 89], [3, 88]])
+    Root([[45, 87], [54, 90], [61, 89]])
+    TK.OVAL(33, 71, 9.6, 15.5, bark[4])
+    TK.OVAL(33.6, 71.8, 8.6, 14.4, bark[1])
+    TK.OVAL(34, 72.6, 7.4, 13, night[0])
+    TK.OVAL(34, 80, 6, 4, bark[0])
+    IF phase <> 3 THEN TK.LETTERS(30, 70, ["34..34", "33..33"], TK.LEGEND(violet))
+    DIM k AS INTEGER
+    FOR k = 0 TO 4
+        TK.LETTERS(17 + [0, 27, 3, 29, 1][k], 48 + k * 8, shelf, TK.LEGEND(IIF(k MOD 2 = 0, glow, fungus)))
+    NEXT k
+    FOR k = 0 TO 5
+        TK.STROKE(24 + k * 4, 55 + ABS(k - 2.5) * 2, 24 + k * 4, 59 + ABS(k - 2.5) * 3 + (k * 5) MOD 6, moss[3 + k MOD 2])
+    NEXT k
+    TK.OUTLINE(0)
+    TK.SHADOW(34, 89, 29, 5)
+    RETURN TK.TAKEN()
+ENDFUNC
+
+SUB FallenTrunk()
+    TK.START(6, 3)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    FOR x = 8 TO 84
+        DIM top AS INTEGER = 15 + ROUND(1.4 * SIN(x * 0.13))
+        FOR y = top TO top + 21
+            DIM v AS DOUBLE = (y - top) / 21
+            DIM t AS DOUBLE = 3.8 - v * 3.6
+            DIM ridge AS INTEGER = INT(v * 9 + SIN(x * 0.09) * 0.8 + 3)
+            IF TK.GRAIN(INT(x / 7), ridge, 4) > 0.62 THEN t = t - 1
+            TK.DOT(x, y, bark[CLAMP(ROUND(t), 0, 5)])
+        NEXT y
+    NEXT x
+    TK.OVAL(84, 26, 7, 11.4, bark[2])
+    TK.OVAL(84.6, 26, 6, 10.2, bark[4])
+    TK.OVAL(84.6, 26, 4.2, 7.6, bark[1])
+    TK.OVAL(85, 26.5, 3.2, 6.2, night[0])
+    TK.OVAL(9, 27, 4, 10.5, bark[1])
+    TK.BEAM(24, 16, 16, 4, 5, bark, 2)
+    TK.BEAM(17, 6, 22, 1, 2, bark, 2)
+    TK.BEAM(63, 15, 70, 5, 4, bark, 2)
+    FOR x = 26 TO 62
+        DIM deep AS INTEGER = INT(4 + 2.5 * SIN(x * 0.42) + 3 * TK.GRAIN(INT(x / 2), 1, 3))
+        FOR y = 14 TO 14 + deep
+            TK.DOT(x, y, moss[IIF(y = 14, 5, IIF(y > 13 + deep, 2, IIF(TK.GRAIN(x, y, 5) > 0.7, 4, 3)))])
+        NEXT y
+    NEXT x
+    DIM k AS INTEGER
+    FOR k = 0 TO 3
+        TK.LETTERS(32 + k * 7, 27 + (k * 3) MOD 5, ["..33..", ".3443.", "344443", ".2112."], TK.LEGEND(IIF(k = 2, glow, fungus)))
+    NEXT k
+    TK.LETTERS(4, 34, ["4...3..", ".4.3..4", ".343.4.", "..2343."], TK.LEGEND(moss))
+    TK.LETTERS(66, 33, ["..4..3.", "4..43..", ".4343.4", "..2334."], TK.LEGEND(moss))
+    TK.OUTLINE(0)
+    TK.SHADOW(47, 37, 44, 5)
+ENDSUB
+
+SUB Bush(cols, rows, ramp, seed)
+    TK.START(cols, rows)
+    TKPLANTS.CROWN(cols * 8, rows * 8 - 0.5, cols * 8 - 1, rows * 8 - 1.5, ramp, seed, -0.03)
+    Sparkle(cols * 8, rows * 8, cols * 7, rows * 6, ramp, cols * 4, seed)
+    TK.OUTLINE(0)
+ENDSUB
+
+SUB Stump()
+    TK.START(3, 2)
+    OldTrunk(23, 11, 27, 20, 0, 0, 0)
+    Root([[14, 26], [7, 28], [2, 27]])
+    Root([[32, 26], [40, 28], [45, 29]])
+    TK.OVAL(23, 11, 11.6, 6, bark[1])
+    TK.OVAL(23, 10.6, 10.6, 5.2, bark[5])
+    TK.OVAL(23, 10.8, 8, 3.8, bark[4])
+    TK.OVAL(23, 10.8, 6.4, 2.8, bark[5])
+    TK.OVAL(23, 10.8, 3.4, 1.5, bark[3])
+    TK.STROKE(23, 10, 31, 13, bark[2])
+    TK.LETTERS(31, 18, [".33.", "3443", "2112", ".33."], TK.LEGEND(fungus))
+    TK.LETTERS(12, 8, ["43.", "3432", ".33."], TK.LEGEND(moss))
+    TK.OUTLINE(0)
+    TK.SHADOW(25, 28, 20, 3)
+ENDSUB
+
+EXPORT SUB TREES()
+    Elder(1, green_pad, 2, 2)
+    TK.STAMP("Elder", "..xx..")
+    Elder(4, green_pad, 1, -3)
+    TK.STAMP("Elder, asleep", "..xx..")
+    Elder(7, green_pad, 0, 4)
+    TK.STAMP("Elder, faceless", "..xx..")
+    Elder(9, violet_pad, 3, -2)
+    TK.STAMP("Violet elder", "..xx..")
+    Crooked(2, green_pad, 1)
+    TK.STAMP("Crooked tree", "..x..")
+    Crooked(6, violet_pad, 0)
+    TK.STAMP("Violet crooked tree", "..x..")
+    Elder(12, deep_pad, 0, 3)
+    TK.STAMP("Deep elder", "..xx..")
+    Crooked(5, deep_pad, 0)
+    TK.STAMP("Deep crooked tree", "..x..")
+    Spruce(3, 6, 6, 0, green_pad)
+    TK.STAMP("Hanging spruce", ".x.")
+    Spruce(4, 7, 7, 3, green_pad)
+    TK.STAMP("Tall spruce", ".xx.")
+    TK.GIVE(HollowTree(0))
+    TK.STAMP("Hollow tree", ".xx.")
+    TK.GIVE(HollowTree(3))
+    TK.STAMP("Hollow tree, nobody home", ".xx.")
+    Bush(3, 2, deep_pad, 3)
+    TK.STAMP("Wide bush", "xxx xxx")
+    Bush(2, 2, green_pad, 8)
+    TK.STAMP("Bush", "xx xx")
+    Bush(2, 2, violet_pad, 5)
+    TK.STAMP("Violet bush", "xx xx")
+    FallenTrunk
+    TK.STAMP("Fallen trunk", "...... xxxxxx xxxxxx")
+    Stump
+    TK.STAMP("Old stump", ".x. xxx")
+    TK.PLACESTAMPS("Old trees")
+ENDSUB

@@ -1,0 +1,19 @@
+' Draws set_wood: Whisper Wood at night, and its grey twin.
+'   jdBasic tools/bunnies/gen_tiles_wood.jdb       (from the root of the worktree)
+' The pictures are in the modules tkwood*.jdb beside this file.
+OPTION "EXPLICIT"
+IMPORT TK, TKWOOD, TKWOODTREES, TKWOODCAPS, TKWOODTHINGS, TKWOODPLACES, TKWOODFAR
+
+TK.NEWSHEET()
+TKWOOD.GROUNDS
+DIM from_tile AS INTEGER = TK.NEXTTILE()
+TKWOOD.WATERS
+TKWOOD.FLATS
+TK.GROUP("Terrain pieces", from_tile)
+TKWOODTREES.TREES
+TKWOODCAPS.CAPS
+TKWOODTHINGS.THINGS
+TKWOODPLACES.PLACES
+TKWOODFAR.CLEARING
+TK.PANORAMA("Far view", "Far view")
+TK.WRITESHEET("wasm/programs/bunnies", "set_wood", TRUE)

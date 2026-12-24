@@ -1,0 +1,98 @@
+' The presentation picture of all figures of Whisper Wood that are drawn by the
+' gen_sprites_wood programs, put together from their finished files.
+'   jdBasic tools/bunnies/gen_sprites_figures_all.jdb [folder] [out]
+' Run from the root of the worktree.
+OPTION "EXPLICIT"
+IMPORT SPRITE_STAGE
+
+CONST WIDE = 640
+CONST HIGH = 560
+DIM given AS ARRAY = OS.ARGS()
+DIM folder$ AS STRING = "wasm/programs/bunnies"
+DIM out$ AS STRING = "tmp/bunnies/samples/figures_all.png"
+IF LEN(given) > 1 THEN folder$ = given[1]
+IF LEN(given) > 2 THEN out$ = given[2]
+
+' The same number between 0 and 1 for the same k every time.
+FUNC Grain(k) AS DOUBLE
+    DIM v AS DOUBLE = SIN(k * 12.9898) * 43758.5453
+    RETURN v - FLOOR(v)
+ENDFUNC
+
+' A strip of wood by night: trunks far away, ground with moss below row floor_y.
+SUB Wood(top_y, floor_y, low_y, seed)
+    DIM k AS INTEGER
+    SPRITE_STAGE.FILL(0, top_y, WIDE, floor_y - top_y, "moss", 0)
+    FOR k = 0 TO 20
+        DIM x AS INTEGER = INT(k * 31 + Grain(k + seed) * 18)
+        DIM w AS INTEGER = 5 + INT(Grain(k + seed + 40) * 8)
+        SPRITE_STAGE.FILL(x, top_y, MIN([w, WIDE - x]), floor_y - top_y, "bark", 0)
+    NEXT k
+    SPRITE_STAGE.FILL(0, floor_y, WIDE, low_y - floor_y, "moss", 1)
+    FOR k = 0 TO 260
+        DIM tx AS INTEGER = INT(Grain(k * 3 + seed) * (WIDE - 6))
+        DIM ty AS INTEGER = floor_y + INT(Grain(k * 7 + seed + 9) * (low_y - floor_y - 4))
+        SPRITE_STAGE.FILL(tx, ty + 1, 1, 2, "moss", 2)
+        SPRITE_STAGE.FILL(tx + 2, ty, 1, 3, "moss", 2)
+        SPRITE_STAGE.FILL(tx + 4, ty + 1, 1, 2, "moss", 2)
+    NEXT k
+ENDSUB
+
+' A figure whose feet stand at x, y; side is the size of its frame, shade half
+' the width of its shadow.
+SUB Stand(name$, clip$, f, side, x, y, shade)
+    IF shade > 0 THEN SPRITE_STAGE.OVAL(x, y, shade, 3, "moss", 0)
+    SPRITE_STAGE.PUT(folder$, name$, clip$, f, x - side / 2, y - side + 5)
+ENDSUB
+
+SUB Framed(name$, mood$, x, y)
+    SPRITE_STAGE.FILL(x - 3, y - 3, 70, 70, "bark", 0)
+    SPRITE_STAGE.FILL(x - 2, y - 2, 68, 68, "bark", 3)
+    SPRITE_STAGE.FILL(x - 1, y - 1, 66, 66, "bark", 1)
+    SPRITE_STAGE.FILL(x, y, 64, 64, "moss", 1)
+    SPRITE_STAGE.PUT(folder$, name$, mood$, 0, x, y)
+ENDSUB
+
+DIM folk AS ARRAY = ["flunker", "unke", "puschel", "quabbel", "prickle", "badger", "owl", "frog_a", "frog_b"]
+DIM foes AS ARRAY = ["wisp", "morel", "owlet", "bramble"]
+DIM extra AS ARRAY = ["dim", "sleep", "sleep", "hold"]
+DIM beasts AS ARRAY = ["moth", "snail", "bat", "dormouse", "deer"]
+DIM things AS ARRAY = SPLIT("lantern felt_slippers bass_horn owl_feather shark_tooth rum mushroom_blue mushroom_red mushroom_poison soup letter dish_1 dish_2 dish_3 dish_4 dish_5 dish_6 dish_7 dish_8", " ")
+DIM moods AS ARRAY = ["neutral", "happy", "angry", "sad", "happy", "sad", "neutral"]
+DIM k AS INTEGER
+SPRITE_STAGE.OPEN(WIDE, HIGH, "moss", 0)
+' portraits
+FOR k = 0 TO 6
+    Framed("face_" + folk[k], moods[k], 32 + k * 85, 14)
+NEXT k
+' persons standing and at work
+Wood(90, 134, 262, 3)
+FOR k = 0 TO 8
+    Stand("npc_" + folk[k], "idle_down", 0, 48, 46 + k * 68, 170, 12)
+    Stand("npc_" + folk[k], "work", IIF(folk[k] = "prickle", 3, 2), 48, 46 + k * 68, 246, 12)
+NEXT k
+' foes: standing, striking, and the clip only they have
+Wood(262, 310, 400, 60)
+FOR k = 0 TO 3
+    Stand("foe_" + foes[k], "idle", 0, 64, 48 + k * 158, 326, IIF(k = 0, 9, 16))
+    Stand("foe_" + foes[k], "attack", 2, 64, 116 + k * 158, 326, IIF(k = 0, 9, 16))
+    Stand("foe_" + foes[k], extra[k], 1, 64, 78 + k * 158, 390, IIF(k = 0, 9, 16))
+NEXT k
+' animals and things that answer to steps
+Wood(400, 440, 490, 120)
+FOR k = 0 TO 4
+    Stand("animal_" + beasts[k], "idle", 0, 32, 30 + k * 72, 474, IIF(k = 0 ORELSE k = 2, 6, 11))
+    Stand("animal_" + beasts[k], IIF(k = 3, "move", "special"), 2, 32, 64 + k * 72, 482, IIF(k = 0 ORELSE k = 2, 6, 11))
+NEXT k
+Stand("prop_glowcap", "idle", 0, 32, 400, 478, 12)
+Stand("prop_glowcap", "on", 2, 32, 438, 478, 12)
+Stand("prop_bouncecap", "idle", 0, 48, 492, 478, 14)
+Stand("prop_bouncecap", "on", 3, 48, 548, 478, 14)
+Stand("prop_lantern", "idle", 0, 32, 604, 478, 11)
+' the icons on a shelf
+SPRITE_STAGE.FILL(0, 490, WIDE, HIGH - 490, "plaster", 3)
+SPRITE_STAGE.FILL(0, 490, WIDE, 2, "bark", 1)
+FOR k = 0 TO LEN(things) - 1
+    SPRITE_STAGE.PUT(folder$, "icon_wood", things[k], 0, 34 + (k MOD 10) * 60, 498 + INT(k / 10) * 30)
+NEXT k
+SPRITE_STAGE.SAVE(out$, 3)

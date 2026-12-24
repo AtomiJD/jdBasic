@@ -1,7 +1,9 @@
 ' Plays the bunny game in a browser without a window and without sound: title,
 ' a new game, a walk, a room, a saved game, and own files from the editors that
 ' take the place of the game's files. It also measures the work of a frame.
-'   jdBasic tests/wasm/web_bunnies_browser.jdb [address] [folder for pictures]
+'   jdBasic tests/wasm/web_bunnies_browser.jdb [address] [folder for pictures | -] [wood]
+' "wood" goes to chapter 2 instead: a walk in the wood, the kitchen and the
+' battle with the owl.
 ' The game is taken from wasm/programs, not from the build. Start
 ' tools/web_serve.jdb first. Run from the repository root with JDBASIC_PATH
 ' naming lib.
@@ -12,7 +14,8 @@ DIM cli = OS.ARGS()
 DIM base$ AS STRING = "http://127.0.0.1:8190/"
 DIM shots$ AS STRING = ""
 IF LEN(cli) > 1 THEN base$ = cli[1]
-IF LEN(cli) > 2 THEN shots$ = cli[2]
+IF LEN(cli) > 2 THEN shots$ = IIF(cli[2] = "-", "", cli[2])
+DIM wood_only AS BOOLEAN = LEN(cli) > 3
 DIM failed AS INTEGER = 0
 DIM total AS INTEGER = 0
 DIM page AS MAP
@@ -172,12 +175,51 @@ FUNC OpenMuted() AS MAP
     RETURN conn
 ENDFUNC
 
+' A new game begins with all three at a place of chapter 2 and with this scene.
+SUB BeginIn(map$, scene$)
+    CDP.JS(page, "(()=>{const rd=n=>JSON.parse(ide.fs.readFile('/bunnies/'+n,{encoding:'utf8'})); const g=rd('data_game.json'); g.first.map='" + map$ + "'; g.first.party=['vally','moehrchen','hasi']; g.first.chapter='wood'; g.first.flags={vale_saved:1,chapter2:1,saw_fork:1,met_unke:1,soup_done:1}; g.start_scene='browser'; ide.fs.writeFile('/bunnies/data_game.json',JSON.stringify(g)); const s=rd('data_scenes.json'); s.browser=" + scene$ + "; ide.fs.writeFile('/bunnies/data_scenes.json',JSON.stringify(s)); return 1})()")
+    Check("the game starts: " + map$, StartGame())
+    ' The title may need longer to take the key.
+    DIM k AS INTEGER = 0
+    FOR k = 1 TO 12
+        SLEEP 1000
+        IF CDP.JS(page, "(()=>{try{return JSON.parse(ide.fs.readFile('/where.json',{encoding:'utf8'})).map==='" + map$ + "'}catch(e){return false}})()") THEN EXITFOR
+        IF k > 2 THEN Press("Enter", 1)
+    NEXT k
+ENDSUB
+
+SUB GoToWood()
+    BeginIn("map_wood", "['fade in']")
+    DIM at AS MAP = Where()
+    Check("the wood opens", at{"map"} = "map_wood")
+    SLEEP 3000
+    Cost("wood")
+    Shot("w1_wood")
+    WalkTo("y", at{"y"} - 60)
+    DIM later AS MAP = Where()
+    Check("the player walks in the wood", later{"y"} < at{"y"} - 20)
+    CDP.NAVIGATE(page, base$ + "?fs=1&again=1")
+    Check("the page is ready again", CDP.WAIT_JS(page, "typeof ide!=='undefined' && !!ide.fs && !!ide.term", 30000))
+    SLEEP 1500
+    CopyGame
+    BeginIn("map_hollow", "['fade in','battle owl:6']")
+    Check("the owl's battle begins", CDP.WAIT_JS(page, "(()=>{try{return ide.fs.stat('/fight.json').size>0}catch(e){return false}})()", 20000))
+    SLEEP 3000
+    Cost("owl")
+    Shot("w2_owl")
+    Check("it still runs", Running())
+ENDSUB
+
 page = OpenMuted()
 CDP.NAVIGATE(page, base$ + "?fs=1")
 TRY
     Check("the page is ready", CDP.WAIT_JS(page, "typeof ide!=='undefined' && !!ide.fs && !!ide.term", 30000))
     SLEEP 1500
     CopyGame
+    IF wood_only THEN
+        GoToWood
+        THROW "all of the wood is done"
+    ENDIF
     Check("the game starts", StartGame())
     SLEEP 3500
     Shot("1_title")
@@ -207,7 +249,7 @@ TRY
     SLEEP 600
     Shot("4_book")
     Check("it runs with the book open", Running())
-    Press("ArrowDown", 5)
+    Press("ArrowDown", 6)
     Press("Enter", 2)
     SLEEP 500
     Check("the game is saved", CDP.WAIT_JS(page, "(()=>{try{return ide.fs.stat('/home/user/bunnies_save1.json').size>200}catch(e){return false}})()", 5000))
@@ -257,9 +299,11 @@ TRY
     Shot("9_won")
     Check("the game goes on after the fight", TalkOut())
 CATCH
-    PRINT "stopped: "; ERRMSG$; " at "; ERL
-    failed = failed + 1
-    PRINT Screen$()
+    IF NOT wood_only ORELSE INSTR(ERRMSG$, "all of the wood is done") < 0 THEN
+        PRINT "stopped: "; ERRMSG$; " at "; ERL
+        failed = failed + 1
+        PRINT Screen$()
+    ENDIF
 FINALLY
     CDP.QUIT(page)
 ENDTRY

@@ -1,0 +1,95 @@
+' Feathers and round shading for the sprite generators: tones are worked out
+' for each pixel of a square frame and put down in one ramp.
+'   IMPORT SPRITE_PLUME
+'   DIM t = SPRITE_PLUME.ROUNDED(31.5, 34, 28, 22, 3)
+'   t = SPRITE_PLUME.FEATHERS(t, 31.5, 34, 28, 22, 0, 8, 6, 3)
+'   inside = SPRITE_PLUME.LAID(0, mask, "stone", t)
+OPTION "EXPLICIT"
+IMPORT SPRITE_KIT
+IMPORT SPR
+EXPORT MODULE SPRITE_PLUME
+
+DIM col AS ARRAY = IOTA(4096, 0) MOD 64
+DIM row AS ARRAY = INT(IOTA(4096, 0) / 64)
+DIM hand AS INTEGER = 1        ' -1 while everything is placed as in a mirror
+
+' The canvas is n pixels wide and high from now on.
+EXPORT SUB FIELD(n)
+    col = IOTA(n * n, 0) MOD n
+    row = INT(IOTA(n * n, 0) / n)
+ENDSUB
+
+' Places and feathers as seen in a mirror, together with the kit; the light stays.
+EXPORT SUB FLIP(on_off)
+    SPRITE_KIT.MIRROR(on_off)
+    IF (hand < 0) <> on_off THEN
+        hand = -hand
+        col = SQR(LEN(col)) - 1 - col
+    ENDIF
+ENDSUB
+
+EXPORT FUNC COLS() AS ARRAY
+    RETURN col
+ENDFUNC
+EXPORT FUNC ROWS() AS ARRAY
+    RETURN row
+ENDFUNC
+
+' Tones of a ball lit from the upper left, tone in its middle, reach how many
+' tones it gains and loses towards its sides.
+EXPORT FUNC ROUNDED(cx, cy, rx, ry, tone, reach = 1.6) AS ARRAY
+    RETURN tone - reach * (0.62 * hand * (col - cx) / rx + 0.62 * (row - cy) / ry)
+ENDFUNC
+
+' The same tones with rows of feathers over a ball: each feather broad by high
+' pixels, dark along its tip, light in its middle. turn moves them round the
+' ball, sag lets the rows hang in an arc, deep is the strength of the lines.
+EXPORT FUNC FEATHERS(tones AS ARRAY, cx, cy, rx, ry, turn, broad, high, sag, deep = 1, gloss = 0.6) AS ARRAY
+    DIM u AS ARRAY = CLAMP((col - cx) / rx, -0.99, 0.99)
+    DIM along AS ARRAY = (u + u * u * u / 6 + 0.12 * u * u * u * u * u) * rx + turn + 400 * broad
+    DIM down AS ARRAY = row - cy + sag * u * u + 100 * high
+    DIM line_no AS ARRAY = FLOOR(down / high)
+    DIM y1 AS ARRAY = down - line_no * high
+    DIM x0 AS ARRAY = along + (line_no MOD 2) * broad / 2
+    DIM x1 AS ARRAY = (x0 - FLOOR(x0 / broad) * broad) * 2 / broad - 1
+    DIM arc AS ARRAY = high - 0.5 - x1 * x1 * high * 0.62
+    DIM edge AS ARRAY = (ABS(y1 - arc) < 0.62) * 1
+    DIM shine AS ARRAY = (arc - y1 > 0.9) * (arc - y1 < 2.6) * (x1 * hand < 0.15) * (x1 * hand > -0.62)
+    RETURN tones - edge * deep + shine * gloss
+ENDFUNC
+
+' Puts a mask down in the tones given, from least to most, with an outline in
+' the tone of rim; -1 leaves it out. Answers the inside.
+EXPORT FUNC LAID(layer, m AS ARRAY, ramp$, tones AS ARRAY, rim = 0, least = 1, most = 5) AS ARRAY
+    DIM inner AS ARRAY = m
+    DIM k AS INTEGER
+    IF rim >= 0 THEN
+        inner = SPRITE_KIT.CORE(m)
+        SPR.FLAT(layer, m * (1 - inner), ramp$, rim)
+    ENDIF
+    DIM level AS ARRAY = CLAMP(ROUND(tones), least, most)
+    FOR k = least TO most
+        SPR.FLAT(layer, inner * (level = k), ramp$, k)
+    NEXT k
+    RETURN inner
+ENDFUNC
+
+' One long feather from its root to its tip, broad pixels to each side, with a
+' quill and bars across; its tip is light. bend curves it sideways.
+EXPORT SUB QUILL(layer, x0, y0, x1, y1, broad, ramp$, tone, bars = 2, bend = 0, rim = 0)
+    DIM nx AS DOUBLE = -(y1 - y0)
+    DIM ny AS DOUBLE = x1 - x0
+    DIM far AS DOUBLE = MAX([SQR(nx * nx + ny * ny), 1])
+    DIM mx AS DOUBLE = (x0 + x1) / 2 + nx / far * bend
+    DIM my AS DOUBLE = (y0 + y1) / 2 + ny / far * bend
+    DIM m AS ARRAY = SPR.LI([[x0, y0, broad * 0.6], [mx, my, broad * 1.12], [x1, y1, broad * 0.62]])
+    DIM k AS INTEGER
+    SPR.ADD(layer, m, ramp$, tone, 1, rim)
+    DIM t AS ARRAY = ((col - x0) * ny - (row - y0) * nx) / far
+    FOR k = 1 TO bars
+        DIM at AS DOUBLE = far * (0.98 - k * 0.2)
+        SPR.OVER(layer, (t > at - 1) * (t <= at + 0.6), ramp$, MAX([tone - 1, 1]))
+    NEXT k
+    SPR.OVER(layer, (t > far * 0.98 - 1) * 1, ramp$, MIN([tone + 2, 5]))
+    SPR.OVER(layer, SPR.LI([[x0, y0, 0.55], [mx, my, 0.55], [x1, y1, 0.55]]) * (t < far * 0.9), ramp$, MIN([tone + 1, 5]))
+ENDSUB

@@ -4,5 +4,8 @@
 "wand":{"type":"weapon","who":"hasi","price":14,"mag":2,"rank":1},"star_wand":{"type":"weapon","who":"hasi","price":62,"mag":5,"mp":4,"rank":2},
 "cloth_vest":{"type":"armour","price":10,"def":1,"rank":1},"apron":{"type":"armour","price":18,"def":2,"rank":1},"leather_vest":{"type":"armour","price":46,"def":4,"rank":2},
 "ring":{"type":"trinket","price":52,"mag":2,"mp":4,"rank":2},"lucky_clover":{"type":"trinket","price":42,"spd":2,"luck":8,"rank":2},
-"slime":{"type":"stuff","price":3},"dust":{"type":"stuff","price":2},"flour":{"type":"stuff","price":6},"honey":{"type":"stuff","price":9},
-"ledger":{"type":"key"},"map_blank":{"type":"key"},"key_mill":{"type":"key"},"first_tile":{"type":"key"}}
+"slime":{"type":"stuff","price":3},"dust":{"type":"stuff","price":2},"dish_1":{"type":"use","price":20,"heal":40,"mp":10},"dish_2":{"type":"use","price":18,"heal":60},"dish_3":{"type":"use","price":22,"heal":75},"dish_4":{"type":"use","price":26,"heal":50,"mp":20},"dish_5":{"type":"use","price":28,"heal":30,"mp":30,"cure":true},"dish_6":{"type":"use","price":24,"heal":90},"dish_7":{"type":"use","price":22,"heal":45,"mp":15},"dish_8":{"type":"use","price":20,"mp":40,"cure":true},
+"shark_tooth":{"type":"trinket","who":"vally","price":0,"atk":3,"spd":2,"luck":4,"rank":3},"owl_feather":{"type":"trinket","price":0,"mag":3,"mp":6,"rank":3},
+"mushroom_blue":{"type":"stuff","price":5},"mushroom_red":{"type":"stuff","price":6},"mushroom_poison":{"type":"key"},"rum":{"type":"stuff","price":14},"soup":{"type":"use","price":40,"heal":200,"mp":60,"cure":true},"letter":{"type":"key"},"bass_horn":{"type":"key"},"lantern":{"type":"key","price":45},"felt_slippers":{"type":"key"},
+"flour":{"type":"stuff","price":6},"honey":{"type":"stuff","price":9},
+"ledger":{"type":"key"},"map_blank":{"type":"key"},"key_mill":{"type":"key"},"first_tile":{"type":"key"},"second_tile":{"type":"key"}}
