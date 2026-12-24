@@ -424,7 +424,7 @@ FUNC DoStep$(text$)
             RUNSTEPS(inner, "")
         CASE "game"
             DIM won_it = BUNNY_RULES.EFFECT("flag " + w[2] + IIF(PLAYGAME(w[1]), " 1", " 0"))
-        CASE "shop", "battle", "door", "save", "chapter"
+        CASE "shop", "battle", "door", "save", "chapter", "pot"
             DIM f = hooks{w[0]}
             f(DROP(1, w))
         DEFAULT

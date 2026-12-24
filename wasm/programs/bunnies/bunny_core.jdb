@@ -591,8 +591,15 @@ EXPORT SUB DRAWFEET(name$, clip$, ms, x, y)
     DRAWCLIP(name$, clip$, ms, x - sh{"w"} / 2, y - sh{"h"} + 4)
 ENDSUB
 
+CONST MORE_ICONS = "icon_wood"
+
+' A thing that is not among the first icons is looked for in the second sheet.
 EXPORT SUB ICON(sheet$, id$, x, y, times = 1)
-    DRAWCLIP(sheet$, id$, 0, x, y, times)
+    IF sheet$ = "icon_items" ANDALSO NOT HASCLIP(sheet$, id$) ANDALSO THERE(MORE_ICONS + ".png") THEN
+        DRAWCLIP(MORE_ICONS, id$, 0, x, y, times)
+    ELSE
+        DRAWCLIP(sheet$, id$, 0, x, y, times)
+    ENDIF
 ENDSUB
 
 ' ---- frames from the menu tiles ----

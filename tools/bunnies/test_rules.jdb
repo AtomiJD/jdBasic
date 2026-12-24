@@ -140,6 +140,22 @@ FUNC Weigh(what$, party, level, foes)
     RETURN won / 60
 ENDFUNC
 
+Fresh()
+Check("an empty pot gives nothing", BUNNY_RULES.COOK$("rum", "honey"), "")
+BUNNY_RULES.GIVE("rum", 2)
+BUNNY_RULES.GIVE("honey", 1)
+Check("what fits the pot", BUNNY_RULES.FORPOT(), ["carrot", "honey", "rum"])
+Check("a dish in any order", BUNNY_RULES.DISHOF$("honey", "rum"), "dish_5")
+Check("cooked", BUNNY_RULES.COOK$("rum", "honey"), "dish_5")
+Check("the things are used up", [BUNNY_RULES.AMOUNT("rum"), BUNNY_RULES.AMOUNT("honey"), BUNNY_RULES.AMOUNT("dish_5")], [1, 0, 1])
+Check("the recipe is known", BUNNY_RULES.HOLDS("flag.recipe_dish_5"), TRUE)
+Check("one of a kind is not two", BUNNY_RULES.COOK$("rum", "rum"), "")
+Check("what does not fit", BUNNY_RULES.COOK$("rum", "carrot"), "slime")
+DIM eyes = BUNNY_RULES.NEWFIGHT([["blobb", 1]], "")
+DIM asleep_events = BUNNY_RULES.FOEACTION(eyes, 1, {"id": "bump", "kind": "hit", "power": 1, "after": "closed"}, 0, 1)
+Check("a move can leave a state", MAP.EXISTS(eyes{"units"}[1]{"states"}, "closed"), TRUE)
+Check("shut eyes keep blows off", BUNNY_RULES.FACTOR(eyes{"units"}[1], "take"), 0.15)
+
 DIM all3 = ["vally", "moehrchen", "hasi"]
 Check("one blob against Vally alone", Weigh("1 blob, Vally 1", ["vally"], 1, [["blobb", 1]]) > 0.95, TRUE)
 Check("two against two", Weigh("blob + dust bunny, two at 1", ["vally", "moehrchen"], 1, [["blobb", 1], ["dustbunny", 1]]) > 0.9, TRUE)

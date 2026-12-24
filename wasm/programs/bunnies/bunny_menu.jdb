@@ -979,6 +979,80 @@ ENDSUB
 
 DIM title_at = 0
 
+' ---- the pot ----
+
+' Two things go in, one comes out. What has worked once stands in the list.
+EXPORT SUB OPENPOT()
+    DIM st = {"at": 0, "inside": TRUE, "note": T$("cook.hello")}
+    DIM chosen = []
+    DIM k = 0
+    DIM made$ = ""
+    DIM made_ms = -9999
+    IF BUNNY_PLAY.AUTO THEN EXITSUB
+    DO WHILE NOT BUNNY_CORE.QUIT_ASKED
+        BUNNY_PLAY.BEGINFRAME()
+        BUNNY_CORE.GLASS(0, 0, 640, 360, [18, 14, 34], 110)
+        BUNNY_CORE.PANEL("window", 40, 40, 270, 280)
+        BUNNY_CORE.PANEL("window", 318, 40, 282, 280)
+        BUNNY_CORE.SAY(56, 54, T$("cook.title"), Ink())
+        ' A thing that lies in the pot is no longer in the bag.
+        DIM ids = FILTER(LAMBDA USE(chosen) q$ -> BUNNY_RULES.AMOUNT(q$) > COUNT(chosen, q$), BUNNY_RULES.FORPOT())
+        st{"at"} = CLAMP(st{"at"}, 0, MAX([0, LEN(ids) - 1]))
+        IF LEN(ids) > 0 THEN Grid(ids, st, 56, 76, 6, 4)
+        FOR k = 0 TO 1
+            BUNNY_CORE.PANEL("slot", 96 + k * 60, 236, 34, 34)
+            IF k < LEN(chosen) THEN BUNNY_CORE.ICON("icon_items", chosen[k], 101 + k * 60, 241)
+        NEXT k
+        BUNNY_CORE.SAY(138, 246, "+", Ink())
+        IF BUNNY_CORE.NOW_MS - made_ms < 2400 ANDALSO made$ <> "" THEN BUNNY_CORE.ICON("icon_items", made$, 226, 232 - MIN([8, (BUNNY_CORE.NOW_MS - made_ms) / 40]), 2)
+        IF LEN(ids) > 0 THEN BUNNY_CORE.SAY(56, 282, T$("item." + ids[st{"at"}]), Ink())
+        BUNNY_CORE.SAY(56, 298, st{"note"}, Pale())
+        RecipeList
+        IF BUNNY_CORE.HIT("ok") ANDALSO LEN(ids) > 0 THEN
+            PUSH(chosen, ids[st{"at"}])
+            Sfx("ok")
+        ENDIF
+        DIM leave = FALSE
+        IF BUNNY_CORE.HIT("back") THEN
+            Sfx("cancel")
+            leave = LEN(chosen) = 0
+            chosen = []
+        ENDIF
+        BUNNY_PLAY.FINISHFRAME()
+        IF LEN(chosen) = 2 THEN
+            Sfx("cook")
+            BUNNY_PLAY.WAITFOR(700)
+            DIM known = MAP.EXISTS(BUNNY_RULES.S{"flags"}, "recipe_" + BUNNY_RULES.DISHOF$(chosen[0], chosen[1]))
+            made$ = BUNNY_RULES.COOK$(chosen[0], chosen[1])
+            made_ms = BUNNY_CORE.NOW_MS
+            DIM failed = made$ = BUNNY_RULES.D{"rules"}{"cook_fail"}
+            Sfx(IIF(failed, "miss", "cook_done"))
+            st{"note"} = IIF(failed, T$("cook.failed"), T$(IIF(known, "cook.made", "cook.new"), T$("item." + made$)))
+            chosen = []
+        ENDIF
+        IF leave THEN EXITDO
+    LOOP
+ENDSUB
+
+SUB RecipeList()
+    DIM id$ = ""
+    DIM k = 0
+    DIM all_dishes = BUNNY_RULES.D{"rules"}{"recipes"}
+    BUNNY_CORE.SAY(334, 54, T$("cook.list"), Ink())
+    FOR EACH id$ IN MAP.KEYS(all_dishes)
+        DIM y = 76 + k * 28
+        k = k + 1
+        IF MAP.EXISTS(BUNNY_RULES.S{"flags"}, "recipe_" + id$) THEN
+            BUNNY_CORE.ICON("icon_items", all_dishes{id$}[0], 334, y)
+            BUNNY_CORE.ICON("icon_items", all_dishes{id$}[1], 360, y)
+            BUNNY_CORE.SAY(392, y + 2, T$("item." + id$), Ink())
+            BUNNY_CORE.SAY(392, y + 14, REPLACE$(Effects$(id$), T$("bag.cure"), T$("cook.cure")), Pale())
+        ELSE
+            BUNNY_CORE.SAY(340, y + 6, "?  +  ?", Pale())
+        ENDIF
+    NEXT id$
+ENDSUB
+
 EXPORT SUB DRAWLOGO(y)
     DIM t = BUNNY_CORE.NOW_MS / 1000
     DIM name$ = T$("game.name")

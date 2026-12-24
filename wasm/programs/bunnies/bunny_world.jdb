@@ -53,6 +53,7 @@ DIM roofs = []                   ' [image, x, y, w, h, alpha]
 DIM ground_name = []             ' step sound of a tile
 DIM greys = []
 DIM lights = []
+DIM caps = []                    ' the mushrooms that answer to steps
 DIM sounds = []
 DIM trail = []
 DIM glow_img = -1
@@ -442,6 +443,7 @@ EXPORT SUB OPENMAP(name$, at$)
         SortObjects
         greys = []
         lights = []
+        caps = []
         sounds = []
         FOR EACH o IN m{"objects"} ?? []
             IF Props(o){"type"} = "grey" THEN PUSH(greys, {"id": Props(o){"id"}, "x": o{"x"}, "y": o{"y"}, "w": o{"w"}, "h": o{"h"}, "ring": -1, "cx": 0, "cy": 0, "cuts": {}})
@@ -572,6 +574,7 @@ SUB MakeActors(at$)
     DIM k = 0
     ACTORS = []
     lights = []
+    caps = []
     sounds = []
     TOUCHED = NONE
     FOR EACH o IN m{"objects"} ?? []
@@ -634,6 +637,7 @@ SUB MakeOne(o)
         CASE "foe"
             IF (BUNNY_RULES.S{"taken"}{map_name$ + "/" + o{"name"}} ?? -1) = BUNNY_RULES.S{"day"} THEN EXITSUB
             a = NewActor(o{"name"}, "foe", id$, "foe_" + id$, mid_x, foot_y)
+            a{"asleep"} = (p{"sleep"} ?? 0) = 1
         CASE "chest"
             a = NewActor(o{"name"}, "chest", id$, "prop_chest", mid_x, foot_y)
             a{"clip"} = IIF(Taken(o{"name"}), "open", "idle")
@@ -642,11 +646,12 @@ SUB MakeOne(o)
             a = NewActor(o{"name"}, "prop", id$, "prop_" + id$, mid_x, foot_y)
             a{"front"} = (p{"front"} ?? 0) = 1
             a{"clip"} = p{"clip"} ?? "idle"
+            IF id$ = "bouncecap" ORELSE id$ = "glowcap" THEN PUSH(caps, a)
         CASE "push"
             a = NewActor(o{"name"}, "push", id$, "", mid_x, foot_y)
             a{"solid"} = TRUE
         CASE "light"
-            PUSH(lights, {"x": o{"x"}, "y": o{"y"}, "color": p{"color"} ?? "warm", "size": p{"size"} ?? 90, "flicker": p{"flicker"} ?? 0, "breathe": p{"breathe"} ?? 0, "night": p{"night"} ?? 0})
+            PUSH(lights, {"x": o{"x"}, "y": o{"y"}, "color": p{"color"} ?? "warm", "size": p{"size"} ?? 90, "flicker": p{"flicker"} ?? 0, "breathe": p{"breathe"} ?? 0, "night": p{"night"} ?? 0, "moths": p{"moths"} ?? 0, "mirror": p{"mirror"} ?? 0})
         CASE "sound"
             PUSH(sounds, {"id": id$, "x": o{"x"}, "y": o{"y"}, "size": p{"size"} ?? 160})
     ENDSWITCH
@@ -743,7 +748,71 @@ EXPORT SUB TURNTO(a, x, y)
     a{"face"} = FaceOf$(x - a{"x"}, y - a{"y"})
 ENDSUB
 
+DIM hop = NONE                   ' a jump from a cap: [x, y, goal x, goal y, ms, length in ms]
+DIM hop_ready = TRUE
+
+EXPORT FUNC HOPPING() AS BOOLEAN
+    RETURN NOT ISNONE(hop)
+ENDFUNC
+
+' A cap that bounces throws the player to the place it names.
+SUB HopFrom(cap)
+    DIM o = MAPOBJECT(cap{"props"}{"to"})
+    IF ISNONE(o) THEN THROW "a cap leads to no place: " + cap{"props"}{"to"}
+    DIM goal = [o{"x"} + (o{"w"} ?? 0) / 2, o{"y"} + (o{"h"} ?? 0)]
+    hop = [PLAYER{"x"}, PLAYER{"y"}, goal[0], goal[1], BUNNY_CORE.NOW_MS, W{"caps"}{"hop_ms"}]
+    hop_ready = FALSE
+    cap{"clip"} = "on"
+    cap{"lit"} = BUNNY_CORE.NOW_MS + 500
+    BUNNY_SOUND.SFX("bounce", 0.5, 0.9)
+ENDSUB
+
+SUB Fly()
+    DIM share = MIN([1, (BUNNY_CORE.NOW_MS - hop[4]) / hop[5]])
+    DIM p = PLAYER
+    p{"x"} = LERP(hop[0], hop[2], share)
+    p{"y"} = LERP(hop[1], hop[3], share)
+    p{"lift"} = SIN(share * MATH.PI) * W{"caps"}{"high"}
+    p{"moving"} = TRUE
+    PUSH(trail, [p{"x"}, p{"y"}, p{"face"}, p{"lift"}])
+    IF share >= 1 THEN
+        p{"lift"} = 0
+        hop = NONE
+        PUSH(dust, [p{"x"}, p{"y"}, BUNNY_CORE.NOW_MS, W{"ground"}{"dust"}[0]])
+    ENDIF
+ENDSUB
+
+' Caps answer to steps: some bounce, others glow for a while.
+SUB FeelCaps()
+    DIM a = NONE
+    DIM p = PLAYER
+    DIM on_one = FALSE
+    IF FROZEN ORELSE HOPPING() THEN EXITSUB
+    FOR EACH a IN caps
+        DIM far = ABS(a{"x"} - p{"x"}) + ABS(a{"y"} - p{"y"}) * 1.4
+        IF a{"id"} = "bouncecap" THEN
+            IF far < W{"caps"}{"touch"} THEN
+                on_one = TRUE
+                IF hop_ready THEN
+                    HopFrom(a)
+                    EXITSUB
+                ENDIF
+            ENDIF
+        ELSEIF far < W{"caps"}{"near"} THEN
+            IF a{"clip"} <> "on" THEN BUNNY_SOUND.SFX("glow_on", CLAMP(0.5 + (a{"x"} - p{"x"}) / 400, 0, 1), 0.5)
+            a{"clip"} = "on"
+            a{"lit"} = BUNNY_CORE.NOW_MS + W{"caps"}{"glow_ms"}
+        ENDIF
+        IF a{"clip"} = "on" ANDALSO BUNNY_CORE.NOW_MS > (a{"lit"} ?? 0) THEN a{"clip"} = "idle"
+    NEXT a
+    IF NOT on_one THEN hop_ready = TRUE
+ENDSUB
+
 SUB WalkPlayer()
+    IF HOPPING() THEN
+        Fly
+        EXITSUB
+    ENDIF
     DIM dx = IIF(BUNNY_CORE.HELD("right"), 1, 0) - IIF(BUNNY_CORE.HELD("left"), 1, 0)
     DIM dy = IIF(BUNNY_CORE.HELD("down"), 1, 0) - IIF(BUNNY_CORE.HELD("up"), 1, 0)
     StepPlayer(dx, dy, BUNNY_CORE.HELD("run"))
@@ -782,7 +851,7 @@ EXPORT SUB StepPlayer(dx, dy, fast)
     ENDIF
     PushCrate(hit_one, dx, dy)
     IF old_x <> p{"x"} ORELSE old_y <> p{"y"} THEN
-        PUSH(trail, [p{"x"}, p{"y"}, p{"face"}])
+        PUSH(trail, [p{"x"}, p{"y"}, p{"face"}, 0])
         IF LEN(trail) > 120 THEN trail = DROP(LEN(trail) - 90, trail)
         step_ms = step_ms + SPENTNOW() * 1000
         IF step_ms > IIF(fast, 210, 310) THEN
@@ -987,6 +1056,7 @@ SUB Follow(a, behind)
     a{"x"} = trail[k][0]
     a{"y"} = trail[k][1]
     a{"face"} = trail[k][2]
+    a{"lift"} = IIF(LEN(trail[k]) > 3, trail[k][LEN(trail[k]) - 1], 0)
     a{"fast"} = PLAYER{"fast"} ?? FALSE
 ENDSUB
 
@@ -1047,11 +1117,44 @@ SUB Roam(a)
     ENDIF
 ENDSUB
 
+' Running is loud, unless somebody carries the slippers.
+EXPORT FUNC NOISY() AS BOOLEAN
+    RETURN (PLAYER{"moving"} ?? FALSE) ANDALSO (PLAYER{"fast"} ?? FALSE) ANDALSO BUNNY_RULES.AMOUNT(W{"quiet"}{"hushed_by"}) < 1
+ENDFUNC
+
+' Who wakes is angry, and some kinds wake the others round them.
+SUB WakeUp(a)
+    DIM b = NONE
+    DIM all_too = FIND_IN_ARRAY(W{"quiet"}{"callers"}, a{"id"}) >= 0
+    a{"asleep"} = FALSE
+    a{"chase"} = TRUE
+    a{"calm"} = BUNNY_CORE.NOW_MS + W{"quiet"}{"yawn_ms"}
+    SHOWEMOTE(a, "alert")
+    BUNNY_SOUND.SFX("wake", 0.5, 0.8)
+    IF NOT all_too THEN EXITSUB
+    FOR EACH b IN ACTORS
+        IF b{"kind"} = "foe" ANDALSO (b{"asleep"} ?? FALSE) ANDALSO ABS(b{"x"} - a{"x"}) + ABS(b{"y"} - a{"y"}) < W{"quiet"}{"calls"} THEN
+            b{"asleep"} = FALSE
+            b{"chase"} = TRUE
+            b{"calm"} = BUNNY_CORE.NOW_MS + W{"quiet"}{"yawn_ms"} * 1.5
+            SHOWEMOTE(b, "alert")
+        ENDIF
+    NEXT b
+ENDSUB
+
 SUB Hunt(a)
     DIM p = PLAYER
     DIM far = SQR((a{"x"} - p{"x"}) ^ 2 + (a{"y"} - p{"y"}) ^ 2)
     DIM see = W{"walk"}{"see"} * IIF(p{"fast"} ?? FALSE, 1.3, 1)
     IF BUNNY_CORE.NOW_MS < (a{"calm"} ?? 0) THEN EXITSUB
+    IF a{"asleep"} ?? FALSE THEN
+        a{"moving"} = FALSE
+        IF far > IIF(NOISY(), W{"quiet"}{"wakes"}, 11) THEN EXITSUB
+        IF NOISY() THEN
+            WakeUp(a)
+            EXITSUB
+        ENDIF
+    ENDIF
     IF far < 15 THEN
         ' Reached from the back: the foe was not chasing.
         a{"surprised"} = NOT a{"chase"}
@@ -1615,6 +1718,17 @@ SUB Surround(cam_x, cam_y)
     IF x2 < VIEW_W THEN RECT x2, y1, VIEW_W - x2, y2 - y1, TRUE, 14, 12, 28
 ENDSUB
 
+SUB DrawMoths(l, cam_x, cam_y)
+    DIM t = BUNNY_CORE.NOW_MS / 1000
+    DIM q = IOTA(l{"moths"}) * 2.4 + l{"x"}
+    DIM xs = l{"x"} - cam_x + COS(t * 1.9 + q) * (9 + 4 * SIN(t * 0.8 + q * 3))
+    DIM ys = l{"y"} - cam_y + SIN(t * 2.6 + q) * 7
+    DRAWCOLOR 250, 238, 206, 255
+    PSET INT(STACK(1, xs, ys))
+    PSET INT(STACK(1, xs + IIF(SIN(t * 30 + q) > 0, 1, -1), ys - 1))
+    DRAWCOLOR 255, 255, 255, 255
+ENDSUB
+
 SUB DrawLight(cam_x, cam_y)
     DIM sky = SKYNOW()
     DIM l = NONE
@@ -1630,8 +1744,15 @@ SUB DrawLight(cam_x, cam_y)
             ' What glows by itself brightens when somebody comes near.
             IF l{"breathe"} = 1 THEN strength = strength * (1 + 0.6 * MAX([0, 1 - (ABS(l{"x"} - PLAYER{"x"}) + ABS(l{"y"} - PLAYER{"y"})) / 90]))
             GLOW(l{"color"}, l{"x"} - cam_x, l{"y"} - cam_y, l{"size"} * 1.6, strength)
+            ' A true light has moths round it and lies in the water below it.
+            IF l{"mirror"} > 0 THEN GLOW(l{"color"}, l{"x"} - cam_x + SIN(BUNNY_CORE.NOW_MS / 420) * 2, l{"y"} + l{"mirror"} - cam_y, l{"size"} * 0.7, strength * 0.7)
+            IF l{"moths"} > 0 THEN DrawMoths(l, cam_x, cam_y)
         ENDIF
     NEXT l
+    DIM cap = NONE
+    FOR EACH cap IN caps
+        IF cap{"id"} = "glowcap" ANDALSO cap{"clip"} = "on" ANDALSO InView(cap{"x"}, cap{"y"}) THEN GLOW("glow", cap{"x"} - cam_x, cap{"y"} - 12 - cam_y, 170, 190 * CLAMP(((cap{"lit"} ?? 0) - BUNNY_CORE.NOW_MS) / 700, 0, 1))
+    NEXT cap
     IF spot_info{"lamp"} ?? FALSE THEN GLOW(W{"lamp"}{"color"}, PLAYER{"x"} - cam_x, PLAYER{"y"} - 14 - cam_y, W{"lamp"}{"size"} * 1.6, W{"lamp"}{"strength"})
 ENDSUB
 
@@ -1698,6 +1819,7 @@ ENDSUB
 
 EXPORT SUB PLAY()
     WalkPlayer
+    FeelCaps
     LIVE
 ENDSUB
 
@@ -1751,6 +1873,7 @@ FUNC ClipNow$(a)
             ENDIF
             RETURN IIF(a{"moving"}, "walk_", "idle_") + a{"face"}
         CASE "animal", "foe"
+            IF (a{"asleep"} ?? FALSE) ANDALSO BUNNY_CORE.HASCLIP(a{"sheet"}, "sleep") THEN RETURN "sleep"
             RETURN IIF(a{"moving"}, "move", "idle")
     ENDSWITCH
     RETURN "idle"
@@ -1801,7 +1924,7 @@ SUB DrawActor(a, cam_x, cam_y)
         IF act[1] = "push" ANDALSO a{"face"} = "left" THEN
             DrawTurned(act[0], act[1], act[2], x, y)
         ELSE
-            BUNNY_CORE.DRAWFEET(act[0], act[1], act[2], x, y)
+            BUNNY_CORE.DRAWFEET(act[0], act[1], act[2], x, y - INT(a{"lift"} ?? 0))
         ENDIF
     ELSEIF a{"kind"} = "foe" ANDALSO a{"face"} = "left" THEN
         DrawTurned(a{"sheet"}, ClipNow$(a), ms, x, y)
@@ -1891,7 +2014,7 @@ ENDSUB
 ' A scene leads a heroine, who otherwise goes by the keys or the trail.
 EXPORT SUB WALKTOGOAL(a)
     IF ISNONE(a{"goal"}) THEN EXITSUB
-    IF GoOn(a, a{"speed"}) ANDALSO a{"rank"} = 0 THEN PUSH(trail, [a{"x"}, a{"y"}, a{"face"}])
+    IF GoOn(a, a{"speed"}) ANDALSO a{"rank"} = 0 THEN PUSH(trail, [a{"x"}, a{"y"}, a{"face"}, 0])
 ENDSUB
 
 ' A picture of the whole map for the menu, and the part of it to show. It is

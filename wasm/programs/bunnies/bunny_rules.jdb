@@ -180,6 +180,41 @@ EXPORT SUB GIVE(id$, n)
     ENDIF
 ENDSUB
 
+' ---- cooking ----
+
+' What can go into the pot, of what is in the bag.
+EXPORT FUNC FORPOT()
+    DIM fits = UNIQUE(FLATTEN(MAP.VALUES(D{"rules"}{"recipes"})))
+    RETURN FILTER(LAMBDA USE(fits) q$ -> FIND_IN_ARRAY(fits, q$) >= 0, BAGLIST([]))
+ENDFUNC
+
+' The dish of two things in any order, "" when there is none.
+EXPORT FUNC DISHOF$(one$, two$)
+    DIM id$ = ""
+    FOR EACH id$ IN MAP.KEYS(D{"rules"}{"recipes"})
+        DIM r = D{"rules"}{"recipes"}{id$}
+        IF (r[0] = one$ ANDALSO r[1] = two$) ORELSE (r[0] = two$ ANDALSO r[1] = one$) THEN RETURN id$
+    NEXT id$
+    RETURN ""
+ENDFUNC
+
+' Cooks two things; a recipe that worked is remembered. Answers what came out,
+' "" when something is missing.
+EXPORT FUNC COOK$(one$, two$)
+    IF AMOUNT(one$) < 1 ORELSE AMOUNT(two$) < IIF(one$ = two$, 2, 1) THEN RETURN ""
+    DIM out$ = DISHOF$(one$, two$)
+    GIVE(one$, -1)
+    GIVE(two$, -1)
+    IF out$ = "" THEN
+        out$ = D{"rules"}{"cook_fail"}
+    ELSE
+        S{"flags"}{"recipe_" + out$} = 1
+    ENDIF
+    GIVE(out$, 1)
+    CHECKQUESTS()
+    RETURN out$
+ENDFUNC
+
 ' Things of the bag of one kind, "" for all, in the order of the item file.
 EXPORT FUNC BAGLIST(kinds)
     DIM out = []
@@ -946,7 +981,7 @@ EXPORT FUNC FOEACTION(fight, by, m, k, bonus)
                 IF MAP.EXISTS(m, "state") ANDALSO RND() < m{"chance"} ANDALSO NOT MAP.EXISTS(fight{"units"}[t]{"states"}, "guard") THEN SetState(fight{"units"}[t], t, m{"state"}, 3, events)
             NEXT t
         CASE "state"
-            SetState(u, by, m{"state"}, 2, events)
+            SetState(u, by, m{"state"}, m{"turns"} ?? 2, events)
         CASE "charge"
             u{"next"} = m{"next"}
             SetState(u, by, "charged", 2, events)
@@ -956,6 +991,8 @@ EXPORT FUNC FOEACTION(fight, by, m, k, bonus)
                 PUSH(events, {"do": "comes", "to": LEN(fight{"units"}) - 1})
             LOOP
     ENDSWITCH
+    ' Some moves leave the foe itself in a state until its next turn.
+    IF MAP.EXISTS(m, "after") THEN SetState(u, by, m{"after"}, 1, events)
     RETURN events
 ENDFUNC
 

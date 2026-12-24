@@ -1,0 +1,118 @@
+' Checks the rules of the wood on a map made for it: caps that bounce and glow,
+' foes that sleep until somebody runs, and the figures that wake each other.
+'   jdBasic tools/bunnies/test_wood.jdb <folder with own files>
+' Run from the repository root with JDBASIC_PATH naming lib and
+' wasm/programs/bunnies.
+OPTION "EXPLICIT"
+IMPORT BUNNY_CORE
+IMPORT BUNNY_RULES
+IMPORT BUNNY_WORLD
+IMPORT BUNNY_PLAY
+IMPORT BUNNY_GAME
+IMPORT BUNNY_MENU
+
+DIM own$ AS STRING = OS.ARGS()[1]
+DIM folder$ AS STRING = "wasm/programs/bunnies/"
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM k = 0
+
+SUB Check(what$, good)
+    IF good THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL "; what$
+    ENDIF
+ENDSUB
+
+SUB Frames(n)
+    DIM j = 0
+    FOR j = 1 TO n
+        BUNNY_CORE.STARTFRAME()
+        BUNNY_WORLD.PLAY()
+        BUNNY_WORLD.DRAW()
+        BUNNY_CORE.ENDFRAME()
+    NEXT j
+ENDSUB
+
+IF NOT FILE.ISDIR(own$) THEN MKDIR own$
+DIM m = JSON.PARSE(TXTREADER$(folder$ + "map_wood_sample.json"))
+DIM at = NONE
+DIM o = NONE
+FOR EACH o IN m{"objects"}
+    IF o{"name"} = "fork" THEN at = o
+NEXT o
+SUB Put(name$, dx, dy, props)
+    PUSH(m{"objects"}, {"kind": "own", "name": name$, "x": at{"x"} + dx, "y": at{"y"} + dy, "w": 0, "h": 0, "props": props})
+ENDSUB
+Put("cap_a", 30, 0, {"type": "prop", "id": "bouncecap", "to": "land_a"})
+Put("land_a", -60, 0, {"type": "spot"})
+Put("cap_g", -30, 0, {"type": "prop", "id": "glowcap"})
+Put("sleeper", 0, -40, {"type": "foe", "id": "blobb", "level": 1, "sleep": 1, "roam": 0})
+TXTWRITER own$ + "map_wood_sample.json", JSON.STRINGIFY$(m)
+
+BUNNY_CORE.FAST = TRUE
+BUNNY_PLAY.AUTO = TRUE
+BUNNY_GAME.PREPARE(folder$, own$, "test")
+BUNNY_MENU.USESETTINGS()
+BUNNY_GAME.SHOWTITLE()
+BUNNY_GAME.BEGINNEW()
+BUNNY_RULES.JOINPARTY("moehrchen")
+DIM news = BUNNY_RULES.TAKENEWS()
+BUNNY_GAME.HOOKDOOR(["map_wood_sample", "fork"])
+BUNNY_WORLD.FROZEN = FALSE
+DIM p = BUNNY_WORLD.PLAYER
+DIM cap = BUNNY_WORLD.ACTOR("cap_a")
+DIM glow = BUNNY_WORLD.ACTOR("cap_g")
+DIM foe = BUNNY_WORLD.ACTOR("sleeper")
+
+Check("a glow cap is dark at first", glow{"clip"} = "idle")
+Check("a sleeper sleeps", foe{"asleep"})
+' Walking past a sleeper.
+p{"x"} = foe{"x"} + 30
+p{"y"} = foe{"y"}
+p{"moving"} = TRUE
+p{"fast"} = FALSE
+FOR k = 1 TO 20
+    BUNNY_CORE.STARTFRAME()
+    BUNNY_WORLD.LIVE()
+    BUNNY_CORE.ENDFRAME()
+NEXT k
+Check("walking does not wake", foe{"asleep"} ANDALSO ISNONE(BUNNY_WORLD.TOUCHED))
+p{"fast"} = TRUE
+BUNNY_RULES.GIVE("felt_slippers", 1)
+BUNNY_CORE.STARTFRAME()
+BUNNY_WORLD.LIVE()
+Check("slippers are quiet", foe{"asleep"} ANDALSO NOT BUNNY_WORLD.NOISY())
+BUNNY_RULES.GIVE("felt_slippers", -1)
+BUNNY_CORE.STARTFRAME()
+BUNNY_WORLD.LIVE()
+Check("running wakes", NOT foe{"asleep"} ANDALSO foe{"chase"})
+foe{"calm"} = 1E15
+
+p{"x"} = glow{"x"} + 6
+p{"y"} = glow{"y"}
+Frames(2)
+Check("a glow cap lights up", glow{"clip"} = "on")
+
+p{"x"} = cap{"x"} - 4
+p{"y"} = cap{"y"}
+Frames(2)
+Check("the cap throws the player", BUNNY_WORLD.HOPPING())
+DIM high = 0
+DIM mate_high = 0
+FOR k = 1 TO 90
+    Frames(1)
+    high = MAX([high, p{"lift"} ?? 0])
+    mate_high = MAX([mate_high, BUNNY_WORLD.ACTOR("moehrchen"){"lift"} ?? 0])
+NEXT k
+DIM land = BUNNY_WORLD.MAPOBJECT("land_a")
+Check("the flight goes up", high > 30)
+Check("it ends at the place", ABS(p{"x"} - land{"x"}) < 1 ANDALSO ABS(p{"y"} - land{"y"}) < 1 ANDALSO NOT BUNNY_WORLD.HOPPING())
+Check("the feet are on the ground again", (p{"lift"} ?? 0) = 0)
+IF LEN(OS.ARGS()) > 2 THEN BUNNY_CORE.SNAP(OS.ARGS()[2])
+Check("who follows flies too", mate_high > 5)
+GFX.CLOSE
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

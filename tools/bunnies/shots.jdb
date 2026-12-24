@@ -78,6 +78,11 @@ Follow(["map", "map", ":w_sort", "back"])
 DIM done = BUNNY_PLAY.PLAYGAME("receipts")
 Follow(["map", "left", "up", ":w_notes", "back"])
 done = BUNNY_PLAY.PLAYGAME("song")
+FOR EACH id$ IN ["give rum 2", "give honey 1", "give flour 2", "give mushroom_blue 2", "flag recipe_dish_2", "flag recipe_dish_5"]
+    ok = BUNNY_RULES.EFFECT(id$)
+NEXT id$
+Follow(["map", "right", "ok", ":w_pot", "back", "back"])
+BUNNY_MENU.OPENPOT()
 ' Battles draw their own scene, so here a picture is taken by the clock.
 BUNNY_CORE.SETSCENE(behind)
 GFX.CLOSE
