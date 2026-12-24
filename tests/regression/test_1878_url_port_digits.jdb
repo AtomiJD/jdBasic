@@ -18,6 +18,11 @@ SUB Check(ok AS BOOLEAN, label AS STRING)
     ENDIF
 ENDSUB
 
+IF NOT OS.FEATURE("HTTP") THEN
+    PRINT "RESULTS: 0 passed, 0 failed"
+    END
+ENDIF
+
 DIM wanted AS STRING = "HTTP: invalid host or port in url"
 
 SUB ExpectInvalid(msg AS STRING, hostPort AS STRING, label AS STRING)
