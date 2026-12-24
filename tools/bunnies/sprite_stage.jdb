@@ -1,0 +1,122 @@
+' Puts finished sprite files together on one picture, as the game does it.
+'   IMPORT SPRITE_STAGE
+'   SPRITE_STAGE.OPEN(400, 250, "moss", 1)
+'   SPRITE_STAGE.PUT("wasm/programs/bunnies", "foe_fogshark", "idle", 0, 40, 40)
+'   SPRITE_STAGE.BOSS("wasm/programs/bunnies", "owl", {"head": ["turn", 2]}, "idle", 0, 100, 200)
+'   SPRITE_STAGE.SAVE("tmp/bunnies/view.png", 3)
+OPTION "EXPLICIT"
+IMPORT COLORS
+IMPORT IMG
+EXPORT MODULE SPRITE_STAGE
+
+DIM wide AS INTEGER = 0
+DIM high AS INTEGER = 0
+DIM paper AS ARRAY = []
+DIM known AS MAP = {}
+
+EXPORT FUNC TONE(ramp$, k) AS DOUBLE
+    DIM c AS ARRAY = COLORS.RAMP(ramp$)[k]
+    RETURN (c[0] * 256 + c[1]) * 256 + c[2]
+ENDFUNC
+
+EXPORT SUB OPEN(w, h, ramp$, k)
+    wide = w
+    high = h
+    paper = ZEROS(w * h) + TONE(ramp$, k)
+ENDSUB
+
+EXPORT SUB FILL(x0, y0, w, h, ramp$, k)
+    DIM y AS INTEGER
+    DIM a AS INTEGER = MAX([x0, 0])
+    DIM n AS INTEGER = MIN([x0 + w, wide]) - a
+    IF n < 1 THEN EXITSUB
+    FOR y = MAX([y0, 0]) TO MIN([y0 + h, high]) - 1
+        paper[y * wide + IOTA(n, a)] = ZEROS(n) + TONE(ramp$, k)
+    NEXT y
+ENDSUB
+
+' A flat shadow or a pool of light.
+EXPORT SUB OVAL(cx, cy, rx, ry, ramp$, k)
+    DIM y AS INTEGER
+    FOR y = CEIL(cy - ry) TO FLOOR(cy + ry)
+        DIM half AS INTEGER = INT(rx * SQR(MAX([0, 1 - ((y - cy) / (ry + 0.3)) ^ 2])))
+        IF half > 0 THEN FILL(cx - half, y, half * 2, 1, ramp$, k)
+    NEXT y
+ENDSUB
+
+' A sheet with its notes, its colours packed and 0 where nothing is drawn.
+EXPORT FUNC SHEET(folder$, name$) AS MAP
+    DIM path$ AS STRING = folder$ + "/" + name$
+    IF NOT MAP.EXISTS(known, path$) THEN
+        DIM pic AS MAP = IMG.TOCHANNELS(IMG.READPNG(path$ + ".png"), 4)
+        DIM n AS INTEGER = pic{"width"} * pic{"height"}
+        DIM at AS ARRAY = IOTA(n, 0) * 4
+        DIM raw AS ARRAY = pic{"pixels"}
+        DIM one AS MAP = {"w": pic{"width"}, "h": pic{"height"}, "notes": JSON.PARSE(TXTREADER$(path$ + ".json"))}
+        one{"solid"} = (raw[at + 3] > 127) * 1
+        one{"ink"} = (raw[at] * 256 + raw[at + 1]) * 256 + raw[at + 2]
+        known{path$} = one
+    ENDIF
+    RETURN known{path$}
+ENDFUNC
+
+EXPORT FUNC CLIPOF(one AS MAP, clip$) AS MAP
+    DIM c AS MAP
+    DIM found AS MAP = one{"notes"}{"clips"}[0]
+    FOR EACH c IN one{"notes"}{"clips"}
+        IF c{"name"} = "idle" THEN found = c
+    NEXT c
+    FOR EACH c IN one{"notes"}{"clips"}
+        IF c{"name"} = clip$ THEN found = c
+    NEXT c
+    RETURN found
+ENDFUNC
+
+' Picture f of a clip with its upper left corner at x, y.
+EXPORT SUB PUT(folder$, name$, clip$, f, x, y)
+    DIM one AS MAP = SHEET(folder$, name$)
+    DIM side AS INTEGER = one{"notes"}{"frame_w"}
+    DIM k AS INTEGER = CLIPOF(one, clip$){"frames"}[f]
+    DIM r AS INTEGER
+    DIM solid AS ARRAY = one{"solid"}
+    DIM ink AS ARRAY = one{"ink"}
+    FOR r = 0 TO side - 1
+        IF y + r >= 0 ANDALSO y + r < high THEN
+            DIM from_at AS ARRAY = r * one{"w"} + k * side + IOTA(side, 0)
+            DIM to_x AS ARRAY = CLAMP(x + IOTA(side, 0), 0, wide - 1)
+            DIM on_it AS ARRAY = solid[from_at] * (to_x = x + IOTA(side, 0))
+            DIM to_at AS ARRAY = (y + r) * wide + to_x
+            paper[to_at] = paper[to_at] * (1 - on_it) + ink[from_at] * on_it
+        ENDIF
+    NEXT r
+ENDSUB
+
+' A boss of parts with the middle of its feet at x, y: all parts play clip$,
+' own says for single parts [clip, picture] of their own.
+EXPORT SUB BOSS(folder$, id$, own AS MAP, clip$, f, x, y)
+    DIM part AS ARRAY
+    FOR EACH part IN JSON.PARSE(TXTREADER$("tools/bunnies/owl_parts.json")){id$}{"parts"}
+        DIM show AS ARRAY = [clip$, f]
+        IF MAP.EXISTS(own, part[0]) THEN show = own{part[0]}
+        PUT(folder$, "foe_" + id$ + "_" + part[0], show[0], show[1], x + part[1], y + part[2])
+    NEXT part
+ENDSUB
+
+EXPORT SUB SAVE(path$, zoom)
+    DIM y AS INTEGER
+    DIM k AS INTEGER
+    DIM out AS ARRAY = []
+    DIM at AS ARRAY = INT(IOTA(wide * zoom, 0) / zoom)
+    FOR y = 0 TO high - 1
+        DIM c AS ARRAY = paper[y * wide + at]
+        DIM bytes AS ARRAY = ZEROS(wide * zoom * 3)
+        bytes[IOTA(wide * zoom, 0) * 3] = INT(c / 65536)
+        bytes[IOTA(wide * zoom, 0) * 3 + 1] = INT(c / 256) MOD 256
+        bytes[IOTA(wide * zoom, 0) * 3 + 2] = c MOD 256
+        FOR k = 1 TO zoom
+            PUSH(out, bytes)
+        NEXT k
+    NEXT y
+    IMG.WRITEPNG(IMG.FROMPIXELS(wide * zoom, high * zoom, 3, FLATTEN(out)), path$, {"filter": "none"})
+    PRINT path$
+ENDSUB

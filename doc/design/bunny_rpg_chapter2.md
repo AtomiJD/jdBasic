@@ -185,15 +185,22 @@ dark, so:
 
 About 30 minutes of play. The pack grows from 2.7 MB to about 4 MB, an estimate.
 
-## 11. Decided on 2026-12-24
+## 11. Decisions and proposals, 2026-12-24
+
+Decided:
+
+1. Vally is afraid of nothing. She is a strong pirate who loves storms, shark
+   hunts and rum. The rule of quiet is hardest on her, because she is loud, not
+   because she is timid.
+2. The details level 1 still owes are built with this chapter, for both places.
+
+Proposed, not yet confirmed:
 
 1. The owl can be sung to sleep instead of beaten.
 2. Cooking comes in this chapter, small, with eight recipes. Aunt Unke's soup
    gets a dash of rum, on Vally's advice.
-3. Vally is afraid of nothing. She is a strong pirate who loves storms, shark
-   hunts and rum; from that come her storm whistle and the mist shark. The rule
-   of quiet is hardest on her, because she is loud, not because she is timid.
-4. The details level 1 still owes are built with this chapter, for both places.
+3. Each heroine has a craft of her own on the map; Vally's is the storm whistle.
+4. The mist shark only wants to play and becomes quick travel after the hunt.
 
 ## 12. What level 1 still owes
 

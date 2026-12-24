@@ -1,0 +1,85 @@
+' The presentation picture of the first figures of Whisper Wood, put together
+' from their finished files: the owl standing, with shut eyes, striking, tired
+' and with her head turned, Glimmer, the mist shark, and a heroine beside them.
+'   jdBasic tools/bunnies/gen_sprites_figures.jdb [folder] [out]
+' Run from the root of the worktree.
+OPTION "EXPLICIT"
+IMPORT SPRITE_STAGE
+
+CONST WIDE = 534
+CONST HIGH = 334
+DIM given AS ARRAY = OS.ARGS()
+DIM folder$ AS STRING = "wasm/programs/bunnies"
+DIM out$ AS STRING = "tmp/bunnies/samples/figures.png"
+IF LEN(given) > 1 THEN folder$ = given[1]
+IF LEN(given) > 2 THEN out$ = given[2]
+
+' The same number between 0 and 1 for the same k every time.
+FUNC Grain(k) AS DOUBLE
+    DIM v AS DOUBLE = SIN(k * 12.9898) * 43758.5453
+    RETURN v - FLOOR(v)
+ENDFUNC
+
+' A strip of wood by night: trunks far away, ground with moss below row floor_y.
+SUB Wood(top_y, floor_y, low_y, seed)
+    DIM k AS INTEGER
+    SPRITE_STAGE.FILL(0, top_y, WIDE, floor_y - top_y, "moss", 0)
+    FOR k = 0 TO 17
+        DIM x AS INTEGER = INT(k * 31 + Grain(k + seed) * 18)
+        DIM w AS INTEGER = 5 + INT(Grain(k + seed + 40) * 8)
+        SPRITE_STAGE.FILL(x, top_y, MIN([w, WIDE - x]), floor_y - top_y, "bark", 0)
+    NEXT k
+    SPRITE_STAGE.FILL(0, floor_y, WIDE, low_y - floor_y, "moss", 1)
+    FOR k = 0 TO 260
+        DIM tx AS INTEGER = INT(Grain(k * 3 + seed) * (WIDE - 6))
+        DIM ty AS INTEGER = floor_y + INT(Grain(k * 7 + seed + 9) * (low_y - floor_y - 4))
+        SPRITE_STAGE.FILL(tx, ty + 1, 1, 2, "moss", 2)
+        SPRITE_STAGE.FILL(tx + 2, ty, 1, 3, "moss", 2)
+        SPRITE_STAGE.FILL(tx + 4, ty + 1, 1, 2, "moss", 2)
+    NEXT k
+ENDSUB
+
+' A figure whose feet stand at x, y; side is the size of its frame, shade half
+' the width of its shadow.
+SUB Stand(name$, clip$, f, side, x, y, shade)
+    IF shade > 0 THEN SPRITE_STAGE.OVAL(x, y, shade, 3, "moss", 0)
+    SPRITE_STAGE.PUT(folder$, name$, clip$, f, x - side / 2, y - side + 5)
+ENDSUB
+
+SUB Owl(own AS MAP, clip$, f, x, y)
+    SPRITE_STAGE.OVAL(x, y, 44, 5, "moss", 0)
+    SPRITE_STAGE.BOSS(folder$, "owl", own, clip$, f, x, y)
+ENDSUB
+
+SUB Framed(name$, mood$, x, y)
+    SPRITE_STAGE.FILL(x - 3, y - 3, 70, 70, "bark", 0)
+    SPRITE_STAGE.FILL(x - 2, y - 2, 68, 68, "bark", 3)
+    SPRITE_STAGE.FILL(x - 1, y - 1, 66, 66, "bark", 1)
+    SPRITE_STAGE.FILL(x, y, 64, 64, "moss", 1)
+    SPRITE_STAGE.PUT(folder$, name$, mood$, 0, x, y)
+ENDSUB
+
+DIM k AS INTEGER
+SPRITE_STAGE.OPEN(WIDE, HIGH, "moss", 0)
+Wood(0, 118, 167, 3)
+Wood(167, 226, HIGH, 80)
+Owl({}, "idle", 0, 56, 152)
+Owl({"head": ["closed", 0]}, "idle", 2, 166, 152)
+Owl({}, "attack", 2, 302, 152)
+Stand("hero_vally_battle", "ready", 0, 64, 418, 152, 17)
+Stand("npc_glimmer", "idle_down", 1, 48, 466, 152, 8)
+Stand("npc_glimmer", "work", 3, 48, 507, 152, 8)
+Owl({"head": ["tired", 1]}, "idle", 2, 56, 320)
+Owl({"head": ["turn", 2]}, "idle", 0, 166, 320)
+Stand("foe_fogshark", "idle", 0, 64, 258, 246, 0)
+Stand("foe_fogshark", "attack", 2, 64, 334, 246, 0)
+Stand("foe_fogshark", "fin", 0, 64, 250, 320, 0)
+Stand("hero_vally_walk", "idle_down", 0, 48, 300, 320, 12)
+FOR k = 0 TO 1
+    Stand("npc_glimmer", "walk_right", k * 2, 48, 334 + k * 33, 320, 8)
+NEXT k
+Framed("face_glimmer", "neutral", 386, 178)
+Framed("face_glimmer", "happy", 458, 178)
+Framed("face_glimmer", "surprised", 386, 254)
+Framed("face_glimmer", "sad", 458, 254)
+SPRITE_STAGE.SAVE(out$, 3)
