@@ -1,0 +1,493 @@
+' texgen.jdb - pictures for materials, sprites and decals from a prompt,
+' through the OpenAI image API: every picture is paid for once and kept in a
+' cache, a budget is checked before each request, and each result is an
+' entry of an ASSETLIB folder.
+'
+'   IMPORT TEXGEN
+'   DIM gen = TEXGEN.NEW("my_assets", {"style": "Hand painted, muted colours.", "budget": 2})
+'   DIM rock = TEXGEN.SURFACE(gen, "rock", "grey granite with moss in the cracks")
+'   DIM stone = SCENE.CREATE("standard", rock{"material"})
+'   PRINT rock{"cached"}, rock{"usd"}, TEXGEN.SPENT(gen){"total"}
+'
+' The key is read from OPENAI_API_KEY when a request is made. A picture that
+' is in the cache needs neither the key nor the network. SURFACE makes its
+' pictures with SCENE.PICTURE and needs a build with OPENGL.
+' Stands in for: the openai SDK (images.generate) with a hand-made cache.
+' version: 1.0.0
+' requires: ASSETLIB ^1
+
+IMPORT REQ, ASSETLIB
+
+EXPORT MODULE TEXGEN
+
+CONST QUOTE$ = CHR$(34)
+CONST NAME_CHARS$ = "abcdefghijklmnopqrstuvwxyz0123456789_-"
+CONST OPENAI_BASE$ = "https://api.openai.com/v1"
+CONST SIZES$ = ",1024x1024,1536x1024,1024x1536,"
+CONST QUALITIES$ = ",low,medium,high,xhigh,max,"
+CONST NEW_KEYS$ = ",style,model,quality,size,cache,budget,daybudget,price,timeout,base,"
+CONST PICTURE_KEYS$ = ",tags,licence,quality,size,"
+CONST SURFACE_KEYS$ = ",pixels,blend,strength,low,high,"
+CONST MAX_PROMPT = 32000
+
+' US dollars for one token.
+CONST USD_IN = 0.000005
+CONST USD_OUT = 0.00003
+
+CONST SURFACE_TAIL$ = "A flat surface seen straight from above that fills the whole picture, even light without shadows or highlights, no perspective, no border, no text."
+CONST SPRITE_TAIL$ = "One single object in the middle with free space around it, on a transparent background, no shadow on the ground, no text."
+
+' ── checks ───────────────────────────────────────────────
+
+SUB Fail(who$, why$)
+    THROW "TEXGEN." + who$ + ": " + why$
+ENDSUB
+
+FUNC NameOk(asset$) AS BOOLEAN
+    DIM n_chars AS INTEGER = LEN(asset$)
+    IF n_chars < 1 ORELSE n_chars > 64 THEN RETURN FALSE
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO n_chars - 1
+        IF INSTR(NAME_CHARS$, MID$(asset$, k, 1)) < 0 THEN RETURN FALSE
+    NEXT k
+    DIM head$ AS STRING = LEFT$(asset$, 1)
+    RETURN head$ <> "_" ANDALSO head$ <> "-"
+ENDFUNC
+
+FUNC OneOf(list$, word$) AS BOOLEAN
+    IF word$ = "" ORELSE INSTR(word$, ",") >= 0 THEN RETURN FALSE
+    RETURN INSTR(list$, "," + word$ + ",") >= 0
+ENDFUNC
+
+SUB CheckKeys(who$, options AS MAP, allowed$)
+    DIM keys AS ARRAY = MAP.KEYS(options)
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(keys) - 1
+        DIM key$ AS STRING = keys[k]
+        IF NOT OneOf(allowed$, key$) THEN Fail(who$, "there is no option " + QUOTE$ + key$ + QUOTE$)
+    NEXT k
+ENDSUB
+
+FUNC OptionMap(who$, given AS VARIANT, allowed$) AS MAP
+    DIM out AS MAP
+    IF TYPEOF(given) = "OBJECT" THEN
+        CheckKeys(who$, given, allowed$)
+        RETURN given
+    ENDIF
+    IF ISNUM(given) ANDALSO given = 0 THEN RETURN out
+    Fail(who$, "the options must be a map")
+    RETURN out
+ENDFUNC
+
+FUNC TextOf$(who$, options AS MAP, key$, fallback$)
+    IF NOT MAP.EXISTS(options, key$) THEN RETURN fallback$
+    IF TYPEOF(options{key$}) <> "STRING" THEN Fail(who$, QUOTE$ + key$ + QUOTE$ + " must be a string")
+    DIM text$ AS STRING = options{key$}
+    RETURN text$
+ENDFUNC
+
+FUNC NumberOf(who$, options AS MAP, key$, fallback AS DOUBLE, low AS DOUBLE, high AS DOUBLE) AS DOUBLE
+    IF NOT MAP.EXISTS(options, key$) THEN RETURN fallback
+    IF NOT ISNUM(options{key$}) THEN Fail(who$, QUOTE$ + key$ + QUOTE$ + " must be a number")
+    DIM v AS DOUBLE = options{key$}
+    IF NOT (v >= low ANDALSO v <= high) THEN Fail(who$, QUOTE$ + key$ + QUOTE$ + " must be from " + STR$(low) + " to " + STR$(high))
+    RETURN v
+ENDFUNC
+
+SUB CheckLook(who$, size$, quality$)
+    IF NOT OneOf(SIZES$, size$) THEN Fail(who$, "the size " + QUOTE$ + size$ + QUOTE$ + " must be 1024x1024, 1536x1024 or 1024x1536")
+    IF NOT OneOf(QUALITIES$, quality$) THEN Fail(who$, "the quality " + QUOTE$ + quality$ + QUOTE$ + " must be low, medium, high, xhigh or max")
+ENDSUB
+
+' The key goes out in a header: only over TLS, or to this machine.
+FUNC BaseOk(base$) AS BOOLEAN
+    IF STARTSWITH(base$, "https://") THEN RETURN TRUE
+    RETURN STARTSWITH(base$, "http://127.0.0.1:") ANDALSO INSTR(base$, "@") < 0
+ENDFUNC
+
+' ── the price ────────────────────────────────────────────
+
+' Output tokens of a square picture; the other sizes take fewer.
+FUNC TokensOf(model$, quality$) AS INTEGER
+    DIM table AS MAP
+    IF STARTSWITH(model$, "gpt-image-2.6-") THEN
+        table = {"low": 824, "medium": 1449, "high": 1756, "xhigh": 3122, "max": 7024}
+    ELSEIF STARTSWITH(model$, "gpt-image-2.5-") THEN
+        table = {"low": 196, "medium": 439, "high": 1756, "xhigh": 3122, "max": 7024}
+    ELSE
+        RETURN 0
+    ENDIF
+    RETURN table{quality$}
+ENDFUNC
+
+' The most a request is expected to cost, with a token for each two bytes
+' of the prompt.
+FUNC Estimate(who$, gen AS MAP, quality$, full$) AS DOUBLE
+    DIM given AS DOUBLE = gen{"price"}
+    IF given >= 0 THEN RETURN given
+    DIM model$ AS STRING = gen{"model"}
+    DIM tokens AS INTEGER = TokensOf(model$, quality$)
+    IF tokens = 0 THEN Fail(who$, "the price of the model " + QUOTE$ + model$ + QUOTE$ + " is not known; give " + QUOTE$ + "price" + QUOTE$ + ", the dollars for one picture")
+    RETURN ROUND(tokens * USD_OUT + LEN(full$) / 2 * USD_IN, 6)
+ENDFUNC
+
+FUNC Dollars$(v AS DOUBLE)
+    RETURN STR$(ROUND(v, 4)) + " dollars"
+ENDFUNC
+
+' ── the ledger ───────────────────────────────────────────
+
+FUNC LedgerPath$(gen AS MAP)
+    RETURN gen{"cache"} + "/ledger.jsonl"
+ENDFUNC
+
+SUB Book(gen AS MAP, hash$, what$, usd AS DOUBLE)
+    DIM row AS MAP
+    row{"day"} = DATE$()
+    row{"key"} = hash$
+    row{"what"} = what$
+    row{"usd"} = ROUND(usd, 6)
+    TXTWRITER LedgerPath$(gen), JSON.STRINGIFY$(row) + CHR$(10), TRUE
+ENDSUB
+
+FUNC ReadSpent(who$, gen AS MAP) AS MAP
+    DIM out AS MAP
+    DIM total AS DOUBLE = 0
+    DIM today AS DOUBLE = 0
+    DIM day$ AS STRING = DATE$()
+    DIM path$ AS STRING = LedgerPath$(gen)
+    IF FILE.EXISTS(path$) THEN
+        DIM rows AS ARRAY = SPLIT(REPLACE$(TXTREADER$(path$), CHR$(13), ""), CHR$(10))
+        DIM k AS INTEGER = 0
+        FOR k = 0 TO LEN(rows) - 1
+            DIM line$ AS STRING = rows[k]
+            IF TRIM$(line$) <> "" THEN
+                DIM parsed AS VARIANT = NONE
+                TRY
+                    parsed = JSON.PARSE(line$)
+                CATCH
+                    parsed = NONE
+                ENDTRY
+                DIM good AS BOOLEAN = FALSE
+                IF TYPEOF(parsed) = "OBJECT" THEN
+                    IF MAP.EXISTS(parsed, "usd") ANDALSO MAP.EXISTS(parsed, "day") THEN good = ISNUM(parsed{"usd"}) ANDALSO ISSTR(parsed{"day"})
+                ENDIF
+                IF NOT good THEN Fail(who$, "line " + STR$(k + 1) + " of " + QUOTE$ + path$ + QUOTE$ + " is not an entry, so what was spent is not known")
+                DIM usd AS DOUBLE = parsed{"usd"}
+                total = total + usd
+                IF parsed{"day"} = day$ THEN today = today + usd
+            ENDIF
+        NEXT k
+    ENDIF
+    out{"total"} = ROUND(total, 6)
+    out{"today"} = ROUND(today, 6)
+    RETURN out
+ENDFUNC
+
+SUB CheckBudget(who$, gen AS MAP, cost AS DOUBLE)
+    DIM spent AS MAP = ReadSpent(who$, gen)
+    DIM total AS DOUBLE = spent{"total"}
+    DIM today AS DOUBLE = spent{"today"}
+    DIM most AS DOUBLE = gen{"budget"}
+    DIM day_most AS DOUBLE = gen{"daybudget"}
+    IF total + cost > most + 0.0000001 THEN Fail(who$, "the budget is spent: " + Dollars$(total) + " of " + Dollars$(most) + " are gone and this picture takes up to " + Dollars$(cost))
+    IF today + cost > day_most + 0.0000001 THEN Fail(who$, "the budget of the day is spent: " + Dollars$(today) + " of " + Dollars$(day_most) + " are gone and this picture takes up to " + Dollars$(cost))
+ENDSUB
+
+' ── the request ──────────────────────────────────────────
+
+FUNC IsPng(bytes$) AS BOOLEAN
+    IF LEN(bytes$) < 57 THEN RETURN FALSE
+    IF LEFT$(bytes$, 8) <> CHR$(137) + "PNG" + CHR$(13) + CHR$(10) + CHR$(26) + CHR$(10) THEN RETURN FALSE
+    RETURN MID$(bytes$, LEN(bytes$) - 8, 4) = "IEND"
+ENDFUNC
+
+FUNC ErrorField$(problem AS MAP, key$)
+    IF NOT MAP.EXISTS(problem, key$) THEN RETURN ""
+    IF TYPEOF(problem{key$}) <> "STRING" THEN RETURN ""
+    RETURN LEFT$(problem{key$}, 60)
+ENDFUNC
+
+' "type" and "code" of an error answer. Its message stays out: with a wrong
+' key it repeats parts of the key.
+FUNC Reason$(body$)
+    DIM parsed AS VARIANT = NONE
+    TRY
+        parsed = JSON.PARSE(body$)
+    CATCH
+        parsed = NONE
+    ENDTRY
+    IF TYPEOF(parsed) <> "OBJECT" THEN RETURN ""
+    IF NOT MAP.EXISTS(parsed, "error") THEN RETURN ""
+    IF TYPEOF(parsed{"error"}) <> "OBJECT" THEN RETURN ""
+    DIM problem AS MAP = parsed{"error"}
+    RETURN TRIM$(ErrorField$(problem, "type") + " " + ErrorField$(problem, "code"))
+ENDFUNC
+
+FUNC PictureOf$(who$, answer AS VARIANT)
+    IF TYPEOF(answer) <> "OBJECT" THEN RETURN ""
+    IF NOT MAP.EXISTS(answer, "data") THEN RETURN ""
+    IF TYPEOF(answer{"data"}) <> "ARRAY" THEN RETURN ""
+    DIM items AS ARRAY = answer{"data"}
+    IF LEN(items) < 1 THEN RETURN ""
+    IF TYPEOF(items[0]) <> "OBJECT" THEN RETURN ""
+    DIM first AS MAP = items[0]
+    IF NOT MAP.EXISTS(first, "b64_json") THEN RETURN ""
+    IF TYPEOF(first{"b64_json"}) <> "STRING" THEN RETURN ""
+    DIM bytes$ AS STRING = ""
+    TRY
+        bytes$ = CODEC.BASE64_DECODE$(first{"b64_json"})
+    CATCH
+        bytes$ = ""
+    ENDTRY
+    RETURN bytes$
+ENDFUNC
+
+FUNC UsedTokens(answer AS MAP, key$) AS DOUBLE
+    IF NOT MAP.EXISTS(answer, "usage") THEN RETURN -1
+    IF TYPEOF(answer{"usage"}) <> "OBJECT" THEN RETURN -1
+    DIM usage AS MAP = answer{"usage"}
+    IF NOT MAP.EXISTS(usage, key$) THEN RETURN -1
+    IF NOT ISNUM(usage{key$}) THEN RETURN -1
+    RETURN usage{key$}
+ENDFUNC
+
+' Asks for one picture, puts it into the cache and answers its cost.
+' The estimate is booked before the request goes out and stays booked when
+' no answer comes, since the picture may have been made all the same.
+FUNC Ask(who$, gen AS MAP, plan AS MAP) AS DOUBLE
+    IF NOT OS.FEATURE("HTTP") THEN Fail(who$, "the picture is not in the cache and this build has no HTTP")
+    DIM secret$ AS STRING = GETENV$("OPENAI_API_KEY")
+    IF secret$ = "" THEN Fail(who$, "the picture is not in the cache and OPENAI_API_KEY is not set")
+    DIM cost AS DOUBLE = plan{"usd"}
+    CheckBudget(who$, gen, cost)
+    DIM hash$ AS STRING = plan{"key"}
+    DIM look AS MAP = plan{"request"}
+    Book(gen, hash$, "asked", cost)
+
+    DIM s AS MAP = REQ.NEW(gen{"base"})
+    REQ.BEARER(s, secret$)
+    REQ.TIMEOUT(s, gen{"timeout"})
+    DIM r AS MAP = REQ.POST(s, "/images/generations", look)
+    DIM status AS INTEGER = r{"status"}
+    IF status = 0 THEN Fail(who$, "no answer from the image API; " + Dollars$(cost) + " stay booked, since the picture may have been made")
+    IF NOT r{"ok"} THEN
+        DIM why$ AS STRING = Reason$(r{"body"})
+        IF status >= 400 ANDALSO status < 500 ANDALSO INSTR(why$, "moderation") < 0 THEN Book(gen, hash$, "refused", 0 - cost)
+        IF why$ <> "" THEN why$ = " (" + why$ + ")"
+        Fail(who$, "the image API answered " + STR$(status) + why$)
+    ENDIF
+
+    DIM answer AS VARIANT = NONE
+    TRY
+        answer = JSON.PARSE(r{"body"})
+    CATCH
+        answer = NONE
+    ENDTRY
+    DIM bytes$ AS STRING = PictureOf$(who$, answer)
+    IF NOT IsPng(bytes$) THEN Fail(who$, "the answer of the image API holds no PNG")
+    DIM target$ AS STRING = plan{"file"}
+    BINWRITER target$ + ".part", bytes$
+    IF NOT FILE.MOVE(target$ + ".part", target$, TRUE) THEN Fail(who$, "cannot write " + QUOTE$ + target$ + QUOTE$)
+
+    DIM used_in AS DOUBLE = UsedTokens(answer, "input_tokens")
+    DIM used_out AS DOUBLE = UsedTokens(answer, "output_tokens")
+    DIM own_price AS DOUBLE = gen{"price"}
+    IF own_price < 0 ANDALSO used_in >= 0 ANDALSO used_out >= 0 THEN
+        DIM real_cost AS DOUBLE = ROUND(used_in * USD_IN + used_out * USD_OUT, 6)
+        Book(gen, hash$, "made", real_cost - cost)
+        cost = real_cost
+    ENDIF
+    DIM note AS MAP
+    note{"request"} = look
+    note{"usd"} = cost
+    note{"day"} = DATE$()
+    BINWRITER gen{"cache"} + "/" + hash$ + ".json", JSON.STRINGIFY$(note) + CHR$(10)
+    RETURN cost
+ENDFUNC
+
+' ── the plan ─────────────────────────────────────────────
+
+FUNC FullPrompt$(who$, gen AS MAP, kind$, prompt$)
+    IF TRIM$(prompt$) = "" THEN Fail(who$, "the prompt is empty")
+    DIM full$ AS STRING = TRIM$(prompt$)
+    DIM style$ AS STRING = gen{"style"}
+    IF style$ <> "" THEN full$ = style$ + CHR$(10) + full$
+    IF kind$ = "surface" THEN full$ = full$ + CHR$(10) + SURFACE_TAIL$
+    IF kind$ = "sprite" THEN full$ = full$ + CHR$(10) + SPRITE_TAIL$
+    IF LENW(full$) > MAX_PROMPT THEN Fail(who$, "the prompt with its style has more than " + STR$(MAX_PROMPT) + " characters")
+    RETURN full$
+ENDFUNC
+
+FUNC MakePlan(who$, gen AS MAP, kind$, prompt$, options AS MAP) AS MAP
+    DIM size$ AS STRING = TextOf$(who$, options, "size", gen{"size"})
+    DIM quality$ AS STRING = TextOf$(who$, options, "quality", gen{"quality"})
+    CheckLook(who$, size$, quality$)
+    DIM full$ AS STRING = FullPrompt$(who$, gen, kind$, prompt$)
+    DIM back$ AS STRING = "opaque"
+    IF kind$ = "sprite" THEN back$ = "transparent"
+    DIM model$ AS STRING = gen{"model"}
+
+    DIM look AS MAP
+    look{"model"} = model$
+    look{"prompt"} = full$
+    look{"size"} = size$
+    look{"quality"} = quality$
+    look{"background"} = back$
+    look{"output_format"} = "png"
+    look{"n"} = 1
+
+    DIM plan AS MAP
+    DIM hash$ AS STRING = CODEC.SHA256$(model$ + "|" + size$ + "|" + quality$ + "|" + back$ + "|png|" + full$)
+    DIM path$ AS STRING = gen{"cache"} + "/" + hash$ + ".png"
+    DIM have AS BOOLEAN = FILE.EXISTS(path$)
+    plan{"key"} = hash$
+    plan{"file"} = path$
+    plan{"prompt"} = full$
+    plan{"request"} = look
+    plan{"cached"} = have
+    plan{"usd"} = 0.0
+    IF NOT have THEN plan{"usd"} = Estimate(who$, gen, quality$, full$)
+    RETURN plan
+ENDFUNC
+
+' ── the results ──────────────────────────────────────────
+
+' Stops before anything is paid when the name belongs to something else.
+SUB CheckTarget(who$, gen AS MAP, asset$)
+    IF NOT NameOk(asset$) THEN Fail(who$, "the name " + QUOTE$ + asset$ + QUOTE$ + " must be 1 to 64 characters out of a-z, 0-9, _ and -, the first a letter or a digit")
+    DIM folder$ AS STRING = gen{"folder"}
+    DIM found AS VARIANT = ASSETLIB.FIND(folder$, asset$)
+    IF TYPEOF(found) = "OBJECT" THEN
+        IF found{"origin"} <> "generated" ORELSE found{"file"} <> asset$ + ".png" THEN Fail(who$, "the folder has an asset " + QUOTE$ + asset$ + QUOTE$ + " that is not a generated picture")
+    ELSEIF FILE.EXISTS(folder$ + "/" + asset$ + ".png") THEN
+        Fail(who$, "the file " + QUOTE$ + asset$ + ".png" + QUOTE$ + " is there and is not in the list of the folder")
+    ENDIF
+ENDSUB
+
+FUNC Tags(who$, options AS MAP, kind$) AS ARRAY
+    DIM out AS ARRAY = [kind$]
+    IF NOT MAP.EXISTS(options, "tags") THEN RETURN out
+    IF TYPEOF(options{"tags"}) <> "ARRAY" THEN Fail(who$, QUOTE$ + "tags" + QUOTE$ + " must be an array of strings")
+    DIM given AS ARRAY = options{"tags"}
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(given) - 1
+        IF TYPEOF(given[k]) <> "STRING" THEN Fail(who$, QUOTE$ + "tags" + QUOTE$ + " must be an array of strings")
+        out = APPEND(out, given[k])
+    NEXT k
+    RETURN out
+ENDFUNC
+
+FUNC Make(who$, gen AS MAP, kind$, asset$, prompt$, given AS VARIANT, allowed$) AS MAP
+    DIM options AS MAP = OptionMap(who$, given, allowed$)
+    CheckTarget(who$, gen, asset$)
+    DIM labels AS ARRAY = Tags(who$, options, kind$)
+    DIM licence$ AS STRING = TextOf$(who$, options, "licence", "unknown")
+    DIM pixels AS INTEGER = CINT(NumberOf(who$, options, "pixels", 0, 16, 4096))
+    DIM blend AS DOUBLE = NumberOf(who$, options, "blend", 0.25, 0.01, 0.5)
+    DIM strength AS DOUBLE = NumberOf(who$, options, "strength", 1, 0, 100)
+    DIM low AS DOUBLE = NumberOf(who$, options, "low", 0.4, 0, 1)
+    DIM high AS DOUBLE = NumberOf(who$, options, "high", 1, 0, 1)
+    IF kind$ = "surface" ANDALSO NOT OS.FEATURE("OPENGL") THEN Fail(who$, "this build has no OPENGL")
+
+    DIM plan AS MAP = MakePlan(who$, gen, kind$, prompt$, options)
+    DIM had AS BOOLEAN = plan{"cached"}
+    DIM cost AS DOUBLE = 0
+    IF NOT had THEN cost = Ask(who$, gen, plan)
+
+    DIM folder$ AS STRING = gen{"folder"}
+    DIM front$ AS STRING = folder$ + "/" + asset$
+    DIM slots AS MAP
+    slots{"map"} = front$ + ".png"
+    IF kind$ = "surface" THEN
+        DIM tile AS MAP
+        tile{"blend"} = blend
+        IF pixels > 0 THEN
+            tile{"width"} = pixels
+            tile{"height"} = pixels
+        ENDIF
+        DIM made AS MAP = SCENE.PICTURE(plan{"file"}, front$ + ".png", "tile", tile)
+        made = SCENE.PICTURE(front$ + ".png", front$ + "_normal.png", "normal", {"strength": strength})
+        made = SCENE.PICTURE(front$ + ".png", front$ + "_roughness.png", "roughness", {"low": low, "high": high})
+        slots{"normalmap"} = front$ + "_normal.png"
+        slots{"roughnessmap"} = front$ + "_roughness.png"
+    ELSE
+        IF NOT FILE.COPY(plan{"file"}, front$ + ".png", TRUE) THEN Fail(who$, "cannot write " + QUOTE$ + front$ + ".png" + QUOTE$)
+        IF kind$ = "sprite" THEN slots{"transparent"} = TRUE
+    ENDIF
+
+    DIM look AS MAP = plan{"request"}
+    DIM info AS MAP
+    info{"name"} = asset$
+    info{"file"} = asset$ + ".png"
+    info{"preview"} = asset$ + ".png"
+    info{"tags"} = labels
+    info{"origin"} = "generated"
+    info{"prompt"} = plan{"prompt"}
+    info{"source"} = look{"model"} + " " + look{"size"} + " " + look{"quality"}
+    info{"licence"} = licence$
+    DIM item AS MAP = ASSETLIB.PUT(folder$, info)
+
+    DIM out AS MAP
+    out{"file"} = front$ + ".png"
+    out{"material"} = slots
+    out{"cached"} = had
+    out{"usd"} = cost
+    out{"prompt"} = plan{"prompt"}
+    out{"entry"} = item
+    RETURN out
+ENDFUNC
+
+' ── the calls ────────────────────────────────────────────
+
+EXPORT FUNC NEW(folder$, options AS VARIANT = 0) AS MAP
+    DIM given AS MAP = OptionMap("NEW", options, NEW_KEYS$)
+    IF folder$ = "" THEN Fail("NEW", "the folder is empty")
+    DIM gen AS MAP
+    gen{"folder"} = folder$
+    gen{"cache"} = TextOf$("NEW", given, "cache", folder$ + "/cache")
+    gen{"style"} = TRIM$(TextOf$("NEW", given, "style", ""))
+    gen{"model"} = TextOf$("NEW", given, "model", "gpt-image-2.6-flare")
+    gen{"size"} = TextOf$("NEW", given, "size", "1024x1024")
+    gen{"quality"} = TextOf$("NEW", given, "quality", "medium")
+    CheckLook("NEW", gen{"size"}, gen{"quality"})
+    gen{"budget"} = NumberOf("NEW", given, "budget", 5, 0, 100000)
+    gen{"daybudget"} = NumberOf("NEW", given, "daybudget", 2, 0, 100000)
+    gen{"price"} = NumberOf("NEW", given, "price", -1, 0, 1000)
+    gen{"timeout"} = NumberOf("NEW", given, "timeout", 180, 1, 3600)
+    gen{"base"} = TextOf$("NEW", given, "base", OPENAI_BASE$)
+    IF NOT BaseOk(gen{"base"}) THEN Fail("NEW", QUOTE$ + "base" + QUOTE$ + " must begin with https:// or with http://127.0.0.1:")
+    IF NOT FILE.EXISTS(folder$) THEN MKDIR folder$
+    IF NOT FILE.EXISTS(gen{"cache"}) THEN MKDIR gen{"cache"}
+    RETURN gen
+ENDFUNC
+
+EXPORT FUNC PICTURE(gen AS MAP, asset$, prompt$, options AS VARIANT = 0) AS MAP
+    RETURN Make("PICTURE", gen, "picture", asset$, prompt$, options, PICTURE_KEYS$)
+ENDFUNC
+
+EXPORT FUNC SURFACE(gen AS MAP, asset$, prompt$, options AS VARIANT = 0) AS MAP
+    RETURN Make("SURFACE", gen, "surface", asset$, prompt$, options, PICTURE_KEYS$ + SURFACE_KEYS$)
+ENDFUNC
+
+EXPORT FUNC SPRITE(gen AS MAP, asset$, prompt$, options AS VARIANT = 0) AS MAP
+    RETURN Make("SPRITE", gen, "sprite", asset$, prompt$, options, PICTURE_KEYS$)
+ENDFUNC
+
+EXPORT FUNC PLAN(gen AS MAP, kind$, prompt$, options AS VARIANT = 0) AS MAP
+    IF NOT OneOf(",picture,surface,sprite,", kind$) THEN Fail("PLAN", "the kind " + QUOTE$ + kind$ + QUOTE$ + " must be picture, surface or sprite")
+    DIM given AS MAP = OptionMap("PLAN", options, PICTURE_KEYS$ + SURFACE_KEYS$)
+    RETURN MakePlan("PLAN", gen, kind$, prompt$, given)
+ENDFUNC
+
+EXPORT FUNC SPENT(gen AS MAP) AS MAP
+    DIM out AS MAP = ReadSpent("SPENT", gen)
+    DIM total AS DOUBLE = out{"total"}
+    DIM today AS DOUBLE = out{"today"}
+    DIM left_all AS DOUBLE = gen{"budget"} - total
+    DIM left_day AS DOUBLE = gen{"daybudget"} - today
+    IF left_day < left_all THEN left_all = left_day
+    IF left_all < 0 THEN left_all = 0
+    out{"left"} = ROUND(left_all, 6)
+    RETURN out
+ENDFUNC

@@ -2266,6 +2266,7 @@ its API and notes, is linked from [`lib/README.md`](../lib/README.md).
 | `I18N` | text catalogs with locale fallback and placeholders, CLDR plural rules, Accept-Language negotiation, a current locale for NUMFMT, DT and TMPL filters |
 | `ARCHIVE` | tar (ustar, GNU, pax) and gzip read and written, folders to .tar.gz, safe extraction |
 | `ASSETLIB` | a folder of 3D models with a manifest (tags, bounding box, contact sheet, origin, licence), search by name and tag, store and load through SCENE |
+| `TEXGEN` | textures and sprites from a prompt through the OpenAI image API: seamless tiles with normal and roughness map, a cache by request, a budget in dollars, an ASSETLIB entry for each |
 | `PLAYTEST` | bots and checks for a program that takes its input through TAPE: plans of keys per frame, values watched in every frame, budgets on SCENE.STATS |
 | `RAND` | random distributions, weighted choice (alias method), sampling, shuffles and reservoirs on seeded RNG generators |
 | `STRUCT` | binary layouts on `PACK$`/`UNPACK`: file headers, network packets and bit fields read into maps and written back |
