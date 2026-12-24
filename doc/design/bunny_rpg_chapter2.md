@@ -181,7 +181,7 @@ dark, so:
    end of chapter 1.
 6. Walk through it together.
 
-About 30 minutes of play. The pack grows from 2.7 MB to about 4 MB, an estimate.
+About 30 minutes of play. The files take 4.7 MB packed, up from 2.8 MB.
 
 ## 11. Decided on 2026-12-24
 

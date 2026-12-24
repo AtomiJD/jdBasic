@@ -577,6 +577,7 @@ SUB MakeActors(at$)
     DIM k = 0
     ACTORS = []
     looked_at = [-9999, -9999, -9999]
+    roof_under = -1
     near_actors = NONE
     lights = []
     caps = []
@@ -1668,6 +1669,7 @@ ENDSUB
 
 DIM mirror_img = -1
 DIM mirror_at = [0, 0, -9999, FALSE]
+DIM laid_ms = -1                 ' the frame that last laid moving tiles
 DIM upside = {}
 DIM next_fish = 0
 DIM fish = NONE
@@ -1799,7 +1801,8 @@ SUB DrawWater(near, cam_x, cam_y)
         DIM night = BUNNY_RULES.ISNIGHT()
         IF mirror_img < 0 THEN mirror_img = GFX.NEWTARGET(VIEW_W, VIEW_H, FALSE)
         ' The mirror picture lasts for some frames and moves with the camera.
-        IF now - mirror_at[2] > z{"mirror_ms"} ORELSE ABS(cam_x - mirror_at[0]) + ABS(cam_y - mirror_at[1]) > 24 THEN
+        ' Not in the frame that also lays a layer of moving tiles, if it can wait.
+        IF now - mirror_at[2] > z{"mirror_ms"} * IIF(laid_ms = now, 2, 1) ORELSE ABS(cam_x - mirror_at[0]) + ABS(cam_y - mirror_at[1]) > 24 THEN
             GFX.TARGET mirror_img, TRUE
             DIM any_drawn = FALSE
             IF night ANDALSO BUNNY_WEATHER.LEVEL("dark") < 0.3 THEN any_drawn = MoonInWater(cam_x, cam_y)
@@ -1823,8 +1826,9 @@ SUB DrawWater(near, cam_x, cam_y)
         GFX.BLEND "NONE"
         ' Fallen leaves go with the current.
         DRAWCOLOR 222, 148, 60, 255
-        PSET WaterPoints(z{"leaves"}, 11, now / 1000 * z{"current"}, cam_x, cam_y)
-        PSET WaterPoints(z{"leaves"}, 11, now / 1000 * z{"current"} + 1, cam_x, cam_y)
+        DIM floating = WaterPoints(z{"leaves"}, 11, now / 1000 * z{"current"}, cam_x, cam_y)
+        PSET floating
+        PSET floating + RESHAPE([1, 0], [z{"leaves"}, 2])
         DRAWCOLOR 255, 255, 255, 255
         DrawFish(cam_x, cam_y)
     ENDIF
@@ -1939,6 +1943,8 @@ DIM looked_at = [-9999, -9999, -9999]
 DIM near_lights = []
 DIM near_roofs = []
 DIM near_water = FALSE
+DIM roof_under = -1              ' the crown the player stands under, from 1
+DIM roof_until = 0
 DIM near_actors = NONE
 
 ' The figures that count now. In a scene anybody may be called from far away.
@@ -1994,6 +2000,12 @@ EXPORT SUB LIVE()
     DIM r = CLAMP(INT((PLAYER{"y"} - 6) / TILE), 0, rows_n - 1)
     DIM under = 0
     IF LEN(roof_cells) > 0 ANDALSO LEN(roofs) > 0 THEN under = MAX([roof_cells[r][c], roof_cells[MAX([0, r - 1])][c]])
+    ' A crown fades for a moment after the player came under it or left it.
+    IF under <> roof_under THEN
+        roof_under = under
+        roof_until = BUNNY_CORE.NOW_MS + 500
+    ENDIF
+    IF BUNNY_CORE.NOW_MS > roof_until THEN EXITSUB
     FOR EACH k IN near_roofs
         DIM goal = IIF(k + 1 = under, 96, 255)
         roofs[k][5] = CLAMP(roofs[k][5] + SGN(goal - roofs[k][5]) * SPENTNOW() * 600, 96, 255)
@@ -2034,6 +2046,7 @@ SUB DrawMoving(cam_x, cam_y)
             IF has_some THEN TILEMAP.CREATE("live" + STR$(k), tiles_img, shown[part], TILE, TILE)
             layer_at[k] = [cl, rl, now, has_some]
             laid = TRUE
+            laid_ms = now
         ENDIF
         IF layer_at[k][3] THEN TILEMAP.DRAW("live" + STR$(k), cam_x - layer_at[k][0] * TILE, cam_y - layer_at[k][1] * TILE)
     NEXT k

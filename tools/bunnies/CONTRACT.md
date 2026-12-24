@@ -232,3 +232,25 @@ first and last place in the order of each part.
 
 **Weather sounds** (ambient): `rain storm`, sounds `thunder bounce glow_on
 whisper whisper_true` (the true one has an echo).
+
+**Fields that came with chapter 2.**
+
+| File | Field | Meaning |
+|---|---|---|
+| `data_game.json` | `chapters` | name, quest, end texts, `jingle`, `lost_scene`, and `wake`: a list of `[condition, map, place]`, the first that holds |
+| `data_world.json` | `maps.<map>.doors` | a door that plays a `scene` while its `need` does not hold |
+| | `maps.<map>.stands` | `[condition, place]` of a person that moves on with the story; the place `""` means that it left |
+| | `maps.<map>.shadow` | the shadow from above: where, how often, what wakes |
+| | `maps.<map>.glows` | from when on the glow caps are lit all the time |
+| | `clips`, `looks` | clip or sheet of a person once a condition holds |
+| | `places."<map>/<place>"` | name, song and sound of a single room |
+| | `triggers[].near` | `[name, pixels]` in place of an area |
+| `data_battle.json` | `bosses.<id>.phases`, `state_clips`, `onlookers`, `songs.<map>` | songs of a phase, the clip that shows a state, who watches, the song of a battlefield |
+| `data_foes.json` | `from`, `once` | condition for the book of beasts, a foe that comes only once |
+| | moves of kind `sip`, `call` with `count`, state `held`, `clip` | sips magic, calls relatives, holds until it is hit |
+| `data_talk.json` | the name of a thing | a sign or thing to search that has a talk of its own |
+| maps | door `need`, `shut` | the text that a closed door shows |
+
+Conditions know `taken.<map>/<name>`. Steps and effects of a scene: `glow`,
+`begin <chapter>`, `boon <state> <turns>` (help in the next battle). An answer of
+`ask` may end in `?condition`.
