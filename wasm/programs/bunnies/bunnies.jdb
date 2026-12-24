@@ -5,8 +5,13 @@ OPTION "EXPLICIT"
 IMPORT BUNNY_CORE
 IMPORT BUNNY_GAME
 
-DIM folder$ = IIF(OS.GETOS$() = "WEB", "/bunnies/", "")
-DIM own$ = IIF(OS.GETOS$() = "WEB", "/home/user/", "mine/")
+' Outside the browser the files are in the folder of this program.
+DIM folder$ = "/bunnies/"
+DIM own$ = "/home/user/"
+IF OS.GETOS$() <> "WEB" THEN
+    folder$ = PATH.DIRNAME$(PATH.ABS$(OS.ARGS()[0])) + "/"
+    own$ = folder$ + "mine/"
+ENDIF
 
 SUB OnKey(info)
     IF NOT info[0]{"repeat"} ORELSE FIND_IN_ARRAY(["Up", "Down", "Left", "Right"], info[0]{"key"}) >= 0 THEN BUNNY_CORE.KEYCAME(info[0]{"key"})
