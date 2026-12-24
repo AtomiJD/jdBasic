@@ -1,0 +1,267 @@
+' Plays the bunny game in a browser without a window and without sound: title,
+' a new game, a walk, a room, a saved game, and own files from the editors that
+' take the place of the game's files. It also measures the work of a frame.
+'   jdBasic tests/wasm/web_bunnies_browser.jdb [address] [folder for pictures]
+' The game is taken from wasm/programs, not from the build. Start
+' tools/web_serve.jdb first. Run from the repository root with JDBASIC_PATH
+' naming lib.
+OPTION "EXPLICIT"
+IMPORT CDP
+
+DIM cli = OS.ARGS()
+DIM base$ AS STRING = "http://127.0.0.1:8190/"
+DIM shots$ AS STRING = ""
+IF LEN(cli) > 1 THEN base$ = cli[1]
+IF LEN(cli) > 2 THEN shots$ = cli[2]
+DIM failed AS INTEGER = 0
+DIM total AS INTEGER = 0
+DIM page AS MAP
+
+SUB Check(what$, okay AS BOOLEAN)
+    total = total + 1
+    IF NOT okay THEN failed = failed + 1
+    PRINT IIF(okay, "PASS ", "FAIL "); what$
+ENDSUB
+
+FUNC Screen$()
+    RETURN "" + CDP.JS(page, "[...Array(ide.term.buffer.active.length).keys()].map(i=>ide.term.buffer.active.getLine(i).translateToString(true)).join('\n').trim()")
+ENDFUNC
+
+SUB Shot(name$)
+    IF shots$ <> "" THEN CDP.SHOT(page, shots$ + "/" + name$ + ".png")
+ENDSUB
+
+FUNC Running() AS BOOLEAN
+    RETURN CDP.JS(page, "ide.running && document.getElementById('gfx-overlay').classList.contains('open')")
+ENDFUNC
+
+SUB Press(key$, times AS INTEGER)
+    DIM k AS INTEGER = 0
+    FOR k = 1 TO times
+        CDP.KEY(page, key$)
+        SLEEP 260
+    NEXT k
+ENDSUB
+
+SUB Hold(key$, code AS INTEGER, ms AS INTEGER)
+    DIM done AS MAP = CDP.CMD(page, "Input.dispatchKeyEvent", {"type": "keyDown", "key": key$, "code": key$, "windowsVirtualKeyCode": code, "nativeVirtualKeyCode": code})
+    SLEEP ms
+    done = CDP.CMD(page, "Input.dispatchKeyEvent", {"type": "keyUp", "key": key$, "code": key$, "windowsVirtualKeyCode": code, "nativeVirtualKeyCode": code})
+    SLEEP 200
+ENDSUB
+
+' The world writes the map, the place and whether a scene runs to a file.
+SUB TellWhere()
+    DIM lf$ AS STRING = CHR$(10)
+    DIM world$ AS STRING = REPLACE$(TXTREADER$("wasm/programs/bunnies/bunny_world.jdb"), CHR$(13), "")
+    DIM head$ AS STRING = "EXPORT SUB DRAW()" + lf$
+    IF LEN(SPLIT(world$, head$)) <> 2 THEN THROW "the drawing of the world has changed"
+    world$ = REPLACE$(world$, head$, "DIM told = 0" + lf$ + head$ + "    told = told + 1" + lf$ + "    IF told MOD 6 = 0 ANDALSO NOT ISNONE(PLAYER) THEN TXTWRITER ""/where.json"", JSON.STRINGIFY$({""map"": map_name$, ""x"": INT(PLAYER{""x""}), ""y"": INT(PLAYER{""y""}), ""frozen"": FROZEN, ""sheet"": PLAYER{""sheet""}, ""coins"": BUNNY_RULES.S{""coins""}, ""own"": BUNNY_CORE.ISMINE(""hero_vally_walk.png"")})" + lf$)
+    CDP.JS(page, "ide.fs.writeFile('/bunnies/bunny_world.jdb', " + JSON.STRINGIFY$(world$) + "), 1")
+ENDSUB
+
+' Puts a line behind a line of a module of the game in the page.
+SUB AddLine(name$, after$, new$)
+    DIM text$ AS STRING = REPLACE$("" + CDP.JS(page, "ide.fs.readFile('/bunnies/" + name$ + "',{encoding:'utf8'})"), CHR$(13), "")
+    IF LEN(SPLIT(text$, after$ + CHR$(10))) <> 2 THEN THROW name$ + " has changed"
+    CDP.JS(page, "ide.fs.writeFile('/bunnies/" + name$ + "', " + JSON.STRINGIFY$(REPLACE$(text$, after$ + CHR$(10), after$ + CHR$(10) + new$ + CHR$(10))) + "), 1")
+ENDSUB
+
+' Copies the game from the server into the files of the page.
+SUB CopyGame()
+    DIM f$ AS STRING = ""
+    DIM names AS ARRAY = []
+    FOR EACH f$ IN FILE.LIST("wasm/programs/bunnies/*")
+        IF FIND_IN_ARRAY([".jdb", ".json", ".png"], PATH.EXT$(f$)) >= 0 THEN PUSH(names, PATH.BASENAME$(f$))
+    NEXT f$
+    CDP.JS(page, "window.copied=0, (async()=>{try{ide.fs.mkdir('/bunnies')}catch(e){} for(const n of " + JSON.STRINGIFY$(names) + "){const b=await (await fetch('programs/bunnies/'+n)).arrayBuffer(); ide.fs.writeFile('/bunnies/'+n,new Uint8Array(b))} window.copied=1})(), 1")
+    Check("the game is copied, files: " + STR$(LEN(names)), CDP.WAIT_JS(page, "window.copied===1", 60000))
+    ' The core writes what a frame costs, without the wait for the
+    ' screen, to a file.
+    DIM core$ AS STRING = REPLACE$(TXTREADER$("wasm/programs/bunnies/bunny_core.jdb"), CHR$(13), "")
+    DIM rest$ AS STRING = "    IF NOT FAST THEN SLEEP"
+    IF LEN(SPLIT(core$, rest$)) <> 2 THEN THROW "the end of a frame has changed"
+    core$ = REPLACE$(core$, rest$, "    PUSH(cost_list, work_ms)" + CHR$(10) + "    IF LEN(cost_list) = 120 THEN" + CHR$(10) + "        TXTWRITER ""/cost.json"", JSON.STRINGIFY$(cost_list)" + CHR$(10) + "        cost_list = []" + CHR$(10) + "    ENDIF" + CHR$(10) + rest$)
+    core$ = REPLACE$(core$, "EXPORT SUB ENDFRAME()", "DIM cost_list = []" + CHR$(10) + "DIM work_ms = 0" + CHR$(10) + "EXPORT SUB ENDFRAME()")
+    core$ = REPLACE$(core$, "    SCREENFLIP" + CHR$(10), "    work_ms = TICK() - NOW_MS" + CHR$(10) + "    SCREENFLIP" + CHR$(10))
+    CDP.JS(page, "ide.fs.writeFile('/bunnies/bunny_core.jdb', " + JSON.STRINGIFY$(core$) + "), 1")
+    TellWhere
+    AddLine("bunny_sound.jdb", "    song_bpm = piece{""data""}{""bpm""}", "    TXTWRITER ""/song.json"", JSON.STRINGIFY$({""song"": playing$, ""bpm"": song_bpm})")
+    AddLine("bunny_battle.jdb", "    fight = BUNNY_RULES.NEWFIGHT(foes, surprise$)", "    TXTWRITER ""/fight.json"", ""begun""")
+    AddLine("bunny_battle.jdb", "    DIM out$ = BUNNY_RULES.CHECKOVER$(fight)", "    TXTWRITER ""/fight.json"", out$")
+ENDSUB
+
+FUNC Where() AS MAP
+    DIM k AS INTEGER = 0
+    SLEEP 300
+    FOR k = 1 TO 20
+        TRY
+            RETURN JSON.PARSE("" + CDP.JS(page, "ide.fs.readFile('/where.json',{encoding:'utf8'})"))
+        CATCH
+            SLEEP 50
+        ENDTRY
+    NEXT k
+    THROW "the game does not say where it is"
+ENDFUNC
+
+' Presses Enter until the player may walk again.
+FUNC TalkOut() AS BOOLEAN
+    DIM k AS INTEGER = 0
+    FOR k = 1 TO 60
+        IF NOT Where(){"frozen"} THEN
+            SLEEP 700
+            IF NOT Where(){"frozen"} THEN RETURN TRUE
+        ENDIF
+        Press("Enter", 1)
+    NEXT k
+    RETURN FALSE
+ENDFUNC
+
+' Walks in one direction until the place on that axis is reached.
+SUB WalkTo(axis$, goal AS INTEGER)
+    DIM k AS INTEGER = 0
+    DIM start$ AS STRING = Where(){"map"}
+    FOR k = 1 TO 25
+        DIM at AS MAP = Where()
+        DIM far AS INTEGER = goal - at{axis$}
+        IF ABS(far) < 6 ORELSE at{"map"} <> start$ ORELSE at{"frozen"} THEN EXITSUB
+        DIM key$ AS STRING = IIF(axis$ = "x", IIF(far < 0, "ArrowLeft", "ArrowRight"), IIF(far < 0, "ArrowUp", "ArrowDown"))
+        DIM codes AS MAP = {"ArrowLeft": 37, "ArrowUp": 38, "ArrowRight": 39, "ArrowDown": 40}
+        Hold(key$, codes{key$}, CLAMP(ABS(far) * 9, 40, 1500))
+    NEXT k
+ENDSUB
+
+FUNC StartGame() AS BOOLEAN
+    CDP.JS(page, "void ide.runCode(ide.fs.readFile('/bunnies/bunnies.jdb',{encoding:'utf8'}), '/bunnies')")
+    IF NOT CDP.WAIT_JS(page, "document.getElementById('gfx-overlay').classList.contains('open')", 30000) THEN
+        PRINT Screen$()
+        RETURN FALSE
+    ENDIF
+    RETURN TRUE
+ENDFUNC
+
+SUB Cost(where$)
+    CDP.JS(page, "(()=>{try{ide.fs.unlink('/cost.json')}catch(e){} return 1})()")
+    IF NOT CDP.WAIT_JS(page, "(()=>{try{return ide.fs.stat('/cost.json').size>100}catch(e){return false}})()", 20000) THEN
+        Check("frames are drawn: " + where$, FALSE)
+        PRINT Screen$()
+        EXITSUB
+    ENDIF
+    DIM ms AS ARRAY = SORT(JSON.PARSE("" + CDP.JS(page, "ide.fs.readFile('/cost.json',{encoding:'utf8'})")))
+    PRINT where$; ": half of the frames take at most "; FORMAT$("{:.1f}", ms[60]); " ms, 95 of 100 at most "; FORMAT$("{:.1f}", ms[114]); " ms, the longest "; FORMAT$("{:.1f}", ms[119]); " ms"
+    Check("a frame fits: " + where$, ms[114] < 16)
+ENDSUB
+
+' A browser without a window that makes no sound.
+FUNC OpenMuted() AS MAP
+    DIM profile$ AS STRING = MKTEMP$("cdp") + "_profile"
+    MKDIR profile$
+    TXTWRITER profile$ + "/cdp_profile.mark", "made by CDP.LAUNCH"
+    DIM options AS MAP = {"hidden": TRUE, "output": profile$ + "/browser.log"}
+    DIM pid = OS.SPAWN(CDP.BROWSER$(), ["--remote-debugging-port=0", "--user-data-dir=" + profile$, "--no-first-run", "--no-default-browser-check", "--mute-audio", _
+        "--window-size=1320,860", "--headless=new", "about:blank"], options)
+    DIM port AS INTEGER = 0
+    DIM t0 = TICK()
+    DO WHILE port = 0 ANDALSO TICK() - t0 < 20000
+        SLEEP 50
+        IF FILE.EXISTS(profile$ + "/DevToolsActivePort") THEN port = VAL(SPLIT(TXTREADER$(profile$ + "/DevToolsActivePort"), CHR$(10))[0])
+    LOOP
+    DIM conn AS MAP = CDP.ATTACH(port)
+    conn{"pid"} = pid
+    conn{"profile"} = profile$
+    RETURN conn
+ENDFUNC
+
+page = OpenMuted()
+CDP.NAVIGATE(page, base$ + "?fs=1")
+TRY
+    Check("the page is ready", CDP.WAIT_JS(page, "typeof ide!=='undefined' && !!ide.fs && !!ide.term", 30000))
+    SLEEP 1500
+    CopyGame
+    Check("the game starts", StartGame())
+    SLEEP 3500
+    Shot("1_title")
+    Cost("title")
+    Check("it still runs", Running())
+    Press("Enter", 1)
+    SLEEP 2500
+    Shot("2_talk")
+    Cost("talk")
+    Check("the first scene ends", TalkOut())
+    DIM at AS MAP = Where()
+    Check("a new game begins in the loft", at{"map"} = "map_rooms" ANDALSO at{"sheet"} = "hero_vally_walk")
+    WalkTo("x", 144)
+    WalkTo("y", 238)
+    SLEEP 1200
+    DIM out_there AS BOOLEAN = TalkOut()
+    at = Where()
+    PRINT at
+    Check("the door leads to the vale", at{"map"} = "map_vale")
+    Shot("3_vale")
+    SLEEP 3000
+    Cost("vale")
+    WalkTo("y", at{"y"} + 60)
+    DIM later AS MAP = Where()
+    Check("the player walks", later{"y"} > at{"y"} + 20)
+    Press("Escape", 1)
+    SLEEP 600
+    Shot("4_book")
+    Check("it runs with the book open", Running())
+    Press("ArrowDown", 5)
+    Press("Enter", 2)
+    SLEEP 500
+    Check("the game is saved", CDP.WAIT_JS(page, "(()=>{try{return ide.fs.stat('/home/user/bunnies_save1.json').size>200}catch(e){return false}})()", 5000))
+    Shot("5_saved")
+    later = Where()
+
+    ' A figure of the visitor with the name of the game's one: here the princess
+    ' as she stands in the game, kept as the pirate.
+    CDP.JS(page, "['png','json'].forEach(e=>ide.fs.writeFile('/home/user/hero_vally_walk.'+e, ide.fs.readFile('/bunnies/hero_hasi_walk.'+e))), 1")
+    ' A map of the visitor with a foe close to the player, and a melody of the
+    ' visitor for the fight, told by its speed.
+    CDP.JS(page, "(()=>{const rd=n=>JSON.parse(ide.fs.readFile('/bunnies/'+n,{encoding:'utf8'})); const m=rd('map_vale.json'); const f=m.objects.find(o=>o.name==='foe1'); f.x=" + STR$(later{"x"} + 90) + "; f.y=" + STR$(later{"y"}) + "; ide.fs.writeFile('/home/user/map_vale.json', JSON.stringify(m)); const s=rd('song_battle.json'); s.bpm=91; ide.fs.writeFile('/home/user/song_battle.json', JSON.stringify(s)); return 1})()")
+    SLEEP 3000
+    CDP.NAVIGATE(page, base$ + "?fs=1&again=1")
+    Check("the page is ready again", CDP.WAIT_JS(page, "typeof ide!=='undefined' && !!ide.fs && !!ide.term", 30000))
+    SLEEP 2500
+    Check("the saved game is still there", CDP.JS(page, "(()=>{try{return ide.fs.stat('/home/user/bunnies_save1.json').size>200}catch(e){return false}})()"))
+    CopyGame
+    Check("the game starts again", StartGame())
+    SLEEP 3000
+    Press("ArrowDown", 1)
+    Press("Enter", 2)
+    SLEEP 2500
+    at = Where()
+    PRINT at
+    Check("it goes on in the vale", at{"map"} = "map_vale" ANDALSO at{"coins"} = later{"coins"})
+    Check("the visitor's own figure is used", at{"own"} AND at{"sheet"} = "hero_vally_walk")
+    Shot("6_own_figure")
+    WalkTo("x", at{"x"} + 90)
+    ' The foe wanders by chance and attacks only once it looks this way.
+    Check("the foe of the visitor's map begins a fight", CDP.WAIT_JS(page, "(()=>{try{return ide.fs.stat('/fight.json').size>0}catch(e){return false}})()", 30000))
+    SLEEP 5000
+    Shot("7_fight")
+    Cost("fight")
+    Check("the visitor's melody plays in the fight", CDP.WAIT_JS(page, "(()=>{try{const s=JSON.parse(ide.fs.readFile('/song.json',{encoding:'utf8'})); return s.song==='battle' && s.bpm===91}catch(e){return false}})()", 15000))
+    DIM turn AS INTEGER = 0
+    DIM ended AS BOOLEAN = FALSE
+    FOR turn = 1 TO 70
+        Press("Enter", 1)
+        IF turn = 3 THEN Shot("8_blow")
+        ended = CDP.JS(page, "ide.fs.readFile('/fight.json',{encoding:'utf8'}).includes('won')")
+        IF ended THEN EXITFOR
+        SLEEP 250
+    NEXT turn
+    Check("the fight is won", ended)
+    SLEEP 800
+    Shot("9_won")
+    Check("the game goes on after the fight", TalkOut())
+CATCH
+    PRINT "stopped: "; ERRMSG$; " at "; ERL
+    failed = failed + 1
+    PRINT Screen$()
+FINALLY
+    CDP.QUIT(page)
+ENDTRY
+PRINT "RESULTS: "; total - failed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

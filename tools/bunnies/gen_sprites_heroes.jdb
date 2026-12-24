@@ -1,0 +1,1974 @@
+' Draws the three heroines of Three Bunnies: walk, act, battle and portraits.
+'   jdBasic tools/bunnies/gen_sprites_heroes.jdb look <hero> <view> [zoom] [per row] [clips] [picture]
+'       a quick picture of the view (stand, walk_down, ..., act, battle, face)
+'       in tmp/bunnies/spr_look.png; clips as attack,cast or all
+'   jdBasic tools/bunnies/gen_sprites_heroes.jdb make <hero> [folder] [walk,act,battle,face]
+'       the files hero_<h>_walk, hero_<h>_act, hero_<h>_battle and face_<h>
+' Run from the root of the worktree. A pose is a map of offsets in pixels, the
+' view functions put the parts together from it.
+OPTION "EXPLICIT"
+IMPORT SPRITE_KIT
+IMPORT SPRITE_STORE
+
+CONST GROUND = 43             ' the lowest row of a foot in a frame of 48
+
+' ---- short names ----
+
+FUNC Oval(cx, cy, rx, ry) AS ARRAY
+    RETURN SPRITE_KIT.OVAL(cx, cy, rx, ry)
+ENDFUNC
+FUNC Limb(points) AS ARRAY
+    RETURN SPRITE_KIT.LIMB(points)
+ENDFUNC
+FUNC Box(x0, y0, x1, y1) AS ARRAY
+    RETURN SPRITE_KIT.BOX(x0, y0, x1, y1)
+ENDFUNC
+FUNC Slid(m, dx, dy) AS ARRAY
+    RETURN SPRITE_KIT.SLID(m, dx, dy)
+ENDFUNC
+FUNC Either(a, b) AS ARRAY
+    RETURN SPRITE_KIT.EITHER(a, b)
+ENDFUNC
+FUNC Ink(ramp$, tone)
+    RETURN SPRITE_KIT.INK(ramp$, tone)
+ENDFUNC
+FUNC Paint(layer, m, ramp$, tone, soft = 2, outline = 0) AS ARRAY
+    RETURN SPRITE_KIT.PAINT(layer, m, ramp$, tone, soft, outline)
+ENDFUNC
+SUB Tint(layer, m, ramp$, tone)
+    SPRITE_KIT.TINT(layer, m, SPRITE_KIT.INK(ramp$, tone))
+ENDSUB
+
+CONST BODY = 0
+CONST CLOTHES = 1
+CONST FACE = 2
+CONST GEAR = 3
+
+' ---- what each of them wears ----
+
+DIM look AS MAP = { _
+    "hasi": {"fur": "cream", "tone": 4, "cap": "pumpkin", "cap_tone": 3, "wool": "pink", "wool_tone": 2, "scarf": "pumpkin", "scarf_tone": 3, "nose": "pink"}, _
+    "moehrchen": {"fur": "ash", "tone": 3, "cap": "pink", "cap_tone": 3, "wool": "violet", "wool_tone": 2, "scarf": "pink", "scarf_tone": 3, "nose": "pink"}, _
+    "vally": {"fur": "cream", "tone": 4, "cap": "pumpkin", "cap_tone": 3, "wool": "red", "wool_tone": 2, "scarf": "red", "scarf_tone": 2, "nose": "red"}}
+
+FUNC Legend() AS MAP
+    RETURN {"k": Ink("night", 0), "w": Ink("snow", 5), "g": Ink("gold", 3), "G": Ink("gold", 2), "o": Ink("gold", 0), "O": Ink("gold", 1), "y": Ink("gold", 4), _
+            "p": Ink("pink", 3), "P": Ink("pink", 2), "q": Ink("pink", 4), "Q": Ink("pink", 5), "D": Ink("pink", 1), "K": Ink("pink", 0), _
+            "r": Ink("red", 3), "R": Ink("red", 2), "M": Ink("red", 1), "s": Ink("red", 5), "N": Ink("red", 0), "b": Ink("blue", 3), "B": Ink("blue", 1), "c": Ink("blue", 5), _
+            "l": Ink("grass", 3), "L": Ink("grass", 1), "t": Ink("grass", 5), "v": Ink("violet", 5), "V": Ink("violet", 4), _
+            "x": Ink("leaf", 0), "T": Ink("teal", 0), "h": Ink("teal", 2), "H": Ink("teal", 1), "i": Ink("teal", 3), "n": Ink("night", 3), _
+            "e": Ink("cream", 1), "E": Ink("cream", 0), "f": Ink("cream", 2), "z": Ink("ash", 4), "a": Ink("ash", 1), "A": Ink("ash", 0), "3": Ink("ash", 3), "u": Ink("wood", 3), "U": Ink("wood", 1)}
+ENDFUNC
+DIM pens AS MAP = {}
+
+SUB Letters(layer, x, y, rows, plain = FALSE)
+    SPRITE_KIT.LETTERS(layer, x, y, rows, pens, plain)
+ENDSUB
+
+' All offsets of a pose at rest. bob moves the body, head what is above it,
+' ears and hands are [x, y], outward and down.
+FUNC Rest() AS MAP
+    RETURN {"bob": 0, "head": 0, "ear_a": [0, 0], "ear_b": [0, 0], "hand_a": [0, 0], "hand_b": [0, 0], _
+            "foot_a": [0, 0], "foot_b": [0, 0], "scarf": [0, 0], "eyes": "open", "mouth": "calm"}
+ENDFUNC
+
+' ---- seen from the front ----
+
+' One ear. side is -1 for the one on the left of the picture. swing [out, down]
+' moves the tip, half of it the bend; with two more numbers they move the bend.
+SUB FrontEar(who$, side, dy, swing, back AS BOOLEAN)
+    DIM way AS ARRAY = []
+    IF who$ = "hasi" THEN way = [[8, 11, 3.2], [15.5, 6.5, 5], [18.2, 22.5, 3.2]]
+    IF who$ = "moehrchen" THEN way = [[8, 10, 3], [15.5, 7, 4.8], [14.8, 26, 3.3]]
+    IF who$ = "vally" THEN way = [[6, 9.5, 2.6], [16.5, 2.5, 4.6], [16, 27, 3.4]]
+    DIM w AS MAP = look{who$}
+    DIM k AS INTEGER
+    DIM outer AS ARRAY = []
+    DIM inside AS ARRAY = []
+    FOR k = 0 TO 2
+        DIM x AS DOUBLE = 23.5 + side * (way[k][0] + swing[0] * k / 2)
+        DIM y AS DOUBLE = way[k][1] + dy + swing[1] * k / 2
+        IF k = 1 ANDALSO LEN(swing) = 4 THEN
+            x = 23.5 + side * (way[k][0] + swing[2])
+            y = way[k][1] + dy + swing[3]
+        ENDIF
+        PUSH(outer, [x, y, way[k][2]])
+        PUSH(inside, [x - side * 0.7, y + 1.4 - k * 0.7, way[k][2] - 2.2])
+    NEXT k
+    DIM m AS ARRAY = Limb(outer)
+    DIM r AS ARRAY = Paint(BODY, m, w{"fur"}, w{"tone"})
+    IF NOT back THEN
+        DIM pinkish AS ARRAY = Limb(inside) * r
+        Tint(BODY, pinkish, "pink", 3)
+        Tint(BODY, pinkish * (1 - Slid(pinkish, 1, 1)), "pink", 2)
+    ENDIF
+    IF who$ = "vally" THEN DarkTip(m, r, 21 + dy + swing[1])
+ENDSUB
+
+' A leg with its foot. foot [x, lift]; a lifted one lies behind and in shade.
+SUB FrontLeg(who$, side, dy, foot, back AS BOOLEAN)
+    DIM w AS MAP = look{who$}
+    DIM lift AS DOUBLE = foot[1]
+    DIM shade AS INTEGER = IIF(lift > 1, 1, 0)
+    DIM x AS DOUBLE = 23.5 + side * ROUND(5 + foot[0])
+    DIM y AS DOUBLE = GROUND - 2 - lift
+    DIM leg AS ARRAY = Limb([[23.5 + side * 4.6, 34 + dy, 3.6], [x, y - 1, 3.2]])
+    IF who$ = "vally" THEN leg = Either(leg, Oval(x, y, 4, 2.9))
+    DIM r AS ARRAY = Paint(BODY, leg, w{"fur"}, w{"tone"} - shade, IIF(who$ = "vally", 2, 0))
+    IF who$ = "hasi" THEN
+        r = Paint(CLOTHES, Either(Oval(x, y, 4.1, 2.9), Box(x - 2.6, y - 4, x + 2.6, y - 1)), "wood", 3 - shade)
+        IF lift <= 1 THEN Tint(CLOTHES, r * Box(0, y - 4, 47, y - 2.5), "pumpkin", 4)
+    ENDIF
+    IF who$ = "moehrchen" THEN
+        DIM m AS ARRAY = Oval(x, y, 4.3, 2.9)
+        m = Either(m, Either(Box(x - 3, y - 4.5, x - 1.4, y), Box(x + 1.4, y - 4.5, x + 3, y)))
+        r = Paint(CLOTHES, m, "pink", 4 - shade)
+        IF NOT back THEN
+            Tint(CLOTHES, Box(ROUND(x - 1.6), INT(y), ROUND(x - 1.6), INT(y)), "pink", 0)
+            Tint(CLOTHES, Box(ROUND(x + 1.4), INT(y), ROUND(x + 1.4), INT(y)), "pink", 0)
+        ENDIF
+    ENDIF
+    IF who$ = "vally" THEN
+        IF lift > 1 THEN
+            Tint(BODY, Oval(x, y + 0.4, 2, 1.4) * r, "pink", 3)
+        ELSEIF NOT back THEN
+            Tint(BODY, Box(x - 1.5, GROUND - 1, x - 1.5, GROUND - 1) * r, "cream", 1)
+            Tint(BODY, Box(x + 1.5, GROUND - 1, x + 1.5, GROUND - 1) * r, "cream", 1)
+        ENDIF
+    ENDIF
+ENDSUB
+
+' hand is where it is, outward and down from its place at rest, bend_x and bend_y the elbow.
+SUB FrontArm(who$, side, dy, hand, back AS BOOLEAN, bend_x = 11.5, bend_y = 28)
+    DIM w AS MAP = look{who$}
+    DIM hx AS DOUBLE = 23.5 + side * (ROUND(13.1 + hand[0]) - 0.5)
+    DIM hy AS DOUBLE = ROUND(33 + dy + hand[1])
+    DIM cuff AS DOUBLE = IIF(hand[1] < -8, 1.8, -1.8)
+    DIM r AS ARRAY = Paint(CLOTHES, Limb([[23.5 + side * 7.5, 28 + dy, 2.6], [23.5 + side * bend_x, bend_y + dy, 2.7], [hx - side * 0.3, hy + cuff, 2.8]]), w{"wool"}, w{"wool_tone"})
+    r = Paint(BODY, Oval(hx, hy, 2.5, 2.4), w{"fur"}, w{"tone"}, 1)
+ENDSUB
+
+SUB Crown(x, y)
+    Letters(CLOTHES, x, y, ["o...oo...o", "go.oyyo.og", "oyogggoGGo", "oygrggbgGo", "oggggggGGo"])
+ENDSUB
+
+' The cap over the head and the brim that frames the face.
+SUB FrontCap(who$, dy, back AS BOOLEAN)
+    DIM w AS MAP = look{who$}
+    DIM ball AS ARRAY = Oval(23.5, 14.5 + dy, 12, 10)
+    DIM hole AS ARRAY = Oval(23.5, 23 + dy, 10.2, 10)
+    DIM edge AS ARRAY = Oval(23.5, 23.5 + dy, 13.6, 14.2)
+    IF who$ = "vally" THEN
+        ball = Oval(23.5, 14.5 + dy, 11.8, 9.6)
+        hole = Oval(23.5, 30 + dy, 24, 15.4)
+        edge = Oval(23.5, 30 + dy, 26, 19.4)
+    ENDIF
+    IF back THEN
+        hole = 1 - Oval(23.5, 6 + dy, 24, IIF(who$ = "vally", 13.4, 15.4))
+        edge = 1 - Oval(23.5, 6 + dy, 24, IIF(who$ = "vally", 9.4, 11.4))
+    ENDIF
+    DIM m AS ARRAY = ball * (1 - hole) * Box(0, 0, 47, 21 + dy)
+    DIM dome AS ARRAY = Paint(CLOTHES, m, w{"cap"}, w{"cap_tone"}, 3)
+    IF who$ = "vally" THEN Tint(CLOTHES, dome * SPRITE_KIT.RIBS(23.5, 14.5 + dy, 11.8, 9.6, 5, 0.1), w{"cap"}, 2)
+    IF who$ = "moehrchen" THEN Tint(CLOTHES, dome * SPRITE_KIT.RIBS(23.5, 14.5 + dy, 12, 10, 8, 0.06), w{"cap"}, 2)
+    IF who$ = "hasi" THEN Tint(CLOTHES, dome * SPRITE_KIT.RIBS(23.5, 14.5 + dy, 12, 10, 5, 0.1), w{"cap"}, 2)
+    DIM brim AS ARRAY = m * edge
+    DIM r AS ARRAY = Paint(CLOTHES, brim, w{"cap"}, w{"cap_tone"}, 1, 1)
+    Tint(CLOTHES, (m - dome) * brim, w{"cap"}, 0)
+    IF who$ <> "hasi" THEN Tint(CLOTHES, r * SPRITE_KIT.RIBS(23.5, 14.5 + dy, 12, 10, 11, 0.04), w{"cap"}, 2)
+    IF who$ = "vally" THEN Stalk(20, 2 + dy)
+    IF who$ = "hasi" THEN Crown(19, 1 + dy)
+ENDSUB
+
+SUB FrontFace(who$, dy, p)
+    DIM open_eyes AS BOOLEAN = p{"eyes"} = "open"
+    DIM r AS ARRAY
+    DIM mouth$ AS STRING = p{"mouth"}
+    DIM lip AS INTEGER = IIF(who$ = "vally", 1, 0)
+    DIM eye AS ARRAY = IIF(open_eyes, [".k.", "wkk", "kkk", "kkk", ".n."], ["...", "...", "...", "k.k", ".k."])
+    IF p{"eyes"} = "glad" THEN eye = ["...", ".k.", "k.k", "k.k", "..."]
+    IF p{"eyes"} = "half" THEN eye = ["...", "...", "kkk", "wkk", ".n."]
+    IF p{"eyes"} = "wide" THEN eye = [".k.", "kwk", "kkw", "kwk", ".k."]
+    IF p{"eyes"} = "down" THEN eye = ["...", "kkk", "kkk", "wkw", "..."]
+    IF p{"eyes"} = "tight" THEN eye = ["..k", ".k.", "k..", ".k.", "..k"]
+    IF who$ = "vally" THEN
+        Letters(FACE, 28, 15 + dy, eye)
+        r = Paint(FACE, SPRITE_KIT.SHAPE([[13, 14 + dy], [22, 14 + dy], [22, 18 + dy], [18.5, 21.5 + dy], [15, 20.5 + dy], [13, 17.5 + dy]], FALSE), "pink", 3)
+        Letters(FACE, 21, 19 + dy, ["RR.RR", "RsRRM", ".RRM.", "..M.."])
+        IF mouth$ = "calm" THEN Letters(FACE, 21, 23 + dy, ["e...e", ".eee."])
+        Tint(FACE, Box(31, 21 + dy, 33, 22 + dy), "pink", 4)
+    ELSE
+        IF who$ = "moehrchen" THEN
+            DIM ring AS ARRAY = ["..OOO..", ".OzzzO.", "OzzzzzO", "OzzzzzO", "OzzzzzO", ".OzzzO.", "..OOO.."]
+            Letters(FACE, 14, 15 + dy, ring)
+            Letters(FACE, 27, 15 + dy, ring)
+            Letters(FACE, 21, 17 + dy, ["OOOOOO"])
+        ENDIF
+        Letters(FACE, 16, 16 + dy, IIF(p{"eyes"} = "tight", ["k..", ".k.", "..k", ".k.", "k.."], eye))
+        Letters(FACE, 29, 16 + dy, eye)
+        IF who$ = "hasi" AND open_eyes THEN
+            Letters(FACE, 15, 16 + dy, ["k"])
+            Letters(FACE, 32, 16 + dy, ["k"])
+        ENDIF
+        Letters(FACE, 22, 20 + dy, ["pPPD", ".DD."])
+        IF mouth$ = "calm" THEN Letters(FACE, 21, 22 + dy, ["e....e", ".eeee."])
+        Tint(FACE, Box(13, 21 + dy, 15, 22 + dy), "pink", 4)
+        Tint(FACE, Box(32, 21 + dy, 34, 22 + dy), "pink", 4)
+    ENDIF
+    IF mouth$ = "smile" THEN Letters(FACE, 21, 22 + lip + dy, ["eNNNNe", ".NqqN.", "..NN.."])
+    IF mouth$ = "oh" THEN Letters(FACE, 22, 22 + lip + dy, [".NN.", ".rR.", ".NN."])
+    IF mouth$ = "sad" THEN Letters(FACE, 21, 23 + lip + dy, [".eeee.", "e....e"])
+ENDSUB
+
+SUB FrontScarf(who$, dy, blow, back AS BOOLEAN)
+    DIM w AS MAP = look{who$}
+    DIM r AS ARRAY
+    IF who$ = "vally" THEN
+        r = Paint(CLOTHES, Limb([[16.5, 25 + dy, 2.1], [23.5, 26.6 + dy, 2.2], [30.5, 25 + dy, 2.1]]), "red", 2, 1)
+        EXITSUB
+    ENDIF
+    IF NOT back THEN
+        DIM x AS INTEGER = 28 + blow[0]
+        DIM y AS INTEGER = 34 + dy + blow[1]
+        r = Paint(CLOTHES, Limb([[28.5, 27 + dy, 2.6], [28.5 + blow[0] / 2, 30 + dy, 2.7], [x + 0.5, y - 0.5, 2.7]]), w{"scarf"}, w{"scarf_tone"})
+        Letters(CLOTHES, x - 2, y, IIF(who$ = "hasi", ["xllllx", "xlxLxL", "x.x.x."], ["KPPPPK", "KQKQKQ", "K.K.K."]))
+    ENDIF
+    r = Paint(CLOTHES, Limb([[14.5, 24.5 + dy, 2.4], [23.5, 28.7 + dy, 2.7], [32.5, 24.5 + dy, 2.4]]), w{"scarf"}, w{"scarf_tone"})
+    IF who$ = "moehrchen" THEN Tint(CLOTHES, r * SPRITE_KIT.EVERYX(4), w{"scarf"}, 2)
+    IF NOT back THEN r = Paint(CLOTHES, Oval(28.5, 26.8 + dy, 2.8, 2.2), w{"scarf"}, w{"scarf_tone"}, 1)
+ENDSUB
+
+SUB DrawFront(who$, p, back AS BOOLEAN)
+    DIM w AS MAP = look{who$}
+    DIM b AS INTEGER = p{"bob"}
+    DIM h AS INTEGER = p{"head"}
+    DIM r AS ARRAY
+    FrontEar(who$, -1, h, p{"ear_a"}, back)
+    FrontEar(who$, 1, h, p{"ear_b"}, back)
+    IF p{"foot_a"}[1] >= p{"foot_b"}[1] THEN
+        FrontLeg(who$, -1, b, p{"foot_a"}, back)
+        FrontLeg(who$, 1, b, p{"foot_b"}, back)
+    ELSE
+        FrontLeg(who$, 1, b, p{"foot_b"}, back)
+        FrontLeg(who$, -1, b, p{"foot_a"}, back)
+    ENDIF
+    ' The ledger is under her left arm: on the right from the front.
+    IF who$ = "moehrchen" ANDALSO NOT MAP.EXISTS(p, "free") THEN Letters(GEAR, IIF(back, 6, 34), 28 + b, IIF(back, ["TTTTTTTT", "TTHhhhhT", "TvHhhhhT", "TvHhhhhT", "TvHhhhhT", "TvHhhhhT", "TvHHHHHT", "TTTTTTTT"], ["TTTTTTTT", "ThhhhHTT", "ThggGHvT", "ThhhhHvT", "ThhhhHvT", "ThhhhHvT", "THHHHHvT", "TTTTTTTT"]))
+    DIM bend_a AS ARRAY = p{"bend_a"} ?? [11.5, 28]
+    DIM bend_b AS ARRAY = p{"bend_b"} ?? [11.5, 28]
+    IF NOT MAP.EXISTS(p, "over_a") THEN FrontArm(who$, -1, b, p{"hand_a"}, back, bend_a[0], bend_a[1])
+    IF NOT MAP.EXISTS(p, "over_b") THEN FrontArm(who$, 1, b, p{"hand_b"}, back, bend_b[0], bend_b[1])
+    r = Paint(BODY, Oval(23.5, 33 + b, 9.4, 5), w{"fur"}, w{"tone"})
+    r = Paint(CLOTHES, SPRITE_KIT.SPANS(23.5, 25 + b, [5.5, 7.5, 8.5, 8.5, 9.5, 9.5, 9.5, 9.5, 10.5, 10.5, 10.5]), w{"wool"}, w{"wool_tone"}, 2)
+    IF who$ <> "vally" THEN Tint(CLOTHES, r * Box(0, 34 + b, 47, 34 + b) * SPRITE_KIT.EVERYX(2), w{"wool"}, 1)
+    Emblem(who$, b, back)
+    IF back THEN
+        IF who$ <> "vally" THEN r = Paint(CLOTHES, Oval(23.5, 27.5 + b, 7.5, 4.2), w{"wool"}, w{"wool_tone"}, 1)
+        r = Paint(BODY, Oval(23.5, 35 + b, 3.2, 2.8), w{"fur"}, w{"tone"} + 1, 1)
+    ENDIF
+    FrontScarf(who$, b, p{"scarf"}, back)
+    DIM skull AS ARRAY = Either(Oval(23.5, 15.5 + h, 11, 9.8), Oval(23.5, 18.5 + h, 12, 7.2))
+    r = Paint(BODY, skull, w{"fur"}, w{"tone"}, 2)
+    IF back ANDALSO who$ = "vally" THEN Tint(CLOTHES, r * Box(0, 21 + h, 47, 21 + h), "pink", 2)
+    FrontCap(who$, h, back)
+    IF NOT back THEN FrontFace(who$, h, p)
+    IF MAP.EXISTS(p, "over_a") THEN FrontArm(who$, -1, b, p{"hand_a"}, back, bend_a[0], bend_a[1])
+    IF MAP.EXISTS(p, "over_b") THEN FrontArm(who$, 1, b, p{"hand_b"}, back, bend_b[0], bend_b[1])
+ENDSUB
+
+SUB DarkTip(m, r, y)
+    DIM low AS ARRAY = Box(0, y, 99, 99)
+    Tint(BODY, r * low, "wood", 1)
+    Tint(BODY, r * low * (1 - Slid(m, 2, 2)), "wood", 2)
+    Tint(BODY, (m - r) * low, "wood", 0)
+    Tint(BODY, r * Box(0, y - 1, 99, y - 1) * SPRITE_KIT.EVERYX(3), "wood", 1)
+ENDSUB
+
+SUB Stalk(x, y)
+    Letters(CLOTHES, x, y, ["..xx....", ".xtlx...", ".xllLxx.", "xlllllLx", ".xLxxLx."])
+ENDSUB
+
+SUB Emblem(who$, b, back AS BOOLEAN)
+    DIM tree AS ARRAY = ["..tl..", ".tllL.", "..lL..", ".tlLL.", "tllLLL"]
+    IF who$ = "vally" THEN
+        Letters(CLOTHES, 21, 28 + b, tree)
+        Belt(14, 33, 33 + b)
+        IF NOT back THEN Letters(CLOTHES, 21, 32 + b, [".oooo.", "oyUUgo", "oggGGo", ".oooo."])
+    ENDIF
+ENDSUB
+
+SUB Belt(x0, x1, y)
+    DIM on_wool AS ARRAY = Box(x0, y, x1, y + 1)
+    Tint(CLOTHES, on_wool, "wood", 1)
+    Tint(CLOTHES, on_wool * Box(0, y, 47, y), "wood", 2)
+ENDSUB
+
+SUB SideLeg(who$, dy, foot, far AS BOOLEAN)
+    DIM w AS MAP = look{who$}
+    DIM shade AS INTEGER = IIF(far, 1, 0)
+    DIM x AS DOUBLE = 21.5 + foot[0] + shade
+    DIM y AS DOUBLE = GROUND - 1.9 - foot[1]
+    DIM heel AS ARRAY = [x - 1, y - foot[2] / 2, 2.4]
+    DIM toe AS ARRAY = [x + 2.7, y + foot[2] / 2, 2.4]
+    DIM leg AS ARRAY = Limb([[22 + shade, 34 + dy, 3.8], [22 + foot[0] / 3, 37 + dy, 3.2], [x, y - 1, 3]])
+    IF who$ = "vally" THEN leg = Either(leg, Limb([heel, toe]))
+    DIM r AS ARRAY = Paint(BODY, leg, w{"fur"}, w{"tone"} - shade)
+    IF who$ <> "vally" THEN
+        DIM ankle AS ARRAY = Limb([[x - 0.6, y - 3, 2.8], [x, y, 2.6]])
+        IF who$ = "hasi" THEN
+            r = Paint(CLOTHES, Either(ankle, Limb([heel, toe])), "wood", 3 - shade)
+            IF NOT far THEN Tint(CLOTHES, r * Box(0, y - 5.5, 47, y - 3.6), "pumpkin", 4)
+        ELSE
+            DIM bunny AS ARRAY = Limb([[x + 1.6, y - 1.5, 1.4], [x - 0.2, y - 4, 1.4]])
+            r = Paint(CLOTHES, Either(bunny, Limb([heel, [toe[0], toe[1], 2.8]])), "pink", 4 - shade)
+            Letters(CLOTHES, INT(toe[0]), INT(toe[1]), ["K", "."])
+        ENDIF
+    ENDIF
+ENDSUB
+
+SUB SideArm(who$, dy, hand, far AS BOOLEAN)
+    DIM w AS MAP = look{who$}
+    DIM shade AS INTEGER = IIF(far, 1, 0)
+    DIM hx AS DOUBLE = ROUND(22.5 + hand[0] + shade * 2)
+    DIM hy AS DOUBLE = ROUND(33.4 + dy + hand[1] - ABS(hand[0]) / 4)
+    DIM r AS ARRAY = Paint(CLOTHES, Limb([[21.5 + shade * 3, 28 + dy, 2.7], [21.5 + hand[0] / 4 + shade * 3, 31 + dy, 2.8], [hx, hy - 1.6, 2.8]]), w{"wool"}, w{"wool_tone"} - shade)
+    r = Paint(BODY, Oval(hx, hy, 2.5, 2.4), w{"fur"}, w{"tone"} - shade, 1)
+ENDSUB
+
+SUB SideEar(who$, dy, swing, far AS BOOLEAN)
+    DIM w AS MAP = look{who$}
+    DIM way AS ARRAY = []
+    IF who$ = "hasi" THEN way = [[20, 11.5, 2.8], [12, 8, 5], [8, 24.5, 3.3]]
+    IF who$ = "moehrchen" THEN way = [[20, 11, 2.8], [12, 6.5, 4.8], [10.5, 27, 3.4]]
+    IF who$ = "vally" THEN way = [[20, 9.5, 2.4], [11.5, 4, 4.7], [11.5, 27, 3.4]]
+    DIM k AS INTEGER
+    DIM outer AS ARRAY = []
+    DIM inside AS ARRAY = []
+    FOR k = 0 TO 2
+        DIM x AS DOUBLE = way[k][0] + swing[0] * k / 2 + IIF(far, 5, 0)
+        DIM y AS DOUBLE = way[k][1] + dy + swing[1] * k / 2 - IIF(far, 1, 0)
+        PUSH(outer, [x, y, way[k][2]])
+        PUSH(inside, [x + 0.6, y + 1.4 - k * 0.7, way[k][2] - 2.2])
+    NEXT k
+    DIM m AS ARRAY = Limb(outer)
+    DIM r AS ARRAY = Paint(BODY, m, w{"fur"}, w{"tone"} - IIF(far, 1, 0))
+    IF who$ = "hasi" ANDALSO NOT far THEN
+        DIM pinkish AS ARRAY = Limb(inside) * r
+        Tint(BODY, pinkish, "pink", 3)
+        Tint(BODY, pinkish * (1 - Slid(pinkish, 1, 1)), "pink", 2)
+    ENDIF
+    IF who$ = "vally" THEN DarkTip(m, r, 21 + dy + swing[1])
+ENDSUB
+
+SUB SideCap(who$, dy)
+    DIM w AS MAP = look{who$}
+    DIM slope AS DOUBLE = IIF(who$ = "vally", -0.1, -0.42)
+    DIM level AS DOUBLE = IIF(who$ = "vally", 17.6, 26.6) + dy
+    DIM ball AS ARRAY = Oval(23.5, 14.5 + dy, 11.8, 10)
+    DIM m AS ARRAY = ball * SPRITE_KIT.ABOVE(level, slope)
+    DIM dome AS ARRAY = Paint(CLOTHES, m, w{"cap"}, w{"cap_tone"}, 3)
+    IF who$ = "vally" THEN Tint(CLOTHES, dome * SPRITE_KIT.RIBS(23.5, 14.5 + dy, 11.8, 10, 5, 0.1), w{"cap"}, 2)
+    IF who$ = "moehrchen" THEN Tint(CLOTHES, dome * SPRITE_KIT.RIBS(23.5, 14.5 + dy, 11.8, 10, 8, 0.06), w{"cap"}, 2)
+    IF who$ = "hasi" THEN Tint(CLOTHES, dome * SPRITE_KIT.RIBS(23.5, 14.5 + dy, 11.8, 10, 5, 0.1), w{"cap"}, 2)
+    DIM brim AS ARRAY = m * (1 - SPRITE_KIT.ABOVE(level - 4.6, slope))
+    DIM r AS ARRAY = Paint(CLOTHES, brim, w{"cap"}, w{"cap_tone"}, 1, 1)
+    Tint(CLOTHES, (m - dome) * brim, w{"cap"}, 0)
+    IF who$ <> "hasi" THEN Tint(CLOTHES, r * SPRITE_KIT.EVERYX(3), w{"cap"}, 2)
+    IF who$ = "vally" THEN Stalk(18, 2 + dy)
+    IF who$ = "hasi" THEN Crown(18, 1 + dy)
+ENDSUB
+
+
+SUB SideFace(who$, dy, p, right AS BOOLEAN)
+    DIM open_eyes AS BOOLEAN = p{"eyes"} = "open"
+    DIM r AS ARRAY
+    IF who$ = "vally" THEN
+        Letters(FACE, 34, 17 + dy, ["RR.R", "RsRR", ".RRM", "..M."])
+        IF right THEN
+            Tint(FACE, SPRITE_KIT.SHAPE([[12, 18.6 + dy], [26, 15.6 + dy], [26, 16.7 + dy], [12, 19.7 + dy]], FALSE), "pink", 2)
+            r = Paint(FACE, SPRITE_KIT.SHAPE([[25, 14 + dy], [34, 13 + dy], [34, 17 + dy], [31, 21 + dy], [27, 20 + dy], [25, 17 + dy]], FALSE), "pink", 3)
+        ELSE
+            Letters(FACE, 33, 14 + dy, ["PP", ".P"])
+        ENDIF
+    ELSE
+        Letters(FACE, 35, 18 + dy, ["pPD", "PD."])
+    ENDIF
+    IF who$ = "moehrchen" THEN
+        Letters(FACE, 27, 14 + dy, ["..OOO..", ".OzzzO.", "OzzzzzO", "OzzzzzO", "OzzzzzO", ".OzzzO.", "..OOO.."])
+        Letters(FACE, 20, 17 + dy, ["ooooooo"])
+    ENDIF
+    IF who$ <> "vally" ORELSE NOT right THEN
+        DIM eye AS ARRAY = IIF(open_eyes, [".k.", "kwk", "kkk", "kkk", ".n."], ["...", "...", "...", "k.k", ".k."])
+        IF p{"eyes"} = "tight" THEN eye = ["..k", ".k.", "k..", ".k.", "..k"]
+        IF p{"eyes"} = "half" THEN eye = ["...", "...", "kkk", "kwk", ".n."]
+        Letters(FACE, 29, 15 + dy + IIF(who$ = "hasi", 1, 0), eye)
+    ENDIF
+    Letters(FACE, 32, 22 + dy, ["..e", "ee."])
+    Tint(FACE, Box(26, 20 + dy, 28, 21 + dy), "pink", 4)
+ENDSUB
+
+SUB DrawSide(who$, p, right AS BOOLEAN)
+    DIM w AS MAP = look{who$}
+    DIM b AS INTEGER = p{"bob"}
+    DIM h AS INTEGER = p{"head"}
+    DIM r AS ARRAY
+    SPRITE_KIT.MIRROR(NOT right)
+    IF who$ = "moehrchen" ANDALSO right ANDALSO NOT MAP.EXISTS(p, "free") THEN Letters(GEAR, 27, 29 + b, ["TTTTTTTT", "TvhhhhHT", "TvhhhhHT", "TvhhhhHT", "TvhhhhHT", "TTTTTTTT"])
+    SideArm(who$, b, p{"hand_b"}, TRUE)
+    SideLeg(who$, b, p{"foot_b"}, TRUE)
+    r = Paint(BODY, Oval(13.5, 32.5 + b, 2.95, 2.95), w{"fur"}, w{"tone"}, 1)
+    SideLeg(who$, b, p{"foot_a"}, FALSE)
+    r = Paint(BODY, Oval(22.5, 32 + b, 7.8, 5), w{"fur"}, w{"tone"})
+    DIM trunk AS ARRAY = SPRITE_KIT.SHAPE([[17, 24.6 + b], [28, 24.6 + b], [30.5, 30 + b], [30.6, 34.5 + b], [15, 34.5 + b], [15, 30 + b]], TRUE) * Box(0, 0, 47, 34 + b)
+    r = Paint(CLOTHES, trunk, w{"wool"}, w{"wool_tone"}, 2)
+    IF who$ <> "vally" THEN Tint(CLOTHES, r * Box(0, 33 + b, 47, 33 + b) * SPRITE_KIT.EVERYX(2), w{"wool"}, 1)
+    IF who$ = "vally" THEN
+        Letters(CLOTHES, 26, 28 + b, ["..tl", ".tll", "..lL", ".tlL", "tllL"])
+        SPRITE_KIT.TINT(CLOTHES, trunk * Box(0, 33 + b, 47, 34 + b), Ink("wood", 1))
+        SPRITE_KIT.TINT(CLOTHES, r * Box(0, 33 + b, 47, 33 + b), Ink("wood", 2))
+        Letters(CLOTHES, 28, 32 + b, [".oo", "oyg", "ogG", ".oo"])
+    ENDIF
+    SideScarf(who$, b, p{"scarf"}, right)
+    IF who$ = "moehrchen" ANDALSO NOT right THEN Letters(GEAR, 13, 28 + b, ["TTTTTTTTTTTTT.", "TvHhhhhhhhhhHT", "TvHhhggggGhhHT", "TvHhhhhhhhhhHT", "TvHhhhhhhhhhHT", "TvHHHHHHHHHHHT", "TTTTTTTTTTTTT."])
+    SideArm(who$, b, p{"hand_a"}, FALSE)
+    DIM skull AS ARRAY = Either(Either(Oval(24, 15.5 + h, 11, 9.8), Oval(26, 18.5 + h, 10.4, 7)), Oval(32.5, 19.5 + h, 4.6, 4.2))
+    r = Paint(BODY, skull, w{"fur"}, w{"tone"}, 2)
+    SideFace(who$, h, p, right)
+    SideCap(who$, h)
+    SideEar(who$, h, p{"ear_a"}, FALSE)
+    SPRITE_KIT.MIRROR(FALSE)
+ENDSUB
+
+SUB SideScarf(who$, dy, blow, right AS BOOLEAN)
+    DIM w AS MAP = look{who$}
+    DIM r AS ARRAY
+    IF who$ = "vally" THEN
+        r = Paint(CLOTHES, Limb([[17, 25 + dy, 2.1], [24, 27.6 + dy, 2.2], [30, 25 + dy, 2.1]]), "red", 2, 1)
+        EXITSUB
+    ENDIF
+    DIM x AS DOUBLE = IIF(right, 30.4, 27.5)
+    DIM thick AS DOUBLE = IIF(right, 1.9, 2.6)
+    r = Paint(CLOTHES, Limb([[x - 0.5, 27 + dy, thick], [x + blow[0] / 2, 30 + dy, thick], [x + blow[0], 33.5 + dy + blow[1], thick]]), w{"scarf"}, w{"scarf_tone"})
+    DIM fringe AS ARRAY = IIF(who$ = "hasi", IIF(right, ["LlLL", "LlLL", "L.L."], ["LllllL", "LlLlLL", "L.L.L."]), IIF(right, ["DPDD", "KQKK", "K.K."], ["DPDPDD", "KQKQKK", "K.K.K."]))
+    Letters(CLOTHES, INT(x + blow[0] - thick + 0.6), INT(34 + dy + blow[1]), fringe)
+    r = Paint(CLOTHES, Limb([[16.5, 24.5 + dy, 2.4], [24.5, 29 + dy, 2.6], [32, 24.5 + dy, 2.4]]), w{"scarf"}, w{"scarf_tone"})
+ENDSUB
+
+' ---- poses ----
+
+' The pose of frame f, 0 to 5, of a walk seen from the front or the back. a is
+' on the left of the picture. The ears follow the fall of the head one frame
+' later, the hands go against the feet.
+FUNC StridePose(f) AS MAP
+    DIM p AS MAP = Rest()
+    DIM g AS INTEGER = (f + 3) MOD 6
+    DIM lift AS ARRAY = [0, 0, 0, 2, 4, 2]
+    DIM way AS ARRAY = [0, 0, 0, 0, 1, 0]
+    DIM hand_x AS ARRAY = [0.4, 0.6, 0.2, -0.8, -1.2, -0.4]
+    DIM hand_y AS ARRAY = [-1, -2, -1, 0, 1, 0]
+    DIM ear_x AS ARRAY = [0.4, 1.4, -0.6, 0.2, 0.9, -0.6]
+    DIM ear_y AS ARRAY = [-0.6, -2.4, 0.6, -0.4, -1.6, 0.6]
+    p{"bob"} = [0, 0, -1, 0, 0, -1][f]
+    p{"head"} = [0, 1, -1, 0, 1, -1][f]
+    p{"foot_a"} = [way[f], lift[f]]
+    p{"foot_b"} = [way[g], lift[g]]
+    p{"hand_a"} = [hand_x[f], hand_y[f]]
+    p{"hand_b"} = [hand_x[g], hand_y[g]]
+    p{"ear_a"} = [ear_x[f], ear_y[f]]
+    p{"ear_b"} = [ear_x[g], ear_y[g]]
+    p{"scarf"} = [[0, 1, 1, 0, -1, -1][f], [0, -1, 0, 0, -1, 0][f]]
+    RETURN p
+ENDFUNC
+
+' The same seen from the side: feet are [along, lift, toe down], a is the near one.
+FUNC SidePose(f) AS MAP
+    DIM p AS MAP = Rest()
+    DIM g AS INTEGER = (f + 3) MOD 6
+    DIM along AS ARRAY = [6, 2, -2, -6, -5.4, 1.4]
+    DIM lift AS ARRAY = [0.6, 0, 0, 1.4, 4, 3]
+    DIM toe AS ARRAY = [-2, 0, 0, 3, 3.4, 0]
+    DIM hand AS ARRAY = [-4.4, -2, 1, 4.4, 2.5, -1]
+    p{"bob"} = [0, 0, -1, 0, 0, -1][f]
+    p{"head"} = [0, 1, -1, 0, 1, -1][f]
+    p{"foot_a"} = [along[f], lift[f], toe[f]]
+    p{"foot_b"} = [along[g], lift[g], toe[g]]
+    p{"hand_a"} = [hand[f], 0]
+    p{"hand_b"} = [hand[g], 0]
+    p{"ear_a"} = [[-0.8, -2, 0.4, -0.8, -2, 0.4][f], [-1, -2.6, 0.5, -1, -2.6, 0.5][f]]
+    p{"ear_b"} = p{"ear_a"}
+    p{"scarf"} = [[0, -1, 0, 1, 0, 1][f], [0, -1, 0, 0, -1, 0][f]]
+    RETURN p
+ENDFUNC
+
+FUNC Breath(f, seen_side AS BOOLEAN) AS MAP
+    DIM p AS MAP = Rest()
+    IF seen_side THEN
+        p{"foot_a"} = [-1, 0, 0]
+        p{"foot_b"} = [2.6, 0, 0]
+    ENDIF
+    IF f = 1 THEN
+        p{"head"} = 1
+        p{"ear_a"} = [0.4, -0.6]
+        p{"ear_b"} = [0.4, -0.6]
+        p{"hand_a"} = [0.4, 0.5]
+        p{"hand_b"} = [0.4, 0.5]
+    ENDIF
+    RETURN p
+ENDFUNC
+
+' One frame of a clip as its four layers.
+FUNC WalkFrame(who$, clip$, f) AS ARRAY
+    DIM way$ AS STRING = SPLIT(clip$, "_")[1]
+    DIM moving AS BOOLEAN = LEFT$(clip$, 4) = "walk"
+    SPRITE_KIT.WIPE()
+    IF way$ = "down" ORELSE way$ = "up" THEN
+        DrawFront(who$, IIF(moving, StridePose(f), Breath(f, FALSE)), way$ = "up")
+    ELSE
+        DrawSide(who$, IIF(moving, SidePose(f), Breath(f, TRUE)), way$ = "right")
+    ENDIF
+    RETURN SPRITE_KIT.LAYERS()
+ENDFUNC
+
+' ---- what they do on the map, 48 x 48 ----
+
+CONST ACT_CLIPS = "idle_special blink wave cheer surprised sad sleep sit pickup dig push"
+DIM act_plan AS MAP = { _
+    "idle_special": [4, 8, [2, 2, 3, 2], FALSE], "blink": [2, 8, [6, 1], TRUE], "wave": [4, 8, [2, 2, 2, 2], TRUE], "cheer": [4, 8, [1, 2, 4, 2], FALSE], _
+    "surprised": [2, 8, [2, 5], FALSE], "sad": [2, 4, [3, 3], TRUE], "sleep": [2, 4, [4, 4], TRUE], "sit": [2, 4, [4, 3], TRUE], _
+    "pickup": [3, 8, [2, 3, 4], FALSE], "dig": [4, 8, [2, 2, 2, 2], TRUE], "push": [3, 6, [1, 1, 1], TRUE]}
+
+DIM deeds AS MAP = { _
+    "blink": [{}, {"eyes": "shut"}], _
+    "wave": [{"eyes": "glad", "mouth": "smile", "hand_b": [3.6, -18], "bend_b": [16, 29], "over_b": TRUE, "free": TRUE, "ear_a": [0, -1], "ear_b": [0, -2]}, _
+        {"head": 1, "eyes": "glad", "mouth": "smile", "hand_b": [6.4, -16], "bend_b": [17, 30], "over_b": TRUE, "free": TRUE, "ear_a": [0.6, 0], "ear_b": [1, 0]}, _
+        {"eyes": "glad", "mouth": "smile", "hand_b": [2, -19], "bend_b": [16, 29], "over_b": TRUE, "free": TRUE, "ear_a": [0, 1], "ear_b": [-1, 0]}, _
+        {"head": 1, "eyes": "open", "mouth": "smile", "hand_b": [6, -17], "bend_b": [17, 30], "over_b": TRUE, "free": TRUE, "ear_a": [0, 0], "ear_b": [0.6, 0]}], _
+    "cheer": [{"bob": 3, "head": 4, "eyes": "glad", "hand_a": [0, 2], "hand_b": [0, 2], "foot_a": [1, 0], "foot_b": [1, 0], "ear_a": [0, 0], "ear_b": [0, 0], "scarf": [0, 0]}, _
+        {"head": 0, "eyes": "glad", "mouth": "smile", "hand_a": [3, -15], "hand_b": [3, -15], "bend_a": [16, 28], "bend_b": [16, 28], "over_a": TRUE, "over_b": TRUE, "foot_a": [-1, 2], "foot_b": [-1, 2], "ear_a": [0, 3], "ear_b": [0, 3], "free": TRUE, "scarf": [0, 1]}, _
+        {"head": 0, "eyes": "glad", "mouth": "smile", "hand_a": [5, -20], "hand_b": [5, -20], "bend_a": [16, 28], "bend_b": [16, 28], "over_a": TRUE, "over_b": TRUE, "foot_a": [1, 5], "foot_b": [0, 4], "ear_a": [1, -7, 1, 0], "ear_b": [1, -7, 1, 0], "free": TRUE, "scarf": [2, -3]}, _
+        {"bob": 2, "head": 3, "eyes": "glad", "mouth": "smile", "hand_a": [5, -18], "hand_b": [5, -18], "bend_a": [17, 29], "bend_b": [17, 29], "over_a": TRUE, "over_b": TRUE, "foot_a": [2, 0], "foot_b": [2, 0], "ear_a": [0, 0], "ear_b": [0, 0], "free": TRUE, "scarf": [1, 0]}], _
+    "surprised": [{"bob": 0, "head": 0, "eyes": "wide", "mouth": "oh", "hand_a": [4, -9], "hand_b": [4, -9], "bend_a": [15, 31], "bend_b": [15, 31], "foot_a": [1, 2], "foot_b": [1, 2], "ear_a": [1, -11, 1, 1], "ear_b": [1, -11, 1, 1], "free": TRUE, "scarf": [2, -3]}, _
+        {"bob": 1, "head": 1, "eyes": "wide", "mouth": "oh", "hand_a": [-7, -9], "hand_b": [-7, -9], "bend_a": [15, 32], "bend_b": [15, 32], "over_a": TRUE, "over_b": TRUE, "foot_a": [1, 0], "foot_b": [1, 0], "ear_a": [1, -6, 1, 1], "ear_b": [1, -6, 1, 1], "free": TRUE}], _
+    "sad": [{"bob": 1, "head": 3, "eyes": "down", "mouth": "sad", "hand_a": [-2, 2], "hand_b": [-2, 2], "ear_a": [-3, 3, -2, 2], "ear_b": [-3, 3, -2, 2], "scarf": [0, 0]}, _
+        {"bob": 1, "head": 4, "eyes": "shut", "mouth": "sad", "hand_a": [-2, 2.4], "hand_b": [-2, 2.4], "ear_a": [-3, 3, -2, 2], "ear_b": [-3, 3, -2, 2], "scarf": [0, 0]}], _
+    "sit": [{"bob": 6, "head": 6, "hand_a": [-6.4, -2], "hand_b": [-6.4, -2], "bend_a": [13, 31], "bend_b": [13, 31], "foot_a": [2, 0], "foot_b": [2, 0], "ear_a": [0, 0], "ear_b": [0, 0], "scarf": [0, -1]}, _
+        {"bob": 6, "head": 7, "eyes": "shut", "hand_a": [-6.4, -1.4], "hand_b": [-6.4, -1.4], "bend_a": [13, 31], "bend_b": [13, 31], "foot_a": [2, 0], "foot_b": [2, 0], "ear_a": [0.4, -0.6], "ear_b": [0.4, -0.6], "scarf": [0, -1]}], _
+    "pickup": [{"bob": 3, "head": 5, "eyes": "down", "hand_a": [-3, 3], "hand_b": [-3, 3], "foot_a": [2, 0], "foot_b": [2, 0], "ear_a": [0, -1], "ear_b": [0, -1], "free": TRUE, "scarf": [0, 0]}, _
+        {"bob": 6, "head": 10, "eyes": "down", "hand_a": [-8, 1], "hand_b": [-8, 1], "over_a": TRUE, "over_b": TRUE, "foot_a": [3, 0], "foot_b": [3, 0], "ear_a": [0, -3], "ear_b": [0, -3], "free": TRUE, "scarf": [0, -1]}, _
+        {"bob": 0, "head": 1, "eyes": "glad", "mouth": "smile", "hand_a": [-8, -3], "hand_b": [-8, -3], "bend_a": [14, 32], "bend_b": [14, 32], "over_a": TRUE, "over_b": TRUE, "ear_a": [1, -4], "ear_b": [1, -4], "free": TRUE, "scarf": [0, 0]}]}
+DIM habits AS MAP = {}
+habits{"hasi"} = [{"hand_b": [-1, -12], "bend_b": [17, 29], "over_b": TRUE, "ear_b": [0, 1]}, {"head": 1, "eyes": "half", "hand_b": [-1.4, -23], "bend_b": [19, 28], "over_b": TRUE}, _
+    {"eyes": "glad", "mouth": "smile", "hand_b": [-1.4, -24], "bend_b": [19, 28], "over_b": TRUE, "ear_a": [0.6, -3], "ear_b": [0.6, -3]}, {"eyes": "glad", "mouth": "smile", "ear_a": [0, 1], "ear_b": [0, 1]}]
+habits{"moehrchen"} = [{"head": 2, "eyes": "down", "free": TRUE, "hand_a": [-7, 0], "hand_b": [-5, 2], "over_a": TRUE, "over_b": TRUE}, {"head": 2, "eyes": "down", "free": TRUE, "hand_a": [-5, 1], "hand_b": [-5, 2], "over_a": TRUE, "over_b": TRUE, "ear_a": [0, -1], "ear_b": [0, -1]}, _
+    {"head": 1, "eyes": "half", "free": TRUE, "hand_a": [-6.6, -15], "bend_a": [17, 30], "hand_b": [-5, 2], "over_a": TRUE, "over_b": TRUE}, {"eyes": "glad", "mouth": "smile", "free": TRUE, "hand_a": [-7, 0], "hand_b": [-5, 2], "over_a": TRUE, "over_b": TRUE, "ear_a": [0.6, -2], "ear_b": [0.6, -2]}]
+habits{"vally"} = [{"head": 1, "eyes": "down", "hand_b": [1, -4], "bend_b": [15, 32]}, {"head": 0, "eyes": "open", "hand_b": [2, -8], "bend_b": [16, 32], "ear_a": [0, -2], "ear_b": [0, -2]}, _
+    {"head": 0, "eyes": "wide", "mouth": "smile", "hand_b": [2, -6], "bend_b": [16, 32], "ear_a": [0, 1], "ear_b": [0, 1]}, {"head": 1, "eyes": "glad", "mouth": "smile", "hand_b": [1, -5], "bend_b": [16, 32], "ear_a": [0, 0], "ear_b": [0, 0]}]
+
+SUB Fist(who$, x, y)
+    DIM w AS MAP = look{who$}
+    DIM r AS ARRAY = Paint(BODY, Oval(x, y, 2.5, 2.4), w{"fur"}, w{"tone"}, 1)
+ENDSUB
+
+' The soles of a sitting figure, and what she wears on them.
+SUB Soles(who$)
+    DIM side AS INTEGER
+    DIM r AS ARRAY
+    FOR side = -1 TO 1 STEP 2
+        DIM x AS DOUBLE = 23.5 + side * 9
+        IF who$ = "hasi" THEN
+            r = Paint(CLOTHES, Oval(x, 39.6, 3.8, 3.9) , "wood", 2)
+            Tint(CLOTHES, r * Box(0, 38, 47, 38), "wood", 1)
+            Tint(CLOTHES, r * Box(0, 40, 47, 40), "wood", 1)
+        ELSEIF who$ = "moehrchen" THEN
+            r = Paint(CLOTHES, Limb([[x - 1.6, 37, 1.3], [x - 2, 34.4, 1.3]]), "pink", 4)
+            r = Paint(CLOTHES, Limb([[x + 1.6, 37, 1.3], [x + 2, 34.4, 1.3]]), "pink", 4)
+            r = Paint(CLOTHES, Oval(x, 39.6, 4, 3.9), "pink", 4)
+            Letters(CLOTHES, INT(x) - 1, 39, ["K..K", ".DD."])
+        ELSE
+            r = Paint(BODY, Oval(x, 39.6, 4, 3.9), "cream", 4)
+            Tint(BODY, Oval(x, 41, 1.9, 1.4) * r, "pink", 3)
+            Letters(BODY, INT(x) - 2, 37, ["p.pp.p"])
+        ENDIF
+    NEXT side
+ENDSUB
+
+' Curled up on the ground, the head on her paws; f breathes.
+SUB DrawNap(who$, f)
+    DIM w AS MAP = look{who$}
+    DIM r AS ARRAY
+    DIM up AS DOUBLE = f * 0.9
+    DIM p AS MAP = Rest()
+    DIM drop AS DOUBLE = IIF(who$ = "hasi", -1.6, IIF(who$ = "moehrchen", -4.6, -5.4))
+    p{"eyes"} = "shut"
+    SPRITE_KIT.ASIDE()
+    FrontEar(who$, -1, 15, [IIF(who$ = "hasi", -3, -0.6), drop, IIF(who$ = "hasi", -2, 0), 0], FALSE)
+    SPRITE_KIT.BACK(-3, 0)
+    r = Paint(BODY, Oval(43, 33.5, 2.9, 2.8), w{"fur"}, w{"tone"} + 1, 1)
+    r = Paint(CLOTHES, Oval(32, 35 - up, 11.6, 8.4 + up) * Box(0, 0, 47, 43), w{"wool"}, w{"wool_tone"}, 3)
+    IF who$ <> "vally" THEN Tint(CLOTHES, r * Box(39, 0, 39, 47), w{"wool"}, 1)
+    IF who$ = "vally" THEN Tint(CLOTHES, r * SPRITE_KIT.SHAPE([[38, 20], [40, 20], [40, 47], [38, 47]], FALSE), "wood", 1)
+    r = Paint(BODY, Oval(39.5, 39.4, 4.6, 3.8), w{"fur"}, w{"tone"}, 1)
+    IF who$ = "hasi" THEN r = Paint(CLOTHES, Oval(38, 41, 4.2, 2.6), "wood", 3, 1)
+    IF who$ = "moehrchen" THEN r = Paint(CLOTHES, Oval(38, 41, 4.4, 2.6), "pink", 4, 1)
+    IF who$ = "vally" THEN r = Paint(BODY, Oval(38, 41, 4.2, 2.6), w{"fur"}, w{"tone"}, 1)
+    SPRITE_KIT.ASIDE()
+    FrontEar(who$, 1, 15, [IIF(who$ = "hasi", -1, 0), drop], FALSE)
+    DIM skull AS ARRAY = Either(Oval(23.5, 30.5, 11, 9.8), Oval(23.5, 33.5, 12, 7.2))
+    r = Paint(BODY, skull, w{"fur"}, w{"tone"}, 2)
+    FrontCap(who$, 15, FALSE)
+    FrontFace(who$, 15, p)
+    SPRITE_KIT.BACK(-3, 0)
+    Fist(who$, 15, 41.2)
+    Fist(who$, 26, 41.2)
+    ' Two little z of sleep climb away.
+    Letters(GEAR, 37, 13 - f * 2, ["vvvv", "..v.", ".v..", "vvvv"])
+    Letters(GEAR, 41, 6 - f, ["vvvvv", "...v.", "..v..", ".v...", "vvvvv"])
+ENDSUB
+
+' A spade from its grip x0, y0 to the root of the blade x1, y1.
+SUB Spade(x0, y0, x1, y1, blade AS BOOLEAN)
+    DIM ax AS DOUBLE = x1 - x0
+    DIM ay AS DOUBLE = y1 - y0
+    DIM far AS DOUBLE = SQR(ax * ax + ay * ay)
+    ax = ax / far
+    ay = ay / far
+    DIM r AS ARRAY
+    IF blade THEN
+        r = Paint(GEAR, SPRITE_KIT.SHAPE([[x1 - ay * 3.2, y1 + ax * 3.2], [x1 + ay * 3.2, y1 - ax * 3.2], [x1 + ay * 3 + ax * 5, y1 - ax * 3 + ay * 5], [x1 + ax * 8, y1 + ay * 8], [x1 - ay * 3 + ax * 5, y1 + ax * 3 + ay * 5]], FALSE), "stone", 4, 1)
+    ENDIF
+    r = Paint(GEAR, Limb([[x0, y0, 1.4], [x1, y1, 1.4]]), "wood", 3, 1)
+    r = Paint(GEAR, Limb([[x0 - ay * 2.4, y0 + ax * 2.4, 1.4], [x0 + ay * 2.4, y0 - ax * 2.4, 1.4]]), "wood", 2, 1)
+ENDSUB
+
+SUB Clod(x, y, r_x)
+    DIM r AS ARRAY = Paint(GEAR, Oval(x, y, r_x, r_x * 0.75) * Box(0, 0, 47, 43), "wood", 2, 1)
+    Tint(GEAR, r * SPRITE_KIT.CHECKER(1), "wood", 3)
+ENDSUB
+
+SUB DrawDig(who$, f)
+    DIM p AS MAP = Rest()
+    DIM near AS ARRAY = [[13, -1], [13, 1], [6, 2], [8, 1]][f]
+    DIM far_hand AS ARRAY = [[12, -4], [12, -4], [10, -2], [12, -2]][f]
+    p{"bob"} = [0, 2, 2, 0][f]
+    p{"head"} = [1, 3, 3, 0][f]
+    p{"eyes"} = ["open", "tight", "half", "open"][f]
+    p{"foot_a"} = [[-3, 0, 0], [-3, 0, 0], [-5, 0, 0], [-4, 0, 0]][f]
+    p{"foot_b"} = [[8, 4, 0], [8, 2, 0], [4, 0, 0], [4, 0, 0]][f]
+    p{"hand_a"} = near
+    p{"hand_b"} = far_hand
+    p{"ear_a"} = [[0, -1], [-1, -4], [0, 1], [-2, -4]][f]
+    p{"ear_b"} = p{"ear_a"}
+    p{"free"} = TRUE
+    SPRITE_KIT.ASIDE()
+    DrawSide(who$, p, TRUE)
+    SPRITE_KIT.BACK([-3, -3, -3, -1][f], 0, [0.06, 0.1, 0.06, -0.03][f], 42)
+    IF f <= 1 THEN
+        Clod(41, 42.4, 3.4 + f)
+        Spade(35, 26 + f * 3, 38, 38 + f * 2, f = 0)
+        Fist(who$, 35, 28 + f * 3)
+        Fist(who$, 36, 33 + f * 2)
+        IF f = 1 THEN Letters(GEAR, 42, 34, ["u..u", ".u..", "...u"])
+    ELSE
+        Clod(41, 42.4, 4)
+        IF f = 2 THEN
+            Spade(24, 37, 36, 34, TRUE)
+            Clod(40, 31, 3.4)
+            Fist(who$, 27, 37)
+            Fist(who$, 33, 35)
+        ELSE
+            Spade(28, 37, 37, 30, TRUE)
+            Fist(who$, 29, 36)
+            Fist(who$, 34, 32)
+            Clod(41, 8, 2.8)
+            Letters(GEAR, 38, 12, ["u....u", "..u...", ".....u", "u..u.."])
+        ENDIF
+    ENDIF
+ENDSUB
+
+SUB DrawPush(who$, f)
+    DIM p AS MAP = Rest()
+    p{"bob"} = [1, 2, 1][f]
+    p{"head"} = [2, 3, 1][f]
+    p{"eyes"} = ["tight", "tight", "half"][f]
+    p{"foot_a"} = [[-7, 0.6, 3], [-3, 0, 0], [3, 1.4, 0]][f]
+    p{"foot_b"} = [[3, 0, 0], [-2, 3, 2], [-7, 0.6, 3]][f]
+    p{"hand_a"} = [[16, -1], [15, -1], [16, -2]][f]
+    p{"hand_b"} = [[16, -3], [15, -3], [16, -4]][f]
+    p{"ear_a"} = [[-1, -1], [-1, -3], [0, 0]][f]
+    p{"ear_b"} = p{"ear_a"}
+    p{"free"} = TRUE
+    SPRITE_KIT.ASIDE()
+    DrawSide(who$, p, TRUE)
+    SPRITE_KIT.BACK(0, 0, -0.14, 42)
+    Letters(GEAR, [6, 4, 2][f], [7, 5, 3][f], [".c", "cb", "bb"])
+    IF f = 1 THEN Letters(GEAR, 5, 40, ["..f..", ".fff.", "ff.ff"])
+ENDSUB
+
+' What she finds: a golden carrot coin.
+SUB Coin(x, y, thin AS BOOLEAN)
+    IF thin THEN
+        Letters(GEAR, x, y, ["ooo", "oyo", "owo", "ogo", "oGo", "ooo"])
+    ELSE
+        Letters(GEAR, x - 1, y, [".ooo.", "oyygo", "oygGo", "ogGGo", ".ooo."])
+    ENDIF
+ENDSUB
+
+SUB Bead(x, y)
+    Letters(GEAR, x, y, [".y.", "ywy", ".y."])
+ENDSUB
+
+SUB ActTrim(who$, clip$, f)
+    SWITCH clip$
+        CASE "idle_special"
+            IF who$ = "hasi" THEN
+                IF f = 2 THEN Glint(16, 4, 2)
+                IF f = 1 THEN Bead(14, 1)
+                IF f = 3 THEN Bead(12, 7)
+            ENDIF
+            IF who$ = "vally" THEN
+                IF f = 0 THEN Coin(36, 25, FALSE)
+                IF f = 1 THEN Coin(38, 12, TRUE)
+                IF f = 2 THEN
+                    Coin(38, 2, FALSE)
+                    Bead(43, 1)
+                ENDIF
+                IF f = 3 THEN Coin(37, 23, FALSE)
+            ENDIF
+            IF who$ = "moehrchen" THEN
+                Letters(GEAR, 17, 32, [".AAAAA.AAAAA.", "TwwwwwAwwwwwT", "Tw333wzw33wwT", "TwwwwwzwwwwwT", "TzzzzzAzzzzzT", ".TTTTTTTTTTT."])
+                IF f <> 2 THEN
+                    Fist(who$, 17 + f, 34)
+                    SPRITE_KIT.STROKE(GEAR, 19 + f, 33, 23 + f, 27, Ink("gold", 3))
+                    SPRITE_KIT.STROKE(GEAR, 20 + f, 33, 24 + f, 27, Ink("gold", 1))
+                    SPRITE_KIT.DOT(GEAR, 23 + f, 26, Ink("pink", 3), 2, 1)
+                ENDIF
+                Fist(who$, 31, 35)
+                IF f = 2 THEN Bead(31, 13)
+                IF f = 3 THEN Bead(36, 27)
+            ENDIF
+        CASE "wave"
+            IF f MOD 2 = 1 THEN Letters(GEAR, 45, 9, ["y.", ".y"])
+            IF f MOD 2 = 0 THEN Letters(GEAR, 34, 8, [".y", "y."])
+        CASE "cheer"
+            IF f = 1 THEN
+                Bead(2, 26)
+                Bead(43, 27)
+            ENDIF
+            IF f = 2 THEN
+                Glint(4, 6, 1)
+                Bead(43, 4)
+                Letters(GEAR, 1, 24, ["pq", "p."])
+                Letters(GEAR, 44, 25, ["tl", ".l"])
+                Letters(GEAR, 4, 33, ["cb", "b."])
+                Letters(GEAR, 42, 34, ["rs", "r."])
+                Letters(GEAR, 7, 38, ["yg"])
+                Letters(GEAR, 39, 39, ["vV"])
+                Letters(GEAR, 9, 42, ["f.f"])
+                Letters(GEAR, 36, 42, ["f.f"])
+            ENDIF
+            IF f = 3 THEN
+                Letters(GEAR, 1, 32, ["pq..", "p...", "...t", "..tl", ".....", "cb..."])
+                Letters(GEAR, 42, 33, ["..cb", "..b.", "....", "rs..", "r...", "..yg"])
+            ENDIF
+        CASE "surprised"
+            IF f = 0 THEN
+                Letters(GEAR, 1, 3, ["y..", ".y.", "..y"])
+                Letters(GEAR, 44, 3, ["..y", ".y.", "y.."])
+            ENDIF
+            IF f = 1 THEN Letters(GEAR, 38, 6, ["c.", "bc", "bb"])
+        CASE "sad"
+            Letters(GEAR, 33, 23 + f * 4, [".c", "cb", "bb"])
+            IF f = 1 ANDALSO who$ <> "vally" THEN Letters(GEAR, 13, 25, ["c.", "bc", "bb"])
+        CASE "pickup"
+            IF f = 1 THEN Coin(22, 39, FALSE)
+            IF f = 2 THEN
+                Coin(22, 27, FALSE)
+                Fist(who$, 18, 31)
+                Fist(who$, 29, 31)
+                Bead(29, 24)
+                Bead(16, 25)
+            ENDIF
+    ENDSWITCH
+ENDSUB
+
+FUNC ActFrame(who$, clip$, f) AS ARRAY
+    DIM p AS MAP = Rest()
+    SPRITE_KIT.WIPE()
+    SWITCH clip$
+        CASE "sleep"
+            DrawNap(who$, f)
+        CASE "dig"
+            DrawDig(who$, f)
+        CASE "push"
+            DrawPush(who$, f)
+        DEFAULT
+            IF clip$ = "idle_special" THEN
+                MAP.MERGE(p, habits{who$}[f])
+            ELSE
+                MAP.MERGE(p, deeds{clip$}[f])
+            ENDIF
+            DrawFront(who$, p, FALSE)
+            IF clip$ = "sit" THEN
+                Soles(who$)
+                DIM b AS INTEGER = p{"bob"}
+                FrontArm(who$, -1, b, p{"hand_a"}, FALSE, 13, 31)
+                FrontArm(who$, 1, b, p{"hand_b"}, FALSE, 13, 31)
+            ENDIF
+            ActTrim(who$, clip$, f)
+    ENDSWITCH
+    SPRITE_KIT.TINT(BODY, Box(0, 44, 47, 47), 0)
+    RETURN SPRITE_KIT.LAYERS()
+ENDFUNC
+
+' ---- battle, 64 x 64, turned half to the left ----
+
+' The knitted cap in any size: m its whole shape, brim the rolled edge of it.
+SUB CapOf(who$, m, brim, cx, cy, rx, ry, ribs)
+    DIM w AS MAP = look{who$}
+    DIM dome AS ARRAY = Paint(CLOTHES, m, w{"cap"}, w{"cap_tone"}, 4)
+    DIM lines AS ARRAY = SPRITE_KIT.RIBS(cx, cy, rx, ry, ribs, 0.06)
+    Tint(CLOTHES, dome * lines, w{"cap"}, 2)
+    IF who$ = "vally" THEN Tint(CLOTHES, dome * Slid(lines, 1, 0) * (1 - Slid(m, 5, 5)), w{"cap"}, 4)
+    DIM r AS ARRAY = Paint(CLOTHES, m * brim, w{"cap"}, w{"cap_tone"}, 2, 1)
+    Tint(CLOTHES, (m - dome) * brim, w{"cap"}, 0)
+    Tint(CLOTHES, r * SPRITE_KIT.RIBS(cx, cy, rx, ry, ribs * 2 + 1, 0.03), w{"cap"}, 2)
+ENDSUB
+
+SUB BigCrown(x, y)
+    Letters(CLOTHES, x, y, ["......oo......", ".o...oyyo...o.", "oyo..oyGo..oGo", "oyyo.oygo.ogGo", "oygyoyygGogGGo", "oyggyyggggGGGo", "oygrrggbbgvvGo", "oygrMggbBgvVGo", "oyggggggGGGGGo", ".oooooooooooo."])
+ENDSUB
+
+SUB BigStalk(x, y)
+    Letters(CLOTHES, x, y, ["...xxx.....", "..xttlx....", "..xtlLx....", "...xllLx...", ".xxtllLxxx.", "xtllllllLLx", "xlLxllLxLLx", ".xx.xxx.xx."])
+ENDSUB
+
+SUB BattleEar(who$, near AS BOOLEAN, dy, swing)
+    DIM w AS MAP = look{who$}
+    DIM way AS ARRAY = []
+    IF near THEN
+        IF who$ = "hasi" THEN way = [[41, 15, 4], [53, 10, 6.6], [55, 32, 4.2]]
+        IF who$ = "moehrchen" THEN way = [[41, 14, 4], [53, 10, 6.4], [50, 36, 4.4]]
+        IF who$ = "vally" THEN way = [[40, 13, 3.4], [55, 5, 6], [51, 37, 4.6]]
+    ELSE
+        IF who$ = "hasi" THEN way = [[24, 14, 4], [13, 9, 5.6], [10, 27, 3.6]]
+        IF who$ = "moehrchen" THEN way = [[24, 13, 4], [13, 9, 5.4], [14, 31, 3.8]]
+        IF who$ = "vally" THEN way = [[24, 12, 3.4], [11, 4, 5.2], [12.6, 31, 4]]
+    ENDIF
+    DIM side AS INTEGER = IIF(near, 1, -1)
+    DIM k AS INTEGER
+    DIM outer AS ARRAY = []
+    DIM inside AS ARRAY = []
+    FOR k = 0 TO 2
+        DIM x AS DOUBLE = way[k][0] + side * swing[0] * k / 2
+        DIM y AS DOUBLE = way[k][1] + dy + swing[1] * k / 2
+        PUSH(outer, [x, y, way[k][2]])
+        PUSH(inside, [x - side * 0.9, y + 2 - k, way[k][2] - 2.7])
+    NEXT k
+    DIM m AS ARRAY = Limb(outer)
+    DIM r AS ARRAY = Paint(BODY, m, w{"fur"}, w{"tone"}, 3)
+    DIM pinkish AS ARRAY = Limb(inside) * r
+    Tint(BODY, pinkish, "pink", 3)
+    Tint(BODY, pinkish * (1 - Slid(pinkish, 2, 1)), "pink", 2)
+    IF who$ = "vally" THEN DarkTip(m, r, IIF(near, 29, 24) + dy + swing[1])
+ENDSUB
+
+SUB BattleLeg(who$, hip_x, x, lift, near AS BOOLEAN)
+    DIM w AS MAP = look{who$}
+    DIM shade AS INTEGER = IIF(near, 0, 1)
+    DIM y AS DOUBLE = 57 - lift
+    DIM leg AS ARRAY = Limb([[hip_x, 47, 5], [x + 1.5, 51, 4.4], [x + 1, y - 1, 4]])
+    DIM sole AS ARRAY = Either(Limb([[x + 2, y - 0.6, 3.4], [x - 3.6, y, 2.9]]), Oval(x + 1.4, y - 1.5, 4, 4)) * Box(0, 0, 63, 59)
+    IF who$ = "vally" THEN leg = Either(leg, sole)
+    DIM r AS ARRAY = Paint(BODY, leg, w{"fur"}, w{"tone"} - shade, 3)
+    IF who$ = "vally" THEN
+        SPRITE_KIT.DOT(BODY, x - 5, 58 - INT(lift), Ink("cream", 1))
+        SPRITE_KIT.DOT(BODY, x - 3, 58 - INT(lift), Ink("cream", 1))
+    ENDIF
+    IF who$ = "hasi" THEN
+        r = Paint(CLOTHES, Either(sole, Box(x - 2.4, y - 7, x + 5, y - 2)), "wood", 3 - shade, 3)
+        Tint(CLOTHES, r * Box(0, y - 6, 63, y - 5), "pumpkin", 4 - shade)
+        Tint(CLOTHES, r * Box(0, y - 4, 63, y - 4), "wood", 1)
+        Tint(CLOTHES, r * Box(0, y + 1, 63, y + 1), "wood", 1)
+    ENDIF
+    IF who$ = "moehrchen" THEN
+        r = Paint(CLOTHES, Limb([[x + 1, y - 3, 1.9], [x + 4.6, y - 7, 1.9]]), "pink", 3 - shade, 1)
+        r = Paint(CLOTHES, Limb([[x - 2, y - 3, 1.9], [x - 1.6, y - 8, 1.9]]), "pink", 4 - shade, 1)
+        r = Paint(CLOTHES, Either(Either(sole, Oval(x - 2.4, y - 1, 4.6, 3.9) * Box(0, 0, 63, 59)), sole), "pink", 4 - shade, 2)
+        Letters(CLOTHES, INT(x - 6), INT(y - 2), ["k...k", "..D..", ".DDD."])
+    ENDIF
+ENDSUB
+
+' An arm from its shoulder over the elbow to the hand; the fist closes over
+' what it holds.
+SUB BattleArm(who$, shoulder, elbow, hand, near AS BOOLEAN)
+    DIM w AS MAP = look{who$}
+    DIM shade AS INTEGER = IIF(near, 0, 1)
+    DIM wrist AS ARRAY = 0.72 * hand + 0.28 * elbow
+    DIM r AS ARRAY = Paint(CLOTHES, Limb([[shoulder[0], shoulder[1], 3.8], [elbow[0], elbow[1], 3.8], [wrist[0], wrist[1], 3.7]]), w{"wool"}, w{"wool_tone"}, 3)
+    r = Paint(CLOTHES, Oval(wrist[0], wrist[1], 3.4, 3.4), w{"wool"}, w{"wool_tone"} - shade, 1)
+    r = Paint(BODY, Oval(hand[0], hand[1], 3.5, 3.3), w{"fur"}, w{"tone"}, 2)
+    SPRITE_KIT.DOT(BODY, INT(hand[0] - 1), INT(hand[1] + 1), Ink(w{"fur"}, 2), 1, 2)
+    SPRITE_KIT.DOT(BODY, INT(hand[0] + 1), INT(hand[1] + 1), Ink(w{"fur"}, 2), 1, 2)
+ENDSUB
+
+' Points [x, y, ...] around a grip at 0, 0, turned clockwise by deg, size times
+' as large and moved to hx, hy.
+FUNC Swung(points, hx, hy, deg, size) AS ARRAY
+    DIM c AS DOUBLE = COS(RADIANS(deg)) * size
+    DIM s AS DOUBLE = SIN(RADIANS(deg)) * size
+    DIM out AS ARRAY = []
+    DIM q AS ARRAY
+    FOR EACH q IN points
+        DIM at AS ARRAY = q + 0
+        at[0] = hx + q[0] * c - q[1] * s
+        at[1] = hy + q[0] * s + q[1] * c
+        PUSH(out, at)
+    NEXT q
+    RETURN out
+ENDFUNC
+
+SUB Sabre(hx, hy, deg, size)
+    DIM blade AS ARRAY = SPRITE_KIT.SHAPE(Swung([[-4, -5], [-9.4, -14], [-9.6, -24], [-4.4, -33], [-5.6, -23], [-4, -14], [1, -6]], hx, hy, deg, size), TRUE)
+    DIM r AS ARRAY = Paint(GEAR, blade, "stone", 4, 0)
+    Tint(GEAR, r * (1 - Slid(blade, 2, 1)), "snow", 5)
+    Tint(GEAR, r * (1 - Slid(blade, -2, 0)), "stone", 3)
+    r = Paint(GEAR, Limb(Swung([[-1.5, -4, 1.6], [1.5, 5, 1.8]], hx, hy, deg, 1)), "wood", 2, 1)
+    r = Paint(GEAR, Limb(Swung([[-6.4, -2.6, 1.7], [3.6, -6, 1.7]], hx, hy, deg, 1)), "gold", 3, 1)
+    r = Paint(GEAR, Limb(Swung([[-6, -2.6, 1.3], [-6.4, 4, 1.4], [1, 5.6, 1.4]], hx, hy, deg, 1)), "gold", 3, 1)
+ENDSUB
+
+SUB BigStar(x, y)
+    Letters(GEAR, x - 8, y - 6, [ _
+        "........o........", ".......oyo.......", "......owyyo......", "......owygo......", ".oooooowygoooooo.", "oywwwyyyyggyygGGo", ".oywyyywyyggggGo.", _
+        "..ooyyyyyygggoo..", "....oyyyyggGo....", "....oyyggggGo....", "...oyyggogggGo...", "...oygoo.ooggo...", "...ooo.....ooo..."])
+ENDSUB
+
+SUB Wand(hx, hy, deg, size, still AS BOOLEAN)
+    DIM r AS ARRAY = Paint(GEAR, Limb(Swung([[3, 7, 1.5], [-3, -13, 1.5]], hx, hy, deg, size)), "violet", 4, 1)
+    DIM knob AS ARRAY = Swung([[3.2, 7.6]], hx, hy, deg, size)[0]
+    r = Paint(GEAR, Oval(knob[0], knob[1], 2.2, 2.2), "gold", 3, 1)
+    DIM tip AS ARRAY = Swung([[-4, -21]], hx, hy, deg, size)[0]
+    DIM x AS INTEGER = ROUND(tip[0])
+    DIM y AS INTEGER = ROUND(tip[1])
+    BigStar(x, y)
+    IF NOT still THEN EXITSUB
+    Letters(GEAR, x - 8, y + 7, ["w"])
+    Letters(GEAR, x - 8, y - 10, ["..w..", ".wyw.", "..w.."])
+    Letters(GEAR, x + 9, y + 6, [".y.", "ywy", ".y."])
+ENDSUB
+
+' The big stamp: a turned handle, a plate and red rubber below.
+SUB Stamp(hx, hy, deg, size, wet AS BOOLEAN)
+    DIM x AS DOUBLE = hx - 2
+    DIM y AS DOUBLE = hy - 2
+    DIM r AS ARRAY
+    IF deg <> 0 ORELSE size <> 1 THEN
+        r = Paint(GEAR, Limb(Swung([[-2, -6, 2], [-2, 5, 2.4]], hx, hy, deg, size)), "wood", 3, 2)
+        DIM knob AS ARRAY = Swung([[-2, -9.5]], hx, hy, deg, size)[0]
+        r = Paint(GEAR, Oval(knob[0], knob[1], 5.2 * size, 4.9 * size), "wood", 3, 3)
+        SPRITE_KIT.DOT(GEAR, INT(knob[0] - 2), INT(knob[1] - 2), Ink("wood", 5), 2, 1)
+        r = Paint(GEAR, SPRITE_KIT.SHAPE(Swung([[-9.5, 11], [5.6, 11], [5.6, 16], [-9.5, 16]], hx, hy, deg, size), FALSE), "red", 3, 1)
+        r = Paint(GEAR, SPRITE_KIT.SHAPE(Swung([[-10.8, 9], [6.8, 9], [6.8, 12.6], [-10.8, 12.6]], hx, hy, deg, size), FALSE), "gold", 3, 2)
+        r = Paint(GEAR, SPRITE_KIT.SHAPE(Swung([[-8.8, 4], [5, 4], [6.8, 6], [6.8, 10], [-10.8, 10], [-10.8, 6]], hx, hy, deg, size), FALSE), "wood", 2, 2)
+        EXITSUB
+    ENDIF
+    r = Paint(GEAR, SPRITE_KIT.SPANS(x, y - 5, [2.5, 2.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 2.5, 2.5, 3.5, 4.5]), "wood", 3, 2)
+    r = Paint(GEAR, Oval(x, y - 7.5, 5.2, 4.8), "wood", 3, 3)
+    SPRITE_KIT.DOT(GEAR, x - 3, y - 10, Ink("wood", 5), 2, 1)
+    r = Paint(GEAR, SPRITE_KIT.SPANS(x, y + 6, [6.5, 7.5, 8.5, 8.5, 8.5, 8.5]), "wood", 2, 2)
+    Tint(GEAR, r * Box(0, y + 7, 63, y + 7), "wood", 4)
+    r = Paint(GEAR, SPRITE_KIT.SPANS(x, y + 11, [8.5, 8.5, 8.5, 7.5]), "gold", 3, 2)
+    r = Paint(GEAR, SPRITE_KIT.SPANS(x, y + 14, [7.5, 7.5, 7.5, 6.5]), "red", 3, 1)
+    IF NOT wet THEN EXITSUB
+    SPRITE_KIT.DOT(GEAR, x - 4, y + 18, Ink("red", 2), 1, 2)
+    SPRITE_KIT.DOT(GEAR, x + 3, y + 18, Ink("red", 2), 1, 1)
+ENDSUB
+
+' The closed ledger from its front, a shield as large as she is wide.
+SUB BigLedger(x, y)
+    DIM r AS ARRAY = Paint(GEAR, SPRITE_KIT.SHAPE([[x + 2, y + 1], [x + 21, y - 1], [x + 21, y + 23], [x + 2, y + 25]], FALSE), "snow", 4, 1)
+    Tint(GEAR, r * SPRITE_KIT.EVERYX(2), "ash", 3)
+    r = Paint(GEAR, SPRITE_KIT.SHAPE([[x, y], [x + 18, y - 2], [x + 18, y + 22], [x, y + 24]], FALSE), "teal", 2, 3)
+    Tint(GEAR, r * Box(x, 0, x + 4, 63), "teal", 1)
+    Tint(GEAR, r * Box(x + 4, 0, x + 4, 63), "teal", 3)
+    Letters(GEAR, x + 13, y - 1, ["ygGo", "gGo.", "Go..", "o..."])
+    Letters(GEAR, x + 13, y + 18, ["o...", "yo..", "ygo.", "ygGo"])
+    ' A golden carrot on the cover.
+    Letters(GEAR, x + 7, y + 5, ["..l.l.", "...l..", ".oooo.", "oyyggo", "oyggGo", "oyggGo", ".oygo.", ".oyGo.", "..oo.."])
+ENDSUB
+
+' The ledger open, seen from above: pages with lines and no letters.
+SUB OpenLedger(x, y, lit AS BOOLEAN)
+    Letters(GEAR, x, y, [ _
+        "..AAAAA...AAAAA..", ".AwwwwwA.AwwwwwA.", "TwwwwwwzAzwwwwwwT", "Tw33333wzw33333wT", "TwwwwwwwzwwwwwwwT", "Tw333333zw3333wwT", "TwwwwwwwzwwwwwwwT", _
+        "TwwwwwwzAzwwwwwwT", "TzzzzzzAhAzzzzzzT", ".ThhhhhhThhhhhhT.", "..TTTTTTTTTTTTT.."])
+    IF lit THEN
+        Letters(GEAR, x + 2, y + 3, ["yyyyy.yyyyyy", "............", "yyyy..yyyyy."])
+        SPRITE_KIT.STROKE(GEAR, x + 1, y - 2, x - 1, y - 6, Ink("gold", 4))
+        SPRITE_KIT.STROKE(GEAR, x + 8, y - 2, x + 8, y - 7, Ink("gold", 5))
+        SPRITE_KIT.STROKE(GEAR, x + 15, y - 2, x + 17, y - 6, Ink("gold", 4))
+    ENDIF
+ENDSUB
+
+' ---- light, speed and dust around a figure ----
+
+' The trace of a swing: a sickle from angle a0 to a1, 0 to the right, clockwise.
+FUNC Sickle(cx, cy, rx, ry, a0, a1, thick) AS ARRAY
+    DIM k AS INTEGER
+    DIM out AS ARRAY = []
+    DIM back_way AS ARRAY = []
+    FOR k = 0 TO 12
+        DIM a AS DOUBLE = RADIANS(a0 + (a1 - a0) * k / 12)
+        DIM d AS DOUBLE = thick * SIN(MATH.PI * (0.08 + 0.92 * k / 12) ^ 1.4)
+        PUSH(out, [cx + rx * COS(a), cy + ry * SIN(a)])
+        PUSH(back_way, [cx + (rx - d) * COS(a), cy + (ry - d) * SIN(a)])
+    NEXT k
+    FOR k = 12 TO 0 STEP -1
+        PUSH(out, back_way[k])
+    NEXT k
+    RETURN SPRITE_KIT.SHAPE(out, FALSE)
+ENDFUNC
+
+SUB Trace(cx, cy, rx, ry, a0, a1, thick, ramp$)
+    Tint(GEAR, Sickle(cx, cy, rx, ry, a0, a1, thick), ramp$, 4)
+    Tint(GEAR, Sickle(cx, cy, rx - 0.4, ry - 0.4, a0 + (a1 - a0) * 0.12, a1, thick * 0.55), "ash", 5)
+ENDSUB
+
+SUB Glint(x, y, size)
+    IF size = 1 THEN Letters(GEAR, x - 1, y - 1, [".y.", "ywy", ".y."])
+    IF size = 2 THEN Letters(GEAR, x - 3, y - 3, ["...y...", "...y...", "..www..", "yywwwyy", "..www..", "...y...", "...y..."])
+    IF size = 3 THEN Letters(GEAR, x - 5, y - 5, [".....y.....", ".....y.....", "..g..w..g..", "...gwwwg...", "...wwwww...", "yywwwwwwwyy", "...wwwww...", "...gwwwg...", "..g..w..g..", ".....y.....", ".....y....."])
+ENDSUB
+
+SUB LittleStar(x, y)
+    Letters(GEAR, x - 3, y - 3, ["...o...", "..oyo..", "ooywgoo", "oyyyggo", ".oygGo.", ".ogogo.", ".oo.oo."])
+ENDSUB
+
+SUB Puff(x, y, r)
+    DIM m AS ARRAY = Paint(GEAR, Either(Oval(x, y, r, r * 0.8), Oval(x + r, y + r * 0.35, r * 0.7, r * 0.6)) * Box(0, 0, 63, 59), "cream", 4, 1, 2)
+ENDSUB
+
+SUB Burst(x, y, r, ramp$)
+    DIM k AS INTEGER
+    DIM out AS ARRAY = []
+    FOR k = 0 TO 15
+        DIM d AS DOUBLE = IIF(k MOD 2 = 0, r, r * 0.45)
+        PUSH(out, [x + d * COS(k * MATH.PI / 8), y + d * SIN(k * MATH.PI / 8)])
+    NEXT k
+    DIM m AS ARRAY = SPRITE_KIT.SHAPE(out, FALSE)
+    Tint(GEAR, m, ramp$, 3)
+    Tint(GEAR, SPRITE_KIT.CORE(m), ramp$, 5)
+    Tint(GEAR, SPRITE_KIT.CORE(SPRITE_KIT.CORE(m)), "ash", 5)
+ENDSUB
+
+SUB Sheet(x, y, way)
+    IF way = 0 THEN Letters(GEAR, x, y, ["..AAAAAA..", ".AwwwwwaA.", ".Aw3333waA", ".AwwwwwwwA", "Aw33333wA.", "AwwwwwwwA.", "Aw333wwwA.", "AzwwwwwwA.", ".AAAAAAA.."])
+    IF way = 1 THEN Letters(GEAR, x, y, ["AAA.......", "AwwAAA....", "Awwwww3A..", ".Aw33wwwAA", ".Awwww33wA", "..Azwwwwz.", "...AAzwwA.", ".....AAA.."])
+    IF way = 2 THEN Letters(GEAR, x, y, ["...AAA..", ".AAwwwA.", "Awwww3wA", "Aw33wwwA", "Awwww3zA", ".AzwzAA.", "..AAA..."])
+ENDSUB
+
+SUB Tear(x, y)
+    Letters(GEAR, x, y, [".B.", "BcB", "bcb", ".b."])
+ENDSUB
+
+' What is held up when a thing from the bag is used: a bottle of carrot juice.
+SUB Bottle(x, y)
+    Letters(GEAR, x - 5, y - 10, ["...UuuU...", "...UuUU...", "...AzzA...", "...AwzA...", "..AwzzaA..", ".AwoooooA.", ".AwyyggoA.", ".AwygggOA.", ".AzygggOA.", ".AzggGGOA.", ".AzgGGGOA.", "..AoOOOA..", "...AAAA..."])
+    Letters(GEAR, x - 1, y - 3, ["l.l", ".l."])
+ENDSUB
+
+' ---- the figure in a fight ----
+
+FUNC Stand() AS MAP
+    RETURN {"bob": 0, "head": 0, "side": 0, "dx": 0, "lean": 0, "ear_a": [0, 0], "ear_b": [0, 0], "scarf": [0, 0], "feet": [24, 0, 41, 0], _
+            "arm_a": [20, 42, 13, 38], "arm_b": [48, 42, 41, 45], "turn": 0, "size": 1, "hold": "mid", "near": "mid", "book": "arm", "still": TRUE, _
+            "eyes": "open", "brows": "mean", "mouth": "calm"}
+ENDFUNC
+
+SUB BattleFace(who$, dy, p)
+    DIM fur$ AS STRING = look{who$}{"fur"}
+    DIM eyes$ AS STRING = p{"eyes"}
+    DIM r AS ARRAY
+    DIM near_eye AS ARRAY = [".kkk.", "kkkkk", "wwkkk", "wwkkk", "kkkkk", "kkkkk", ".nnn."]
+    DIM far_eye AS ARRAY = [".kk.", "wwkk", "wwkk", "kkkk", "kkkk", "kkkk", ".nn."]
+    IF eyes$ = "shut" THEN
+        near_eye = [".....", ".....", ".....", "k...k", "kk.kk", ".kkk.", "....."]
+        far_eye = ["....", "....", "....", "k..k", "kkkk", ".kk.", "...."]
+    ENDIF
+    IF eyes$ = "glad" THEN
+        near_eye = [".....", ".....", ".kkk.", "kk.kk", "k...k", ".....", "....."]
+        far_eye = ["....", "....", ".kk.", "kkkk", "k..k", "....", "...."]
+    ENDIF
+    IF eyes$ = "tight" THEN
+        near_eye = [".....", "...kk", ".kk..", "kk...", ".kk..", "...kk", "....."]
+        far_eye = ["....", "kk..", "..k.", "..kk", "..k.", "kk..", "...."]
+    ENDIF
+    IF eyes$ = "half" THEN
+        near_eye = [".....", ".....", "kkkkk", "wwkkk", "kkkkk", "kkkkk", ".nnn."]
+        far_eye = ["....", "....", "kkkk", "wwkk", "kkkk", "kkkk", ".nn."]
+    ENDIF
+    IF eyes$ = "wide" THEN
+        near_eye = [".kkk.", "kwwwk", "wwwww", "wwkkw", "wwkkw", "kwwwk", ".kkk."]
+        far_eye = [".kk.", "kwwk", "wwww", "wkkw", "wkkw", "kwwk", ".kk."]
+    ENDIF
+    IF who$ = "moehrchen" THEN Tint(FACE, Either(Oval(31, 24 + dy, 6, 5.6), Oval(18.6, 24 + dy, 4.8, 5.6)), "ash", 4)
+    Letters(FACE, 29, 21 + dy, near_eye)
+    IF who$ = "vally" THEN
+        r = Paint(FACE, SPRITE_KIT.SHAPE([[15, 17.5 + dy], [24, 18 + dy], [24, 22.5 + dy], [21, 27.5 + dy], [17, 27.5 + dy], [14.4, 23 + dy]], FALSE), "pink", 3, 2)
+        SPRITE_KIT.STROKE(FACE, 24, 18 + dy, 27, 17 + dy, Ink("pink", 1))
+        Letters(FACE, 20, 27 + dy, ["RR.RR.", "RssRRM", "RsRRRM", ".RRRM.", "..RM..", "..M..."])
+    ELSE
+        Letters(FACE, 17, 21 + dy, far_eye)
+        Letters(FACE, 21, 27 + dy, ["qpPPD", ".PPD.", "..D.."])
+    ENDIF
+    ' Brows drawn down: she means it.
+    IF p{"brows"} = "mean" THEN
+        SPRITE_KIT.STROKE(FACE, 28, 20 + dy, 33, 18 + dy, Ink(fur$, 0))
+        IF who$ <> "vally" THEN SPRITE_KIT.STROKE(FACE, 17, 18 + dy, 21, 20 + dy, Ink(fur$, 0))
+    ENDIF
+    IF p{"brows"} = "worry" THEN
+        Letters(FACE, 28, 18 + dy, [IIF(fur$ = "ash", "AAA...", "EEE..."), IIF(fur$ = "ash", "..AAAA", "..EEEE")])
+        IF who$ <> "vally" THEN Letters(FACE, 16, 18 + dy, [IIF(fur$ = "ash", "...AAA", "...EEE"), IIF(fur$ = "ash", "AAAA..", "EEEE..")])
+    ENDIF
+    SWITCH p{"mouth"}
+        CASE "calm"
+            Letters(FACE, 20, 31 + dy, IIF(who$ = "vally", ["......e", "e....e.", ".eeee.."], [".e...e.", "..eee.."]))
+        CASE "shout"
+            Letters(FACE, IIF(who$ = "vally", 24, 20), 30 + dy, [".NNNNN.", "NRRRRRN", "NRqqqRN", ".NNNNN."])
+        CASE "smile"
+            Letters(FACE, IIF(who$ = "vally", 24, 20), 30 + dy, ["e.....e", "NNNNNNN", ".NRqRN.", "..NNN.."])
+        CASE "grit"
+            Letters(FACE, IIF(who$ = "vally", 24, 20), 31 + dy, ["EEEEEE", "EwEwwE", "EEEEEE"])
+        CASE "oh"
+            Letters(FACE, IIF(who$ = "vally", 25, 22), 30 + dy, [".NN.", "NRRN", "NRRN", ".NN."])
+        CASE "sad"
+            Letters(FACE, IIF(who$ = "vally", 24, 20), 31 + dy, [".eeee.", "e....e"])
+    ENDSWITCH
+    Tint(FACE, Oval(35, 28.5 + dy, 3, 1.7), "pink", 4)
+    IF who$ = "moehrchen" THEN
+        DIM lens AS ARRAY = Oval(31, 24 + dy, 6, 5.6)
+        Tint(FACE, lens - SPRITE_KIT.CORE(lens), "gold", 0)
+        lens = Oval(18.6, 24 + dy, 4.8, 5.6)
+        Tint(FACE, lens - SPRITE_KIT.CORE(lens), "gold", 0)
+        SPRITE_KIT.DOT(FACE, 23, 23 + dy, Ink("gold", 0), 3)
+        SPRITE_KIT.STROKE(FACE, 36, 23 + dy, 44, 21 + dy, Ink("gold", 0))
+    ENDIF
+    IF who$ = "hasi" ANDALSO (eyes$ = "open" ORELSE eyes$ = "wide") THEN
+        Letters(FACE, 33, 20 + dy, ["kk", "k."])
+        Letters(FACE, 16, 21 + dy, ["k"])
+    ENDIF
+ENDSUB
+
+SUB DrawWeapon(who$, hx, hy, p)
+    IF who$ = "vally" THEN Sabre(hx, hy, p{"turn"}, p{"size"})
+    IF who$ = "hasi" THEN Wand(hx, hy, p{"turn"}, p{"size"}, p{"still"})
+    IF who$ = "moehrchen" THEN Stamp(hx, hy, p{"turn"}, p{"size"}, p{"still"})
+ENDSUB
+
+SUB DrawFist(who$, x, y)
+    DIM w AS MAP = look{who$}
+    DIM r AS ARRAY = Paint(BODY, Oval(x, y, 3.5, 3.3), w{"fur"}, w{"tone"}, 2)
+    SPRITE_KIT.DOT(BODY, x - 2, y + 1, Ink(w{"fur"}, 1), 2)
+    SPRITE_KIT.DOT(BODY, x - 2, y - 1, Ink(w{"fur"}, 1), 2)
+ENDSUB
+
+SUB BattleHead(who$, h, p, crowned AS BOOLEAN)
+    DIM w AS MAP = look{who$}
+    DIM skull AS ARRAY = Either(Oval(31, 21 + h, 14.4, 12.6), Oval(29, 26 + h, 15, 8.6))
+    DIM r AS ARRAY = Paint(BODY, skull, w{"fur"}, w{"tone"}, 3)
+    BattleFace(who$, h, p)
+    IF who$ = "vally" THEN
+        CapOf(who$, Oval(31.5, 19 + h, 15.4, 12.4) * (1 - Oval(28, 40 + h, 32, 21.6)), Oval(28, 40 + h, 34, 26.8), 31.5, 19 + h, 15.4, 12.4, 6)
+        BigStalk(28, 1 + h)
+    ELSE
+        CapOf(who$, Oval(31.5, 19.5 + h, 15.4, 13) * (1 - Oval(26.6, 31 + h, 14.4, 14.2)) * Box(0, 0, 63, 28 + h), Oval(27, 31.5 + h, 18.4, 19), 31.5, 19.5 + h, 15.4, 13, IIF(who$ = "hasi", 5, 10))
+        IF who$ = "hasi" ANDALSO crowned THEN BigCrown(26, 1 + h)
+    ENDIF
+ENDSUB
+
+SUB BattleScarf(who$, b, p)
+    DIM w AS MAP = look{who$}
+    DIM sx AS INTEGER = p{"scarf"}[0]
+    DIM sy AS INTEGER = p{"scarf"}[1]
+    DIM flag AS ARRAY = Limb([[40, 36 + b, 3], [48, 34 + b, 3.6], [51, 43 + b, 3.6], [57 + sx, 39 + b + sy, 3.4]])
+    DIM r AS ARRAY = Paint(CLOTHES, flag, w{"scarf"}, w{"scarf_tone"}, 2)
+    Tint(CLOTHES, r * SPRITE_KIT.EVERYX(4), w{"scarf"}, 2)
+    Letters(CLOTHES, 57 + sx, 36 + b + sy, IIF(who$ = "hasi", ["xxx..", "xllxx", "xlllx", "xxxx.", "xllLx", "xLLx.", "xxxxx", ".xLLx", "..xx."], ["KKK..", "KQQKK", "KQQPK", "KKKK.", "KQQPK", "KQPK.", "KKKKK", ".KPPK", "..KK."]))
+ENDSUB
+
+SUB DrawBattle(who$, p)
+    DIM w AS MAP = look{who$}
+    DIM b AS INTEGER = p{"bob"}
+    DIM h AS INTEGER = p{"head"}
+    DIM a AS ARRAY = p{"arm_a"}
+    DIM n AS ARRAY = p{"arm_b"}
+    DIM feet AS ARRAY = p{"feet"}
+    DIM hold$ AS STRING = p{"hold"}
+    DIM r AS ARRAY
+    SPRITE_KIT.ASIDE()
+    SPRITE_KIT.ASIDE()
+    BattleEar(who$, FALSE, h, p{"ear_a"})
+    BattleEar(who$, TRUE, h, p{"ear_b"})
+    SPRITE_KIT.BACK(p{"side"}, 0)
+    IF hold$ = "back" THEN DrawWeapon(who$, a[2], a[3] + b, p)
+    r = Paint(BODY, Oval(46, 47 + b, 4.4, 4.2), w{"fur"}, w{"tone"} + 1, 2)
+    BattleLeg(who$, 28, feet[0], feet[1], FALSE)
+    BattleLeg(who$, 38, feet[2], feet[3], TRUE)
+    IF who$ <> "vally" THEN BattleScarf(who$, b, p)
+    r = Paint(BODY, Oval(33, 46 + b, 10, 6), w{"fur"}, w{"tone"}, 3)
+    IF hold$ = "mid" ORELSE hold$ = "back" THEN BattleArm(who$, [27, 38 + b], [a[0], a[1] + b], [a[2], a[3] + b], FALSE)
+    DIM trunk AS ARRAY = SPRITE_KIT.SHAPE([[25, 34 + b], [40, 34 + b], [43, 40 + b], [44.4, 48 + b], [22, 48 + b], [23, 40 + b]], TRUE) * Box(0, 0, 63, 48 + b)
+    r = Paint(CLOTHES, trunk, w{"wool"}, w{"wool_tone"}, 3)
+    IF who$ = "vally" THEN
+        Letters(CLOTHES, 25, 38 + b, ["....t....", "...tlL...", "..tllLL..", "...llL...", "..tllLL..", ".tlllLLL.", "tllllLLLL"])
+        Tint(CLOTHES, trunk * Box(0, 45 + b, 63, 47 + b), "wood", 1)
+        Tint(CLOTHES, r * Box(0, 45 + b, 63, 45 + b), "wood", 3)
+        Letters(CLOTHES, 26, 44 + b, [".ooooo.", "oyyggGo", "oyUUUGo", "ogGGGGo", ".ooooo."])
+        r = Paint(CLOTHES, Limb([[24, 34 + b, 3], [32, 37.6 + b, 3], [41, 34 + b, 3]]), "red", 2, 2)
+    ELSE
+        Tint(CLOTHES, r * Box(0, 46 + b, 63, 47 + b) * SPRITE_KIT.EVERYX(2), w{"wool"}, 1)
+        r = Paint(CLOTHES, Limb([[23, 34 + b, 3.4], [32, 38 + b, 3.4], [42, 34 + b, 3.4]]), w{"scarf"}, w{"scarf_tone"}, 2)
+        IF who$ = "moehrchen" THEN Tint(CLOTHES, r * SPRITE_KIT.EVERYX(4), w{"scarf"}, 2)
+    ENDIF
+    IF hold$ = "mid" THEN DrawWeapon(who$, a[2], a[3] + b, p)
+    IF who$ = "moehrchen" ANDALSO p{"book"} = "arm" THEN Letters(GEAR, n[2] - 5, n[3] - 5 + b, ["TTTTTTTTTTTTT.", "ThiiiiiihhhHTT", "ThihhhhhhhhHvT", "ThihgggggghHvT", "ThihhhhhhhhHVT", "ThihhgggghhHvT", "ThihhhhhhhhHvT", "ThhhhhhhhhhHVT", "THHHHHHHHHHHvT", "TTTTTTTTTTTTTT"])
+    IF hold$ = "mid" ORELSE hold$ = "back" THEN DrawFist(who$, a[2], a[3] + b)
+    IF p{"near"} = "mid" THEN BattleArm(who$, [40, 38 + b], [n[0], n[1] + b], [n[2], n[3] + b], TRUE)
+    SPRITE_KIT.ASIDE()
+    BattleHead(who$, h, p, NOT MAP.EXISTS(p, "bare"))
+    SPRITE_KIT.BACK(p{"side"}, 0)
+    IF hold$ = "front" THEN
+        BattleArm(who$, [27, 38 + b], [a[0], a[1] + b], [a[2], a[3] + b], FALSE)
+        DrawWeapon(who$, a[2], a[3] + b, p)
+        DrawFist(who$, a[2], a[3] + b)
+    ENDIF
+    IF p{"near"} = "front" THEN BattleArm(who$, [40, 38 + b], [n[0], n[1] + b], [n[2], n[3] + b], TRUE)
+    SPRITE_KIT.BACK(p{"dx"}, 0, p{"lean"}, 57)
+ENDSUB
+
+' Flat on her tummy with the head on the ground; up lifts the head a little.
+SUB DrawFallen(who$, up)
+    DIM w AS MAP = look{who$}
+    DIM p AS MAP = Stand()
+    DIM r AS ARRAY
+    DIM drop_a AS DOUBLE = IIF(who$ = "vally", -5, IIF(who$ = "moehrchen", -4.6, -1))
+    p{"eyes"} = "shut"
+    p{"brows"} = "worry"
+    p{"mouth"} = "sad"
+    SPRITE_KIT.ASIDE()
+    BattleEar(who$, FALSE, 23 - up, [-1.5, IIF(who$ = "vally", -1, 0) - up])
+    SPRITE_KIT.BACK(-6, 0)
+    r = Paint(BODY, Oval(52, 43.5, 4, 3.8), w{"fur"}, w{"tone"} + 1, 2)
+    r = Paint(BODY, Oval(48, 50, 9.6, 7.6), w{"fur"}, w{"tone"}, 3)
+    BattleLeg(who$, 50, 56, 0, FALSE)
+    BattleLeg(who$, 50, 54, 0, TRUE)
+    r = Paint(CLOTHES, SPRITE_KIT.SHAPE([[26, 46], [36, 42], [46, 42], [51, 46], [52, 55], [48, 58], [26, 58]], TRUE), w{"wool"}, w{"wool_tone"}, 3)
+    IF who$ = "vally" THEN
+        Tint(CLOTHES, r * SPRITE_KIT.SHAPE([[46, 40], [49, 40], [53, 59], [49, 59]], FALSE), "wood", 1)
+    ELSE
+        Tint(CLOTHES, r * Box(49, 0, 50, 63), w{"wool"}, 1)
+        r = Paint(CLOTHES, Limb([[36, 47, 3.2], [44, 52, 3.4], [48, 56, 3.2]]) * Box(0, 0, 63, 59), w{"scarf"}, w{"scarf_tone"}, 2)
+        Tint(CLOTHES, r * SPRITE_KIT.EVERYX(4), w{"scarf"}, 2)
+    ENDIF
+    SPRITE_KIT.ASIDE()
+    BattleEar(who$, TRUE, 23 - up, [0, drop_a + up])
+    BattleHead(who$, 23 - up, p, FALSE)
+    SPRITE_KIT.BACK(-6, 0)
+    r = Paint(CLOTHES, Limb([[36, 55, 3.4], [28, 57, 3.2], [22, 56, 3.2]]) * Box(0, 0, 63, 59), w{"wool"}, w{"wool_tone"}, 2)
+    r = Paint(BODY, Oval(18, 56, 3.6, 3), w{"fur"}, w{"tone"}, 1)
+ENDSUB
+
+' ---- the poses of a fight ----
+
+CONST BATTLE_CLIPS = "ready attack cast guard hurt down victory item"
+' How many frames a clip has, its speed, how long each frame stays, does it loop.
+DIM battle_plan AS MAP = { _
+    "ready": [4, 5, [2, 1, 2, 1], TRUE], "attack": [6, 10, [1, 1, 1, 1, 1, 1], FALSE], "cast": [5, 10, [2, 2, 2, 2, 2], FALSE], "guard": [3, 4, [2, 1, 1], TRUE], _
+    "hurt": [2, 10, [3, 1], FALSE], "down": [4, 10, [1, 2, 1, 1], FALSE], "victory": [4, 8, [2, 1, 3, 1], TRUE], "item": [4, 10, [2, 2, 3, 1], FALSE]}
+
+' What a pose changes on the standing figure, for every clip a list of frames.
+DIM moves AS MAP = {}
+moves{"vally"} = { _
+    "ready": [{}, {"head": 1, "ear_a": [0, -1], "ear_b": [0, -1], "turn": 2}, _
+        {"bob": 1, "head": 1, "ear_a": [1, 0], "ear_b": [1, 0], "turn": 5}, {"bob": 1, "ear_a": [0, 1], "ear_b": [0, 1], "turn": 3}], _
+    "attack": [{"bob": 2, "head": 3, "lean": 0.06, "hold": "front", "arm_a": [20, 44, 28, 41], "turn": 62, "size": 0.9, "feet": [26, 0, 42, 0], "ear_a": [-2, 0], "ear_b": [-3, -2], "mouth": "grit"}, _
+        {"bob": 4, "head": 5, "lean": 0.12, "hold": "front", "arm_a": [22, 46, 34, 42], "turn": 80, "size": 0.85, "feet": [27, 3, 42, 0], "ear_a": [-4, -2], "ear_b": [-5, -4], "eyes": "half", "mouth": "grit"}, _
+        {"bob": 2, "head": 1, "dx": 3, "lean": -0.12, "hold": "front", "arm_a": [20, 38, 18, 41], "turn": -128, "size": 0.62, "feet": [22, 0, 45, 1], "arm_b": [51, 40, 52, 46], "ear_a": [4, -9], "ear_b": [4, -17], "mouth": "shout"}, _
+        {"bob": 4, "head": 4, "dx": 2, "lean": -0.12, "hold": "front", "arm_a": [21, 44, 25, 46], "turn": -112, "size": 0.72, "feet": [21, 0, 45, 0], "arm_b": [51, 40, 54, 44], "ear_a": [3, -7], "ear_b": [4, -14], "mouth": "shout"}, _
+        {"bob": 4, "head": 5, "lean": -0.1, "hold": "front", "arm_a": [21, 45, 26, 47], "turn": -106, "size": 0.75, "feet": [21, 0, 45, 0], "arm_b": [51, 42, 52, 46], "ear_a": [0, 1], "ear_b": [2, -5], "mouth": "grit"}, _
+        {"bob": 3, "head": 4, "lean": -0.08, "hold": "front", "arm_a": [21, 45, 26, 46], "turn": -100, "size": 0.75, "feet": [21, 0, 45, 0], "arm_b": [50, 42, 48, 47], "ear_a": [0, 2], "ear_b": [0, 1]}], _
+    "cast": [{"bob": 3, "head": 4, "arm_a": [19, 44, 15, 45], "turn": 14, "size": 0.9, "hold": "front", "eyes": "shut", "ear_a": [0, 1], "ear_b": [0, 1], "arm_b": [48, 46, 40, 43]}, _
+        {"bob": 1, "head": 2, "lean": 0.04, "arm_a": [15, 38, 12, 30], "turn": 2, "size": 0.75, "hold": "front", "eyes": "open", "ear_a": [0, -2], "ear_b": [0, -3], "mouth": "grit"}, _
+        {"head": 0, "lean": 0.05, "arm_a": [14, 32, 13, 24], "turn": 4, "size": 0.62, "hold": "front", "ear_a": [1, -6], "ear_b": [2, -9], "mouth": "smile", "feet": [24, 0, 42, 0]}, _
+        {"bob": 2, "head": 2, "dx": 3, "lean": -0.12, "arm_a": [21, 40, 27, 41], "turn": -84, "size": 0.72, "hold": "front", "feet": [21, 0, 45, 0], "arm_b": [51, 38, 53, 43], "ear_a": [3, -8], "ear_b": [4, -15], "mouth": "shout"}, _
+        {"bob": 2, "head": 3, "dx": 2, "lean": -0.1, "arm_a": [21, 41, 27, 42], "turn": -88, "size": 0.72, "hold": "front", "feet": [21, 0, 45, 0], "arm_b": [50, 41, 50, 46], "ear_a": [0, 0], "ear_b": [1, -3], "mouth": "smile"}], _
+    "guard": [{"bob": 4, "head": 6, "hold": "front", "arm_a": [18, 50, 10, 48], "turn": 24, "size": 0.95, "near": "front", "arm_b": [36, 46, 21, 33], "feet": [22, 0, 44, 0], "ear_a": [0, -2], "ear_b": [2, -3], "mouth": "grit"}, _
+        {"bob": 5, "head": 6, "hold": "front", "arm_a": [18, 50, 10, 47], "turn": 24, "size": 0.95, "near": "front", "arm_b": [36, 46, 21, 32], "feet": [22, 0, 44, 0], "ear_a": [0, -3], "ear_b": [1, -4], "mouth": "grit"}, _
+        {"bob": 5, "head": 7, "hold": "front", "arm_a": [18, 50, 10, 47], "turn": 25, "size": 0.95, "near": "front", "arm_b": [36, 46, 21, 32], "feet": [22, 0, 44, 0], "ear_a": [0, -4], "ear_b": [0, -5], "mouth": "grit"}], _
+    "hurt": [{"bob": 1, "head": 1, "side": 2, "lean": 0.16, "arm_a": [18, 44, 11, 48], "turn": -50, "size": 0.45, "feet": [22, 4, 41, 0], "eyes": "tight", "brows": "worry", "mouth": "oh", "ear_a": [-1, -7], "ear_b": [-9, -12], "arm_b": [50, 38, 52, 34]}, _
+        {"bob": 4, "head": 6, "lean": -0.04, "arm_a": [18, 42, 12, 37], "turn": 176, "size": 0.56, "eyes": "half", "brows": "worry", "mouth": "sad", "ear_a": [-1, -2], "ear_b": [-3, -4], "arm_b": [48, 46, 38, 46], "feet": [24, 0, 42, 0]}], _
+    "down": [{"bob": 2, "head": 1, "dx": -3, "side": 3, "lean": 0.22, "arm_a": [18, 42, 14, 34], "turn": -30, "size": 0.5, "feet": [23, 6, 41, 0], "eyes": "tight", "brows": "worry", "mouth": "oh", "ear_a": [-2, -8], "ear_b": [-13, -12], "arm_b": [48, 38, 50, 32]}, _
+        {"bob": 9, "head": 13, "side": -3, "lean": -0.05, "hold": "none", "feet": [22, 0, 44, 0], "eyes": "shut", "brows": "worry", "mouth": "sad", "ear_a": [0, -16], "ear_b": [2, -20], "arm_b": [48, 44, 45, 49]}, {}, {}], _
+    "victory": [{"bob": 3, "head": 5, "arm_a": [17, 44, 12, 44], "turn": 12, "size": 0.9, "hold": "front", "eyes": "glad", "brows": "none", "mouth": "smile", "ear_a": [0, -1], "ear_b": [1, -2]}, _
+        {"bob": 1, "head": 1, "arm_a": [15, 34, 12, 26], "turn": 6, "size": 0.65, "hold": "front", "eyes": "glad", "brows": "none", "mouth": "smile", "ear_a": [0, 2], "ear_b": [0, 2], "near": "front", "arm_b": [51, 36, 50, 28], "feet": [25, 2, 40, 2]}, _
+        {"bob": 0, "head": 0, "arm_a": [14, 32, 13, 23], "turn": 10, "size": 0.6, "hold": "front", "eyes": "glad", "brows": "none", "mouth": "smile", "ear_a": [2, -8], "ear_b": [3, -12], "near": "front", "arm_b": [52, 32, 50, 22], "feet": [26, 6, 42, 4]}, _
+        {"bob": 2, "head": 2, "arm_a": [15, 34, 13, 26], "turn": 0, "size": 0.68, "hold": "front", "eyes": "glad", "brows": "none", "mouth": "smile", "ear_a": [1, -5], "ear_b": [2, -8], "near": "front", "arm_b": [51, 36, 50, 28]}], _
+    "item": [{"bob": 2, "head": 3, "turn": 6, "arm_b": [51, 44, 46, 49], "eyes": "half", "brows": "none", "ear_a": [0, -1], "ear_b": [0, -1]}, _
+        {"bob": 1, "head": 2, "turn": 8, "near": "front", "arm_b": [52, 42, 50, 34], "brows": "none", "ear_a": [0, -2], "ear_b": [1, -2]}, _
+        {"head": 0, "turn": 4, "near": "front", "arm_b": [53, 34, 49, 23], "eyes": "glad", "brows": "none", "mouth": "smile", "ear_a": [1, -4], "ear_b": [2, -4]}, _
+        {"bob": 1, "head": 1, "turn": 3, "near": "front", "arm_b": [53, 35, 49, 24], "eyes": "glad", "brows": "none", "mouth": "smile", "ear_a": [0, 0], "ear_b": [0, 1]}]}
+moves{"moehrchen"} = { _
+    "ready": [{}, {"head": 1, "ear_a": [0, -1], "ear_b": [0, -1], "scarf": [0, 1], "still": FALSE}, _
+        {"bob": 1, "head": 1, "ear_a": [1, 0], "ear_b": [1, 0], "scarf": [0, -1], "still": FALSE}, {"bob": 1, "ear_a": [0, 1], "ear_b": [0, 1], "scarf": [0, -2], "still": FALSE}], _
+    "attack": [{"bob": 3, "head": 4, "lean": 0.05, "hold": "front", "dx": 1, "scarf": [-2, 1], "arm_a": [18, 45, 15, 40], "turn": 20, "size": 0.95, "still": FALSE, "ear_a": [-1, 0], "ear_b": [-2, 0], "eyes": "half"}, _
+        {"bob": 0, "head": 1, "lean": 0.14, "hold": "front", "side": 3, "arm_a": [10, 32, 12, 17], "turn": 30, "size": 0.95, "still": FALSE, "arm_b": [50, 42, 45, 46], "feet": [23, 5, 42, 0], "ear_a": [-3, -2], "ear_b": [-6, -6], "scarf": [-3, 4], "mouth": "grit"}, _
+        {"bob": 4, "head": 5, "lean": -0.1, "hold": "front", "arm_a": [18, 44, 14, 42], "still": FALSE, "arm_b": [51, 40, 50, 44], "feet": [27, 0, 45, 1], "ear_a": [3, -10], "ear_b": [4, -20], "scarf": [0, -7], "mouth": "shout", "eyes": "tight"}, _
+        {"bob": 5, "head": 7, "lean": -0.1, "hold": "front", "arm_a": [18, 46, 14, 41], "still": FALSE, "arm_b": [51, 41, 50, 45], "feet": [27, 0, 45, 0], "ear_a": [2, -8], "ear_b": [3, -16], "scarf": [0, -5], "mouth": "shout", "eyes": "tight"}, _
+        {"bob": 4, "head": 6, "lean": -0.08, "hold": "front", "arm_a": [18, 46, 14, 42], "still": FALSE, "arm_b": [51, 41, 50, 45], "feet": [27, 0, 45, 0], "ear_a": [0, 0], "ear_b": [1, -4], "scarf": [0, 1], "mouth": "grit"}, _
+        {"bob": 3, "head": 5, "lean": -0.06, "hold": "front", "arm_a": [18, 45, 14, 43], "still": FALSE, "arm_b": [50, 42, 47, 45], "feet": [27, 0, 45, 0], "ear_a": [0, 1], "ear_b": [0, 1], "scarf": [0, 2]}], _
+    "cast": [{"bob": 2, "head": 3, "hold": "none", "book": "none", "near": "front", "arm_b": [46, 48, 34, 49], "eyes": "shut", "brows": "none", "ear_a": [0, 0], "ear_b": [0, 0]}, _
+        {"bob": 1, "head": 2, "hold": "none", "book": "none", "near": "front", "arm_b": [46, 48, 34, 49], "eyes": "half", "ear_a": [0, -2], "ear_b": [0, -3], "scarf": [0, -2]}, _
+        {"head": 0, "lean": 0.05, "hold": "none", "book": "none", "near": "front", "arm_b": [46, 48, 34, 49], "ear_a": [1, -6], "ear_b": [2, -9], "scarf": [0, -5], "mouth": "grit"}, _
+        {"bob": 3, "head": 4, "lean": -0.05, "hold": "none", "book": "none", "near": "front", "arm_b": [46, 48, 34, 49], "ear_a": [2, -7], "ear_b": [3, -12], "scarf": [0, -6], "mouth": "shout"}, _
+        {"bob": 2, "head": 3, "hold": "none", "book": "none", "near": "front", "arm_b": [46, 48, 34, 49], "ear_a": [0, 0], "ear_b": [0, -1], "scarf": [0, 1], "mouth": "smile"}], _
+    "guard": [{"bob": 4, "head": 5, "side": 3, "hold": "none", "book": "none", "feet": [25, 0, 44, 0], "ear_a": [0, -2], "ear_b": [-1, -3], "scarf": [0, 0], "arm_b": [47, 50, 36, 47]}, _
+        {"bob": 5, "head": 6, "side": 3, "hold": "none", "book": "none", "feet": [25, 0, 44, 0], "ear_a": [0, -3], "ear_b": [-1, -4], "scarf": [0, 1], "arm_b": [47, 50, 36, 47]}, _
+        {"bob": 5, "head": 7, "side": 3, "hold": "none", "book": "none", "feet": [25, 0, 44, 0], "ear_a": [0, -4], "ear_b": [-1, -5], "scarf": [0, 2], "arm_b": [47, 50, 36, 47], "eyes": "half"}], _
+    "hurt": [{"bob": 1, "head": 1, "side": 2, "lean": 0.16, "arm_a": [18, 44, 14, 42], "turn": -28, "size": 0.85, "still": FALSE, "feet": [22, 4, 41, 0], "eyes": "tight", "brows": "worry", "mouth": "oh", "ear_a": [-1, -7], "ear_b": [-7, -12], "scarf": [-5, -4], "near": "front", "arm_b": [48, 42, 42, 43]}, _
+        {"bob": 4, "head": 6, "lean": -0.02, "arm_a": [18, 44, 14, 38], "still": FALSE, "eyes": "half", "brows": "worry", "mouth": "sad", "ear_a": [-1, -2], "ear_b": [-2, -4], "scarf": [0, 4], "feet": [27, 0, 43, 0]}], _
+    "down": [{"bob": 2, "head": 1, "dx": -3, "side": 3, "lean": 0.22, "arm_a": [18, 42, 14, 34], "hold": "none", "still": FALSE, "feet": [23, 6, 41, 0], "eyes": "tight", "brows": "worry", "mouth": "oh", "ear_a": [-2, -8], "ear_b": [-9, -12], "scarf": [-7, -3], "arm_b": [48, 38, 48, 32], "book": "none"}, _
+        {"bob": 9, "head": 13, "side": -3, "lean": -0.05, "hold": "none", "book": "none", "feet": [22, 0, 44, 0], "eyes": "shut", "brows": "worry", "mouth": "sad", "ear_a": [0, -16], "ear_b": [2, -20], "scarf": [0, -4], "arm_b": [48, 44, 45, 49]}, {}, {}], _
+    "victory": [{"bob": 3, "head": 5, "arm_a": [17, 44, 14, 38], "still": FALSE, "eyes": "glad", "brows": "none", "mouth": "smile", "ear_a": [0, -1], "ear_b": [1, -2], "scarf": [0, 1]}, _
+        {"bob": 1, "head": 1, "arm_a": [15, 34, 12, 26], "turn": 0, "size": 0.9, "hold": "front", "still": FALSE, "eyes": "glad", "brows": "none", "mouth": "smile", "ear_a": [0, 1], "ear_b": [0, 1], "scarf": [0, -2], "feet": [25, 2, 40, 2]}, _
+        {"arm_a": [14, 30, 12, 17], "turn": 0, "size": 0.9, "hold": "front", "still": FALSE, "eyes": "glad", "brows": "none", "mouth": "smile", "ear_a": [2, -8], "ear_b": [3, -12], "scarf": [0, -6], "feet": [26, 6, 42, 4]}, _
+        {"bob": 2, "head": 2, "arm_a": [15, 34, 12, 24], "turn": 0, "size": 0.9, "hold": "front", "still": FALSE, "eyes": "glad", "brows": "none", "mouth": "smile", "ear_a": [1, -5], "ear_b": [2, -8], "scarf": [0, -3]}], _
+    "item": [{"bob": 2, "head": 3, "still": FALSE, "book": "none", "arm_b": [51, 44, 46, 49], "eyes": "half", "brows": "none", "ear_a": [0, -1], "ear_b": [0, -1], "scarf": [0, 1]}, _
+        {"bob": 1, "head": 2, "still": FALSE, "book": "none", "near": "front", "arm_b": [52, 42, 50, 34], "brows": "none", "ear_a": [0, -2], "ear_b": [1, -2], "scarf": [0, 0]}, _
+        {"still": FALSE, "book": "none", "near": "front", "arm_b": [53, 34, 49, 23], "eyes": "glad", "brows": "none", "mouth": "smile", "ear_a": [1, -4], "ear_b": [2, -4], "scarf": [0, -3]}, _
+        {"bob": 1, "head": 1, "still": FALSE, "book": "none", "near": "front", "arm_b": [53, 35, 49, 24], "eyes": "glad", "brows": "none", "mouth": "smile", "ear_a": [0, 0], "ear_b": [0, 1], "scarf": [0, 0]}]}
+moves{"hasi"} = { _
+    "ready": [{}, {"head": 1, "ear_a": [0, -1], "ear_b": [0, -1], "scarf": [0, 1], "still": FALSE, "turn": 2}, _
+        {"bob": 1, "head": 1, "ear_a": [1, 0], "ear_b": [1, 0], "scarf": [0, -1], "still": FALSE, "turn": 4}, {"bob": 1, "ear_a": [0, 1], "ear_b": [0, 1], "scarf": [0, -2], "turn": 2}], _
+    "attack": [{"bob": 2, "head": 3, "lean": 0.05, "hold": "front", "arm_a": [20, 44, 24, 42], "turn": 48, "size": 1, "still": FALSE, "feet": [25, 0, 42, 0], "ear_a": [-2, 0], "ear_b": [-2, -1], "eyes": "half", "scarf": [-1, 2]}, _
+        {"bob": 3, "head": 4, "lean": 0.12, "hold": "front", "arm_a": [22, 44, 33, 38], "turn": 62, "size": 0.9, "still": FALSE, "feet": [26, 3, 42, 0], "ear_a": [-3, -1], "ear_b": [-8, -4], "scarf": [-4, 4], "mouth": "grit"}, _
+        {"bob": 1, "head": 1, "dx": 3, "lean": -0.12, "hold": "front", "arm_a": [20, 40, 20, 44], "turn": -92, "size": 0.45, "still": FALSE, "feet": [22, 0, 45, 1], "arm_b": [51, 40, 52, 46], "ear_a": [4, -9], "ear_b": [4, -17], "scarf": [0, -7], "mouth": "shout"}, _
+        {"bob": 3, "head": 3, "dx": 2, "lean": -0.12, "hold": "front", "arm_a": [21, 44, 23, 47], "turn": -100, "size": 0.6, "still": FALSE, "feet": [21, 0, 45, 0], "arm_b": [51, 40, 53, 44], "ear_a": [3, -7], "ear_b": [4, -13], "scarf": [0, -5], "mouth": "shout"}, _
+        {"bob": 3, "head": 4, "lean": -0.1, "hold": "front", "arm_a": [21, 45, 23, 47], "turn": -96, "size": 0.62, "still": FALSE, "feet": [21, 0, 45, 0], "arm_b": [51, 42, 52, 46], "ear_a": [0, 0], "ear_b": [2, -4], "scarf": [0, 1], "mouth": "smile"}, _
+        {"bob": 2, "head": 3, "lean": -0.08, "hold": "front", "arm_a": [21, 45, 23, 46], "turn": -92, "size": 0.62, "still": FALSE, "feet": [21, 0, 45, 0], "arm_b": [50, 42, 48, 47], "ear_a": [0, 1], "ear_b": [0, 1], "scarf": [0, 2]}], _
+    "cast": [{"bob": 3, "head": 4, "hold": "front", "arm_a": [19, 46, 20, 47], "turn": 8, "size": 0.7, "still": FALSE, "near": "front", "arm_b": [40, 50, 24, 48], "eyes": "shut", "brows": "none", "ear_a": [0, 1], "ear_b": [0, 1]}, _
+        {"bob": 1, "head": 2, "hold": "front", "arm_a": [16, 42, 15, 38], "turn": 4, "size": 0.9, "still": FALSE, "near": "front", "arm_b": [40, 48, 26, 44], "eyes": "shut", "brows": "none", "ear_a": [0, -3], "ear_b": [0, -5], "scarf": [0, -4]}, _
+        {"hold": "front", "lean": 0.04, "arm_a": [15, 34, 15, 28], "turn": 6, "size": 0.85, "still": FALSE, "arm_b": [51, 42, 50, 46], "eyes": "open", "brows": "mean", "ear_a": [1, -8], "ear_b": [-1, -13], "scarf": [0, -7], "mouth": "grit"}, _
+        {"bob": 2, "head": 2, "dx": 3, "lean": -0.1, "hold": "front", "arm_a": [19, 41, 22, 42], "turn": -78, "size": 0.55, "still": FALSE, "feet": [21, 0, 45, 0], "arm_b": [51, 38, 52, 42], "ear_a": [3, -8], "ear_b": [4, -14], "scarf": [0, -6], "mouth": "shout"}, _
+        {"bob": 2, "head": 3, "lean": -0.08, "hold": "front", "arm_a": [19, 42, 22, 43], "turn": -80, "size": 0.55, "still": FALSE, "feet": [21, 0, 45, 0], "arm_b": [50, 41, 50, 46], "ear_a": [0, 0], "ear_b": [1, -3], "scarf": [0, 1], "brows": "none", "mouth": "smile"}], _
+    "guard": [{"bob": 4, "head": 5, "side": 2, "hold": "front", "arm_a": [20, 48, 20, 48], "turn": 4, "size": 0.8, "still": FALSE, "near": "front", "arm_b": [40, 50, 25, 51], "feet": [24, 0, 44, 0], "ear_a": [0, -2], "ear_b": [0, -3]}, _
+        {"bob": 5, "head": 6, "side": 2, "hold": "front", "arm_a": [20, 48, 20, 47], "turn": 4, "size": 0.8, "still": FALSE, "near": "front", "arm_b": [40, 50, 25, 50], "feet": [24, 0, 44, 0], "ear_a": [0, -3], "ear_b": [0, -4], "scarf": [0, 1]}, _
+        {"bob": 5, "head": 7, "side": 2, "hold": "front", "arm_a": [20, 48, 20, 47], "turn": 5, "size": 0.8, "still": FALSE, "near": "front", "arm_b": [40, 50, 25, 50], "feet": [24, 0, 44, 0], "ear_a": [0, -4], "ear_b": [0, -5], "scarf": [0, 2], "eyes": "half"}], _
+    "hurt": [{"bob": 1, "head": 1, "side": 2, "lean": 0.16, "arm_a": [18, 44, 14, 46], "turn": -30, "size": 0.45, "still": FALSE, "feet": [22, 4, 41, 0], "eyes": "tight", "brows": "worry", "mouth": "oh", "ear_a": [-1, -7], "ear_b": [-10, -12], "scarf": [-5, -4], "arm_b": [50, 38, 50, 34]}, _
+        {"bob": 4, "head": 6, "lean": -0.02, "arm_a": [18, 44, 12, 43], "turn": 4, "size": 0.85, "still": FALSE, "eyes": "half", "brows": "worry", "mouth": "sad", "ear_a": [-1, -3], "ear_b": [-3, -5], "scarf": [0, 4], "arm_b": [48, 46, 38, 46], "feet": [24, 0, 42, 0]}], _
+    "down": [{"bob": 2, "head": 1, "dx": -4, "side": 3, "lean": 0.22, "arm_a": [18, 42, 14, 34], "hold": "none", "still": FALSE, "feet": [23, 6, 41, 0], "eyes": "tight", "brows": "worry", "mouth": "oh", "ear_a": [-2, -8], "ear_b": [-13, -12], "scarf": [-7, -3], "arm_b": [48, 38, 48, 32]}, _
+        {"bare": TRUE, "bob": 9, "head": 13, "side": -3, "lean": -0.05, "hold": "none", "feet": [22, 0, 44, 0], "eyes": "shut", "brows": "worry", "mouth": "sad", "ear_a": [0, -16], "ear_b": [2, -20], "scarf": [0, -4], "arm_b": [48, 44, 45, 49]}, {}, {}], _
+    "victory": [{"bob": 3, "head": 5, "arm_a": [17, 44, 14, 42], "turn": 0, "size": 0.9, "still": FALSE, "eyes": "glad", "brows": "none", "mouth": "smile", "ear_a": [0, -1], "ear_b": [1, -2], "scarf": [0, 1]}, _
+        {"bob": 1, "head": 1, "arm_a": [15, 38, 14, 34], "turn": 4, "size": 0.9, "hold": "front", "still": FALSE, "eyes": "glad", "brows": "none", "mouth": "smile", "ear_a": [0, 1], "ear_b": [0, 1], "scarf": [0, -2], "near": "front", "arm_b": [51, 36, 50, 28], "feet": [25, 2, 40, 2]}, _
+        {"arm_a": [15, 34, 14, 28], "turn": 10, "size": 0.9, "hold": "front", "still": FALSE, "eyes": "glad", "brows": "none", "mouth": "smile", "ear_a": [2, -8], "ear_b": [3, -12], "scarf": [0, -6], "near": "front", "arm_b": [52, 32, 50, 22], "feet": [26, 6, 42, 4]}, _
+        {"bob": 2, "head": 2, "arm_a": [15, 38, 14, 32], "turn": -4, "size": 0.9, "hold": "front", "still": FALSE, "eyes": "glad", "brows": "none", "mouth": "smile", "ear_a": [1, -5], "ear_b": [2, -8], "scarf": [0, -3], "near": "front", "arm_b": [51, 36, 50, 28]}], _
+    "item": [{"bob": 2, "head": 3, "still": FALSE, "arm_b": [51, 44, 46, 49], "eyes": "half", "brows": "none", "ear_a": [0, -1], "ear_b": [0, -1], "scarf": [0, 1]}, _
+        {"bob": 1, "head": 2, "still": FALSE, "near": "front", "arm_b": [52, 42, 50, 34], "brows": "none", "ear_a": [0, -2], "ear_b": [1, -2], "scarf": [0, 0]}, _
+        {"still": FALSE, "near": "front", "arm_b": [53, 34, 49, 23], "eyes": "glad", "brows": "none", "mouth": "smile", "ear_a": [1, -4], "ear_b": [2, -4], "scarf": [0, -3]}, _
+        {"bob": 1, "head": 1, "still": FALSE, "near": "front", "arm_b": [53, 35, 49, 24], "eyes": "glad", "brows": "none", "mouth": "smile", "ear_a": [0, 0], "ear_b": [0, 1], "scarf": [0, 0]}]}
+
+' Light, dust and flying things of a frame, over the figure.
+SUB FightTrim(who$, clip$, f)
+    DIM k AS INTEGER
+    DIM r AS ARRAY
+    SWITCH clip$
+        CASE "ready"
+            IF who$ = "vally" ANDALSO f > 0 THEN Glint([0, 6, 5, 5][f], [0, 28, 20, 11][f], [0, 1, 2, 1][f])
+            IF who$ = "hasi" ANDALSO f > 0 ANDALSO f < 3 THEN Glint([0, 3, 17][f], [0, 24, 9][f], 1)
+            IF who$ = "moehrchen" ANDALSO f = 2 THEN Glint(34, 21, 1)
+        CASE "attack"
+            IF who$ = "vally" THEN
+                IF f = 1 THEN Glint(56, 38, 2)
+                IF f = 2 THEN Trace(33, 33, 32, 30, -80, -215, 11, "blue")
+                IF f = 3 THEN Trace(33, 34, 32, 25, -150, -245, 7, "blue")
+                IF f = 3 THEN Puff(48, 57, 3)
+                IF f = 4 THEN Tint(GEAR, Sickle(33, 34, 32, 25, -195, -250, 3), "ash", 5)
+                IF f = 4 THEN Puff(53, 57, 2)
+                IF f = 5 THEN Glint(8, 53, 1)
+            ENDIF
+            IF who$ = "hasi" THEN
+                IF f = 1 THEN Glint(48, 12, 1)
+                IF f = 2 THEN Trace(33, 36, 32, 32, -75, -190, 9, "gold")
+
+                IF f = 3 THEN
+                    Trace(33, 36, 32, 26, -160, -215, 5, "pink")
+                    LittleStar(5, 30)
+                    Glint(17, 14, 1)
+                    Glint(5, 57, 1)
+                ENDIF
+                IF f = 4 THEN Glint(4, 36, 2)
+                IF f = 4 THEN Glint(14, 28, 1)
+                IF f = 5 THEN Glint(8, 34, 1)
+            ENDIF
+            IF who$ = "moehrchen" THEN
+                IF f = 2 THEN Trace(38, 40, 36, 38, -100, -170, 9, "pink")
+                IF f = 3 THEN
+                    FOR k = 0 TO 4
+                        SPRITE_KIT.STROKE(GEAR, [1, 1, 5, 21, 24][k], [50, 43, 37, 41, 48][k], [4, 3, 6, 19, 21][k], [52, 46, 40, 44, 50][k], Ink("gold", 5))
+                    NEXT k
+                    Puff(23, 56, 3.4)
+                    Puff(4, 57, 2.4)
+                ENDIF
+                IF f = 4 THEN
+                    Puff(25, 57, 2)
+                    SPRITE_KIT.STROKE(GEAR, 2, 40, 4, 43, Ink("gold", 4))
+                ENDIF
+            ENDIF
+        CASE "cast"
+            IF who$ = "vally" THEN
+                IF f = 1 THEN Glint(13, 10, 1)
+                IF f = 2 THEN
+                    Glint(14, 7, 3)
+                    Letters(GEAR, 3, 14, [".y.", "ywy", ".y."])
+                    Letters(GEAR, 24, 2, ["w"])
+                ENDIF
+                IF f = 3 THEN
+                    Burst(8, 40, 6, "gold")
+                    SPRITE_KIT.STROKE(GEAR, 1, 31, 4, 34, Ink("gold", 5))
+                    SPRITE_KIT.STROKE(GEAR, 1, 50, 4, 47, Ink("gold", 5))
+                    Puff(50, 57, 3)
+                ENDIF
+                IF f = 4 THEN Glint(5, 40, 2)
+            ENDIF
+            IF who$ = "hasi" THEN
+                IF f = 0 THEN
+                    Glint(8, 36, 1)
+                    Glint(33, 33, 1)
+                ENDIF
+                IF f = 1 THEN
+                    Glint(4, 30, 1)
+                    Glint(22, 26, 1)
+                    LittleStar(6, 44)
+                ENDIF
+                IF f = 2 THEN
+                    FOR k = 0 TO 7
+                        SPRITE_KIT.STROKE(GEAR, INT(11 + 9 * COS(k * MATH.PI / 4 + 0.4)), INT(12 + 9 * SIN(k * MATH.PI / 4 + 0.4)), INT(11 + 10 * COS(k * MATH.PI / 4 + 0.4)), INT(12 + 10 * SIN(k * MATH.PI / 4 + 0.4)), Ink("gold", 5))
+                    NEXT k
+                    LittleStar(5, 34)
+                    Glint(20, 31, 1)
+                ENDIF
+                IF f = 3 THEN
+                    LittleStar(4, 26)
+                    LittleStar(5, 54)
+                    Glint(15, 28, 1)
+                    Glint(4, 44, 2)
+                    Glint(17, 57, 1)
+                ENDIF
+                IF f = 4 THEN
+                    Glint(4, 32, 1)
+                    Glint(6, 54, 1)
+                ENDIF
+            ENDIF
+            IF who$ = "moehrchen" THEN CastPapers(f)
+        CASE "guard"
+            IF who$ = "vally" ANDALSO f = 0 THEN Glint(17, 26, 1)
+            IF who$ = "hasi" THEN
+                DIM ball AS ARRAY = Oval(33, 34, 31, 29) * Box(0, 0, 26, 59)
+                DIM rim AS ARRAY = ball - Oval(36, 34, 31, 28) * ball
+                Tint(GEAR, rim, "blue", 5)
+                Tint(GEAR, rim * Slid(rim, -1, 0) * Slid(rim, -2, 0), "blue", 4)
+                Tint(GEAR, rim * Box(0, 14 + f * 2, 63, 28 + f * 2), "ash", 5)
+                Tint(GEAR, rim * Box(0, 50 - f, 63, 51 - f), "ash", 5)
+                Glint([4, 6, 5][f], [22, 46, 17][f], 1)
+                Glint([10, 12, 13][f], [11, 56, 9][f], 1)
+            ENDIF
+            IF who$ = "moehrchen" THEN
+                DIM low AS INTEGER = [0, 1, 1][f]
+                BigLedger(7, 32 + low)
+                DrawFist(who$, 8, 45 + low)
+                DrawFist(who$, 27, 48 + low)
+                IF f = 0 THEN Glint(9, 33, 1)
+            ENDIF
+        CASE "hurt"
+            IF f = 0 THEN
+                Burst(8, 27, 6, IIF(who$ = "vally", "gold", "red"))
+                SPRITE_KIT.STROKE(GEAR, 2, 16, 5, 19, Ink("gold", 5))
+                SPRITE_KIT.STROKE(GEAR, 13, 14, 12, 18, Ink("gold", 5))
+                Puff(46, 57, 2.6)
+            ELSE
+                Tear(IIF(who$ = "vally", 49, 47), 13)
+                Tear(5, 24)
+            ENDIF
+        CASE "down"
+            IF f = 0 THEN
+                IF who$ = "hasi" THEN Wand(17, 28, -50, 0.45, FALSE)
+                IF who$ = "moehrchen" THEN Stamp(11, 22, -40, 0.7, FALSE)
+                Glint(5, 40, 1)
+            ENDIF
+            IF f = 1 THEN Lying(who$, 1)
+            IF f >= 2 THEN Lying(who$, 0)
+            IF f = 2 THEN
+                Puff(4, 57, 2.6)
+                Puff(57, 50, 2.4)
+            ENDIF
+        CASE "victory"
+            IF who$ = "vally" THEN
+                IF f = 2 THEN Glint(17, 6, 2)
+                IF f = 3 THEN Glint(6, 14, 1)
+                IF f = 1 THEN Glint(5, 20, 1)
+            ENDIF
+            IF who$ = "hasi" THEN
+                Glint([4, 5, 24, 3][f], [30, 34, 5, 36][f], 1)
+                Glint([56, 58, 59, 57][f], [8, 13, 18, 24][f], 1)
+                IF f = 2 THEN LittleStar(5, 30)
+                IF f = 3 THEN LittleStar(6, 42)
+            ENDIF
+            IF who$ = "moehrchen" THEN
+                IF f = 1 THEN Sheet(54, 30, 2)
+                IF f = 2 THEN Sheet(50, 2, 1)
+                IF f = 2 THEN Sheet(24, 50, 2)
+                IF f = 3 THEN Sheet(53, 12, 0)
+                IF f = 0 THEN Glint(34, 26, 1)
+            ENDIF
+            IF f = 2 THEN
+                Letters(GEAR, 19, 57, ["..f....", ".f.f..f"])
+                Letters(GEAR, 42, 57, ["....f..", "f..f.f."])
+            ENDIF
+        CASE "item"
+            IF f = 1 THEN Bottle(50, 31)
+            IF f >= 2 THEN Bottle(49, 17 + f)
+            IF f >= 1 THEN DrawGrip(who$, [0, 50, 49, 49][f], [0, 35, 23, 25][f])
+            IF f = 2 THEN
+                Glint(40, 6, 2)
+                Glint(59, 10, 1)
+                Glint(58, 26, 1)
+            ENDIF
+            IF f = 3 THEN Glint(57, 9, 1)
+    ENDSWITCH
+ENDSUB
+
+' The fingers before what the near hand holds up.
+SUB DrawGrip(who$, x, y)
+    DIM w AS MAP = look{who$}
+    DIM r AS ARRAY = Paint(BODY, Limb([[x - 1.6, y, 2.9], [x + 1.6, y, 2.9]]), w{"fur"}, w{"tone"}, 2)
+    SPRITE_KIT.DOT(BODY, x - 1, y - 1, Ink(w{"fur"}, 2), 1, 2)
+    SPRITE_KIT.DOT(BODY, x + 1, y - 1, Ink(w{"fur"}, 2), 1, 2)
+ENDSUB
+
+' She stamps a page of the ledger and the papers fly at the foes.
+SUB CastPapers(f)
+    DIM y AS INTEGER = [42, 41, 40, 43, 42][f]
+    OpenLedger(12, y, f = 1 ORELSE f = 2)
+    DrawFist("moehrchen", 30, y + 5)
+    DIM at AS ARRAY = [[13, 35], [12, 30], [12, 17], [15, 33], [13, 27]][f]
+    BattleArm("moehrchen", [26, 40], [at[0] + 1, at[1] + 9], at, FALSE)
+    Stamp(at[0], at[1], [10, 14, 18, 0, 8][f], 0.8, FALSE)
+    DrawFist("moehrchen", at[0], at[1])
+    IF f = 0 THEN Glint(24, 38, 1)
+    IF f = 2 THEN Glint(23, 33, 2)
+    IF f = 3 THEN
+        Sheet(1, 34, 1)
+        Sheet(2, 50, 2)
+        Sheet(27, 35, 0)
+        SPRITE_KIT.STROKE(GEAR, 3, 45, 7, 46, Ink("gold", 5))
+        SPRITE_KIT.STROKE(GEAR, 27, 45, 24, 47, Ink("gold", 5))
+    ENDIF
+    IF f = 4 THEN
+        Sheet(1, 24, 2)
+        Sheet(3, 42, 0)
+        Sheet(1, 53, 1)
+    ENDIF
+ENDSUB
+
+' What slipped out of her hands, on the ground; up while it still falls.
+SUB Lying(who$, up)
+    IF who$ = "vally" THEN Sabre(31 + up * 5, 56 - up * 6, 92 + up * 24, 0.85 - up * 0.1)
+    IF who$ = "hasi" THEN
+        Wand(37, 56 - up * 9, 88 + up * 25, 0.8, FALSE)
+        BigCrown(1, 49 - up * 14)
+    ENDIF
+    IF who$ = "moehrchen" THEN
+        Stamp(46, 52 - up * 12, 90 + up * 30, 0.8, FALSE)
+    ENDIF
+ENDSUB
+
+FUNC BattleFrame(who$, clip$, f) AS ARRAY
+    DIM p AS MAP = Stand()
+    SPRITE_KIT.WIPE()
+    IF clip$ = "down" ANDALSO f >= 2 THEN
+        DrawFallen(who$, IIF(f = 2, 2, 0))
+    ELSE
+        MAP.MERGE(p, moves{who$}{clip$}[f])
+        DrawBattle(who$, p)
+    ENDIF
+    FightTrim(who$, clip$, f)
+    SPRITE_KIT.TINT(BODY, Box(0, 60, 63, 63), 0)
+    RETURN SPRITE_KIT.LAYERS()
+ENDFUNC
+
+' ---- portraits, 64 x 64 ----
+
+CONST MOODS = "neutral happy angry surprised sad thinking"
+
+SUB PortraitEar(who$, side, swing)
+    DIM w AS MAP = look{who$}
+    DIM way AS ARRAY = []
+    IF who$ = "hasi" THEN way = [[15, 21, 5.6], [24, 9, 8.4], [24, 46, 5.8]]
+    IF who$ = "moehrchen" THEN way = [[15, 20, 5.4], [25, 9, 8.2], [23.6, 52, 6]]
+    IF who$ = "vally" THEN way = [[12, 18, 4.6], [26.4, 2, 7.6], [23.8, 50, 6]]
+    DIM k AS INTEGER
+    DIM outer AS ARRAY = []
+    DIM inside AS ARRAY = []
+    FOR k = 0 TO 2
+        DIM x AS DOUBLE = 31.5 + side * (way[k][0] + swing[0] * k / 2)
+        DIM y AS DOUBLE = way[k][1] + swing[1] * k / 2
+        PUSH(outer, [x, y, way[k][2]])
+        PUSH(inside, [x - side * 1.4, y + 2.4 - k * 1.4, way[k][2] - 3.2])
+    NEXT k
+    DIM m AS ARRAY = Limb(outer)
+    DIM r AS ARRAY = Paint(BODY, m, w{"fur"}, w{"tone"}, 4)
+    DIM pinkish AS ARRAY = Limb(inside) * r
+    Tint(BODY, pinkish, "pink", 3)
+    Tint(BODY, pinkish * (1 - Slid(pinkish, 2, 2)), "pink", 2)
+    Tint(BODY, pinkish * (1 - Slid(pinkish, -1, -1)), "pink", 4)
+    IF who$ = "vally" THEN DarkTip(m, r, 38 + swing[1])
+ENDSUB
+
+
+SUB PortraitFace(who$, mood$)
+    DIM fur$ AS STRING = look{who$}{"fur"}
+    DIM r AS ARRAY
+    DIM glad AS BOOLEAN = mood$ = "happy"
+    DIM eye AS ARRAY = [".kkkkk.", "kkkkkkk", "kwwkkkk", "wwwkkkk", "wwwkkkk", "kkkkkkk", "kkkkkkk", "knnkwwk", "knnnnnk", ".nnnnn."]
+    IF glad THEN eye = [".......", "..kkk..", ".kkkkk.", "kkk.kkk", "kk...kk", "k.....k", ".......", "......."]
+    DIM other AS ARRAY = eye
+    IF mood$ = "angry" THEN
+        eye = [".......", ".....kk", "...kkkk", "kwwkkkk", "wwwkkkk", "kwkkkkk", "kkkkkkk", "kkkkwwk", "knnnnnk", ".nnnnn."]
+        other = [".......", "kk.....", "kkkk...", "kkkkwwk", "kkkwwwk", "kkkkwkk", "kkkkkkk", "kwwkkkk", "knnnnnk", ".nnnnn."]
+    ENDIF
+    IF mood$ = "sad" THEN
+        eye = [".......", "kk.....", "kkkkk..", "kwwkkkk", "wwwwkkk", "wwwwkkk", "kwwkkwk", "knnkwwk", "kccccck", ".bbbbb."]
+        other = [".......", ".....kk", "..kkkkk", "kkwwkkk", "kwwwwkk", "kwwwwkk", "kkwwkwk", "knnkwwk", "kccccck", ".bbbbb."]
+    ENDIF
+    IF mood$ = "surprised" THEN
+        eye = ["..kkk..", ".kwwwk.", "kwwwwwk", "kwkwkwk", "kwkkkwk", "kwkkkwk", "kwkkkwk", "kwwwwwk", ".kwwwk.", "..kkk.."]
+        other = eye
+    ENDIF
+    IF mood$ = "thinking" THEN
+        eye = [".......", "kkkkkkk", "wwkkkkw", "wwkwkkw", "wwkkkkw", "wwwkkww", ".wwwww.", ".......", ".......", "......."]
+        other = eye
+    ENDIF
+    IF who$ = "moehrchen" THEN Tint(FACE, Either(Oval(21, 33.5, 8.2, 8.2), Oval(42, 33.5, 8.2, 8.2)), "ash", 4)
+    Letters(FACE, 39, 29, eye)
+    Tint(FACE, Oval(48, 41, 4.2, 2.6), "pink", IIF(glad, 3, 4))
+    IF glad THEN Letters(FACE, 46, 40, ["q..q.", ".q..q"])
+    IF who$ = "vally" THEN
+        r = Paint(FACE, SPRITE_KIT.SHAPE([[12.5, 25], [30, 25], [30, 32], [25.5, 40.5], [18.5, 41], [12.5, 34]], FALSE), "pink", 3, 4)
+        DIM seam AS ARRAY = SPRITE_KIT.CORE(r)
+        Tint(FACE, (seam - SPRITE_KIT.CORE(seam)) * (SPRITE_KIT.CHECKER(1) + SPRITE_KIT.CHECKER(3) > 0), "pink", 5)
+        SPRITE_KIT.STROKE(FACE, 30, 26, 38, 22, Ink("pink", 1))
+        Letters(FACE, 28, 37, [".RR.RR.", "RssRRRM", "RsRRRRM", "RRRRRMM", ".RRRMM.", "..RMM..", "...M..."])
+        IF glad THEN
+            Letters(FACE, 25, 43, ["e...........e", ".eeeNNNNNeee.", "...NwwRRRN...", "...NRRRRRN...", "....NqqqN....", ".....NNN....."])
+        ELSEIF mood$ = "neutral" THEN
+            Letters(FACE, 27, 43, [".........ee", "e.......ee.", ".eeeeeee..."])
+        ENDIF
+        Letters(FACE, 37, 40, ["f..", "..f"])
+    ELSE
+        Letters(FACE, 18, 29, other)
+        Tint(FACE, Oval(15, 41, 4.2, 2.6), "pink", IIF(glad, 3, 4))
+        IF glad THEN Letters(FACE, 13, 40, ["q..q.", ".q..q"])
+        Letters(FACE, 29, 38, [".qpPP.", "pppPPD", ".pPPD.", "..DD.."])
+        IF glad THEN
+            Letters(FACE, 25, 42, ["e.....ee.....e", ".eeeeNNNNeeee.", "....NRRRRN....", "....NRqqRN....", ".....NNNN....."])
+        ELSEIF mood$ = "neutral" THEN
+            Letters(FACE, 27, 42, ["e...ee...e", ".eee..eee."])
+        ENDIF
+        IF who$ = "hasi" THEN
+            IF glad THEN
+                Letters(FACE, 46, 33, ["k", "k"])
+                Letters(FACE, 17, 33, ["k", "k"])
+            ELSEIF mood$ <> "thinking" THEN
+                Letters(FACE, 45, 28, ["..k", ".kk", "kk.", "k.k"])
+                Letters(FACE, 16, 28, ["k..", "kk.", ".kk", "k.k"])
+            ENDIF
+        ENDIF
+    ENDIF
+    PortraitMouth(who$, mood$)
+    IF mood$ = "neutral" ANDALSO who$ <> "moehrchen" THEN SPRITE_KIT.STROKE(FACE, 40, 26, 44, 26, Ink(fur$, 1))
+    IF who$ = "moehrchen" THEN
+        DIM side AS INTEGER
+        FOR side = -1 TO 1 STEP 2
+            DIM lens AS ARRAY = Oval(31.5 + side * 10.5, 33.5, 8.2, 8.2)
+            Tint(FACE, lens - SPRITE_KIT.CORE(lens), "gold", 0)
+            Tint(FACE, (lens - SPRITE_KIT.CORE(lens)) * Box(0, 0, 63, 30), "gold", 2)
+            Letters(FACE, IIF(side < 0, 25, 46), 28, ["w.", ".w"])
+        NEXT side
+        Letters(FACE, 29, 31, [".gggg.", "g....g"])
+    ENDIF
+ENDSUB
+
+SUB PortraitMouth(who$, mood$)
+    DIM y AS INTEGER = IIF(who$ = "vally", 44, 43)
+    SWITCH mood$
+        CASE "angry"
+            Letters(FACE, 25, y, ["..EEEEEEEEEE..", ".EwwwEwwEwwwE.", "EwwwwEwwEwwwwE", "EEzzzEzzEzzzEE", "..EEEEEEEEEE.."])
+        CASE "sad"
+            Letters(FACE, 27, y + 1, ["...eeee...", ".ee....ee.", "e........e", "....ff...."])
+        CASE "surprised"
+            Letters(FACE, 28, y, ["..NNNN..", ".NRRRRN.", "NRRRRRRN", "NRRqqRRN", ".NqqqqN.", "..NNNN.."])
+        CASE "thinking"
+            Letters(FACE, 28, y + 1, ["......ee", "eeeeee..", ".fff...."])
+    ENDSWITCH
+ENDSUB
+
+' Brows over the edge of the cap, tears, and the paw at the chin.
+SUB PortraitTrim(who$, mood$)
+    DIM fur$ AS STRING = look{who$}{"fur"}
+    DIM both AS BOOLEAN = who$ <> "vally"
+    DIM k AS INTEGER
+    DIM r AS ARRAY
+    FOR k = 0 TO 1
+        IF mood$ = "angry" THEN
+            SPRITE_KIT.STROKE(FACE, 37, 30 + k, 46, 26 + k, Ink(fur$, 0))
+            IF both THEN SPRITE_KIT.STROKE(FACE, 17, 26 + k, 26, 30 + k, Ink(fur$, 0))
+        ENDIF
+        IF mood$ = "sad" THEN
+            SPRITE_KIT.STROKE(FACE, 38, 25 + k, 47, 28 + k, Ink(fur$, 0))
+            IF both THEN SPRITE_KIT.STROKE(FACE, 16, 28 + k, 25, 25 + k, Ink(fur$, 0))
+        ENDIF
+        IF mood$ = "surprised" THEN
+            SPRITE_KIT.STROKE(FACE, 39, 25 + k, 42, 24 + k, Ink(fur$, 0))
+            SPRITE_KIT.STROKE(FACE, 42, 24 + k, 45, 25 + k, Ink(fur$, 0))
+            IF both THEN
+                SPRITE_KIT.STROKE(FACE, 18, 25 + k, 21, 24 + k, Ink(fur$, 0))
+                SPRITE_KIT.STROKE(FACE, 21, 24 + k, 24, 25 + k, Ink(fur$, 0))
+            ENDIF
+        ENDIF
+        IF mood$ = "thinking" THEN
+            SPRITE_KIT.STROKE(FACE, 38, 26 + k, 45, 23 + k, Ink(fur$, 0))
+            IF both THEN SPRITE_KIT.STROKE(FACE, 18, 28 + k, 25, 28 + k, Ink(fur$, 0))
+        ENDIF
+    NEXT k
+    IF mood$ = "angry" THEN Letters(GEAR, 49, 9, ["...R...R...", "...R...R...", "..RR...RR..", "RRR.....RRR", "...........", "...........", "RRR.....RRR", "..RR...RR..", "...R...R...", "...R...R..."])
+    IF mood$ = "surprised" THEN
+        SPRITE_KIT.STROKE(GEAR, 3, 4, 7, 9, Ink("gold", 5))
+        SPRITE_KIT.STROKE(GEAR, 60, 4, 56, 9, Ink("gold", 5))
+        SPRITE_KIT.STROKE(GEAR, 1, 14, 5, 15, Ink("gold", 4))
+        SPRITE_KIT.STROKE(GEAR, 62, 14, 58, 15, Ink("gold", 4))
+    ENDIF
+    IF mood$ = "sad" THEN
+        Letters(GEAR, 44, 38, ["..c..", ".cwb.", ".cwb.", "cwcbb", "cccbb", ".bbb."])
+        IF both THEN Letters(GEAR, 16, 40, [".c.", "cwb", "cbb", ".b."])
+    ENDIF
+    IF mood$ = "thinking" THEN
+        DIM w AS MAP = look{who$}
+        r = Paint(CLOTHES, Limb([[57, 82, 6.4], [53, 66, 6], [45, 57, 5.4]]), w{"wool"}, w{"wool_tone"}, 3)
+        r = Paint(CLOTHES, Oval(44.4, 56.6, 5.4, 4.6), w{"wool"}, w{"wool_tone"}, 1)
+        r = Paint(BODY, Oval(40, 51.6, 6.4, 5.6), w{"fur"}, w{"tone"}, 3)
+        SPRITE_KIT.STROKE(BODY, 36, 50, 37, 53, Ink(w{"fur"}, 1))
+        SPRITE_KIT.STROKE(BODY, 39, 49, 40, 52, Ink(w{"fur"}, 1))
+        Letters(GEAR, 47, 12, [".A.", "AwA", ".A."])
+        Letters(GEAR, 50, 7, [".AA.", "AwwA", "AwzA", ".AA."])
+        Letters(GEAR, 54, 1, ["..AAA..", ".AwwwA.", "AwwwwwA", "AwwwwzA", ".AwzzA.", "..AAA.."])
+    ENDIF
+ENDSUB
+
+SUB DrawPortrait(who$, mood$)
+    DIM w AS MAP = look{who$}
+    DIM r AS ARRAY
+    DIM ways AS MAP = {"neutral": [0, 0], "happy": [0.6, -4], "angry": [0, -9], "sad": [-2.4, 2], "surprised": [0.6, -20], "thinking": [0, -1]}
+    DIM swing AS ARRAY = ways{mood$}
+    PortraitEar(who$, -1, swing)
+    PortraitEar(who$, 1, swing)
+    r = Paint(CLOTHES, SPRITE_KIT.SHAPE([[12, 58], [20, 50], [43, 50], [51, 58], [54, 80], [9, 80]], TRUE), w{"wool"}, w{"wool_tone"}, 4)
+    SPRITE_KIT.STROKE(CLOTHES, 16, 60, 17, 71, Ink(w{"wool"}, 0))
+    SPRITE_KIT.STROKE(CLOTHES, 47, 60, 46, 71, Ink(w{"wool"}, 0))
+    IF who$ = "vally" THEN
+        Letters(CLOTHES, 27, 58, ["....tl....", "...tllL...", "..tlllLL..", "...tlLL...", "..tlllLL..", ".tllllLLL."])
+        r = Paint(CLOTHES, Limb([[17, 51, 4.6], [31.5, 58, 4.6], [46, 51, 4.6]]), "red", 2, 3)
+        Tint(CLOTHES, r * SPRITE_KIT.EVERYX(3), "red", 1)
+    ELSE
+        r = Paint(CLOTHES, Limb([[40, 56, 4.4], [41, 64, 4.8], [42, 74, 4.8]]), w{"scarf"}, w{"scarf_tone"}, 3)
+        r = Paint(CLOTHES, Limb([[15, 49, 4.6], [31.5, 60, 5], [48, 49, 4.6]]), w{"scarf"}, w{"scarf_tone"}, 3)
+        IF who$ = "moehrchen" THEN Tint(CLOTHES, r * SPRITE_KIT.EVERYX(4), w{"scarf"}, 2)
+        r = Paint(CLOTHES, Oval(40, 54, 4.8, 4), w{"scarf"}, w{"scarf_tone"}, 2)
+    ENDIF
+    r = Paint(BODY, Either(Oval(31.5, 31, 20, 18.4), Oval(31.5, 37, 21.6, 13.4)), w{"fur"}, w{"tone"}, 4)
+    ' A tuft of fur looks out below the cap.
+    IF who$ <> "vally" THEN Letters(BODY, 27, 24, IIF(who$ = "hasi", ["ffffffff", ".ff.fff.", "..f..f.."], ["aaaaaaaa", ".aa.aaa.", "..a..a.."]))
+    PortraitFace(who$, mood$)
+    IF who$ = "vally" THEN
+        CapOf(who$, Oval(31.5, 27, 21.8, 18.4) * (1 - Oval(31.5, 66, 48, 39.5)), Oval(31.5, 66, 52, 48), 31.5, 27, 21.8, 18.4, 7)
+        BigStalk(27, 2)
+    ELSE
+        CapOf(who$, Oval(31.5, 27, 21.8, 19) * (1 - Oval(31.5, 43.5, 18.4, 19.4)) * Box(0, 0, 63, 38), Oval(31.5, 44, 24.6, 27.4), 31.5, 27, 21.8, 19, IIF(who$ = "hasi", 5, 11))
+        IF who$ = "hasi" THEN BigCrown(25, 1)
+    ENDIF
+    PortraitTrim(who$, mood$)
+ENDSUB
+
+' ---- the frames of a file ----
+
+' The frames of a view; only$ names the clips to draw, "" for all.
+FUNC Frames(who$, what$, only$ = "") AS ARRAY
+    DIM out AS ARRAY = []
+    DIM clip$ AS STRING
+    DIM f AS INTEGER
+    IF what$ = "battle" THEN
+        SPRITE_KIT.CANVAS(64, 64)
+        FOR EACH clip$ IN SPLIT(IIF(only$ = "", BATTLE_CLIPS, only$), " ")
+            FOR f = 0 TO battle_plan{clip$}[0] - 1
+                PUSH(out, BattleFrame(who$, clip$, f))
+            NEXT f
+        NEXT clip$
+        RETURN out
+    ENDIF
+    IF what$ = "face" THEN
+        ' Drawn on a longer canvas, so the lower edge cuts through the shoulders.
+        SPRITE_KIT.CANVAS(64, 80)
+        FOR EACH clip$ IN SPLIT(MOODS, " ")
+            SPRITE_KIT.WIPE()
+            DrawPortrait(who$, clip$)
+            PUSH(out, SELECT(LAMBDA px -> TAKE(4096, px), SPRITE_KIT.LAYERS()))
+        NEXT clip$
+        RETURN out
+    ENDIF
+    SPRITE_KIT.CANVAS(48, 48)
+    IF what$ = "act" THEN
+        FOR EACH clip$ IN SPLIT(IIF(only$ = "", ACT_CLIPS, only$), " ")
+            FOR f = 0 TO act_plan{clip$}[0] - 1
+                PUSH(out, ActFrame(who$, clip$, f))
+            NEXT f
+        NEXT clip$
+        RETURN out
+    ENDIF
+    IF what$ = "stand" THEN
+        FOR EACH clip$ IN ["idle_down", "idle_left", "idle_right", "idle_up"]
+            PUSH(out, WalkFrame(who$, clip$, 0))
+        NEXT clip$
+    ELSE
+        FOR f = 0 TO IIF(LEFT$(what$, 4) = "walk", 5, 1)
+            PUSH(out, WalkFrame(who$, what$, f))
+        NEXT f
+    ENDIF
+    RETURN out
+ENDFUNC
+
+' ---- a quick look ----
+
+' Frames side by side on meadow green, per_row in a row.
+SUB LookAt(path$, frames, w, h, zoom, per_row)
+    DIM rows AS ARRAY = []
+    DIM pal AS ARRAY = SPRITE_KIT.PALETTE()
+    DIM ground_ink AS INTEGER = SPRITE_KIT.INK("grass", 3)
+    pal = SPRITE_KIT.PALETTE()
+    DIM at AS INTEGER
+    DIM y AS INTEGER
+    DIM k AS INTEGER
+    FOR at = 0 TO LEN(frames) - 1 STEP per_row
+        FOR y = 0 TO h - 1
+            DIM row AS ARRAY = []
+            FOR k = at TO at + per_row - 1
+                IF k < LEN(frames) THEN
+                    PUSH(row, frames[k][y * w + IOTA(w, 0)])
+                ELSE
+                    PUSH(row, ZEROS(w))
+                ENDIF
+            NEXT k
+            row = FLATTEN(row)
+            PUSH(rows, row + (row = 0) * ground_ink)
+        NEXT y
+    NEXT at
+    SPRITE_KIT.WRITEVIEW(path$, rows, pal, zoom)
+ENDSUB
+
+' ---- the files ----
+
+FUNC Clip(name$, count, fps, looped) AS MAP
+    RETURN {"name": name$, "count": count, "fps": fps, "loop": looped, "play": "forward"}
+ENDFUNC
+
+' The clips of a plan: [frames, speed, steps of every frame, does it loop].
+FUNC Planned(names$, plan) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM name$ AS STRING
+    FOR EACH name$ IN SPLIT(names$, " ")
+        DIM c AS MAP = Clip(name$, plan{name$}[0], plan{name$}[1], plan{name$}[3])
+        c{"times"} = plan{name$}[2]
+        PUSH(out, c)
+    NEXT name$
+    RETURN out
+ENDFUNC
+
+' Every file has a palette of its own, with the ramps it uses.
+SUB FreshInks()
+    SPRITE_KIT.NEWPALETTE()
+    pens = Legend()
+ENDSUB
+
+' what$ names the files to write: walk act battle face.
+SUB Make(who$, folder$, what$)
+    DIM names AS ARRAY = ["body", "clothes", "face", "tool"]
+    DIM all AS ARRAY = []
+    DIM clips AS ARRAY = []
+    DIM kind$ AS STRING
+    DIM way$ AS STRING
+    DIM one AS ARRAY
+    DIM parts AS ARRAY = SPLIT(what$, ",")
+    IF FIND_IN_ARRAY(parts, "act") >= 0 THEN
+        FreshInks()
+        Store(folder$ + "/hero_" + who$ + "_act.png", 48, names, Frames(who$, "act"), Planned(ACT_CLIPS, act_plan))
+    ENDIF
+    IF FIND_IN_ARRAY(parts, "battle") >= 0 THEN
+        FreshInks()
+        Store(folder$ + "/hero_" + who$ + "_battle.png", 64, names, Frames(who$, "battle"), Planned(BATTLE_CLIPS, battle_plan))
+    ENDIF
+    IF FIND_IN_ARRAY(parts, "face") >= 0 THEN
+        FreshInks()
+        Store(folder$ + "/face_" + who$ + ".png", 64, names, Frames(who$, "face"), SELECT(LAMBDA m$ -> Clip(m$, 1, 1, TRUE), SPLIT(MOODS, " ")))
+    ENDIF
+    IF FIND_IN_ARRAY(parts, "walk") < 0 THEN EXITSUB
+    FreshInks()
+    FOR EACH kind$ IN ["idle_", "walk_"]
+        FOR EACH way$ IN ["down", "up", "left", "right"]
+            DIM some AS ARRAY = Frames(who$, kind$ + way$)
+            FOR EACH one IN some
+                PUSH(all, one)
+            NEXT one
+            PUSH(clips, Clip(kind$ + way$, LEN(some), IIF(kind$ = "idle_", 2, 9), TRUE))
+        NEXT way$
+    NEXT kind$
+    Store(folder$ + "/hero_" + who$ + "_walk.png", 48, names, all, clips)
+ENDSUB
+
+SUB Store(path$, side, names, all, clips)
+    DIM small AS MAP = SPRITE_KIT.TIGHT(all)
+    SPRITE_STORE.SAVE(path$, side, names, small{"frames"}, clips, small{"palette"})
+    PRINT path$; ": "; LEN(all); " frames, "; LEN(small{"palette"}) - 1; " colours"
+ENDSUB
+
+' ---- start ----
+
+' The n-th word of the command line, or what to take without it.
+FUNC Given$(n, other$)
+    DIM given AS ARRAY = OS.ARGS()
+    IF LEN(given) > n THEN RETURN given[n]
+    RETURN other$
+ENDFUNC
+
+pens = Legend()
+IF Given$(1, "") = "look" THEN
+    DIM who$ AS STRING
+    DIM shown AS ARRAY = []
+    DIM f AS ARRAY
+    FOR EACH who$ IN SPLIT(Given$(2, "hasi,moehrchen,vally"), ",")
+        FOR EACH f IN Frames(who$, Given$(3, "stand"), REPLACE$(REPLACE$(Given$(6, ""), "all", ""), ",", " "))
+            PUSH(shown, SPRITE_KIT.SEEN(f))
+        NEXT f
+    NEXT who$
+    LookAt(Given$(7, "tmp/bunnies/spr_look.png"), shown, SQR(LEN(shown[0])), SQR(LEN(shown[0])), VAL(Given$(4, "8")), VAL(Given$(5, "4")))
+ELSEIF Given$(1, "") = "make" THEN
+    Make(Given$(2, "hasi"), Given$(3, "wasm/programs/bunnies"), Given$(4, "walk,act,battle,face"))
+ELSE
+    PRINT "look <hero> <view> [zoom] [per row] [clips] [picture]  or  make <hero> [folder] [walk,act,battle,face]"
+ENDIF

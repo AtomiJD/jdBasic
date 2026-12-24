@@ -1,0 +1,52 @@
+{"mayor":[
+ {"when":"!flag.talked_mayor","do":["say mayor sad mayor.1","say vally happy mayor.2","say mayor angry mayor.3","say vally surprised mayor.4","say mayor neutral mayor.5","flag talked_mayor"]},
+ {"when":"flag.vale_saved","do":["say mayor happy mayor.9","if !flag.mayor_thanked then coins 40","flag mayor_thanked"]},
+ {"when":"!with.moehrchen","do":["say mayor neutral mayor.6"]},
+ {"do":["say mayor sad mayor.7","if with.hasi then say hasi surprised mayor.8"]}],
+"moehrchen":[
+ {"when":"!flag.met_moehrchen","do":["emote moehrchen angry","say moehrchen angry office.1","say vally surprised office.2","say moehrchen neutral office.3","say vally happy office.4","say moehrchen thinking office.5","flag met_moehrchen","quest paper","ask office.help>help office.no>no",":no","say moehrchen angry office.6","end",":help","game receipts receipts","if !flag.receipts then goto no","scene joined_moehrchen"]},
+ {"when":"!flag.receipts","do":["say moehrchen neutral office.7","ask office.help>help office.no>no",":no","end",":help","game receipts receipts","if flag.receipts then scene joined_moehrchen"]}],
+"hasi":[
+ {"when":"!with.moehrchen","do":["say hasi surprised hasi.0"]},
+ {"when":"!with.hasi","do":["say hasi thinking hasi.1","say keeper angry hasi.2","say hasi sad hasi.3","say moehrchen surprised hasi.4","say hasi surprised hasi.5","say vally happy hasi.6","ask hasi.pay>pay hasi.kind>kind",":pay","if coins<5 then goto kind","coins -5","say keeper happy hasi.7","flag paid_hat","goto join",":kind","say moehrchen neutral hasi.8","say keeper neutral hasi.9",":join","say hasi happy hasi.10","say vally surprised hasi.11","say hasi thinking hasi.12","join hasi","refresh","say moehrchen neutral hasi.13"]}],
+"keeper":[
+ {"when":"!flag.met_keeper","do":["flag met_keeper","say keeper happy keeper.1","shop keeper"]},
+ {"when":"flag.vale_saved","do":["say keeper happy keeper.3","shop keeper"]},
+ {"do":["say keeper neutral keeper.2","shop keeper"]}],
+"keeper_out":[{"do":["say keeper neutral keeper.4"]}],
+"miller":[
+ {"when":"flag.vale_saved","do":["say miller happy miller.8"]},
+ {"when":"item.key_mill","do":["say miller sad miller.7"]},
+ {"when":"with.hasi & with.moehrchen","do":["say miller sad miller.1","say vally happy miller.2","ask miller.kind>kind miller.law>law miller.sly>sly",":kind","say hasi happy miller.3","goto key",":law","say moehrchen neutral miller.4","goto key",":sly","say vally happy miller.5","xp 5",":key","say miller neutral miller.6","give key_mill 1"]},
+ {"do":["say miller sad miller.0"]}],
+"baker":[
+ {"when":"quest.errand=none","do":["say baker neutral baker.1","ask baker.yes>yes baker.no>no",":no","say baker sad baker.2","end",":yes","say baker happy baker.3","quest errand"]},
+ {"when":"quest.errand=active & item.flour & item.honey","do":["say baker happy baker.5","take flour 1","take honey 1","flag errand_done"]},
+ {"when":"quest.errand=active","do":["say baker neutral baker.4"]},
+ {"when":"night","do":["say baker neutral baker.7"]},
+ {"do":["say baker happy baker.6","ask baker.rest>rest baker.bye>bye",":rest","scene inn","end",":bye"]}],
+"granny":[
+ {"when":"quest.chicks=none","do":["say granny sad granny.1","say vally happy granny.2","say granny neutral granny.3","quest chicks"]},
+ {"when":"quest.chicks=active & flag.chicks_home>=5","do":["say granny happy granny.5","flag chicks_thanked","if with.moehrchen then say moehrchen happy granny.6"]},
+ {"when":"quest.chicks=active","do":["say granny neutral granny.4"]},
+ {"do":["say granny happy granny.7"]}],
+"kid":[
+ {"when":"flag.scarecrow","do":["say kid happy kid.3"]},
+ {"do":["say kid happy kid.1","sound note1","wait 260","sound note2","wait 260","sound note2","wait 260","sound note4","wait 400","say kid happy kid.2"]}],
+"farmer":[
+ {"when":"quest.blobbs=none","do":["say farmer angry farmer.1","say vally thinking farmer.2","quest blobbs","scene blobbs_field"]},
+ {"when":"quest.blobbs=active & !flag.blobbs_gone","do":["scene blobbs_field"]},
+ {"when":"quest.blobbs=active & flag.blobbs_gone=2","do":["say farmer happy farmer.4","flag blobbs_paid","give jam 1"]},
+ {"when":"quest.blobbs=active","do":["say farmer happy farmer.3","flag blobbs_paid"]},
+ {"do":["say farmer happy farmer.5"]}],
+"cat_lady":[
+ {"when":"quest.chicks=active & !flag.cat_told","do":["flag cat_told","say cat_lady happy catlady.1","say cat_lady neutral catlady.2"]},
+ {"do":["say cat_lady neutral catlady.3"]}],
+"cat":[{"when":"flag.chicks_thanked","do":["tell cat.2"]},{"do":["emote @ sleep","tell cat.1"]}],
+"chick":[
+ {"when":"flag.home_@","do":["emote @ heart"]},
+ {"when":"quest.chicks=none","do":["tell chick.wild"]},
+ {"do":["emote @ heart","sound voice_chick","follow @"]}],
+"scarecrow":[
+ {"when":"flag.scarecrow","do":["tell scare.4"]},
+ {"do":["quest song","tell scare.1","ask scare.play>play scare.leave>leave",":leave","end",":play","game song scarecrow","if !flag.scarecrow then tell scare.2","if !flag.scarecrow then end","clip @ on","jingle j_find","tell scare.3"]}]}

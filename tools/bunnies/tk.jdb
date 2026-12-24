@@ -1,0 +1,935 @@
+' The drawing kit of the tile sets: a picture of colour numbers, shapes on it,
+' the sheet it is cut into, terrains, stamps and the two files of a set.
+' A colour number is 0 for nothing, 1 for the shadow, and 2 + ramp * 6 + tone.
+OPTION "EXPLICIT"
+IMPORT COLORS
+EXPORT MODULE TK
+
+CONST SIDE = 16               ' pixels along a tile, and tiles in a row of the sheet
+CONST REACH = 12              ' rows above and below a tile whose shape is known
+CONST SHADE = 1
+
+DIM ramp_names AS ARRAY = COLORS.NAMES()
+DIM pic AS ARRAY = []
+DIM pic_w AS INTEGER = 0
+DIM pic_h AS INTEGER = 0
+
+' ---- colours ----
+
+' The six colour numbers of a ramp, dark to light.
+EXPORT FUNC TONES(name$) AS ARRAY
+    DIM k AS INTEGER = FIND_IN_ARRAY(ramp_names, name$)
+    IF k < 0 THEN THROW "no ramp " + name$
+    RETURN 2 + k * 6 + IOTA(6, 0)
+ENDFUNC
+
+FUNC Darkest(c)
+    IF c < 2 THEN RETURN c
+    RETURN c - (c - 2) MOD 6
+ENDFUNC
+
+FUNC ToneOf(c)
+    RETURN (c - 2) MOD 6
+ENDFUNC
+
+' A colour some hues lighter or darker inside its own ramp.
+EXPORT FUNC MOVED(c, by)
+    IF c < 2 THEN RETURN c
+    DIM t AS INTEGER = ToneOf(c)
+    RETURN c - t + CLAMP(t + by, 0, 5)
+ENDFUNC
+
+' All colours as [r, g, b, a].
+EXPORT FUNC PALETTE() AS ARRAY
+    DIM out AS ARRAY = [[0, 0, 0, 0], COLORS.SHADE()]
+    DIM name$ AS STRING
+    DIM c AS ARRAY
+    FOR EACH name$ IN ramp_names
+        FOR EACH c IN COLORS.RAMP(name$)
+            PUSH(out, c)
+        NEXT
+    NEXT
+    RETURN out
+ENDFUNC
+
+' For every colour number the grey of about the same brightness.
+EXPORT FUNC GREYED() AS ARRAY
+    DIM colours AS ARRAY = PALETTE()
+    DIM greys AS ARRAY = APPEND(APPEND(TONES("ash"), TONES("night")), [TONES("stone")[2]])
+    DIM out AS ARRAY = [0, 1]
+    DIM k AS INTEGER
+    DIM g AS INTEGER
+    FOR k = 2 TO LEN(colours) - 1
+        DIM want AS DOUBLE = Bright(colours[k]) * 0.78 + 34
+        DIM best AS INTEGER = 0
+        DIM least AS DOUBLE = 1E9
+        FOR EACH g IN greys
+            DIM far AS DOUBLE = ABS(Bright(colours[g]) - want)
+            IF far < least THEN
+                least = far
+                best = g
+            ENDIF
+        NEXT
+        PUSH(out, best)
+    NEXT k
+    RETURN out
+ENDFUNC
+
+FUNC Bright(c) AS DOUBLE
+    RETURN c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11
+ENDFUNC
+
+' ---- the picture being drawn ----
+
+EXPORT SUB START(cols, rows)
+    pic_w = cols * SIDE
+    pic_h = rows * SIDE
+    pic = ZEROS(pic_w * pic_h)
+ENDSUB
+
+EXPORT FUNC PICW() AS INTEGER
+    RETURN pic_w
+ENDFUNC
+
+EXPORT FUNC PICH() AS INTEGER
+    RETURN pic_h
+ENDFUNC
+
+' A copy of the picture as [width, height, pixels].
+EXPORT FUNC TAKEN() AS ARRAY
+    RETURN [pic_w, pic_h, pic + 0]
+ENDFUNC
+
+EXPORT SUB GIVE(p)
+    pic_w = p[0]
+    pic_h = p[1]
+    pic = p[2] + 0
+ENDSUB
+
+EXPORT FUNC PIXELS() AS ARRAY
+    RETURN pic + 0
+ENDFUNC
+
+EXPORT SUB DOT(x, y, c)
+    IF x >= 0 ANDALSO y >= 0 ANDALSO x < pic_w ANDALSO y < pic_h THEN pic[INT(y) * pic_w + INT(x)] = c
+ENDSUB
+
+EXPORT FUNC AT(x, y)
+    IF x < 0 ORELSE y < 0 ORELSE x >= pic_w ORELSE y >= pic_h THEN RETURN 0
+    RETURN pic[y * pic_w + x]
+ENDFUNC
+
+EXPORT SUB BAR(x, y, w, h, c)
+    DIM px AS INTEGER
+    DIM py AS INTEGER
+    DIM x0 AS INTEGER = MAX([0, x])
+    DIM x1 AS INTEGER = MIN([pic_w - 1, x + w - 1])
+    FOR py = MAX([0, y]) TO MIN([pic_h - 1, y + h - 1])
+        FOR px = x0 TO x1
+            pic[py * pic_w + px] = c
+        NEXT px
+    NEXT py
+ENDSUB
+
+EXPORT SUB STROKE(x0, y0, x1, y1, c)
+    DIM n AS INTEGER = MAX([ABS(x1 - x0), ABS(y1 - y0), 1])
+    DIM k AS INTEGER
+    FOR k = 0 TO n
+        DOT(ROUND(x0 + (x1 - x0) * k / n), ROUND(y0 + (y1 - y0) * k / n), c)
+    NEXT k
+ENDSUB
+
+' A stroke of w pixels, lit on its left or upper side.
+EXPORT SUB BEAM(x0, y0, x1, y1, w, hues, level)
+    DIM n AS INTEGER = MAX([ABS(x1 - x0), ABS(y1 - y0), 1])
+    DIM flat AS BOOLEAN = ABS(x1 - x0) > ABS(y1 - y0)
+    DIM k AS INTEGER
+    DIM i AS INTEGER
+    FOR k = 0 TO n
+        DIM x AS INTEGER = ROUND(x0 + (x1 - x0) * k / n)
+        DIM y AS INTEGER = ROUND(y0 + (y1 - y0) * k / n)
+        FOR i = 0 TO w - 1
+            DIM t AS INTEGER = level + IIF(i = 0, 1, 0) - IIF(i = w - 1 ANDALSO w > 1, 1, 0)
+            IF flat THEN DOT(x, y + i, hues[CLAMP(t, 0, 5)]) ELSE DOT(x + i, y, hues[CLAMP(t, 0, 5)])
+        NEXT i
+    NEXT k
+ENDSUB
+
+' A box with a light upper left and a dark lower right edge.
+EXPORT SUB BLOCK(x, y, w, h, hues, level)
+    BAR(x, y, w, h, hues[level])
+    BAR(x, y, w, 1, hues[MIN([5, level + 1])])
+    BAR(x, y, 1, h, hues[MIN([5, level + 1])])
+    BAR(x, y + h - 1, w, 1, hues[MAX([0, level - 1])])
+    BAR(x + w - 1, y, 1, h, hues[MAX([0, level - 1])])
+ENDSUB
+
+' A filled shape with straight sides; pts is a list of [x, y].
+EXPORT SUB SHAPE(pts, c)
+    DIM ys AS ARRAY = SELECT(LAMBDA p -> p[1], pts)
+    DIM y AS INTEGER
+    DIM k AS INTEGER
+    DIM n AS INTEGER = LEN(pts)
+    FOR y = FLOOR(MIN(ys)) TO CEIL(MAX(ys))
+        DIM hits AS ARRAY = []
+        DIM yy AS DOUBLE = y + 0.5
+        FOR k = 0 TO n - 1
+            DIM p AS ARRAY = pts[k]
+            DIM q AS ARRAY = pts[(k + 1) MOD n]
+            IF (p[1] <= yy) <> (q[1] <= yy) THEN PUSH(hits, p[0] + (yy - p[1]) * (q[0] - p[0]) / (q[1] - p[1]))
+        NEXT k
+        IF LEN(hits) > 1 THEN
+            hits = SORT(hits)
+            FOR k = 0 TO LEN(hits) - 2 STEP 2
+                DIM a AS INTEGER = ROUND(hits[k])
+                BAR(a, y, ROUND(hits[k + 1]) - a, 1, c)
+            NEXT k
+        ENDIF
+    NEXT y
+ENDSUB
+
+EXPORT SUB OVAL(cx, cy, rx, ry, c)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    FOR y = FLOOR(cy - ry) TO CEIL(cy + ry)
+        FOR x = FLOOR(cx - rx) TO CEIL(cx + rx)
+            IF ((x + 0.5 - cx) / rx) ^ 2 + ((y + 0.5 - cy) / ry) ^ 2 < 1 THEN DOT(x, y, c)
+        NEXT x
+    NEXT y
+ENDSUB
+
+' The same number between 0 and 1 for the same place every time.
+EXPORT FUNC GRAIN(x, y, salt) AS DOUBLE
+    DIM v AS DOUBLE = SIN(x * 12.9898 + y * 78.233 + salt * 37.719) * 43758.5453
+    RETURN v - FLOOR(v)
+ENDFUNC
+
+' A ball lit from the upper left, low to high the hues it may use.
+EXPORT SUB BALL(cx, cy, rx, ry, hues, low, high_tone, rough)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    FOR y = FLOOR(cy - ry) TO CEIL(cy + ry)
+        FOR x = FLOOR(cx - rx) TO CEIL(cx + rx)
+            DIM u AS DOUBLE = (x + 0.5 - cx) / rx
+            DIM v AS DOUBLE = (y + 0.5 - cy) / ry
+            DIM far AS DOUBLE = u * u + v * v
+            IF far < 1 THEN
+                DIM light AS DOUBLE = 0.60 - u * 0.32 - v * 0.42 - far * 0.14 + (GRAIN(x, y, 3) - 0.5) * rough
+                DOT(x, y, hues[CLAMP(low + INT(light * (high_tone - low + 1)), low, high_tone)])
+            ENDIF
+        NEXT x
+    NEXT y
+ENDSUB
+
+' Shadow where nothing is drawn yet.
+EXPORT SUB SHADOW(cx, cy, rx, ry)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    FOR y = FLOOR(cy - ry) TO CEIL(cy + ry)
+        FOR x = FLOOR(cx - rx) TO CEIL(cx + rx)
+            IF ((x + 0.5 - cx) / rx) ^ 2 + ((y + 0.5 - cy) / ry) ^ 2 < 1 ANDALSO AT(x, y) = 0 THEN DOT(x, y, SHADE)
+        NEXT x
+    NEXT y
+ENDSUB
+
+EXPORT SUB SHADOWBAR(x, y, w, h)
+    DIM px AS INTEGER
+    DIM py AS INTEGER
+    FOR py = y TO y + h - 1
+        FOR px = x TO x + w - 1
+            IF AT(px, py) = 0 THEN DOT(px, py, SHADE)
+        NEXT px
+    NEXT py
+ENDSUB
+
+' Turns every pixel that borders on nothing into the darkest tone of its ramp.
+' On the lit side, above and left, soft_by hues are left when it is set.
+EXPORT SUB OUTLINE(soft_by = 0)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    DIM was AS ARRAY = pic + 0
+    FOR y = 0 TO pic_h - 1
+        FOR x = 0 TO pic_w - 1
+            DIM c AS INTEGER = was[y * pic_w + x]
+            IF c > SHADE THEN
+                DIM lit AS BOOLEAN = FALSE
+                DIM dark AS BOOLEAN = FALSE
+                IF x > 0 THEN lit = was[y * pic_w + x - 1] <= SHADE
+                IF y > 0 ANDALSO NOT lit THEN lit = was[(y - 1) * pic_w + x] <= SHADE
+                IF x < pic_w - 1 THEN dark = was[y * pic_w + x + 1] <= SHADE
+                IF y < pic_h - 1 ANDALSO NOT dark THEN dark = was[(y + 1) * pic_w + x] <= SHADE
+                IF dark THEN
+                    pic[y * pic_w + x] = Darkest(c)
+                ELSEIF lit THEN
+                    pic[y * pic_w + x] = Darkest(c) + soft_by
+                ENDIF
+            ENDIF
+        NEXT x
+    NEXT y
+ENDSUB
+
+' A line round what is drawn, outside of it, in the darkest tone of the
+' neighbour it touches.
+EXPORT SUB RIM()
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    DIM was AS ARRAY = pic + 0
+    FOR y = 0 TO pic_h - 1
+        FOR x = 0 TO pic_w - 1
+            IF was[y * pic_w + x] <= SHADE THEN
+                DIM c AS INTEGER = 0
+                IF y < pic_h - 1 THEN c = was[(y + 1) * pic_w + x]
+                IF c <= SHADE ANDALSO y > 0 THEN c = was[(y - 1) * pic_w + x]
+                IF c <= SHADE ANDALSO x < pic_w - 1 THEN c = was[y * pic_w + x + 1]
+                IF c <= SHADE ANDALSO x > 0 THEN c = was[y * pic_w + x - 1]
+                IF c > SHADE THEN pic[y * pic_w + x] = Darkest(c)
+            ENDIF
+        NEXT x
+    NEXT y
+ENDSUB
+
+' The letters of a drawing: 0 to 5 the hues given, others by ramp: small
+' letters light, capitals dark.
+EXPORT FUNC LEGEND(hues) AS MAP
+    DIM out AS MAP = {}
+    DIM k AS INTEGER
+    FOR k = 0 TO 5
+        out{STR$(k)} = hues[k]
+    NEXT k
+    DIM pairs AS ARRAY = [["g", "gold", 3, 1], ["r", "red", 3, 1], ["b", "wood", 2, 1], ["l", "leaf", 3, 1], ["s", "stone", 3, 1], ["u", "blue", 3, 1], _
+        ["p", "pink", 3, 1], ["w", "snow", 5, 2], ["y", "gold", 4, 2], ["o", "pumpkin", 3, 1], ["v", "violet", 3, 1], ["c", "cream", 4, 2], ["n", "night", 2, 0], _
+        ["d", "dirt", 3, 1], ["t", "teal", 3, 1], ["m", "mustard", 3, 1], ["a", "ash", 4, 1], ["e", "grass", 4, 2]]
+    DIM one AS ARRAY
+    FOR EACH one IN pairs
+        DIM ramp AS ARRAY = TONES(one[1])
+        out{one[0]} = ramp[one[2]]
+        out{UCASE$(one[0])} = ramp[one[3]]
+    NEXT
+    RETURN out
+ENDFUNC
+
+' Draws rows of letters; "." is left alone.
+EXPORT SUB LETTERS(x, y, rows, colours)
+    DIM r AS INTEGER
+    DIM k AS INTEGER
+    FOR r = 0 TO LEN(rows) - 1
+        FOR k = 0 TO LEN(rows[r]) - 1
+            DIM letter$ AS STRING = MID$(rows[r], k, 1)
+            IF letter$ <> "." THEN DOT(x + k, y + r, colours{letter$})
+        NEXT k
+    NEXT r
+ENDSUB
+
+' The same, running over the edge and in again at the other side.
+EXPORT SUB WRAPPED(x, y, rows, colours)
+    DIM r AS INTEGER
+    DIM k AS INTEGER
+    FOR r = 0 TO LEN(rows) - 1
+        FOR k = 0 TO LEN(rows[r]) - 1
+            DIM letter$ AS STRING = MID$(rows[r], k, 1)
+            IF letter$ <> "." THEN DOT((x + k + pic_w) MOD pic_w, (y + r + pic_h) MOD pic_h, colours{letter$})
+        NEXT k
+    NEXT r
+ENDSUB
+
+' Lays a picture on this one; nothing stays nothing.
+EXPORT SUB LAY(p, x, y)
+    DIM px AS INTEGER
+    DIM py AS INTEGER
+    DIM w AS INTEGER = p[0]
+    DIM from AS ARRAY = p[2]
+    FOR py = 0 TO p[1] - 1
+        FOR px = 0 TO w - 1
+            DIM c AS INTEGER = from[py * w + px]
+            IF c > SHADE THEN
+                DOT(x + px, y + py, c)
+            ELSEIF c = SHADE THEN
+                IF AT(x + px, y + py) = 0 THEN DOT(x + px, y + py, SHADE)
+            ENDIF
+        NEXT px
+    NEXT py
+ENDSUB
+
+EXPORT SUB MIRROR()
+    DIM y AS INTEGER
+    DIM x AS INTEGER
+    DIM was AS ARRAY = pic + 0
+    FOR y = 0 TO pic_h - 1
+        FOR x = 0 TO pic_w - 1
+            pic[y * pic_w + x] = was[y * pic_w + pic_w - 1 - x]
+        NEXT x
+    NEXT y
+ENDSUB
+
+' Changes one ramp into another, tone by tone.
+EXPORT SUB REDYE(from, into)
+    DIM k AS INTEGER
+    DIM table AS ARRAY = IOTA(LEN(ramp_names) * 6 + 2, 0)
+    FOR k = 0 TO 5
+        table[from[k]] = into[k]
+    NEXT k
+    pic = table[pic]
+ENDSUB
+
+' Darkens the pixels of an area by some hues of their own ramps.
+EXPORT SUB DIMMED(x, y, w, h, by)
+    DIM px AS INTEGER
+    DIM py AS INTEGER
+    FOR py = y TO y + h - 1
+        FOR px = x TO x + w - 1
+            DIM c AS INTEGER = AT(px, py)
+            IF c > SHADE THEN DOT(px, py, MOVED(c, -by))
+        NEXT px
+    NEXT py
+ENDSUB
+
+' ---- the sheet ----
+
+DIM cells AS ARRAY = []       ' one array of 256 colour numbers a tile
+DIM info AS MAP = {}
+DIM solid AS MAP = {}
+DIM waiting AS ARRAY = []     ' stamps that still need their place
+
+EXPORT SUB NEWSHEET()
+    cells = []
+    solid = {}
+    waiting = []
+    info = {"format": "jdbasic-tileset", "tile_w": SIDE, "tile_h": SIDE, "groups": [], "terrains": [], "random": [], "stamps": [], "anims": [], "solid": []}
+ENDSUB
+
+EXPORT SUB FILLROW()
+    DO WHILE LEN(cells) MOD SIDE <> 0
+        PUSH(cells, ZEROS(SIDE * SIDE))
+    LOOP
+ENDSUB
+
+EXPORT SUB GROUP(name$, first)
+    PUSH(info{"groups"}, {"name": name$, "first": first, "count": LEN(cells) - first + 1})
+ENDSUB
+
+EXPORT FUNC NEXTTILE() AS INTEGER
+    RETURN LEN(cells) + 1
+ENDFUNC
+
+EXPORT FUNC ADD(px) AS INTEGER
+    PUSH(cells, px + 0)
+    RETURN LEN(cells)
+ENDFUNC
+
+' Adds the picture, tile by tile, and answers the numbers.
+EXPORT FUNC ADDALL() AS ARRAY
+    DIM out AS ARRAY = []
+    DIM r AS INTEGER
+    DIM c AS INTEGER
+    FOR r = 0 TO INT(pic_h / SIDE) - 1
+        FOR c = 0 TO INT(pic_w / SIDE) - 1
+            PUSH(out, ADD(Cut(pic, pic_w, c, r)))
+        NEXT c
+    NEXT r
+    RETURN out
+ENDFUNC
+
+EXPORT SUB MIX(name$, tiles, weights)
+    PUSH(info{"random"}, {"name": name$, "tiles": tiles, "weights": weights})
+ENDSUB
+
+EXPORT SUB ANIM(tiles, fps)
+    PUSH(info{"anims"}, {"tiles": tiles, "fps": fps})
+ENDSUB
+
+EXPORT SUB BLOCKS(tile)
+    solid{STR$(tile)} = TRUE
+ENDSUB
+
+FUNC Cut(from, from_w, c, r) AS ARRAY
+    DIM out AS ARRAY = ZEROS(SIDE * SIDE)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    FOR y = 0 TO SIDE - 1
+        FOR x = 0 TO SIDE - 1
+            out[y * SIDE + x] = from[(r * SIDE + y) * from_w + c * SIDE + x]
+        NEXT x
+    NEXT y
+    RETURN out
+ENDFUNC
+
+' Keeps the picture as a stamp. block$ has a letter for each tile, row by row:
+' x for one nobody walks through; a short one counts for the lowest rows.
+' frames are further pictures of the same size as TAKEN answers them.
+EXPORT SUB STAMP(name$, block$, frames = 0, fps = 0)
+    DIM marks$ AS STRING = REPLACE$(block$, " ", "")
+    DIM need AS INTEGER = INT(pic_w / SIDE) * INT(pic_h / SIDE)
+    IF LEN(marks$) < need THEN marks$ = REPEAT$(".", need - LEN(marks$)) + marks$
+    DIM pics AS ARRAY = [pic + 0]
+    IF TYPEOF(frames) = "ARRAY" THEN pics = APPEND(pics, SELECT(LAMBDA f -> f[2], frames))
+    PUSH(waiting, {"name": name$, "cols": INT(pic_w / SIDE), "rows": INT(pic_h / SIDE), "block": marks$, "pics": pics, "fps": fps})
+ENDSUB
+
+' The picture as a stamp in which like tiles stand only once in the sheet.
+EXPORT SUB PANORAMA(name$, group$)
+    FILLROW
+    DIM first AS INTEGER = LEN(cells) + 1
+    DIM known AS MAP = {}
+    DIM numbers AS ARRAY = []
+    DIM r AS INTEGER
+    DIM c AS INTEGER
+    FOR r = 0 TO INT(pic_h / SIDE) - 1
+        FOR c = 0 TO INT(pic_w / SIDE) - 1
+            DIM piece AS ARRAY = Cut(pic, pic_w, c, r)
+            DIM key$ AS STRING = JOIN(piece, ",")
+            IF NOT MAP.EXISTS(known, key$) THEN known{key$} = ADD(piece)
+            PUSH(numbers, known{key$})
+        NEXT c
+    NEXT r
+    PUSH(info{"stamps"}, {"name": name$, "cols": INT(pic_w / SIDE), "rows": INT(pic_h / SIDE), "tiles": numbers, "solid": ZEROS(LEN(numbers))})
+    GROUP(group$, first)
+ENDSUB
+
+' A stamp of only those cells in which the picture differs from another one of
+' its size; they block as that one does.
+EXPORT SUB OVERLAY(name$, was)
+    DIM numbers AS ARRAY = []
+    DIM r AS INTEGER
+    DIM c AS INTEGER
+    DIM cols AS INTEGER = INT(pic_w / SIDE)
+    FOR r = 0 TO INT(pic_h / SIDE) - 1
+        FOR c = 0 TO cols - 1
+            DIM piece AS ARRAY = Cut(pic, pic_w, c, r)
+            IF SUM(ABS(piece - Cut(was[2], pic_w, c, r))) = 0 THEN
+                PUSH(numbers, 0)
+            ELSE
+                PUSH(numbers, ADD(piece))
+                solid{STR$(LEN(cells))} = TRUE
+            ENDIF
+        NEXT c
+    NEXT r
+    IF MAX(numbers) > 0 THEN PUSH(info{"stamps"}, {"name": name$, "cols": cols, "rows": INT(pic_h / SIDE), "tiles": numbers, "solid": IIF(numbers > 0, 1, 0)})
+ENDSUB
+
+' Gives the waiting stamps their places in the sheet, the tall ones first,
+' each where it fits next.
+EXPORT SUB PLACESTAMPS(group$)
+    FILLROW
+    DIM first AS INTEGER = LEN(cells) + 1
+    DIM base_row AS INTEGER = INT(LEN(cells) / SIDE)
+    DIM taken_rows AS ARRAY = []
+    DIM tall AS INTEGER
+    DIM one AS MAP
+    DIM r AS INTEGER
+    DIM c AS INTEGER
+    DIM k AS INTEGER
+    DIM tallest AS INTEGER = MAX(SELECT(LAMBDA s -> s{"rows"}, waiting))
+    FOR tall = tallest TO 1 STEP -1
+        FOR EACH one IN waiting
+            IF one{"rows"} = tall THEN
+                DIM firsts AS ARRAY = []
+                DIM wide AS INTEGER = one{"cols"}
+                FOR k = 0 TO LEN(one{"pics"}) - 1
+                    DIM spot AS ARRAY = FreeSpot(taken_rows, wide, tall)
+                    DO WHILE LEN(cells) < (base_row + spot[1] + tall) * SIDE
+                        PUSH(cells, ZEROS(SIDE * SIDE))
+                    LOOP
+                    DIM numbers AS ARRAY = []
+                    DIM blocked AS ARRAY = []
+                    FOR r = 0 TO tall - 1
+                        FOR c = 0 TO wide - 1
+                            taken_rows[spot[1] + r][spot[0] + c] = 1
+                            DIM piece AS ARRAY = Cut(one{"pics"}[k], wide * SIDE, c, r)
+                            DIM place_at AS INTEGER = (base_row + spot[1] + r) * SIDE + spot[0] + c
+                            cells[place_at] = piece
+                            DIM hard AS BOOLEAN = MID$(one{"block"}, r * wide + c, 1) = "x"
+                            DIM blank AS BOOLEAN = MAX(piece) = 0 ANDALSO NOT hard
+                            PUSH(numbers, IIF(blank, 0, place_at + 1))
+                            PUSH(blocked, IIF(hard, 1, 0))
+                            IF hard THEN solid{STR$(place_at + 1)} = TRUE
+                        NEXT c
+                    NEXT r
+                    PUSH(firsts, numbers)
+                    IF k = 0 THEN PUSH(info{"stamps"}, {"name": one{"name"}, "cols": wide, "rows": tall, "tiles": numbers, "solid": blocked})
+                NEXT k
+                IF LEN(firsts) > 1 THEN
+                    FOR c = 0 TO LEN(firsts[0]) - 1
+                        DIM turns AS ARRAY = SELECT(LAMBDA USE(c) list -> list[c], firsts)
+                        IF MIN(turns) > 0 ANDALSO Differs(turns) THEN PUSH(info{"anims"}, {"tiles": turns, "fps": one{"fps"}})
+                    NEXT c
+                ENDIF
+            ENDIF
+        NEXT
+    NEXT tall
+    FILLROW
+    waiting = []
+    GROUP(group$, first)
+ENDSUB
+
+FUNC Differs(turns) AS BOOLEAN
+    DIM k AS INTEGER
+    FOR k = 1 TO LEN(turns) - 1
+        IF SUM(ABS(cells[turns[k] - 1] - cells[turns[0] - 1])) > 0 THEN RETURN TRUE
+    NEXT k
+    RETURN FALSE
+ENDFUNC
+
+FUNC FreeSpot(taken_rows, wide, tall) AS ARRAY
+    DIM r AS INTEGER
+    DIM c AS INTEGER
+    DIM i AS INTEGER
+    DIM j AS INTEGER
+    FOR r = 0 TO 400
+        DO WHILE LEN(taken_rows) < r + tall
+            PUSH(taken_rows, ZEROS(SIDE))
+        LOOP
+        FOR c = 0 TO SIDE - wide
+            DIM fits AS BOOLEAN = TRUE
+            FOR i = 0 TO tall - 1
+                FOR j = 0 TO wide - 1
+                    IF taken_rows[r + i][c + j] > 0 THEN fits = FALSE
+                NEXT j
+                IF NOT fits THEN EXITFOR
+            NEXT i
+            IF fits THEN RETURN [c, r]
+        NEXT c
+    NEXT r
+    THROW "no room in the sheet"
+ENDFUNC
+
+' ---- terrains ----
+
+DIM bits AS ARRAY = [[0, -1, 1], [1, -1, 2], [1, 0, 4], [1, 1, 8], [0, 1, 16], [-1, 1, 32], [-1, 0, 64], [-1, -1, 128]]
+
+' The 47 sets of like neighbours, see wasm/CONTRACT.md.
+EXPORT FUNC ALLMASKS() AS ARRAY
+    DIM out AS ARRAY = []
+    DIM m AS INTEGER
+    FOR m = 0 TO 255
+        DIM fits AS BOOLEAN = TRUE
+        IF (m BAND 2) <> 0 ANDALSO (m BAND 5) <> 5 THEN fits = FALSE
+        IF (m BAND 8) <> 0 ANDALSO (m BAND 20) <> 20 THEN fits = FALSE
+        IF (m BAND 32) <> 0 ANDALSO (m BAND 80) <> 80 THEN fits = FALSE
+        IF (m BAND 128) <> 0 ANDALSO (m BAND 65) <> 65 THEN fits = FALSE
+        IF fits THEN PUSH(out, m)
+    NEXT m
+    RETURN out
+ENDFUNC
+DIM masks AS ARRAY = ALLMASKS()
+
+' For a mask, how far each pixel lies inside the terrain: the distance to the
+' nearest unlike neighbour, rounded at outer corners, with a wave when the edge
+' is a natural one. Rows from -REACH to SIDE + REACH.
+FUNC Depths(m, round_by, wave) AS ARRAY
+    DIM out AS ARRAY = ZEROS(SIDE * (SIDE + 2 * REACH))
+    DIM others AS ARRAY = FILTER(LAMBDA USE(m) b -> (m BAND b[2]) = 0, bits)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    DIM b AS ARRAY
+    FOR y = -REACH TO SIDE + REACH - 1
+        FOR x = 0 TO SIDE - 1
+            DIM d AS DOUBLE = 99
+            FOR EACH b IN others
+                DIM gx AS DOUBLE = 0
+                DIM gy AS DOUBLE = 0
+                IF b[0] < 0 THEN gx = x + 0.5
+                IF b[0] > 0 THEN gx = SIDE - x - 0.5
+                IF b[1] < 0 THEN gy = MAX([0, y + 0.5])
+                IF b[1] > 0 THEN gy = MAX([0, SIDE - y - 0.5])
+                IF b[1] = 0 THEN gy = MAX([0, -y - 0.5, y + 0.5 - SIDE])
+                DIM far AS DOUBLE = SQR(gx * gx + gy * gy)
+                IF far < d THEN d = far
+            NEXT
+            IF y >= 0 ANDALSO y < SIDE THEN
+                ' a strip one tile wide has no room for more than half a tile
+                DIM rx AS DOUBLE = IIF((m BAND 68) = 0, MIN([round_by, 7]), round_by)
+                IF (m BAND 17) = 0 THEN rx = MIN([rx, 7])
+                DIM qx AS DOUBLE = -1
+                DIM qy AS DOUBLE = -1
+                IF x < rx ANDALSO (m BAND 64) = 0 THEN qx = rx - x - 0.5
+                IF x >= SIDE - rx ANDALSO (m BAND 4) = 0 THEN qx = x + 0.5 - (SIDE - rx)
+                IF y < rx ANDALSO (m BAND 1) = 0 THEN qy = rx - y - 0.5
+                IF y >= SIDE - rx ANDALSO (m BAND 16) = 0 THEN qy = y + 0.5 - (SIDE - rx)
+                IF qx > 0 ANDALSO qy > 0 THEN d = MIN([d, rx - SQR(qx * qx + qy * qy)])
+            ENDIF
+            IF wave > 0 THEN d = d + wave * (0.6 * SIN((x + 2 * y) * 0.392699) + 0.5 * SIN((3 * x - y) * 0.392699 + 1) + 0.35 * SIN((5 * x + 3 * y) * 0.392699 + 2))
+            out[(y + REACH) * SIDE + x] = d
+        NEXT x
+    NEXT y
+    RETURN out
+ENDFUNC
+
+DIM depth_store AS MAP = {}
+
+' The depths of all 47 pieces, made once for each form of edge.
+FUNC AllDepths(round_by, wave) AS ARRAY
+    DIM key$ AS STRING = STR$(round_by) + "/" + STR$(wave)
+    IF NOT MAP.EXISTS(depth_store, key$) THEN depth_store{key$} = SELECT(LAMBDA USE(round_by, wave) m -> Depths(m, round_by, wave), masks)
+    RETURN depth_store{key$}
+ENDFUNC
+
+' The depths of piece n as a function of place, for terrains drawn elsewhere.
+EXPORT FUNC DEPTHSOF(n, round_by, wave) AS ARRAY
+    RETURN AllDepths(round_by, wave)[n]
+ENDFUNC
+
+EXPORT FUNC OPENTERRAIN(name$, outside, blocks AS BOOLEAN) AS INTEGER
+    FILLROW
+    DIM first AS INTEGER = LEN(cells) + 1
+    PUSH(info{"terrains"}, {"name": name$, "first": first, "outside": outside, "solid": blocks})
+    DIM k AS INTEGER
+    IF blocks THEN
+        FOR k = 0 TO 46
+            solid{STR$(first + k)} = TRUE
+        NEXT k
+    ENDIF
+    RETURN first
+ENDFUNC
+
+' Lies lower than what is around it. The upper bank shows its side, bank the
+' colours of it, high its rows. surfaces holds one picture for each phase;
+' rims are the colours next to the shore, the first the darkest.
+EXPORT SUB SUNKEN(name$, surfaces, blocks AS BOOLEAN, bank, high, rims, foam, lip, fps)
+    DIM first AS INTEGER = OPENTERRAIN(name$, 0, blocks)
+    DIM shapes AS ARRAY = AllDepths(12, 0.8)
+    DIM frame AS INTEGER
+    DIM n AS INTEGER
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    DIM k AS INTEGER
+    CONST INSET = 2.4
+    FOR frame = 0 TO LEN(surfaces) - 1
+        FOR n = 0 TO 46
+            DIM deep AS ARRAY = shapes[n]
+            DIM out AS ARRAY = surfaces[frame] + 0
+            FOR y = 0 TO SIDE - 1
+                FOR x = 0 TO SIDE - 1
+                    DIM at_px AS INTEGER = y * SIDE + x
+                    DIM d AS DOUBLE = deep[(y + REACH) * SIDE + x] - INSET
+                    IF d < 0 THEN
+                        out[at_px] = 0
+                        IF d > -1 THEN out[at_px] = lip[0]
+                        IF d <= -1 ANDALSO d > -1.8 ANDALSO GRAIN(x, y, 21) > 0.55 THEN out[at_px] = lip[1]
+                    ELSE
+                        DIM above AS INTEGER = 99
+                        FOR k = high + 3 TO 1 STEP -1
+                            IF deep[(y - k + REACH) * SIDE + x] < INSET THEN above = k
+                        NEXT k
+                        DIM lap AS DOUBLE = 0.9 * SIN(frame * 1.5708 + (x + y) * 0.7854) + 0.5 * SIN((x - 2 * y) * 0.392699 - frame * 1.5708)
+                        IF above <= high THEN
+                            out[at_px] = bank[CLAMP(3 - above + IIF((x * 5 + above * 3) MOD 7 < 2, 1, 0), 0, 3)]
+                        ELSEIF above = high + 1 THEN
+                            out[at_px] = rims[0]
+                        ELSEIF above = high + 2 ANDALSO lap > 0.1 THEN
+                            out[at_px] = foam
+                        ELSEIF d < 1 THEN
+                            out[at_px] = foam
+                        ELSEIF d < 1.9 + lap THEN
+                            out[at_px] = foam
+                        ELSEIF d < 4.4 + lap THEN
+                            out[at_px] = rims[2]
+                        ELSEIF d < 6 + lap ANDALSO (x + y) MOD 2 = 0 THEN
+                            out[at_px] = rims[1]
+                        ENDIF
+                    ENDIF
+                NEXT x
+            NEXT y
+            DIM made AS INTEGER = ADD(out)
+            IF frame > 0 ANDALSO blocks THEN solid{STR$(made)} = TRUE
+        NEXT n
+        FILLROW
+    NEXT frame
+    IF LEN(surfaces) > 1 THEN
+        FOR n = 0 TO 46
+            ANIM(first + n + 48 * IOTA(LEN(surfaces), 0), fps)
+        NEXT n
+    ENDIF
+ENDSUB
+
+' A darker surface inside another one, its edge a loose mesh.
+EXPORT SUB INNER(name$, surfaces, blocks AS BOOLEAN, fps)
+    DIM first AS INTEGER = OPENTERRAIN(name$, 0, blocks)
+    DIM shapes AS ARRAY = AllDepths(12, 0.8)
+    DIM frame AS INTEGER
+    DIM n AS INTEGER
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    FOR frame = 0 TO LEN(surfaces) - 1
+        FOR n = 0 TO 46
+            DIM deep AS ARRAY = shapes[n]
+            DIM out AS ARRAY = surfaces[frame] + 0
+            FOR y = 0 TO SIDE - 1
+                FOR x = 0 TO SIDE - 1
+                    DIM d AS DOUBLE = deep[(y + REACH) * SIDE + x] + 0.6 * SIN(frame * 1.5708 + (x - y) * 0.7854)
+                    IF d < 1.5 ORELSE (d < 3 ANDALSO (y MOD 2 = 1 ORELSE (x + INT(y / 2) * 2) MOD 4 <> 0)) ORELSE (d < 5 ANDALSO (x + y) MOD 2 = 0) ORELSE (d < 7 ANDALSO y MOD 2 = 0 ANDALSO (x + INT(y / 2) * 2) MOD 4 = 0) THEN out[y * SIDE + x] = 0
+                NEXT x
+            NEXT y
+            DIM made AS INTEGER = ADD(out)
+            IF frame > 0 ANDALSO blocks THEN solid{STR$(made)} = TRUE
+        NEXT n
+        FILLROW
+    NEXT frame
+    IF LEN(surfaces) > 1 THEN
+        FOR n = 0 TO 46
+            ANIM(first + n + 48 * IOTA(LEN(surfaces), 0), fps)
+        NEXT n
+    ENDIF
+ENDSUB
+
+' Lies flat: paths, fields, carpets. form is {"round", "wave", "inset",
+' "edges", "blades", "outside", "crumbs"}: edges the colours from the rim
+' inwards, blades the colour of grass that hangs over it, crumbs a colour for
+' loose bits outside, outside a picture to show beyond the edge.
+EXPORT FUNC FLAT(name$, inside, form) AS INTEGER
+    DIM around AS ARRAY = form{"outside"} ?? []
+    DIM first AS INTEGER = OPENTERRAIN(name$, form{"outside_no"} ?? 0, form{"solid"} ?? FALSE)
+    DIM shapes AS ARRAY = AllDepths(form{"round"} ?? 12, form{"wave"} ?? 0.8)
+    DIM inset AS DOUBLE = form{"inset"} ?? 1.8
+    DIM edges AS ARRAY = form{"edges"} ?? []
+    DIM blades AS ARRAY = form{"blades"} ?? []
+    DIM crumbs AS INTEGER = form{"crumbs"} ?? 0
+    DIM drop AS INTEGER = form{"drop"} ?? 0
+    DIM n AS INTEGER
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    FOR n = 0 TO 46
+        DIM deep AS ARRAY = shapes[n]
+        DIM out AS ARRAY = inside + 0
+        FOR y = 0 TO SIDE - 1
+            FOR x = 0 TO SIDE - 1
+                DIM at_px AS INTEGER = y * SIDE + x
+                DIM d AS DOUBLE = deep[(y + REACH) * SIDE + x] - inset
+                DIM g AS DOUBLE = GRAIN(x, y, 11)
+                DIM blade AS BOOLEAN = FALSE
+                IF LEN(blades) > 0 ANDALSO d > -0.6 ANDALSO d < 2.4 ANDALSO GRAIN(x, INT(y / 3), 12) > 0.66 THEN blade = TRUE
+                IF blade ORELSE d < 0 THEN
+                    out[at_px] = 0
+                    IF LEN(around) > 0 THEN out[at_px] = around[at_px]
+                    IF blade THEN out[at_px] = blades[IIF(g > 0.5, 1, 0)]
+                    IF NOT blade ANDALSO crumbs > 0 ANDALSO d > -1.7 ANDALSO g > 0.8 THEN out[at_px] = crumbs
+                ELSEIF d < LEN(edges) THEN
+                    IF edges[INT(d)] > 0 THEN out[at_px] = edges[INT(d)]
+                ENDIF
+                IF d >= 0 ANDALSO NOT blade ANDALSO drop > 0 ANDALSO deep[(y - drop + REACH) * SIDE + x] < inset THEN out[at_px] = edges[0]
+            NEXT x
+        NEXT y
+        DIM made AS INTEGER = ADD(out)
+    NEXT n
+    FILLROW
+    RETURN first
+ENDFUNC
+
+' Stands above what is around it: walls, hedges. Its top is lit at the edge;
+' where nothing like it follows below, face shows its front, a picture of
+' 16 x high pixels with the row under the top first.
+EXPORT SUB RAISED(name$, top, hard AS BOOLEAN, inset, light, dark, face, high, blocks AS BOOLEAN)
+    DIM first AS INTEGER = OPENTERRAIN(name$, 0, blocks)
+    DIM shapes AS ARRAY = []
+    IF hard THEN shapes = AllDepths(3, 0) ELSE shapes = AllDepths(7, 0.8)
+    DIM n AS INTEGER
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    DIM k AS INTEGER
+    FOR n = 0 TO 46
+        DIM deep AS ARRAY = shapes[n]
+        DIM out AS ARRAY = top + 0
+        FOR y = 0 TO SIDE - 1
+            FOR x = 0 TO SIDE - 1
+                DIM at_px AS INTEGER = y * SIDE + x
+                DIM d AS DOUBLE = deep[(y + REACH) * SIDE + x] - inset
+                DIM below AS INTEGER = 99
+                FOR k = MIN([REACH - 1, high + 1]) TO 1 STEP -1
+                    IF deep[(y + k + REACH) * SIDE + x] < inset THEN below = k
+                NEXT k
+                IF d < 0 THEN
+                    out[at_px] = 0
+                    IF y > 8 ANDALSO (deep[(y - 1 + REACH) * SIDE + x] >= inset ORELSE deep[(y - 2 + REACH) * SIDE + x] >= inset) THEN out[at_px] = SHADE
+                    IF x > 1 THEN
+                        IF deep[(y + REACH) * SIDE + x - 2] >= inset THEN out[at_px] = SHADE
+                    ENDIF
+                ELSEIF below <= high THEN
+                    out[at_px] = face[(high - below) * SIDE + x]
+                    IF d < 1 ANDALSO below > 1 THEN out[at_px] = dark
+                ELSEIF below = high + 1 THEN
+                    out[at_px] = light
+                ELSEIF d < 1 THEN
+                    out[at_px] = dark
+                ELSEIF d < 2 THEN
+                    out[at_px] = light
+                ENDIF
+            NEXT x
+        NEXT y
+        DIM made AS INTEGER = ADD(out)
+    NEXT n
+    FILLROW
+ENDSUB
+
+' ---- writing ----
+
+FUNC Chunk$(kind$, body$) AS STRING
+    RETURN PACK$(">i", LEN(body$)) + kind$ + body$ + PACK$(">i", CODEC.CRC32(kind$ + body$))
+ENDFUNC
+
+DIM one_byte AS ARRAY = SELECT(LAMBDA v -> CHR$(v), IOTA(256, 0))
+
+' A PNG with a palette; rows is one array of colour numbers a row.
+EXPORT SUB WRITEPNG(path$, rows, colours)
+    DIM parts AS ARRAY = []
+    DIM row AS ARRAY
+    FOR EACH row IN rows
+        PUSH(parts, one_byte[0] + JOIN(one_byte[row], ""))
+    NEXT
+    DIM colors$ AS STRING = JOIN(SELECT(LAMBDA p -> CHR$(p[0]) + CHR$(p[1]) + CHR$(p[2]), colours), "")
+    DIM alphas$ AS STRING = CHR$(colours[0][3]) + CHR$(colours[1][3])
+    BINWRITER path$, CHR$(137) + "PNG" + CHR$(13) + CHR$(10) + CHR$(26) + CHR$(10) + _
+        Chunk$("IHDR", PACK$(">ii", LEN(rows[0]), LEN(rows)) + CHR$(8) + CHR$(3) + CHR$(0) + CHR$(0) + CHR$(0)) + _
+        Chunk$("PLTE", colors$) + Chunk$("tRNS", alphas$) + Chunk$("IDAT", CODEC.DEFLATE$(JOIN(parts, ""), 9)) + Chunk$("IEND", "")
+ENDSUB
+
+FUNC SheetRows(table) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM r AS INTEGER
+    DIM y AS INTEGER
+    DIM c AS INTEGER
+    DIM x AS INTEGER
+    FOR r = 0 TO INT(LEN(cells) / SIDE) - 1
+        FOR y = 0 TO SIDE - 1
+            DIM row AS ARRAY = ZEROS(SIDE * SIDE)
+            FOR c = 0 TO SIDE - 1
+                DIM one AS ARRAY = cells[r * SIDE + c]
+                FOR x = 0 TO SIDE - 1
+                    row[c * SIDE + x] = one[y * SIDE + x]
+                NEXT x
+            NEXT c
+            PUSH(out, table[row])
+        NEXT y
+    NEXT r
+    RETURN out
+ENDFUNC
+
+' A thin line at the left and upper edge of each tile, where something is.
+SUB GridLines(rows)
+    DIM y AS INTEGER
+    DIM x AS INTEGER
+    FOR y = 0 TO LEN(rows) - 1
+        FOR x = 0 TO SIDE * SIDE - 1
+            IF (y MOD SIDE = 0 ORELSE x MOD SIDE = 0) ANDALSO rows[y][x] > SHADE THEN rows[y][x] = MOVED(rows[y][x], IIF(ToneOf(rows[y][x]) > 3, -1, 1))
+        NEXT x
+    NEXT y
+ENDSUB
+
+' Writes name$.png and name$.json beside a temporary name first, and the
+' grey twin when wanted.
+EXPORT SUB WRITESHEET(folder$, name$, grey AS BOOLEAN)
+    FILLROW
+    DIM colours AS ARRAY = PALETTE()
+    DIM tmp$ AS STRING = "tmp/bunnies/new_" + name$
+    WRITEPNG(tmp$ + ".png", SheetRows(IOTA(LEN(colours), 0)), colours)
+    info{"solid"} = SORT(SELECT(LAMBDA key$ -> VAL(key$), MAP.KEYS(solid)))
+    TXTWRITER tmp$ + ".json", JSON.STRINGIFY$(info)
+    IF grey THEN
+        DIM rows AS ARRAY = SheetRows(GREYED())
+        GridLines(rows)
+        WRITEPNG(tmp$ + "_grey.png", rows, colours)
+        IF NOT FILE.MOVE(tmp$ + "_grey.png", folder$ + "/" + name$ + "_grey.png", TRUE) THEN THROW "not moved"
+    ENDIF
+    IF NOT FILE.MOVE(tmp$ + ".png", folder$ + "/" + name$ + ".png", TRUE) THEN THROW "not moved"
+    IF NOT FILE.MOVE(tmp$ + ".json", folder$ + "/" + name$ + ".json", TRUE) THEN THROW "not moved"
+    PRINT name$; ": "; LEN(cells); " tiles, "; LEN(info{"terrains"}); " terrains, "; LEN(info{"stamps"}); " stamps, "; LEN(info{"anims"}); " animations"
+    IF LEN(cells) > 4096 THEN PRINT "TOO MANY TILES"
+ENDSUB

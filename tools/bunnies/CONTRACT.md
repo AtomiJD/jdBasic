@@ -1,0 +1,202 @@
+# Three Bunnies: the contract between the lanes
+
+Plan and story: `doc/design/bunny_rpg_plan.md`. This file fixes what the lanes
+rely on. A change here goes through the main session.
+
+## Where things lie
+
+- The game and all its files: `wasm/programs/bunnies/`, flat, no subfolders. In
+  the browser that is `/bunnies/`.
+- Generators and checks: `tools/bunnies/`. Working pictures: `tmp/bunnies/`
+  (not in git).
+- Everything is made by jdBasic programs. No Python, no pictures from elsewhere.
+- Run jdBasic as `D:/usr/dev/cc/build_test/jdBasic.exe` from the root of this
+  worktree, with `JDBASIC_PATH=D:/usr/dev/cc/lib`.
+
+| Lane | Files it owns |
+|---|---|
+| sprites | `tools/bunnies/gen_sprites*.jdb`, `hero_* face_* npc_* animal_* foe_* icon_* fx_* prop_*` |
+| tiles | `tools/bunnies/gen_tiles*.jdb`, `tools/bunnies/gen_maps*.jdb`, `set_* map_*` |
+| music | `tools/bunnies/gen_songs*.jdb`, `song_*`, `bunny_sound.jdb` |
+| main | everything else, this file included |
+
+`tools/bunnies/colors.jdb` is shared and read-only for the lanes.
+
+## Look
+
+- Tile 16 x 16. Picture 640 x 360, shown twice as large, so every pixel counts.
+- Light from the upper left. Soft shadow to the lower right, colour `SHADE`.
+- Outlines in the darkest tone of the own ramp, not black. No gradients made of
+  many colours, no blur, no half-transparent pixels except `SHADE`.
+- Colours only from the ramps in `colors.jdb`: six tones each, dark to light,
+  hue shifted. A new ramp is a request to the main session.
+- Text is never part of a picture. The jumpers of the heroines are plain.
+
+## Files must survive their editor
+
+Loading a file with the editor's own functions, saving it and loading it again
+gives the same. `tests/wasm/web_tools_{sprite,tiles,music}.jdb` show how to call
+those functions without a browser. Each lane has a program
+`tools/bunnies/check_<lane>.jdb` that does this for every file it owns and
+prints `RESULTS: n passed, m failed`.
+
+Editor limits: sprite frame up to 64 x 64, 32 frames in one row, 4 layers, 256
+colours. Map up to 128 x 128, 8 layers, one tile set. Song 8 tracks, 12 patterns,
+48 entries in the order.
+
+A save keeps only fields the editor knows. Nothing of the game stands in a
+sprite or song file. In maps, data of the game stands in the `props` of objects.
+
+## Sprites
+
+Every sprite is `<name>.png` and `<name>.json` in the form of the sprite editor,
+with named clips and, where it helps whoever edits it, named layers (`body`,
+`clothes`, `face`, `tool`). The feet stand on the row 4 above the lower edge, in
+the middle. The game plays clips by name; a missing clip falls back to `idle`,
+then to the first.
+
+| File | Frame | Clips |
+|---|---|---|
+| `hero_<h>_walk` | 48 | `idle_down idle_up idle_left idle_right` 2 frames, `walk_...` 6 frames each: 32 in all. Left and right are drawn, not mirrored |
+| `hero_<h>_act` | 48 | `idle_special blink wave cheer surprised sad sleep sit pickup dig push` |
+| `hero_<h>_battle` | 64 | facing left: `ready attack cast guard hurt down victory item` |
+| `face_<h>` | 64 | one frame each: `neutral happy angry surprised sad thinking` |
+| `npc_<id>` | 48 | `idle_down walk_down walk_up walk_left walk_right work talk` |
+| `face_<id>` | 64 | `neutral happy angry` |
+| `animal_<id>` | 32 | `idle move special` |
+| `foe_<id>` | 64 | facing right: `idle move attack special hurt down` |
+| `foe_king_<q>` | 64 | the boss is 128 x 128 in four files, q is `tl tr bl br`, same clips and frames in all four, facing right |
+| `icon_items` | 24 | one frame an item, a clip named after each item id |
+| `icon_ui` | 16 | clips named as below |
+| `icon_emotes` | 16 | `alert question heart music sleep angry dots idea sweat star` |
+| `fx_<id>` | 64 | one clip `play` |
+| `prop_<id>` | up to 64 | `idle`, and `open` or `on` where named |
+
+Ids of level 1:
+
+- h: `vally moehrchen hasi`
+- npc: `mayor` (old hare with chain), `keeper` (shop, badger lady), `baker`
+  (mole), `miller` (tall goat), `granny` (hedgehog), `kid` (small rabbit),
+  `farmer` (sheep), `cat_lady` (fox with shawl)
+- animal: `chick cat butterfly bird frog`
+- foe: `blobb dustbunny greycarrot papermoth`
+- icon_items: `carrot bread jam potion big_potion tonic antidote wood_sword
+  iron_sword stamp steel_stamp wand star_wand cloth_vest leather_vest apron ring
+  lucky_clover slime dust ledger map_blank key_mill first_tile flour honey`
+- icon_ui: `coin heart star attack defence speed magic up down quest quest_done
+  bag shield book gear save sun moon cloud cursor lock check cross clock`
+- fx: `slash hit heal spark stamp dust level guard poison sleep grey stars note
+  smoke`
+- prop: `chest millwheel windsail scarecrow bell tile_first well_bucket sign_shop
+  smoke_chimney scale`
+
+## Tile sets
+
+`set_<id>.png` 16 tiles in a row and `set_<id>.json` in the form of
+`wasm/CONTRACT.md`, section "Tile sets", with groups, terrains, random mixes,
+stamps, anims and solid. `tools/gen_tilesets.jdb` is the model; it stays
+unchanged, take what you need over into your own generator.
+
+- `set_vale`: outdoors, spring. `set_vale_grey.png` is the same sheet in the
+  Baron's grey, with a thin grid line at the left and upper edge of each tile.
+- `set_rooms`: all indoor places of level 1 and the cellar.
+- `set_menu`: frames for windows, buttons and bars from 16 x 16 tiles. Groups
+  `Window`, `Paper`, `Button`, `Button on`, `Slot`, each of 9 tiles: three rows
+  of upper left, upper, upper right, left, middle, right, lower left, lower,
+  lower right.
+
+## Maps
+
+Layers, from the bottom up, exactly these names:
+
+| Layer | Holds | above |
+|---|---|---|
+| `ground` | full cover of ground tiles | no |
+| `detail` | edges, flowers, worn spots, water edges | no |
+| `things` | trunks, walls, furniture; blocks by the set's `solid` list | no |
+| `shade` | soft shadows, alpha 110 | no |
+| `solid` | cells that block without a picture of their own, alpha 0 | no |
+| `above` | crowns, upper parts | yes |
+| `roof` | roofs and wall tops that fade when the player is behind them | yes |
+
+Moving tiles only in `ground`, `detail` and `things`. Maps of level 1:
+
+- `map_vale` 96 x 72, set_vale. `map_rooms` 80 x 48, set_rooms, the rooms lie
+  apart from each other with empty cells between.
+- `map_fight_vale`, `map_fight_cellar`: 40 x 23, the battle ground seen from the
+  side at an angle. Rows 0 to 9 are the distance, the figures stand in rows 11
+  to 19, foes in the left half, heroines in the right half, free of things.
+
+Objects have kind `own`, a `name` that is unique in the map, a place in pixels,
+and `props` with `type`:
+
+| type | further props |
+|---|---|
+| `start` | `face` (down up left right) |
+| `person` | `id` (npc or hero id), `face`, `path` (names of `spot` objects, separated by blanks, may be left out) |
+| `spot` | |
+| `animal` | `id`, `roam` in pixels |
+| `foe` | `id`, `level`, `roam` in pixels, `group` (foe ids separated by blanks) |
+| `chest` | `item`, `count`, `coins` |
+| `door` | `map`, `to` (name of an object in that map), `face`, `lock` (item id) |
+| `sign` | `text` (text id) |
+| `light` | `color` (`warm cool green pink`), `size` in pixels, `flicker` 0 or 1, `night` 1 when only lit at night |
+| `sound` | `id` (sound id), `size` in pixels |
+| `area` | `id`, an area with `w` and `h`: names a place or starts an event |
+| `grey` | `id`, an area that lies in grey until it is solved |
+| `prop` | `id` (prop sprite), `front` 1 when drawn above figures |
+| `search` | `text` (text id), `item`, `coins`: drawers, shelves, haystacks |
+| `push` | `id`: a crate to push |
+| `plate` | `id`: a plate the crate belongs on |
+| `dig` | `item`, `coins` |
+
+Names the story needs. In `map_vale`: persons `mayor keeper_out baker miller
+granny kid farmer cat_lady`, doors `door_loft door_office door_shop door_bakery
+door_mill`, areas `area_square area_mill area_wood area_pond area_field
+area_scarecrow`, greys `grey_meadow grey_mill`, animals `chick1` to `chick5`,
+`cat`, area `area_nest`, prop `scarecrow`, `millwheel`. In `map_rooms`: the
+other sides `in_loft in_office in_shop in_bakery in_mill in_cellar1 in_cellar2
+in_cellar3` and doors back `out_...`, `start` in the loft, persons `moehrchen`
+(office), `keeper` (shop, behind the counter), `hasi` (shop), spots `slot1` to
+`slot8` for goods on the shelves, `push1 push2 push3` and `plate1 plate2 plate3`
+in cellar 2, `area_king` in cellar 3.
+
+## Music and sound
+
+`song_<id>.json`, made with the functions of `wasm/programs/tools/music.jdb`, so
+that it opens there. Tracks always in this order: 0 drums, 1 bass, 2 chords, 3
+lead, 4 second voice, 5 arpeggio, 6 colour, 7 extra. In the grey form only 2 and
+5 play, so these two must carry the song alone.
+
+Ids: `title vale_day vale_night rooms battle king`, and the short pieces
+`j_level j_find j_rest j_down j_win`.
+
+`bunny_sound.jdb` is a module, `EXPORT MODULE BUNNY_SOUND`:
+
+| Call | |
+|---|---|
+| `SETUP(finder@)` | once, after a key or click; `finder@(name$)` answers the path of a file |
+| `SONG(id$)` | goes over to a song on the next bar; `""` fades to silence |
+| `JINGLE(id$)` | plays a short piece over the lowered song, which then goes on |
+| `TRACKS(list)` | the tracks that may sound, `[]` for all |
+| `SFX(id$, pan, level)` | pan 0 left to 1 right, 0.5 middle |
+| `AMBIENT(id$, level, pan)` | a sound that goes on, level 0 to 1 set in each frame |
+| `VOICE(who$, letter$)` | one syllable of a speaking figure |
+| `DUCK(on)` | lowers the music while someone speaks |
+| `LEVELS(music, effects)` | volumes 0 to 1 |
+| `UPDATE()` | once a frame |
+
+Sounds: `step_grass step_path step_wood step_stone step_water ok cancel move
+page coin chest_open chest_find door locked bell_shop buy sell haggle swing hit1
+hit2 hit3 crit miss guard hurt cast_light cast_heal cast_stamp cast_note poison
+down level quest quest_done save push plate dig search splash emote reveal king_roar`.
+Ambient: `wind brook birds crickets mill clock fire`.
+
+## Content is data
+
+The programs hold mechanics only. Texts, talks, scenes, triggers, quests, things,
+foes, skills, shops, weather, light, sounds and numbers of the rules stand in
+JSON files (`data_*.json`, `text_de.json`, `text_en.json`, maps). A new chapter
+is new files, no new code. No id of a person, thing, map or quest appears in a
+program. The sounds of `bunny_sound.jdb` are described in `data_sounds.json`
+(music lane), which the module reads through `finder@`.

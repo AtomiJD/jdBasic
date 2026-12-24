@@ -1,0 +1,357 @@
+' The course of the game: loading, title, walking about, doors, what starts a
+' scene, and the display over the picture.
+OPTION "EXPLICIT"
+IMPORT BUNNY_CORE
+IMPORT BUNNY_RULES
+IMPORT BUNNY_SOUND
+IMPORT BUNNY_WORLD
+IMPORT BUNNY_PLAY
+IMPORT BUNNY_BATTLE
+IMPORT BUNNY_MENU
+EXPORT MODULE BUNNY_GAME
+
+DIM G = {}                       ' data_game.json
+DIM door_ready = FALSE
+DIM song_now$ = "?"
+DIM grey_now = FALSE
+DIM place_text$ = ""
+DIM place_ms = -9999
+DIM near_now = NONE
+DIM running = FALSE
+
+' ---- loading ----
+
+EXPORT SUB PREPARE(program_folder$, own_folder$, title$)
+    DIM name$ = ""
+    BUNNY_CORE.SETFOLDERS(program_folder$, own_folder$)
+    G = BUNNY_CORE.READ("data_game.json")
+    BUNNY_RULES.SETDATA("game", G)
+    FOR EACH name$ IN G{"data"}
+        BUNNY_RULES.SETDATA(name$, BUNNY_CORE.READ("data_" + name$ + ".json"))
+    NEXT name$
+    BUNNY_CORE.SETCOLORS(BUNNY_RULES.D{"rules"}{"colors"})
+    BUNNY_CORE.SETKEYS(G{"keys"}, G{"pads"})
+    BUNNY_CORE.SETFONTDATA(BUNNY_CORE.READ("data_font.json"))
+    BUNNY_WORLD.SETWORLD(BUNNY_RULES.D{"world"})
+    BUNNY_BATTLE.SETBATTLE(BUNNY_RULES.D{"battle"})
+    BUNNY_CORE.OPENWINDOW(title$)
+    BUNNY_SOUND.SETUP(FINDER@)
+    BUNNY_MENU.LOADSETTINGS()
+    BUNNY_PLAY.SETHOOK("battle", HOOKBATTLE@)
+    BUNNY_PLAY.SETHOOK("shop", HOOKSHOP@)
+    BUNNY_PLAY.SETHOOK("door", HOOKDOOR@)
+    BUNNY_PLAY.SETHOOK("save", HOOKSAVE@)
+    BUNNY_PLAY.SETHOOK("chapter", HOOKCHAPTER@)
+ENDSUB
+
+EXPORT FUNC FINDER(name$)
+    RETURN BUNNY_CORE.FIND$(name$)
+ENDFUNC
+
+' ---- what the steps of a scene start ----
+
+EXPORT SUB HOOKBATTLE(words)
+    DIM foes = SELECT(LAMBDA w$ -> [SPLIT(w$, ":")[0], VAL(SPLIT(w$, ":")[1])], words)
+    DIM out$ = BUNNY_BATTLE.FIGHTNOW$(foes, "")
+    song_now$ = "?"
+    IF out$ = "lost" THEN BUNNY_PLAY.LOST = TRUE
+ENDSUB
+
+EXPORT SUB HOOKSHOP(words)
+    BUNNY_MENU.OPENSHOP(words[0])
+ENDSUB
+
+EXPORT SUB HOOKDOOR(words)
+    BUNNY_WORLD.OPENMAP(words[0], words[1])
+    door_ready = FALSE
+    NAMEPLACE
+    RIGHTSONG
+ENDSUB
+
+EXPORT SUB HOOKSAVE(words)
+    BUNNY_MENU.SAVEGAME(1)
+ENDSUB
+
+EXPORT SUB HOOKCHAPTER(words)
+    DIM start = BUNNY_CORE.NOW_MS
+    IF BUNNY_PLAY.AUTO THEN EXITSUB
+    BUNNY_SOUND.JINGLE("j_win")
+    DO
+        BUNNY_PLAY.BEGINFRAME()
+        DIM share = MIN([1, (BUNNY_CORE.NOW_MS - start) / 900])
+        BUNNY_CORE.GLASS(0, 0, 640, 360, [18, 14, 34], 150 * share)
+        BUNNY_MENU.DRAWLOGO(60)
+        BUNNY_CORE.SAYBIG(320 - BUNNY_CORE.WIDTHOF(BUNNY_CORE.T$("chapter.done")), 190, BUNNY_CORE.T$("chapter.done"), BUNNY_CORE.COLOR_OF("text"), 2)
+        BUNNY_CORE.SAYMID(320, 226, BUNNY_CORE.T$("chapter.more"), BUNNY_CORE.COLOR_OF("text"))
+        BUNNY_CORE.SAYMID(320, 262, BUNNY_CORE.T$("ui.next", BUNNY_CORE.KEYNAME$("ok")), BUNNY_CORE.COLOR_OF("gold"))
+        DIM on_now = share >= 1 ANDALSO (BUNNY_CORE.HIT("ok") ORELSE NOT ISNONE(BUNNY_CORE.CLICKED))
+        BUNNY_PLAY.FINISHFRAME()
+    LOOP UNTIL on_now ORELSE BUNNY_CORE.QUIT_ASKED
+    BUNNY_MENU.SAVEGAME(1)
+ENDSUB
+
+' ---- the display ----
+
+SUB NAMEPLACE()
+    DIM id$ = BUNNY_WORLD.PLACEINFO(){"text"} ?? BUNNY_WORLD.MAPDATA(){"text"}
+    IF id$ <> place_text$ THEN
+        place_text$ = id$
+        place_ms = BUNNY_CORE.NOW_MS
+    ENDIF
+ENDSUB
+
+SUB RIGHTSONG()
+    DIM here = BUNNY_WORLD.MAPDATA()
+    DIM want$ = BUNNY_WORLD.PLACEINFO(){"song"} ?? here{"song"}
+    IF BUNNY_RULES.ISNIGHT() ANDALSO MAP.EXISTS(here, "song_night") THEN want$ = here{"song_night"}
+    IF want$ <> song_now$ THEN
+        song_now$ = want$
+        BUNNY_SOUND.SONG(want$)
+    ENDIF
+    DIM grey = BUNNY_WORLD.INGREY(BUNNY_WORLD.PLAYER{"x"}, BUNNY_WORLD.PLAYER{"y"})
+    IF grey <> grey_now THEN
+        grey_now = grey
+        BUNNY_SOUND.TRACKS(IIF(grey, G{"grey_tracks"}, []))
+    ENDIF
+ENDSUB
+
+SUB DrawDisplay()
+    DIM age = BUNNY_CORE.NOW_MS - place_ms
+    DIM ink = BUNNY_CORE.COLOR_OF("ink")
+    DIM h = NONE
+    DIM k = 0
+    ' The name of a place slides in and out again.
+    IF age < 2600 THEN
+        DIM text$ = BUNNY_CORE.T$(place_text$)
+        DIM slide = MAX([0, 1 - age / 260]) + MAX([0, (age - 2340) / 260])
+        DIM wide = BUNNY_CORE.WIDTHOF(text$) + 48
+        BUNNY_CORE.PANEL("paper", 320 - wide / 2, 12 - slide * 50, wide, 30)
+        BUNNY_CORE.SAYMID(320, 21 - slide * 50, text$, ink)
+    ENDIF
+    FOR EACH h IN BUNNY_RULES.S{"party"}
+        DIM v = BUNNY_RULES.STATS(h)
+        IF h{"hp"} < v{"hp"} THEN
+            BUNNY_CORE.BAR(12, 12 + k * 13, 60, 6, h{"hp"} / v{"hp"}, BUNNY_CORE.COLOR_OF(IIF(h{"hp"} < v{"hp"} * 0.3, "bad", "good")))
+            BUNNY_CORE.SAY(76, 9 + k * 13, BUNNY_CORE.T$("name." + h{"id"}), BUNNY_CORE.COLOR_OF("text"))
+            k = k + 1
+        ENDIF
+    NEXT h
+    IF NOT ISNONE(near_now) THEN
+        DIM x = INT(near_now{"x"} - BUNNY_WORLD.CAMERA[0])
+        DIM y = INT(near_now{"y"} - BUNNY_WORLD.CAMERA[1]) - 14 + INT(BUNNY_CORE.NOW_MS / 260) MOD 2
+        DIM key$ = BUNNY_CORE.KEYNAME$("ok")
+        BUNNY_CORE.PANEL("button", x - BUNNY_CORE.WIDTHOF(key$) / 2 - 8, y - 8, BUNNY_CORE.WIDTHOF(key$) + 16, 20)
+        BUNNY_CORE.SAYMID(x, y - 4, key$, ink)
+    ENDIF
+ENDSUB
+
+' The place with its figures, as it stands behind talks and windows.
+EXPORT SUB WORLDSCENE()
+    BUNNY_WORLD.LIVE()
+    BUNNY_WORLD.DRAW()
+ENDSUB
+
+' ---- walking about ----
+
+SUB UseDoor(o)
+    DIM p = o{"props"}
+    IF (p{"lock"} ?? "") <> "" THEN
+        IF BUNNY_RULES.AMOUNT(p{"lock"}) < 1 THEN
+            BUNNY_SOUND.SFX("locked", 0.5, 0.9)
+            BUNNY_PLAY.SAYTEXT("", "", BUNNY_CORE.T$("door.locked", BUNNY_CORE.T$("item." + p{"lock"})))
+            EXITSUB
+        ENDIF
+    ENDIF
+    IF NOT BUNNY_RULES.HOLDS(p{"need"} ?? "") THEN
+        BUNNY_SOUND.SFX("locked", 0.5, 0.9)
+        BUNNY_PLAY.SAYTEXT("", "", BUNNY_CORE.T$("door.shut"))
+        EXITSUB
+    ENDIF
+    BUNNY_SOUND.SFX("door", 0.5, 0.8)
+    BUNNY_WORLD.OPENDOOR = o
+    BUNNY_WORLD.FROZEN = TRUE
+    BUNNY_CORE.FADENOW(1, 0.22)
+    HOOKDOOR([p{"map"}, p{"to"}])
+    BUNNY_CORE.FADENOW(0, 0.25)
+    BUNNY_WORLD.FROZEN = FALSE
+ENDSUB
+
+SUB Triggers()
+    DIM t = NONE
+    DIM plates = BUNNY_WORLD.PLATES()
+    BUNNY_RULES.S{"flags"}{"plates"} = IIF(plates[1] > 0 ANDALSO plates[0] = plates[1], 1, 0)
+    FOR EACH t IN BUNNY_RULES.D{"world"}{"triggers"}
+        IF t{"map"} = BUNNY_WORLD.MAPNAME$() ANDALSO (t{"place"} ?? BUNNY_RULES.S{"at"}) = BUNNY_RULES.S{"at"} THEN
+            IF NOT MAP.EXISTS(t, "area") ORELSE BUNNY_WORLD.INAREA(t{"area"} ?? "") THEN
+                IF BUNNY_RULES.HOLDS(t{"when"}) THEN
+                    BUNNY_PLAY.SCENENOW(t{"scene"})
+                    EXITSUB
+                ENDIF
+            ENDIF
+        ENDIF
+    NEXT t
+ENDSUB
+
+SUB MeetFoe(a)
+    DIM id$ = ""
+    DIM level = a{"props"}{"level"} ?? 1
+    DIM foes = [[a{"id"}, level]]
+    IF (a{"props"}{"group"} ?? "") <> "" THEN
+        foes = []
+        FOR EACH id$ IN SPLIT(a{"props"}{"group"}, " ")
+            PUSH(foes, [id$, level])
+        NEXT id$
+    ENDIF
+    DIM out$ = BUNNY_BATTLE.FIGHTNOW$(TAKE(MIN([3, LEN(foes)]), foes), IIF(a{"surprised"} ?? FALSE, "hero", ""))
+    song_now$ = "?"
+    BUNNY_WORLD.TOUCHED = NONE
+    IF out$ = "won" THEN
+        BUNNY_WORLD.TAKE_AWAY(a{"name"})
+        a{"hidden"} = TRUE
+        a{"calm"} = 1E15
+    ELSE
+        a{"calm"} = BUNNY_CORE.NOW_MS + 3500
+        a{"chase"} = FALSE
+    ENDIF
+    IF out$ = "lost" THEN BUNNY_PLAY.LOST = TRUE
+ENDSUB
+
+' Everyone wakes at the start again; nothing is lost but a part of the day.
+SUB AfterDefeat()
+    BUNNY_PLAY.LOST = FALSE
+    BUNNY_CORE.FADENOW(1, 0.4)
+    HOOKDOOR([BUNNY_RULES.D{"world"}{"start_map"}, "start"])
+    DIM ok = BUNNY_RULES.EFFECT("rest")
+    ok = BUNNY_RULES.EFFECT("clock 7")
+    BUNNY_CORE.FADENOW(0, 0.4)
+    BUNNY_PLAY.SCENENOW(G{"lost_scene"})
+ENDSUB
+
+' One frame of walking about, and what comes of it.
+EXPORT SUB GAMEFRAME()
+    BUNNY_CORE.STARTFRAME()
+    BUNNY_RULES.PASSTIME(BUNNY_CORE.SPENT * G{"minutes_per_second"})
+    BUNNY_RULES.S{"played"} = BUNNY_RULES.S{"played"} + BUNNY_CORE.SPENT
+    BUNNY_WORLD.PLAY()
+    BUNNY_WORLD.DRAW()
+    near_now = BUNNY_WORLD.NEARBY()
+    DrawDisplay
+    RIGHTSONG
+    DIM use_it = BUNNY_CORE.HIT("ok") ORELSE NOT ISNONE(BUNNY_CORE.CLICKED)
+    DIM book = BUNNY_CORE.HIT("menu")
+    DIM chart = BUNNY_CORE.HIT("map")
+    BUNNY_PLAY.FINISHFRAME()
+    REACT(use_it, book, chart)
+ENDSUB
+
+SUB REACT(use_it, book, chart)
+    DIM door = BUNNY_WORLD.DOORHERE()
+    IF NOT ISNONE(BUNNY_WORLD.TOUCHED) THEN
+        MeetFoe(BUNNY_WORLD.TOUCHED)
+    ELSEIF use_it ANDALSO NOT ISNONE(near_now) THEN
+        USETHIS(near_now)
+    ELSEIF ISNONE(door) THEN
+        door_ready = TRUE
+    ELSEIF door_ready THEN
+        door_ready = FALSE
+        UseDoor(door)
+    ENDIF
+    Triggers
+    BUNNY_PLAY.SHOWNEWS()
+    AskTraits
+    IF book THEN BUNNY_MENU.OPENBOOK("party")
+    IF chart THEN BUNNY_MENU.OPENBOOK("map")
+    IF BUNNY_PLAY.LOST THEN AfterDefeat
+ENDSUB
+
+EXPORT SUB USETHIS(near)
+    near_now = NONE
+    BUNNY_PLAY.USENEAR(near)
+ENDSUB
+
+' Every few levels a heroine changes a little; the player says how.
+SUB AskTraits()
+    DIM id$ = ""
+    DIM open_ones = BUNNY_RULES.S{"traits_open"}
+    IF BUNNY_PLAY.AUTO THEN EXITSUB
+    FOR EACH id$ IN MAP.KEYS(open_ones)
+        IF open_ones{id$} > 0 THEN
+            DIM kinds = MAP.KEYS(BUNNY_RULES.D{"rules"}{"traits"})
+            open_ones{id$} = open_ones{id$} - 1
+            BUNNY_PLAY.SAYTEXT(id$, "happy", BUNNY_CORE.T$("trait.ask", BUNNY_CORE.T$("name." + id$)))
+            DIM n = BUNNY_PLAY.CHOOSE(SELECT(LAMBDA q$ -> BUNNY_CORE.T$("trait." + q$), kinds), 260, 130, 130, 0, FALSE)
+            PUSH(BUNNY_RULES.MEMBER(id$){"traits"}, kinds[MAX([0, n])])
+        ENDIF
+    NEXT id$
+ENDSUB
+
+' ---- title, new game, saved game ----
+
+DIM title_x = 0
+
+EXPORT SUB TITLESCENE()
+    title_x = title_x + BUNNY_CORE.SPENT * 14
+    DIM box = BUNNY_WORLD.WHOLEMAP()
+    BUNNY_WORLD.LOOKAT = [box[1] / 2 + SIN(title_x / 120) * box[1] * 0.3, box[2] / 2 + COS(title_x / 170) * box[2] * 0.28]
+    BUNNY_WORLD.LIVE()
+    BUNNY_WORLD.DRAW()
+    BUNNY_CORE.GLASS(0, 0, 640, 360, [30, 24, 60], 60)
+ENDSUB
+
+EXPORT SUB BEGINNEW()
+    BUNNY_RULES.NEWGAME(G{"first"})
+    BUNNY_PLAY.LOST = FALSE
+    BUNNY_CORE.SETSCENE(WORLDSCENE@)
+    HOOKDOOR([BUNNY_RULES.S{"map"}, "start"])
+    DIM news = BUNNY_RULES.TAKENEWS()
+    BUNNY_PLAY.SCENENOW(G{"start_scene"})
+    running = TRUE
+ENDSUB
+
+EXPORT SUB BEGINSAVED(saved)
+    BUNNY_RULES.LOADSTATE(saved)
+    BUNNY_PLAY.LOST = FALSE
+    BUNNY_CORE.SETSCENE(WORLDSCENE@)
+    HOOKDOOR([BUNNY_RULES.S{"map"}, BUNNY_RULES.S{"at"}])
+    BUNNY_WORLD.PUTPARTY(BUNNY_RULES.S{"x"}, BUNNY_RULES.S{"y"}, BUNNY_RULES.S{"face"})
+    BUNNY_RULES.MARKSAVED()
+    running = TRUE
+ENDSUB
+
+EXPORT SUB SHOWTITLE()
+    BUNNY_RULES.NEWGAME(G{"first"})
+    BUNNY_RULES.S{"clock"} = G{"title_clock"}
+    BUNNY_WORLD.OPENMAP(G{"title_map"}, "")
+    BUNNY_WORLD.FROZEN = TRUE
+    BUNNY_WORLD.PLAYER{"hidden"} = TRUE
+    BUNNY_CORE.SETSCENE(TITLESCENE@)
+    BUNNY_SOUND.TRACKS([])
+    BUNNY_SOUND.SONG(G{"title_song"})
+    song_now$ = "?"
+    BUNNY_CORE.FADENOW(0, 0.3)
+ENDSUB
+
+EXPORT SUB RUNGAME()
+    DO WHILE NOT BUNNY_CORE.QUIT_ASKED
+        SHOWTITLE
+        DIM kind$ = BUNNY_MENU.TITLE$()
+        IF BUNNY_CORE.QUIT_ASKED THEN EXITDO
+        BUNNY_CORE.FADENOW(1, 0.4)
+        ' Pictures from the workshop are read anew.
+        BUNNY_CORE.FORGETSHEETS()
+        BUNNY_BATTLE.FORGETGROUND()
+        BUNNY_WORLD.FORGETMAP()
+        BUNNY_WORLD.FROZEN = FALSE
+        IF kind$ = "load" THEN
+            BEGINSAVED(BUNNY_MENU.LOADED)
+            BUNNY_CORE.FADENOW(0, 0.4)
+        ELSE
+            BEGINNEW
+        ENDIF
+        BUNNY_MENU.LEAVE = ""
+        DO WHILE NOT BUNNY_CORE.QUIT_ASKED ANDALSO BUNNY_MENU.LEAVE = ""
+            GAMEFRAME
+        LOOP
+        IF NOT BUNNY_CORE.QUIT_ASKED THEN BUNNY_CORE.FADENOW(1, 0.4)
+    LOOP
+ENDSUB

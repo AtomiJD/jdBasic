@@ -1,0 +1,8 @@
+{"levels":{"top":20,"first":28,"power":1.55,"points":1,"trait_every":5},
+"traits":{"brave":{"atk":2,"spd":1},"steady":{"def":2,"hp":8},"wise":{"mag":2,"mp":5},"lucky":{"luck":6,"spd":1}},
+"damage":{"spread":0.12,"shield":0.55,"weak":1.5,"crit":1.6,"crit_chance":0.05,"luck":0.01,"timed":1.25,"guarded":0.7,"least":1},
+"item_order":["carrot","bread","jam","potion","big_potion","tonic","antidote","wood_sword","iron_sword","stamp","steel_stamp","wand","star_wand","cloth_vest","apron","leather_vest","ring","lucky_clover","flour","honey","slime","dust","map_blank","ledger","key_mill","first_tile"],
+"mp_back":2,"spare_below":0.35,"spare_xp":1.2,"flee":{"base":0.55,"speed":0.04,"again":0.2},"surprise":{"behind":1,"seen":0},
+"haggle":{"most":0.25,"speaker":"moehrchen","swing":1.5,"good":0.12},"offer":0.3,
+"states":{"strong":{"atk":1.35},"firm":{"def":1.5},"weak":{"atk":0.75,"def":0.75,"bad":true},"soft":{"def":0.5,"bad":true},"slow":{"spd":0.6,"bad":true},"poison":{"tick":-0.07,"bad":true},"regen":{"tick":0.12},"sleep":{"skip":true,"wakes":true,"bad":true},"guard":{"take":0.5,"turns":1},"bubble":{"block":1},"mirror":{"back":0.5},"thrift":{"mp":0.5},"grey":{"mute":true,"atk":0.8,"bad":true},"charged":{"loud":true}},
+"colors":{"gold":"F6CF5A","good":"83C25C","bad":"EA8455","dim":"75604F","text":"FBF6E6","ink":"3B2330","mark":"B23A24","gain":"2C7A3C"}}

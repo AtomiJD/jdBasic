@@ -1,0 +1,285 @@
+' Turns the scores of the songs into the form of the music editor.
+'
+' A line of a score is a row of words: "g4:3 b4 ~:2 d5:4!" is a note of three
+' sixteenths, one of a single sixteenth, a rest and an accented note. Behind
+' the length: ! louder, ? softer, ' short (sounds one step), "!!" and "??" more
+' of it. "g3.b3.d4" sounds together, "|" checks that a bar is full, "@80" sets
+' the loudness from there on. Chords go by name with their highest note:
+' "Gmaj7^d4:8". "fig 55 0-1-2-1-" breaks the chords of the bar: the figure
+' counts their tones upwards from note 55.
+OPTION "EXPLICIT"
+EXPORT MODULE GEN_SONGS_LIB
+
+CONST KIT_WORDS$ = "bd sd rim cp hh oh sh cl cb lt mt ht cr"
+DIM key_of AS MAP = {"C": 0, "C#": 1, "Db": 1, "D": 2, "D#": 3, "Eb": 3, "E": 4, "F": 5, "F#": 6, "Gb": 6, "G": 7, "G#": 8, "Ab": 8, "A": 9, "A#": 10, "Bb": 10, "B": 11, "Cb": 11}
+DIM tones_of AS MAP = {"": [0,4,7], "m": [0,3,7], "7": [0,4,7,10], "maj7": [0,4,7,11], "m7": [0,3,7,10], "9": [0,4,7,10,14], "m9": [0,3,7,10,14], _
+    "maj9": [0,4,7,11,14], "6": [0,4,7,9], "m6": [0,3,7,9], "sus2": [0,2,7], "sus4": [0,5,7], "7sus4": [0,5,7,10], "dim": [0,3,6], "dim7": [0,3,6,9], _
+    "m7b5": [0,3,6,10], "aug": [0,4,8], "add9": [0,4,7,14], "madd9": [0,3,7,14], "5": [0,7], "7b9": [0,4,7,10,13], "mmaj7": [0,3,7,11], "69": [0,4,7,9,14], "b5": [0,4,6]}
+
+' "Gm7/Bb" as root, tones above it and the lowest note, both 0 to 11.
+EXPORT FUNC CHORDOF(name$) AS MAP
+    DIM body$ AS STRING = name$
+    DIM low AS INTEGER = -1
+    DIM cut AS INTEGER = INSTR(name$, "/")
+    IF cut >= 0 THEN
+        low = key_of{MID$(name$, cut + 1, 9)}
+        body$ = LEFT$(name$, cut)
+    ENDIF
+    DIM size AS INTEGER = 1
+    IF LEN(body$) > 1 THEN
+        IF INSTR("#b", MID$(body$, 1, 1)) >= 0 THEN size = 2
+    ENDIF
+    IF NOT MAP.EXISTS(tones_of, MID$(body$, size, 9)) THEN THROW "No such chord: " + name$
+    DIM root AS INTEGER = key_of{LEFT$(body$, size)}
+    RETURN {"name": name$, "root": root, "tones": tones_of{MID$(body$, size, 9)}, "low": IIF(low < 0, root, low)}
+ENDFUNC
+
+EXPORT FUNC NOTENUMBER(name$) AS INTEGER
+    DIM size AS INTEGER = LEN(name$) - 1
+    DIM word$ AS STRING = UCASE$(LEFT$(name$, 1)) + MID$(name$, 1, size - 1)
+    IF size < 1 ORELSE NOT MAP.EXISTS(key_of, word$) THEN THROW "No such note: " + name$
+    RETURN 12 * (VAL(MID$(name$, size, 1)) + 1) + key_of{word$}
+ENDFUNC
+
+' The chords of a pattern: [first step, steps, chord].
+EXPORT FUNC HARMONY(text$) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM at AS INTEGER = 0
+    DIM word$ AS STRING = ""
+    FOR EACH word$ IN SPLIT(text$, " ")
+        IF word$ <> "" ANDALSO word$ <> "|" THEN
+            DIM part AS ARRAY = SPLIT(word$, ":")
+            PUSH(out, [at, VAL(part[1]), CHORDOF(part[0])])
+            at = at + VAL(part[1])
+        ENDIF
+    NEXT word$
+    RETURN out
+ENDFUNC
+
+FUNC ChordAt(harm AS ARRAY, k AS INTEGER) AS MAP
+    DIM h AS ARRAY = []
+    FOR EACH h IN harm
+        IF k >= h[0] ANDALSO k < h[0] + h[1] THEN RETURN h[2]
+    NEXT h
+    THROW "No chord at step " + STR$(k)
+ENDFUNC
+
+' Four notes at most in close position below the highest one.
+FUNC Voicing(chord AS MAP, top AS INTEGER) AS ARRAY
+    DIM out AS ARRAY = [top]
+    DIM n AS INTEGER = top - 1
+    DIM classes AS ARRAY = SELECT(LAMBDA USE(chord) q -> (chord{"root"} + q) MOD 12, chord{"tones"})
+    IF LEN(classes) > 4 THEN classes = FILTER(LAMBDA USE(chord, top) q -> q <> chord{"root"} ORELSE q = top MOD 12, classes)
+    IF FIND_IN_ARRAY(classes, top MOD 12) < 0 THEN PUSH(classes, top MOD 12)
+    DO WHILE LEN(out) < MIN([LEN(classes), 4])
+        IF FIND_IN_ARRAY(classes, n MOD 12) >= 0 THEN PUSH(out, n)
+        n = n - 1
+    LOOP
+    RETURN SORT(out)
+ENDFUNC
+
+' How much the place in the bar adds to the loudness of a note.
+FUNC Metric(k AS INTEGER, bar AS INTEGER) AS INTEGER
+    DIM beat AS INTEGER = IIF(bar MOD 12 = 0 ANDALSO bar MOD 16 <> 0, 3, 4)
+    IF k MOD bar = 0 THEN RETURN 6
+    IF k MOD beat = 0 THEN RETURN 0
+    RETURN IIF(k MOD 2 = 0 ANDALSO beat = 4, -5, -9)
+ENDFUNC
+
+FUNC Texts(n AS INTEGER) AS ARRAY
+    RETURN SELECT(LAMBDA q -> "", IOTA(n))
+ENDFUNC
+
+FUNC FigureCells(words AS ARRAY, size AS INTEGER, bar AS INTEGER, harm AS ARRAY, base AS INTEGER) AS ARRAY
+    DIM cells AS ARRAY = Texts(size)
+    DIM loud AS ARRAY = ZEROS(size) + 100
+    DIM digits$ AS STRING = JOIN(FILTER(LAMBDA w$ -> w$ <> "|", DROP(2, words)), "")
+    DIM low AS INTEGER = VAL(words[1])
+    IF size MOD LEN(digits$) <> 0 THEN THROW "A figure of " + STR$(LEN(digits$)) + " steps: " + digits$
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO size - 1
+        DIM mark$ AS STRING = MID$(digits$, k MOD LEN(digits$), 1)
+        DIM at AS INTEGER = INSTR("0123456789abcdef", mark$)
+        IF mark$ = "=" THEN cells[k] = "-"
+        IF at >= 0 THEN
+            DIM chord AS MAP = ChordAt(harm, k)
+            DIM left AS INTEGER = at
+            DIM n AS INTEGER = low - 1
+            DO
+                n = n + 1
+                IF FIND_IN_ARRAY(SELECT(LAMBDA USE(chord) q -> (chord{"root"} + q) MOD 12, chord{"tones"}), n MOD 12) >= 0 THEN left = left - 1
+            LOOP UNTIL left < 0
+            cells[k] = STR$(n)
+            loud[k] = CLAMP(ROUND(base * (100 + Metric(k, bar)) / 100), 10, 150)
+        ENDIF
+    NEXT k
+    RETURN [cells, loud]
+ENDFUNC
+
+' "comp x=-ox=o- d4 e4 c4" strikes the chords of the harmony in a rhythm, each
+' chord below its highest note: x, X and o strike, = holds, - is silence.
+FUNC CompCells(words AS ARRAY, size AS INTEGER, bar AS INTEGER, harm AS ARRAY, base AS INTEGER, where$) AS ARRAY
+    DIM cells AS ARRAY = Texts(size)
+    DIM loud AS ARRAY = ZEROS(size) + 100
+    DIM rhythm$ AS STRING = words[1]
+    DIM h AS INTEGER = 0
+    DIM k AS INTEGER = 0
+    DIM sounding AS BOOLEAN = FALSE
+    IF LEN(words) - 2 <> LEN(harm) THEN THROW where$ + ": " + STR$(LEN(harm)) + " chords need as many highest notes"
+    FOR h = 0 TO LEN(harm) - 1
+        DIM notes$ AS STRING = JOIN(Voicing(harm[h][2], NOTENUMBER(words[2 + h])), " ")
+        FOR k = harm[h][0] TO harm[h][0] + harm[h][1] - 1
+            DIM mark$ AS STRING = MID$(rhythm$, k MOD LEN(rhythm$), 1)
+            DIM level AS INTEGER = base + IIF(mark$ = "X", 14, IIF(mark$ = "o", -20, 0))
+            IF INSTR("xXo", mark$) >= 0 ORELSE (mark$ = "=" ANDALSO k = harm[h][0]) THEN
+                cells[k] = notes$
+                loud[k] = CLAMP(ROUND(level * (100 + Metric(k, bar)) / 100), 10, 150)
+            ELSEIF mark$ = "=" THEN
+                cells[k] = "-"
+            ENDIF
+        NEXT k
+    NEXT h
+    RETURN [cells, loud]
+ENDFUNC
+
+' One line of the score as [cells, loudness].
+FUNC LineCells(text$, size AS INTEGER, bar AS INTEGER, harm AS ARRAY, where$) AS ARRAY
+    DIM words AS ARRAY = FILTER(LAMBDA w$ -> w$ <> "", SPLIT(text$, " "))
+    DIM base AS INTEGER = 100
+    IF LEFT$(words[0], 1) = "@" THEN
+        base = VAL(MID$(words[0], 1, 9))
+        words = DROP(1, words)
+    ENDIF
+    IF words[0] = "fig" THEN RETURN FigureCells(words, size, bar, harm, base)
+    IF words[0] = "comp" THEN RETURN CompCells(words, size, bar, harm, base, where$)
+    DIM cells AS ARRAY = Texts(size)
+    DIM loud AS ARRAY = ZEROS(size) + 100
+    DIM at AS INTEGER = 0
+    DIM word$ AS STRING = ""
+    FOR EACH word$ IN words
+        IF word$ = "|" THEN
+            IF at MOD bar <> 0 THEN THROW where$ + ": the bar ends at step " + STR$(at)
+        ELSEIF LEFT$(word$, 1) = "@" THEN
+            base = VAL(MID$(word$, 1, 9))
+        ELSE
+            DIM level AS INTEGER = base
+            DIM clipped AS BOOLEAN = FALSE
+            DO WHILE INSTR("!?'", RIGHT$(word$, 1)) >= 0
+                SWITCH RIGHT$(word$, 1)
+                    CASE "!"
+                        level = level + 14
+                    CASE "?"
+                        level = level - 18
+                    CASE "'"
+                        clipped = TRUE
+                ENDSWITCH
+                word$ = LEFT$(word$, LEN(word$) - 1)
+            LOOP
+            DIM steps AS INTEGER = 1
+            DIM cut AS INTEGER = INSTR(word$, ":")
+            IF cut >= 0 THEN
+                steps = VAL(MID$(word$, cut + 1, 9))
+                word$ = LEFT$(word$, cut)
+            ENDIF
+            IF at + steps > size THEN THROW where$ + ": too long at " + word$
+            IF word$ <> "~" THEN
+                DIM notes AS ARRAY = []
+                cut = INSTR(word$, "^")
+                IF cut >= 0 THEN
+                    notes = Voicing(CHORDOF(LEFT$(word$, cut)), NOTENUMBER(MID$(word$, cut + 1, 9)))
+                ELSE
+                    notes = SORT(SELECT(LAMBDA w$ -> NOTENUMBER(w$), SPLIT(word$, ".")))
+                ENDIF
+                cells[at] = JOIN(notes, " ")
+                loud[at] = CLAMP(ROUND(level * (100 + Metric(at, bar)) / 100), 10, 150)
+                DIM k AS INTEGER = 0
+                IF NOT clipped THEN
+                    FOR k = at + 1 TO at + steps - 1
+                        cells[k] = "-"
+                    NEXT k
+                ENDIF
+            ENDIF
+            at = at + steps
+        ENDIF
+    NEXT word$
+    IF at <> size THEN THROW where$ + ": " + STR$(at) + " steps instead of " + STR$(size)
+    RETURN [cells, loud]
+ENDFUNC
+
+' A drum pattern: one row of marks a drum, X loud, x plain, o soft, . a ghost.
+FUNC DrumCells(rows AS MAP, size AS INTEGER, where$) AS ARRAY
+    DIM cells AS ARRAY = Texts(size)
+    DIM loud AS ARRAY = ZEROS(size) + 100
+    DIM names AS ARRAY = SPLIT(KIT_WORDS$, " ")
+    DIM k AS INTEGER = 0
+    DIM d AS INTEGER = 0
+    DIM name$ AS STRING = ""
+    FOR EACH name$ IN MAP.KEYS(rows)
+        IF FIND_IN_ARRAY(names, name$) < 0 THEN THROW where$ + ": no drum " + name$
+        rows{name$} = REPLACE$(REPLACE$(rows{name$}, " ", ""), "|", "")
+        IF size MOD LEN(rows{name$}) <> 0 THEN THROW where$ + ": " + name$ + " has " + STR$(LEN(rows{name$})) + " steps"
+    NEXT name$
+    FOR k = 0 TO size - 1
+        DIM notes AS ARRAY = []
+        DIM top AS INTEGER = 0
+        FOR d = 0 TO LEN(names) - 1
+            IF MAP.EXISTS(rows, names[d]) THEN
+                DIM at AS INTEGER = INSTR(".oxX", MID$(rows{names[d]}, k MOD LEN(rows{names[d]}), 1))
+                IF at >= 0 THEN
+                    PUSH(notes, 36 + d)
+                    top = MAX([top, [30, 55, 88, 115][at]])
+                ENDIF
+            ENDIF
+        NEXT d
+        cells[k] = JOIN(notes, " ")
+        IF top > 0 THEN loud[k] = top
+    NEXT k
+    RETURN [cells, loud]
+ENDFUNC
+
+' A score as a song of the editor. blank is a new song, made by the editor.
+EXPORT FUNC SONGOF(score AS MAP, blank AS MAP) AS MAP
+    DIM s AS MAP = blank
+    DIM word$ AS STRING = ""
+    DIM t AS INTEGER = 0
+    DIM p AS INTEGER = 0
+    FOR EACH word$ IN ["bpm", "swing", "key", "scale", "sounds", "mix", "order"]
+        IF MAP.EXISTS(score, word$) THEN s{word$} = score{word$}
+    NEXT word$
+    FOR t = 0 TO 7
+        s{"tracks"}[t]{"instrument"} = score{"tracks"}[t][0]
+        s{"tracks"}[t]{"volume"} = score{"tracks"}[t][1]
+        s{"tracks"}[t]{"fx"} = score{"tracks"}[t][2]
+    NEXT t
+    FOR p = 0 TO LEN(score{"patterns"}) - 1
+        DIM rows AS MAP = score{"patterns"}[p]
+        DIM size AS INTEGER = rows{"len"} ?? 32
+        DIM bar AS INTEGER = score{"bar"} ?? 16
+        DIM harm AS ARRAY = HARMONY(rows{"harm"})
+        DIM ends AS ARRAY = harm[LEN(harm) - 1]
+        DIM made AS ARRAY = []
+        IF ends[0] + ends[1] <> size THEN THROW score{"id"} + " pattern " + STR$(p) + ": the harmony has " + STR$(ends[0] + ends[1]) + " steps"
+        s{"patterns"}[p]{"len"} = size
+        FOR t = 0 TO 7
+            DIM where$ AS STRING = score{"id"} + " pattern " + STR$(p) + " track " + STR$(t)
+            made = [Texts(size), ZEROS(size) + 100]
+            IF MAP.EXISTS(rows, STR$(t)) THEN
+                IF t = 0 THEN
+                    made = DrumCells(rows{"0"}, size, where$)
+                ELSE
+                    made = LineCells(rows{STR$(t)}, size, bar, harm, where$)
+                ENDIF
+            ENDIF
+            s{"patterns"}[p]{"cells"}[t] = made[0]
+            s{"patterns"}[p]{"loud"}[t] = made[1]
+        NEXT t
+    NEXT p
+    FOR p = LEN(score{"patterns"}) TO 11
+        s{"patterns"}[p]{"len"} = score{"patterns"}[0]{"len"} ?? 32
+        FOR t = 0 TO 7
+            s{"patterns"}[p]{"cells"}[t] = Texts(s{"patterns"}[p]{"len"})
+            s{"patterns"}[p]{"loud"}[t] = ZEROS(s{"patterns"}[p]{"len"}) + 100
+        NEXT t
+    NEXT p
+    RETURN s
+ENDFUNC

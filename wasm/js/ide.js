@@ -7,6 +7,8 @@ const ide = (function(){
   function emit(name, data){ for (const fn of listeners[name] || []){ try { fn(data); } catch(e){ console.error(name, e); } } }
   // Checks that must finish before the program of the address starts.
   const beforeStart = [];
+  const beforeRun = [];
+  let preparing = false;   // the steps of beforeRun are at work
   let inputResolver=null;   // INPUT line-read mode (Asyncify)
   let keyQueue=[];   // text-mode KEYDOWN / INKEY$ keys, drained by the runtime
   const history=[]; let hpos=0;
@@ -236,7 +238,12 @@ const ide = (function(){
   async function runCode(code, dir = progDir, keep = false){
     code = normalizeInput(code);
     if (!ready){ term.write('\r\nruntime not ready'); return; }
-    if (running){ term.write("\r\na program is running"); return; }
+    if (running || preparing){ term.write("\r\na program is running"); return; }
+    if (!keep && beforeRun.length){
+      preparing = true;
+      try { for (const step of beforeRun) if (await step({code, dir}) === false) return; }
+      finally { preparing = false; }
+    }
     keyQueue.length = 0;   // drop keys left over from the previous run
     try { Mod.FS.chdir(dir); } catch(e){ Mod.FS.chdir('/'); }
     running = true; tellErrors = !keep;
@@ -870,7 +877,7 @@ const ide = (function(){
   })).then(M=>{ Mod=M; emit("ready", {}); maybeAutoStart(); }).catch(e=>{ setStatus('runtime failed','var(--red)'); term.write('\r\nload error: '+e); });
 
   const api = {
-    on, emit, beforeStart,
+    on, emit, beforeStart, beforeRun,
     get fs(){ return Mod && Mod.FS; },
     get module(){ return Mod; },
     get term(){ return term; },

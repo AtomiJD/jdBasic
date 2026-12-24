@@ -1,0 +1,12 @@
+{"Town hall":{"tag":"hall","behind":2,"smoke":[134,8],"door":[66,28]},
+"Office":{"tag":"office","behind":2,"smoke":[88,20],"door":[58,20],"to":"in_office"},
+"Shop":{"tag":"shop","behind":2,"smoke":[25,6],"door":[84,20],"to":"in_shop"},
+"Bakery":{"tag":"bakery","behind":2,"smoke":[128,10],"door":[50,20],"to":"in_bakery"},
+"Cottage":{"tag":"cottage","behind":2,"smoke":[98,2],"door":[53,22]},
+"Cat house":{"tag":"cat_house","behind":2,"door":[34,20]},
+"Farmhouse":{"tag":"farm","behind":2,"smoke":[36,5],"door":[72,20]},
+"Barn":{"tag":"loft","behind":2,"door":[62,20],"to":"in_loft"},
+"Water mill":{"tag":"mill","behind":2,"smoke":[36,10],"door":[54,24],"to":"in_mill","props":{"lock":"key_mill"}},
+"Windmill":{"tag":"windmill","behind":2,"door":[46,20]},
+"Hen house":{"tag":"hens","behind":1,"door":[8,10]},
+"Shed":{"tag":"shed","behind":1,"door":[18,20]}}

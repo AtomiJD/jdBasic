@@ -1,0 +1,49 @@
+' Reads the palette pictures that tk.jdb writes, and enlarges rows.
+OPTION "EXPLICIT"
+EXPORT MODULE TKPNG
+
+FUNC Number(bytes$, at_byte) AS INTEGER
+    RETURN UNPACK(">i", bytes$, at_byte)[0]
+ENDFUNC
+
+' {"wide", "high", "rows"}: one array of colour numbers a row. Only pictures
+' with a byte a pixel and unfiltered rows, as the kit makes them.
+EXPORT FUNC READ(path$) AS MAP
+    DIM file$ AS STRING = BINREADER$(path$)
+    DIM at_byte AS INTEGER = 8
+    DIM body$ AS STRING = ""
+    DIM wide AS INTEGER = 0
+    DIM high AS INTEGER = 0
+    DO WHILE at_byte < LEN(file$)
+        DIM size AS INTEGER = Number(file$, at_byte)
+        DIM kind$ AS STRING = MID$(file$, at_byte + 4, 4)
+        IF kind$ = "IHDR" THEN
+            wide = Number(file$, at_byte + 8)
+            high = Number(file$, at_byte + 12)
+        ENDIF
+        IF kind$ = "IDAT" THEN body$ = body$ + MID$(file$, at_byte + 8, size)
+        at_byte = at_byte + 12 + size
+    LOOP
+    DIM plain$ AS STRING = CODEC.INFLATE$(body$)
+    DIM rows AS ARRAY = []
+    DIM y AS INTEGER
+    FOR y = 0 TO high - 1
+        PUSH(rows, UNPACK(STR$(wide) + "b", plain$, y * (wide + 1) + 1))
+    NEXT y
+    RETURN {"wide": wide, "high": high, "rows": rows}
+ENDFUNC
+
+EXPORT FUNC ENLARGED(rows, scale) AS ARRAY
+    IF scale = 1 THEN RETURN rows
+    DIM pick AS ARRAY = INT((IOTA(LEN(rows[0]) * scale, 0)) / scale)
+    DIM out AS ARRAY = []
+    DIM row AS ARRAY
+    DIM k AS INTEGER
+    FOR EACH row IN rows
+        DIM wide_row AS ARRAY = row[pick]
+        FOR k = 1 TO scale
+            PUSH(out, wide_row)
+        NEXT k
+    NEXT
+    RETURN out
+ENDFUNC

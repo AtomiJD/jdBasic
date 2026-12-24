@@ -1,0 +1,567 @@
+' Draws the small foes of Three Bunnies, 64 x 64 and facing right.
+'   jdBasic tools/bunnies/gen_sprites_foes.jdb look <ids> <clip or all> [zoom] [per row] [picture] [ramp] [tone]
+'   jdBasic tools/bunnies/gen_sprites_foes.jdb make <id> [folder]
+' Run from the root of the worktree. A blow lands in the third frame of
+' attack, when two fifths of the clip are over.
+OPTION "EXPLICIT"
+IMPORT SPRITE_KIT
+IMPORT SPR
+
+CONST GROUND = 59
+CONST BODY = 0
+CONST CLOTHES = 1
+CONST FACE = 2
+CONST GEAR = 3
+
+DIM counts AS MAP = {"idle": 4, "move": 4, "attack": 5, "special": 6, "hurt": 2, "down": 5}
+DIM speeds AS MAP = {"idle": 5, "move": 8, "attack": 9, "special": 9, "hurt": 8, "down": 9}
+
+' ---- parts they share ----
+
+' Two eyes with whites that look to the right; mood is open, shut, mad, hurt.
+SUB Eyes(x, y, gap, mood$)
+    DIM j AS INTEGER
+    FOR j = 0 TO 1
+        DIM ex AS INTEGER = INT(x + j * gap)
+        SWITCH mood$
+            CASE "shut"
+                SPR.ART(FACE, ex, y + 3, ["k...k", ".kkk."])
+            CASE "hurt"
+                SPR.ART(FACE, ex, y + 1, IIF(j = 0, ["k....", ".kk..", "...kk", ".kk..", "k...."], ["....k", "..kk.", "kk...", "..kk.", "....k"]))
+            CASE "glad"
+                SPR.ART(FACE, ex, y + 2, [".kkk.", "k...k"])
+            DEFAULT
+                SPR.ART(FACE, ex, y, [".www.", "wwwww", "wwkkw", "wwkkw", "wwkkw", ".www."])
+                SPR.ART(FACE, ex + 2, y + 2, ["w"])
+                IF mood$ = "mad" THEN SPR.ART(FACE, ex, y - 1, IIF(j = 0, ["kk...", "kkkk.", "...kk"], ["...kk", ".kkkk", "kk..."]))
+        ENDSWITCH
+    NEXT j
+ENDSUB
+
+' A cloud of n balls around an oval.
+FUNC Puff(cx, cy, rx, ry, n, r, turn) AS ARRAY
+    DIM balls AS ARRAY = [SPR.OV(cx, cy, rx, ry)]
+    DIM k AS INTEGER
+    FOR k = 0 TO n - 1
+        DIM a AS DOUBLE = 6.28318 * k / n + turn
+        DIM r1 AS DOUBLE = r * (1 + 0.22 * SIN(k * 2.4))
+        PUSH(balls, SPR.OV(cx + COS(a) * rx, cy + SIN(a) * ry, r1, r1))
+    NEXT k
+    RETURN SPR.ANYOF(balls)
+ENDFUNC
+
+' Arcs in the fluff, so it looks like curls and not like a ball.
+SUB Curls(layer, cx, cy, rx, ry, ramp$, tone, seed)
+    DIM k AS INTEGER
+    FOR k = 0 TO 11
+        DIM a AS DOUBLE = k * 2.39996 + seed
+        DIM d AS DOUBLE = SQR((k + 0.5) / 12)
+        DIM x AS DOUBLE = cx + COS(a) * rx * d
+        DIM y AS DOUBLE = cy + SIN(a) * ry * d
+        SPR.OVER(layer, SPR.OV(x, y, 3, 2.6) * (1 - SPR.OV(x - 0.9, y - 1, 3, 2.6)), ramp$, tone)
+    NEXT k
+ENDSUB
+
+' ---- blobb: jelly that has swallowed a carrot ----
+
+SUB Blobb(clip$, f)
+    ' wide, high, up from the ground, forward, eyes
+    DIM q AS ARRAY = [18, 15, 0, 0]
+    DIM mood$ AS STRING = "open"
+    DIM mouth$ AS STRING = "calm"
+    SWITCH clip$
+        CASE "idle"
+            q = [[18, 15, 0, 0], [18.8, 14.2, 0, 0], [19.4, 13.6, 0, 0], [18.6, 14.4, 0, 0]][f]
+            IF f = 2 THEN mood$ = "shut"
+        CASE "move"
+            q = [[21, 12, 0, 0], [16, 17.4, 2, 0], [16.6, 16.4, 8, 0], [17.6, 15.4, 3, 0]][f]
+        CASE "attack"
+            q = [[22, 11.4, 0, -4], [15.6, 18.4, 6, 0], [19.6, 15, 3, 7], [21.6, 12, 0, 6], [18, 15, 0, 2]][f]
+            mood$ = "mad"
+            mouth$ = IIF(f = 1 ORELSE f = 2, "wide", "grin")
+        CASE "special"
+            q = [[20, 13, 0, -2], [22, 11, 0, -3], [16.6, 17, 0, 0], [15.8, 18, 0, 2], [18.6, 14.4, 0, 0], [18, 15, 0, 0]][f]
+            mood$ = "mad"
+            mouth$ = IIF(f = 2 ORELSE f = 3, "wide", "full")
+        CASE "hurt"
+            q = [[15.4, 17.6, 0, -4], [20, 13, 0, -2]][f]
+            mood$ = "hurt"
+            mouth$ = "wide"
+        CASE "down"
+            q = [[21, 12, 0, 0], [23, 8.6, 0, 0], [25, 5.6, 0, 0], [26.4, 4, 0, 0], [26.4, 3.6, 0, 0]][f]
+            mood$ = IIF(f < 2, "hurt", "shut")
+            mouth$ = "none"
+    ENDSWITCH
+    DIM cx AS DOUBLE = 31.5 + q[3]
+    DIM base AS DOUBLE = GROUND + 0.5 - q[2]
+    DIM w AS DOUBLE = q[0]
+    DIM h AS DOUBLE = q[1]
+    DIM k AS INTEGER
+    DIM flatish AS BOOLEAN = h < 7
+    ' the skin: a drop that is wider at its foot
+    DIM m AS ARRAY = SPR.RO([[cx - w * 0.56, base - h * 1.68], [cx, base - h * 1.92], [cx + w * 0.56, base - h * 1.68], [cx + w * 0.9, base - h * 0.9], [cx + w, base - h * 0.28], [cx + w * 0.82, base], [cx, base + 0.4], [cx - w * 0.82, base], [cx - w, base - h * 0.28], [cx - w * 0.9, base - h * 0.9]])
+    m = m * SPR.BX(0, 0, 63, GROUND)
+    SPR.ADD(BODY, m, "teal", 3, 4)
+    DIM skin AS ARRAY = SPR.INNER()
+    ' a lighter rim below, where the light comes out again
+    SPR.OVER(BODY, SPR.DARK(skin, 2) * SPR.BX(0, INT(base - h * 0.7), 63, 63), "teal", 4)
+    SPR.OVER(BODY, SPR.DARK(skin, 1) * SPR.BX(0, INT(base - h * 0.5), 63, 63), "teal", 2)
+    IF NOT flatish THEN
+        ' the carrot inside, dulled by the jelly
+        DIM tilt AS DOUBLE = [0.2, 0.5, 0.2, -0.1][f MOD 4]
+        DIM carrot AS ARRAY = SPR.LI([[cx - w * 0.3, base - h * 0.42 + tilt, 3.2], [cx + w * 0.34, base - h * 0.3 - tilt, 1.2]])
+        SPR.OVER(BODY, carrot, "pumpkin", 3)
+        SPR.OVER(BODY, SPR.LIT(carrot), "pumpkin", 4)
+        SPR.OVER(BODY, SPR.DARK(carrot), "pumpkin", 2)
+        SPR.OVER(BODY, SPR.LI([[cx - w * 0.44, base - h * 0.42, 1.1], [cx - w * 0.66, base - h * 0.62, 0.9]]), "grass", 3)
+        SPR.OVER(BODY, SPR.LI([[cx - w * 0.44, base - h * 0.42, 0.9], [cx - w * 0.68, base - h * 0.4, 0.8]]), "grass", 4)
+        ' bubbles that rise
+        FOR k = 0 TO 4
+            DIM by AS DOUBLE = base - 3 - ((k * 5 + f * 3) MOD INT(h * 1.4))
+            DIM bx AS DOUBLE = cx - w * 0.62 + k * w * 0.31
+            DIM r AS DOUBLE = IIF(k MOD 2 = 0, 1.9, 1.2)
+            DIM bubble AS ARRAY = SPR.OV(bx, by, r, r)
+            SPR.OVER(BODY, bubble, "teal", 4)
+            SPR.OVER(BODY, SPR.OV(bx - 0.6, by - 0.6, 0.8, 0.8), "teal", 5)
+        NEXT k
+    ENDIF
+    ' the shine at the upper left
+    SPR.OVER(BODY, SPR.LI([[cx - w * 0.66, base - h * 0.95, 1], [cx - w * 0.5, base - h * 1.45, 1.6], [cx - w * 0.16, base - h * 1.68, 1]]), "snow", 5)
+    SPR.OVER(BODY, SPR.OV(cx - w * 0.74, base - h * 0.62, 1, 1), "snow", 5)
+    ' a tuft of carrot leaves it sat on
+    IF h > 5 THEN
+        DIM sway AS DOUBLE = [0, 1, 0, -1][f MOD 4]
+        DIM ty AS DOUBLE = base - h * 1.88
+        SPR.ADD(CLOTHES, SPR.LI([[cx, ty + 1.6, 1.8], [cx - 4 + sway, ty - 4, 2.4], [cx - 8.6 + sway * 2, ty - 2.6, 1.8]]), "grass", 3, 1)
+        SPR.ADD(CLOTHES, SPR.LI([[cx, ty + 1.6, 1.8], [cx + 4 + sway, ty - 4, 2.4], [cx + 8.6 + sway * 2, ty - 1.6, 1.8]]), "grass", 3, 1)
+        SPR.ADD(CLOTHES, SPR.LI([[cx, ty + 1.6, 1.5], [cx + sway, ty - 6, 1.6]]), "grass", 4, 1)
+    ENDIF
+    ' face
+    DIM fy AS INTEGER = INT(base - h * 1.28)
+    IF flatish THEN
+        ' a drop that rolls away and the carrot that is free again
+        SPR.ADD(GEAR, SPR.LI([[cx - 14, base - h * 1.6 - 2, 3], [cx - 3, base - h * 1.6 - 1, 1.2]]), "pumpkin", 3, 1)
+        SPR.FLAT(GEAR, SPR.LI([[cx - 17, base - h * 1.6 - 2, 1.1], [cx - 21, base - h * 1.6 - 4, 0.9]]), "grass", 4)
+        SPR.ADD(BODY, SPR.OV(8 - f, GROUND - 2, 2.6, 2.4), "teal", 4, 1)
+        SPR.ADD(BODY, SPR.OV(57, GROUND - 1.6, 2, 2), "teal", 4, 1)
+        EXITSUB
+    ENDIF
+    Eyes(cx + w * 0.04 - 1, fy, INT(w * 0.52), mood$)
+    SPR.FLAT(FACE, SPR.OV(cx - w * 0.1, fy + 8, 1.9, 1.2) + SPR.OV(cx + w * 0.86, fy + 8, 1.4, 1.2) > 0, "pink", 3)
+    DIM mx AS INTEGER = INT(cx + w * 0.26)
+    SWITCH mouth$
+        CASE "wide"
+            SPR.ART(FACE, mx - 1, fy + 7, ["xxxxxxx", "xwNwNwx", "xNNNNNx", "xNrrrNx", ".xrqrx.", "..xxx.."])
+        CASE "grin"
+            SPR.ART(FACE, mx - 1, fy + 7, ["x.....x", ".xwxwx.", "..xxx.."])
+        CASE "full"
+            SPR.ART(FACE, mx, fy + 8, [".xxx.", "x...x"])
+        DEFAULT
+            SPR.ART(FACE, mx, fy + 8, ["x...x", ".xxx."])
+    ENDSWITCH
+    ' slime that flies
+    IF clip$ = "special" ANDALSO f >= 2 ANDALSO f <= 4 THEN
+        DIM d AS INTEGER = (f - 2) * 6
+        SPR.ADD(GEAR, SPR.LI([[cx + w * 0.7 + d * 0.6, fy + 8, 2], [cx + w * 0.9 + d, fy + 8 + d * 0.3, 3.4]]) * SPR.BX(0, 0, 62, 60), "teal", 4, 1)
+        SPR.FLAT(GEAR, SPR.OV(CLAMP(cx + w * 0.9 + d - 1, 0, 60), fy + 7 + d * 0.3, 1, 1), "snow", 5)
+        SPR.ADD(GEAR, SPR.OV(MIN([cx + w + d, 59]), fy + 2 + d * 0.9, 2, 2), "teal", 4, 1)
+    ENDIF
+    IF clip$ = "hurt" ORELSE (clip$ = "attack" ANDALSO f = 3) THEN
+        SPR.ADD(GEAR, SPR.OV(cx - w - 3, base - h - f * 2, 2, 2), "teal", 4, 1)
+        SPR.ADD(GEAR, SPR.OV(cx + w + 2, base - h * 1.3 + f * 2, 1.6, 1.9), "teal", 4, 1)
+    ENDIF
+ENDSUB
+
+' ---- dustbunny: fluff from under the bed ----
+
+SUB DustBunny(clip$, f)
+    ' up, forward, wide, high, lean of the ears
+    DIM q AS ARRAY = [0, 0, 13, 11.4, 0]
+    DIM mood$ AS STRING = "open"
+    DIM jaw AS INTEGER = 0
+    DIM feet AS INTEGER = 0
+    SWITCH clip$
+        CASE "idle"
+            q = [[0, 0, 13, 11.4, 0], [0, 0, 13.4, 11, 0.6], [0, 0, 13.8, 10.6, 1], [0, 0, 13.4, 11, 0.4]][f]
+            IF f = 3 THEN mood$ = "shut"
+        CASE "move"
+            q = [[0, 0, 14, 10.4, 1], [6, 0, 12.4, 12, -1.6], [10, 0, 12.4, 12, -1], [4, 0, 13, 11.6, 2]][f]
+            feet = [0, 1, 1, 2][f]
+        CASE "attack"
+            q = [[0, -5, 14.4, 10, 2], [8, 1, 12.4, 12, -2], [4, 8, 13.6, 11, -2.4], [0, 7, 14, 10.6, 1], [0, 2, 13, 11.4, 0]][f]
+            mood$ = "mad"
+            jaw = [0, 1, 2, 1, 0][f]
+            feet = [0, 1, 1, 0, 0][f]
+        CASE "special"
+            q = [[0, 0, 13.6, 11.6, 1], [0, -2, 14.6, 12.6, 2], [0, -3, 15.4, 13.4, 2.4], [0, 4, 12, 9.6, -3], [0, 3, 12.6, 10.4, -1], [0, 0, 13, 11.4, 0]][f]
+            mood$ = IIF(f < 5, "shut", "open")
+            jaw = [0, 1, 1, 2, 1, 0][f]
+        CASE "hurt"
+            q = [[2, -5, 12, 12.6, 3], [0, -3, 14, 10.4, 1]][f]
+            mood$ = "hurt"
+            jaw = 1
+        CASE "down"
+            q = [[0, 0, 14, 10, 2], [0, 0, 14.6, 8, 3], [0, 0, 15.4, 6, 4], [0, 0, 16, 4.6, 5], [0, 0, 16, 4.4, 5]][f]
+            mood$ = IIF(f < 2, "hurt", "shut")
+    ENDSWITCH
+    DIM cx AS DOUBLE = 30.5 + q[1]
+    DIM w AS DOUBLE = q[2]
+    DIM h AS DOUBLE = q[3]
+    DIM low AS DOUBLE = GROUND - 2 - q[0]
+    DIM cy AS DOUBLE = low - h - 1.4
+    DIM j AS INTEGER
+    DIM k AS INTEGER
+    DIM lie AS DOUBLE = IIF(clip$ = "down", f * 0.25, 0)
+    ' ears: dust too, the far one darker
+    FOR j = 0 TO 1
+        DIM ex AS DOUBLE = cx - 6 + j * 9
+        DIM ear AS ARRAY = SPR.LI([[ex, cy - h * 0.7, 3.6], [ex - 2 - q[4], cy - h - 10 + lie * 9, 4.6], [ex - 7 - q[4] * 2, cy - h - 14 + lie * 17, 2.6]])
+        IF j = 0 THEN ear = SPR.LI([[ex, cy - h * 0.7, 3.6], [ex - 5 - q[4], cy - h - 7 + lie * 8, 4.4], [ex - 11 - q[4] * 2, cy - h - 7 + lie * 13, 2.6]])
+        SPR.ADD(BODY, ear, "ash", IIF(j = 0, 3, 4), 2)
+        SPR.OVER(BODY, SPR.LI([[ex - 0.6, cy - h * 0.8, 1], [ex - 2 - q[4] - (1 - j) * 3, cy - h - 8 + lie * 9 + (1 - j) * 3, 2], [ex - 6 - q[4] * 2 - (1 - j) * 3, cy - h - 11 + lie * 17 + (1 - j) * 6, 0.8]]), "blossom", 3)
+    NEXT j
+    ' tail
+    SPR.ADD(BODY, Puff(cx - w - 2, low - 6, 3, 3, 6, 2, f), "ash", 5, 1)
+    ' feet
+    FOR j = 0 TO 1
+        DIM fx AS DOUBLE = cx - 5 + j * 11 + [0, -4, 3][feet]
+        SPR.ADD(BODY, SPR.LI([[fx - 1.4, low - IIF(feet > 0, 0, 0), 2.6], [fx + 3, low, 2.6]]), "ash", IIF(j = 0, 3, 4), 1)
+    NEXT j
+    DIM ball AS ARRAY = Puff(cx, cy, w, h, 11, 3.6, 0.3 + f * 0.06) * SPR.BX(0, 0, 63, INT(low + 1))
+    SPR.ADD(BODY, ball, "ash", 4, 4)
+    Curls(BODY, cx - 1, cy, w - 1, h - 1, "ash", 3, 0.6)
+    Curls(BODY, cx - 4, cy - 3, w * 0.6, h * 0.6, "ash", 5, 2)
+    ' what it has rolled over: a button, a thread, a crumb, a feather
+    SPR.ADD(CLOTHES, SPR.OV(cx - w * 0.52, cy + h * 0.4, 2.9, 2.9), "red", 3, 1)
+    SPR.ART(CLOTHES, cx - w * 0.52 - 0.5, cy + h * 0.4 - 0.5, ["N.", ".N"])
+    SPR.FLAT(CLOTHES, SPR.LI([[cx - w * 0.9, cy - h * 0.2, 0.7], [cx - w * 0.5, cy - h * 0.75, 0.7], [cx - w * 0.15, cy - h * 0.35, 0.7], [cx - w * 0.3, cy - h * 0.05, 0.7]]), "blue", 3)
+    SPR.FLAT(CLOTHES, SPR.OV(cx + w * 0.3, cy + h * 0.84, 1.4, 1), "mustard", 3)
+    SPR.FLAT(CLOTHES, SPR.LI([[cx - 1, cy - h - 1, 0.7], [cx + 3, cy - h - 7, 1.7], [cx + 6, cy - h - 10, 0.8]]), "gold", IIF(clip$ = "down", 2, 3))
+    SPR.FLAT(CLOTHES, SPR.LI([[cx - 1, cy - h - 1, 0.5], [cx + 5, cy - h - 9, 0.55]]), "gold", 1)
+    ' face
+    DIM fy AS INTEGER = INT(cy - 5 + IIF(clip$ = "down", 2, 0))
+    Eyes(cx + 1, fy, 8, mood$)
+    SPR.ART(FACE, cx + 5, fy + 6, ["pPP", ".P."])
+    IF jaw = 0 ANDALSO clip$ <> "down" THEN SPR.ART(FACE, cx + 4, fy + 8, ["A...A", ".AAA."])
+    IF jaw = 1 THEN SPR.ART(FACE, cx + 3, fy + 8, ["AAAAAA", ".wNwN.", "..NN.."])
+    IF jaw = 2 THEN SPR.ART(FACE, cx + 2, fy + 8, ["AAAAAAAA", "AwwNwwNA", ".NNNNNN.", "..NrrN..", "...NN..."])
+    SPR.FLAT(FACE, SPR.OV(cx + 0.5, fy + 7.5, 1.7, 1.1), "pink", 4)
+    ' the sneeze
+    IF clip$ = "special" ANDALSO f >= 3 THEN
+        DIM d AS INTEGER = f - 3
+        SPR.ADD(GEAR, Puff(cx + 17 + d * 3, cy + 1, 4 + d, 3 + d * 0.6, 7, 2.4 - d * 0.4, d) * SPR.BX(0, 0, 62, 58), "ash", 5, 1, 2)
+        FOR k = 0 TO 5
+            SPR.FLAT(GEAR, SPR.OV(MIN([cx + 14 + k * 3 + d * 3, 61]), cy - 8 + (k * 7 + d * 3) MOD 19, 1.1, 1.1), "ash", 5 - (k MOD 3))
+        NEXT k
+    ENDIF
+    ' fluff that comes off
+    IF clip$ = "hurt" ORELSE clip$ = "down" ORELSE (clip$ = "attack" ANDALSO f = 2) THEN
+        FOR k = 0 TO 3
+            DIM fa AS DOUBLE = k * 1.7 + 0.4
+            DIM far AS DOUBLE = 17 + f * 1.8
+            SPR.FLAT(GEAR, SPR.OV(CLAMP(cx + COS(fa) * far, 2, 60), CLAMP(cy - ABS(SIN(fa)) * far * 0.8, 2, 58), 1.6, 1.4), "ash", 5)
+        NEXT k
+    ENDIF
+ENDSUB
+
+' ---- greycarrot: a carrot without colour, with mushrooms on it ----
+
+SUB GreyCarrot(clip$, f)
+    ' forward, up, lean, depth in the ground, arm
+    DIM q AS ARRAY = [0, 0, 0, 0, 0]
+    DIM mood$ AS STRING = "mad"
+    DIM jaw AS INTEGER = 0
+    DIM step_x AS ARRAY = [0, 0]
+    DIM lift AS ARRAY = [0, 0]
+    DIM sway AS DOUBLE = 0
+    SWITCH clip$
+        CASE "idle"
+            q = [[0, 0, 0, 0, 0], [0, 0, 0, 0.6, 0.6], [0, 0, 0, 1, 1], [0, 0, 0, 0.6, 0.4]][f]
+            sway = [0, 0.8, 1.4, 0.6][f]
+            IF f = 3 THEN mood$ = "shut"
+        CASE "move"
+            q = [[0, 0, 1.4, 0, 1], [0, 1, 0.4, 0, -1], [0, 0, -1.4, 0, -2], [0, 1, -0.4, 0, 1]][f]
+            step_x = [[4, -4], [1, 0], [-4, 4], [0, 1]][f]
+            lift = [[0, 0], [0, 4], [0, 0], [4, 0]][f]
+            sway = [1, -1, 1, -1][f]
+        CASE "attack"
+            q = [[-4, 0, -3, 0, -6], [-1, 1, -1, 0, -8], [7, 0, 5, 0, 9], [6, 0, 4, 0, 7], [2, 0, 1, 0, 1]][f]
+            step_x = [[-2, 0], [0, 2], [-4, 5], [-3, 4], [0, 1]][f]
+            jaw = [0, 1, 2, 1, 0][f]
+            sway = [1, 2, -3, -2, 0][f]
+        CASE "special"
+            q = [[0, 0, 0, 3, -4], [0, 0, 0, 5, -8], [0, 0, 0, 2, -10], [0, 0, 0, 0, -11], [0, 0, 0, 0, -8], [0, 0, 0, 0, -2]][f]
+            jaw = [0, 0, 1, 2, 1, 0][f]
+            mood$ = IIF(f < 3, "shut", "mad")
+            sway = [1, 2, -2, 2, -1, 0][f]
+        CASE "hurt"
+            q = [[-5, 1, -4, 0, -7], [-3, 0, -2, 0, -3]][f]
+            mood$ = "hurt"
+            jaw = 1
+            sway = 3
+        CASE "down"
+            q = [[-2, 1, -4, 0, -7], [0, 0, 1, 5, -9], [0, 0, 0, 13, -6], [0, 0, 0, 20, 0], [0, 0, 0, 23, 0]][f]
+            mood$ = IIF(f < 2, "hurt", "shut")
+            sway = f
+    ENDSWITCH
+    DIM cx AS DOUBLE = 29.5 + q[0]
+    DIM sink AS DOUBLE = q[3]
+    DIM j AS INTEGER
+    DIM k AS INTEGER
+    DIM tip AS DOUBLE = GROUND - 5 - q[1]
+    DIM top_y AS DOUBLE = 24 + sink - q[1]
+    DIM tx AS DOUBLE = cx + q[2]
+    DIM grey$ AS STRING = "stone"
+    ' legs, two roots with toes
+    FOR j = 0 TO IIF(clip$ = "down" ANDALSO f > 0, -1, 1)
+        DIM lx AS DOUBLE = cx - 4 + j * 9 + step_x[j]
+        DIM ly AS DOUBLE = GROUND - 0.6 - lift[j]
+        SPR.ADD(BODY, SPR.LI([[cx - 3 + j * 6, 48 - q[1] + sink * 0.3, 2.8], [lx, ly, 2], [lx + 4.4, ly, 1.6]]), grey$, IIF(j = 0, 2, 3), 1)
+    NEXT j
+    ' the far arm
+    IF sink < 12 THEN SPR.ADD(BODY, SPR.LI([[tx + 8, top_y + 12, 2.2], [tx + 14, top_y + 14 + q[4] * 0.4, 1.9], [tx + 17, top_y + 9 + q[4] * 0.8, 1.5]]), grey$, 2, 1)
+    ' leaves that have wilted; the last green is at their tips
+    DIM leaf AS ARRAY
+    DIM n AS INTEGER = 0
+    FOR EACH leaf IN [[-9, -9, -17, 1], [9, -10, 17, 0], [-5, -15, -11, -10], [6, -15, 12, -9], [0, -15, 1 , -19]]
+        DIM lm AS ARRAY = SPR.LI([[tx, top_y + 2, 2], [tx + leaf[0] + sway, top_y + leaf[1], 3], [tx + leaf[2] + sway * 1.6, top_y + leaf[3], 1.7]])
+        SPR.ADD(CLOTHES, lm, IIF(n > 2, "leaf", "ash"), IIF(n > 2, 3, 2), 1)
+        SPR.OVER(CLOTHES, SPR.LI([[tx, top_y + 2, 0.5], [tx + leaf[0] + sway, top_y + leaf[1], 0.6], [tx + leaf[2] + sway * 1.6, top_y + leaf[3], 0.5]]), IIF(n > 2, "leaf", "ash"), IIF(n > 2, 5, 4))
+        n = n + 1
+    NEXT leaf
+    ' the root itself
+    DIM skin AS ARRAY = SPR.RO([[tx - 6, top_y + 1], [tx, top_y - 0.6], [tx + 6, top_y + 1], [tx + 11.6, top_y + 6], [tx + 11, top_y + 15], [cx + 7, tip - 8], [cx + 2.4, tip - 1], [cx - 2.4, tip - 1], [cx - 7, tip - 8], [tx - 11, top_y + 15], [tx - 11.6, top_y + 6]])
+    SPR.ADD(BODY, skin, grey$, 4, 4)
+    ' orange that is still left, below and in cracks
+    SPR.OVER(BODY, SPR.OV(cx - 4, tip - 5, 5, 6), "pumpkin", 2)
+    SPR.OVER(BODY, SPR.OV(cx - 5, tip - 6, 3.4, 4), "pumpkin", 3)
+    SPR.OVER(BODY, SPR.OV(tx + 8.6, top_y + 14, 2.6, 2), "pumpkin", 2)
+    ' rings
+    DIM ring AS ARRAY
+    FOR EACH ring IN [[-11, 9, -5, 11], [5, 16, 11, 15], [-9, 19, -3, 20], [1, 23, 7, 22], [-10, 5, -7, 6]]
+        SPR.OVER(BODY, SPR.LI([[tx + ring[0], top_y + ring[1], 0.6], [tx + ring[2], top_y + ring[3], 0.6]]), grey$, 1)
+        SPR.OVER(BODY, SPR.LI([[tx + ring[0], top_y + ring[1] + 1, 0.55], [tx + ring[2], top_y + ring[3] + 1, 0.55]]), grey$, 5)
+    NEXT ring
+    ' mushrooms on its shoulder and side, their dots glow before the spores fly
+    DIM ripe AS INTEGER = IIF(clip$ = "special" ANDALSO f >= 1 ANDALSO f <= 3, 1, 0)
+    DIM cap AS ARRAY
+    FOR EACH cap IN [[-11, 5, 4.6], [-12, 15, 3.4], [-6.6, 0, 3.2]]
+        SPR.ADD(GEAR, SPR.LI([[tx + cap[0], top_y + cap[1] + 3.4, 1.3], [tx + cap[0], top_y + cap[1], 1.3]]), "cream", 4, 0)
+        SPR.ADD(GEAR, SPR.OV(tx + cap[0], top_y + cap[1], cap[2] + ripe * 0.7, cap[2] + ripe * 0.7) * SPR.BX(0, 0, 63, INT(top_y + cap[1] + 1.5)), "violet", 3 + ripe, 1)
+        SPR.FLAT(GEAR, SPR.OV(tx + cap[0] - 1.4, top_y + cap[1] - 0.8, 0.8, 0.8) + SPR.OV(tx + cap[0] + 1.6, top_y + cap[1] - 0.4, 0.8, 0.8) > 0, "violet", 5)
+    NEXT cap
+    ' the near arm with root fingers
+    DIM hx AS DOUBLE = tx - 14 + MAX([0, q[4]]) * 3.6
+    DIM hy AS DOUBLE = top_y + 19 + MIN([q[4], 0]) * 1.8 - MAX([q[4], 0]) * 0.5
+    IF q[4] > 3 THEN hx = MIN([hx, 55])
+    IF sink < 12 THEN SPR.ADD(BODY, SPR.LI([[tx - 8, top_y + 12, 2.4], [(tx - 10 + hx) / 2, (top_y + 17 + hy) / 2 + 2, 2.3], [hx, hy, 2]]), grey$, 3, 1)
+    FOR k = -1 TO 1
+        DIM fx AS DOUBLE = IIF(q[4] > 3, 4, k * 2)
+        DIM fy1 AS DOUBLE = IIF(q[4] > 3, k * 2.4, IIF(q[4] < -3, -4, 4))
+        IF sink < 12 THEN SPR.FLAT(BODY, SPR.LI([[hx, hy, 0.9], [hx + fx, hy + fy1, 0.8]]), grey$, 2)
+    NEXT k
+    ' face
+    DIM ex AS DOUBLE = tx - 1
+    DIM ey AS INTEGER = INT(top_y + 7)
+    Eyes(ex, ey, 7, mood$)
+    IF jaw = 0 THEN SPR.ART(FACE, ex + 2, ey + 9, [".0000.", "0....0"], "stone")
+    IF jaw = 1 THEN SPR.ART(FACE, ex + 1, ey + 8, [".00000.", "0NwNwN0", ".00000."], "stone")
+    IF jaw = 2 THEN SPR.ART(FACE, ex, ey + 8, [".0000000.", "0wNwNwNw0", "0NNNNNNN0", ".0NrrrN0.", "..00000.."], "stone")
+    ' beaten it goes back into the earth, where a carrot is at home
+    IF clip$ = "down" ANDALSO f > 0 THEN
+        SPR.CLEAR(SPR.BX(0, GROUND - 1, 63, 63))
+        SPR.ADD(CLOTHES, Puff(cx, GROUND - 2, 13 + f, 2, 11, 2.8, f) * SPR.BX(0, 0, 63, GROUND), "dirt", 3, 2)
+        SPR.OVER(CLOTHES, SPRITE_KIT.CHECKER(f), "dirt", 1)
+    ENDIF
+    ' earth it stands in
+    IF sink > 2 ANDALSO clip$ = "special" THEN SPR.ADD(CLOTHES, Puff(cx, GROUND, 14, 1.6, 9, 2.4, 0) * SPR.BX(0, 0, 63, GROUND), "dirt", 3, 1)
+    IF clip$ = "special" ANDALSO f >= 2 THEN
+        FOR k = 0 TO 11
+            DIM a AS DOUBLE = k * 0.5236 + f * 0.2
+            DIM d AS DOUBLE = 10 + (f - 2) * 5.4 + (k MOD 3) * 2.4
+            SPR.FLAT(GEAR, SPR.OV(CLAMP(tx - 4 + COS(a) * d * 1.3, 2, 61), CLAMP(top_y + 2 + SIN(a) * d * 0.8, 2, 57), IIF(k MOD 2 = 0, 1.6, 1.1), IIF(k MOD 2 = 0, 1.6, 1.1)), "violet", IIF(k MOD 3 = 0, 5, IIF(k MOD 3 = 1, 4, 3)))
+        NEXT k
+    ENDIF
+    IF clip$ = "hurt" THEN SPR.FLAT(GEAR, SPR.OV(tx - 18, top_y + 4 - f * 3, 1.6, 1.4) + SPR.OV(tx + 17, top_y + 1 + f * 4, 1.4, 1.4) + SPR.OV(tx - 15, top_y - 6 - f, 1.1, 1.1) > 0, "stone", 4)
+ENDSUB
+
+' ---- papermoth: folded from old bills ----
+
+SUB PaperMoth(clip$, f)
+    ' height of the wings from -1 to 1, up, forward, tilt
+    DIM q AS ARRAY = [0.9, 0, 0, 0]
+    DIM mood$ AS STRING = "mad"
+    SWITCH clip$
+        CASE "idle"
+            q = [[0.95, 0, 0, 0], [0.4, 1, 0, 0], [-0.35, 2.4, 0, 0], [0.3, 1, 0, 0]][f]
+        CASE "move"
+            q = [[1, 0, 0, 1], [0.2, 1, 0, 2], [-0.5, 3, 0, 2], [0.4, 1, 0, 1]][f]
+        CASE "attack"
+            q = [[1, 5, -5, -2], [0.9, 7, -2, -1], [-0.6, -1, 7, 5], [-0.4, -2, 8, 4], [0.5, 0, 2, 0]][f]
+        CASE "special"
+            q = [[0.5, 2, 0, 0], [1.05, 5, -2, -2], [1.05, 6, -2, -2], [-0.7, 0, 3, 3], [-0.5, 1, 2, 1], [0.5, 0, 0, 0]][f]
+        CASE "hurt"
+            q = [[0.1, 2, -3, -4], [0.6, 0, -3, -2]][f]
+            mood$ = "hurt"
+        CASE "down"
+            q = [[0.7, -4, 0, 3], [0.3, -5, 0, 5], [-0.05, -7, 0, 7], [-0.12, -7, 0, 8], [-0.12, -7, 0, 8]][f]
+            mood$ = "hurt"
+    ENDSWITCH
+    DIM up AS DOUBLE = q[0]
+    DIM cx AS DOUBLE = 31.5 + q[2]
+    DIM cy AS DOUBLE = 34 - q[1]
+    DIM lean AS DOUBLE = q[3]
+    DIM lies AS BOOLEAN = clip$ = "down" ANDALSO f >= 3
+    DIM j AS INTEGER
+    DIM k AS INTEGER
+    ' wings: the far pair first, then the body, then the near pair
+    FOR j = 0 TO 1
+        DIM far AS INTEGER = 1 - j
+        DIM side AS DOUBLE = IIF(j = 0, 1, -1)
+        DIM reach AS DOUBLE = IIF(j = 0, 20, 25)
+        IF j = 1 THEN MothBody(cx, cy, lean, mood$, clip$, f)
+        DIM root_x AS DOUBLE = cx + IIF(j = 0, 2, -2)
+        ' along and across the wing
+        DIM ax AS DOUBLE = side * COS(up * 1.15) * reach
+        DIM ay AS DOUBLE = -SIN(up * 1.15) * reach
+        DIM bx AS DOUBLE = side * SIN(up * 1.15) * 11
+        DIM by AS DOUBLE = COS(up * 1.15) * 11
+        DIM tip_x AS DOUBLE = root_x + ax
+        DIM tip_y AS DOUBLE = cy + ay
+        ' the lower wing, a small sheet with a torn edge
+        DIM low_x AS DOUBLE = root_x + side * reach * 0.72
+        DIM low_y AS DOUBLE = cy + 15 - up * 5
+        DIM lower AS ARRAY = SPR.SH([[root_x, cy], [low_x, cy + 3 - up * 6], [low_x - side * 1, low_y - 3], [low_x - side * 4, low_y], [low_x - side * 7, low_y - 2], [low_x - side * 9, low_y + 2], [root_x, cy + 8]])
+        SPR.ADD(BODY, lower * SPR.BX(0, 0, 63, GROUND), "ash", 4 - far, 2)
+        Written(root_x, low_x, cy + 2, low_y, 3)
+        ' the upper wing with a fold across and a corner turned down
+        DIM upper AS ARRAY = SPR.SH([[root_x, cy - 3], [root_x + ax * 0.55 - bx * 0.72, cy + ay * 0.55 - by * 0.72], [tip_x - bx * 0.7, tip_y - by * 0.7], [tip_x + ax * 0.06, tip_y + ay * 0.06], [tip_x - ax * 0.04 + bx * 0.55, tip_y - ay * 0.04 + by * 0.55], [root_x + ax * 0.5 + bx * 0.45, cy + ay * 0.5 + by * 0.45], [root_x, cy + 5]]) * SPR.BX(0, 1, 63, GROUND)
+        SPR.ADD(BODY, upper, "cream", 5 - far, 2)
+        Written(root_x, tip_x, MIN([tip_y, cy]) - 8, MAX([tip_y, cy]) + 6, 3)
+        SPR.OVER(BODY, SPR.LI([[root_x, cy + 1, 0.7], [tip_x + bx * 0.24, tip_y + by * 0.24, 0.6]]), "cream", 2)
+        ' the eye that is meant to frighten: a stamp in red
+        DIM mx AS DOUBLE = root_x + ax * 0.66 - bx * 0.16
+        DIM my AS DOUBLE = cy + ay * 0.66 - by * 0.16
+        DIM spot AS ARRAY = SPR.OV(mx, my, 4.4, 4.4)
+        SPR.OVER(BODY, spot, "red", 3 - far)
+        SPR.OVER(BODY, SPR.OV(mx, my, 2.9, 2.9), "cream", 4)
+        SPR.OVER(BODY, SPR.OV(mx, my, 1.4, 1.4), "red", 2)
+        ' grey eats the edge
+        SPR.OVER(BODY, SPR.OV(tip_x, tip_y, 5, 5) * SPRITE_KIT.CHECKER(1), "ash", 2)
+        SPR.OVER(BODY, SPR.OV(tip_x, tip_y, 3.4, 3.4), "ash", 3)
+    NEXT j
+    IF lies THEN SPR.FLAT(BODY, SPR.BX(8, GROUND, 54, GROUND) * SPRITE_KIT.EVERYX(3), "ash", 1)
+    ' the cut: scraps fly, the special throws grey dust
+    IF clip$ = "attack" ANDALSO (f = 2 ORELSE f = 3) THEN
+        SPR.FLAT(GEAR, SPR.LI([[cx + 8, cy - 12, 0.7], [61, cy + 2, 1.5], [cx + 10, cy + 16, 0.7]]), "snow", 5)
+        SPR.FLAT(GEAR, SPR.LI([[cx + 6, cy - 9, 0.6], [57, cy + 2, 0.9], [cx + 8, cy + 13, 0.6]]), "snow", 1)
+    ENDIF
+    IF clip$ = "special" ANDALSO f >= 3 ORELSE clip$ = "hurt" ORELSE (clip$ = "down" ANDALSO f < 3) THEN
+        FOR k = 0 TO 8
+            DIM px AS DOUBLE = IIF(clip$ = "special", cx + 6 + k * 3 + (f - 3) * 2, cx - 20 + k * 5)
+            DIM py AS DOUBLE = cy - 12 + ((k * 11 + f * 5) MOD 28)
+            SPR.FLAT(GEAR, SPR.OV(CLAMP(px, 2, 61), CLAMP(py, 2, 57), IIF(k MOD 2 = 0, 1.9, 1.2), 1.2), IIF(k MOD 3 = 0, "cream", "ash"), IIF(k MOD 3 = 0, 5, 3 - (k MOD 2)))
+        NEXT k
+    ENDIF
+ENDSUB
+
+' Lines of writing on the last part, between two edges.
+SUB Written(x0, x1, y0, y1, every)
+    DIM y AS INTEGER
+    DIM a AS DOUBLE = MIN([x0, x1]) + 3
+    DIM b AS DOUBLE = MAX([x0, x1]) - 3
+    FOR y = INT(y0) TO INT(y1) STEP every
+        SPR.OVER(BODY, SPR.BX(a, y, b - (y * 5) MOD 7, y) * (1 - SPRITE_KIT.EVERYX(5)), "blue", 4)
+    NEXT y
+ENDSUB
+
+SUB MothBody(cx, cy, lean, mood$, clip$, f)
+    DIM j AS INTEGER
+    DIM k AS INTEGER
+    ' a rolled bill as abdomen, tied with red string
+    SPR.ADD(CLOTHES, SPR.LI([[cx - 1, cy + 2, 4], [cx - 3 - lean, cy + 10, 4], [cx - 5 - lean * 1.6, cy + 17, 2.2]]), "mustard", 4, 2)
+    FOR k = 0 TO 3
+        SPR.OVER(CLOTHES, SPR.BX(0, INT(cy + 6 + k * 3), 63, INT(cy + 6 + k * 3)), IIF(k = 1, "red", "mustard"), IIF(k = 1, 3, 2))
+    NEXT k
+    ' a collar of shredded paper
+    SPR.ADD(CLOTHES, Puff(cx, cy - 1, 5.4, 3, 9, 2.1, 0.2), "ash", 5, 1)
+    ' antennae: two quills
+    FOR j = 0 TO 1
+        SPR.FLAT(GEAR, SPR.LI([[cx + 1 + j * 4, cy - 12, 0.95], [cx + 2 + j * 6, cy - 19, 0.95], [cx + 8 + j * 6 - lean * 0.4, cy - 19 + j * 2, 0.95]]), "mustard", IIF(j = 0, 2, 3))
+        SPR.FLAT(GEAR, SPR.OV(cx + 8 + j * 6 - lean * 0.4, cy - 19 + j * 2, 1.7, 1.4), "red", 3)
+    NEXT j
+    ' the head, a crumpled ball
+    SPR.ADD(BODY, SPR.RO([[cx - 5, cy - 9], [cx, cy - 13.6], [cx + 6, cy - 12.6], [cx + 9.4, cy - 7], [cx + 7, cy - 1.6], [cx, cy], [cx - 5, cy - 3.6]]), "ash", 5, 2)
+    SPR.OVER(BODY, SPR.LI([[cx - 3, cy - 10, 0.6], [cx + 1, cy - 12, 0.6]]), "ash", 3)
+    SPR.OVER(BODY, SPR.LI([[cx - 4, cy - 4, 0.6], [cx - 1, cy - 2, 0.6]]), "ash", 3)
+    IF mood$ = "hurt" THEN
+        SPR.ART(FACE, cx, cy - 9, ["k.k.k.k", ".k...k.", "k.k.k.k"])
+    ELSE
+        SPR.ART(FACE, cx, cy - 10, ["kk..kk.", "wkk.kkw", "wrk.wrk", "ww..ww."])
+    ENDIF
+    SPR.ART(FACE, cx + 2, cy - 5, IIF(clip$ = "attack" ANDALSO f >= 1, ["kkkk", "kwwk", ".kk."], ["kkk"]))
+    ' little legs, paper clips
+    FOR j = 0 TO 1
+        SPR.FLAT(GEAR, SPR.LI([[cx + 2 + j * 3, cy + 4, 0.7], [cx + 6 + j * 2, cy + 8, 0.7], [cx + 4 + j * 2, cy + 11, 0.7]]), "stone", 3)
+    NEXT j
+ENDSUB
+
+' ---- the frames of a file ----
+
+SUB Draw(id$, clip$, f)
+    SWITCH id$
+        CASE "blobb"
+            Blobb(clip$, f)
+        CASE "dustbunny"
+            DustBunny(clip$, f)
+        CASE "greycarrot"
+            GreyCarrot(clip$, f)
+        CASE "papermoth"
+            PaperMoth(clip$, f)
+    ENDSWITCH
+ENDSUB
+
+FUNC Frames(id$, clip$) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM f AS INTEGER
+    FOR f = 0 TO counts{clip$} - 1
+        Draw(id$, clip$, f)
+        PUSH(out, SPR.TAKEN())
+    NEXT f
+    RETURN out
+ENDFUNC
+
+SUB Make(id$, folder$)
+    DIM all AS ARRAY = []
+    DIM clips AS ARRAY = []
+    DIM clip$ AS STRING
+    DIM one AS ARRAY
+    FOR EACH clip$ IN ["idle", "move", "attack", "special", "hurt", "down"]
+        FOR EACH one IN Frames(id$, clip$)
+            PUSH(all, one)
+        NEXT one
+        PUSH(clips, SPR.CLIP(clip$, counts{clip$}, speeds{clip$}, clip$ = "idle" ORELSE clip$ = "move"))
+    NEXT clip$
+    SPR.SAVE(folder$ + "/foe_" + id$ + ".png", 64, ["body", "clothes", "face", "tool"], all, clips)
+ENDSUB
+
+SPR.OPEN(64, 64)
+SPR.FRESH()
+IF SPR.WORD$(1, "") = "look" THEN
+    DIM id$ AS STRING
+    DIM clip$ AS STRING
+    DIM shown AS ARRAY = []
+    DIM one AS ARRAY
+    FOR EACH id$ IN SPLIT(SPR.WORD$(2, "blobb"), ",")
+        FOR EACH clip$ IN IIF(SPR.WORD$(3, "all") = "all", MAP.KEYS(counts), SPLIT(SPR.WORD$(3, "all"), ","))
+            FOR EACH one IN Frames(id$, clip$)
+                PUSH(shown, one)
+            NEXT one
+        NEXT clip$
+    NEXT id$
+    SPR.LOOK(SPR.WORD$(6, "tmp/bunnies/spr_look.png"), shown, 64, 64, VAL(SPR.WORD$(4, "4")), VAL(SPR.WORD$(5, "4")), SPR.WORD$(7, "grass"), VAL(SPR.WORD$(8, "3")))
+ELSEIF SPR.WORD$(1, "") = "make" THEN
+    Make(SPR.WORD$(2, "blobb"), SPR.WORD$(3, "wasm/programs/bunnies"))
+ELSE
+    PRINT "look <ids> <clips> [zoom] [per row] [picture] [ramp] [tone]  or  make <id> [folder]"
+ENDIF

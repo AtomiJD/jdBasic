@@ -1,0 +1,334 @@
+' Draws set_vale: Carrot Vale in spring, and its grey twin.
+'   jdBasic tools/bunnies/gen_tiles_vale.jdb       (from the root of the worktree)
+' The ground and its edges are here, the plants, houses and things in the
+' modules beside this file.
+OPTION "EXPLICIT"
+IMPORT TK, TKPLANTS, TKVILLAGE, TKTHINGS, TKFAR
+
+DIM plaster AS ARRAY = TK.TONES("plaster")
+DIM grass AS ARRAY = TK.TONES("grass")
+DIM leaf AS ARRAY = TK.TONES("leaf")
+DIM dirt AS ARRAY = TK.TONES("dirt")
+DIM sand AS ARRAY = TK.TONES("sand")
+DIM water AS ARRAY = TK.TONES("water")
+DIM stone AS ARRAY = TK.TONES("stone")
+DIM wood AS ARRAY = TK.TONES("wood")
+DIM snow AS ARRAY = TK.TONES("snow")
+DIM night AS ARRAY = TK.TONES("night")
+DIM pumpkin AS ARRAY = TK.TONES("pumpkin")
+
+' ---- grass ----
+
+' Small groups of blades on a plain ground; level is the tone of the ground,
+' many how many groups.
+SUB GrassTile(level, kind)
+    TK.START(1, 1)
+    TK.BAR(0, 0, 16, 16, grass[level])
+    DIM up AS INTEGER = grass[MIN([5, level + 1])]
+    DIM down AS INTEGER = grass[MAX([0, level - 1])]
+    DIM looks AS MAP = {"a": up, "d": down, "h": grass[MIN([5, level + 2])]}
+    DIM tufts AS ARRAY = [["a.", "da"], [".a", "ad"], ["a.a", "dad"], ["d"], ["dd"], ["a"]]
+    DIM spots AS ARRAY = [ _
+        [[3, 4, 0], [11, 11, 1]], _
+        [[2, 9, 1], [10, 3, 2], [13, 12, 3]], _
+        [[5, 2, 2], [12, 8, 0], [2, 13, 3], [7, 11, 5]], _
+        [[8, 6, 0], [1, 2, 4], [12, 13, 1]], _
+        [[4, 7, 4], [11, 4, 3], [9, 12, 2]], _
+        [[14, 6, 0], [6, 13, 1], [3, 1, 5]]]
+    DIM one AS ARRAY
+    FOR EACH one IN spots[kind]
+        TK.WRAPPED(one[0], one[1], tufts[one[2]], looks)
+    NEXT
+ENDSUB
+
+' Longer blades that stand up: a fan of three with a dark root.
+SUB Blades(x, y, tones, level)
+    TK.WRAPPED(x, y, ["h...a", "a.h.a", ".aha.", ".dad.", "..d.."], {"h": tones[level + 2], "a": tones[level + 1], "d": tones[level - 1]})
+ENDSUB
+
+FUNC TallGrass() AS ARRAY
+    TK.START(1, 1)
+    TK.BAR(0, 0, 16, 16, grass[1])
+    DIM r AS INTEGER
+    DIM k AS INTEGER
+    FOR r = 0 TO 3
+        FOR k = 0 TO 3
+            TK.WRAPPED(k * 4 + (r MOD 2) * 2, r * 4 + [0, 1, 0, 2][(k + r) MOD 4], ["h..", "ah.", "a.a", "dad", ".d."], {"h": grass[4], "a": grass[2 + (k + r) MOD 2], "d": grass[0]})
+        NEXT k
+    NEXT r
+    RETURN TK.PIXELS()
+ENDFUNC
+
+SUB Grounds()
+    DIM first AS INTEGER = TK.NEXTTILE()
+    DIM k AS INTEGER
+    DIM n AS INTEGER
+    FOR k = 0 TO 5
+        GrassTile(2, k)
+        n = TK.ADD(TK.PIXELS())
+    NEXT k
+    GrassTile(2, 0)
+    Blades(5, 5, grass, 2)
+    n = TK.ADD(TK.PIXELS())
+    GrassTile(2, 1)
+    Blades(2, 1, grass, 2)
+    Blades(9, 8, grass, 2)
+    n = TK.ADD(TK.PIXELS())
+    FOR k = 0 TO 3
+        GrassTile(3, k + 1)
+        n = TK.ADD(TK.PIXELS())
+    NEXT k
+    FOR k = 0 TO 3
+        GrassTile(1, k + 1)
+        n = TK.ADD(TK.PIXELS())
+    NEXT k
+    TK.MIX("Meadow", [1, 2, 3, 4, 5, 6, 7, 8], [10, 8, 5, 7, 6, 6, 2, 1])
+    TK.MIX("Sunny meadow", [9, 10, 11, 12], [5, 4, 4, 3])
+    TK.MIX("Shady meadow", [13, 14, 15, 16], [5, 4, 4, 3])
+    TK.GROUP("Grass", first)
+    FOR k = 0 TO 3
+        DirtTile(dirt, 3, k)
+        n = TK.ADD(TK.PIXELS())
+    NEXT k
+    TK.MIX("Trodden path", [17, 18, 19, 20], [8, 3, 3, 2])
+    TK.GROUP("Path", 17)
+    FOR k = 0 TO 3
+        CobbleTile(k)
+        n = TK.ADD(TK.PIXELS())
+    NEXT k
+    TK.MIX("Cobbles", [21, 22, 23, 24], [6, 3, 2, 2])
+    TK.GROUP("Cobbles", 21)
+    FOR k = 0 TO 3
+        ForestFloor(k)
+        n = TK.ADD(TK.PIXELS())
+    NEXT k
+    TK.MIX("Forest floor", [25, 26, 27, 28], [6, 4, 3, 2])
+    TK.GROUP("Forest floor", 25)
+    FOR k = 0 TO 3
+        SlabTile(k)
+        n = TK.ADD(TK.PIXELS())
+    NEXT k
+    TK.MIX("Stone slabs", [29, 30, 31, 32], [6, 2, 2, 1])
+    TK.GROUP("Slabs", 29)
+ENDSUB
+
+SUB DirtTile(tones, level, kind)
+    TK.START(1, 1)
+    TK.BAR(0, 0, 16, 16, tones[level])
+    DIM looks AS MAP = {"l": tones[level + 1], "h": tones[MIN([5, level + 2])], "d": tones[level - 1], "k": tones[level - 2]}
+    DIM one AS ARRAY
+    FOR EACH one IN [[2, 3, "ll"], [9, 1, "l"], [12, 6, "dd"], [5, 9, "l"], [1, 12, "d"], [10, 13, "ll"], [14, 10, "d"], [7, 6, "d"]]
+        TK.WRAPPED(one[0] + kind * 3, one[1] + kind * 5, [one[2]], looks)
+    NEXT
+    IF kind = 1 THEN
+        TK.WRAPPED(4, 5, [".hl.", "lldd", ".kk."], looks)
+        TK.WRAPPED(11, 12, ["hl", "dk"], looks)
+        TK.WRAPPED(12, 2, ["h", "k"], looks)
+    ENDIF
+    IF kind = 2 THEN
+        TK.WRAPPED(2, 7, ["dddd...", "...lldd"], looks)
+        TK.WRAPPED(8, 11, ["dd..", ".ddd"], looks)
+    ENDIF
+    IF kind = 3 THEN
+        TK.WRAPPED(9, 8, ["hl", "dd"], looks)
+        TK.WRAPPED(3, 12, ["ll.", ".dd"], looks)
+        TK.WRAPPED(5, 2, ["lh", "kd"], looks)
+        TK.WRAPPED(13, 5, ["h", "k"], looks)
+    ENDIF
+ENDSUB
+
+' Round stones in the ground, warm grey, some with moss between them.
+SUB CobbleTile(kind)
+    TK.START(1, 1)
+    DIM ash AS ARRAY = TK.TONES("ash")
+    TK.BAR(0, 0, 16, 16, ash[1])
+    DIM stones AS ARRAY = [[0, 0, 5, 4], [6, 0, 4, 4], [11, 0, 4, 4], [2, 5, 6, 4], [9, 5, 5, 4], [15, 5, 2, 4], [0, 10, 4, 5], [5, 10, 5, 5], [11, 10, 4, 5]]
+    DIM one AS ARRAY
+    DIM k AS INTEGER = 0
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    FOR EACH one IN stones
+        DIM g AS DOUBLE = TK.GRAIN(k, kind, 5)
+        DIM set_of AS ARRAY = ash
+        IF g > 0.7 THEN set_of = plaster
+        DIM t AS INTEGER = IIF(g > 0.7, 2, IIF(TK.GRAIN(k, kind, 6) > 0.86, 3, 2))
+        FOR y = 0 TO one[3] - 1
+            FOR x = 0 TO one[2] - 1
+                DIM corner AS BOOLEAN = (x = 0 ORELSE x = one[2] - 1) ANDALSO (y = 0 ORELSE y = one[3] - 1)
+                DIM tone AS INTEGER = t
+                IF y = 0 ORELSE x = 0 THEN tone = t + 1
+                IF y = one[3] - 1 ORELSE x = one[2] - 1 THEN tone = t - 1
+                IF NOT corner THEN TK.DOT((one[0] + x) MOD 16, (one[1] + y) MOD 16, set_of[tone])
+            NEXT x
+        NEXT y
+        k = k + 1
+    NEXT
+    IF kind = 1 THEN
+        TK.WRAPPED(4, 3, ["ab.", ".aa", "..b"], {"a": grass[1], "b": grass[2]})
+        TK.WRAPPED(9, 8, ["ba", ".a"], {"a": grass[1], "b": grass[3]})
+    ENDIF
+    IF kind = 2 THEN
+        TK.WRAPPED(5, 4, ["aba", ".a.", ".b."], {"a": grass[1], "b": grass[2]})
+        TK.WRAPPED(3, 13, ["a", "a"], {"a": grass[2]})
+    ENDIF
+    IF kind = 3 THEN
+        TK.STROKE(6, 11, 8, 13, stone[1])
+        TK.DOT(8, 12, stone[1])
+        TK.WRAPPED(14, 8, ["ab"], {"a": grass[1], "b": grass[2]})
+    ENDIF
+ENDSUB
+
+SUB SlabTile(kind)
+    TK.START(1, 1)
+    DIM ash AS ARRAY = TK.TONES("ash")
+    TK.BAR(0, 0, 16, 16, ash[0])
+    IF kind = 0 ORELSE kind = 3 THEN
+        TK.BLOCK(0, 0, 9, 7, ash, 2)
+        TK.BLOCK(10, 0, 5, 7, ash, 2)
+        TK.BLOCK(0, 8, 5, 7, ash, 2)
+        TK.BLOCK(6, 8, 9, 7, ash, 2)
+    ELSE
+        TK.BLOCK(0, 0, 15, 7, ash, 2)
+        TK.BLOCK(0, 8, 7, 7, ash, 2)
+        TK.BLOCK(8, 8, 7, 7, ash, 2)
+    ENDIF
+    IF kind = 2 THEN
+        TK.STROKE(4, 1, 7, 5, ash[0])
+        TK.STROKE(7, 5, 6, 6, ash[0])
+    ENDIF
+    IF kind = 3 THEN TK.WRAPPED(8, 6, ["ab.", ".aab", "..a."], {"a": grass[1], "b": grass[3]})
+ENDSUB
+
+' Dark earth under trees with leaves, twigs and moss.
+SUB ForestFloor(kind)
+    TK.START(1, 1)
+    TK.BAR(0, 0, 16, 16, leaf[2])
+    DIM looks AS MAP = {"d": leaf[1], "m": leaf[3], "l": grass[3], "b": wood[2], "h": wood[3], "o": pumpkin[2], "k": leaf[0]}
+    DIM one AS ARRAY
+    FOR EACH one IN [[1, 2, "dd"], [8, 0, "d"], [12, 5, "dd"], [4, 7, "d"], [10, 10, "dd"], [2, 13, "ddd"], [14, 14, "m"], [6, 4, "m"], [9, 7, "m"]]
+        TK.WRAPPED(one[0] + kind * 5, one[1] + kind * 3, [one[2]], looks)
+    NEXT
+    IF kind = 1 THEN TK.WRAPPED(3, 5, ["hb....", "..bbk.", "....hb"], looks)
+    IF kind = 2 THEN
+        TK.WRAPPED(5, 3, [".o.", "obk"], looks)
+        TK.WRAPPED(11, 11, ["hb", ".k"], looks)
+    ENDIF
+    IF kind = 3 THEN TK.WRAPPED(6, 6, [".lm.", "lmmd", ".dd."], looks)
+ENDSUB
+
+' ---- water ----
+
+' The surface in one of four phases; level is the tone of the ground colour.
+FUNC Surface(level, phase, busy) AS ARRAY
+    TK.START(1, 1)
+    TK.BAR(0, 0, 16, 16, water[level])
+    DIM a AS INTEGER = water[level + 1]
+    DIM d AS INTEGER = water[MAX([0, level - 1])]
+    DIM h AS INTEGER = water[MIN([5, level + 2])]
+    DIM looks AS MAP = {"a": a, "d": d, "h": h}
+    DIM go AS INTEGER = [0, 1, 2, 1][phase]
+    TK.WRAPPED(1 + go, 2, [["aaaa...", "...aaa."], [".aaaa..", "..aaaa."], ["..aaaa.", ".aaaa.."], [".aaaaa.", "...aa.."]][phase], looks)
+    TK.WRAPPED(9 - go, 9, [["..aaaa", "aaa..."], [".aaaa.", "aaaa.."], ["aaaa..", "..aaa."], [".aaaa.", ".aaa.."]][phase], looks)
+    TK.WRAPPED(4 + go, 6, ["dddd"], looks)
+    TK.WRAPPED(12 - go, 13, ["ddddd"], looks)
+    IF busy > 0 THEN
+        TK.WRAPPED(3, 12, [["hh.", "..."], ["h..", ".h."], ["...", "hh."], [".h.", "h.."]][phase], looks)
+        TK.WRAPPED(12, 5, [["..h"], [".h."], ["hh."], ["..."]][phase], looks)
+    ENDIF
+    RETURN TK.PIXELS()
+ENDFUNC
+
+SUB Waters()
+    DIM mud AS ARRAY = [dirt[0], dirt[1], dirt[2], grass[1]]
+    DIM lip AS ARRAY = [grass[1], grass[3]]
+    DIM four AS ARRAY = IOTA(4, 0)
+    TK.SUNKEN("Water", SELECT(LAMBDA p -> Surface(2, p, 1), four), TRUE, mud, 4, [water[0], water[3], water[3]], water[5], lip, 3)
+    TK.INNER("Deep water", [Surface(1, 0, 0), Surface(1, 2, 0)], TRUE, 1.5)
+    TK.SUNKEN("Ford", [Shallow(0), Shallow(2)], FALSE, mud, 3, [water[2], water[4], water[4]], water[5], lip, 1.5)
+ENDSUB
+
+' Water that lies under bridges and stepping stones, and gates for the fences.
+SUB Extras()
+    DIM k AS INTEGER
+    TK.GIVE([16, 16, Surface(2, 0, 1)])
+    TK.STAMP("Still water", ".", SELECT(LAMBDA p -> [16, 16, Surface(2, p, 1)], [1, 2, 3]), 3)
+    TK.PLACESTAMPS("Still water")
+    FOR k = 0 TO 1
+        TK.START(2, 1)
+        TK.BLOCK(0, 0, 3, 14, wood, 3)
+        TK.BLOCK(29, 0, 3, 14, wood, 3)
+        TK.BAR(0, 14, 32, 1, 1)
+        IF k = 0 THEN
+            TK.BLOCK(4, 2, 24, 3, wood, 4)
+            TK.BLOCK(4, 9, 24, 3, wood, 3)
+            TK.BEAM(5, 11, 26, 3, 2, wood, 2)
+            TK.BAR(15, 1, 2, 12, wood[3])
+            TK.BAR(25, 6, 3, 2, stone[3])
+        ELSE
+            TK.BLOCK(3, 1, 4, 12, wood, 2)
+            TK.BAR(4, 2, 1, 10, wood[4])
+        ENDIF
+        TK.STAMP(["Gate", "Gate, open"][k], IIF(k = 0, "xx", ".."))
+    NEXT k
+    TK.PLACESTAMPS("Gates")
+ENDSUB
+
+' Shallow water: the pebbles show through.
+FUNC Shallow(phase) AS ARRAY
+    DIM base AS ARRAY = Surface(3, phase, 1)
+    TK.WRAPPED(4, 10, [".mm.", "mnnd", ".dd."], {"m": water[4], "n": stone[4], "d": water[2]})
+    TK.WRAPPED(11, 1, ["mn", "dd"], {"m": water[4], "n": stone[4], "d": water[2]})
+    TK.WRAPPED(0, 6, ["mn.", ".dd"], {"m": water[4], "n": stone[3], "d": water[2]})
+    RETURN TK.PIXELS()
+ENDFUNC
+
+SUB Flats()
+    DIM first AS INTEGER
+    DIM k AS INTEGER
+    DirtTile(dirt, 3, 0)
+    DIM earth AS ARRAY = TK.PIXELS()
+    first = TK.FLAT("Path", earth, {"edges": [dirt[1], dirt[2]], "blades": [grass[1], grass[3]], "crumbs": dirt[2], "inset": 2.2, "drop": 1})
+    CobbleTile(0)
+    first = TK.FLAT("Cobbles", TK.PIXELS(), {"edges": [TK.TONES("ash")[0]], "blades": [grass[1], grass[3]], "crumbs": TK.TONES("ash")[2], "inset": 1.8})
+    first = TK.FLAT("Tall grass", TallGrass(), {"edges": [grass[0]], "blades": [grass[1], grass[4]], "inset": 2, "crumbs": grass[1]})
+    ' furrows of dark earth
+    TK.START(1, 1)
+    FOR k = 0 TO 1
+        TK.BAR(0, k * 8, 16, 8, dirt[1])
+        TK.BAR(0, k * 8 + 1, 16, 2, dirt[2])
+        TK.BAR(0, k * 8 + 6, 16, 2, dirt[0])
+        TK.WRAPPED(3 + k * 6, k * 8 + 1, ["ll..l", ".l..."], {"l": dirt[3]})
+        TK.WRAPPED(10 + k * 7, k * 8 + 4, ["d.dd"], {"d": dirt[0]})
+        TK.WRAPPED(1 + k * 5, k * 8 + 5, ["s"], {"s": stone[3]})
+    NEXT k
+    first = TK.FLAT("Field", TK.PIXELS(), {"round": 5, "wave": 0.4, "edges": [dirt[0], dirt[2]], "blades": [grass[1], grass[3]], "inset": 1.4, "crumbs": dirt[1]})
+    ' lighter and darker meadow for the layer ground: opaque, on plain grass
+    GrassTile(2, 0)
+    DIM plain AS ARRAY = TK.PIXELS()
+    GrassTile(3, 1)
+    first = TK.FLAT("Sunny grass", TK.PIXELS(), {"outside": plain, "outside_no": 1, "inset": 2.4, "blades": [grass[3], grass[2]]})
+    GrassTile(1, 1)
+    first = TK.FLAT("Shady grass", TK.PIXELS(), {"outside": plain, "outside_no": 1, "inset": 2.4, "blades": [grass[1], grass[2]]})
+    ForestFloor(0)
+    first = TK.FLAT("Leafy soil", TK.PIXELS(), {"outside": plain, "outside_no": 1, "inset": 2.4, "edges": [leaf[1]], "blades": [grass[1], leaf[3]], "crumbs": grass[1]})
+    ' for the layer shade, which is drawn half transparent
+    TK.START(1, 1)
+    TK.BAR(0, 0, 16, 16, night[2])
+    first = TK.FLAT("Shadow", TK.PIXELS(), {"wave": 0.3, "inset": 1})
+ENDSUB
+
+TK.NEWSHEET()
+Grounds
+DIM from_tile AS INTEGER = TK.NEXTTILE()
+Waters
+Flats
+TKTHINGS.BARRIERS
+TK.GROUP("Terrain pieces", from_tile)
+TKPLANTS.TREES
+TKPLANTS.PLANTS
+Extras
+TKTHINGS.THINGS
+TKVILLAGE.BUILDINGS
+TKFAR.VALEVIEW
+TK.PANORAMA("Far view", "Far view")
+TK.WRITESHEET("wasm/programs/bunnies", "set_vale", TRUE)

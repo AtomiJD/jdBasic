@@ -1,0 +1,520 @@
+' Draws King Fluff, 128 x 128 in four files, and his portrait.
+'   jdBasic tools/bunnies/gen_sprites_king.jdb look <clips> [zoom] [per row] [picture]
+'   jdBasic tools/bunnies/gen_sprites_king.jdb part <clip>     leaves the frames in tmp/bunnies
+'   jdBasic tools/bunnies/gen_sprites_king.jdb join [folder]   makes the files from all parts
+' Run from the root of the worktree. A frame is four times that of a small foe,
+' so the clips are drawn in runs of their own and joined at the end. All runs
+' ask for their ramps in the same order, so the numbers of the colours agree.
+OPTION "EXPLICIT"
+IMPORT SPRITE_KIT
+IMPORT SPR
+
+CONST GROUND = 123
+CONST BODY = 0
+CONST CLOTHES = 1
+CONST FACE = 2
+CONST GEAR = 3
+
+DIM order AS ARRAY = ["idle", "move", "attack", "special", "hurt", "down"]
+DIM counts AS MAP = {"idle": 4, "move": 4, "attack": 5, "special": 6, "hurt": 2, "down": 5, "face": 4}
+DIM speeds AS MAP = {"idle": 4, "move": 7, "attack": 9, "special": 9, "hurt": 8, "down": 7}
+
+DIM droops AS MAP = {"mad": [-1, 5], "proud": [-3, 0], "sad": [1, -5], "hurt": [2, -3], "shut": [-2, 0], "glad": [-4, -1]}
+DIM looks AS MAP = {"neutral": "proud", "happy": "glad", "angry": "mad", "sad": "sad"}
+DIM jaws AS MAP = {"neutral": 0, "happy": 2, "angry": 2, "sad": 0}
+
+SUB Inks()
+    DIM ramp$ AS STRING
+    SPR.FRESH()
+    FOR EACH ramp$ IN ["ash", "red", "gold", "mustard", "stone", "blossom", "teal", "violet", "blue", "wood", "grass", "pink", "cream", "snow", "night", "pumpkin", "water"]
+        DIM first AS INTEGER = SPRITE_KIT.INK(ramp$, 0)
+    NEXT ramp$
+ENDSUB
+
+FUNC Puff(cx, cy, rx, ry, n, r, turn) AS ARRAY
+    DIM out AS ARRAY = SPR.OV(cx, cy, rx, ry)
+    DIM k AS INTEGER
+    FOR k = 0 TO n - 1
+        DIM a AS DOUBLE = 6.28318 * k / n + turn
+        DIM r1 AS DOUBLE = r * (1 + 0.25 * SIN(k * 2.4 + 1))
+        out = out + SPR.OV(cx + COS(a) * rx, cy + SIN(a) * ry, r1, r1)
+    NEXT k
+    RETURN (out > 0) * 1
+ENDFUNC
+
+SUB Curls(cx, cy, rx, ry, n, size, tone, seed)
+    DIM k AS INTEGER
+    FOR k = 0 TO n - 1
+        DIM a AS DOUBLE = k * 2.39996 + seed
+        DIM d AS DOUBLE = SQR((k + 0.5) / n)
+        DIM x AS DOUBLE = cx + COS(a) * rx * d
+        DIM y AS DOUBLE = cy + SIN(a) * ry * d
+        SPR.OVER(BODY, SPR.OV(x, y, size, size * 0.85) * (1 - SPR.OV(x - 1.2, y - 1.4, size, size * 0.85)), "ash", tone)
+    NEXT k
+ENDSUB
+
+' The pose: wide, high, up, forward, swing of the ears, mood, mouth, staff
+' [x, y, lean] and near paw [x, y] measured from the middle of the ball, crown
+' [x, y, lean] measured from its place.
+FUNC PoseOf(clip$, f) AS MAP
+    DIM p AS MAP = {"w": 34, "h": 31, "up": 0, "x": 0, "ear": 0, "mood": "proud", "jaw": 0, "staff": [44, 2, 0], "paw": [-30, 12], "crown": [0, 0, 0], "feet": [0, 0], "lift": [0, 0], "cape": 0, "dust": 0}
+    SWITCH clip$
+        CASE "idle"
+            p{"w"} = [34, 34.6, 35.2, 34.6][f]
+            p{"h"} = [31, 30.4, 29.8, 30.4][f]
+            p{"ear"} = [0, 1, 2, 1][f]
+            p{"staff"} = [44, [2, 2.6, 3.2, 2.6][f], 0]
+            p{"cape"} = [0, 1, 2, 1][f]
+            IF f = 3 THEN p{"mood"} = "shut"
+        CASE "move"
+            p{"up"} = [0, 2, 0, 2][f]
+            p{"feet"} = [[6, -6], [2, 0], [-6, 6], [0, 2]][f]
+            p{"lift"} = [[0, 0], [0, 5], [0, 0], [5, 0]][f]
+            p{"ear"} = [2, -2, 2, -2][f]
+            p{"cape"} = [2, 5, 3, 0][f]
+            p{"staff"} = [44, [2, -2, 2, -2][f], [-2, 0, 2, 0][f]]
+            p{"paw"} = [[-32, 10], [-29, 13], [-25, 14], [-29, 12]][f]
+        CASE "attack"
+            p{"x"} = [-6, -4, 5, 4, 2][f]
+            p{"up"} = [0, 3, 0, 0, 0][f]
+            p{"w"} = [35, 32.6, 36, 35.4, 34.4][f]
+            p{"h"} = [30, 32.6, 29, 29.6, 30.6][f]
+            p{"paw"} = [[-38, -8], [-26, -34], [38, 14], [36, 18], [-8, 18]][f]
+            p{"ear"} = [3, 5, -6, -3, 0][f]
+            p{"jaw"} = [0, 1, 2, 2, 0][f]
+            p{"mood"} = "mad"
+            p{"cape"} = [2, 0, 8, 6, 2][f]
+            p{"staff"} = [40, 4, [-3, -5, 4, 3, 0][f]]
+            p{"crown"} = [[0, 0, 0], [0, -1, -2], [2, -4, 3], [1, -1, 2], [0, 0, 0]][f]
+        CASE "special"
+            p{"w"} = [35, 37.4, 38.6, 32, 33, 34][f]
+            p{"h"} = [31, 32.4, 33.2, 29.6, 30.4, 31][f]
+            p{"jaw"} = [1, 1, 1, 3, 3, 0][f]
+            p{"mood"} = IIF(f < 3, "shut", "mad")
+            p{"ear"} = [1, 3, 4, -7, -5, -1][f]
+            p{"staff"} = [[42, 0, 0], [41, -8, -2], [40, -16, -4], [36, -20, 5], [37, -16, 4], [43, -4, 1]][f]
+            p{"paw"} = [[-31, 8], [-36, -4], [-38, -14], [-37, -22], [-36, -14], [-32, 4]][f]
+            p{"cape"} = [0, -2, -3, 4, 5, 3][f]
+            p{"crown"} = [[0, 0, 0], [0, 0, 0], [0, 1, 0], [-1, -8, -2], [0, -4, -1], [0, 0, 0]][f]
+            p{"dust"} = [0, -1, -2, 1, 2, 3][f]
+        CASE "hurt"
+            p{"x"} = [-9, -5][f]
+            p{"w"} = [31, 34][f]
+            p{"h"} = [32.6, 30.4][f]
+            p{"ear"} = [6, 3][f]
+            p{"jaw"} = 2
+            p{"mood"} = "hurt"
+            p{"crown"} = [[3, -12, 5], [2, -6, 3]][f]
+            p{"paw"} = [[-34, -12], [-34, -2]][f]
+            p{"staff"} = [[42, -8, 7], [43, -2, 4]][f]
+            p{"cape"} = 6
+    ENDSWITCH
+    RETURN p
+ENDFUNC
+
+' ---- things he wears and holds ----
+
+SUB Crown(x, y, lean, z)
+    DIM k AS INTEGER
+    DIM pts AS ARRAY = [[x - 13 * z, y], [x - 16 * z + lean, y - 13 * z]]
+    FOR k = 0 TO 3
+        PUSH(pts, [x + (-9.4 + k * 6.2) * z + lean * 0.5, y - 6 * z - (k MOD 2)])
+        IF k < 3 THEN PUSH(pts, [x + (-6.4 + k * 6.6) * z + lean, y - (17 - ABS(k - 1) * 1.4) * z])
+    NEXT k
+    PUSH(pts, [x + 16 * z + lean, y - 13 * z])
+    PUSH(pts, [x + 13 * z, y])
+    SPR.ADD(GEAR, SPR.ANYOF([SPR.SH(pts), SPR.OV(x, y, 13 * z, 3.4 * z)]), "gold", 3, 3)
+    SPR.OVER(GEAR, SPR.LI([[x - 12 * z, y - 2.4 * z, 0.9], [x, y + 1.4 * z, 0.9], [x + 12 * z, y - 2.4 * z, 0.9]]), "gold", 1)
+    SPR.OVER(GEAR, SPR.LI([[x - 12 * z, y - 3.8 * z, 0.7], [x, y, 0.7], [x + 12 * z, y - 3.8 * z, 0.7]]), "gold", 5)
+    ' stones between the points, balls on them
+    FOR k = -1 TO 1
+        SPR.ADD(GEAR, SPR.OV(x + k * 7.4 * z, y - 6.2 * z + ABS(k) * -0.6, 2.3 * z, 2.3 * z), ["blue", "red", "grass"][k + 1], 3, 1)
+        SPR.FLAT(GEAR, SPR.OV(x + k * 7.4 * z - 0.7, y - 6.9 * z, 0.7, 0.7), "snow", 5)
+    NEXT k
+    FOR k = 0 TO 4
+        DIM bx AS DOUBLE = x + (-16 + k * 8) * z + lean
+        IF k > 0 ANDALSO k < 4 THEN bx = x + (-6.4 + (k - 1) * 6.6) * z + lean
+        SPR.ADD(GEAR, SPR.OV(bx, y - IIF(k = 0 ORELSE k = 4, 14, 17.6 - ABS(k - 2) * 1.4) * z, 1.9 * z, 1.9 * z), "gold", 4, 1)
+    NEXT k
+    ' a plaster where it once broke
+    SPR.FLAT(GEAR, SPR.LI([[x + 9 * z, y - 9 * z, 1.1], [x + 12.6 * z, y - 7 * z, 1.1]]), "cream", 4)
+    SPR.FLAT(GEAR, SPR.OV(x + 10.8 * z, y - 8 * z, 0.7, 0.7), "cream", 2)
+ENDSUB
+
+' The feather duster he calls his sceptre.
+SUB Duster(x, y, lean)
+    DIM k AS INTEGER
+    DIM tx AS DOUBLE = x + lean * 2.4
+    DIM ty AS DOUBLE = y - 30
+    SPR.ADD(GEAR, SPR.LI([[x - lean, y + 20, 2], [tx, ty, 2]]), "wood", 3, 1)
+    SPR.OVER(GEAR, SPR.ANYOF([SPR.BX(0, y + 14, 127, y + 15), SPR.BX(0, y - 16, 127, y - 15)]), "gold", 4)
+    SPR.ADD(GEAR, SPR.OV(x - lean, y + 21, 2.9, 2.9), "gold", 3, 1)
+    DIM plume AS ARRAY
+    DIM inks AS ARRAY = ["violet", "teal", "blossom", "mustard", "blossom", "teal", "violet"]
+    FOR k = 0 TO 6
+        DIM a AS DOUBLE = -1.5708 + ([-3, 3, -2, 2, -1, 1, 0][k]) * 0.42 + lean * 0.03
+        DIM n AS DOUBLE = 17 - ABS([-3, 3, -2, 2, -1, 1, 0][k]) * 1.6
+        plume = SPR.LI([[tx, ty + 1, 1.8], [tx + COS(a) * n * 0.55, ty + SIN(a) * n * 0.55, 5], [tx + COS(a) * n + lean * 0.4, ty + SIN(a) * n, 2.4]])
+        SPR.ADD(GEAR, plume, inks[k], 3, 2)
+        SPR.OVER(GEAR, SPR.LI([[tx, ty, 0.6], [tx + COS(a) * n, ty + SIN(a) * n, 0.6]]), inks[k], 5)
+    NEXT k
+    SPR.ADD(GEAR, SPR.OV(tx, ty + 2, 3.9, 2.9), "gold", 3, 1)
+ENDSUB
+
+' The first tile, on a chain: a small picture in all its colours.
+SUB Medal(x, y)
+    DIM k AS INTEGER
+    SPR.ADD(CLOTHES, SPR.BX(x - 7, y - 7, x + 8, y + 8), "gold", 3, 2)
+    SPR.ART(CLOTHES, x - 5, y - 5, ["cccccccccccc", "ccwwcccccycc", "cwwwwccccccc", "ccccccrcccbb", "ccccrrrrccbb", "bcccrrrrrcll", "bbccFFFFFlll", "lllcFUFuFltl", "tllllUFFFlll", "llrlluullltl", "lllluuulqlll", "ltluuullllll"])
+    ' it shines
+    FOR k = 0 TO 3
+        SPR.FLAT(CLOTHES, SPR.OV(x + [-9, 10, -9, 10][k], y + [-9, -9, 10, 10][k], 0.8, 0.8), "gold", 4)
+    NEXT k
+ENDSUB
+
+' What got lost under beds: x, y is the middle of the ball, u its size.
+SUB LostThings(x, y, w, h)
+    ' a striped sock
+    SPR.ADD(CLOTHES, SPR.LI([[x - w * 0.72, y + h * 0.1, 4.2], [x - w * 0.7, y + h * 0.36, 4.2], [x - w * 0.52, y + h * 0.42, 3.8]]), "blue", 3, 2)
+    SPR.OVER(CLOTHES, SPR.ANYOF([SPR.BX(0, y + h * 0.1, 127, y + h * 0.1 + 1), SPR.BX(0, y + h * 0.1 + 5, 127, y + h * 0.1 + 6)]), "snow", 5)
+    ' a big button with four holes
+    SPR.ADD(CLOTHES, SPR.OV(x - w * 0.34, y + h * 0.72, 4.9, 4.9), "red", 3, 2)
+    SPR.ART(CLOTHES, x - w * 0.34 - 2, y + h * 0.72 - 2, ["N..N", "....", "....", "N..N"])
+    ' a spoon
+    SPR.FLAT(CLOTHES, SPR.LI([[x - w * 0.5, y - h * 0.24, 1.2], [x - w * 0.88, y - h * 0.62, 1.2]]), "stone", 1)
+    SPR.FLAT(CLOTHES, SPR.LI([[x - w * 0.5, y - h * 0.26, 0.8], [x - w * 0.88, y - h * 0.64, 0.8]]), "stone", 5)
+    SPR.ADD(CLOTHES, SPR.OV(x - w * 0.94, y - h * 0.7, 3.6, 4.2), "stone", 5, 2)
+    ' a pawn, a marble, a domino, a small key
+    SPR.ADD(CLOTHES, SPR.ANYOF([SPR.OV(x + w * 0.66, y + h * 0.5, 2.8, 2.8), SPR.SH([[x + w * 0.66 - 1.4, y + h * 0.5], [x + w * 0.66 + 1.4, y + h * 0.5], [x + w * 0.66 + 4, y + h * 0.5 + 9], [x + w * 0.66 - 4, y + h * 0.5 + 9]])]), "night", 4, 1)
+    SPR.ADD(CLOTHES, SPR.OV(x - w * 0.06, y + h * 0.86, 3.4, 3.4), "water", 4, 1)
+    SPR.FLAT(CLOTHES, SPR.LI([[x - w * 0.06 - 1.4, y + h * 0.86 + 1, 0.8], [x - w * 0.06 + 1.6, y + h * 0.86 - 1, 0.8]]), "pumpkin", 4)
+    SPR.ADD(CLOTHES, SPR.SH([[x - w * 0.62, y + h * 0.62], [x - w * 0.62 + 7, y + h * 0.62 + 3], [x - w * 0.62 + 2, y + h * 0.62 + 14], [x - w * 0.62 - 5, y + h * 0.62 + 11]]), "cream", 5, 1)
+    SPR.FLAT(CLOTHES, SPR.OV(x - w * 0.62 + 2.6, y + h * 0.62 + 4, 0.8, 0.8) + SPR.OV(x - w * 0.62 - 1.4, y + h * 0.62 + 10, 0.8, 0.8) > 0, "night", 1)
+    SPR.FLAT(CLOTHES, SPR.OV(x + w * 0.82, y - h * 0.1, 2.6, 2.6) - SPR.OV(x + w * 0.82, y - h * 0.1, 1.2, 1.2) > 0, "gold", 2)
+    SPR.FLAT(CLOTHES, SPR.ANYOF([SPR.BX(x + w * 0.82, y - h * 0.1 + 3, x + w * 0.82 + 1, y - h * 0.1 + 9), SPR.BX(x + w * 0.82, y - h * 0.1 + 8, x + w * 0.82 + 3, y - h * 0.1 + 9)]), "gold", 2)
+    ' a paper clip and a crumb
+    SPR.FLAT(CLOTHES, SPR.LI([[x - w * 0.16, y - h * 0.82, 0.7], [x - w * 0.36, y - h * 0.7, 0.7], [x - w * 0.24, y - h * 0.56, 0.7]]), "teal", 3)
+    SPR.FLAT(CLOTHES, SPR.OV(x + w * 0.4, y + h * 0.9, 1.6, 1.2), "mustard", 3)
+ENDSUB
+
+SUB BigEye(x, y, mood$, near AS BOOLEAN)
+    DIM j AS INTEGER = IIF(near, 1, 0)
+    SWITCH mood$
+        CASE "shut"
+            SPR.ART(FACE, x, y + 5, ["kk.....kk", ".kkkkkkk."])
+        CASE "hurt"
+            SPR.ART(FACE, x, y + 2, IIF(near, ["kk......", "..kkk...", "....kkk.", "..kkk...", "kk......"], ["......kk", "...kkk..", ".kkk....", "...kkk..", "......kk"]))
+        CASE "glad"
+            SPR.ART(FACE, x, y + 3, ["..kkkkk..", ".kk...kk.", "kk.....kk"])
+        DEFAULT
+            SPR.ADD(FACE, SPR.OV(x + 4, y + 5, 4.9, 5.6), "ash", 5, 0)
+            SPR.ART(FACE, x + 4, y + 3, [".kkk", "kkkk", "kwkk", "kkkk", ".kkk"])
+            IF mood$ = "sad" THEN SPR.ART(FACE, x + 1, y + 8, ["c.ccc", ".ccc."])
+    ENDSWITCH
+    ' brows of fluff
+    DIM drop AS ARRAY = droops{mood$}
+    DIM inner AS DOUBLE = y - 1 + drop[0] + MAX([drop[1], 0])
+    DIM outer AS DOUBLE = y - 1 + drop[0] - drop[1] * 0.4
+    IF drop[1] < 0 THEN
+        inner = y - 1 + drop[0] + drop[1] * 0.5
+        outer = y + drop[0] - drop[1] * 0.5
+    ENDIF
+    SPR.ADD(FACE, SPR.LI([[x + IIF(near, 9, 0), outer + 1, 1.6], [x + 4, (inner + outer) / 2 - 1.6, 2.8], [x + IIF(near, 0, 9), inner, 2]]), "ash", 5, 1, 1)
+ENDSUB
+
+SUB KingFace(x, y, mood$, jaw)
+    BigEye(x - 4, y, mood$, FALSE)
+    BigEye(x + 14, y, mood$, TRUE)
+    SPR.FLAT(FACE, SPR.OV(x - 5, y + 13, 3.6, 2.2), "pink", 4)
+    SPR.FLAT(FACE, SPR.OV(x + 26, y + 13, 2.6, 2.2), "pink", 4)
+    ' the mouth lies below the moustache
+    IF jaw = 0 THEN SPR.ART(FACE, x + 6, y + 19, IIF(mood$ = "sad", ["...0000...", ".00....00.", "0........0"], ["0........0", ".00....00.", "...0000..."]), "ash")
+    IF jaw = 1 THEN SPR.ADD(FACE, SPR.OV(x + 10.5, y + 20, 3.6, 3), "red", 0, 0)
+    IF jaw = 2 THEN
+        SPR.ADD(FACE, SPR.OV(x + 10.5, y + 21, 8.4, 5.4), "red", 1, 0)
+        SPR.ART(FACE, x + 8, y + 17, ["wwNww.", "wwNww.", "wwNww."])
+        SPR.OVER(FACE, SPR.OV(x + 11, y + 25, 4.4, 2.4), "pink", 2)
+    ENDIF
+    IF jaw = 3 THEN
+        SPR.ADD(FACE, SPR.OV(x + 11, y + 22.6, 8.8, 7.6), "red", 1, 0)
+        SPR.ART(FACE, x + 8, y + 17, ["wwwNwww", "wwwNwww", ".wwNww.", ".wwNww."])
+        SPR.OVER(FACE, SPR.OV(x + 12, y + 28, 5.4, 3), "pink", 2)
+    ENDIF
+    ' moustache and nose
+    DIM curl AS DOUBLE = IIF(mood$ = "sad", 5, -2)
+    SPR.ADD(FACE, SPR.ANYOF([SPR.LI([[x + 10, y + 14.6, 2.6], [x + 1, y + 18, 3.2], [x - 6, y + 13 + curl, 1.3]]), SPR.LI([[x + 11, y + 14.6, 2.6], [x + 20, y + 18, 3.2], [x + 27, y + 13 + curl, 1.3]])]), "ash", 5, 2)
+    SPR.ADD(FACE, SPR.OV(x + 10.5, y + 12, 3.4, 2.5), "pink", 3, 1)
+    SPR.FLAT(FACE, SPR.OV(x + 9.6, y + 11.2, 0.9, 0.7), "pink", 5)
+ENDSUB
+
+SUB BigEar(x, y, swing, far AS BOOLEAN)
+    DIM way AS ARRAY = IIF(far, [[x, y, 6], [x - 6 - swing, y - 23, 8.4], [x - 20 - swing * 2, y - 26 + ABS(swing), 5]], [[x, y, 6], [x + 5 - swing, y - 28, 8.8], [x - 5 - swing * 2, y - 38 + ABS(swing), 5]])
+    SPR.ADD(BODY, SPR.LI(way), "ash", IIF(far, 3, 4), 3)
+    DIM inner AS ARRAY = SPR.LI([[way[0][0], way[0][1], 2.4], [way[1][0] + 0.6, way[1][1] + 2, 4.6], [way[2][0] + 0.8, way[2][1] + 2, 2]])
+    SPR.OVER(BODY, inner, "blossom", 3)
+    SPR.OVER(BODY, SPR.LIT(inner, 2), "blossom", 2)
+    ' a stitched tear
+    IF NOT far THEN SPR.ART(BODY, way[2][0] + 4, way[2][1] + 14, ["r.r.", ".rr.", "r.r."])
+ENDSUB
+
+' ---- the whole king ----
+
+SUB King(clip$, f)
+    IF clip$ = "down" ANDALSO f >= 2 THEN
+        LittleFluff(f)
+        EXITSUB
+    ENDIF
+    DIM p AS MAP = PoseOf(clip$, f)
+    IF clip$ = "down" THEN
+        p{"w"} = [31, 25][f]
+        p{"h"} = [28, 21][f]
+        p{"mood"} = "hurt"
+        p{"jaw"} = 2
+        p{"ear"} = 7
+        p{"crown"} = [[4, -10, 6], [9, -20, 9]][f]
+        p{"staff"} = [[43, 4, 4], [34, 0, 7]][f]
+        p{"paw"} = [-30 + f * 6, -8]
+        p{"cape"} = 4
+    ENDIF
+    DIM w AS DOUBLE = p{"w"}
+    DIM h AS DOUBLE = p{"h"}
+    DIM cx AS DOUBLE = 58 + p{"x"}
+    DIM low AS DOUBLE = GROUND - 7 - p{"up"}
+    DIM cy AS DOUBLE = low - h
+    DIM top_y AS DOUBLE = cy - h
+    DIM j AS INTEGER
+    DIM k AS INTEGER
+    DIM q AS DOUBLE = p{"cape"}
+    ' the cape: once a curtain, with a hem of ermine
+    DIM cape AS ARRAY = SPR.RO([[cx - 8, top_y + 12], [cx - w * 0.8, cy - h * 0.5], [cx - w - 9 - q, cy + h * 0.5], [cx - w - 14 - q * 1.4, GROUND - 6 - ABS(q) * 0.6], [cx - w * 0.5, GROUND - 1], [cx + w * 0.7, GROUND - 2], [cx + w + 5, GROUND - 8], [cx + w * 0.9, cy], [cx + w * 0.6, cy - h * 0.6]]) * SPR.BX(1, 0, 126, GROUND - 1)
+    SPR.ADD(CLOTHES, cape, "red", 2, 5)
+    DIM inside AS ARRAY = SPR.INNER()
+    FOR k = 0 TO 4
+        SPR.OVER(CLOTHES, SPR.LI([[cx - w * 0.7 - k * 2, cy - h * 0.3, 0.8], [cx - w - 1 - k * 2.4 - q + k * 3, cy + h * 0.4, 0.9], [cx - w - 8 + k * 9 - q, GROUND, 1]]), "red", IIF(k MOD 2 = 0, 1, 3))
+    NEXT k
+    DIM hem AS ARRAY = inside * (1 - SPR.MOVED(cape, 0, -7))
+    SPR.FLAT(CLOTHES, hem, "ash", 5)
+    SPR.FLAT(CLOTHES, hem * (1 - SPR.MOVED(cape, 0, -3)), "ash", 3)
+    FOR k = 0 TO 8
+        SPR.FLAT(CLOTHES, hem * SPR.LI([[cx - w - 14 + k * 11, GROUND - 8, 0.9], [cx - w - 14 + k * 11, GROUND - 3, 1.2]]), "night", 1)
+    NEXT k
+    BigEar(cx - w * 0.36, top_y + 8, p{"ear"}, TRUE)
+    BigEar(cx + w * 0.2, top_y + 8, p{"ear"}, FALSE)
+    ' the far arm and the sceptre
+    DIM st AS ARRAY = p{"staff"}
+    DIM hand_x AS DOUBLE = MIN([cx + st[0], 104 - ABS(st[2]) * 2.2])
+    DIM hand_y AS DOUBLE = cy + st[1] + 4
+    Duster(hand_x, hand_y, st[2])
+    SPR.ADD(BODY, SPR.LI([[cx + w * 0.7, cy + 2, 7], [cx + w + 2, hand_y + 7, 6.4], [hand_x - 2, hand_y, 5.6]]), "ash", 3, 3)
+    SPR.ADD(BODY, Puff(hand_x, hand_y, 5.4, 5, 7, 2.6, 0.5), "ash", 4, 2)
+    ' slippers, not a pair
+    FOR j = 0 TO 1
+        DIM fx AS DOUBLE = cx - 14 + j * 30 + p{"feet"}[j]
+        DIM fy AS DOUBLE = GROUND - 4.6 - p{"lift"}[j]
+        SPR.ADD(CLOTHES, SPR.LI([[fx - 5, fy - 0.6, 5.4], [fx + 9, fy, 5]]), IIF(j = 0, "blue", "grass"), IIF(j = 0, 2, 3), 2)
+        SPR.OVER(CLOTHES, SPR.OV(fx - 5, fy - 5, 6, 3.4), IIF(j = 0, "blue", "grass"), 0)
+        SPR.ADD(CLOTHES, Puff(fx + 10, fy - 5, 2, 1.8, 6, 1.6, 0), IIF(j = 0, "gold", "pink"), 4, 1)
+    NEXT j
+    ' the ball of dust
+    DIM ball AS ARRAY = Puff(cx, cy, w, h, 19, 6.4, 0.2 + f * 0.04)
+    SPR.ADD(BODY, ball, "ash", 4, 7)
+    Curls(cx + 2, cy + 2, w * 0.95, h * 0.95, 26, 5, 3, 0.6)
+    Curls(cx - w * 0.3, cy - h * 0.3, w * 0.6, h * 0.6, 12, 4.4, 5, 2)
+    Curls(cx + w * 0.3, cy + h * 0.55, w * 0.6, h * 0.4, 9, 4.4, 2, 1)
+    LostThings(cx, cy, w, h)
+    ' the chain with the tile
+    FOR j = 0 TO 1
+        DIM links AS ARRAY = IIF(j = 0, SPR.LI([[cx - w * 0.72, cy - h * 0.34, 1.3], [cx - w * 0.3, cy + h * 0.44, 1.3], [cx + 9, cy + h * 0.46, 1.3]]), SPR.LI([[cx + 9, cy + h * 0.46, 1.3], [cx + w * 0.7, cy + h * 0.4, 1.3], [cx + w * 0.92, cy - h * 0.24, 1.3]]))
+        SPR.FLAT(CLOTHES, links, "gold", 2)
+        SPR.FLAT(CLOTHES, links * SPRITE_KIT.CHECKER(j * 2), "gold", 4)
+        SPR.FLAT(CLOTHES, links * SPRITE_KIT.CHECKER(j * 2 + 1), "gold", 0)
+    NEXT j
+    Medal(INT(cx + 9), INT(cy + h * 0.5 + 5))
+    DIM cr AS ARRAY = p{"crown"}
+    ' fluff in front of the crown holds it
+    Crown(cx - 2 + cr[0], top_y + 3 + cr[1], cr[2], 1)
+    IF cr[1] > -3 THEN SPR.ADD(BODY, SPR.ANYOF([SPR.OV(cx - 13 + cr[0], top_y + 5, 4, 3), SPR.OV(cx - 6 + cr[0], top_y + 7, 4.4, 3), SPR.OV(cx + 2 + cr[0], top_y + 7, 4.4, 3), SPR.OV(cx + 9 + cr[0], top_y + 5, 4, 3)]), "ash", 5, 1, 2)
+    KingFace(INT(cx + 2), INT(cy - h * 0.62), p{"mood"}, p{"jaw"})
+    ' the near arm, on top of all
+    DIM paw AS ARRAY = p{"paw"}
+    DIM px AS DOUBLE = CLAMP(cx + paw[0], 9, 117)
+    DIM py AS DOUBLE = cy + paw[1] + 2
+    DIM big_paw AS DOUBLE = IIF(clip$ = "attack" ANDALSO (f = 2 ORELSE f = 3), 9.4, 7)
+    SPR.ADD(BODY, SPR.LI([[cx - w * 0.72, cy + 1, 7.4], [(cx - w * 0.8 + px) / 2, (cy + 6 + py) / 2 + 4, 7], [px, py, 6.4]]), "ash", 4, 4)
+    SPR.ADD(BODY, Puff(px, py, big_paw * 0.75, big_paw * 0.7, 8, big_paw * 0.42, 0.3), "ash", 5, 2)
+    FOR k = -1 TO 1
+        SPR.OVER(BODY, SPR.LI([[px + IIF(paw[0] > 20, 4, k * 3.4), py + IIF(paw[0] > 20, k * 3.4, 2), 0.7], [px + IIF(paw[0] > 20, 7, k * 3.8), py + IIF(paw[0] > 20, k * 3.8, 5.4), 0.7]]), "ash", 2)
+    NEXT k
+    IF clip$ = "attack" ANDALSO f = 2 THEN
+        SPR.FLAT(GEAR, SPR.LI([[cx - 4, top_y - 6, 0.9], [cx + w + 20, top_y - 2, 2.6], [px + 7, py - 12, 0.9]]) * SPR.BX(0, 0, 125, 127), "snow", 5)
+        SPR.FLAT(GEAR, SPR.LI([[cx + 8, top_y - 4, 0.8], [cx + w + 12, top_y + 2, 1.6], [px + 3, py - 12, 0.8]]) * SPR.BX(0, 0, 125, 127), "snow", 2)
+    ENDIF
+    ' dust: drawn in while he gathers, flung out afterwards
+    IF p{"dust"} <> 0 ORELSE clip$ = "hurt" THEN
+        DIM d AS INTEGER = p{"dust"}
+        FOR k = 0 TO 17
+            DIM a AS DOUBLE = k * 0.349 + ABS(d) * 0.2
+            DIM far AS DOUBLE = IIF(d < 0, 60 + d * 9 + (k MOD 3) * 5, 44 + d * 6 + (k MOD 3) * 5)
+            DIM dx AS DOUBLE = CLAMP(cx + COS(a) * far * 1.1, 8, 119)
+            DIM dy AS DOUBLE = CLAMP(cy + SIN(a) * far * 0.9, 8, 117)
+            IF d > 0 ANDALSO k MOD 2 = 0 THEN
+                SPR.ADD(GEAR, Puff(dx, dy, 3.4, 2.8, 6, 2.2 - d * 0.3, k), "ash", 5, 1, 2)
+            ELSE
+                SPR.FLAT(GEAR, SPR.OV(dx, dy, 1.7, 1.5), "ash", 5 - (k MOD 3))
+            ENDIF
+        NEXT k
+    ENDIF
+ENDSUB
+
+' What is left of him: a small bunny in a cape that is much too large.
+SUB LittleFluff(f)
+    DIM cx AS DOUBLE = 60
+    DIM k AS INTEGER
+    DIM j AS INTEGER
+    DIM fall AS ARRAY = [[14, 84, 8], [27, 104, 14], [27, 106, 14]][f - 2]
+    ' the curtain on the floor
+    SPR.ADD(CLOTHES, SPR.RO([[cx - 40, GROUND - 3], [cx - 30, GROUND - 13], [cx - 12, GROUND - 17], [cx + 14, GROUND - 16], [cx + 28, GROUND - 9], [cx + 36, GROUND - 3], [cx + 10, GROUND], [cx - 14, GROUND + 0.6]]) * SPR.BX(0, 0, 127, GROUND), "red", 2, 4)
+    FOR k = 0 TO 4
+        SPR.OVER(CLOTHES, SPR.LI([[cx - 18 + k * 9, GROUND - 14, 0.8], [cx - 26 + k * 12, GROUND - 7, 0.8], [cx - 30 + k * 15, GROUND - 1, 0.8]]), "red", IIF(k MOD 2 = 0, 1, 3))
+    NEXT k
+    SPR.ADD(CLOTHES, Puff(cx - 38, GROUND - 4, 3, 2, 6, 2, 0), "ash", 5, 1)
+    ' the duster beside him
+    SPR.ADD(GEAR, SPR.LI([[cx + 20, GROUND - 2.4, 1.8], [cx + 42, GROUND - 2.4, 1.8]]), "wood", 3, 1)
+    FOR k = 0 TO 3
+        SPR.ADD(GEAR, SPR.LI([[cx + 42, GROUND - 3, 1.6], [cx + 50, GROUND - 5 - k * 2 + 3, 3.4], [cx + 58, GROUND - 4 - k * 3 + 2, 1.9]]) * SPR.BX(0, 0, 126, GROUND), ["violet", "teal", "blossom", "mustard"][k], 3, 1)
+    NEXT k
+    DIM cy AS DOUBLE = GROUND - 17
+    DIM droop AS DOUBLE = [0, 3, 4][f - 2]
+    ' ears that hang
+    SPR.ADD(BODY, SPR.LI([[cx - 7, cy - 12, 3.6], [cx - 18, cy - 24 + droop, 5], [cx - 23, cy - 6 + droop, 3.2]]), "ash", 3, 2)
+    SPR.OVER(BODY, SPR.LI([[cx - 8, cy - 13, 1], [cx - 18, cy - 22 + droop, 2.2], [cx - 22, cy - 8 + droop, 1.2]]), "blossom", 3)
+    SPR.ADD(BODY, Puff(cx, cy, 14, 12.6, 12, 3.6, 0.3), "ash", 4, 4)
+    Curls(cx - 1, cy + 1, 13, 12, 12, 3, 3, 0.6)
+    Curls(cx - 4, cy - 4, 8, 7, 7, 3, 5, 2)
+    SPR.ADD(BODY, SPR.LI([[cx + 5, cy - 12, 3.6], [cx + 13, cy - 27 + droop, 5], [cx + 21, cy - 9 + droop, 3.2]]), "ash", 4, 2)
+    SPR.OVER(BODY, SPR.LI([[cx + 6, cy - 13, 1], [cx + 13, cy - 25 + droop, 2.2], [cx + 20, cy - 11 + droop, 1.2]]), "blossom", 3)
+    ' feet and paws
+    FOR j = 0 TO 1
+        SPR.ADD(BODY, SPR.OV(cx - 6 + j * 14, GROUND - 4, 4.6, 3.6), "ash", 5, 1)
+        SPR.ADD(BODY, SPR.OV(cx - 4 + j * 11, cy + 7, 3.4, 3), "ash", 5, 1)
+    NEXT j
+    ' eyes full of water, a small mouth
+    IF f < 4 THEN
+        SPR.ART(FACE, cx - 1, cy - 5, ["k...k.....k...k", ".kkk.......kkk."])
+    ELSE
+        SPR.ART(FACE, cx - 1, cy - 7, [".kkk.....kkk.", "wwkkk...wwkkk", "wwkkk...wwkkk", "kkkkk...kkkkk", "kccck...kccck", ".ccc.....ccc."])
+        SPR.FLAT(FACE, SPR.OV(cx - 1, cy + 1, 1.1, 1.6), "water", 4)
+    ENDIF
+    SPR.ART(FACE, cx + 4, cy - 1, ["pPP", ".P."])
+    SPR.ART(FACE, cx + 3, cy + 3, [".000.", "0...0"], "ash")
+    SPR.FLAT(FACE, SPR.OV(cx - 3, cy + 1, 2.4, 1.3), "pink", 4)
+    ' the crown rolls away, the tile lies free and shines
+    Crown(cx - fall[0] - 8, fall[1] + 14, -fall[2] * 0.3, 0.8)
+    Medal(INT(cx + 30), INT(GROUND - 10 - [14, 3, 0][f - 2]))
+    ' the dust settles
+    FOR k = 0 TO 13
+        DIM a AS DOUBLE = k * 0.45
+        DIM far AS DOUBLE = 34 + (f - 2) * 7 + (k MOD 3) * 6
+        IF f = 2 THEN
+            SPR.ADD(GEAR, Puff(cx + COS(a) * far, CLAMP(cy - 14 + SIN(a) * far * 0.8, 8, 117), 4, 3.4, 6, 2.6, k), "ash", 5, 1, 2)
+        ELSEIF f = 3 ANDALSO k MOD 2 = 1 THEN
+            SPR.FLAT(GEAR, SPR.OV(cx + COS(a) * far, CLAMP(cy - 24 + SIN(a) * far * 0.8 + f * 4, 4, 118), 1.6, 1.4), "ash", 5 - (k MOD 3))
+        ENDIF
+    NEXT k
+ENDSUB
+
+' ---- frames and files ----
+
+FUNC Frames(clip$) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM f AS INTEGER
+    FOR f = 0 TO counts{clip$} - 1
+        IF clip$ = "face" THEN
+            KingPortrait(["neutral", "happy", "angry", "sad"][f])
+        ELSE
+            King(clip$, f)
+        ENDIF
+        PUSH(out, SPR.TAKEN())
+    NEXT f
+    RETURN out
+ENDFUNC
+
+' Head and shoulders of the standing king, cut out of his picture.
+SUB KingPortrait(mood$)
+    DIM cx AS DOUBLE = 58
+    DIM cy AS DOUBLE = 85
+    SPR.ADD(CLOTHES, SPR.RO([[22, 92], [30, 62], [50, 54], [76, 54], [92, 64], [104, 96], [100, 120], [20, 120]]), "red", 2, 5)
+    BigEar(cx - 12, 62, IIF(mood$ = "sad", 4, 0), TRUE)
+    BigEar(cx + 7, 62, IIF(mood$ = "sad", 4, 0), FALSE)
+    SPR.ADD(BODY, Puff(cx, cy, 34, 31, 19, 6.4, 0.2), "ash", 4, 7)
+    Curls(cx + 2, cy + 2, 32, 29, 26, 5, 3, 0.6)
+    Curls(cx - 10, cy - 9, 20, 18, 12, 4.4, 5, 2)
+    LostThings(cx, cy, 34, 31)
+    Crown(cx - 2, 57, IIF(mood$ = "sad", 4, 0), 1)
+    SPR.ADD(BODY, SPR.ANYOF([SPR.OV(cx - 15, 59, 4, 3), SPR.OV(cx - 8, 61, 4.4, 3), SPR.OV(cx, 61, 4.4, 3), SPR.OV(cx + 7, 59, 4, 3)]), "ash", 5, 1, 2)
+    KingFace(INT(cx + 2), 66, looks{mood$}, jaws{mood$})
+ENDSUB
+
+' A quarter of a frame of 128 x 128, from column x0 and row y0 on.
+FUNC Cut(four, x0, y0) AS ARRAY
+    DIM at AS ARRAY = FLATTEN(OUTER((y0 + IOTA(64, 0)) * 128, x0 + IOTA(64, 0), "+"))
+    DIM out AS ARRAY = []
+    DIM k AS INTEGER
+    FOR k = 0 TO 3
+        DIM px AS ARRAY = four[k]
+        PUSH(out, px[at])
+    NEXT k
+    RETURN out
+ENDFUNC
+
+FUNC PartFile$(clip$)
+    RETURN "tmp/bunnies/spr_king_" + clip$ + ".txt"
+ENDFUNC
+
+SUB JoinParts(folder$)
+    DIM clips AS ARRAY = []
+    DIM all AS ARRAY = []
+    DIM clip$ AS STRING
+    DIM k AS INTEGER
+    DIM one AS ARRAY
+    FOR EACH clip$ IN order
+        DIM some AS ARRAY = JSON.PARSE(TXTREADER$(PartFile$(clip$)))
+        FOR EACH one IN some
+            PUSH(all, one)
+        NEXT one
+        PUSH(clips, SPR.CLIP(clip$, LEN(some), speeds{clip$}, clip$ = "idle" ORELSE clip$ = "move"))
+    NEXT clip$
+    DIM faces AS ARRAY = []
+    FOR k = 0 TO 3
+        DIM quarter AS ARRAY = []
+        FOR EACH one IN all
+            PUSH(quarter, Cut(one, (k MOD 2) * 64, INT(k / 2) * 64))
+        NEXT one
+        SPR.SAVE(folder$ + "/foe_king_" + ["tl", "tr", "bl", "br"][k] + ".png", 64, ["body", "clothes", "face", "tool"], quarter, clips)
+    NEXT k
+    FOR EACH one IN JSON.PARSE(TXTREADER$(PartFile$("face")))
+        PUSH(faces, Cut(one, 32, 34))
+    NEXT one
+    SPR.SAVE(folder$ + "/face_king.png", 64, ["body", "clothes", "face", "tool"], faces, SELECT(LAMBDA m$ -> SPR.CLIP(m$, 1, 1, TRUE), ["neutral", "happy", "angry", "sad"]))
+ENDSUB
+
+SPR.OPEN(128, 128)
+Inks()
+IF SPR.WORD$(1, "") = "look" THEN
+    DIM clip$ AS STRING
+    DIM shown AS ARRAY = []
+    DIM one AS ARRAY
+    FOR EACH clip$ IN SPLIT(SPR.WORD$(2, "idle"), ",")
+        FOR EACH one IN Frames(clip$)
+            PUSH(shown, one)
+        NEXT one
+    NEXT clip$
+    SPR.LOOK(SPR.WORD$(5, "tmp/bunnies/spr_look.png"), shown, 128, 128, VAL(SPR.WORD$(3, "3")), VAL(SPR.WORD$(4, "3")), "stone", 1)
+ELSEIF SPR.WORD$(1, "") = "part" THEN
+    TXTWRITER PartFile$(SPR.WORD$(2, "idle")), JSON.STRINGIFY$(Frames(SPR.WORD$(2, "idle")))
+    PRINT SPR.WORD$(2, "idle")
+ELSEIF SPR.WORD$(1, "") = "join" THEN
+    JoinParts(SPR.WORD$(2, "wasm/programs/bunnies"))
+ELSE
+    PRINT "look <clips> [zoom] [per row] [picture]  or  part <clip>  or  join [folder]"
+ENDIF

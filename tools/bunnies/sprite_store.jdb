@@ -1,0 +1,86 @@
+' Saves drawings with the sprite editor's own functions and opens them again,
+' so what a generator writes is what the editor would write.
+'   SPRITE_STORE.SAVE(path$, side, names, frames, clips, palette)
+'   SPRITE_STORE.SAME$(path$, copy$)
+' The editor's source runs through EXECUTE; a small window opens, as its
+' SPRITE commands need one.
+OPTION "EXPLICIT"
+EXPORT MODULE SPRITE_STORE
+
+DIM ready AS BOOLEAN = FALSE
+DIM parcel AS MAP = {}
+
+SUB OpenEditor()
+    IF ready THEN EXITSUB
+    DIM source$ AS STRING = TXTREADER$("wasm/programs/tools/sprite.jdb")
+    DIM cut_at AS INTEGER = INSTR(source$, "' ---- start ----")
+    IF cut_at < 0 THEN THROW "the start line of the sprite editor is missing"
+    SCREEN 64, 64
+    EXECUTE LEFT$(source$, cut_at)
+    ready = TRUE
+ENDSUB
+
+FUNC Quoted$(txt$)
+    RETURN """" + REPLACE$(txt$, "\", "/") + """"
+ENDFUNC
+
+' frames is a list of frames, each a list of its layers from the bottom up;
+' clips a list of {"name", "count", "fps", "loop", "play"} in the order of the
+' frames; "times" says for each frame how many steps it stays, without it one.
+' Layers that stay empty are left out.
+EXPORT SUB SAVE(path$, side, names AS ARRAY, frames AS ARRAY, clips AS ARRAY, palette AS ARRAY)
+    DIM k AS INTEGER
+    DIM f AS INTEGER
+    DIM c AS MAP
+    DIM layers AS ARRAY = []
+    DIM motion AS ARRAY = []
+    DIM first AS INTEGER = 0
+    DIM times AS ARRAY = []
+    OpenEditor()
+    FOR k = 0 TO LEN(names) - 1
+        DIM cels AS ARRAY = []
+        DIM used AS DOUBLE = 0
+        FOR f = 0 TO LEN(frames) - 1
+            PUSH(cels, frames[f][k] + 0)
+            used = used + SUM(frames[f][k])
+        NEXT f
+        IF used > 0 THEN PUSH(layers, {"name": names[k], "show": TRUE, "cels": cels})
+    NEXT k
+    FOR EACH c IN clips
+        PUSH(motion, {"name": c{"name"}, "frames": IOTA(c{"count"}, first), "fps": c{"fps"}, "loop": c{"loop"}, "play": c{"play"}})
+        FOR k = 0 TO c{"count"} - 1
+            IF MAP.EXISTS(c, "times") THEN
+                PUSH(times, c{"times"}[k])
+            ELSE
+                PUSH(times, 1)
+            ENDIF
+        NEXT k
+        first = first + c{"count"}
+    NEXT c
+    IF first <> LEN(frames) THEN THROW path$ + ": the clips do not cover the frames"
+    parcel = {"w": side, "h": side, "layers": layers, "pal": palette, "fps": 6, "times": times, "clips": motion}
+    DIM parcel_file$ AS STRING = "tmp/bunnies/spr_" + PATH.BASENAME$(path$) + ".tmp"
+    TXTWRITER parcel_file$, JSON.STRINGIFY$(parcel)
+    EXECUTE "DIM stored = JSON.PARSE(TXTREADER$(" + Quoted$(parcel_file$) + "))" + CHR$(10) + _
+        "DIM stored_frames = []" + CHR$(10) + "DIM stored_k = 0" + CHR$(10) + _
+        "FOR stored_k = 0 TO " + STR$(LEN(frames) - 1) + CHR$(10) + "PUSH(stored_frames, Merged(stored{""layers""}, stored_k, stored{""w""}, stored{""h""}))" + CHR$(10) + "NEXT stored_k" + CHR$(10) + _
+        "stored{""frames""} = stored_frames" + CHR$(10) + "SaveSheet(stored, " + Quoted$(path$) + ")"
+    KILL parcel_file$
+ENDSUB
+
+' Opens a file, saves it as copy$ and opens that: "" when nothing changed.
+EXPORT FUNC SAME$(path$, copy$)
+    OpenEditor()
+    DIM notes AS MAP = JSON.PARSE(TXTREADER$(LEFT$(path$, LEN(path$) - 4) + ".json"))
+    DIM size$ AS STRING = ", " + STR$(notes{"frame_w"}) + ", " + STR$(notes{"frame_h"}) + ")"
+    EXECUTE "DIM was_doc = LoadSheet(" + Quoted$(path$) + size$ + CHR$(10) + "SaveSheet(was_doc, " + Quoted$(copy$) + ")" + CHR$(10) + "DIM now_doc = LoadSheet(" + Quoted$(copy$) + size$
+    IF JSON.STRINGIFY$(EVAL("was_doc")) <> JSON.STRINGIFY$(EVAL("now_doc")) THEN RETURN "opened again it is not the same"
+    IF EVAL("LEN(was_doc{""layers""})") <> LEN(notes{"layers"}) THEN RETURN "the layers were lost"
+    IF EVAL("LEN(was_doc{""clips""})") <> LEN(notes{"clips"}) THEN RETURN "clips were lost"
+    RETURN ""
+ENDFUNC
+
+' The drawing SAME$ opened last, in the form of the editor.
+EXPORT FUNC OPENED() AS MAP
+    RETURN EVAL("was_doc")
+ENDFUNC

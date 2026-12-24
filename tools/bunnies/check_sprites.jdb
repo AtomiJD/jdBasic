@@ -1,0 +1,353 @@
+' Checks every sprite file of Three Bunnies: it opens in the sprite editor with
+' its layers and clips, saved and opened again it is the same, clips and sizes
+' follow the contract, colours come from the ramps, feet stand on their row and
+' no figure is cut off or jumps between the frames of a walk.
+' Every id the data files and the maps ask for has its picture and its clip.
+'   jdBasic tools/bunnies/check_sprites.jdb [folder] [what,what]
+' what is hero_ face_ npc_ animal_ foe_ icon_ fx_ prop_ or ids; without it all.
+' Run from the root of the worktree. Copies go to tmp/bunnies/spr_check.
+OPTION "EXPLICIT"
+IMPORT COLORS
+IMPORT SPRITE_STORE
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(what$, good AS BOOLEAN, more$ = "")
+    IF good THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL "; what$; " "; more$
+    ENDIF
+ENDSUB
+
+DIM allowed AS MAP = {}
+DIM ramp$ AS STRING
+DIM tone AS ARRAY
+FOR EACH ramp$ IN COLORS.NAMES()
+    FOR EACH tone IN COLORS.RAMP(ramp$)
+        allowed{FRMV$(tone)} = TRUE
+    NEXT tone
+NEXT ramp$
+allowed{FRMV$([0, 0, 0, 0])} = TRUE
+allowed{FRMV$(COLORS.SHADE())} = TRUE
+
+DIM walk_clips AS ARRAY = ["idle_down", "idle_up", "idle_left", "idle_right", "walk_down", "walk_up", "walk_left", "walk_right"]
+
+' First and last row and column with a pixel in frame f, [] when it is empty.
+FUNC Bounds(stored, f) AS ARRAY
+    DIM w AS INTEGER = stored{"w"}
+    DIM rows AS ARRAY = []
+    DIM cols AS ARRAY = []
+    DIM k AS INTEGER
+    DIM px AS ARRAY = stored{"frames"}[f]
+    FOR k = 0 TO LEN(px) - 1
+        IF px[k] > 0 THEN
+            PUSH(rows, INT(k / w))
+            PUSH(cols, k MOD w)
+        ENDIF
+    NEXT k
+    IF LEN(rows) = 0 THEN RETURN []
+    RETURN [MIN(cols), MIN(rows), MAX(cols), MAX(rows)]
+ENDFUNC
+
+SUB CheckWalk(name$, stored)
+    DIM k AS INTEGER
+    DIM c AS MAP
+    FOR k = 0 TO LEN(walk_clips) - 1
+        c = stored{"clips"}[k]
+        Check(name$ + " clip " + walk_clips[k], c{"name"} = walk_clips[k] ANDALSO LEN(c{"frames"}) = IIF(k < 4, 2, 6), c{"name"})
+    NEXT k
+    FOR EACH c IN stored{"clips"}
+        DIM before AS ARRAY = Bounds(stored, c{"frames"}[LEN(c{"frames"}) - 1])
+        DIM f AS INTEGER
+        FOR EACH f IN c{"frames"}
+            DIM now_at AS ARRAY = Bounds(stored, f)
+            Check(name$ + " frame " + STR$(f) + " stands on row 43", now_at[3] = 43, STR$(now_at[3]))
+            Check(name$ + " frame " + STR$(f) + " has room at the sides", now_at[0] >= 1 ANDALSO now_at[2] <= 46, FRMV$(now_at))
+            Check(name$ + " frame " + STR$(f) + " does not jump", ABS(now_at[1] - before[1]) <= 2 ANDALSO ABS(now_at[0] - before[0]) <= 4 ANDALSO ABS(now_at[2] - before[2]) <= 4, FRMV$(before) + FRMV$(now_at))
+            before = now_at
+        NEXT f
+    NEXT c
+ENDSUB
+
+' Portraits: size, clips known to the contract, room at the sides.
+SUB CheckStill(name$, stored, known AS ARRAY, room AS BOOLEAN = TRUE)
+    DIM c AS MAP
+    DIM f AS INTEGER
+    Check(name$ + " is 64 wide", stored{"w"} = 64 ANDALSO stored{"h"} = 64)
+    FOR EACH c IN stored{"clips"}
+        Check(name$ + " clip " + c{"name"}, FIND_IN_ARRAY(known, c{"name"}) >= 0)
+    NEXT c
+    FOR f = 0 TO LEN(stored{"frames"}) - 1
+        DIM at AS ARRAY = Bounds(stored, f)
+        IF room THEN Check(name$ + " frame " + STR$(f) + " has room", at[0] >= 1 ANDALSO at[2] <= 62 ANDALSO at[1] >= 1, JSON.STRINGIFY$(at))
+        Check(name$ + " frame " + STR$(f) + " is not empty", LEN(at) = 4)
+    NEXT f
+ENDSUB
+
+' The clips of a sheet are names (count of frames each) in this order.
+SUB CheckClips(name$, stored, names AS ARRAY, sizes AS ARRAY)
+    DIM k AS INTEGER
+    DIM have AS ARRAY = stored{"clips"}
+    Check(name$ + " has " + STR$(LEN(names)) + " clips", LEN(have) = LEN(names), STR$(LEN(have)))
+    FOR k = 0 TO MIN([LEN(names), LEN(have)]) - 1
+        Check(name$ + " clip " + names[k], have[k]{"name"} = names[k] ANDALSO LEN(have[k]{"frames"}) = sizes[k], have[k]{"name"} + " " + STR$(LEN(have[k]{"frames"})))
+    NEXT k
+ENDSUB
+
+FUNC ClipNamed(stored, name$) AS MAP
+    DIM c AS MAP
+    DIM found AS MAP = {}
+    FOR EACH c IN stored{"clips"}
+        IF c{"name"} = name$ THEN found = c
+    NEXT c
+    RETURN found
+ENDFUNC
+
+' No frame is empty, none goes below the foot row, and those of the clips in
+' standing stand on it.
+SUB CheckFeet(name$, stored, side, foot, standing AS ARRAY, room)
+    DIM f AS INTEGER
+    DIM clip$ AS STRING
+    Check(name$ + " is " + STR$(side) + " wide", stored{"w"} = side ANDALSO stored{"h"} = side)
+    FOR f = 0 TO LEN(stored{"frames"}) - 1
+        DIM at AS ARRAY = Bounds(stored, f)
+        Check(name$ + " frame " + STR$(f) + " is not empty", LEN(at) = 4)
+        IF LEN(at) = 4 THEN
+            Check(name$ + " frame " + STR$(f) + " ends on row " + STR$(foot), at[3] <= foot, STR$(at[3]))
+            Check(name$ + " frame " + STR$(f) + " has room", at[0] >= room ANDALSO at[2] <= side - 1 - room ANDALSO at[1] >= room, JSON.STRINGIFY$(at))
+        ENDIF
+    NEXT f
+    FOR EACH clip$ IN standing
+        FOR EACH f IN ClipNamed(stored, clip$){"frames"}
+            Check(name$ + " " + clip$ + " frame " + STR$(f) + " stands on row " + STR$(foot), Bounds(stored, f)[3] = foot, STR$(Bounds(stored, f)[3]))
+        NEXT f
+    NEXT clip$
+ENDSUB
+
+' The clips in names run on, all others stop at their last picture.
+SUB CheckLoops(name$, stored, names AS ARRAY)
+    DIM c AS MAP
+    FOR EACH c IN stored{"clips"}
+        Check(name$ + " " + c{"name"} + IIF(FIND_IN_ARRAY(names, c{"name"}) >= 0, " runs on", " stops at its end"), (FIND_IN_ARRAY(names, c{"name"}) >= 0) = c{"loop"})
+    NEXT c
+ENDSUB
+
+' The number of the picture of a clip that shows when share of it is over.
+FUNC ShownAt(stored, clip$, share)
+    DIM steps AS ARRAY = []
+    DIM f AS INTEGER
+    DIM k AS INTEGER
+    DIM n AS INTEGER = 0
+    FOR EACH f IN ClipNamed(stored, clip$){"frames"}
+        FOR k = 1 TO stored{"times"}[f]
+            PUSH(steps, n)
+        NEXT k
+        n = n + 1
+    NEXT f
+    RETURN steps[MIN([INT(LEN(steps) * share), LEN(steps) - 1])]
+ENDFUNC
+
+FUNC LengthMs(stored, clip$)
+    RETURN SUM(SELECT(LAMBDA USE(stored) f -> stored{"times"}[f], ClipNamed(stored, clip$){"frames"})) * 1000 / ClipNamed(stored, clip$){"fps"}
+ENDFUNC
+
+DIM heroes AS ARRAY = ["hasi", "moehrchen", "vally"]
+DIM moods AS ARRAY = ["neutral", "happy", "angry", "surprised", "sad", "thinking"]
+
+' The second sheet of a heroine, for the scenes on the map.
+SUB CheckAct(name$, stored)
+    DIM c AS MAP
+    CheckClips(name$, stored, SPLIT("idle_special blink wave cheer surprised sad sleep sit pickup dig push", " "), [4, 2, 4, 4, 2, 2, 2, 2, 3, 4, 3])
+    CheckFeet(name$, stored, 48, 43, SPLIT("idle_special blink wave sad sleep sit pickup dig push", " "), 1)
+    CheckLoops(name$, stored, SPLIT("blink wave sad sleep sit dig push", " "))
+    FOR EACH c IN stored{"clips"}
+        Check(name$ + " " + c{"name"} + " holds a scene up for less than 2.1 s", LengthMs(stored, c{"name"}) <= 2100, STR$(LengthMs(stored, c{"name"})))
+    NEXT c
+ENDSUB
+
+' The sheet for a fight. The game shows the effect of a blow after 0.45 of
+' attack, of a skill after 0.6 of cast or 680 ms, of a thing after 0.6 of item.
+SUB CheckFight(name$, stored)
+    CheckClips(name$, stored, SPLIT("ready attack cast guard hurt down victory item", " "), [4, 6, 5, 3, 2, 4, 4, 4])
+    CheckFeet(name$, stored, 64, 59, SPLIT("ready attack cast guard hurt down item", " "), 1)
+    CheckLoops(name$, stored, ["ready", "guard", "victory"])
+    Check(name$ + " strikes as the blow lands", ShownAt(stored, "attack", 0.45) = 2 ANDALSO LengthMs(stored, "attack") <= 700, STR$(ShownAt(stored, "attack", 0.45)))
+    Check(name$ + " lets the skill go as it lands", ShownAt(stored, "cast", 0.6) = 3 ANDALSO ShownAt(stored, "cast", 680 / LengthMs(stored, "cast")) = 3, STR$(LengthMs(stored, "cast")))
+    Check(name$ + " holds the thing up as it works", ShownAt(stored, "item", 0.6) = 2, STR$(ShownAt(stored, "item", 0.6)))
+    Check(name$ + " flinches as long as a blow stops the fight", LengthMs(stored, "hurt") >= 260)
+ENDSUB
+
+DIM states AS ARRAY = SPLIT("strong firm weak soft slow poison regen sleep guard bubble mirror thrift grey charged", " ")
+DIM item_ids AS ARRAY = MAP.KEYS(JSON.PARSE(TXTREADER$("wasm/programs/bunnies/data_items.json")))
+DIM ui_ids AS ARRAY = SPLIT("coin heart star attack defence speed magic up down left right quest quest_done bag shield book gear save sun moon cloud cursor lock check cross clock", " ")
+DIM emote_ids AS ARRAY = SPLIT("alert question heart music sleep angry dots idea sweat star", " ")
+DIM king_table$ AS STRING = ""
+
+SUB CheckIcons(name$, stored, wanted AS ARRAY, side)
+    DIM id$ AS STRING
+    Check(name$ + " is " + STR$(side) + " wide", stored{"w"} = side)
+    Check(name$ + " has no more than it needs", LEN(stored{"clips"}) = LEN(wanted), STR$(LEN(stored{"clips"})))
+    FOR EACH id$ IN wanted
+        DIM c AS MAP = ClipNamed(stored, id$)
+        Check(name$ + " shows " + id$, MAP.EXISTS(c, "frames"))
+        IF MAP.EXISTS(c, "frames") THEN Check(name$ + " " + id$ + " is drawn", LEN(Bounds(stored, c{"frames"}[0])) = 4)
+    NEXT id$
+ENDSUB
+
+SUB CheckKind(starts$, name$, stored)
+    DIM id$ AS STRING = REPLACE$(MID$(name$, LEN(starts$)), ".png", "")
+    DIM c AS MAP
+    SWITCH starts$
+        CASE "npc_"
+            CheckClips(name$, stored, ["idle_down", "walk_down", "walk_up", "walk_left", "walk_right", "work", "talk", "idle_up", "idle_left", "idle_right"], [4, 4, 4, 4, 4, 5, 4, 1, 1, 1])
+            CheckFeet(name$, stored, 48, 43, ["idle_down", "walk_down", "walk_up", "walk_left", "walk_right", "talk", "idle_up", "idle_left", "idle_right"], 1)
+        CASE "animal_"
+            CheckClips(name$, stored, ["idle", "move", "special"], [6, 6, 6])
+            CheckFeet(name$, stored, 32, IIF(id$ = "butterfly", 31, 27), IIF(id$ = "butterfly", [], ["idle"]), 1)
+        CASE "foe_"
+            CheckClips(name$, stored, ["idle", "move", "attack", "special", "hurt", "down"], [4, 4, 5, 6, 2, 5])
+            Check(name$ + " stays down", NOT ClipNamed(stored, "down"){"loop"})
+            Check(name$ + " special is over in time", 6000 / ClipNamed(stored, "special"){"fps"} <= 700)
+            IF LEFT$(id$, 5) <> "king_" THEN
+                CheckFeet(name$, stored, 64, 59, IIF(id$ = "papermoth", [], ["idle"]), 1)
+            ELSE
+                IF RIGHT$(id$, 2) = "bl" ORELSE RIGHT$(id$, 2) = "br" THEN CheckFeet(name$, stored, 64, 59, IIF(id$ = "king_bl", ["idle"], []), 0)
+                ' room only at the outer edges, the inner ones are seams
+                DIM f AS INTEGER
+                FOR f = 0 TO LEN(stored{"frames"}) - 1
+                    DIM at AS ARRAY = Bounds(stored, f)
+                    IF LEN(at) = 4 THEN Check(name$ + " frame " + STR$(f) + " has room", IIF(RIGHT$(id$, 1) = "l", at[0] >= 1, at[2] <= 62) ANDALSO (MID$(id$, 5, 1) = "b" ORELSE at[1] >= 1), JSON.STRINGIFY$(at))
+                NEXT f
+                IF king_table$ = "" THEN king_table$ = JSON.STRINGIFY$(stored{"clips"})
+                Check(name$ + " has the clips of the other quarters", king_table$ = JSON.STRINGIFY$(stored{"clips"}))
+            ENDIF
+        CASE "icon_"
+            IF id$ = "items" THEN CheckIcons(name$, stored, item_ids, 24)
+            IF id$ = "ui" THEN CheckIcons(name$, stored, ui_ids, 16)
+            IF id$ = "emotes" THEN CheckIcons(name$, stored, emote_ids, 16)
+        CASE "fx_"
+            c = ClipNamed(stored, "play")
+            Check(name$ + " is 64 wide", stored{"w"} = 64)
+            Check(name$ + " plays once", LEN(stored{"clips"}) = 1 ANDALSO MAP.EXISTS(c, "frames") ANDALSO NOT c{"loop"})
+            Check(name$ + " takes less than 1.3 s", LEN(c{"frames"}) / c{"fps"} < 1.3)
+            Check(name$ + " is drawn", LEN(Bounds(stored, 2)) = 4)
+        CASE "prop_"
+            Check(name$ + " starts with idle", stored{"clips"}[0]{"name"} = "idle" ANDALSO stored{"clips"}[0]{"loop"})
+            IF id$ = "chest" THEN Check(name$ + " opens and stays open", MAP.EXISTS(ClipNamed(stored, "open"), "frames") ANDALSO NOT ClipNamed(stored, "open"){"loop"})
+            IF id$ = "scarecrow" THEN Check(name$ + " wakes up", MAP.EXISTS(ClipNamed(stored, "on"), "frames") ANDALSO ClipNamed(stored, "on"){"loop"})
+            IF id$ = "chest" ORELSE id$ = "scarecrow" THEN CheckFeet(name$, stored, stored{"w"}, stored{"h"} - 5, ["idle"], 1)
+    ENDSWITCH
+ENDSUB
+
+SUB HasSheet(name$, who$)
+    Check("the game asks for " + name$ + " (" + who$ + ")", FILE.EXISTS(folder$ + "/" + name$ + ".png") ANDALSO FILE.EXISTS(folder$ + "/" + name$ + ".json"))
+ENDSUB
+
+' What maps, foes, skills, talks and scenes name.
+SUB CheckIds()
+    DIM id$ AS STRING
+    DIM map_id$ AS STRING
+    DIM o AS MAP
+    FOR EACH id$ IN heroes
+        HasSheet("hero_" + id$ + "_walk", "heroine")
+        HasSheet("hero_" + id$ + "_act", "heroine")
+        HasSheet("hero_" + id$ + "_battle", "heroine")
+        HasSheet("face_" + id$, "heroine")
+    NEXT id$
+    FOR EACH map_id$ IN ["vale", "rooms"]
+        FOR EACH o IN JSON.PARSE(TXTREADER$("wasm/programs/bunnies/map_" + map_id$ + ".json")){"objects"}
+            IF MAP.EXISTS(o, "props") ANDALSO MAP.EXISTS(o{"props"}, "type") THEN
+                DIM p AS MAP = o{"props"}
+                IF p{"type"} = "person" THEN HasSheet(IIF(FIND_IN_ARRAY(heroes, p{"id"}) >= 0, "hero_" + p{"id"} + "_walk", "npc_" + p{"id"}), map_id$)
+                IF p{"type"} = "animal" THEN HasSheet("animal_" + p{"id"}, map_id$)
+                IF p{"type"} = "foe" ANDALSO MAP.EXISTS(p, "id") THEN HasSheet("foe_" + p{"id"} + IIF(p{"id"} = "king", "_tl", ""), map_id$)
+                IF p{"type"} = "prop" THEN HasSheet("prop_" + p{"id"}, map_id$)
+                IF p{"type"} = "chest" THEN Check("chest of " + map_id$ + " holds a known thing", FIND_IN_ARRAY(item_ids, p{"item"}) >= 0, p{"item"})
+            ENDIF
+        NEXT o
+    NEXT map_id$
+    FOR EACH id$ IN MAP.KEYS(JSON.PARSE(TXTREADER$("wasm/programs/bunnies/data_foes.json")))
+        IF id$ = "king" THEN
+            HasSheet("foe_king_tl", "foes")
+            HasSheet("foe_king_tr", "foes")
+            HasSheet("foe_king_bl", "foes")
+            HasSheet("foe_king_br", "foes")
+        ELSE
+            HasSheet("foe_" + id$, "foes")
+        ENDIF
+    NEXT id$
+    DIM hit AS ARRAY = REGEX.FINDALL("""fx"" *: *""[a-z_]+""", TXTREADER$("wasm/programs/bunnies/data_skills.json"))
+    FOR EACH id$ IN UNIQUE(hit)
+        HasSheet("fx_" + SPLIT(id$, """")[3], "skills")
+    NEXT id$
+    FOR EACH id$ IN states
+        HasSheet("fx_" + id$, "states")
+    NEXT id$
+    FOR EACH id$ IN ["hit", "level", "grey", "dust", "note", "guard"]
+        HasSheet("fx_" + id$, "contract")
+    NEXT id$
+    ' say <who> <mood>, emote <who> <sign>
+    DIM words$ AS STRING = TXTREADER$("wasm/programs/bunnies/data_talk.json") + TXTREADER$("wasm/programs/bunnies/data_scenes.json")
+    FOR EACH id$ IN UNIQUE(REGEX.FINDALL("say [a-z_]+ [a-z]+ ", words$))
+        DIM w AS ARRAY = SPLIT(id$, " ")
+        DIM file$ AS STRING = folder$ + "/face_" + w[1] + ".json"
+        DIM good AS BOOLEAN = FALSE
+        IF FILE.EXISTS(file$) THEN good = INSTR(REPLACE$(TXTREADER$(file$), " ", ""), """name"":""" + w[2] + """") >= 0
+        Check("face_" + w[1] + " can look " + w[2], good)
+    NEXT id$
+    FOR EACH id$ IN UNIQUE(REGEX.FINDALL("emote [a-z_@]+ [a-z]+", words$))
+        Check("a bubble for: " + id$, FIND_IN_ARRAY(emote_ids, SPLIT(id$, " ")[2]) >= 0)
+    NEXT id$
+    ' act <who> <clip>
+    FOR EACH id$ IN UNIQUE(REGEX.FINDALL("act [a-z_@]+ [a-z_]+", words$))
+        DIM who$ AS STRING
+        FOR EACH who$ IN heroes
+            file$ = folder$ + "/hero_" + who$ + "_act.json"
+            good = FALSE
+            IF FILE.EXISTS(file$) THEN good = INSTR(REPLACE$(TXTREADER$(file$), " ", ""), """name"":""" + SPLIT(id$, " ")[2] + """") >= 0
+            Check("hero_" + who$ + "_act can: " + id$, good)
+        NEXT who$
+    NEXT id$
+ENDSUB
+
+' Portraits whose picture is cut at its edge on purpose.
+DIM filled AS ARRAY = ["face_king.png", "face_farmer.png", "face_miller.png"]
+
+DIM cli AS ARRAY = OS.ARGS()
+DIM folder$ AS STRING = "wasm/programs/bunnies"
+IF LEN(cli) > 1 THEN folder$ = cli[1]
+DIM wanted$ AS STRING = "hero_,face_,npc_,animal_,foe_,icon_,fx_,prop_,ids"
+IF LEN(cli) > 2 THEN wanted$ = cli[2]
+IF NOT FILE.EXISTS("tmp/bunnies/spr_check") THEN MKDIR "tmp/bunnies/spr_check"
+DIM sheet_file$ AS STRING
+DIM starts$ AS STRING
+FOR EACH starts$ IN FILTER(LAMBDA s$ -> s$ <> "ids", SPLIT(wanted$, ","))
+    FOR EACH sheet_file$ IN FILE.LIST(folder$ + "/" + starts$ + "*.png")
+        DIM path$ AS STRING = folder$ + "/" + sheet_file$
+        DIM trouble$ AS STRING = SPRITE_STORE.SAME$(path$, "tmp/bunnies/spr_check/" + sheet_file$)
+        Check(sheet_file$ + " opens, saves and opens the same", trouble$ = "", trouble$)
+        DIM stored AS MAP = SPRITE_STORE.OPENED()
+        DIM wrong AS INTEGER = 0
+        FOR EACH tone IN stored{"pal"}
+            IF NOT MAP.EXISTS(allowed, FRMV$(tone)) THEN wrong = wrong + 1
+        NEXT tone
+        Check(sheet_file$ + " takes its colours from the ramps", wrong = 0, STR$(wrong))
+        Check(sheet_file$ + " keeps the limits of the editor", LEN(stored{"pal"}) <= 257 ANDALSO LEN(stored{"frames"}) <= 32 ANDALSO LEN(stored{"layers"}) <= 4)
+        DIM one_layer AS MAP
+        FOR EACH one_layer IN stored{"layers"}
+            Check(sheet_file$ + " layer " + one_layer{"name"}, FIND_IN_ARRAY(["body", "clothes", "face", "tool"], one_layer{"name"}) >= 0)
+        NEXT one_layer
+        IF RIGHT$(sheet_file$, 9) = "_walk.png" THEN CheckWalk(sheet_file$, stored)
+        IF RIGHT$(sheet_file$, 8) = "_act.png" THEN CheckAct(sheet_file$, stored)
+        IF RIGHT$(sheet_file$, 11) = "_battle.png" THEN CheckFight(sheet_file$, stored)
+        IF starts$ = "face_" THEN CheckStill(sheet_file$, stored, moods, FIND_IN_ARRAY(filled, sheet_file$) < 0)
+        IF starts$ = "face_" ANDALSO FIND_IN_ARRAY(heroes, REPLACE$(MID$(sheet_file$, 5), ".png", "")) >= 0 THEN CheckClips(sheet_file$, stored, moods, [1, 1, 1, 1, 1, 1])
+        CheckKind(starts$, sheet_file$, stored)
+        PRINT sheet_file$; ": "; LEN(stored{"frames"}); " frames, "; LEN(stored{"pal"}) - 1; " colours, "; LEN(stored{"layers"}); " layers"
+    NEXT sheet_file$
+NEXT starts$
+IF FIND_IN_ARRAY(SPLIT(wanted$, ","), "ids") >= 0 THEN CheckIds()
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"

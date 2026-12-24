@@ -1,0 +1,1189 @@
+' Music and sound of the game. What sounds is described in data_sounds.json and
+' in the files of the music editor; this module plays it.
+'
+' Tracks 0 to 7 play the song, track 0 is a drum kit. The other tracks hold
+' samples and
+' play the loops of the place, the effects, the voices and the short pieces.
+' The clock of the sequencer never stops: a song starts on a cycle of the
+' running clock, its bars turned so that the first one falls there.
+OPTION "EXPLICIT"
+EXPORT MODULE BUNNY_SOUND
+
+CONST TWO_PI = 6.283185307179586
+CONST ROOT_NOTE = 60
+
+DIM ready AS BOOLEAN = FALSE
+DIM book AS MAP = {}              ' data_sounds.json
+DIM mixing AS MAP = {}            ' its part "mix"
+DIM bank AS MAP = {}              ' ready samples by key, made by tools/bunnies/gen_samples.jdb
+DIM early AS MAP = {}             ' song files read at the start
+DIM curve AS ARRAY = []           ' the level each byte of the bank stands for
+DIM find_file = NONE
+DIM clock_ms AS DOUBLE = 0
+DIM frame_s AS DOUBLE = 0
+
+DIM jobs AS ARRAY = []            ' work waiting for free time, the first one next
+DIM waiting AS MAP = {}           ' names of the work in jobs
+DIM pieces AS MAP = {}            ' prepared songs and short pieces by file name
+DIM samples AS MAP = {}           ' prepared samples by key
+DIM holds AS ARRAY = []           ' what each of the 16 tracks holds
+
+DIM wanted$ AS STRING = ""
+DIM playing$ AS STRING = ""
+DIM turning AS MAP = {}           ' the change to another song that is under way
+DIM song_key AS INTEGER = 0
+DIM song_scale$ AS STRING = "Major"
+DIM song_bpm AS DOUBLE = 100
+DIM volumes AS ARRAY = []
+DIM sent AS ARRAY = []
+DIM active AS ARRAY = []          ' the tracks that may sound
+DIM opened AS ARRAY = []          ' how far each track is faded in
+DIM fade AS DOUBLE = 0
+DIM lowered AS DOUBLE = 1
+DIM under AS DOUBLE = 1
+DIM speaking AS BOOLEAN = FALSE
+DIM music_level AS DOUBLE = 0.8
+DIM effect_level AS DOUBLE = 0.8
+
+DIM short_wanted$ AS STRING = ""
+DIM short_ends AS DOUBLE = -1     ' the cycle a short piece is over
+DIM short_low AS DOUBLE = 1
+DIM short_tracks AS ARRAY = []
+
+DIM around AS MAP = {}            ' the loops of the place by id
+DIM late_ones AS ARRAY = []       ' effects waiting for their sample
+DIM last_played AS MAP = {}
+DIM voices AS MAP = {}
+DIM ladder AS MAP = {}
+DIM colored_ones AS MAP = {}
+DIM spoken AS INTEGER = 0
+
+' ---- setting up ----
+
+EXPORT SUB SETUP(finder)
+    DIM t AS INTEGER = 0
+    DIM id$ AS STRING = ""
+    DIM unused = 0
+    IF ready THEN EXITSUB
+    find_file = finder
+    TRY
+        book = JSON.PARSE(TXTREADER$(find_file("data_sounds.json")))
+        IF FILE.EXISTS(find_file(book{"bank_file"})) THEN bank = JSON.PARSE(BINREADER$(find_file(book{"bank_file"})))
+        curve = (IOTA(256, 0) - 127.5) / 127.5
+        curve = SGN(curve) * (EXP(ABS(curve) * LOG(256)) - 1) / 255
+        SOUND.INIT
+        mixing = book{"mix"}
+        SOUND.MASTER "FIXED", mixing{"master"}
+        SOUND.LIMITER -1
+        SOUND.REVERB mixing{"room"}[0], mixing{"room"}[1], mixing{"room"}[2], mixing{"room"}[3], 1
+        FOR t = 0 TO 15
+            unused = SOUND.ZONE(t, 0, 127, t + 1)
+            PUSH(holds, {"what": "", "till": 0, "rank": 0})
+            PUSH(opened, 1)
+            PUSH(volumes, 0)
+            PUSH(sent, -1)
+        NEXT t
+        SOUND.KIT 0, "SYNTH"
+        SOUND.SEQ 15, "~", "VOICE"
+        song_bpm = mixing{"idle_bpm"}
+        SOUND.BPM song_bpm
+    CATCH
+        EXITSUB
+    ENDTRY
+    clock_ms = TICK()
+    ready = TRUE
+    FOR EACH id$ IN MAP.KEYS(book{"jingles"})
+        AddJob("piece " + book{"jingles"}{id$}{"song"}, {"do": "piece", "file": book{"jingles"}{id$}{"song"}, "short": TRUE}, FALSE)
+    NEXT id$
+    PrepareSounds
+    ' Reading a song file takes longer than a frame has to spare.
+    FOR EACH id$ IN book{"early"}
+        IF FILE.EXISTS(find_file(REPLACE$(book{"song_file"}, "%", id$))) THEN early{id$} = SongFile(id$)
+    NEXT id$
+    FOR EACH id$ IN book{"urgent"}
+        AddJob("piece " + id$, {"do": "piece", "file": id$, "short": FALSE}, FALSE)
+    NEXT id$
+ENDSUB
+
+' The sounds the game needs most come first, then all others.
+SUB PrepareSounds()
+    DIM id$ AS STRING = ""
+    FOR EACH id$ IN book{"prepare"}
+        PrepareSound(id$)
+    NEXT id$
+    FOR EACH id$ IN MAP.KEYS(book{"sounds"})
+        PrepareSound(id$)
+    NEXT id$
+ENDSUB
+
+SUB PrepareSound(id$)
+    DIM k AS INTEGER = 0
+    IF NOT MAP.EXISTS(book{"sounds"}, id$) THEN EXITSUB
+    DIM info AS MAP = book{"sounds"}{id$}
+    FOR k = 0 TO info{"variants"} - 1
+        AskSample(SampleKey$(id$, info, k), info, k, FALSE)
+    NEXT k
+ENDSUB
+
+' A sound with a third, a sixth or a seventh has its own samples in minor.
+FUNC SampleKey$(id$, info AS MAP, k AS INTEGER) AS STRING
+    RETURN id$ + IIF(Colored(id$, info) ANDALSO Mood$() <> "Major", " " + Mood$(), "") + " " + STR$(k)
+ENDFUNC
+
+FUNC Mood$() AS STRING
+    RETURN book{"moods"}{song_scale$} ?? "Major"
+ENDFUNC
+
+FUNC Colored(id$, info AS MAP) AS BOOLEAN
+    DIM layer AS MAP = {}
+    DIM k AS INTEGER = 0
+    IF NOT MAP.EXISTS(colored_ones, id$) THEN
+        DIM found AS BOOLEAN = FALSE
+        FOR EACH layer IN info{"layers"}
+            IF MAP.EXISTS(layer, "degree") THEN
+                DIM echo AS ARRAY = layer{"echo"} ?? [1, 0, 0, 0]
+                FOR k = 0 TO echo[0] - 1
+                    IF FIND_IN_ARRAY([2, 5, 6], (layer{"degree"} + k * echo[3]) MOD 7) >= 0 THEN found = TRUE
+                NEXT k
+            ENDIF
+        NEXT layer
+        colored_ones{id$} = found
+    ENDIF
+    RETURN colored_ones{id$}
+ENDFUNC
+
+SUB AskSample(key$, info AS MAP, k AS INTEGER, first AS BOOLEAN)
+    IF MAP.EXISTS(samples, key$) THEN EXITSUB
+    AddJob(key$, {"do": "sample", "key": key$, "info": info, "variant": k, "scale": Mood$(), "rate": info{"rate"} ?? mixing{"rate"}, "stage": 0}, first)
+ENDSUB
+
+' ---- work in small portions ----
+
+SUB AddJob(name$, job AS MAP, first AS BOOLEAN)
+    DIM k AS INTEGER = 0
+    IF MAP.EXISTS(waiting, name$) THEN
+        IF NOT first THEN EXITSUB
+        FOR k = 0 TO LEN(jobs) - 1
+            IF jobs[k]{"name"} = name$ THEN
+                job = jobs[k]
+                jobs[k] = {"name": "", "do": "nothing"}
+                EXITFOR
+            ENDIF
+        NEXT k
+    ENDIF
+    job{"name"} = name$
+    waiting{name$} = TRUE
+    IF first THEN
+        jobs = APPEND([job], jobs)
+    ELSE
+        PUSH(jobs, job)
+    ENDIF
+ENDSUB
+
+SUB Work(budget AS DOUBLE)
+    DIM since AS DOUBLE = TICK()
+    DIM done AS BOOLEAN = FALSE
+    DO WHILE LEN(jobs) > 0 ANDALSO TICK() - since < budget
+        DIM job AS MAP = jobs[0]
+        SWITCH job{"do"}
+            CASE "sample"
+                done = SampleStep(job)
+            CASE "piece"
+                done = PieceStep(job)
+            DEFAULT
+                done = TRUE
+        ENDSWITCH
+        IF done THEN
+            jobs = DROP(1, jobs)
+            IF job{"name"} <> "" THEN MAP.DELETE(waiting, job{"name"})
+        ENDIF
+    LOOP
+ENDSUB
+
+' ---- samples from the bank ----
+
+' What a description comes to: a sample of the bank is only good for the words it
+' was made from.
+FUNC Mark$(info AS MAP) AS STRING
+    RETURN CODEC.CRC32$(JSON.STRINGIFY$([info{"layers"}, info{"len"} ?? 0, info{"rate"} ?? 0]))
+ENDFUNC
+
+FUNC Banked(key$, info AS MAP) AS BOOLEAN
+    IF NOT MAP.EXISTS(bank, key$) THEN RETURN FALSE
+    RETURN bank{key$}[0] = Mark$(info)
+ENDFUNC
+
+' Unpacks at once, for a sound that is wanted now.
+SUB UnpackNow(key$, info AS MAP)
+    IF MAP.EXISTS(samples, key$) ORELSE NOT Banked(key$, info) THEN EXITSUB
+    DIM bytes$ AS STRING = CODEC.BASE64_DECODE$(bank{key$}[2])
+    samples{key$} = {"wave": curve[UNPACK(STR$(LEN(bytes$)) + "B", bytes$)], "seconds": LEN(bytes$) / bank{key$}[1], "rate": bank{key$}[1]}
+ENDSUB
+
+FUNC UnpackStep(job AS MAP) AS BOOLEAN
+    DIM size AS INTEGER = mixing{"unpack"}
+    IF job{"stage"} = 0 THEN
+        job{"bytes"} = CODEC.BASE64_DECODE$(bank{job{"key"}}[2])
+        job{"at"} = 0
+        job{"parts"} = []
+        job{"stage"} = 1
+        RETURN FALSE
+    ENDIF
+    DIM total AS INTEGER = LEN(job{"bytes"})
+    DIM n AS INTEGER = MIN([size, total - job{"at"}])
+    IF n > 0 THEN
+        PUSH(job{"parts"}, curve[UNPACK(STR$(n) + "B", job{"bytes"}, job{"at"})])
+        job{"at"} = job{"at"} + n
+        RETURN FALSE
+    ENDIF
+    DIM row AS ARRAY = []
+    DIM part AS ARRAY = []
+    FOR EACH part IN job{"parts"}
+        row = APPEND(row, part)
+    NEXT part
+    samples{job{"key"}} = {"wave": row, "seconds": total / bank{job{"key"}}[1], "rate": bank{job{"key"}}[1]}
+    RETURN TRUE
+ENDFUNC
+
+' ---- computing a sample ----
+
+' One portion of a sample: first its strokes are laid out, then each portion
+' adds a stroke to one stretch of the sample, at last it is put together.
+FUNC SampleStep(job AS MAP) AS BOOLEAN
+    DIM size AS INTEGER = mixing{"piece"}
+    DIM k AS INTEGER = 0
+    IF NOT MAP.EXISTS(job, "banked") THEN job{"banked"} = Banked(job{"key"}, job{"info"})
+    IF job{"banked"} THEN RETURN UnpackStep(job)
+    SWITCH job{"stage"}
+        CASE 0
+            DIM plan AS MAP = Strokes(job{"info"}, job{"variant"}, job{"scale"}, job{"key"})
+            DIM parts AS ARRAY = []
+            FOR k = 0 TO CEIL(plan{"frames"} / size) - 1
+                PUSH(parts, ZEROS(size))
+            NEXT k
+            job{"parts"} = parts
+            job{"plan"} = plan
+            job{"stroke"} = 0
+            job{"part"} = -1
+            job{"stage"} = 1
+        CASE 1
+            IF job{"stroke"} >= LEN(job{"plan"}{"strokes"}) THEN
+                job{"stage"} = 2
+                RETURN FALSE
+            ENDIF
+            DIM stroke AS MAP = job{"plan"}{"strokes"}[job{"stroke"}]
+            IF job{"part"} < 0 THEN job{"part"} = INT(stroke{"at"} * job{"rate"} / size)
+            DIM part AS INTEGER = job{"part"}
+            DIM row AS ARRAY = Wave(stroke, (part * size + IOTA(size, 0)) / job{"rate"} - stroke{"at"})
+            DIM slot AS INTEGER = part MOD LEN(job{"parts"})
+            job{"parts"}[slot] = job{"parts"}[slot] + row
+            job{"part"} = part + 1
+            IF (part + 1) * size / job{"rate"} >= stroke{"at"} + stroke{"len"} THEN
+                job{"stroke"} = job{"stroke"} + 1
+                job{"part"} = -1
+            ENDIF
+        CASE 2
+            DIM parts_kept AS ARRAY = job{"parts"}
+            IF NOT job{"plan"}{"loop"} THEN
+                ' What has faded out at the end is left off.
+                DO WHILE LEN(parts_kept) > 1 ANDALSO MAX(ABS(parts_kept[LEN(parts_kept) - 1])) < 0.004
+                    parts_kept = TAKE(LEN(parts_kept) - 1, parts_kept)
+                LOOP
+            ENDIF
+            job{"row"} = TAKE(job{"plan"}{"frames"}, FLATTEN(parts_kept))
+            job{"parts"} = []
+            job{"stage"} = IIF(job{"plan"}{"loop"}, 3, 4)
+        CASE 3
+            job{"row"} = Blended(job{"row"}, INT(mixing{"loop_fade"} * job{"rate"}))
+            job{"stage"} = 4
+        CASE 4
+            samples{job{"key"}} = {"wave": job{"row"} * (0.9 / MAX([MAX(job{"row"}), 0 - MIN(job{"row"}), 0.0001])), "seconds": LEN(job{"row"}) / job{"rate"}, "rate": job{"rate"}, "mark": Mark$(job{"info"})}
+            RETURN TRUE
+    ENDSWITCH
+    RETURN FALSE
+ENDFUNC
+
+' A loop without a seam: its last part is blended into its first.
+FUNC Blended(row AS ARRAY, blend AS INTEGER) AS ARRAY
+    DIM body AS INTEGER = LEN(row) - blend
+    DIM up AS ARRAY = (IOTA(blend, 0) + 0.5) / blend
+    RETURN APPEND(TAKE(blend, row) * SQR(up) + DROP(body, row) * SQR(1 - up), TAKE(body - blend, DROP(blend, row)))
+ENDFUNC
+
+' All strokes of a sound: each layer once, or as often as its echo, its beat or
+' its scatter say. A loop runs on past its end, where it is blended into its
+' start; strokes that lie there are heard twice, once on each side.
+FUNC Strokes(info AS MAP, variant AS INTEGER, scale$, key$) AS MAP
+    DIM rate AS DOUBLE = info{"rate"} ?? mixing{"rate"}
+    DIM loops AS BOOLEAN = MAP.EXISTS(info, "len")
+    DIM out AS ARRAY = []
+    DIM last_end AS DOUBLE = 0
+    DIM k AS INTEGER = 0
+    DIM layer AS MAP = {}
+    DIM dice = RNG.NEW(NameNumber(key$) + 1)
+    FOR EACH layer IN info{"layers"}
+        DIM wander AS DOUBLE = (layer{"jitter"} ?? 0) * IIF(variant = 0, 0, 1)
+        DIM factor AS DOUBLE = POW(2, (RNG.NEXT(dice) * 2 - 1) * wander)
+        DIM hz AS DOUBLE = StrokeHz(layer, scale$, 0) * factor
+        DIM seconds AS DOUBLE = layer{"len"} ?? 0.3
+        DIM trem AS ARRAY = layer{"trem"} ?? []
+        DIM starts AS ARRAY = [[layer{"at"} ?? 0, hz, 1]]
+        IF loops ANDALSO NOT MAP.EXISTS(layer, "len") THEN seconds = info{"len"} + mixing{"loop_fade"} * 1.3
+        IF loops ANDALSO LEN(trem) > 0 THEN trem = [ROUND(trem[0] * info{"len"}) / info{"len"}, trem[1]]
+        IF MAP.EXISTS(layer, "beat") THEN
+            starts = []
+            FOR k = 0 TO ROUND(info{"len"} / layer{"beat"}[1]) - 1
+                PUSH(starts, [(layer{"at"} ?? 0) + layer{"beat"}[0] + k * layer{"beat"}[1], hz, 0.85 + 0.15 * RNG.NEXT(dice)])
+            NEXT k
+        ENDIF
+        IF MAP.EXISTS(layer, "scatter") THEN
+            starts = []
+            DIM lowest AS DOUBLE = layer{"scatter"}[2]
+            FOR k = 0 TO layer{"scatter"}[0] - 1
+                PUSH(starts, [(layer{"at"} ?? 0) + RNG.NEXT(dice) * layer{"scatter"}[1], lowest * POW(layer{"scatter"}[3] / lowest, RNG.NEXT(dice)), 0.35 + 0.65 * RNG.NEXT(dice)])
+            NEXT k
+        ENDIF
+        DIM shared AS MAP = {"wave": layer{"wave"}, "ratio": (layer{"to"} ?? (layer{"hz"} ?? 1)) / (layer{"hz"} ?? 1), "bend": layer{"bend"} ?? 0.05, "attack": layer{"attack"} ?? 0.002, _
+            "decay": (layer{"decay"} ?? 1000) * (1 + (RNG.NEXT(dice) - 0.5) * wander), "len": seconds, "width": layer{"width"} ?? 1000, "fm": layer{"fm"} ?? [], "vib": layer{"vib"} ?? [], _
+            "trem": trem, "harmonics": layer{"harmonics"} ?? [], "vowel": layer{"vowel"} ?? [], "breath": layer{"breath"} ?? 0}
+        DIM start AS ARRAY = []
+        FOR EACH start IN starts
+            FOR k = 0 TO IIF(MAP.EXISTS(layer, "echo"), (layer{"echo"} ?? [1])[0] - 1, 0)
+                DIM stroke AS MAP = {"at": start[0], "hz": start[1], "gain": start[2] * (layer{"gain"} ?? 1)}
+                MAP.MERGE(stroke, shared)
+                IF k > 0 THEN
+                    stroke{"at"} = start[0] + k * layer{"echo"}[1]
+                    stroke{"gain"} = stroke{"gain"} * POW(layer{"echo"}[2], k)
+                    IF layer{"echo"}[3] <> 0 THEN stroke{"hz"} = StrokeHz(layer, scale$, k * layer{"echo"}[3]) * factor
+                ENDIF
+                IF stroke{"wave"} = "noise" ORELSE stroke{"breath"} > 0 THEN
+                    DIM grains AS INTEGER = CEIL(stroke{"width"} * seconds) + 3
+                    stroke{"rise"} = RNG.FILL(dice, grains) * 2 - 1
+                    stroke{"fall"} = RNG.FILL(dice, grains) * 2 - 1
+                ENDIF
+                PUSH(out, stroke)
+                IF loops ANDALSO MAP.EXISTS(layer, "len") ANDALSO stroke{"at"} < mixing{"loop_fade"} * 1.2 THEN
+                    DIM again AS MAP = {}
+                    MAP.MERGE(again, stroke)
+                    again{"at"} = stroke{"at"} + info{"len"}
+                    PUSH(out, again)
+                ENDIF
+                last_end = MAX([last_end, stroke{"at"} + seconds])
+            NEXT k
+        NEXT start
+    NEXT layer
+    RNG.FREE(dice)
+    IF loops THEN last_end = info{"len"} + mixing{"loop_fade"}
+    RETURN {"strokes": out, "frames": CEIL(last_end * rate), "loop": loops}
+ENDFUNC
+
+FUNC StrokeHz(layer AS MAP, scale$, up AS INTEGER) AS DOUBLE
+    IF NOT MAP.EXISTS(layer, "degree") THEN RETURN layer{"hz"} * POW(2, up / 7)
+    DIM tones AS ARRAY = book{"scales"}{scale$} ?? book{"scales"}{"Major"}
+    DIM degree AS INTEGER = layer{"degree"} + up
+    DIM octave AS INTEGER = FLOOR(degree / 7)
+    RETURN 261.6256 * POW(2, layer{"octave"} + octave + tones[degree - octave * 7] / 12)
+ENDFUNC
+
+' A stretch of one stroke; t counts from its start and is negative before it.
+FUNC Wave(s AS MAP, t AS ARRAY) AS ARRAY
+    DIM after AS ARRAY = CLAMP(t, 0, 1000)
+    DIM shape AS ARRAY = CLAMP(t / s{"attack"}, 0, 1) * EXP(CLAMP(s{"attack"} - t, -1000, 0) / s{"decay"}) * CLAMP((s{"len"} - t) / (s{"len"} * 0.12), 0, 1) * s{"gain"}
+    DIM goal AS DOUBLE = s{"hz"} * s{"ratio"}
+    DIM turns AS ARRAY = after * goal
+    DIM row AS ARRAY = []
+    DIM k AS INTEGER = 0
+    IF LEN(s{"trem"}) > 0 THEN shape = shape * (1 - s{"trem"}[1] * (0.5 + 0.5 * COS(after * (TWO_PI * s{"trem"}[0]))))
+    IF s{"wave"} = "noise" THEN RETURN Hiss(s, after) * shape
+    IF s{"ratio"} <> 1 THEN turns = turns + (s{"hz"} - goal) * s{"bend"} * (1 - EXP(after / -s{"bend"}))
+    IF LEN(s{"vib"}) > 0 THEN turns = turns + s{"hz"} * (POW(2, s{"vib"}[1] / 12) - 1) / (TWO_PI * s{"vib"}[0]) * (1 - COS(after * (TWO_PI * s{"vib"}[0])))
+    IF LEN(s{"fm"}) > 0 THEN turns = turns + s{"fm"}[1] / TWO_PI * EXP(after / -s{"fm"}[2]) * SIN(turns * (TWO_PI * s{"fm"}[0]))
+    SWITCH s{"wave"}
+        CASE "voice"
+            DIM round_at AS ARRAY = (turns - FLOOR(turns)) / goal
+            row = EXP(round_at * -280) * SIN(round_at * (TWO_PI * s{"vowel"}[0])) + 0.55 * EXP(round_at * -340) * SIN(round_at * (TWO_PI * s{"vowel"}[1])) _
+                + 0.3 * EXP(round_at * -420) * SIN(round_at * (TWO_PI * s{"vowel"}[2]))
+            IF s{"breath"} > 0 THEN row = row + Hiss(s, after) * s{"breath"}
+            RETURN row * shape
+        CASE "square"
+            RETURN TANH(SIN(turns * TWO_PI) * 4) * shape
+        CASE "saw"
+            RETURN SIN(turns * TWO_PI + SIN(turns * TWO_PI) * 1.1) * shape
+        CASE "tri"
+            RETURN (SIN(turns * TWO_PI) - SIN(turns * (3 * TWO_PI)) / 9) * shape
+    ENDSWITCH
+    IF LEN(s{"harmonics"}) = 0 THEN RETURN SIN(turns * TWO_PI) * shape
+    row = SIN(turns * TWO_PI) * s{"harmonics"}[0]
+    FOR k = 1 TO LEN(s{"harmonics"}) - 1
+        row = row + SIN(turns * (TWO_PI * (k + 1))) * s{"harmonics"}[k]
+    NEXT k
+    RETURN row * shape
+ENDFUNC
+
+' Noise around a frequency: two slow random lines carried by a sine and a cosine.
+FUNC Hiss(s AS MAP, after AS ARRAY) AS ARRAY
+    DIM goal AS DOUBLE = s{"hz"} * s{"ratio"}
+    DIM turns AS ARRAY = (after * goal + (s{"hz"} - goal) * s{"bend"} * (1 - EXP(after / -s{"bend"}))) * TWO_PI
+    DIM along AS ARRAY = CLAMP(after, 0, s{"len"}) * s{"width"}
+    DIM cell AS ARRAY = FLOOR(along)
+    DIM share AS ARRAY = along - cell
+    DIM a AS ARRAY = s{"rise"}[cell] * (1 - share) + s{"rise"}[cell + 1] * share
+    DIM b AS ARRAY = s{"fall"}[cell] * (1 - share) + s{"fall"}[cell + 1] * share
+    RETURN a * SIN(turns) + b * COS(turns)
+ENDFUNC
+
+FUNC NameNumber(name$) AS INTEGER
+    DIM n AS INTEGER = 7
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(name$) - 1
+        n = (n * 31 + BYTEAT(name$, k)) MOD 100003
+    NEXT k
+    RETURN n
+ENDFUNC
+
+' ---- songs and short pieces ----
+
+' Reads a file of the music editor, then the notes of one track after another:
+' [step, length in steps, word, loudness]. The bars of a song are put into words
+' here too, those of a short piece when its key and tempo are known.
+FUNC SongFile(id$) AS MAP
+    RETURN JSON.PARSE(BINREADER$(find_file(REPLACE$(book{"song_file"}, "%", id$))))
+ENDFUNC
+
+FUNC PieceStep(job AS MAP) AS BOOLEAN
+    DIM k AS INTEGER = 0
+    IF NOT MAP.EXISTS(job, "data") THEN
+        TRY
+            job{"data"} = early{job{"file"}} ?? SongFile(job{"file"})
+        CATCH
+            pieces{job{"file"}} = NONE
+            RETURN TRUE
+        ENDTRY
+        LayOut(job)
+        RETURN FALSE
+    ENDIF
+    DIM t AS INTEGER = LEN(job{"notes"})
+    IF t < 8 THEN
+        FOR k = 1 TO 4
+            IF job{"place"} < LEN(job{"places"}) THEN AddPlace(job, t)
+        NEXT k
+        IF job{"place"} >= LEN(job{"places"}) THEN
+            PUSH(job{"notes"}, job{"row"})
+            NextTrack(job)
+        ENDIF
+        RETURN FALSE
+    ENDIF
+    t = LEN(job{"texts"})
+    IF t < 8 ANDALSO NOT job{"short"} THEN
+        AddCycles(job, t, 6)
+        IF job{"cycle"} * 16 >= job{"steps"} THEN
+            PUSH(job{"texts"}, job{"row"})
+            NextTrack(job)
+        ENDIF
+        RETURN FALSE
+    ENDIF
+    pieces{job{"file"}} = {"data": job{"data"}, "notes": job{"notes"}, "steps": job{"steps"}, "texts": job{"texts"}}
+    RETURN TRUE
+ENDFUNC
+
+SUB NextTrack(job AS MAP)
+    job{"row"} = []
+    job{"known"} = {}
+    job{"place"} = 0
+    job{"start"} = 0
+    job{"cycle"} = 0
+    job{"next"} = 0
+ENDSUB
+
+' The places of the order; a song that ends inside a cycle goes round until it
+' ends with one.
+SUB LayOut(job AS MAP)
+    DIM ed AS MAP = job{"data"}{"edit"}
+    DIM total AS INTEGER = 0
+    DIM p AS INTEGER = 0
+    DIM places AS ARRAY = []
+    DO
+        FOR EACH p IN ed{"order"}
+            total = total + ed{"lengths"}[p]
+            PUSH(places, p)
+        NEXT p
+    LOOP WHILE total MOD 16 > 0 ANDALSO NOT job{"short"}
+    job{"places"} = places
+    job{"steps"} = total
+    job{"notes"} = []
+    job{"texts"} = []
+    NextTrack(job)
+ENDSUB
+
+' The notes of a track in the pattern of the next place.
+SUB AddPlace(job AS MAP, t AS INTEGER)
+    DIM ed AS MAP = job{"data"}{"edit"}
+    DIM p AS INTEGER = job{"places"}[job{"place"}]
+    DIM name$ AS STRING = STR$(p)
+    DIM k AS INTEGER = 0
+    DIM one AS ARRAY = []
+    IF NOT MAP.EXISTS(job{"known"}, name$) THEN
+        DIM words AS ARRAY = SPLIT(ed{"steps"}[p][t], " ")
+        DIM loud$ AS STRING = ed{"loud"}[p][t]
+        DIM loud AS ARRAY = SPLIT(loud$, " ")
+        DIM row AS ARRAY = []
+        FOR k = 0 TO LEN(words) - 1
+            IF words[k] = "_" THEN
+                row[LEN(row) - 1][1] = row[LEN(row) - 1][1] + 1
+            ELSEIF words[k] <> "~" THEN
+                PUSH(row, [k, 1, words[k], IIF(loud$ = "", 100, VAL(loud[k MOD LEN(loud)])) / 100])
+            ENDIF
+        NEXT k
+        job{"known"}{name$} = row
+    ENDIF
+    FOR EACH one IN job{"known"}{name$}
+        PUSH(job{"row"}, [job{"start"} + one[0], one[1], one[2], one[3]])
+    NEXT one
+    job{"start"} = job{"start"} + ed{"lengths"}[p]
+    job{"place"} = job{"place"} + 1
+ENDSUB
+
+' The next cycles of a track as texts.
+SUB AddCycles(job AS MAP, t AS INTEGER, wanted_n AS INTEGER)
+    DIM notes AS ARRAY = job{"notes"}[t]
+    DIM cycles AS INTEGER = MIN([wanted_n, job{"steps"} / 16 - job{"cycle"}])
+    DIM till AS INTEGER = (job{"cycle"} + cycles) * 16
+    DIM part AS ARRAY = []
+    DO WHILE job{"next"} < LEN(notes)
+        DIM one AS ARRAY = notes[job{"next"}]
+        IF one[0] >= till THEN EXITDO
+        PUSH(part, one)
+        job{"next"} = job{"next"} + 1
+    LOOP
+    job{"row"} = APPEND(job{"row"}, CycleTexts(part, 1, -16 * job{"cycle"}, cycles))
+    job{"cycle"} = job{"cycle"} + cycles
+ENDSUB
+
+FUNC Brief$(v AS DOUBLE) AS STRING
+    RETURN STR$(ROUND(v, 4))
+ENDFUNC
+
+' Notes as one text for each cycle of 16 steps. The first step lies at offset,
+' every step is stretched by factor. A note longer than its cycle keeps its
+' length by its legato.
+FUNC CycleTexts(notes AS ARRAY, factor AS DOUBLE, offset AS DOUBLE, cycles AS INTEGER) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM words AS ARRAY = []
+    DIM gains AS ARRAY = []
+    DIM lengths AS ARRAY = []
+    DIM cycle AS INTEGER = 0
+    DIM used AS DOUBLE = 0
+    DIM k AS INTEGER = 0
+    DIM last AS INTEGER = LEN(notes) - 1
+    DIM held AS BOOLEAN = FALSE
+    FOR k = 0 TO last + 1
+        DIM at AS DOUBLE = cycles * 16
+        IF k <= last THEN at = offset + notes[k][0] * factor
+        DO WHILE cycle < cycles ANDALSO at >= (cycle + 1) * 16 - 0.0005
+            IF LEN(words) = 0 THEN
+                PUSH(out, "~")
+            ELSE
+                IF used < 15.9995 THEN
+                    DIM rest$ AS STRING = "@" + Brief$(16 - used)
+                    PUSH(words, "~" + rest$)
+                    PUSH(gains, "1" + rest$)
+                    PUSH(lengths, "1" + rest$)
+                ENDIF
+                DIM text$ AS STRING = "gain(" + JOIN(gains, " ") + ", " + JOIN(words, " ") + ")"
+                PUSH(out, "[" + IIF(held, "legato(" + JOIN(lengths, " ") + ", " + text$ + ")", text$) + "]")
+            ENDIF
+            words = []
+            gains = []
+            lengths = []
+            held = FALSE
+            used = 0
+            cycle = cycle + 1
+        LOOP
+        IF k > last ORELSE cycle >= cycles THEN EXITFOR
+        DIM start AS DOUBLE = MAX([at - cycle * 16, 0])
+        DIM size AS DOUBLE = notes[k][1] * factor
+        DIM fits AS DOUBLE = MIN([size, 16 - start])
+        IF start - used > 0.0005 THEN
+            DIM gap$ AS STRING = "@" + Brief$(start - used)
+            PUSH(words, "~" + gap$)
+            PUSH(gains, "1" + gap$)
+            PUSH(lengths, "1" + gap$)
+        ENDIF
+        DIM share$ AS STRING = "@" + Brief$(fits)
+        PUSH(words, notes[k][2] + share$)
+        PUSH(gains, Brief$(notes[k][3]) + share$)
+        PUSH(lengths, Brief$(size / fits) + share$)
+        IF size > fits + 0.001 THEN held = TRUE
+        used = start + fits
+    NEXT k
+    RETURN out
+ENDFUNC
+
+FUNC Turned$(texts AS ARRAY, first AS INTEGER, swing AS DOUBLE) AS STRING
+    DIM n AS INTEGER = LEN(texts)
+    DIM skip AS INTEGER = (n - first MOD n) MOD n
+    DIM text$ AS STRING = "<" + JOIN(APPEND(DROP(skip, texts), TAKE(skip, texts)), " ") + ">"
+    RETURN IIF(swing < 0.005, text$, "swingBy(" + Brief$(swing) + ", 8, " + text$ + ")")
+ENDFUNC
+
+' The sound of a track of a song file.
+SUB SendVoice(t AS INTEGER, track AS MAP, orbit AS INTEGER)
+    DIM fx AS MAP = track{"fx"}
+    IF MAP.EXISTS(track, "sound") THEN
+        DIM v AS MAP = track{"sound"}
+        SOUND.VOICE t, v{"wave"}, v{"adsr"}[0], v{"adsr"}[1], v{"adsr"}[2], v{"adsr"}[3]
+        SOUND.FILTER t, v{"filter"}[0], v{"filter"}[1], v{"mode"}
+        SOUND.FENV t, v{"sweep"}[0], 0.003, v{"sweep"}[1]
+        SOUND.OSC2 t, v{"osc2"}[0], v{"osc2"}[1], v{"osc2"}[2], v{"osc2"}[3]
+        SOUND.UNISON t, v{"unison"}[0], v{"unison"}[1], v{"unison"}[2]
+        SOUND.FM t, v{"fm"}[0], v{"fm"}[1]
+        SOUND.LFO t, v{"vibrato"}[0], v{"vibrato"}[1]
+        SOUND.GLIDE t, v{"glide"}
+    ELSE
+        PlainTrack(t)
+    ENDIF
+    SOUND.PAN t, fx{"pan"}
+    SOUND.REVERBSEND t, fx{"reverb"}
+    SOUND.DELAYSEND t, fx{"delay"} * (1 - orbit)
+    SOUND.CHORUS t, fx{"chorus"}
+    SOUND.BITCRUSH t, fx{"bits"}, fx{"rate"}
+    SOUND.ORBIT t, orbit
+ENDSUB
+
+SUB PlainTrack(t AS INTEGER)
+    SOUND.FILTER t, 20000, 0, "LP1"
+    SOUND.FENV t, 0, 0.003, 0.2
+    SOUND.OSC2 t, "OFF"
+    SOUND.UNISON t, 1, 0, 0.5
+    SOUND.FM t, 0, 1
+    SOUND.LFO t, 0, 0
+    SOUND.GLIDE t, 0
+    SOUND.CHORUS t, 0
+    SOUND.BITCRUSH t, 16, 1
+    SOUND.DELAYSEND t, 0
+ENDSUB
+
+FUNC VolumeOf(piece AS MAP, t AS INTEGER) AS DOUBLE
+    DIM track AS MAP = piece{"data"}{"tracks"}[t]
+    DIM level AS DOUBLE = 1
+    IF MAP.EXISTS(track, "sound") THEN level = track{"sound"}{"level"} ?? 1
+    IF track{"mute"} THEN level = 0
+    RETURN track{"volume"} * level * piece{"data"}{"mix"}{"master"} / mixing{"master"}
+ENDFUNC
+
+FUNC SecondsTo(cycle AS DOUBLE) AS DOUBLE
+    RETURN (cycle - SOUND.CYCLE()) * 240 / song_bpm
+ENDFUNC
+
+' Goes over to the wanted song: it is read, its tracks are sent one a frame for
+' a cycle to come, and there it begins.
+SUB TurnSong()
+    DIM t AS INTEGER = 0
+    IF MAP.EXISTS(turning, "at") THEN
+        SendTurn
+        EXITSUB
+    ENDIF
+    IF wanted$ = playing$ ORELSE short_ends >= 0 THEN EXITSUB
+    IF wanted$ = "" THEN
+        IF fade > 0.001 THEN EXITSUB
+        FOR t = 0 TO 7
+            SOUND.SEQ t, "", "VOICE"
+        NEXT t
+        playing$ = ""
+        song_bpm = mixing{"idle_bpm"}
+        SOUND.BPM song_bpm
+        EXITSUB
+    ENDIF
+    IF NOT MAP.EXISTS(pieces, wanted$) THEN
+        AddJob("piece " + wanted$, {"do": "piece", "file": wanted$, "short": FALSE}, TRUE)
+        EXITSUB
+    ENDIF
+    ' A short piece has no bars for a loop and is played by JINGLE only.
+    IF ISNONE(pieces{wanted$}) ORELSE LEN(pieces{wanted$}{"texts"}) = 0 THEN
+        wanted$ = playing$
+        EXITSUB
+    ENDIF
+    DIM beats AS INTEGER = IIF(playing$ <> "" ANDALSO FIND_IN_ARRAY(book{"urgent"}, wanted$) < 0, 1, 4)
+    DIM leave_at AS DOUBLE = CEIL((SOUND.CYCLE() + mixing{"lead_in"} * song_bpm / 240) * beats) / beats
+    turning = {"song": wanted$, "leave": leave_at, "at": CEIL(leave_at), "track": 0}
+    IF CEIL(leave_at) > leave_at THEN
+        SOUND.AT leave_at
+        FOR t = 0 TO 7
+            SOUND.SEQ t, "~", "VOICE"
+        NEXT t
+        SOUND.BPM mixing{"idle_bpm"}
+        SOUND.AT
+    ENDIF
+ENDSUB
+
+SUB SendTurn()
+    DIM piece AS MAP = pieces{turning{"song"}}
+    DIM at AS INTEGER = turning{"at"}
+    DIM mixer AS MAP = piece{"data"}{"mix"}
+    DIM t AS INTEGER = 0
+    IF turning{"track"} < 8 THEN
+        DO
+            t = turning{"track"}
+            DIM text$ AS STRING = Turned$(piece{"texts"}[t], at, piece{"data"}{"swing"})
+            SOUND.AT at
+            IF t = 0 THEN
+                SOUND.BPM piece{"data"}{"bpm"}
+                SOUND.REVERB mixer{"reverb"}[0], mixer{"reverb"}[1], mixer{"reverb"}[2], mixer{"reverb"}[3], 0
+                SOUND.DELAY TRUE, mixer{"delay"}[0], mixer{"delay"}[1], mixer{"delay"}[2], 0, mixer{"delay"}[3]
+            ENDIF
+            SendVoice(t, piece{"data"}{"tracks"}[t], 0)
+            SOUND.GAIN t, VolumeOf(piece, t) * lowered * opened[t] * music_level
+            SOUND.SEQ t, text$, "VOICE"
+            SOUND.AT
+            turning{"track"} = t + 1
+        LOOP WHILE turning{"track"} < 8 ANDALSO SecondsTo(turning{"leave"}) < 0.12
+        EXITSUB
+    ENDIF
+    IF SOUND.CYCLE() < at THEN EXITSUB
+    playing$ = turning{"song"}
+    song_bpm = piece{"data"}{"bpm"}
+    song_key = piece{"data"}{"edit"}{"key"}
+    song_scale$ = piece{"data"}{"edit"}{"scale"}
+    FOR t = 0 TO 7
+        volumes[t] = VolumeOf(piece, t)
+        sent[t] = -1
+    NEXT t
+    fade = 1
+    turning = {}
+    PrepareSounds
+ENDSUB
+
+' Starts a short piece on the next sixteenth, near its own tempo but in step
+' with the song, and in the key of the song.
+SUB StartShort()
+    DIM info AS MAP = book{"jingles"}{short_wanted$}
+    DIM k AS INTEGER = 0
+    IF MAP.EXISTS(turning, "at") THEN EXITSUB
+    IF NOT MAP.EXISTS(pieces, info{"song"}) THEN
+        AddJob("piece " + info{"song"}, {"do": "piece", "file": info{"song"}, "short": TRUE}, TRUE)
+        EXITSUB
+    ENDIF
+    DIM piece = pieces{info{"song"}}
+    short_wanted$ = ""
+    IF ISNONE(piece) THEN EXITSUB
+    DIM own_bpm AS DOUBLE = piece{"data"}{"bpm"}
+    IF playing$ = "" THEN
+        song_bpm = own_bpm
+        SOUND.BPM song_bpm
+    ENDIF
+    DIM shift AS INTEGER = IIF(playing$ = "", 0, (song_key - piece{"data"}{"edit"}{"key"} + 17) MOD 12 - 5)
+    ' The step of the piece is one, two thirds or four thirds of a step of the song.
+    DIM factor AS DOUBLE = song_bpm / own_bpm
+    DIM steady AS ARRAY = [0.5, 2 / 3, 1, 4 / 3]
+    factor = steady[(GRADE(ABS(steady - factor)))[0]]
+    DIM start_at AS DOUBLE = CEIL((SOUND.CYCLE() + mixing{"short_lead"} * song_bpm / 240) * 16) / 16
+    DIM first AS INTEGER = FLOOR(start_at)
+    DIM cycles AS INTEGER = CEIL(start_at - first + piece{"steps"} * factor / 16) + 1
+    DIM spare AS ARRAY = book{"tracks"}{"jingle"} + 0
+    short_tracks = []
+    FOR k = 0 TO 7
+        IF LEN(piece{"notes"}[k]) > 0 ANDALSO LEN(spare) > 0 THEN
+            DIM t AS INTEGER = spare[0]
+            DIM track AS MAP = piece{"data"}{"tracks"}[k]
+            DIM drums AS BOOLEAN = MAP.EXISTS(track, "kit")
+            spare = DROP(1, spare)
+            Quiet(t)
+            holds[t] = {"what": "short", "till": 0, "rank": 99}
+            IF drums THEN SOUND.KIT t, "SYNTH"
+            SOUND.PARAM t, "PITCH", 0
+            SendVoice(t, track, 1)
+            SOUND.GAIN t, VolumeOf(piece, k) * info{"level"} * MAX([music_level, effect_level])
+            DIM text$ AS STRING = Turned$(CycleTexts(piece{"notes"}[k], factor, (start_at - first) * 16, cycles), first, 0)
+            IF shift <> 0 ANDALSO NOT drums THEN text$ = "add(" + STR$(shift) + ", " + text$ + ")"
+            SOUND.AT start_at - 0.002
+            SOUND.SEQ t, text$, "VOICE"
+            SOUND.AT first + cycles
+            SOUND.SEQ t, "~", "VOICE"
+            SOUND.AT
+            PUSH(short_tracks, t)
+        ENDIF
+    NEXT k
+    short_ends = start_at + piece{"steps"} * factor / 16 + mixing{"short_tail"} * song_bpm / 240
+ENDSUB
+
+SUB EndShort()
+    DIM t AS INTEGER = 0
+    IF short_ends < 0 ORELSE SOUND.CYCLE() < short_ends THEN EXITSUB
+    FOR EACH t IN short_tracks
+        SOUND.SEQ t, "", "VOICE"
+        SOUND.KIT t
+        Quiet(t)
+        PlainTrack(t)
+        holds[t] = {"what": "", "till": 0, "rank": 0}
+    NEXT t
+    short_ends = -1
+    IF playing$ = "" THEN
+        song_bpm = mixing{"idle_bpm"}
+        SOUND.BPM song_bpm
+    ENDIF
+ENDSUB
+
+' ---- volumes ----
+
+FUNC Toward(value AS DOUBLE, goal AS DOUBLE, seconds AS DOUBLE) AS DOUBLE
+    DIM part AS DOUBLE = frame_s / seconds
+    IF value < goal THEN RETURN MIN([goal, value + part])
+    RETURN MAX([goal, value - part])
+ENDFUNC
+
+SUB MixSong()
+    DIM t AS INTEGER = 0
+    DIM short_on AS BOOLEAN = short_ends >= 0 ORELSE short_wanted$ <> ""
+    under = Toward(under, IIF(short_on, short_low, 1), IIF(short_on, 0.15, 1.2))
+    lowered = Toward(lowered, IIF(speaking, mixing{"duck"}, 1), IIF(speaking, 0.3, 0.9))
+    FOR t = 0 TO 7
+        opened[t] = Toward(opened[t], IIF(LEN(active) = 0 ORELSE FIND_IN_ARRAY(active, t) >= 0, 1, 0), mixing{"tracks"})
+    NEXT t
+    IF playing$ = "" THEN EXITSUB
+    fade = Toward(fade, IIF(wanted$ = "", 0, 1), mixing{"fade"})
+    DIM whole AS DOUBLE = fade * under * lowered * music_level
+    IF MAP.EXISTS(turning, "at") THEN
+        IF SOUND.CYCLE() >= turning{"leave"} - 0.01 THEN EXITSUB
+        whole = whole * CLAMP(SecondsTo(turning{"leave"}) / mixing{"turn"}, 0, 1)
+    ENDIF
+    FOR t = 0 TO 7
+        DIM level AS DOUBLE = volumes[t] * opened[t] * whole
+        IF ABS(level - sent[t]) > 0.0005 ORELSE (level = 0 ANDALSO sent[t] <> 0) THEN
+            SOUND.GAIN t, level
+            sent[t] = level
+        ENDIF
+    NEXT t
+ENDSUB
+
+' ---- effects ----
+
+' Silences a track at once, so its sample can be exchanged.
+SUB Quiet(t AS INTEGER)
+    SOUND.MIDIIN 176 + t, 120, 0
+ENDSUB
+
+SUB LoadSample(t AS INTEGER, key$, loop_it AS BOOLEAN)
+    DIM unused = 0
+    IF holds[t]{"what"} = key$ THEN EXITSUB
+    Quiet(t)
+    SOUND.VOICE t, "SINE", 0.001, 0.001, 1, IIF(loop_it, 0.2, 0.03)
+    unused = SOUND.SAMPLE(t, samples{key$}{"wave"}, ROOT_NOTE, loop_it, samples{key$}{"rate"})
+    SOUND.ORBIT t, 1
+ENDSUB
+
+' The track for a sound: the one that holds it, one that is free, or the one
+' with the least important sound. -1 when all play more important ones.
+FUNC TrackFor(key$, rank AS INTEGER) AS INTEGER
+    DIM best AS INTEGER = -1
+    DIM best_value AS DOUBLE = 0
+    DIM t AS INTEGER = 0
+    FOR EACH t IN book{"tracks"}{"effects"}
+        DIM h AS MAP = holds[t]
+        DIM value AS DOUBLE = 0
+        IF h{"rank"} < 99 THEN
+            IF h{"till"} <= clock_ms THEN
+                value = 1000 + (clock_ms - h{"till"}) / 1000000 + IIF(h{"what"} = key$, 500, 0)
+            ELSEIF h{"rank"} <= rank THEN
+                value = 100 - h{"rank"} * 5 - (h{"till"} - clock_ms) / 10000
+            ENDIF
+            IF value > best_value THEN
+                best = t
+                best_value = value
+            ENDIF
+        ENDIF
+    NEXT t
+    RETURN best
+ENDFUNC
+
+SUB PlaySample(key$, info AS MAP, pan AS DOUBLE, level AS DOUBLE, semitones AS DOUBLE)
+    DIM t AS INTEGER = TrackFor(key$, info{"rank"} ?? 3)
+    IF t < 0 THEN EXITSUB
+    DIM pitch AS DOUBLE = semitones + (RND() * 2 - 1) * (info{"spread"} ?? 0)
+    DIM note AS INTEGER = ROUND(pitch)
+    LoadSample(t, key$, FALSE)
+    SOUND.PARAM t, "PITCH", pitch - note
+    SOUND.FILTER t, info{"tone"} ?? 20000, 0, "LP1"
+    SOUND.PAN t, CLAMP(pan, 0, 1)
+    SOUND.GAIN t, info{"level"} * level * effect_level / mixing{"master"}
+    SOUND.REVERBSEND t, info{"room"} ?? 0
+    SOUND.MIDIIN 144 + t, ROOT_NOTE + note, 127
+    holds[t] = {"what": key$, "till": clock_ms + samples{key$}{"seconds"} * 1000 / POW(2, pitch / 12), "rank": info{"rank"} ?? 3}
+ENDSUB
+
+EXPORT SUB SFX(id$, pan AS DOUBLE = 0.5, level AS DOUBLE = 1)
+    IF NOT ready ORELSE NOT MAP.EXISTS(book{"sounds"}, id$) THEN EXITSUB
+    DIM info AS MAP = book{"sounds"}{id$}
+    DIM now_ms AS DOUBLE = TICK()
+    DIM before AS ARRAY = last_played{id$} ?? [-100000, -1]
+    DIM k AS INTEGER = 0
+    DIM j AS INTEGER = 0
+    DIM semitones AS DOUBLE = 0
+    IF now_ms - before[0] < (info{"gap"} ?? 0.04) * 1000 THEN EXITSUB
+    IF info{"variants"} > 1 THEN k = (before[1] + 1 + INT(RND() * (info{"variants"} - 1))) MOD info{"variants"}
+    IF (info{"key"} ?? 0) = 1 THEN semitones = (song_key + 5) MOD 12 - 5
+    IF MAP.EXISTS(info, "ladder") THEN
+        DIM rungs AS ARRAY = info{"ladder"}[0]
+        DIM rung AS INTEGER = IIF(now_ms - before[0] < info{"ladder"}[1] * 1000, MIN([(ladder{id$} ?? 0) + 1, LEN(rungs) - 1]), 0)
+        DIM tones AS ARRAY = book{"scales"}{song_scale$} ?? book{"scales"}{"Major"}
+        ladder{id$} = rung
+        semitones = semitones + tones[rungs[rung] MOD 7] + 12 * INT(rungs[rung] / 7)
+    ENDIF
+    last_played{id$} = [now_ms, k]
+    DIM key$ AS STRING = SampleKey$(id$, info, k)
+    UnpackNow(key$, info)
+    IF NOT MAP.EXISTS(samples, key$) THEN
+        FOR j = 0 TO info{"variants"} - 1
+            IF MAP.EXISTS(samples, SampleKey$(id$, info, j)) THEN key$ = SampleKey$(id$, info, j)
+        NEXT j
+    ENDIF
+    PlayOrWait(key$, info, k, pan, level, semitones)
+ENDSUB
+
+' A sound whose sample is not computed yet comes a few frames late.
+SUB PlayOrWait(key$, info AS MAP, k AS INTEGER, pan AS DOUBLE, level AS DOUBLE, semitones AS DOUBLE)
+    IF MAP.EXISTS(samples, key$) THEN
+        PlaySample(key$, info, pan, level, semitones)
+    ELSE
+        AskSample(key$, info, k, TRUE)
+        PUSH(late_ones, [TICK() + mixing{"patience"} * 1000, key$, info, pan, level, semitones])
+    ENDIF
+ENDSUB
+
+SUB PlayLate()
+    DIM one AS ARRAY = []
+    DIM kept AS ARRAY = []
+    IF LEN(late_ones) = 0 THEN EXITSUB
+    FOR EACH one IN late_ones
+        IF MAP.EXISTS(samples, one[1]) THEN
+            PlaySample(one[1], one[2], one[3], one[4], one[5])
+        ELSEIF clock_ms < one[0] THEN
+            PUSH(kept, one)
+        ENDIF
+    NEXT one
+    late_ones = kept
+ENDSUB
+
+' ---- voices ----
+
+' A figure without an entry gets a voice that follows from its name.
+FUNC Speaker(who$) AS MAP
+    DIM talk AS MAP = book{"speech"}
+    DIM name$ AS STRING = ""
+    IF MAP.EXISTS(voices, who$) THEN RETURN voices{who$}
+    IF MAP.EXISTS(talk{"speakers"}, who$) THEN
+        voices{who$} = talk{"speakers"}{who$}
+        RETURN voices{who$}
+    ENDIF
+    DIM others AS MAP = talk{"others"}
+    DIM dice = RNG.NEW(NameNumber(who$) * 7 + 3)
+    DIM made AS MAP = {}
+    FOR EACH name$ IN ["hz", "len", "spread", "bend", "breath", "edge", "tone"]
+        made{name$} = others{name$}[0] + (others{name$}[1] - others{name$}[0]) * RNG.NEXT(dice)
+    NEXT name$
+    made{"throat"} = others{"throat"}[0] + (others{"throat"}[1] - others{"throat"}[0]) * (made{"hz"} - others{"hz"}[0]) / (others{"hz"}[1] - others{"hz"}[0])
+    made{"melody"} = others{"melodies"}[RNG.INT(dice, 0, LEN(others{"melodies"}) - 1)]
+    RNG.FREE(dice)
+    voices{who$} = made
+    RETURN made
+ENDFUNC
+
+EXPORT SUB VOICE(who$, letter$)
+    IF NOT ready THEN EXITSUB
+    DIM talk AS MAP = book{"speech"}
+    DIM now_ms AS DOUBLE = TICK()
+    DIM small$ AS STRING = LCASE$(letter$)
+    IF NOT MAP.EXISTS(talk{"letters"}, small$) THEN EXITSUB
+    IF now_ms - (last_played{" voice"} ?? [-100000, 0])[0] < talk{"gap"} * 1000 THEN EXITSUB
+    last_played{" voice"} = [now_ms, 0]
+    DIM who AS MAP = Speaker(who$)
+    DIM vowel$ AS STRING = talk{"letters"}{small$}
+    DIM key$ AS STRING = "voice " + who$ + " " + vowel$
+    DIM info AS MAP = {"level": talk{"level"} * (who{"level"} ?? 1), "tone": who{"tone"} ?? 6000, "rank": talk{"rank"}, "spread": who{"spread"} * 0.25, "layers": []}
+    IF NOT MAP.EXISTS(samples, key$) THEN
+        info{"layers"} = SyllableLayers(who, vowel$)
+        UnpackNow(key$, info)
+    ENDIF
+    spoken = spoken + 1
+    PlayOrWait(key$, info, 0, 0.5, 1, who{"melody"}[spoken MOD LEN(who{"melody"})] * MIN([1, who{"spread"}]))
+ENDSUB
+
+' "s" stands for the letters that hiss: a breath with little voice in it.
+FUNC SyllableLayers(who AS MAP, vowel$) AS ARRAY
+    DIM how AS MAP = book{"speech"}{"syllable"}
+    DIM seconds AS DOUBLE = who{"len"}
+    DIM hisses AS BOOLEAN = vowel$ = "s"
+    DIM tones AS ARRAY = book{"speech"}{"vowels"}{IIF(hisses, how{"hiss_vowel"}, vowel$)} * who{"throat"}
+    DIM layers AS ARRAY = [{"wave": "voice", "hz": who{"hz"}, "to": who{"hz"} * who{"bend"}, "bend": seconds, "vowel": tones, "attack": how{"attack"}, "decay": seconds, "len": seconds * how{"ring"}, "breath": who{"breath"}, "width": how{"breath_width"}}]
+    IF who{"edge"} > 0 THEN PUSH(layers, {"wave": how{"edge_wave"}, "hz": who{"hz"}, "to": who{"hz"} * who{"bend"}, "bend": seconds, "attack": how{"attack"}, "decay": seconds * how{"edge_decay"}, "len": seconds * how{"edge_ring"}, "gain": who{"edge"} * how{"edge_gain"}})
+    IF hisses THEN
+        layers[0]{"at"} = how{"hiss_first"}
+        DIM breath AS MAP = MAP.FROM(JSON.STRINGIFY$(how{"hiss"}))
+        breath{"hz"} = breath{"hz"} * who{"throat"}
+        PUSH(layers, breath)
+    ENDIF
+    RETURN layers
+ENDFUNC
+
+' ---- the sounds of the place ----
+
+EXPORT SUB AMBIENT(id$, level AS DOUBLE, pan AS DOUBLE = 0.5)
+    IF NOT ready ORELSE NOT MAP.EXISTS(book{"ambients"}, id$) THEN EXITSUB
+    IF NOT MAP.EXISTS(around, id$) THEN
+        IF level <= 0 THEN EXITSUB
+        around{id$} = {"level": 0, "pan": pan, "heard": 0, "gain": 0, "track": -1, "next": []}
+    ENDIF
+    DIM one AS MAP = around{id$}
+    one{"level"} = level
+    one{"pan"} = pan
+    one{"heard"} = TICK()
+ENDSUB
+
+SUB MixPlace()
+    DIM id$ AS STRING = ""
+    DIM t AS INTEGER = 0
+    DIM hushed AS BOOLEAN = short_ends >= 0 ORELSE short_wanted$ <> ""
+    FOR EACH id$ IN MAP.KEYS(around)
+        DIM one AS MAP = around{id$}
+        DIM info AS MAP = book{"ambients"}{id$}
+        DIM goal AS DOUBLE = IIF(clock_ms - one{"heard"} < 500 ANDALSO NOT hushed, CLAMP(one{"level"}, 0, 1), 0)
+        IF one{"track"} >= 0 THEN
+            IF holds[one{"track"}]{"what"} <> "place " + id$ THEN
+                one{"track"} = -1
+                one{"gain"} = 0
+            ENDIF
+        ENDIF
+        IF goal > 0.004 ANDALSO one{"track"} < 0 THEN StartPlace(id$, one, info, goal)
+        IF one{"track"} >= 0 THEN
+            t = one{"track"}
+            one{"gain"} = Toward(one{"gain"}, goal, IIF(hushed, 0.08, mixing{"ambient_fade"}))
+            SOUND.GAIN t, one{"gain"} * info{"level"} * effect_level / mixing{"master"}
+            SOUND.PAN t, one{"pan"}
+            holds[t]{"rank"} = one{"gain"}
+            IF one{"gain"} <= 0 ANDALSO goal <= 0 THEN
+                Quiet(t)
+                holds[t] = {"what": "", "till": 0, "rank": 0}
+                one{"track"} = -1
+            ELSE
+                PlaceEvents(one, info)
+            ENDIF
+        ENDIF
+    NEXT id$
+ENDSUB
+
+' A free track, or the one of a quieter loop.
+SUB StartPlace(id$, one AS MAP, info AS MAP, goal AS DOUBLE)
+    DIM key$ AS STRING = "place " + id$
+    DIM t AS INTEGER = 0
+    DIM best AS INTEGER = -1
+    DIM quietest AS DOUBLE = goal - 0.15
+    IF NOT MAP.EXISTS(samples, key$) THEN
+        AskSample(key$, info, 0, FALSE)
+        EXITSUB
+    ENDIF
+    FOR EACH t IN book{"tracks"}{"ambient"}
+        DIM worth AS DOUBLE = IIF(holds[t]{"what"} = "", -1, holds[t]{"rank"})
+        IF worth < quietest THEN
+            best = t
+            quietest = worth
+        ENDIF
+    NEXT t
+    IF best < 0 THEN EXITSUB
+    SOUND.GAIN best, 0
+    LoadSample(best, key$, TRUE)
+    holds[best] = {"what": key$, "till": 0, "rank": 0}
+    one{"track"} = best
+    one{"gain"} = 0
+    SOUND.PARAM best, "PITCH", 0
+    SOUND.FILTER best, 20000, 0, "LP1"
+    SOUND.REVERBSEND best, info{"room"} ?? 0
+    SOUND.MIDIIN 144 + best, ROOT_NOTE, 127
+ENDSUB
+
+SUB PlaceEvents(one AS MAP, info AS MAP)
+    DIM k AS INTEGER = 0
+    IF NOT MAP.EXISTS(info, "events") THEN EXITSUB
+    DIM events AS ARRAY = info{"events"}
+    FOR k = 0 TO LEN(events) - 1
+        DIM e_now AS MAP = events[k]
+        DIM wait_ms AS DOUBLE = (e_now{"every"}[0] + (e_now{"every"}[1] - e_now{"every"}[0]) * RND()) * 1000
+        IF LEN(one{"next"}) <= k THEN PUSH(one{"next"}, clock_ms + wait_ms * RND())
+        IF clock_ms >= one{"next"}[k] THEN
+            one{"next"}[k] = clock_ms + wait_ms
+            IF one{"gain"} > 0.03 THEN SFX(e_now{"sound"}, one{"pan"} + (RND() * 2 - 1) * e_now{"pan"}, one{"gain"} * (0.5 + 0.5 * RND()))
+        ENDIF
+    NEXT k
+ENDSUB
+
+' ---- the calls of the game ----
+
+EXPORT SUB SONG(id$)
+    IF ready THEN wanted$ = id$
+ENDSUB
+
+EXPORT SUB JINGLE(id$)
+    IF NOT ready ORELSE NOT MAP.EXISTS(book{"jingles"}, id$) THEN EXITSUB
+    short_wanted$ = id$
+    short_low = book{"jingles"}{id$}{"under"} ?? mixing{"jingle"}
+ENDSUB
+
+EXPORT SUB TRACKS(list AS ARRAY)
+    active = list
+ENDSUB
+
+EXPORT SUB DUCK(on_now)
+    speaking = on_now
+ENDSUB
+
+EXPORT SUB LEVELS(music AS DOUBLE, effects AS DOUBLE)
+    music_level = CLAMP(music, 0, 1)
+    effect_level = CLAMP(effects, 0, 1)
+ENDSUB
+
+EXPORT SUB UPDATE()
+    IF NOT ready THEN EXITSUB
+    DIM now_ms AS DOUBLE = TICK()
+    frame_s = CLAMP((now_ms - clock_ms) / 1000, 0, 0.1)
+    clock_ms = now_ms
+    EndShort
+    IF short_wanted$ <> "" ANDALSO short_ends < 0 THEN StartShort
+    TurnSong
+    MixSong
+    MixPlace
+    PlayLate
+    Work(mixing{"budget_ms"})
+ENDSUB
+
+' Asks for every sample there is, for the program that makes the bank.
+EXPORT SUB WANTALL()
+    DIM id$ AS STRING = ""
+    DIM vowel$ AS STRING = ""
+    FOR EACH id$ IN ["Major", "Minor"]
+        song_scale$ = id$
+        PrepareSounds
+    NEXT id$
+    song_scale$ = "Major"
+    FOR EACH id$ IN MAP.KEYS(book{"ambients"})
+        AskSample("place " + id$, book{"ambients"}{id$}, 0, FALSE)
+    NEXT id$
+    FOR EACH id$ IN APPEND(MAP.KEYS(book{"speech"}{"speakers"}), book{"speech"}{"cast"})
+        FOR EACH vowel$ IN APPEND(MAP.KEYS(book{"speech"}{"vowels"}), ["s"])
+            AskSample("voice " + id$ + " " + vowel$, {"layers": SyllableLayers(Speaker(id$), vowel$)}, 0, FALSE)
+        NEXT vowel$
+    NEXT id$
+ENDSUB
+
+' What is going on, for the checks.
+EXPORT FUNC STATE() AS MAP
+    DIM now$ AS STRING = ""
+    IF LEN(jobs) > 0 THEN now$ = jobs[0]{"name"}
+    RETURN {"ready": ready, "now": now$, "song": playing$, "wanted": wanted$, "short": short_ends >= 0, "jobs": LEN(jobs), "samples": MAP.KEYS(samples), "holds": holds}
+ENDFUNC
+
+EXPORT FUNC SAMPLEOF(key$) AS MAP
+    RETURN samples{key$}
+ENDFUNC
+
+' What a track of a prepared song sends for a start on a cycle.
+EXPORT FUNC TEXTOF$(id$, t AS INTEGER, first AS INTEGER) AS STRING
+    RETURN Turned$(pieces{id$}{"texts"}[t], first, pieces{id$}{"data"}{"swing"})
+ENDFUNC

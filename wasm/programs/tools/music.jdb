@@ -24,6 +24,7 @@ CONST CLICK_TRACK = 15        ' the metronome
 
 DIM on_web = OS.GETOS$() = "WEB"
 DIM home$ = IIF(on_web, "/home/user/", "")
+DIM given$ = IIF(on_web, "/bunnies/", "wasm/programs/bunnies/")   ' files of the game that can be opened too
 
 ' ---- small helpers ----
 
@@ -2413,13 +2414,21 @@ FUNC IsSong(path$)
     ENDTRY
 ENDFUNC
 
+' Where a file of the list lies: the user's own one comes before the game's.
+FUNC PathOf$(name$)
+    RETURN IIF(FILE.EXISTS(home$ + name$), home$, given$) + name$
+ENDFUNC
+
+' The user's songs first, then those of the game without an own version.
 SUB AskOpen()
-    DIM found = FILE.LIST(home$ + "*.json")
-    names = []
+    DIM folder$ = ""
     DIM f$ = ""
-    FOR EACH f$ IN found
-        IF IsSong(home$ + PATH.BASENAME$(f$)) THEN PUSH(names, PATH.BASENAME$(f$))
-    NEXT f$
+    names = []
+    FOR EACH folder$ IN [home$, given$]
+        FOR EACH f$ IN FILE.LIST(folder$ + "*.json")
+            IF FIND_IN_ARRAY(names, PATH.BASENAME$(f$)) < 0 ANDALSO IsSong(folder$ + PATH.BASENAME$(f$)) THEN PUSH(names, PATH.BASENAME$(f$))
+        NEXT f$
+    NEXT folder$
     pick_file = 0
     dialog$ = "open"
 ENDSUB
@@ -2427,7 +2436,7 @@ ENDSUB
 SUB OpenNow()
     dialog$ = ""
     TRY
-        StartSong(SongFromData(JSON.PARSE(TXTREADER$(home$ + names[pick_file]))), names[pick_file])
+        StartSong(SongFromData(JSON.PARSE(TXTREADER$(PathOf$(names[pick_file])))), names[pick_file])
         note$ = "Opened " + names[pick_file]
     CATCH
         note$ = "Not opened: " + ERRMSG$

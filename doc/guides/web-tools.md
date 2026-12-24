@@ -108,6 +108,14 @@ the palette chooses A. The first field of the palette is transparent.
   answers the finished sprite.
 * **Open...** also takes a sprite sheet from elsewhere; set the width and height
   of a frame there.
+* **Open...** lists your files first, then the figures of the game *Three
+  Bunnies*. **Save** writes your own copy into your files, and the game takes
+  that copy from its next start. Delete the copy to get the old picture back.
+* **Tiles of a set...** opens a few tiles of a tile set, up to 64 x 64 pixels.
+  Choose a set, drag over the tiles and press **Draw these**. Tiles that move
+  come as frames. **Save** puts them back into their place in the set and leaves
+  every other tile as it was; **Save as...** writes them as a picture of their
+  own.
 
 ### Sprites: keys
 
@@ -206,6 +214,10 @@ back what was there before. A map of 128 x 128 takes a few seconds.
 * **Export picture...** writes the whole map as a PNG.
 * **Map > Tile set...** takes a PNG of your own; set the size of a tile there.
   A set without a JSON file has single tiles and mixes, but no terrains.
+* **Open...** lists your maps first, then those of the game *Three Bunnies*.
+  **Save** writes your own copy, and the game takes it from its next start.
+* To draw the tiles themselves use **File > Tiles of a set...** in the sprite
+  editor.
 
 ### Maps: keys
 
@@ -301,6 +313,8 @@ the steps. **Click** is the metronome.
 
 * **Export program...** writes a program that plays the song without the editor.
 * **Export WAV...** writes a sound file, faster than the song plays.
+* **Open...** lists your songs first, then those of the game *Three Bunnies*.
+  **Save** writes your own copy, and the game plays it from its next start.
 
 ### Music: keys
 

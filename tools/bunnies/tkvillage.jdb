@@ -1,0 +1,568 @@
+' The buildings of Carrot Vale, each with a look of its own. A building is a
+' SUB that draws the whole picture; it is drawn by day, with lit windows and
+' with its door open, and the cells that differ become stamps of their own.
+OPTION "EXPLICIT"
+IMPORT TK, TKHOUSE
+EXPORT MODULE TKVILLAGE
+
+DIM grass AS ARRAY = TK.TONES("grass")
+DIM leaf AS ARRAY = TK.TONES("leaf")
+DIM blossom AS ARRAY = TK.TONES("blossom")
+DIM dirt AS ARRAY = TK.TONES("dirt")
+DIM sand AS ARRAY = TK.TONES("sand")
+DIM stone AS ARRAY = TK.TONES("stone")
+DIM wood AS ARRAY = TK.TONES("wood")
+DIM snow AS ARRAY = TK.TONES("snow")
+DIM red AS ARRAY = TK.TONES("red")
+DIM blue AS ARRAY = TK.TONES("blue")
+DIM gold AS ARRAY = TK.TONES("gold")
+DIM violet AS ARRAY = TK.TONES("violet")
+DIM plaster AS ARRAY = TK.TONES("plaster")
+DIM night AS ARRAY = TK.TONES("night")
+DIM cream AS ARRAY = TK.TONES("cream")
+DIM ash AS ARRAY = TK.TONES("ash")
+DIM pink AS ARRAY = TK.TONES("pink")
+DIM mustard AS ARRAY = TK.TONES("mustard")
+DIM pumpkin AS ARRAY = TK.TONES("pumpkin")
+DIM teal AS ARRAY = TK.TONES("teal")
+DIM water AS ARRAY = TK.TONES("water")
+
+' Two floors, timbered over stone, a dormer with a clock, a double door.
+SUB MayorHouse()
+    TK.START(10, 11)
+    TKHOUSE.CHIMNEY(128, 12, 13, 26, red)
+    TKHOUSE.ROOF("tile", 1, 20, 158, 58, red, 0.26, 2)
+    ' the dormer
+    TKHOUSE.GABLEROOF("tile", 80, 26, 27, 20, 14, red, 5)
+    TKHOUSE.GABLEWALL("plaster", 80, 26, 25, 19, 76, cream, 2)
+    TK.OVAL(80, 48, 9.5, 9.5, wood[1])
+    TK.OVAL(80, 48, 8.4, 8.4, gold[3])
+    TK.OVAL(80, 48, 7, 7, snow[5])
+    TK.STROKE(80, 48, 80, 43, night[1])
+    TK.STROKE(80, 48, 83, 50, night[1])
+    DIM k AS INTEGER
+    FOR EACH k IN [0, 1, 2, 3]
+        TK.DOT(80 + [0, 6, 0, -6][k], 48 + [-6, 0, 6, 0][k] - IIF(k = 2, 1, 0), red[2])
+    NEXT
+    TKHOUSE.PANE(70, 62, 8, 10, {"frame": wood})
+    TKHOUSE.PANE(83, 62, 8, 10, {"frame": wood})
+    ' weather hare on the ridge
+    TK.BAR(42, 4, 1, 16, stone[1])
+    TK.LETTERS(36, 3, ["....g.g..", "....ggg..", ".gggggyg.", "gggggggg.", ".gg..gg.."], TK.LEGEND(gold))
+    ' upper floor
+    TKHOUSE.WALL("plaster", 6, 80, 148, 40, cream, 4)
+    TKHOUSE.TIMBER(6, 80, 148, 40, [0, 22, 47, 72, 97, 122, 145], [0, 37], [[4, 36, 19, 4], [142, 36, 127, 4], [50, 4, 50, 36], [96, 4, 96, 36]], wood)
+    FOR EACH k IN [34, 59, 90, 115]
+        TKHOUSE.PANE(k, 90, 11, 15, {"box": IIF(k BAND 1, pink, pumpkin), "curtain": snow})
+    NEXT
+    ' ground floor
+    TK.BAR(4, 119, 152, 4, wood[2])
+    TK.BAR(4, 119, 152, 1, wood[4])
+    FOR k = 6 TO 150 STEP 8
+        TK.BAR(k, 122, 3, 3, wood[3])
+        TK.BAR(k, 124, 3, 1, wood[1])
+    NEXT k
+    TKHOUSE.WALL("stone", 8, 123, 144, 47, ash, 6)
+    TKHOUSE.PANE(20, 135, 14, 17, {"shutters": leaf, "box": pink})
+    TKHOUSE.PANE(126, 135, 14, 17, {"shutters": leaf, "box": pumpkin})
+    TKHOUSE.PANE(46, 135, 10, 17, {"curtain": snow})
+    TKHOUSE.PANE(104, 135, 10, 17, {"curtain": snow})
+    TKHOUSE.FOOTING(8, 162, 144, 9, 3)
+    TKHOUSE.ENTRANCE(66, 169, {"ramp": leaf, "wide": 28, "high": 38, "round": 1, "frame": cream})
+    IF NOT TKHOUSE.OPENED() THEN
+        TK.BAR(79, 141, 2, 28, leaf[0])
+        TK.BAR(76, 153, 2, 3, gold[3])
+        TK.LETTERS(70, 140, [".r.", "rgr", ".r."], TK.LEGEND(red))
+        TK.LETTERS(86, 140, [".r.", "rgr", ".r."], TK.LEGEND(red))
+    ENDIF
+    TKHOUSE.WALLLAMP(59, 140)
+    TKHOUSE.WALLLAMP(97, 140)
+    TKHOUSE.IVY(136, 160, 18, 62, 4)
+    TKHOUSE.MOSS(4, 76, 40, 1)
+    TK.OUTLINE(0)
+ENDSUB
+
+' Tall and narrow with a stepped gable; paper wherever one looks.
+SUB OfficeHouse()
+    TK.START(7, 10)
+    TKHOUSE.CHIMNEY(82, 24, 11, 26, red)
+    TKHOUSE.GABLEROOF("slate", 56, 44, 52, 40, 32, blue, 3)
+    TKHOUSE.WALL("plaster", 7, 84, 98, 70, TK.TONES("violet"), 5)
+    ' the wall: light violet plaster below a stepped gable of brick
+    DIM k AS INTEGER
+    FOR k = 0 TO 4
+        TK.BAR(6 + k * 10, 78 - k * 9, 100 - k * 20, 10, plaster[3])
+        TK.BAR(6 + k * 10, 78 - k * 9, 100 - k * 20, 2, ash[4])
+        TK.BAR(6 + k * 10, 80 - k * 9, 100 - k * 20, 1, ash[1])
+        TK.BAR(6 + k * 10, 78 - k * 9, 2, 9, ash[4])
+        TK.BAR(104 - k * 10, 78 - k * 9, 2, 9, ash[1])
+    NEXT k
+    TKHOUSE.WALL("plaster", 8, 82, 96, 72, plaster, 5)
+    TK.BAR(48, 34, 16, 8, plaster[4])
+    TK.OVAL(56, 60, 8, 8, ash[1])
+    TK.OVAL(56, 60, 6.6, 6.6, IIF(TKHOUSE.LIGHTED(), gold[4], blue[3]))
+    TK.BAR(55, 53, 2, 14, ash[4])
+    TK.BAR(49, 59, 14, 2, ash[4])
+    ' blue corner stones
+    FOR k = 0 TO 8
+        TK.BLOCK(7, 84 + k * 8, 7 + (k BAND 1) * 4, 7, ash, 3)
+        TK.BLOCK(98 - (k BAND 1) * 4, 84 + k * 8, 7 + (k BAND 1) * 4, 7, ash, 3)
+    NEXT k
+    TKHOUSE.PANE(27, 88, 13, 17, {"shutters": violet, "curtain": pink})
+    TKHOUSE.PANE(72, 88, 13, 17, {"shutters": violet})
+    ' stacks of paper behind the glass
+    FOR k = 0 TO 5
+        TK.BAR(73 + (k * 3) MOD 3, 102 - k * 2, 6 - (k BAND 1), 1, snow[5])
+        TK.BAR(73, 103 - k * 2, 6, 1, snow[1])
+    NEXT k
+    TK.BAR(12, 113, 88, 3, ash[3])
+    TK.BAR(12, 113, 88, 1, ash[5])
+    TK.BAR(12, 116, 88, 1, ash[0])
+    ' the bay window at the left
+    TKHOUSE.PANE(18, 122, 24, 18, {"box": violet})
+    TK.BAR(26, 122, 1, 18, cream[3])
+    TK.BAR(34, 122, 1, 18, cream[3])
+    FOR k = 0 TO 4
+        TK.BAR(20 + (k BAND 1), 137 - k * 2, 5, 1, snow[5])
+        TK.BAR(36 - (k BAND 1), 137 - k * 2, 5, 1, snow[4])
+    NEXT k
+    TKHOUSE.FOOTING(8, 145, 96, 10, 5)
+    TKHOUSE.ENTRANCE(58, 153, {"ramp": pink, "glass": 1, "frame": ash})
+    TKHOUSE.SIGNBOARD(82, 119, "ledger")
+    TKHOUSE.WALLLAMP(48, 126)
+    TKHOUSE.IVY(9, 150, 14, 60, 8)
+    TK.OUTLINE(0)
+ENDSUB
+
+' A wide house with a display window under a striped awning.
+SUB ShopHouse()
+    TK.START(9, 9)
+    TKHOUSE.CHIMNEY(20, 10, 11, 22, ash)
+    TKHOUSE.ROOF("shingle", 1, 18, 142, 56, teal, 0.22, 4)
+    DIM k AS INTEGER
+    ' two small dormers
+    FOR EACH k IN [44, 100]
+        TKHOUSE.GABLEROOF("shingle", k, 34, 15, 12, 10, teal, 6)
+        TKHOUSE.GABLEWALL("board", k, 34, 14, 12, 62, wood, 2)
+        TKHOUSE.PANE(k - 5, 46, 10, 12, {"box": pumpkin})
+    NEXT
+    TKHOUSE.WALL("board", 6, 76, 132, 60, mustard, 4)
+    TK.BAR(6, 76, 132, 3, wood[1])
+    FOR EACH k IN [6, 134]
+        TK.BLOCK(k, 76, 5, 60, wood, 2)
+    NEXT
+    ' the display with goods on two shelves
+    TK.BAR(14, 90, 62, 34, wood[1])
+    TK.BAR(16, 92, 58, 30, IIF(TKHOUSE.LIGHTED(), gold[3], blue[2]))
+    TK.BAR(16, 92, 58, 6, IIF(TKHOUSE.LIGHTED(), gold[2], blue[1]))
+    FOR k = 0 TO 5
+        TK.STROKE(20 + k * 10, 121, 30 + k * 10, 99, IIF(TKHOUSE.LIGHTED(), gold[4], blue[3]))
+    NEXT k
+    TK.BAR(16, 108, 58, 2, wood[4])
+    TK.BAR(16, 109, 58, 1, wood[2])
+    TK.LETTERS(19, 100, ["..ww..", "..ss..", ".rrrr.", "rrwrrR", "rrrrrR", ".rrRR."], TK.LEGEND(red))
+    TK.LETTERS(28, 101, [".w.", ".s.", "uuu", "uwU", "uuU", "uUU"], TK.LEGEND(red))
+    TK.LETTERS(34, 101, [".w.", ".s.", "lll", "lwL", "llL", "lLL"], TK.LEGEND(red))
+    TK.LETTERS(42, 98, ["......s", ".....sS", "....sS.", "G..sS..", ".GsS...", ".bG....", "b..G..."], TK.LEGEND(red))
+    TK.LETTERS(53, 101, [".vvvv.", "vvvvvV", "vv..vV", "vV..VV", "vVVVVV"], TK.LEGEND(red))
+    TK.LETTERS(63, 100, ["..gg..", ".gyyg.", "gygGgG", "gyggGG", ".gGGG."], TK.LEGEND(red))
+    TK.LETTERS(19, 113, [".bbbbbb.", "bccccccB", "bcwcwccB", "bccccccB", "BBBBBBBB"], TK.LEGEND(red))
+    TK.LETTERS(31, 112, [".l.l..l.", "ooloolo.", "oOoOoOo.", ".b4444b.", "b444444b", "BbbbbbbB"], TK.LEGEND(red))
+    TK.LETTERS(43, 112, ["..rrrr..", ".rRRRRr.", "rrwwwwrr", "rrwwwwrR", ".RRRRRR."], TK.LEGEND(red))
+    TK.LETTERS(55, 113, ["pppppppp", "pwpwpwpP", "pppppppP", "PPPPPPPP"], TK.LEGEND(red))
+    TK.BAR(45, 92, 1, 30, wood[2])
+    TK.BLOCK(12, 122, 66, 5, wood, 4)
+    TKHOUSE.AWNING(9, 80, 70, 11, red)
+    TKHOUSE.PANE(116, 96, 12, 17, {"shutters": teal, "box": pink})
+    TKHOUSE.FOOTING(6, 128, 132, 9, 7)
+    TKHOUSE.ENTRANCE(84, 135, {"ramp": red, "glass": 1, "frame": wood})
+    TKHOUSE.AWNING(80, 82, 28, 8, red)
+    TKHOUSE.SIGNBOARD(108, 76, "coin")
+    TKHOUSE.MOSS(60, 72, 70, 3)
+    TK.OUTLINE(0)
+ENDSUB
+
+' Brick and warm plaster, the great oven stands out at the right with its own
+' roof and chimney.
+SUB BakeryHouse()
+    TK.START(9, 9)
+    TKHOUSE.ROOF("tile", 1, 22, 116, 54, pumpkin, 0.3, 7)
+    TKHOUSE.GABLEROOF("tile", 34, 34, 22, 16, 12, pumpkin, 3)
+    TKHOUSE.GABLEWALL("plaster", 34, 34, 21, 16, 74, cream, 3)
+    TKHOUSE.PANE(28, 53, 12, 14, {"round": 1, "box": pink})
+    TKHOUSE.WALL("plaster", 6, 78, 106, 56, cream, 8)
+    DIM k AS INTEGER
+    ' brick where the plaster has come off
+    FOR EACH k IN [0, 1, 2]
+        TKHOUSE.WALL("brick", [8, 86, 50][k], [112, 86, 80][k], [16, 12, 10][k], [14, 9, 5][k], red, 2)
+    NEXT
+    TKHOUSE.TIMBER(6, 78, 106, 56, [0, 103], [0], [], wood)
+    ' the oven
+    TKHOUSE.CHIMNEY(120, 14, 16, 74, red)
+    TKHOUSE.WALL("brick", 110, 84, 32, 51, red, 4)
+    TKHOUSE.ROOF("tile", 106, 72, 38, 14, pumpkin, 0.5, 3)
+    TK.OVAL(126, 112, 10, 10, stone[1])
+    TK.BAR(116, 112, 20, 8, stone[1])
+    TK.OVAL(126, 112, 8, 8, night[0])
+    TK.BAR(118, 112, 16, 7, night[0])
+    TK.OVAL(126, 116, 6.4, 5, TK.TONES("lava")[2])
+    TK.OVAL(126, 117.4, 5, 3.4, TK.TONES("lava")[3])
+    TK.OVAL(126, 118, 3, 2, TK.TONES("lava")[4])
+    TK.BLOCK(113, 120, 26, 4, ash, 3)
+    ' round windows with bread behind them
+    TKHOUSE.PANE(16, 92, 24, 20, {"round": 1, "frame": wood})
+    TK.BAR(17, 106, 22, 1, wood[3])
+    TK.LETTERS(17, 102, [".444.", "4b4b2", "33322"], TK.LEGEND(TK.TONES("wood")))
+    TK.LETTERS(23, 102, [".444.", "4b4b2", "33322"], TK.LEGEND(TK.TONES("wood")))
+    TK.LETTERS(31, 101, ["..55...", ".5445..", "544443.", "4433332"], TK.LEGEND(TK.TONES("mustard")))
+    TKHOUSE.PANE(80, 94, 14, 16, {"round": 1, "frame": wood, "box": gold})
+    TKHOUSE.FOOTING(6, 126, 106, 9, 9)
+    TKHOUSE.FOOTING(110, 128, 32, 7, 9)
+    TKHOUSE.ENTRANCE(50, 133, {"ramp": wood, "round": 1, "glass": 1, "frame": red})
+    TKHOUSE.AWNING(10, 82, 35, 7, pumpkin)
+    TKHOUSE.SIGNBOARD(72, 78, "loaf")
+    TKHOUSE.WALLLAMP(44, 100)
+    TK.OUTLINE(0)
+ENDSUB
+
+' Thatch down to the windows, a round door, roses.
+SUB GrannyHouse()
+    TK.START(8, 8)
+    TKHOUSE.CHIMNEY(92, 4, 12, 26, ash)
+    TKHOUSE.WALL("plaster", 10, 70, 108, 48, plaster, 3)
+    TKHOUSE.TIMBER(10, 70, 108, 48, [0, 36, 70, 105], [], [[4, 46, 14, 20], [102, 46, 92, 20]], wood)
+    TKHOUSE.PANE(22, 84, 14, 15, {"box": pink, "curtain": pink})
+    TKHOUSE.PANE(92, 84, 14, 15, {"box": blossom, "curtain": pink})
+    TKHOUSE.FOOTING(10, 110, 108, 9, 11)
+    TKHOUSE.ENTRANCE(53, 117, {"ramp": blue, "round": 1, "wide": 22, "high": 34, "heart": 1, "frame": ash})
+    TKHOUSE.ROOF("thatch", 1, 16, 126, 64, mustard, 0.34, 5)
+    ' the thatch opens in a brow over a small window
+    TK.OVAL(64, 56, 17, 12, mustard[1])
+    TK.OVAL(64, 58, 14, 11, mustard[0])
+    TK.BAR(52, 59, 24, 14, plaster[4])
+    TKHOUSE.PANE(57, 58, 13, 12, {"cat": 1})
+    TK.OVAL(64, 53, 19, 7, mustard[4])
+    TK.OVAL(64, 56, 16, 6, mustard[1])
+    TK.BAR(50, 57, 28, 2, mustard[1])
+    TKHOUSE.PANE(58, 60, 12, 11, {"cat": 1})
+    TKHOUSE.MOSS(8, 75, 38, 5)
+    TKHOUSE.IVY(102, 114, 18, 44, 6)
+    DIM k AS INTEGER
+    FOR k = 0 TO 8
+        TK.LETTERS(103 + (k * 5) MOD 13, 78 + k * 4, [".4.", "454", ".3."], TK.LEGEND(pink))
+    NEXT k
+    TKHOUSE.WALLLAMP(44, 88)
+    TK.OUTLINE(0)
+ENDSUB
+
+' Slim, pink, with a round window and cats.
+SUB CatHouse()
+    TK.START(6, 9)
+    TKHOUSE.GABLEROOF("tile", 48, 34, 46, 38, 28, violet, 4)
+    TKHOUSE.GABLEWALL("plaster", 48, 34, 42, 35, 134, blossom, 5)
+    DIM k AS INTEGER
+    TKHOUSE.TIMBER(6, 74, 84, 60, [0, 81], [0, 28], [], wood)
+    TK.OVAL(48, 58, 8, 8, wood[1])
+    TK.OVAL(48, 58, 6.6, 6.6, IIF(TKHOUSE.LIGHTED(), gold[4], blue[3]))
+    TK.LETTERS(44, 56, ["n...n...", "nnnnn...", "nnnnn..n", ".nnnnn.n", "nnnnnnn.", "nnnnnn.."], {"n": night[1]})
+    TK.BAR(40, 66, 17, 2, wood[4])
+    TKHOUSE.PANE(16, 82, 14, 14, {"box": violet, "curtain": snow})
+    TKHOUSE.PANE(64, 82, 14, 14, {"box": violet, "cat": 1})
+    TKHOUSE.PANE(66, 110, 13, 14, {"frame": wood, "curtain": snow})
+    TKHOUSE.FOOTING(6, 126, 84, 9, 2)
+    TKHOUSE.ENTRANCE(34, 133, {"ramp": teal, "round": 1, "frame": cream})
+    ' the flap for the cats
+    IF NOT TKHOUSE.OPENED() THEN TK.BLOCK(39, 123, 8, 8, wood, 3)
+    TKHOUSE.SIGNBOARD(8, 104, "paw")
+    TKHOUSE.MOSS(8, 70, 20, 4)
+    TK.OUTLINE(0)
+ENDSUB
+
+' Logs and shingles, a wide low roof.
+SUB FarmHouse()
+    TK.START(9, 8)
+    TKHOUSE.CHIMNEY(30, 8, 13, 20, ash)
+    TKHOUSE.WALL("log", 6, 66, 132, 52, wood, 6)
+    DIM k AS INTEGER
+    FOR k = 0 TO 6
+        TK.OVAL(6, 70 + k * 7, 4, 3.4, wood[2])
+        TK.OVAL(5.6, 69.6 + k * 7, 2.6, 2.2, wood[5])
+        TK.OVAL(138, 70 + k * 7, 4, 3.4, wood[1])
+        TK.OVAL(137.6, 69.6 + k * 7, 2.6, 2.2, wood[4])
+    NEXT k
+    TKHOUSE.PANE(20, 80, 15, 15, {"shutters": red, "box": gold})
+    TKHOUSE.PANE(106, 80, 15, 15, {"shutters": red, "box": gold})
+    TKHOUSE.PANE(48, 80, 11, 13, {"curtain": red})
+    TKHOUSE.FOOTING(6, 110, 132, 9, 4)
+    TKHOUSE.ENTRANCE(72, 117, {"ramp": mustard, "heart": 1, "frame": wood})
+    TKHOUSE.ROOF("shingle", 0, 18, 144, 54, wood, 0.2, 8)
+    TKHOUSE.MOSS(20, 68, 100, 7)
+    TKHOUSE.SIGNBOARD(96, 73, "carrot")
+    TK.OUTLINE(0)
+ENDSUB
+
+' The red barn with the loft where Vally wakes up.
+SUB BarnHouse()
+    TK.START(9, 10)
+    DIM k AS INTEGER
+    ' a roof broken twice: steep below, flat above
+    TK.SHAPE([[72, 6], [112, 22], [136, 56], [136, 74], [8, 74], [8, 56], [32, 22]], ash[1])
+    TKHOUSE.GABLEROOF("board", 72, 26, 46, 18, 22, stone, 3)
+    TK.SHAPE([[72, 28], [116, 46], [134, 84], [134, 152], [10, 152], [10, 84], [28, 46]], red[2])
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    FOR y = 30 TO 151
+        FOR x = 10 TO 134
+            IF TK.AT(x, y) = red[2] THEN
+                DIM g AS INTEGER = x MOD 7
+                DIM t AS INTEGER = IIF(g = 6, 1, IIF(g = 0, 3, 2))
+                IF TK.GRAIN(x, INT(y / 7), 4) > 0.86 THEN t = t - 1
+                IF TK.GRAIN(INT(x / 7), 1, 4) > 0.6 ANDALSO g > 0 ANDALSO g < 6 THEN t = 3
+                TK.DOT(x, y, red[t])
+            ENDIF
+        NEXT x
+    NEXT y
+    ' the steep sides of the roof and white boards along them
+    TK.SHAPE([[28, 24], [30, 44], [8, 88], [2, 84], [2, 66]], stone[3])
+    TK.SHAPE([[116, 24], [114, 44], [136, 88], [142, 84], [142, 66]], stone[2])
+    FOR k = 0 TO 4
+        TK.STROKE(24 - k * 5, 34 + k * 9, 26 - k * 5, 48 + k * 8, stone[1])
+        TK.STROKE(120 + k * 5, 34 + k * 9, 118 + k * 5, 48 + k * 8, stone[0])
+    NEXT k
+    TK.BEAM(72, 27, 28, 45, 4, cream, 4)
+    TK.BEAM(72, 27, 116, 45, 4, cream, 4)
+    TK.BEAM(28, 45, 7, 87, 4, cream, 4)
+    TK.BEAM(113, 45, 134, 87, 4, cream, 4)
+    ' the opening of the loft, full of hay, with a beam and a pulley
+    TK.BAR(54, 52, 36, 30, cream[4])
+    TK.BAR(57, 55, 30, 27, night[1])
+    TK.BAR(57, 66, 30, 16, mustard[3])
+    FOR k = 0 TO 60
+        x = 57 + INT(TK.GRAIN(k, 1, 2) * 28)
+        y = 63 + INT(TK.GRAIN(k, 2, 2) * 17)
+        TK.STROKE(x, y, x + 3, y + 1 - (k MOD 3), mustard[1 + k MOD 4])
+    NEXT k
+    TK.BEAM(66, 80, 62, 92, 1, mustard, 3)
+    TK.BEAM(80, 80, 83, 90, 1, mustard, 4)
+    TK.BAR(68, 40, 8, 5, wood[2])
+    TK.BAR(68, 40, 8, 1, wood[4])
+    TK.BAR(71, 45, 1, 16, plaster[2])
+    TK.OVAL(72, 61, 2.4, 2.4, stone[2])
+    ' the great door in two leaves; the small one in it is the way in
+    TK.BAR(34, 96, 76, 56, cream[4])
+    TK.BAR(37, 99, 70, 53, red[1])
+    FOR EACH k IN [37, 73]
+        FOR x = 0 TO 33
+            TK.BAR(k + x, 100, 1, 52, red[IIF(x MOD 6 = 5, 1, IIF(x MOD 6 = 0, 4, 3))])
+        NEXT x
+        TK.BEAM(k + 1, 102, k + 30, 148, 3, cream, 3)
+        TK.BEAM(k + 30, 102, k + 1, 148, 3, cream, 3)
+        TK.BAR(k, 100, 34, 3, cream[4])
+        TK.BAR(k, 124, 34, 3, cream[3])
+        TK.BAR(k, 148, 34, 3, cream[3])
+        TK.BAR(k, 100, 2, 52, cream[4])
+        TK.BAR(k + 32, 100, 2, 52, cream[2])
+    NEXT
+    TKHOUSE.ENTRANCE(62, 151, {"ramp": wood, "frame": cream, "high": 32})
+    TKHOUSE.PANE(17, 104, 11, 12, {"frame": cream})
+    TKHOUSE.PANE(117, 104, 11, 12, {"frame": cream})
+    TKHOUSE.WEEDS(10, 153, 52, 3)
+    TKHOUSE.WEEDS(86, 153, 48, 4)
+    TK.OUTLINE(0)
+ENDSUB
+
+' The water mill: stone below, timber above, a sack hoist, an axle for the
+' wheel that turns at its right side.
+SUB WaterMill()
+    TK.START(10, 12)
+    DIM k AS INTEGER
+    TKHOUSE.CHIMNEY(30, 14, 12, 28, ash)
+    TKHOUSE.ROOF("shingle", 0, 22, 150, 62, wood, 0.24, 3)
+    TKHOUSE.GABLEROOF("shingle", 76, 34, 34, 24, 16, wood, 9)
+    TKHOUSE.GABLEWALL("board", 76, 34, 32, 23, 88, mustard, 3)
+    ' hoist and a sack that hangs from it
+    TK.BAR(72, 44, 9, 5, wood[1])
+    TK.BAR(72, 44, 9, 1, wood[4])
+    TK.BAR(64, 58, 24, 26, wood[1])
+    TK.BAR(66, 60, 20, 24, night[1])
+    TK.BAR(66, 80, 20, 4, mustard[2])
+    TK.BAR(76, 49, 1, 16, plaster[3])
+    TK.LETTERS(71, 64, ["...44...", "...22...", "..4444..", ".444443.", "44444433", "44444333", "44433332", ".433332."], TK.LEGEND(cream))
+    TKHOUSE.WALL("plaster", 7, 86, 136, 40, cream, 6)
+    TKHOUSE.TIMBER(7, 86, 136, 40, [0, 24, 50, 84, 110, 133], [0, 37], [[4, 36, 21, 5], [130, 36, 113, 5], [28, 5, 47, 36], [106, 5, 87, 36]], wood)
+    TKHOUSE.PANE(36, 96, 11, 14, {"box": gold})
+    TKHOUSE.PANE(68, 96, 15, 14, {"box": red})
+    TKHOUSE.PANE(101, 96, 11, 14, {"box": gold})
+    TK.BAR(5, 125, 140, 4, wood[2])
+    TK.BAR(5, 125, 140, 1, wood[4])
+    TKHOUSE.WALL("stone", 8, 129, 134, 57, ash, 9)
+    TKHOUSE.PANE(22, 143, 13, 16, {"shutters": wood})
+    TKHOUSE.PANE(92, 143, 11, 14, {"frame": stone})
+    TKHOUSE.FOOTING(8, 177, 134, 9, 8)
+    TKHOUSE.ENTRANCE(54, 185, {"ramp": wood, "round": 1, "wide": 24, "high": 38, "frame": stone})
+    TKHOUSE.SIGNBOARD(82, 130, "wheat")
+    TKHOUSE.WALLLAMP(45, 150)
+    ' the bearing of the axle
+    TK.BLOCK(120, 146, 24, 14, wood, 2)
+    TK.OVAL(134, 153, 7, 7, stone[1])
+    TK.OVAL(134, 153, 5, 5, stone[3])
+    TK.OVAL(134, 153, 2.4, 2.4, stone[0])
+    TKHOUSE.IVY(8, 182, 16, 84, 5)
+    TKHOUSE.MOSS(10, 82, 120, 6)
+    TKHOUSE.CRACK(110, 164, ash)
+    TK.OUTLINE(0)
+ENDSUB
+
+' The old windmill on the hill: a round tower that narrows, a turning cap.
+' Its sails are a sprite.
+SUB WindMill()
+    TK.START(7, 12)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    FOR y = 48 TO 185
+        DIM half AS DOUBLE = 28 + (y - 48) * 0.14
+        FOR x = -half TO half
+            DIM u AS DOUBLE = x / half
+            DIM bow AS INTEGER = ROUND(4 * SQR(MAX([0, 1 - u * u])))
+            DIM bend AS INTEGER = ROUND(ASIN(CLAMP(u, -1, 1)) * 30) + 60
+            DIM row_y AS INTEGER = y - bow + 100
+            DIM row_no AS INTEGER = INT(row_y / 7)
+            DIM g AS INTEGER = (bend + row_no * 6) MOD 11
+            DIM h AS DOUBLE = TK.GRAIN(INT((bend + row_no * 6) / 11), row_no, 4)
+            DIM t AS DOUBLE = 4.1 - (u + 0.45) ^ 2 * 1.6 - IIF(h < 0.3, 1, 0)
+            IF row_y MOD 7 = 6 ORELSE g = 10 THEN t = t - 1.4
+            ' whitewash that is still there in the upper half
+            IF y + SIN(x * 0.3) * 6 + h * 8 < 118 THEN
+                TK.DOT(56 + x, y, cream[CLAMP(ROUND(4.6 - (u + 0.4) ^ 2 * 2 - IIF(TK.GRAIN(x, y, 2) > 0.95, 1, 0)), 0, 5)])
+            ELSE
+                TK.DOT(56 + x, y, ash[CLAMP(ROUND(t), 0, 5)])
+            ENDIF
+        NEXT x
+    NEXT y
+    ' the cap
+    FOR y = 14 TO 52
+        DIM wide AS DOUBLE = 34 * SQR(MAX([0, 1 - ((52 - y) / 39) ^ 2]))
+        FOR x = -wide TO wide
+            DIM c AS INTEGER = INT((x + 60) / 6)
+            DIM tone AS INTEGER = IIF((y + c * 3) MOD 6 = 0, 1, 3) - IIF((x + 60) MOD 6 = 5, 1, 0) - IIF(x > wide * 0.45, 1, 0) + IIF(x < -wide * 0.35 ANDALSO (y + c * 3) MOD 6 > 0, 1, 0)
+            TK.DOT(56 + x, y, red[CLAMP(tone, 0, 5)])
+        NEXT x
+    NEXT y
+    TK.BAR(20, 52, 72, 5, wood[2])
+    TK.BAR(20, 52, 72, 1, wood[4])
+    TK.BAR(20, 56, 72, 1, wood[0])
+    TK.BAR(55, 6, 2, 9, stone[2])
+    TK.OVAL(56, 6, 3, 3, gold[3])
+    ' the gallery round the tower
+    FOR x = 14 TO 97
+        y = 118 + ROUND(4 * SQR(MAX([0, 1 - ((x - 56) / 42) ^ 2])))
+        TK.BAR(x, y, 1, 4, wood[IIF(x MOD 5 = 0, 1, 3)])
+        TK.DOT(x, y + 4, wood[1])
+        TK.DOT(x, y - 10, wood[4])
+        TK.DOT(x, y - 9, wood[2])
+        IF x MOD 8 = 2 THEN TK.BAR(x, y - 9, 2, 10, wood[3])
+        IF x MOD 14 = 4 THEN TK.BEAM(x, y + 5, x + IIF(x < 56, 5, -5), y + 14, 2, wood, 2)
+    NEXT x
+    TKHOUSE.PANE(50, 66, 11, 14, {"round": 1, "frame": wood})
+    TKHOUSE.PANE(50, 92, 11, 13, {"frame": wood})
+    TKHOUSE.ENTRANCE(46, 184, {"ramp": wood, "round": 1, "frame": red})
+    TKHOUSE.PANE(80, 142, 9, 12, {"frame": wood})
+    TKHOUSE.IVY(22, 186, 18, 70, 9)
+    TKHOUSE.WEEDS(16, 188, 28, 2)
+    TKHOUSE.WEEDS(72, 188, 26, 5)
+    ' the hub that carries the sails
+    TK.OVAL(56, 44, 6, 6, wood[1])
+    TK.OVAL(56, 43.6, 4.6, 4.6, wood[3])
+    TK.OVAL(55.6, 43, 2, 2, wood[5])
+    TK.OUTLINE(0)
+ENDSUB
+
+SUB Coop()
+    TK.START(4, 4)
+    TKHOUSE.WALL("board", 8, 30, 48, 22, mustard, 3)
+    TK.BAR(9, 50, 4, 8, wood[1])
+    TK.BAR(50, 50, 4, 8, wood[1])
+    TK.OVAL(24, 42, 6, 6, night[0])
+    TK.BAR(18, 42, 12, 9, night[0])
+    TKHOUSE.PANE(38, 36, 10, 9, {"frame": wood})
+    TK.BEAM(24, 51, 14, 61, 4, wood, 3)
+    TK.BAR(16, 55, 6, 1, wood[1])
+    TK.BAR(14, 58, 5, 1, wood[1])
+    TKHOUSE.ROOF("thatch", 2, 8, 60, 26, mustard, 0.5, 2)
+    TK.LETTERS(29, 0, ["..r.r.", ".rrr..", ".wwoo.", ".ww...", "wwwww.", ".www.."], TK.LEGEND(red))
+    TK.OUTLINE(0)
+    TK.SHADOW(34, 58, 26, 4)
+ENDSUB
+
+SUB Shed()
+    TK.START(5, 6)
+    TKHOUSE.WALL("board", 8, 46, 64, 44, wood, 5)
+    TKHOUSE.ROOF("board", 3, 14, 74, 34, stone, 0.14, 4)
+    TKHOUSE.ENTRANCE(18, 89, {"ramp": wood, "frame": wood, "high": 32})
+    TKHOUSE.PANE(50, 60, 12, 12, {"frame": wood})
+    ' tools lean on the wall
+    TK.BEAM(68, 88, 64, 58, 1, wood, 4)
+    TK.LETTERS(60, 54, ["s.s.s", "sssss", "..s.."], TK.LEGEND(stone))
+    TKHOUSE.MOSS(6, 46, 60, 4)
+    TKHOUSE.WEEDS(44, 91, 30, 4)
+    TK.OUTLINE(0)
+ENDSUB
+
+FUNC Drawn(which, windows_lit AS BOOLEAN, door_open AS BOOLEAN) AS ARRAY
+    TKHOUSE.STATE(windows_lit, door_open)
+    SWITCH which
+        CASE 0
+            MayorHouse
+        CASE 1
+            OfficeHouse
+        CASE 2
+            ShopHouse
+        CASE 3
+            BakeryHouse
+        CASE 4
+            GrannyHouse
+        CASE 5
+            CatHouse
+        CASE 6
+            FarmHouse
+        CASE 7
+            BarnHouse
+        CASE 8
+            WaterMill
+        CASE 9
+            WindMill
+        CASE 10
+            Coop
+        CASE 11
+            Shed
+    ENDSWITCH
+    TKHOUSE.STATE(FALSE, FALSE)
+    RETURN TK.TAKEN()
+ENDFUNC
+
+EXPORT SUB BUILDINGS()
+    ' the name and how many of the lowest rows are wall
+    DIM list AS ARRAY = [["Town hall", 6], ["Office", 5], ["Shop", 4], ["Bakery", 4], ["Cottage", 3], ["Cat house", 4], ["Farmhouse", 3], ["Barn", 5], ["Water mill", 6], ["Windmill", 4], ["Hen house", 2], ["Shed", 3]]
+    DIM k AS INTEGER
+    DIM pics AS ARRAY = []
+    FOR k = 0 TO LEN(list) - 1
+        DIM one AS ARRAY = Drawn(k, FALSE, FALSE)
+        PUSH(pics, one)
+        TK.STAMP(list[k][0], REPEAT$("x", list[k][1] * INT(one[0] / 16)))
+    NEXT k
+    TK.PLACESTAMPS("Buildings")
+    TK.FILLROW
+    DIM first AS INTEGER = TK.NEXTTILE()
+    FOR k = 0 TO LEN(list) - 1
+        TK.GIVE(Drawn(k, TRUE, FALSE))
+        TK.OVERLAY(list[k][0] + ", windows lit", pics[k])
+    NEXT k
+    TK.GROUP("Lit windows", first)
+    TK.FILLROW
+    first = TK.NEXTTILE()
+    FOR k = 0 TO LEN(list) - 1
+        TK.GIVE(Drawn(k, FALSE, TRUE))
+        TK.OVERLAY(list[k][0] + ", door open", pics[k])
+    NEXT k
+    TK.GROUP("Open doors", first)
+ENDSUB

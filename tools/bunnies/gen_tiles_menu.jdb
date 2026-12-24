@@ -1,0 +1,199 @@
+' Draws set_menu: frames of wood and paper for windows, buttons and bars.
+'   jdBasic tools/bunnies/gen_tiles_menu.jdb       (from the root of the worktree)
+' A group is nine tiles: three rows of left, middle and right. The middle
+' tiles repeat, so their pattern joins on every side.
+OPTION "EXPLICIT"
+IMPORT TK
+
+DIM wood AS ARRAY = TK.TONES("wood")
+DIM cream AS ARRAY = TK.TONES("cream")
+DIM gold AS ARRAY = TK.TONES("gold")
+DIM leaf AS ARRAY = TK.TONES("leaf")
+DIM grass AS ARRAY = TK.TONES("grass")
+DIM pink AS ARRAY = TK.TONES("pink")
+DIM night AS ARRAY = TK.TONES("night")
+DIM mustard AS ARRAY = TK.TONES("mustard")
+DIM pumpkin AS ARRAY = TK.TONES("pumpkin")
+DIM ash AS ARRAY = TK.TONES("ash")
+DIM red AS ARRAY = TK.TONES("red")
+DIM stone AS ARRAY = TK.TONES("stone")
+DIM blue AS ARRAY = TK.TONES("blue")
+DIM teal AS ARRAY = TK.TONES("teal")
+DIM water AS ARRAY = TK.TONES("water")
+
+' How far a pixel of the 48 x 48 frame lies from the outer edge, its corners
+' cut round.
+FUNC Deep(x, y, round_by) AS DOUBLE
+    DIM dx AS DOUBLE = MIN([x, 47 - x])
+    DIM dy AS DOUBLE = MIN([y, 47 - y])
+    IF dx < round_by ANDALSO dy < round_by THEN RETURN round_by - SQR((round_by - dx) ^ 2 + (round_by - dy) ^ 2)
+    RETURN MIN([dx, dy])
+ENDFUNC
+
+SUB Nine(name$)
+    DIM first AS INTEGER = TK.NEXTTILE()
+    DIM numbers AS ARRAY = TK.ADDALL()
+    TK.GROUP(name$, first)
+ENDSUB
+
+FUNC Paper(x, y) AS INTEGER
+    DIM g AS DOUBLE = TK.GRAIN(x MOD 16, y MOD 16, 3)
+    IF g > 0.965 THEN RETURN cream[5]
+    IF g < 0.035 THEN RETURN cream[3]
+    RETURN cream[4]
+ENDFUNC
+
+' A plank frame with grain, brass corners and paper inside.
+SUB WindowFrame()
+    TK.START(3, 3)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    FOR y = 0 TO 47
+        FOR x = 0 TO 47
+            DIM d AS DOUBLE = Deep(x, y, 5)
+            DIM lit AS BOOLEAN = MIN([x, y]) < MIN([47 - x, 47 - y])
+            DIM along AS INTEGER = IIF(MIN([x, 47 - x]) < MIN([y, 47 - y]), y, x)
+            DIM c AS INTEGER = 0
+            IF d >= 0 THEN c = wood[0]
+            IF d >= 1 THEN c = wood[IIF(lit, 4, 3)]
+            IF d >= 2 THEN c = wood[IIF((along + INT(d) * 5) MOD 8 < 2, 2, 3)]
+            IF d >= 5 THEN c = wood[IIF(lit, 1, 2)]
+            IF d >= 6 THEN c = wood[0]
+            IF d >= 7 THEN c = cream[IIF(lit, 1, 5)]
+            IF d >= 8 THEN c = IIF(lit ANDALSO d < 9, cream[3], Paper(x, y))
+            IF c > 0 THEN TK.DOT(x, y, c)
+        NEXT x
+    NEXT y
+    DIM k AS INTEGER
+    DIM plate AS ARRAY = ["..kkkkkkkk", ".kggggggGk", "kgyggggGk.", "kggnGGGk..", "kgggGkk...", "kgggGk....", "kggGk.....", "kgGk......", "kGk.......", ".k........"]
+    DIM looks AS MAP = {"k": gold[0], "g": gold[2], "y": gold[4], "G": gold[1], "n": wood[1]}
+    FOR k = 0 TO 9
+        FOR x = 0 TO 9
+            DIM letter$ AS STRING = MID$(plate[k], x, 1)
+            IF letter$ <> "." THEN
+                TK.DOT(x, k, looks{letter$})
+                TK.DOT(47 - x, k, looks{letter$})
+                TK.DOT(x, 47 - k, looks{letter$})
+                TK.DOT(47 - x, 47 - k, looks{letter$})
+            ENDIF
+        NEXT x
+    NEXT k
+    ' a sprig of leaves at the upper left and lower right
+    TK.LETTERS(9, 1, ["4..43...", "343322..", ".2.11..."], TK.LEGEND(leaf))
+    TK.LETTERS(31, 44, ["..43..4.", "4332343.", ".11..2.."], TK.LEGEND(leaf))
+    TK.DOT(17, 2, pink[3])
+    TK.DOT(30, 45, pink[3])
+    Nine("Window")
+ENDSUB
+
+' A sheet of paper with a worn edge and a fine line inside.
+SUB PaperFrame()
+    TK.START(3, 3)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    FOR y = 0 TO 47
+        FOR x = 0 TO 47
+            DIM d AS DOUBLE = Deep(x, y, 3)
+            DIM along AS INTEGER = IIF(MIN([x, 47 - x]) < MIN([y, 47 - y]), y, x) MOD 16
+            DIM worn AS INTEGER = [0, 0, 1, 1, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 1, 0][along]
+            IF d < worn THEN CONTINUEFOR
+            DIM c AS INTEGER = Paper(x, y)
+            IF d < worn + 1 THEN c = cream[1]
+            IF d >= worn + 1 ANDALSO d < worn + 2 THEN c = cream[IIF(MIN([x, y]) < MIN([47 - x, 47 - y]), 5, 2)]
+            IF d >= 4 ANDALSO d < 5 THEN c = cream[2]
+            IF d >= 2 ANDALSO d < 4 ANDALSO TK.GRAIN(x, y, 8) > 0.86 THEN c = cream[3]
+            TK.DOT(x, y, c)
+        NEXT x
+    NEXT y
+    FOR EACH y IN [4, 43]
+        FOR EACH x IN [4, 43]
+            TK.DOT(x, y, red[3])
+            TK.DOT(x + IIF(x < 20, 1, -1), y, cream[4])
+            TK.DOT(x, y + IIF(y < 20, 1, -1), cream[4])
+            TK.DOT(x + IIF(x < 20, 1, -1), y + IIF(y < 20, 1, -1), red[3])
+        NEXT
+    NEXT
+    Nine("Paper")
+ENDSUB
+
+SUB Knob(name$, ramp, pressed AS BOOLEAN)
+    TK.START(3, 3)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    FOR y = 0 TO 47
+        FOR x = 0 TO 47
+            DIM d AS DOUBLE = Deep(x, y, 6)
+            IF d < 0 THEN CONTINUEFOR
+            DIM c AS INTEGER = ramp[3]
+            IF y > 40 THEN c = ramp[2]
+            IF y MOD 8 = 5 ANDALSO TK.GRAIN(INT(x MOD 16 / 4), y MOD 16, 4) > 0.5 THEN c = ramp[IIF(pressed, 4, 2)]
+            IF d < 3 ANDALSO y < 24 THEN c = ramp[4]
+            IF d < 2 ANDALSO y < 24 THEN c = ramp[5]
+            IF d < 4 ANDALSO y > 24 THEN c = ramp[1]
+            IF d < 1 THEN c = ramp[0]
+            IF pressed ANDALSO d >= 3 ANDALSO d < 4 THEN c = ramp[5]
+            TK.DOT(x, y, c)
+        NEXT x
+    NEXT y
+    Nine(name$)
+ENDSUB
+
+SUB SlotFrame()
+    TK.START(3, 3)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    FOR y = 0 TO 47
+        FOR x = 0 TO 47
+            DIM d AS DOUBLE = Deep(x, y, 3)
+            IF d < 0 THEN CONTINUEFOR
+            DIM lit AS BOOLEAN = MIN([x, y]) < MIN([47 - x, 47 - y])
+            DIM c AS INTEGER = wood[1]
+            IF (x + y) MOD 8 = 0 ANDALSO TK.GRAIN(x MOD 16, y MOD 16, 6) > 0.4 THEN c = wood[2]
+            IF d < 4 THEN c = IIF(lit, wood[0], wood[2])
+            IF d < 2 THEN c = IIF(lit, wood[2], wood[4])
+            IF d < 1 THEN c = wood[0]
+            TK.DOT(x, y, c)
+        NEXT x
+    NEXT y
+    Nine("Slot")
+ENDSUB
+
+' Bars of nine tiles as well: the frame, and fillings that lie in it.
+SUB Gauge(name$, ramp, filled AS BOOLEAN)
+    DIM first AS INTEGER = TK.NEXTTILE()
+    TK.START(3, 1)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    IF NOT filled THEN
+        TK.BAR(1, 3, 46, 10, wood[0])
+        TK.BAR(2, 2, 44, 12, wood[0])
+        TK.BAR(2, 3, 44, 10, wood[3])
+        TK.BAR(2, 3, 44, 1, wood[4])
+        TK.BAR(3, 5, 42, 6, night[1])
+        TK.BAR(3, 5, 42, 1, night[0])
+        TK.BLOCK(1, 4, 3, 8, gold, 2)
+        TK.BLOCK(44, 4, 3, 8, gold, 2)
+    ELSE
+        TK.BAR(3, 5, 42, 6, ramp[3])
+        TK.BAR(3, 5, 42, 1, ramp[4])
+        TK.BAR(3, 6, 42, 1, ramp[5])
+        TK.BAR(3, 10, 42, 1, ramp[1])
+        TK.BAR(3, 9, 42, 1, ramp[2])
+    ENDIF
+    DIM numbers AS ARRAY = TK.ADDALL()
+    TK.GROUP(name$, first)
+ENDSUB
+
+TK.NEWSHEET()
+WindowFrame
+PaperFrame
+Knob("Button", wood, FALSE)
+Knob("Button on", pumpkin, TRUE)
+SlotFrame
+Knob("Button off", ash, FALSE)
+Gauge("Bar", wood, FALSE)
+Gauge("Health", red, TRUE)
+Gauge("Magic", blue, TRUE)
+Gauge("Experience", gold, TRUE)
+Gauge("Good", grass, TRUE)
+TK.WRITESHEET("wasm/programs/bunnies", "set_menu", FALSE)

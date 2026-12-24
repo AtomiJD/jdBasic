@@ -1,0 +1,149 @@
+' Starts the bunny game from its card in the examples, as a visitor does. The
+' game is a pack: it is loaded when it is wanted, also for a link and for the
+' editors, and not with the page. Needs wasm/packs, see tools/web_pack.jdb.
+'   jdBasic tests/wasm/web_bunnies_card.jdb [address] [folder for pictures] [picture for the card]
+' With a third argument the title is also written as the picture of the card.
+' Start tools/web_serve.jdb first. Run from the repository root with JDBASIC_PATH
+' naming lib. The browser has no window and makes no sound.
+OPTION "EXPLICIT"
+IMPORT CDP
+
+DIM cli = OS.ARGS()
+DIM base$ AS STRING = "http://127.0.0.1:8190/"
+DIM shots$ AS STRING = ""
+IF LEN(cli) > 1 THEN base$ = cli[1]
+IF LEN(cli) > 2 THEN shots$ = cli[2]
+DIM failed AS INTEGER = 0
+DIM total AS INTEGER = 0
+DIM page AS MAP
+
+SUB Check(what$, okay AS BOOLEAN)
+    total = total + 1
+    IF NOT okay THEN failed = failed + 1
+    PRINT IIF(okay, "PASS ", "FAIL "); what$
+ENDSUB
+
+SUB Shot(name$)
+    IF shots$ <> "" THEN CDP.SHOT(page, shots$ + "/" + name$ + ".png")
+ENDSUB
+
+FUNC OpenMuted() AS MAP
+    DIM profile$ AS STRING = MKTEMP$("cdp") + "_profile"
+    MKDIR profile$
+    TXTWRITER profile$ + "/cdp_profile.mark", "made by CDP.LAUNCH"
+    DIM options AS MAP = {"hidden": TRUE, "output": profile$ + "/browser.log"}
+    DIM pid = OS.SPAWN(CDP.BROWSER$(), ["--remote-debugging-port=0", "--user-data-dir=" + profile$, "--no-first-run", "--no-default-browser-check", "--mute-audio", _
+        "--window-size=1320,860", "--headless=new", "about:blank"], options)
+    DIM port AS INTEGER = 0
+    DIM t0 = TICK()
+    DO WHILE port = 0 ANDALSO TICK() - t0 < 20000
+        SLEEP 50
+        IF FILE.EXISTS(profile$ + "/DevToolsActivePort") THEN port = VAL(SPLIT(TXTREADER$(profile$ + "/DevToolsActivePort"), CHR$(10))[0])
+    LOOP
+    DIM conn AS MAP = CDP.ATTACH(port)
+    conn{"pid"} = pid
+    conn{"profile"} = profile$
+    RETURN conn
+ENDFUNC
+
+' The middle of the canvas, 16 to 10, 320 wide, smaller when it has too many bytes.
+SUB TakePicture(file$)
+    DIM r AS ARRAY = CDP.JS(page, "(c=>[c.x,c.y,c.width,c.height])(document.getElementById('canvas').getBoundingClientRect())")
+    DIM w AS DOUBLE = MIN([r[2], r[3] * 1.6])
+    DIM h AS DOUBLE = w / 1.6
+    DIM wide AS DOUBLE = 320
+    DIM bytes$ AS STRING = ""
+    DO
+        DIM answer = CDP.CMD(page, "Page.captureScreenshot", {"format": "png", "clip": {"x": r[0] + (r[2] - w) / 2, "y": r[1] + (r[3] - h) / 2, "width": w, "height": h, "scale": wide / w}})
+        bytes$ = CODEC.BASE64_DECODE$(answer{"data"})
+        wide = wide * 0.85
+    LOOP UNTIL LEN(bytes$) < 40000 ORELSE wide < 100
+    BINWRITER file$, bytes$
+    PRINT "picture "; LEN(bytes$); " bytes, width "; INT(wide / 0.85)
+ENDSUB
+
+FUNC Ready(query$) AS BOOLEAN
+    CDP.NAVIGATE(page, base$ + query$, 60000)
+    IF NOT CDP.WAIT_JS(page, "document.getElementById('status').textContent==='runtime ready' && !!ide.editor && !!ide.fs", 60000) THEN RETURN FALSE
+    CDP.JS(page, "(b=>{if(b)b.click()})(document.getElementById('welcome-close')), 1")
+    RETURN TRUE
+ENDFUNC
+
+FUNC There(path$) AS BOOLEAN
+    RETURN CDP.JS(page, "(()=>{try{return ide.fs.stat('" + path$ + "').size>0}catch(e){return false}})()")
+ENDFUNC
+
+FUNC Playing() AS BOOLEAN
+    RETURN CDP.WAIT_JS(page, "ide.running && document.getElementById('gfx-overlay').classList.contains('open')", 30000)
+ENDFUNC
+
+' How often the pack was asked for since the page was opened.
+FUNC Fetched() AS INTEGER
+    RETURN CDP.JS(page, "performance.getEntriesByType('resource').filter(e=>e.name.includes('packs/bunnies.pack')).length")
+ENDFUNC
+
+FUNC Terminal$()
+    RETURN "" + CDP.JS(page, "[...Array(ide.term.buffer.active.length).keys()].map(i=>ide.term.buffer.active.getLine(i).translateToString(true)).join('\n')")
+ENDFUNC
+
+CONST CARD$ = "[...document.querySelectorAll('#gallery .card')].find(c=>c.querySelector('h3').textContent==='Three Bunnies')"
+
+page = OpenMuted()
+TRY
+    Check("the page is ready", Ready(""))
+    SLEEP 500
+    Check("the game is not loaded with the page", NOT There("/bunnies/bunnies.jdb") ANDALSO Fetched() = 0)
+    CDP.JS(page, "gallery.open(), 1")
+    Check("the examples have its card", CDP.WAIT_JS(page, "!!" + CARD$, 5000))
+    SLEEP 800
+    Shot("card_gallery")
+
+    ' Without a way to the pack the page says so and can be used on.
+    CDP.JS(page, "window.fetch_was=window.fetch, window.fetch=(u,...a)=>String(u).includes('.pack')?Promise.reject(new Error('offline')):fetch_was(u,...a), " + CARD$ + ".querySelector('.run').click(), 1")
+    Check("without a connection it says so", CDP.WAIT_JS(page, "document.querySelector('#gallery .note').textContent.includes('could not be loaded')", 5000))
+    Check("and nothing starts", NOT CDP.JS(page, "ide.running"))
+    CDP.JS(page, "window.fetch=window.fetch_was, " + CARD$ + ".querySelector('.run').click(), 1")
+    Check("the next try starts the game", Playing())
+    SLEEP 5000
+    Check("it is still running", CDP.JS(page, "ide.running"))
+    Shot("card_title")
+    IF LEN(cli) > 3 THEN TakePicture(cli[3])
+    CDP.KEY(page, "Enter")
+    SLEEP 3000
+    Shot("card_begin")
+    Check("a new game runs", CDP.JS(page, "ide.running"))
+    CDP.JS(page, "ide.stop(), 1")
+    Check("it can be stopped", CDP.WAIT_JS(page, "!ide.running", 5000))
+    CDP.JS(page, "layout.run(), 1")
+    Check("Run starts it again without loading it again", Playing() ANDALSO Fetched() = 1)
+
+    Check("a link names the game", Ready("?prog=bunnies/bunnies&mode=run") ANDALSO Playing())
+
+    CDP.NAVIGATE(page, base$ + "?fs=1&prog=bunnies/bunnies", 60000)
+    Check("a link starts it in the view without panels", CDP.WAIT_JS(page, "typeof ide==='object'", 10000) ANDALSO Playing())
+
+    Check("the page is ready for the editor", Ready("?plain=1"))
+    CDP.JS(page, "ide.setProgram(ide.fs.readFile('/tools/sprite.jdb',{encoding:'utf8'}),'/tools/sprite.jdb'), layout.run(), 1")
+    Check("an editor starts", Playing())
+    Check("the files of the game come meanwhile", CDP.WAIT_JS(page, "['hero_hasi_walk.png','map_vale.json','song_title.json'].every(n=>{try{return ide.fs.stat('/bunnies/'+n).size>100}catch(e){return false}})", 20000))
+    Check("and the editor runs on", CDP.JS(page, "ide.running"))
+    Check("the terminal shows no error", INSTR(LCASE$(Terminal$()), "error") < 0)
+
+    ' Another program needs no pack.
+    Check("the page is ready once more", Ready("?plain=2"))
+    CDP.JS(page, "ide.setProgram('PRINT 6*7','/x.jdb'), layout.run(), 1")
+    Check("other programs load nothing", CDP.WAIT_JS(page, "[...Array(ide.term.buffer.active.length).keys()].some(i=>ide.term.buffer.active.getLine(i).translateToString(true).trim()==='42')", 8000) ANDALSO Fetched() = 0)
+
+    Check("the page is ready for Open", Ready("?plain=3"))
+    CDP.JS(page, "gallery.open(), 1")
+    Check("the card is there again", CDP.WAIT_JS(page, "!!" + CARD$, 5000))
+    CDP.JS(page, CARD$ + ".querySelectorAll('button')[1].click(), 1")
+    Check("Open shows the program of the game", CDP.WAIT_JS(page, "ide.program.includes('IMPORT BUNNY_CORE') && ide.editor.getValue().includes('IMPORT BUNNY_CORE')", 20000))
+    Check("and does not start it", NOT CDP.JS(page, "ide.running"))
+CATCH
+    Check("stopped: " + ERRMSG$ + " at " + STR$(ERL), FALSE)
+FINALLY
+    CDP.QUIT(page)
+ENDTRY
+PRINT "RESULTS: "; total - failed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

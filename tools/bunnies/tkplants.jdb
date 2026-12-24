@@ -1,0 +1,621 @@
+' Plants for the outdoor sets: trees, bushes, flowers, crops, water plants.
+' Every sub draws one picture with the kit; ALL puts them down as stamps.
+OPTION "EXPLICIT"
+IMPORT TK
+EXPORT MODULE TKPLANTS
+
+DIM grass AS ARRAY = TK.TONES("grass")
+DIM leaf AS ARRAY = TK.TONES("leaf")
+DIM blossom AS ARRAY = TK.TONES("blossom")
+DIM dirt AS ARRAY = TK.TONES("dirt")
+DIM water AS ARRAY = TK.TONES("water")
+DIM stone AS ARRAY = TK.TONES("stone")
+DIM wood AS ARRAY = TK.TONES("wood")
+DIM snow AS ARRAY = TK.TONES("snow")
+DIM red AS ARRAY = TK.TONES("red")
+DIM gold AS ARRAY = TK.TONES("gold")
+DIM violet AS ARRAY = TK.TONES("violet")
+DIM plaster AS ARRAY = TK.TONES("plaster")
+DIM pink AS ARRAY = TK.TONES("pink")
+DIM ash AS ARRAY = TK.TONES("ash")
+DIM pumpkin AS ARRAY = TK.TONES("pumpkin")
+DIM teal AS ARRAY = TK.TONES("teal")
+DIM mustard AS ARRAY = TK.TONES("mustard")
+
+' ---- trees ----
+
+' One bunch of leaves. gx0, gy0, grx, gry are the whole crown, which gives
+' the light its large form.
+SUB Bunch(cx, cy, r, gx0, gy0, grx, gry, ramp, seed, lift)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    FOR y = FLOOR(cy - r * 1.15) TO CEIL(cy + r * 1.15)
+        FOR x = FLOOR(cx - r * 1.2) TO CEIL(cx + r * 1.2)
+            DIM u AS DOUBLE = (x + 0.5 - cx) / r
+            DIM v AS DOUBLE = (y + 0.5 - cy) / (r * 0.92)
+            DIM far AS DOUBLE = SQR(u * u + v * v)
+            DIM edge AS DOUBLE = 1 + 0.11 * SIN(ATAN2(v, u) * 7 + seed)
+            IF far < edge THEN
+                DIM gx AS DOUBLE = (x - gx0) / grx
+                DIM gy AS DOUBLE = (y - gy0) / gry
+                DIM row_no AS INTEGER = INT(y / 3)
+                DIM g AS DOUBLE = TK.GRAIN(INT((x + (row_no MOD 2) * 2) / 4), row_no, 7)
+                DIM light AS DOUBLE = 0.53 + lift - gx * 0.13 - gy * 0.21 - u * 0.16 - v * 0.33 + (g - 0.5) * 0.2
+                IF far > edge * 0.8 ANDALSO v > 0.15 THEN light = light - 0.16
+                TK.DOT(x, y, ramp[CLAMP(INT(light * 6), 1, 5)])
+            ENDIF
+        NEXT x
+    NEXT y
+ENDSUB
+
+' A crown out of bunches in rings, those at the back first.
+EXPORT SUB CROWN(cx, cy, rx, ry, ramp, seed, lift)
+    DIM list AS ARRAY = []
+    DIM ring AS ARRAY
+    DIM k AS INTEGER
+    FOR EACH ring IN [[11, 0.76, 0.33], [7, 0.45, 0.35], [2, 0.12, 0.36]]
+        FOR k = 0 TO ring[0] - 1
+            DIM a AS DOUBLE = (k + TK.GRAIN(k, seed, ring[0]) * 0.7) / ring[0] * 6.28318
+            DIM r AS DOUBLE = ring[1] + (TK.GRAIN(seed, k, 5) - 0.5) * 0.12
+            PUSH(list, [cy + SIN(a) * r * ry, cx + COS(a) * r * rx, ring[2] * (rx + ry) / 2 * (0.9 + 0.3 * TK.GRAIN(k, seed, 9)), k])
+        NEXT k
+    NEXT
+    DIM one AS ARRAY
+    FOR EACH k IN GRADE(SELECT(LAMBDA q -> q[0], list))
+        one = list[k]
+        Bunch(one[1], one[0], one[2], cx, cy, rx, ry, ramp, one[3] + seed, lift)
+    NEXT
+ENDSUB
+
+' A trunk with bark and roots that spread at the foot; foot is its last row.
+EXPORT SUB TRUNK(cx, top, foot, w, ramp)
+    DIM y AS INTEGER
+    DIM x AS INTEGER
+    FOR y = top TO foot
+        DIM flare AS DOUBLE = MAX([0, 5 - (foot - y)]) * 0.55
+        DIM half AS DOUBLE = w / 2 + flare
+        FOR x = ROUND(cx - half) TO ROUND(cx + half) - 1
+            DIM u AS DOUBLE = (x + 0.5 - cx) / half
+            DIM t AS INTEGER = IIF(u < -0.55, 3, IIF(u < 0.25, 2, 1))
+            IF TK.GRAIN(x, INT(y / 4), 4) > 0.72 THEN t = t - 1
+            IF TK.GRAIN(x, INT((y + 2) / 4), 14) > 0.86 THEN t = t + 1
+            IF y - top < 5 THEN t = t - 1
+            TK.DOT(x, y, ramp[CLAMP(t, 0, 5)])
+        NEXT x
+    NEXT y
+    TK.DOT(ROUND(cx - w / 2 - 4), foot, ramp[2])
+    TK.DOT(ROUND(cx + w / 2 + 3), foot, ramp[1])
+    TK.DOT(ROUND(cx - 1), foot + 1, ramp[1])
+    TK.DOT(ROUND(cx), foot + 1, ramp[1])
+ENDSUB
+
+' Single leaves and light spots that break the edge of a crown.
+SUB Speck(cx, cy, rx, ry, ramp, many, salt)
+    DIM k AS INTEGER
+    FOR k = 0 TO many - 1
+        DIM a AS DOUBLE = TK.GRAIN(k, salt, 1) * 6.28318
+        DIM r AS DOUBLE = SQR(TK.GRAIN(k, salt, 2)) * 0.8
+        DIM x AS INTEGER = ROUND(cx + COS(a) * r * rx)
+        DIM y AS INTEGER = ROUND(cy + SIN(a) * r * ry)
+        DIM t AS INTEGER = IIF(y < cy ANDALSO x < cx + rx * 0.4, 5, 3)
+        IF TK.AT(x, y) > 1 THEN
+            TK.DOT(x, y, ramp[t])
+            TK.DOT(x + 1, y, ramp[t])
+            TK.DOT(x + 1, y + 1, ramp[t - 2])
+        ENDIF
+    NEXT k
+ENDSUB
+
+SUB Dabs(cx, cy, rx, ry, many, salt, rows, looks)
+    DIM k AS INTEGER
+    FOR k = 0 TO many - 1
+        DIM a AS DOUBLE = (k + TK.GRAIN(k, salt, 1) * 0.6) * 2.39996
+        DIM r AS DOUBLE = SQR((k + 0.5) / many) * 0.86
+        DIM x AS INTEGER = ROUND(cx + COS(a) * r * rx)
+        DIM y AS INTEGER = ROUND(cy + SIN(a) * r * ry)
+        IF TK.AT(x, y) > 1 THEN TK.LETTERS(x, y, rows, looks)
+    NEXT k
+ENDSUB
+
+EXPORT SUB BROADTREE(cols, rows, ramp, seed, w, lift)
+    TK.START(cols, rows)
+    DIM cx AS DOUBLE = cols * 8
+    DIM foot AS INTEGER = rows * 16 - 6
+    DIM ry AS DOUBLE = (rows * 16 - 22) / 2
+    TRUNK(cx, foot - 30, foot, w, wood)
+    TK.STROKE(cx - 2, foot - 20, cx - 12, foot - 32, wood[1])
+    TK.STROKE(cx + 2, foot - 20, cx + 12, foot - 33, wood[1])
+    CROWN(cx, ry + 1, cols * 8 - 2, ry, ramp, seed, lift)
+    Speck(cx, ry, cols * 8 - 4, ry - 3, ramp, cols * 7, seed)
+    TK.OUTLINE(0)
+ENDSUB
+
+SUB TreeShade(cols, rows)
+    TK.SHADOW(cols * 8 + 3, rows * 16 - 6, cols * 6, 5.4)
+ENDSUB
+
+SUB Birch(seed)
+    TK.START(3, 5)
+    DIM y AS INTEGER
+    TRUNK(24, 22, 74, 6, ash)
+    FOR y = 26 TO 72 STEP 5
+        TK.BAR(21 + (y MOD 3), y, 3, 1, ash[0])
+        IF y MOD 2 = 0 THEN TK.BAR(25, y + 2, 2, 1, ash[0])
+    NEXT y
+    TK.STROKE(24, 40, 14, 30, ash[2])
+    TK.STROKE(26, 44, 35, 32, ash[2])
+    CROWN(24, 26, 21, 25, grass, seed, 0.1)
+    DIM one AS ARRAY
+    ' the leaves hang down in small strands
+    FOR EACH one IN [[7, 38], [12, 44], [18, 47], [30, 47], [36, 43], [41, 37]]
+        Bunch(one[0], one[1], 4.6, 24, 26, 21, 25, grass, one[0], 0.02)
+    NEXT
+    Speck(24, 26, 19, 23, grass, 26, seed)
+    TK.OUTLINE(0)
+    TK.SHADOW(26, 74, 14, 4.6)
+ENDSUB
+
+SUB Poplar(seed)
+    TK.START(2, 6)
+    TRUNK(16, 66, 90, 6, wood)
+    DIM k AS INTEGER
+    FOR k = 0 TO 11
+        DIM half AS DOUBLE = [3.5, 5.5, 7, 8, 9, 9.5, 9.8, 9.8, 9.5, 9, 8, 6.5][k]
+        DIM y AS DOUBLE = 6 + k * 6
+        Bunch(16 - half * 0.45, y + 2, half * 0.72, 16, 40, 15, 42, leaf, k + seed, 0.04)
+        Bunch(16 + half * 0.45, y, half * 0.72, 16, 40, 15, 42, leaf, k * 3 + seed, 0)
+    NEXT k
+    Speck(16, 38, 9, 34, leaf, 16, seed)
+    TK.OUTLINE(0)
+    TK.SHADOW(18, 90, 12, 4)
+ENDSUB
+
+' Branches of needles in tiers, each lying over the one below.
+SUB Fir(cols, rows, tiers, seed)
+    TK.START(cols, rows)
+    DIM cx AS DOUBLE = cols * 8
+    DIM foot AS INTEGER = rows * 16 - 6
+    TRUNK(cx, foot - 12, foot, 6, wood)
+    DIM high AS DOUBLE = (foot - 8) / tiers
+    DIM tier AS INTEGER
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    FOR tier = tiers - 1 TO 0 STEP -1
+        DIM reach AS DOUBLE = 5 + (cols * 8 - 7) * (tier + 0.6) / tiers
+        DIM top AS DOUBLE = tier * high * 0.94
+        DIM tall AS INTEGER = ROUND(high * 1.75)
+        FOR y = 0 TO tall
+            DIM half AS DOUBLE = reach * ((y + 1) / (tall + 1)) ^ 0.85
+            FOR x = -CEIL(half) TO CEIL(half)
+                DIM u AS DOUBLE = x / half
+                ' the lower rim hangs in points
+                DIM hang AS DOUBLE = ABS(SIN((x + seed + tier * 2) * 0.62)) * 4.5 + ABS(u) * 2.5
+                IF ABS(u) <= 1 ANDALSO y <= tall - hang THEN
+                    DIM t AS DOUBLE = 2.7 - u * 1.2 - (y / tall) * 1.5
+                    DIM g AS DOUBLE = TK.GRAIN(INT((x + y) / 2), INT((y - ABS(x) * 0.6) / 2), 6 + tier)
+                    t = t + IIF(g > 0.72, 1, 0) - IIF(g < 0.24, 1, 0)
+                    IF y > tall - hang - 1.6 THEN t = t + IIF(u < 0.3, 1.1, 0.2)
+                    TK.DOT(cx + x, top + y, leaf[CLAMP(ROUND(t), 0, 5)])
+                ENDIF
+            NEXT x
+        NEXT y
+    NEXT tier
+    TK.OUTLINE(0)
+    TK.SHADOW(cx + 2, foot, cols * 6, 4.6)
+ENDSUB
+
+SUB Willow()
+    TK.START(5, 6)
+    TRUNK(40, 40, 90, 10, wood)
+    TK.STROKE(37, 58, 26, 44, wood[1])
+    TK.STROKE(44, 56, 56, 42, wood[1])
+    CROWN(40, 28, 34, 26, grass, 3, 0.02)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    FOR x = 4 TO 75
+        DIM g AS DOUBLE = TK.GRAIN(INT(x / 3), 1, 8)
+        DIM u AS DOUBLE = (x - 40) / 38
+        DIM top AS DOUBLE = 30 - 14 * (1 - u * u) + INT(x / 3) MOD 3 * 5
+        DIM last AS DOUBLE = 62 + g * 18 - (1 - ABS(u)) * 16
+        IF INT(x / 3) MOD 5 <> 4 ORELSE ABS(u) > 0.7 THEN
+            FOR y = top TO last
+                DIM t AS INTEGER = [4, 3, 1][x MOD 3] - IIF(u > 0.35, 1, 0) + IIF(u < -0.5 ANDALSO x MOD 3 < 2, 0, 0)
+                IF (y + INT(x / 3) * 4) MOD 7 = 0 THEN t = t + 1
+                IF (y + INT(x / 3) * 4) MOD 7 = 3 THEN t = t - 1
+                IF y > last - 3 ANDALSO x MOD 3 = 2 THEN CONTINUEFOR
+                TK.DOT(x, y, grass[CLAMP(t, 0, 5)])
+            NEXT y
+        ENDIF
+    NEXT x
+    TK.OUTLINE(0)
+    TK.SHADOW(43, 90, 26, 5.4)
+ENDSUB
+
+SUB BareTree()
+    TK.START(3, 5)
+    TRUNK(24, 34, 74, 9, ash)
+    DIM one AS ARRAY
+    FOR EACH one IN [[22, 40, 9, 22, 4], [9, 22, 3, 12, 2], [10, 24, 15, 8, 2], [26, 38, 38, 20, 4], [38, 20, 45, 13, 2], [36, 24, 34, 6, 2], [24, 36, 24, 14, 3], [24, 16, 20, 4, 1], [24, 20, 29, 9, 1], [28, 48, 41, 40, 2], [15, 30, 4, 30, 2]]
+        TK.BEAM(one[0], one[1], one[2], one[3], one[4], ash, 1)
+    NEXT
+    TK.OVAL(24, 54, 3, 4, ash[0])
+    TK.OVAL(24.5, 55, 1.8, 3, TK.TONES("night")[0])
+    ' ivy that climbs up, and one twig with leaves
+    FOR EACH one IN [[20, 70], [22, 66], [27, 62], [26, 68], [21, 60], [28, 56], [20, 52]]
+        TK.LETTERS(one[0], one[1], [".4.", "432", ".1."], TK.LEGEND(leaf))
+    NEXT
+    Bunch(38, 38, 6, 38, 38, 9, 9, grass, 2, 0.05)
+    TK.OUTLINE(0)
+    TK.SHADOW(26, 74, 15, 4.4)
+ENDSUB
+
+SUB Sapling(ramp)
+    TK.START(1, 2)
+    TK.BEAM(7, 14, 7, 27, 2, wood, 2)
+    CROWN(8, 9, 7.5, 8.5, ramp, 4, 0.06)
+    TK.BEAM(12, 17, 12, 28, 1, wood, 3)
+    TK.BAR(8, 19, 4, 1, plaster[3])
+    TK.OUTLINE(0)
+    TK.SHADOW(9, 28, 6, 2)
+ENDSUB
+
+SUB Stump()
+    TK.START(2, 2)
+    TRUNK(15, 14, 27, 15, wood)
+    TK.OVAL(15, 14, 9, 5, wood[1])
+    TK.OVAL(15, 13.6, 8, 4.2, wood[4])
+    TK.OVAL(15, 13.8, 5.6, 2.8, wood[3])
+    TK.OVAL(15, 13.8, 4.4, 2.0, wood[5])
+    TK.OVAL(15, 13.8, 2.2, 1.0, wood[3])
+    TK.STROKE(15, 13, 22, 15, wood[2])
+    TK.LETTERS(23, 20, [".rr.", "rwrr", ".cc.", ".cC."], TK.LEGEND(red))
+    TK.LETTERS(4, 24, ["4.3", "343", ".2."], TK.LEGEND(grass))
+    TK.OUTLINE(0)
+    TK.SHADOW(17, 28, 13, 3)
+ENDSUB
+
+SUB FallenTrunk()
+    TK.START(4, 2)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    FOR y = 10 TO 25
+        FOR x = 7 TO 58
+            DIM t AS INTEGER = [4, 3, 3, 3, 3, 2, 2, 2, 2, 2, 2, 1, 1, 1, 1, 0][y - 10]
+            IF TK.GRAIN(INT(x / 5), y, 4) > 0.75 THEN t = MAX([0, t - 1])
+            TK.DOT(x, y, wood[t])
+        NEXT x
+    NEXT y
+    TK.OVAL(57, 18, 4.6, 8.2, wood[1])
+    TK.OVAL(57.4, 18, 3.6, 7, wood[4])
+    TK.OVAL(57.4, 18, 2.4, 5, wood[3])
+    TK.OVAL(57.4, 18, 1.3, 2.8, wood[5])
+    TK.OVAL(8, 18, 3, 8, wood[1])
+    ' moss, a side branch and small mushrooms
+    FOR x = 12 TO 40
+        DIM deep AS INTEGER = INT(3 + 2.5 * SIN(x * 0.5) + 2 * TK.GRAIN(x, 1, 3))
+        FOR y = 9 TO 9 + deep
+            TK.DOT(x, y, grass[IIF(y = 9, 4, IIF(y > 8 + deep, 1, 3))])
+        NEXT y
+    NEXT x
+    TK.BEAM(44, 11, 49, 3, 3, wood, 2)
+    TK.LETTERS(20, 21, [".oo..oo.", "owoooowo", ".cc..cc."], TK.LEGEND(red))
+    TK.LETTERS(3, 22, ["4...3", ".4.3.", ".343.", "..2.."], TK.LEGEND(grass))
+    TK.LETTERS(34, 23, ["3..4.", ".343.", "..2.."], TK.LEGEND(grass))
+    TK.OUTLINE(0)
+    TK.SHADOW(33, 26, 30, 4)
+ENDSUB
+
+' ---- bushes ----
+
+SUB BushOf(cols, rows, ramp, seed, dab_ramp, many)
+    TK.START(cols, rows)
+    DIM w AS DOUBLE = cols * 16
+    DIM h AS DOUBLE = rows * 16
+    CROWN(w / 2, h / 2 - 0.5, w / 2 - 1, h / 2 - 1.5, ramp, seed, 0.03)
+    IF many > 0 THEN Dabs(w / 2 - 1, h / 2 - 2, w / 2 - 2, h / 2 - 3, many, seed, [".4.", "454", ".3."], TK.LEGEND(dab_ramp))
+    TK.OUTLINE(0)
+    TK.SHADOW(w / 2 + 1.5, h - 3, w / 2 - 1, 2.6)
+ENDSUB
+
+' A flower bed or crop: the same small plant in loose order.
+SUB Patch(rows, looks, spots)
+    TK.START(1, 1)
+    DIM one AS ARRAY
+    FOR EACH one IN spots
+        TK.LETTERS(one[0], one[1], rows, looks)
+    NEXT
+ENDSUB
+
+FUNC Bloom(petal, dark, heart, stalk) AS MAP
+    RETURN {"a": petal, "d": dark, "h": heart, "s": stalk, "k": grass[1], "l": grass[3]}
+ENDFUNC
+
+SUB Flowers()
+    DIM few AS ARRAY = [[1, 1], [9, 3], [4, 9]]
+    DIM more AS ARRAY = [[0, 1], [6, 0], [11, 3], [3, 6], [8, 8], [1, 11], [12, 10]]
+    DIM daisy AS ARRAY = [".a.", "aha", "dad", ".s."]
+    DIM kinds AS ARRAY = [["Daisies", daisy, snow[4], snow[1], gold[3]], ["Buttercups", daisy, gold[3], gold[2], gold[4]], ["Poppies", [".aa.", "aaaa", "dhad", ".ss.", ".k.."], red[3], red[2], red[0]], _
+        ["Bluebells", [".sa.", "sa.a", "s.a.", "sada", "k..."], TK.TONES("blue")[3], TK.TONES("blue")[2], snow[4]], ["Violets", ["a.a", "aha", ".d.", ".s."], violet[3], violet[2], gold[3]], _
+        ["Tulips", ["a.a", "aaa", "dad", ".s.", "ksl", ".s."], pink[3], pink[2], gold[3]], ["Orange tulips", ["a.a", "aaa", "dad", ".s.", "lsk", ".s."], pumpkin[4], pumpkin[3], gold[3]]]
+    DIM one AS ARRAY
+    FOR EACH one IN kinds
+        Patch(one[1], Bloom(one[2], one[3], one[4], grass[1]), few)
+        TK.STAMP(one[0] + ", few", ".")
+        Patch(one[1], Bloom(one[2], one[3], one[4], grass[1]), more)
+        TK.STAMP(one[0], ".")
+    NEXT
+    Patch([".ww.", "wwww", ".ww.", ".s..", ".s.."], {"w": snow[4], "s": grass[4]}, [[2, 2], [9, 7]])
+    TK.LETTERS(6, 11, ["y.y", ".y.", ".s."], {"y": gold[3], "s": grass[1]})
+    TK.STAMP("Dandelions", ".")
+    Patch(["l.l", ".l.", "l.l"], {"l": grass[4]}, [[1, 2], [6, 1], [11, 4], [3, 8], [8, 9], [12, 12]])
+    TK.LETTERS(7, 5, ["l.l", "l.l", ".l.", "l.l"], {"l": grass[5]})
+    TK.STAMP("Clover", ".")
+    Patch(["h...a", "a.h.a", ".aha.", ".dad."], {"h": grass[5], "a": grass[3], "d": grass[0]}, [[2, 3], [9, 8]])
+    TK.STAMP("Tuft", ".")
+    Patch(["..h..a", "h.a.ha", "a.aha.", ".dada.", "..dd.."], {"h": grass[4], "a": grass[3], "d": grass[0]}, [[0, 0], [8, 2], [3, 6], [9, 10], [0, 11]])
+    TK.STAMP("Tufts", ".")
+    Patch(["aa", ".b"], {"a": blossom[4], "b": blossom[2]}, [[2, 2], [9, 1], [6, 6], [12, 7], [3, 11], [10, 12]])
+    TK.DOT(5, 9, blossom[3])
+    TK.DOT(14, 3, blossom[4])
+    TK.STAMP("Fallen petals", ".")
+ENDSUB
+
+SUB Smalls()
+    DIM g AS MAP = TK.LEGEND(grass)
+    ' stones
+    DIM k AS INTEGER
+    TK.START(1, 1)
+    TK.LETTERS(3, 5, [".443.", "45332", "33321", ".110."], TK.LEGEND(stone))
+    TK.LETTERS(10, 10, [".43", "322", ".1."], TK.LEGEND(stone))
+    TK.STAMP("Pebbles", ".")
+    TK.START(1, 1)
+    TK.BALL(8, 8.5, 6.6, 5.6, stone, 1, 5, 0.1)
+    TK.STROKE(9, 5, 11, 9, stone[1])
+    TK.LETTERS(3, 11, ["4.3..", "343.4", ".2.33"], g)
+    TK.LETTERS(3, 5, ["4.", "34"], g)
+    TK.OUTLINE(0)
+    TK.SHADOW(9, 13, 7, 2)
+    TK.STAMP("Rock", "x")
+    TK.START(2, 2)
+    TK.BALL(17, 17, 13, 11, stone, 1, 5, 0.08)
+    TK.BALL(10, 14, 8, 8, stone, 1, 5, 0.08)
+    TK.STROKE(18, 9, 22, 15, stone[1])
+    TK.STROKE(22, 15, 20, 21, stone[1])
+    TK.STROKE(22, 15, 27, 17, stone[1])
+    TK.LETTERS(5, 7, [".444.4..", "44333433", "3.3223.2", "...2..."], g)
+    TK.OUTLINE(0)
+    TK.LETTERS(1, 24, ["4..3..", ".4.3.4", ".34343", "..223."], g)
+    TK.LETTERS(24, 25, ["4.3.", "343.", ".23."], g)
+    TK.SHADOW(18, 27, 14, 3)
+    TK.STAMP("Boulder", "xx xx")
+    TK.START(1, 1)
+    TK.BALL(8, 9, 6.5, 4.5, dirt, 1, 5, 0.5)
+    TK.BALL(8, 7, 3.6, 3, dirt, 1, 5, 0.5)
+    TK.OUTLINE(0)
+    TK.LETTERS(1, 12, ["3.4", ".3."], g)
+    TK.SHADOW(9, 12.6, 7, 2)
+    TK.STAMP("Molehill", ".")
+    ' mushrooms
+    TK.START(1, 1)
+    TK.LETTERS(1, 2, ["..rrrr..", ".rwrrrR.", "rrrrwrrR", "rwrrrrRR", ".RRRRRR.", "..cccC..", "..cccC..", "..cccC.."], TK.LEGEND(red))
+    TK.LETTERS(9, 9, [".rr.", "rwrR", "RRRR", ".cC."], TK.LEGEND(red))
+    TK.OUTLINE(0)
+    TK.SHADOW(6, 10.5, 5, 1.4)
+    TK.STAMP("Toadstools", ".")
+    TK.START(1, 1)
+    TK.LETTERS(2, 4, [".4432.", "443322", "211110", "..cC..", "..cC.."], TK.LEGEND(TK.TONES("cream")))
+    TK.LETTERS(9, 8, [".43.", "4322", "1110", ".cC."], TK.LEGEND(TK.TONES("cream")))
+    TK.LETTERS(4, 11, [".43.", "3221", ".cC."], TK.LEGEND(TK.TONES("cream")))
+    TK.STAMP("Mushrooms", ".")
+    TK.START(1, 1)
+    DIM one AS ARRAY
+    FOR EACH one IN [[0, 2], [5, 0], [10, 2], [13, 6], [12, 11], [7, 13], [1, 11], [0, 6]]
+        TK.LETTERS(one[0], one[1], [".c.", "ccC", ".C."], TK.LEGEND(red))
+    NEXT
+    TK.STAMP("Fairy ring", ".")
+    TK.START(1, 1)
+    TK.STROKE(0, 5, 6, 8, wood[1])
+    TK.STROKE(6, 8, 15, 6, wood[1])
+    TK.STROKE(6, 8, 11, 14, wood[1])
+    TK.STROKE(0, 4, 6, 7, wood[3])
+    TK.STROKE(6, 7, 15, 5, wood[3])
+    TK.STAMP("Roots", ".")
+    TK.START(1, 1)
+    TK.BEAM(2, 11, 13, 5, 2, wood, 3)
+    TK.STROKE(7, 8, 9, 4, wood[2])
+    TK.LETTERS(9, 2, [".4", "43"], g)
+    TK.STAMP("Twig", ".")
+    ' fern
+    TK.START(1, 1)
+    FOR EACH one IN [[-7, -3], [7, -3], [-5, -8], [5, -8], [0, -10], [-7, 1], [7, 1]]
+        FOR k = 0 TO 8
+            DIM x AS INTEGER = ROUND(8 + one[0] * k / 8)
+            DIM y AS INTEGER = ROUND(12 + one[1] * k / 8 + 3 * (k / 8) ^ 2)
+            TK.DOT(x, y, leaf[4])
+            IF k MOD 2 = 0 THEN TK.DOT(x, y + 1, leaf[2])
+            IF k MOD 2 = 1 ANDALSO k < 7 THEN TK.DOT(x, y - 1, leaf[5])
+        NEXT k
+    NEXT
+    TK.STAMP("Fern", ".")
+ENDSUB
+
+' ---- the field ----
+
+SUB Crops()
+    DIM k AS INTEGER
+    DIM stage AS INTEGER
+    DIM looks AS MAP = {"g": grass[4], "h": grass[5], "d": grass[1], "o": pumpkin[3], "O": pumpkin[2], "y": pumpkin[4], "m": leaf[4], "n": leaf[2], "c": teal[4], "C": teal[2], "e": teal[5]}
+    FOR stage = 0 TO 2
+        TK.START(1, 1)
+        FOR k = 0 TO 1
+            DIM x AS INTEGER = 1 + k * 8
+            IF stage = 0 THEN TK.LETTERS(x + 1, 2, ["g..h", ".gg.", ".d.."], looks)
+            IF stage = 0 THEN TK.LETTERS(x + 2, 10, ["h.g", ".g.", ".d."], looks)
+            IF stage = 1 THEN TK.LETTERS(x, 0, ["h..g.g", ".g.gh.", "..gg.d", "..gd..", "..d..."], looks)
+            IF stage = 1 THEN TK.LETTERS(x, 8, ["g.h..g", ".hg.g.", "d.gg..", "..dg..", "..d..."], looks)
+            IF stage = 2 THEN TK.LETTERS(x, -2, ["h..g.h", "g.ghg.", ".hggd.", "..gd..", ".oyo..", ".ooO.."], looks)
+            IF stage = 2 THEN TK.LETTERS(x, 6, ["g.h..g", ".ghgh.", "dgggd.", "..gd..", ".yoo..", ".ooO.."], looks)
+        NEXT k
+        TK.STAMP(["Carrot sprouts", "Carrots, young", "Carrots, ripe"][stage], ".")
+    NEXT stage
+    TK.START(1, 1)
+    TK.LETTERS(1, 1, ["...ccc...", ".cecceCc.", "ccecCceCc", "cCeeceeCc", "cceCeecCc", ".CceecCC.", "..CCCCC.."], looks)
+    TK.OUTLINE(0)
+    TK.LETTERS(6, 9, ["..ccc...", ".ceceCc.", "cCeeecCc", "cceCecCc", ".CccCCC.", "..CCC..."], looks)
+    TK.STAMP("Cabbages", ".")
+    TK.START(1, 1)
+    TK.LETTERS(4, 3, [".O.O.O.", "O.O.O.O"], {"O": dirt[0]})
+    TK.LETTERS(2, 10, ["O.O.O", ".O.O."], {"O": dirt[0]})
+    TK.STAMP("Dug earth", ".")
+    TK.START(1, 1)
+    TK.OVAL(8, 9, 6, 4, dirt[0])
+    TK.OVAL(8, 9.6, 4.6, 2.8, dirt[1])
+    TK.LETTERS(1, 5, [".d.d", "dld."], {"d": dirt[2], "l": dirt[3]})
+    TK.STAMP("Hole", ".")
+    ' bean poles
+    TK.START(1, 2)
+    TK.BEAM(3, 29, 8, 2, 1, wood, 3)
+    TK.BEAM(13, 29, 8, 2, 1, wood, 2)
+    FOR k = 0 TO 7
+        TK.LETTERS(2 + (k * 5) MOD 9, 4 + k * 3, [".44.", "4332", ".21."], TK.LEGEND(grass))
+        IF k MOD 3 = 1 THEN TK.LETTERS(4 + (k * 3) MOD 7, 5 + k * 3, ["r", "R"], TK.LEGEND(red))
+    NEXT k
+    TK.OUTLINE(0)
+    TK.SHADOW(9, 29, 7, 2)
+    TK.STAMP("Bean poles", ". x")
+ENDSUB
+
+' ---- at the water ----
+
+FUNC Lily(phase, bloom_on) AS ARRAY
+    TK.START(1, 1)
+    DIM dx AS INTEGER = [0, 1, 1, 0][phase]
+    DIM dy AS INTEGER = [0, 0, 1, 1][phase]
+    TK.OVAL(6 + dx, 7 + dy, 5.5, 3.8, leaf[1])
+    TK.OVAL(6 + dx, 6 + dy, 5.4, 3.6, grass[3])
+    TK.OVAL(5 + dx, 5 + dy, 3.2, 1.8, grass[4])
+    TK.STROKE(6 + dx, 6 + dy, 10 + dx, 4 + dy, grass[1])
+    TK.OVAL(12 - dx, 12.4 + dy, 3.4, 2.4, leaf[1])
+    TK.OVAL(12 - dx, 11.8 + dy, 3.4, 2.2, grass[3])
+    TK.DOT(11 - dx, 11 + dy, grass[5])
+    IF bloom_on THEN TK.LETTERS(3 + dx, 1 + dy, ["..w..", "pw.wp", "wpywp", ".ppp."], TK.LEGEND(red))
+    TK.DOT(1, 12 + dy, water[4])
+    TK.DOT(2, 12 + dy, water[4])
+    RETURN TK.TAKEN()
+ENDFUNC
+
+FUNC Reeds(phase, seed) AS ARRAY
+    TK.START(1, 2)
+    DIM k AS INTEGER
+    FOR k = 0 TO 7
+        DIM x AS INTEGER = 1 + k * 2
+        DIM tall AS INTEGER = 14 + INT(TK.GRAIN(k, seed, 3) * 13)
+        DIM lean AS DOUBLE = (TK.GRAIN(k, seed, 4) - 0.5) * 5 + [0, 0.8, 1.4, 0.8][phase]
+        TK.STROKE(x, 29, x + lean, 30 - tall, leaf[3 + k MOD 2])
+        TK.STROKE(x + 1, 30, x + 1 + lean * 0.7, 33 - tall, leaf[1 + k MOD 2])
+        IF k MOD 3 = seed MOD 3 THEN
+            TK.BAR(ROUND(x + lean), 28 - tall, 2, 6, wood[2])
+            TK.BAR(ROUND(x + lean), 28 - tall, 1, 6, wood[3])
+        ENDIF
+    NEXT k
+    TK.BAR(1, 30, 5, 1, water[4])
+    TK.BAR(9, 31, 5, 1, water[4])
+    RETURN TK.TAKEN()
+ENDFUNC
+
+FUNC SteppingStone(phase, seed) AS ARRAY
+    TK.START(1, 1)
+    TK.OVAL(8, 9.5, 7.6, 6.2, water[1])
+    TK.OVAL(8, 9.5 + [0, 0.4, 0.8, 0.4][phase], 7.4, 5.6, water[4])
+    TK.OVAL(8, 9, 6.6, 5.2, stone[1])
+    TK.BALL(8, 7.4, 6.6, 5, stone, 2, 5, 0.15)
+    IF seed = 1 THEN TK.LETTERS(4, 8, [".33.", "3343"], TK.LEGEND(grass))
+    TK.STROKE(8, 5, 10, 8, stone[2])
+    RETURN TK.TAKEN()
+ENDFUNC
+
+SUB Moving(name$, block$, frames, fps)
+    TK.GIVE(frames[0])
+    TK.STAMP(name$, block$, DROP(1, frames), fps)
+ENDSUB
+
+SUB ByTheWater()
+    DIM four AS ARRAY = IOTA(4, 0)
+    Moving("Water lilies", ".", SELECT(LAMBDA p -> Lily(p, FALSE), four), 1.5)
+    Moving("Water lilies in bloom", ".", SELECT(LAMBDA p -> Lily(p, TRUE), four), 1.5)
+    Moving("Reeds", "..", SELECT(LAMBDA p -> Reeds(p, 1), four), 2)
+    Moving("Reeds, thin", "..", SELECT(LAMBDA p -> Reeds(p, 5), four), 2)
+    Moving("Stepping stone", ".", SELECT(LAMBDA p -> SteppingStone(p, 0), four), 3)
+    Moving("Mossy stepping stone", ".", SELECT(LAMBDA p -> SteppingStone(p, 1), four), 3)
+ENDSUB
+
+EXPORT SUB TREES()
+    BROADTREE(5, 6, leaf, 1, 13, 0)
+    TreeShade(5, 6)
+    TK.STAMP("Oak", "..x..")
+    BROADTREE(5, 6, leaf, 8, 12, 0.02)
+    TK.LETTERS(36, 74, ["1111", "1001", "0000", "1001"], TK.LEGEND(wood))
+    TreeShade(5, 6)
+    TK.STAMP("Old oak", "..x..")
+    BROADTREE(4, 5, leaf, 2, 9, 0.05)
+    TreeShade(4, 5)
+    TK.STAMP("Lime tree", ".xx.")
+    BROADTREE(4, 5, grass, 5, 8, 0.02)
+    TreeShade(4, 5)
+    TK.STAMP("Beech", ".xx.")
+    BROADTREE(4, 5, blossom, 4, 8, 0.12)
+    TreeShade(4, 5)
+    TK.STAMP("Cherry tree", ".xx.")
+    BROADTREE(4, 5, blossom, 11, 8, 0.12)
+    TreeShade(4, 5)
+    TK.STAMP("Cherry tree, wide", ".xx.")
+    BROADTREE(4, 5, leaf, 6, 8, 0.04)
+    Dabs(31, 28, 26, 24, 26, 3, [".4.", "454", ".42"], TK.LEGEND(blossom))
+    TreeShade(4, 5)
+    TK.STAMP("Apple tree in bloom", ".xx.")
+    BROADTREE(3, 4, leaf, 9, 7, 0.05)
+    Dabs(24, 20, 17, 16, 9, 6, [".33.", "3543", "3332", ".21."], TK.LEGEND(red))
+    TK.SHADOW(26, 58, 16, 4.6)
+    TK.STAMP("Apple tree", ".x.")
+    Birch(3)
+    TK.STAMP("Birch", ".x.")
+    Poplar(2)
+    TK.STAMP("Poplar", "xx")
+    Fir(3, 5, 5, 0)
+    TK.STAMP("Fir", ".x.")
+    Fir(4, 6, 6, 3)
+    TK.STAMP("Tall fir", ".xx.")
+    Willow
+    TK.STAMP("Willow", "..x..")
+    BareTree
+    TK.STAMP("Hollow tree", ".x.")
+    Sapling(leaf)
+    TK.STAMP("Sapling", ". x")
+    Sapling(blossom)
+    TK.STAMP("Cherry sapling", ". x")
+    Stump
+    TK.STAMP("Stump", "xx xx")
+    FallenTrunk
+    TK.STAMP("Fallen trunk", ".... xxxx")
+    TK.PLACESTAMPS("Trees")
+ENDSUB
+
+EXPORT SUB PLANTS()
+    BushOf(1, 1, leaf, 2, leaf, 0)
+    TK.STAMP("Bush", "x")
+    BushOf(2, 2, leaf, 5, leaf, 0)
+    TK.STAMP("Large bush", "xx xx")
+    BushOf(2, 2, leaf, 7, pink, 9)
+    TK.STAMP("Rose bush", "xx xx")
+    BushOf(1, 1, leaf, 3, red, 4)
+    TK.STAMP("Berry bush", "x")
+    BushOf(2, 1, grass, 3, gold, 6)
+    TK.STAMP("Broom bush", "xx")
+    BushOf(3, 2, leaf, 4, violet, 13)
+    TK.STAMP("Lilac", "xxx xxx")
+    Flowers
+    Smalls
+    Crops
+    ByTheWater
+    TK.PLACESTAMPS("Plants")
+ENDSUB

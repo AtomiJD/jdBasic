@@ -1,0 +1,117 @@
+' Checks the texts and scenes of Three Bunnies: both languages hold the same
+' ids, every id that data uses exists, every letter is in the font, every label
+' and scene is there.
+'   jdBasic tools/bunnies/check_texts.jdb        (from the repository root)
+OPTION "EXPLICIT"
+DIM folder$ AS STRING = "wasm/programs/bunnies/"
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+FUNC Read(name$)
+    RETURN JSON.PARSE(TXTREADER$(folder$ + name$ + ".json"))
+ENDFUNC
+
+SUB Check(what$, bad)
+    IF LEN(bad) = 0 THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL "; what$; ": "; bad
+    ENDIF
+ENDSUB
+
+DIM de = Read("text_de")
+DIM en = Read("text_en")
+DIM font = Read("data_font")
+DIM needed = []
+DIM bad_steps = []
+DIM scenes = Read("data_scenes")
+DIM k$ = ""
+DIM one = NONE
+
+SUB NeedAll(before$, ids)
+    DIM id$ = ""
+    FOR EACH id$ IN ids
+        PUSH(needed, before$ + id$)
+    NEXT id$
+ENDSUB
+
+SUB Steps(where$, list_of)
+    DIM s$ = ""
+    FOR EACH s$ IN list_of
+        DIM cut = INSTR(s$, " then ")
+        IF LEFT$(s$, 3) = "if " THEN s$ = MID$(s$, cut + 6)
+        DIM w = SPLIT(s$, " ")
+        DIM o$ = ""
+        SWITCH w[0]
+            CASE "say"
+                PUSH(needed, w[3])
+                PUSH(needed, "name." + w[1])
+            CASE "tell"
+                PUSH(needed, w[1])
+            CASE "ask"
+                FOR EACH o$ IN DROP(1, w)
+                    PUSH(needed, LEFT$(o$, INSTR(o$, ">")))
+                    IF FIND_IN_ARRAY(list_of, ":" + MID$(o$, INSTR(o$, ">") + 1)) < 0 THEN PUSH(bad_steps, where$ + ": " + s$)
+                NEXT o$
+            CASE "goto"
+                IF FIND_IN_ARRAY(list_of, ":" + w[1]) < 0 THEN PUSH(bad_steps, where$ + ": " + s$)
+            CASE "scene"
+                IF NOT MAP.EXISTS(scenes, w[1]) THEN PUSH(bad_steps, where$ + ": " + s$)
+            CASE "give", "take"
+                IF NOT MAP.EXISTS(Read("data_items"), w[1]) THEN PUSH(bad_steps, where$ + ": " + s$)
+            CASE "quest"
+                IF NOT MAP.EXISTS(Read("data_quests"), w[1]) THEN PUSH(bad_steps, where$ + ": " + s$)
+        ENDSWITCH
+    NEXT s$
+ENDSUB
+
+FOR EACH k$ IN MAP.KEYS(scenes)
+    Steps(k$, scenes{k$})
+NEXT k$
+DIM talks = Read("data_talk")
+FOR EACH k$ IN MAP.KEYS(talks)
+    FOR EACH one IN talks{k$}
+        Steps(k$, one{"do"})
+    NEXT one
+NEXT k$
+DIM quests = Read("data_quests")
+FOR EACH k$ IN MAP.KEYS(quests)
+    PUSH(needed, "quest." + k$)
+    FOR EACH one IN quests{k$}{"steps"}
+        PUSH(needed, "quest." + k$ + "." + one{"id"})
+    NEXT one
+NEXT k$
+NeedAll("item.", MAP.KEYS(Read("data_items")))
+NeedAll("about.", MAP.KEYS(Read("data_items")))
+NeedAll("skill.", MAP.KEYS(Read("data_skills"){"skills"}))
+NeedAll("what.", MAP.KEYS(Read("data_skills"){"skills"}))
+NeedAll("name.", MAP.KEYS(Read("data_foes")))
+NeedAll("name.", MAP.KEYS(Read("data_heroes")))
+NeedAll("state.", MAP.KEYS(Read("data_rules"){"states"}))
+NeedAll("trait.", MAP.KEYS(Read("data_rules"){"traits"}))
+FOR EACH one IN MAP.VALUES(Read("data_foes"))
+    NeedAll("move.", SELECT(LAMBDA mv -> mv{"id"}, one{"moves"}))
+NEXT one
+FOR EACH one IN MAP.VALUES(Read("data_world"){"places"})
+    PUSH(needed, one{"text"})
+NEXT one
+FOR EACH one IN Read("data_world"){"triggers"}
+    IF NOT MAP.EXISTS(scenes, one{"scene"}) THEN PUSH(bad_steps, "trigger " + one{"scene"})
+NEXT one
+FOR EACH k$ IN FILE.LIST(folder$ + "map_*.json")
+    FOR EACH one IN JSON.PARSE(TXTREADER$(folder$ + PATH.BASENAME$(k$))){"objects"} ?? []
+        IF MAP.EXISTS(one{"props"} ?? {}, "text") THEN PUSH(needed, one{"props"}{"text"})
+    NEXT one
+NEXT k$
+
+Check("German has what English has", FILTER(LAMBDA id$ -> NOT MAP.EXISTS(de, id$), MAP.KEYS(en)))
+Check("English has what German has", FILTER(LAMBDA id$ -> NOT MAP.EXISTS(en, id$), MAP.KEYS(de)))
+Check("every text is there", FILTER(LAMBDA id$ -> NOT MAP.EXISTS(en, id$), UNIQUE(needed)))
+Check("every step leads somewhere", bad_steps)
+DIM letters = UNIQUE(-(JOIN(MAP.VALUES(de), "") + JOIN(MAP.VALUES(en), "")))
+Check("every letter can be drawn", FILTER(LAMBDA c$ -> INSTR("|{}", c$) < 0 ANDALSO NOT MAP.EXISTS(font, c$), letters))
+Check("stars come in pairs", FILTER(LAMBDA t$ -> (LEN(t$) - LEN(REPLACE$(t$, "*", ""))) MOD 2 = 1, APPEND(MAP.VALUES(de), MAP.VALUES(en))))
+PRINT MAP.SIZE(de); " texts in each language"
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

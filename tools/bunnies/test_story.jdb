@@ -1,0 +1,248 @@
+' Plays chapter 1 of Three Bunnies from the title to the end without a player.
+' It goes only where a way on foot leads, so it checks the maps too.
+'   jdBasic tools/bunnies/test_story.jdb [folder with own files] [folder for pictures]
+OPTION "EXPLICIT"
+IMPORT BUNNY_CORE
+IMPORT BUNNY_RULES
+IMPORT BUNNY_WORLD
+IMPORT BUNNY_PLAY
+IMPORT BUNNY_GAME
+IMPORT BUNNY_MENU
+
+DIM args = OS.ARGS()
+DIM own$ AS STRING = "tmp/bunnies/none/"
+DIM shots$ AS STRING = ""
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM shot_n AS INTEGER = 0
+IF LEN(args) > 1 THEN own$ = args[1]
+IF LEN(args) > 2 THEN shots$ = args[2]
+
+SUB Check(what$, ok)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL "; what$
+    ENDIF
+ENDSUB
+
+SUB Frames(n)
+    DIM k = 0
+    FOR k = 1 TO n
+        BUNNY_GAME.GAMEFRAME()
+    NEXT k
+ENDSUB
+
+SUB Shot(name$)
+    IF shots$ = "" THEN EXITSUB
+    shot_n = shot_n + 1
+    BUNNY_CORE.SNAP(shots$ + "story_" + RIGHT$("0" + STR$(shot_n), 2) + "_" + name$ + ".png")
+ENDSUB
+
+' The free cell nearest to x, y that can be reached on foot, as [x, y, distance].
+FUNC WayTo(x, y)
+    DIM p = BUNNY_WORLD.PLAYER
+    DIM start = [INT(p{"x"} / 16), INT(p{"y"} / 16)]
+    DIM seen = {}
+    DIM todo = [start]
+    DIM at = 0
+    DIM best = [p{"x"}, p{"y"}, 1E9]
+    DIM d = NONE
+    seen{STR$(start[0]) + "," + STR$(start[1])} = 1
+    DO WHILE at < LEN(todo)
+        DIM c = todo[at]
+        at = at + 1
+        DIM cx = c[0] * 16 + 8
+        DIM cy = c[1] * 16 + 13
+        DIM far = SQR((cx - x) ^ 2 + (cy - y) ^ 2)
+        IF far < best[2] ANDALSO far > 9 THEN best = [cx, cy, far]
+        FOR EACH d IN [[1, 0], [-1, 0], [0, 1], [0, -1]]
+            DIM key$ = STR$(c[0] + d[0]) + "," + STR$(c[1] + d[1])
+            IF NOT MAP.EXISTS(seen, key$) THEN
+                seen{key$} = 1
+                IF NOT BUNNY_WORLD.STUCK((c[0] + d[0]) * 16 + 8, (c[1] + d[1]) * 16 + 13) THEN PUSH(todo, [c[0] + d[0], c[1] + d[1]])
+            ENDIF
+        NEXT d
+    LOOP
+    RETURN best
+ENDFUNC
+
+FUNC StandAt(name$, near) AS BOOLEAN
+    DIM a = BUNNY_WORLD.ACTOR(name$)
+    DIM o = BUNNY_WORLD.MAPOBJECT(name$)
+    DIM x = 0
+    DIM y = 0
+    IF NOT ISNONE(a) THEN
+        x = a{"x"}
+        y = a{"y"}
+    ELSEIF NOT ISNONE(o) THEN
+        x = o{"x"} + (o{"w"} ?? 0) / 2
+        y = o{"y"} + (o{"h"} ?? 0) / 2
+    ELSE
+        Check(name$ + " is on the map", FALSE)
+        RETURN FALSE
+    ENDIF
+    DIM w = WayTo(x, y)
+    Check("a way leads to " + name$ + " (" + STR$(INT(w[2])) + " pixels away)", w[2] <= near)
+    DIM dx = x - w[0]
+    DIM dy = y - w[1]
+    BUNNY_WORLD.PUTPARTY(w[0], w[1], IIF(ABS(dx) > ABS(dy), IIF(dx < 0, "left", "right"), IIF(dy < 0, "up", "down")))
+    RETURN w[2] <= near
+ENDFUNC
+
+SUB Visit(name$)
+    IF NOT StandAt(name$, 34) THEN EXITSUB
+    BUNNY_WORLD.FROZEN = TRUE
+    DIM near = BUNNY_WORLD.NEARBY()
+    BUNNY_WORLD.FROZEN = FALSE
+    Check(name$ + " can be spoken to", NOT ISNONE(near) ANDALSO (near ?? {"name": ""}){"name"} = name$)
+    IF NOT ISNONE(near) THEN BUNNY_GAME.USETHIS(near)
+    Frames(3)
+ENDSUB
+
+SUB Through(door$)
+    DIM o = BUNNY_WORLD.MAPOBJECT(door$)
+    IF ISNONE(o) THEN
+        Check(door$ + " is on the map", FALSE)
+        EXITSUB
+    ENDIF
+    DIM ok = StandAt(door$, 30)
+    DIM p = o{"props"}
+    Check(door$ + " is open", ((p{"lock"} ?? "") = "" ORELSE BUNNY_RULES.AMOUNT(p{"lock"} ?? "carrot") > 0) ANDALSO BUNNY_RULES.HOLDS(p{"need"} ?? ""))
+    BUNNY_GAME.HOOKDOOR([p{"map"}, p{"to"}])
+    Check(door$ + " leads to a place", NOT ISNONE(BUNNY_WORLD.MAPOBJECT(p{"to"})))
+    Frames(4)
+ENDSUB
+
+' The door in the room the player is in that leads to a place.
+SUB ThroughTo(goal$)
+    DIM o = NONE
+    FOR EACH o IN BUNNY_WORLD.ALLOBJECTS()
+        IF (o{"props"}{"type"} ?? "") = "door" THEN
+            IF o{"props"}{"to"} = goal$ THEN
+                Through(o{"name"})
+                EXITSUB
+            ENDIF
+        ENDIF
+    NEXT o
+    Check("a door leads to " + goal$, FALSE)
+ENDSUB
+
+FUNC Holds(text$) AS BOOLEAN
+    RETURN BUNNY_RULES.HOLDS(text$)
+ENDFUNC
+
+BUNNY_CORE.FAST = TRUE
+BUNNY_PLAY.AUTO = TRUE
+BUNNY_PLAY.AUTO_PICKS = ["office.help", "hasi.kind", "miller.law", "field.lure", "baker.yes", "scare.play", "buy:flour", "buy:honey"]
+RANDOMSEED(11)
+TRY
+BUNNY_GAME.PREPARE("wasm/programs/bunnies/", own$, "test")
+BUNNY_MENU.SETTINGS{"language"} = "en"
+BUNNY_MENU.USESETTINGS()
+BUNNY_GAME.SHOWTITLE()
+Frames(2)
+BUNNY_GAME.BEGINNEW()
+Frames(5)
+Shot("loft")
+Check("the main quest runs", Holds("quest.main=active"))
+ThroughTo("door_loft")
+Frames(20)
+Shot("vale")
+Visit("mayor")
+Check("on to the office", Holds("step.main=office"))
+Visit("farmer")
+Visit("farmer")
+Check("the blobs are gone and paid for", Holds("quest.blobbs=done"))
+Visit("granny")
+DIM k = 0
+FOR k = 1 TO 5
+    Visit("chick" + STR$(k))
+NEXT k
+DIM w_ok = StandAt("area_nest", 60)
+Frames(6)
+Check("five chicks are home", Holds("flag.chicks_home>=5"))
+Visit("granny")
+Check("granny is happy", Holds("quest.chicks=done"))
+Visit("baker")
+Visit("scarecrow")
+Check("the hidden quest is solved", Holds("quest.song=done"))
+Shot("scarecrow")
+Through("door_office")
+Shot("office")
+Visit("moehrchen")
+Check("the accountant joins", Holds("with.moehrchen & quest.paper=done"))
+ThroughTo("door_office")
+Through("door_shop")
+Shot("shop")
+Visit("hasi")
+Check("the princess joins", Holds("with.hasi"))
+Visit("keeper")
+Check("flour and honey are bought", Holds("item.flour & item.honey"))
+ThroughTo("door_shop")
+Visit("baker")
+Check("the errand is done", Holds("quest.errand=done"))
+Visit("miller")
+Check("the key is there", Holds("item.key_mill"))
+DIM h = NONE
+FOR EACH h IN BUNNY_RULES.S{"party"}
+    PRINT h{"id"}; " level "; h{"level"}; ", xp "; h{"xp"}
+NEXT h
+' What battles on the way would have given.
+DIM met = BUNNY_RULES.EFFECT("xp 60")
+met = BUNNY_RULES.EFFECT("give bread 4")
+BUNNY_MENU.SAVEGAME(3)
+Check("a saved game can be read", NOT ISNONE(BUNNY_MENU.SAVED(3)))
+BUNNY_GAME.BEGINSAVED(BUNNY_MENU.SAVED(3))
+Check("three are in the party after loading", LEN(BUNNY_RULES.S{"party"}) = 3)
+Through("door_mill")
+Shot("mill")
+ThroughTo("in_cellar1")
+Shot("cellar")
+Check("the cellar is seen", Holds("flag.saw_cellar"))
+ThroughTo("in_cellar2")
+Shot("plates")
+' The crates are pushed by the check of the maps; here they are put in place.
+DIM one = NONE
+FOR k = 1 TO 3
+    DIM crate = BUNNY_WORLD.ACTOR("push" + STR$(k))
+    DIM plate = BUNNY_WORLD.MAPOBJECT("plate" + STR$(k))
+    IF NOT ISNONE(crate) ANDALSO NOT ISNONE(plate) THEN
+        crate{"x"} = plate{"x"} + (plate{"w"} ?? 0) / 2
+        crate{"y"} = plate{"y"} + (plate{"h"} ?? 0)
+    ENDIF
+NEXT k
+Frames(4)
+Check("the plates open the door", Holds("flag.plates_done"))
+FOR EACH h IN BUNNY_RULES.S{"party"}
+    BUNNY_RULES.RESTORE(h)
+NEXT h
+ThroughTo("in_cellar3")
+Shot("king_room")
+DIM tries = 0
+DO WHILE NOT Holds("beaten.king") ANDALSO tries < 4
+    tries = tries + 1
+    IF tries > 1 THEN
+        ' A lost fight ends in the loft.
+        Through("door_mill")
+        ThroughTo("in_cellar1")
+        ThroughTo("in_cellar2")
+        ThroughTo("in_cellar3")
+    ENDIF
+    w_ok = StandAt("area_king", 90)
+    Frames(3)
+    BUNNY_PLAY.LOST = FALSE
+LOOP
+Check("the king is beaten, tries: " + STR$(tries), Holds("beaten.king"))
+Check("the vale is saved", Holds("flag.vale_saved & quest.main=done"))
+Check("the colours are back", Holds("flag.clear_grey_mill & flag.clear_grey_meadow"))
+Frames(20)
+Shot("saved")
+CATCH
+    failed = failed + 1
+    PRINT "FAIL stopped: "; ERRMSG$; " at "; STACK$
+ENDTRY
+GFX.CLOSE
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

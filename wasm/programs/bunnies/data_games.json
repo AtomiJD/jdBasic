@@ -1,0 +1,2 @@
+{"receipts":{"kind":"sort","title":"game.receipts","bins":["bin.income","bin.expense","bin.nonsense"],"cards":[["card.eggs",0],["card.flour",1],["card.roof",1],["card.fish",2],["card.honeycake",0],["card.crown",2],["card.carrots",0],["card.string",1]]},
+"song":{"kind":"notes","title":"game.song","notes":4,"answer":[0,1,1,3]}}

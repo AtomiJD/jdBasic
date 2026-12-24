@@ -123,6 +123,8 @@ if [ -d wasm/programs ]; then
         [ -f "$d" ] && EMBED="$EMBED --embed-file $d@/$(basename "$d")"
     done
     for d in wasm/programs/*/*.jdb wasm/programs/*/*.png wasm/programs/*/*.json; do
+        # The page loads the game when it is wanted (wasm/js/packs.js).
+        case "$d" in wasm/programs/bunnies/*) continue;; esac
         [ -f "$d" ] && EMBED="$EMBED --embed-file $d@/$(basename "$(dirname "$d")")/$(basename "$d")"
     done
 fi

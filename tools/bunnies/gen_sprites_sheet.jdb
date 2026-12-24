@@ -1,0 +1,128 @@
+' The presentation picture of the three heroines, from their finished files:
+' the old figure, standing, battle, portraits, and below them two walks.
+'   jdBasic tools/bunnies/gen_sprites_sheet.jdb [folder] [old pictures] [out]
+' Run from the root of the worktree. Colours are kept as one number a pixel.
+OPTION "EXPLICIT"
+IMPORT COLORS
+IMPORT IMG
+
+CONST WIDE = 1600
+CONST HIGH = 1000
+' The n-th word of the command line, or what to take without it.
+FUNC Word$(n, other$)
+    DIM given AS ARRAY = OS.ARGS()
+    IF LEN(given) > n THEN RETURN given[n]
+    RETURN other$
+ENDFUNC
+DIM folder$ AS STRING = Word$(1, "wasm/programs/bunnies")
+DIM old$ AS STRING = Word$(2, "fluppi/sprites")
+DIM out$ AS STRING = Word$(3, "tmp/bunnies/heroes_sheet.png")
+
+FUNC Packed(ramp$, tone) AS DOUBLE
+    DIM six AS ARRAY = COLORS.RAMP(ramp$)
+    DIM c AS ARRAY = six[tone]
+    RETURN (c[0] * 256 + c[1]) * 256 + c[2]
+ENDFUNC
+
+DIM meadow AS DOUBLE = Packed("grass", 3)
+DIM paper AS ARRAY = ZEROS(WIDE * HIGH) + meadow
+
+SUB Fill(x, y, w, h, colour)
+    DIM px AS INTEGER
+    DIM py AS INTEGER
+    FOR py = y TO y + h - 1
+        FOR px = x TO x + w - 1
+            paper[py * WIDE + px] = colour
+        NEXT px
+    NEXT py
+ENDSUB
+
+' A frame of a sheet with its upper left corner at x, y; clear pixels stay out.
+SUB Put(sheet, sx, sy, side, x, y, zoom)
+    DIM w AS INTEGER = sheet{"width"}
+    DIM px AS ARRAY = sheet{"pixels"}
+    DIM r AS INTEGER
+    DIM c AS INTEGER
+    FOR r = 0 TO side - 1
+        FOR c = 0 TO side - 1
+            DIM k AS INTEGER = ((sy + r) * w + sx + c) * 4
+            IF px[k + 3] > 127 THEN Fill(x + c * zoom, y + r * zoom, zoom, zoom, (px[k] * 256 + px[k + 1]) * 256 + px[k + 2])
+        NEXT c
+    NEXT r
+ENDSUB
+
+SUB Shadow(cx, y, half, zoom)
+    DIM c AS INTEGER
+    DIM r AS INTEGER
+    FOR r = -2 TO 2
+        FOR c = -half - 1 TO half
+            IF (c + 0.5) ^ 2 / (half * half) + r * r / 6 < 1 THEN Fill(cx + c * zoom, y + r * zoom, zoom, zoom, Packed("grass", 1))
+        NEXT c
+    NEXT r
+ENDSUB
+
+SUB Figure(sheet, k, side, x, y, zoom)
+    Shadow(x + INT(side * zoom / 2) + zoom, y + (side - 4) * zoom, INT(side / 4), zoom)
+    Put(sheet, k * side, 0, side, x, y, zoom)
+ENDSUB
+
+' The same number between 0 and 1 for the same k every time.
+FUNC Grain(k) AS DOUBLE
+    DIM v AS DOUBLE = SIN(k * 12.9898) * 43758.5453
+    RETURN v - FLOOR(v)
+ENDFUNC
+
+SUB Tufts()
+    DIM k AS INTEGER
+    FOR k = 1 TO 900
+        DIM x AS INTEGER = INT(Grain(k) * (WIDE / 2 - 8)) * 2
+        DIM y AS INTEGER = INT(Grain(k + 5000) * (HIGH / 2 - 8)) * 2
+        Fill(x, y + 2, 2, 4, Packed("grass", 2))
+        Fill(x + 4, y, 2, 6, Packed("grass", IIF(k MOD 3 = 0, 4, 2)))
+        Fill(x + 8, y + 2, 2, 4, Packed("grass", 2))
+        IF k MOD 30 = 0 THEN
+            Fill(x + 2, y - 2 + 4, 6, 2, Packed("snow", 5))
+            Fill(x + 4, y, 2, 6, Packed("snow", 5))
+            Fill(x + 4, y + 2, 2, 2, Packed("gold", 3))
+        ENDIF
+    NEXT k
+ENDSUB
+
+SUB Framed(sheet, k, x, y)
+    Fill(x - 8, y - 6, 208, 204, Packed("wood", 0))
+    Fill(x - 6, y - 4, 204, 200, Packed("wood", 3))
+    Fill(x - 2, y, 196, 192, Packed("wood", 1))
+    Fill(x, y, 192, 192, Packed("plaster", 4))
+    Put(sheet, k * 64, 0, 64, x, y, 3)
+ENDSUB
+
+DIM who$ AS STRING
+DIM k AS INTEGER
+DIM y0 AS INTEGER = 12
+Tufts()
+FOR EACH who$ IN ["hasi", "moehrchen", "vally"]
+    DIM old AS MAP = IMG.TOCHANNELS(IMG.READPNG(old$ + "/" + who$ + ".png"), 4)
+    DIM walk AS MAP = IMG.READPNG(folder$ + "/hero_" + who$ + "_walk.png")
+    DIM battle AS MAP = IMG.READPNG(folder$ + "/hero_" + who$ + "_battle.png")
+    DIM portrait AS MAP = IMG.READPNG(folder$ + "/face_" + who$ + ".png")
+    Put(old, 0, 0, 64, 16, y0 + 60, 2)
+    ' Standing: down, left, right, up.
+    FOR k = 0 TO 3
+        Figure(walk, [0, 4, 6, 2][k], 48, 156 + k * 186, y0, 4)
+    NEXT k
+    Figure(battle, 0, 64, 916, y0, 3)
+    Framed(portrait, 0, 1150, y0 + 4)
+    Framed(portrait, 1, 1374, y0 + 4)
+    FOR k = 0 TO 5
+        Figure(walk, 8 + k, 48, 160 + k * 96, y0 + 212, 2)
+        Figure(walk, 26 + k, 48, 760 + k * 96, y0 + 212, 2)
+    NEXT k
+    ' The true size of the pixels, for judging the silhouettes.
+    Figure(walk, 0, 48, 1376, y0 + 250, 1)
+    Figure(walk, 6, 48, 1424, y0 + 250, 1)
+    Figure(battle, 0, 64, 1486, y0 + 234, 1)
+    y0 = y0 + 326
+NEXT who$
+DIM rgb AS ARRAY = FLATTEN(TRANSPOSE([INT(paper / 65536), INT(paper / 256) MOD 256, paper MOD 256]))
+IMG.WRITEPNG(IMG.FROMPIXELS(WIDE, HIGH, 3, rgb), out$, {"filter": "none"})
+PRINT out$

@@ -1,0 +1,373 @@
+' Draws the animals of the vale, 32 x 32, feet on row 27.
+'   jdBasic tools/bunnies/gen_sprites_animals.jdb look <ids> [zoom] [per row] [picture]
+'   jdBasic tools/bunnies/gen_sprites_animals.jdb make <ids> [folder]
+' Run from the root of the worktree.
+OPTION "EXPLICIT"
+IMPORT SPRITE_KIT
+IMPORT SPR
+
+CONST GROUND = 27
+CONST BODY = 0
+CONST CLOTHES = 1
+CONST FACE = 2
+CONST GEAR = 3
+
+DIM speeds AS MAP = {"chick": [5, 9, 9], "cat": [3, 8, 6], "butterfly": [6, 10, 8], "bird": [4, 9, 9], "frog": [5, 9, 8]}
+
+SUB Chick(clip$, f)
+    DIM up AS DOUBLE = 0
+    DIM wide_by AS DOUBLE = 0
+    DIM peck AS BOOLEAN = FALSE
+    DIM wings AS DOUBLE = 0
+    DIM side AS DOUBLE = 0
+    DIM open_beak AS BOOLEAN = FALSE
+    IF clip$ = "idle" THEN
+        wide_by = [0, 0.3, 0.6, 0.6, 0.3, 0][f]
+        side = [0, 0, 0, 1, 1, 1][f]
+    ELSEIF clip$ = "move" THEN
+        up = [0, 3, 5, 3, 0, 0][f]
+        wide_by = [0.8, -0.5, -0.6, -0.3, 1, 0.5][f]
+        wings = [0, 3, 5, 3, 1, 0][f]
+    ELSE
+        peck = (f = 1 ORELSE f = 3)
+        open_beak = (f >= 4)
+        wings = [0, 1, 0, 1, 5, 3][f]
+        up = [0, 0, 0, 0, 2, 0][f]
+    ENDIF
+    DIM cy AS DOUBLE = GROUND - 9 - up + wide_by * 0.6 + IIF(peck, 1, 0)
+    DIM j AS INTEGER
+    ' feet with toes
+    FOR j = 0 TO 1
+        SPR.ART(BODY, 11 + j * 6, GROUND - 2 - INT(up * 0.8), IIF(up > 1, [".o.", ".g.", "ogo"], [".O.", ".g.", "ggg"]))
+    NEXT j
+    DIM body_mask AS ARRAY = SPR.OV(15.5, cy, 8.3 + wide_by, 7.9 - wide_by * 0.6)
+    ' tail tuft and body
+    SPR.ADD(BODY, SPR.ANYOF([body_mask, SPR.OV(8.4, cy + 2, 2.4, 2)]), "gold", 3, 2)
+    SPR.OVER(BODY, SPR.OV(14, cy - 3.4, 4.4, 2.6), "gold", 4)
+    SPR.OVER(BODY, SPR.OV(16, cy + 6, 5, 2), "gold", 2)
+    ' three hairs, one bit of egg shell on them
+    SPR.ART(CLOTHES, 12 + side, INT(cy - 11.4 + IIF(peck, 1, 0)), ["..E...E.", ".EwE.EwE", "EwwwEwwE", "EwwwwwfE", "EfwwwffE", ".EffffE."])
+    SPR.DOT(CLOTHES, 15 + side, INT(cy - 8.4), "teal", 3)
+    ' wings
+    SPR.ADD(CLOTHES, SPR.LI([[9, cy - 0.5, 2], [6.4 - wings * 0.4, cy + 3 - wings, 2.2]]), "gold", 3, 1, 1)
+    SPR.ADD(CLOTHES, SPR.LI([[22, cy - 0.5, 2], [24.6 + wings * 0.4, cy + 3 - wings, 2.2]]), "gold", 2, 1, 1)
+    ' face
+    DIM fy AS INTEGER = INT(cy - 3 + IIF(peck, 3, 0))
+    IF clip$ = "idle" ANDALSO f = 4 THEN
+        SPR.ART(FACE, 11 + side, fy + 1, ["kk.....kk"])
+    ELSE
+        SPR.ART(FACE, 11 + side, fy - 1, ["kk.....kk", "kn.....kn", "kk.....kk"])
+    ENDIF
+    SPR.ART(FACE, 10 + side, fy + 3, ["pp.......pp"])
+    IF open_beak THEN
+        SPR.ART(FACE, 13 + side, fy + 1, [".ogo.", "ogggo", ".NRN.", ".oOo."])
+        SPR.ART(GEAR, 26, 4 + (f MOD 2), ["..k", ".kk", ".k.", "kk.", "kk."])
+    ELSE
+        SPR.ART(FACE, 13 + side, fy + 2, ["OgggO", ".OOO."])
+    ENDIF
+    ' grains on the ground
+    IF clip$ = "special" ANDALSO f < 4 THEN
+        SPR.DOT(GEAR, 15, GROUND, "mustard", 5, 2, 1)
+        IF f < 3 THEN SPR.DOT(GEAR, 21, GROUND, "mustard", 4)
+        IF f < 1 THEN SPR.DOT(GEAR, 10, GROUND, "mustard", 4)
+    ENDIF
+ENDSUB
+
+' Mousetail, a ginger tom: curled up in idle, one eye now and then.
+SUB Cat(clip$, f)
+    IF clip$ = "idle" THEN
+        CatCurled([0, 0.4, 0.8, 0.8, 0.4, 0][f], f, FALSE)
+    ELSEIF clip$ = "move" THEN
+        CatWalking(f)
+    ELSE
+        IF f = 0 ORELSE f = 5 THEN
+            CatCurled(0, 0, TRUE)
+        ELSE
+            CatStretch(f)
+        ENDIF
+    ENDIF
+ENDSUB
+
+SUB CatStripes(xs AS ARRAY, y0, y1, bend)
+    DIM x AS DOUBLE
+    FOR EACH x IN xs
+        SPR.OVER(BODY, SPR.LI([[x, y0, 0.9], [x + bend, y1, 0.7]]), "pumpkin", 1)
+    NEXT x
+ENDSUB
+
+SUB CatHead(x, y, eyes$)
+    ' ears first, the head over them
+    SPR.ADD(BODY, SPR.SH([[x - 6, y - 1], [x - 5.6, y - 8], [x - 0.6, y - 4]]), "pumpkin", 3, 0)
+    SPR.ADD(BODY, SPR.SH([[x + 6.4, y - 1], [x + 6, y - 8], [x + 1, y - 4]]), "pumpkin", 3, 0)
+    SPR.DOT(BODY, INT(x - 4.5), INT(y - 5), "pink", 3, 1, 2)
+    SPR.DOT(BODY, INT(x + 4), INT(y - 5), "pink", 3, 1, 2)
+    SPR.ADD(BODY, SPR.OV(x, y, 7.2, 5.6), "pumpkin", 4, 1)
+    CatStripes([x - 2, x, x + 2], y - 5, y - 3, 0)
+    SPR.OVER(BODY, SPR.OV(x, y + 3, 3.8, 2.6), "cream", 5)
+    DIM ex AS INTEGER = INT(x - 4.5)
+    DIM ey AS INTEGER = INT(y - 1)
+    IF eyes$ = "shut" THEN SPR.ART(FACE, ex, ey, ["k.k...k.k", ".k.....k."])
+    IF eyes$ = "one" THEN SPR.ART(FACE, ex, ey, ["k.k...tkt", ".k....lkl"])
+    IF eyes$ = "open" THEN SPR.ART(FACE, ex, ey, ["tkt...tkt", "lkl...lkl"])
+    IF eyes$ = "yawn" THEN
+        SPR.ART(FACE, ex, ey - 1, ["k.k...k.k", ".k.....k.", "...ppp...", "..wNNNw..", "...NPN...", "...qqq..."])
+    ELSE
+        SPR.ART(FACE, ex + 2, ey + 1, [".ppp.", "..p..", "e.e.e", ".e.e."])
+    ENDIF
+    SPR.ART(FACE, INT(x - 8.5), ey + 2, ["ff.............ff", "...............", "ff.............ff"])
+ENDSUB
+
+SUB CatCurled(breath, f, wakes AS BOOLEAN)
+    DIM top_y AS DOUBLE = 20.5 - breath
+    SPR.ADD(BODY, SPR.OV(16, (top_y - 6.5 + GROUND + 0.5) / 2, 13, (GROUND + 0.5 - top_y + 6.5) / 2), "pumpkin", 3, 3)
+    CatStripes([13, 17, 21, 25], top_y - 6, top_y - 1, 1.4)
+    ' the tail lies around him; its tip is a white brush that twitches
+    DIM tip AS DOUBLE = IIF(f = 3 ORELSE wakes, 2.4, 0)
+    SPR.ADD(BODY, SPR.LI([[27, 21, 2.2], [24, 25, 2.5], [13, 25.2, 2.4], [8, 24.4 - tip, 1.8]]) * SPR.BX(0, 0, 31, GROUND), "pumpkin", 4, 1)
+    SPR.OVER(BODY, SPR.BX(0, 0, 11, 31), "cream", 5)
+    CatStripes([16, 20, 24], 22, 28, 0)
+    CatHead(10.5, top_y - 1, IIF(wakes, "one", "shut"))
+    ' collar with a bell
+    SPR.ART(CLOTHES, 15, INT(top_y + 3), [".RR", "RgR", ".O."])
+    IF NOT wakes ANDALSO f >= 1 THEN
+        SPR.ART(GEAR, 21 + f, 9 - f, IIF(f < 3, ["ccc", ".c.", "ccc"], ["cccc", "..c.", ".c..", "cccc"]))
+    ENDIF
+ENDSUB
+
+SUB CatWalking(f)
+    DIM j AS INTEGER
+    DIM bob AS DOUBLE = [0, -1, 0, 0, -1, 0][f]
+    DIM lifts AS ARRAY = [[0, 2], [0, 3], [0, 1], [2, 0], [3, 0], [1, 0]][f]
+    DIM sway AS DOUBLE = [-3, -2, 0, 3, 2, 0][f]
+    SPR.ADD(BODY, SPR.LI([[19, 18 + bob, 1.6], [24 + sway * 0.3, 12 + bob, 1.9], [23 + sway, 5 + bob, 2]]), "pumpkin", 3, 1)
+    SPR.OVER(BODY, SPR.BX(0, 0, 31, 7 + bob), "cream", 5)
+    SPR.ADD(BODY, SPR.OV(16, 19 + bob, 7, 6), "pumpkin", 2, 2)
+    FOR j = 0 TO 1
+        SPR.ADD(BODY, SPR.LI([[12.4 + j * 7, 20 + bob, 2.4], [12.4 + j * 7, GROUND - 1.6 - lifts[j], 2.3]]), "pumpkin", 3, 1)
+        SPR.OVER(BODY, SPR.BX(0, GROUND - 3 - lifts[j], 31, 31), "cream", 5)
+    NEXT j
+    SPR.OVER(BODY, SPR.OV(16, 21, 2, 4), "cream", 5)
+    CatHead(15.8, 13.6 + bob, "open")
+    SPR.ART(CLOTHES, 12, 18 + INT(bob), ["RRRRRRRR", "...gO..."])
+ENDSUB
+
+' Front low, back high, a yawn.
+SUB CatStretch(f)
+    DIM s AS DOUBLE = [0, 0, 1, 1, 0][f]
+    DIM j AS INTEGER
+    SPR.ADD(BODY, SPR.LI([[25, 15, 1.8], [28, 9, 1.9], [26 - s * 2, 4, 1.8]]), "pumpkin", 3, 1)
+    SPR.OVER(BODY, SPR.BX(0, 0, 31, 6), "cream", 5)
+    FOR j = 0 TO 1
+        SPR.ADD(BODY, SPR.LI([[21 + j * 4, 19, 2.8], [22 + j * 4, GROUND - 1.5, 2.2]]), "pumpkin", 3, 1)
+        SPR.OVER(BODY, SPR.BX(0, GROUND - 2, 31, 31), "cream", 5)
+    NEXT j
+    SPR.ADD(BODY, SPR.LI([[23, 16 - s, 5], [17, 19, 4.8], [11, 21 + s, 4]]), "pumpkin", 3, 2)
+    CatStripes([16, 19, 22, 25], 11, 17, 1)
+    FOR j = 0 TO 1
+        SPR.ADD(BODY, SPR.LI([[11, 24, 2], [4.4 - s + j * 4, GROUND - 1.6, 1.9]]), "pumpkin", 4, 1)
+        SPR.OVER(BODY, SPR.BX(0, 0, 5.4 - s + j * 4, 31), "cream", 5)
+    NEXT j
+    CatHead(10.6, 17 + s, IIF(f = 1, "one", "yawn"))
+ENDSUB
+
+SUB Butterfly(clip$, f)
+    DIM span AS DOUBLE = 1
+    DIM cy AS DOUBLE = 15
+    DIM k AS INTEGER
+    DIM j AS INTEGER
+    IF clip$ = "idle" THEN
+        span = [1, 0.75, 0.42, 0.25, 0.5, 0.8][f]
+        cy = 15 + [0, 0, 1, 1, 1, 0][f]
+    ELSEIF clip$ = "move" THEN
+        span = [1, 0.5, 0.2, 0.5, 1, 0.8][f]
+        cy = 14 + [-2, 0, 2, 1, -1, -2][f]
+    ELSE
+        span = [0.6, 0.25, 1, 0.5, 1, 0.7][f]
+        cy = 15 + [1, 2, -2, -3, -1, 0][f]
+    ENDIF
+    FOR j = 0 TO 1
+        DIM s AS INTEGER = IIF(j = 0, -1, 1)
+        ' lower wing with a tail, upper wing with an eye
+        SPR.ADD(CLOTHES, SPR.RO([[16, cy + 0.6], [16 + s * 9 * span, cy + 1], [16 + s * 9.4 * span, cy + 5.6], [16 + s * 6 * span, cy + 9.4], [16 + s * 3 * span, cy + 7]]), "pumpkin", IIF(j = 0, 3, 2), 1)
+        SPR.OVER(CLOTHES, SPR.OV(16 + s * 6 * span, cy + 5, 1.9 * span + 0.3, 1.8), "blue", 4)
+        SPR.ADD(CLOTHES, SPR.RO([[16, cy + 1], [16 + s * 4 * span, cy - 6], [16 + s * 11 * span, cy - 9], [16 + s * 13.6 * span, cy - 5], [16 + s * 10 * span, cy + 1.4]]), "mustard", IIF(j = 0, 4, 3), 1)
+        SPR.OVER(CLOTHES, SPR.LI([[16 + s * 9 * span, cy - 9.4, 1], [16 + s * 12.6 * span, cy - 6, 1.2], [16 + s * 10 * span, cy + 0.6, 0.8]]), "pumpkin", 2)
+        IF span > 0.4 THEN
+            SPR.OVER(CLOTHES, SPR.OV(16 + s * 8 * span, cy - 4, 2 * span, 1.9), "red", 1)
+            SPR.OVER(CLOTHES, SPR.OV(16 + s * 8 * span, cy - 4.4, 0.9, 0.8), "snow", 5)
+            SPR.OVER(CLOTHES, SPR.LI([[16, cy, 0.5], [16 + s * 5 * span, cy - 4, 0.5]]), "mustard", 2)
+            SPR.DOT(CLOTHES, INT(16 + s * 11.6 * span), INT(cy - 5), "snow", 5)
+        ENDIF
+    NEXT j
+    ' furry body, head with a face, curled feelers
+    SPR.ADD(BODY, SPR.LI([[16, cy - 2, 1.9], [16, cy + 2, 1.9], [16, cy + 7, 1.1]]), "wood", 3, 1)
+    SPR.OVER(BODY, SPR.BX(0, cy + 1, 31, cy + 1) + SPR.BX(0, cy + 3, 31, cy + 3), "gold", 3)
+    SPR.ADD(BODY, SPR.OV(16, cy - 3.4, 2.7, 2.5), "wood", 4, 0)
+    SPR.ART(FACE, 14, INT(cy - 4), ["k..k"])
+    SPR.ART(GEAR, 10, INT(cy - 11), ["kk........kk", "k.k......k.k", "...k....k...", "....k..k....", "....k..k...."])
+    ' a trail of gold dust
+    IF clip$ = "special" THEN
+        FOR k = 0 TO 5
+            SPR.DOT(GEAR, 4 + ((k * 7 + f * 3) MOD 24), CLAMP(INT(cy + 6 + ((k * 5 + f * 2) MOD 9)), 1, 30), "gold", 3 + (k MOD 2), 1 + (k + f) MOD 2, 1)
+        NEXT k
+    ENDIF
+ENDSUB
+
+' A robin with a letter bag.
+SUB Bird(clip$, f)
+    DIM up AS DOUBLE = 0
+    DIM tilt AS DOUBLE = 0
+    DIM wing AS DOUBLE = 0
+    DIM sings AS BOOLEAN = FALSE
+    DIM j AS INTEGER
+    IF clip$ = "idle" THEN
+        tilt = [0, 0, 1, 1, 1, 0][f]
+    ELSEIF clip$ = "move" THEN
+        up = [0, 3, 5, 5, 3, 0][f]
+        wing = [1, 7, 3, 8, 4, 0][f]
+    ELSE
+        sings = (f = 1 ORELSE f = 2 ORELSE f = 4)
+        wing = [0, 2, 3, 0, 3, 0][f]
+    ENDIF
+    DIM cy AS DOUBLE = 17.4 - up
+    FOR j = 0 TO 1
+        SPR.ART(BODY, 12 + j * 5, INT(cy + 7), IIF(up > 1, [".U.", "U.U"], [".U.", ".U.", ".U.", "U.U"]))
+    NEXT j
+    ' tail, body, the red breast
+    SPR.ADD(BODY, SPR.SH([[18, cy + 2], [27.4, cy + 4 - wing * 0.2], [27, cy + 7.6 - wing * 0.2], [17, cy + 7]]), "wood", 2, 1)
+    SPR.ADD(BODY, SPR.ANYOF([SPR.OV(15, cy + 1.6, 7.6, 6.6), SPR.OV(14.4 - tilt, cy - 3.6, 6.4, 5.6)]), "wood", 4, 2)
+    SPR.OVER(BODY, SPR.OV(12.6, cy + 1, 5.4, 6), "pumpkin", 3)
+    SPR.OVER(BODY, SPR.OV(12, cy - 0.6, 3.6, 3), "pumpkin", 4)
+    SPR.OVER(BODY, SPR.OV(14, cy + 7.6, 5, 2.2), "cream", 5)
+    FOR j = 0 TO 2
+        SPR.DOT(BODY, 10 + j * 2, INT(cy + 2 + (j MOD 2)), "pumpkin", 2)
+    NEXT j
+    ' wings: folded, or up
+    IF wing > 1 THEN
+        SPR.ADD(CLOTHES, SPR.LI([[20, cy, 2.6], [25, cy + 2 - wing, 2.6], [28, cy + 2 - wing * 1.4, 1.6]]), "wood", 3, 1)
+        SPR.ADD(CLOTHES, SPR.LI([[9, cy, 2.2], [4.6, cy + 2 - wing, 2.2], [2.6, cy + 2 - wing * 1.4, 1.4]]), "wood", 3, 1)
+    ELSE
+        SPR.ADD(CLOTHES, SPR.RO([[17, cy - 1], [22, cy], [25, cy + 5.6], [19, cy + 5.4]]), "wood", 3, 1)
+        SPR.OVER(CLOTHES, SPR.LI([[19, cy + 1.6, 0.5], [23, cy + 4, 0.5]]), "wood", 1)
+        SPR.OVER(CLOTHES, SPR.LI([[18.6, cy + 3.4, 0.5], [22, cy + 5, 0.5]]), "cream", 4)
+    ENDIF
+    ' postman's bag on a strap, a letter looks out
+    SPR.FLAT(CLOTHES, SPR.LI([[19, cy - 1, 0.8], [11, cy + 5, 0.8]]), "blue", 2)
+    SPR.ART(GEAR, 7, INT(cy + 3), ["wrww..", "CCCCCC", "CbbbbC", "CbggbC", "CCCCCC"])
+    ' face
+    DIM hx AS INTEGER = INT(9 - tilt)
+    DIM hy AS INTEGER = INT(cy - 6 + tilt * 0.6)
+    IF (clip$ = "idle" ANDALSO f = 3) ORELSE sings THEN
+        SPR.ART(FACE, hx, hy + 1, ["k.k...k.k", ".k.....k."])
+    ELSE
+        SPR.ART(FACE, hx, hy - 1, ["kk.....kk", "kn.....kn", "kk.....kk"])
+    ENDIF
+    SPR.ART(FACE, hx + 2, hy + 1, IIF(sings, [".ogo.", "oyggo", ".NRN.", ".ogo."], [".ogo.", "oyggo", ".ogo."]))
+    SPR.ART(FACE, INT(13 - tilt), INT(cy - 11), ["W..W", "WW.W", ".WWW"])
+    IF sings THEN SPR.ART(GEAR, IIF(f = 2, 25, 1), 3 + f MOD 2, ["..kk", "..k.", ".kk.", "kkk.", "kk.."])
+ENDSUB
+
+' A frog with a leaf as umbrella hat.
+SUB Frog(clip$, f)
+    DIM up AS DOUBLE = 0
+    DIM flat_by AS DOUBLE = 0
+    DIM bag AS DOUBLE = 0
+    DIM j AS INTEGER
+    IF clip$ = "idle" THEN
+        bag = [0, 1, 2, 2, 1, 0][f]
+    ELSEIF clip$ = "move" THEN
+        up = [0, 0, 3.4, 3.8, 4, 0][f]
+        flat_by = [1, 2, -1.4, -1, 0, 2][f]
+    ELSE
+        bag = [1, 3, 5, 5, 2, 0][f]
+    ENDIF
+    DIM cy AS DOUBLE = GROUND - 7 - up + flat_by
+    ' long hind legs, stretched in the air
+    FOR j = 0 TO 1
+        DIM s AS INTEGER = IIF(j = 0, -1, 1)
+        IF up > 1 THEN
+            SPR.ADD(BODY, SPR.LI([[16 + s * 6, cy + 2, 2.6], [16 + s * 9, cy + 6, 2], [16 + s * 8, cy + 10, 1.6]]), "leaf", 3, 1)
+            SPR.DOT(BODY, INT(16 + s * 9 - 1), INT(cy + 11), "leaf", 5, 3, 1)
+        ELSE
+            SPR.ADD(BODY, SPR.OV(16 + s * 9, cy + 2.4, 4, 4.2 - flat_by * 0.4), "leaf", 3, 1)
+            SPR.ADD(BODY, SPR.LI([[16 + s * 7, GROUND - 1, 1.6], [16 + s * 12.6, GROUND - 1, 1.6]]), "leaf", 4, 0)
+        ENDIF
+    NEXT j
+    SPR.ADD(BODY, SPR.OV(16, cy, 9.6 + flat_by * 0.4, 6.9 - flat_by * 0.6), "leaf", 4, 2)
+    SPR.OVER(BODY, SPR.OV(16, cy + 4.4, 6.4, 4), "gold", 4)
+    ' spots
+    FOR j = 0 TO 3
+        SPR.OVER(BODY, SPR.OV([9, 22.6, 20, 11][j], cy + [-1, 0, -4, -4][j], 1.3, 1), "leaf", 2)
+    NEXT j
+    ' the throat swells
+    IF bag > 0.5 THEN
+        SPR.ADD(BODY, SPR.OV(16, cy + 2.6 + bag * 0.1, 3.4 + bag * 0.7, 1.6 + bag * 0.5) * SPR.BX(0, 0, 31, GROUND), "gold", 4, 1, 2)
+        SPR.OVER(BODY, SPR.OV(14.6, cy + 2.4, 1.6, 0.9), "gold", 5)
+    ENDIF
+    ' small front legs
+    FOR j = 0 TO 1
+        SPR.ADD(BODY, SPR.LI([[11 + j * 10, cy + 3, 1.5], [11 + j * 10, cy + 6 - flat_by, 1.7]]), "leaf", 5, 0, 1)
+    NEXT j
+    ' eyes on top
+    FOR j = 0 TO 1
+        SPR.ADD(BODY, SPR.OV(10.5 + j * 11, cy - 6, 3.7, 3.6), "leaf", 4, 1)
+        IF (clip$ = "idle" ANDALSO f = 4) ORELSE (clip$ = "special" ANDALSO f >= 1 ANDALSO f <= 3) THEN
+            SPR.ART(FACE, 9 + j * 11, INT(cy - 6), ["k..k", ".kk."])
+        ELSE
+            SPR.ART(FACE, 9 + j * 11, INT(cy - 8), [".gg.", "gkkg", "gkwg", ".gg."])
+        ENDIF
+    NEXT j
+    SPR.ART(FACE, 10, INT(cy - 1), IIF(bag > 2.5, [".k.........k", "..kkkkkkkkk."], ["k..........k", ".kk......kk.", "...kkkkkk..."]))
+    SPR.ART(FACE, 8, INT(cy), ["pp............pp"])
+    ' the leaf hat with a drop on it
+    SPR.ADD(CLOTHES, SPR.RO([[7, cy - 9], [15, cy - 13.6], [26, cy - 11], [22, cy - 8.4], [15, cy - 8.2]]), "grass", 4, 1)
+    SPR.OVER(CLOTHES, SPR.LI([[9, cy - 9.4, 0.5], [24, cy - 11, 0.5]]), "grass", 2)
+    SPR.DOT(CLOTHES, 18, INT(cy - 12), "water", 5)
+    ' rings of sound
+    IF clip$ = "special" ANDALSO (f = 2 ORELSE f = 3) THEN SPR.ART(GEAR, 1, INT(cy - 4), ["w............................w", ".w..........................w.", ".w..........................w.", ".w..........................w.", "w............................w"])
+ENDSUB
+
+SUB Draw(id$, clip$, f)
+    SWITCH id$
+        CASE "chick"
+            Chick(clip$, f)
+        CASE "cat"
+            Cat(clip$, f)
+        CASE "butterfly"
+            Butterfly(clip$, f)
+        CASE "bird"
+            Bird(clip$, f)
+        CASE "frog"
+            Frog(clip$, f)
+    ENDSWITCH
+ENDSUB
+
+FUNC Frames(id$) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM f AS INTEGER
+    DIM clip$ AS STRING
+    FOR EACH clip$ IN ["idle", "move", "special"]
+        FOR f = 0 TO 5
+            Draw(id$, clip$, f)
+            PUSH(out, SPR.TAKEN())
+        NEXT f
+    NEXT clip$
+    RETURN out
+ENDFUNC
+
+SPR.OPEN(32, 32)
+SPR.FRESH()
+DIM id$ AS STRING
+DIM shown AS ARRAY = []
+DIM one AS ARRAY
+FOR EACH id$ IN SPLIT(SPR.WORD$(2, "chick,cat,butterfly,bird,frog"), ",")
+    IF SPR.WORD$(1, "") = "make" THEN
+        SPR.FRESH()
+        SPR.SAVE(SPR.WORD$(3, "wasm/programs/bunnies") + "/animal_" + id$ + ".png", 32, ["body", "clothes", "face", "tool"], Frames(id$), [SPR.CLIP("idle", 6, speeds{id$}[0], TRUE), SPR.CLIP("move", 6, speeds{id$}[1], TRUE), SPR.CLIP("special", 6, speeds{id$}[2], TRUE)])
+    ELSE
+        FOR EACH one IN Frames(id$)
+            PUSH(shown, one)
+        NEXT one
+    ENDIF
+NEXT id$
+IF SPR.WORD$(1, "") <> "make" THEN SPR.LOOK(SPR.WORD$(5, "tmp/bunnies/spr_look.png"), shown, 32, 32, VAL(SPR.WORD$(3, "4")), VAL(SPR.WORD$(4, "6")))

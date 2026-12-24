@@ -282,5 +282,28 @@ SPRITE.POS(body, 4, 4)
 Check("and beside it", TILEMAP.COLLIDES(body, "solid"), FALSE)
 GFX.CLOSE
 
+' ---- a second folder for files that can be opened ----
+DIM own_dir$ AS STRING = REPLACE$(MKTEMP$("own"), "\", "/")
+DIM game_dir$ AS STRING = REPLACE$(MKTEMP$("game"), "\", "/")
+IF FILE.EXISTS(own_dir$) THEN KILL own_dir$
+IF FILE.EXISTS(game_dir$) THEN KILL game_dir$
+MKDIR own_dir$
+MKDIR game_dir$
+TXTWRITER own_dir$ + "/both.json", "{""format"": ""jdbasic-tilemap"", ""from"": ""own""}"
+TXTWRITER game_dir$ + "/both.json", "{""format"": ""jdbasic-tilemap"", ""from"": ""game""}"
+TXTWRITER game_dir$ + "/given.json", "{""format"": ""jdbasic-tilemap""}"
+TXTWRITER game_dir$ + "/other.json", "{""format"": ""something else""}"
+Run("DIM old_home$ = home$|DIM old_given$ = given$|home$ = """ + own_dir$ + "/""|given$ = """ + game_dir$ + "/""|set_folders = [home$, given$]|ListMaps")
+Check("own files first, then those given", EVAL("names"), ["both.json", "given.json"])
+Check("the own file comes before the given one", INSTR(TXTREADER$(EVAL("FindFile$(""both.json"")")), "own") > 0, TRUE)
+Check("a given file is found", EVAL("FindFile$(""given.json"")"), game_dir$ + "/given.json")
+Run("home$ = old_home$|given$ = old_given$|dialog$ = """"")
+KILL own_dir$ + "/both.json"
+KILL game_dir$ + "/both.json"
+KILL game_dir$ + "/given.json"
+KILL game_dir$ + "/other.json"
+RMDIR own_dir$
+RMDIR game_dir$
+
 PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
 IF failed > 0 THEN END 1

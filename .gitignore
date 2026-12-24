@@ -256,6 +256,7 @@ embed/godot/godot-cpp/bin/
 wasm/jdbasic.js
 wasm/jdbasic.wasm
 wasm/vendor/
+wasm/packs/
 embed/godot/godot-cpp/gen/
 
 # rpg-native: project-local LLM model(s) - large, carried via USB not git
@@ -348,3 +349,6 @@ jdb/demos/audio/oxygen_take.wav
 !libs/cgltf
 # meshoptimizer v1.3 decoder files vendored (MIT) for the MESHOPT build flag.
 !libs/meshoptimizer
+
+# Saved games and own files of the bunny game outside the browser
+wasm/programs/bunnies/mine/

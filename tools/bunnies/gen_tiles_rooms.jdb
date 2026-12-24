@@ -1,0 +1,12 @@
+' Draws set_rooms: every indoor place of the first level and the cellar.
+'   jdBasic tools/bunnies/gen_tiles_rooms.jdb       (from the root of the worktree)
+OPTION "EXPLICIT"
+IMPORT TK, TKROOMS, TKCELLAR
+
+TK.NEWSHEET()
+TKROOMS.STRUCTURE
+TKROOMS.FURNITURE
+TKCELLAR.CELLAR
+TKCELLAR.CELLARVIEW
+TK.PANORAMA("Far wall", "Far wall")
+TK.WRITESHEET("wasm/programs/bunnies", "set_rooms", FALSE)

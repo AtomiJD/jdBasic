@@ -1,0 +1,40 @@
+' Three Bunnies and the Lost Colours: a role-playing game written in jdBasic.
+' Figures, tiles, maps and songs open in the editors under Tools. A file saved
+' there under its own name takes the place of the one in this folder.
+OPTION "EXPLICIT"
+IMPORT BUNNY_CORE
+IMPORT BUNNY_GAME
+IMPORT BUNNY_MENU
+
+' Outside the browser the files are in the folder of this program.
+DIM folder$ = "/bunnies/"
+DIM own$ = "/home/user/"
+IF OS.GETOS$() <> "WEB" THEN
+    folder$ = PATH.DIRNAME$(PATH.ABS$(OS.ARGS()[0])) + "/"
+    own$ = folder$ + "mine/"
+    DIM desk = FILTER(LAMBDA d -> d{"primary"}, GFX.DISPLAYS())
+    IF LEN(desk) > 0 THEN BUNNY_CORE.WINDOW_TIMES = MAX([1, INT(MIN([desk[0]{"w"} / 1290, desk[0]{"h"} / 780]))])
+ENDIF
+
+SUB OnKey(info)
+    IF info[0]{"key"} = "F11" ANDALSO OS.GETOS$() <> "WEB" THEN
+        IF NOT info[0]{"repeat"} THEN BUNNY_MENU.TURNSCREEN()
+        EXITSUB
+    ENDIF
+    IF NOT info[0]{"repeat"} ORELSE FIND_IN_ARRAY(["Up", "Down", "Left", "Right"], info[0]{"key"}) >= 0 THEN BUNNY_CORE.KEYCAME(info[0]{"key"})
+ENDSUB
+
+SUB OnClick(info)
+    IF info[0] = 1 THEN BUNNY_CORE.CLICKCAME(info[1], info[2])
+ENDSUB
+
+SUB OnQuit(info)
+    BUNNY_CORE.QUITCAME()
+ENDSUB
+
+ON "KEYDOWN" CALL OnKey@
+ON "MOUSEDOWN" CALL OnClick@
+ON "QUIT" CALL OnQuit@
+BUNNY_GAME.PREPARE(folder$, own$, "Three Bunnies")
+IF OS.GETOS$() <> "WEB" THEN BUNNY_MENU.USESCREEN()
+BUNNY_GAME.RUNGAME()

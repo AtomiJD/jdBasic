@@ -1,0 +1,37 @@
+' Computes every sound, loop and syllable described in data_sounds.json and
+' writes them as data_samples.json, so the game only unpacks them. One byte a
+' sample on a logarithmic curve, as base64.
+'   jdBasic tools/bunnies/gen_samples.jdb       (from the repository root)
+' JDBASIC_PATH must hold wasm/programs/bunnies beside lib.
+OPTION "EXPLICIT"
+IMPORT BUNNY_SOUND
+
+CONST FOLDER = "wasm/programs/bunnies/"
+DIM book AS MAP = JSON.PARSE(TXTREADER$(FOLDER + "data_sounds.json"))
+
+' Everything is computed anew: the bank that is there is not shown.
+FUNC Finder(name$) AS STRING
+    RETURN FOLDER + IIF(name$ = book{"bank_file"}, "none", name$)
+ENDFUNC
+
+SOUND.INIT "PULL"
+BUNNY_SOUND.SETUP(Finder@)
+BUNNY_SOUND.WANTALL()
+DO
+    BUNNY_SOUND.UPDATE()
+LOOP WHILE BUNNY_SOUND.STATE(){"jobs"} > 0
+
+DIM out AS MAP = {}
+DIM key$ AS STRING = ""
+DIM seconds AS DOUBLE = 0
+DIM total AS INTEGER = 0
+FOR EACH key$ IN BUNNY_SOUND.STATE(){"samples"}
+    DIM one AS MAP = BUNNY_SOUND.SAMPLEOF(key$)
+    DIM level AS ARRAY = SGN(one{"wave"}) * LOG(1 + 255 * ABS(one{"wave"})) / LOG(256)
+    DIM bytes AS ARRAY = CLAMP(ROUND((level + 1) * 127.5), 0, 255)
+    out{key$} = [one{"mark"}, one{"rate"}, CODEC.BASE64_ENCODE$(JOIN(SELECT(LAMBDA v -> PACK$("B", v), bytes), ""))]
+    seconds = seconds + one{"seconds"}
+    total = total + LEN(bytes)
+NEXT key$
+TXTWRITER FOLDER + book{"bank_file"}, JSON.STRINGIFY$(out)
+PRINT MAP.SIZE(out); " samples, "; ROUND(seconds, 1); " s, "; total; " bytes, file "; FILE.SIZE(FOLDER + book{"bank_file"})

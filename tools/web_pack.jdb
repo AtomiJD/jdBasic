@@ -2,6 +2,7 @@
 ' the page needs, ready to be copied there.
 '   jdBasic tools/web_pack.jdb              packs and lists what is new
 '   jdBasic tools/web_pack.jdb --uploaded   notes that dist/live is on the server
+'   jdBasic tools/web_pack.jdb --packs      only writes wasm/packs, for work on the page
 ' Run from the repository root. The runtime also goes there packed with gzip,
 ' and index.html names every script and style with a mark made of its content.
 OPTION "EXPLICIT"
@@ -57,6 +58,26 @@ IF LEN(OS.ARGS()) > 1 ANDALSO OS.ARGS()[1] = "--uploaded" THEN
     END
 ENDIF
 
+' Folders of wasm/programs that the page loads when they are wanted, see
+' wasm/js/packs.js. A pack is gzip over a line of JSON, [[name, size], ...], and
+' the bytes of the files.
+DIM packs AS ARRAY = ["bunnies"]
+MakeFolder(SRC$ + "/packs")
+FOR EACH pack$ IN packs
+    DIM list_of AS ARRAY = []
+    DIM bodies AS ARRAY = []
+    FOR EACH name$ IN SORT(FILE.LIST(SRC$ + "/programs/" + pack$ + "/*"))
+        IF INDEXOF([".jdb", ".json", ".png"], PATH.EXT$(name$)) < 0 THEN CONTINUEFOR
+        DIM body$ AS STRING = BINREADER$(SRC$ + "/programs/" + pack$ + "/" + name$)
+        list_of = APPEND(list_of, [[name$, LEN(body$)]])
+        bodies = APPEND(bodies, body$)
+    NEXT
+    DIM pack_bytes$ AS STRING = CODEC.DEFLATE$(JSON.STRINGIFY$(list_of) + nl$ + JOIN(bodies, ""), 9, "gzip")
+    BINWRITER SRC$ + "/packs/" + pack$ + ".pack", pack_bytes$
+    PRINT "packs/"; pack$; ".pack: "; LEN(bodies); " files, "; ROUND(LEN(pack_bytes$) / 1048576, 1); " MB"
+NEXT
+IF LEN(OS.ARGS()) > 1 ANDALSO OS.ARGS()[1] = "--packs" THEN END
+
 IF NOT FILE.EXISTS(SRC$ + "/jdbasic.wasm") ORELSE NOT FILE.EXISTS(SRC$ + "/vendor/monaco/vs/loader.js") THEN
     PRINT "wasm/ has no runtime or no vendor folder, see wasm/DEPLOY.md"
     END 1
@@ -72,6 +93,7 @@ DIM kept AS MAP = {"index.html": TRUE, "jdbasic.wasm.pack": TRUE}
 PutFile("jdbasic.wasm.pack", packed$)
 FOR EACH name$ IN FilesUnder(SRC$, "")
     IF name$ = "index.html" ORELSE INDEXOF(left_out, name$) >= 0 THEN CONTINUEFOR
+    IF ANY(SELECT(LAMBDA USE(name$) p$ -> STARTSWITH(name$, "programs/" + p$ + "/"), packs)) THEN CONTINUEFOR
     DIM bytes$ AS STRING = BINREADER$(SRC$ + "/" + name$)
     PutFile(name$, bytes$)
     kept{name$} = TRUE
@@ -83,6 +105,10 @@ NEXT
 
 html$ = REGEX.REPLACE$("jdbasic\.js\?v=\w+", html$, "jdbasic.js?v=" + build$)
 DIM meta$ AS STRING = "<meta name='jdb-wasm' content='jdbasic.wasm.pack?v=" + build$ + "' data-size='" + LEN(packed$) + "'>"
+FOR EACH pack$ IN packs
+    DIM pack_file$ AS STRING = "packs/" + pack$ + ".pack"
+    meta$ = meta$ + nl$ + "<meta name='jdb-pack' data-name='" + pack$ + "' content='" + pack_file$ + "?v=" + CODEC.CRC32$(BINREADER$(SRC$ + "/" + pack_file$)) + "' data-size='" + FILE.SIZE(SRC$ + "/" + pack_file$) + "'>"
+NEXT
 html$ = REPLACE$(html$, "</head>", meta$ + nl$ + "</head>")
 IF INSTR(html$, "jdbasic.js?v=" + build$) < 0 ORELSE INSTR(html$, "jdb-wasm") < 0 THEN
     PRINT "index.html has another shape than this program expects"

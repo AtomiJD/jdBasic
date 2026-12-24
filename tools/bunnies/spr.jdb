@@ -1,0 +1,149 @@
+' Short names over SPRITE_KIT and SPRITE_STORE for the sprite generators, with
+' the one legend of letters they all draw with.
+'   IMPORT SPR
+'   SPR.OPEN(32)
+'   SPR.ADD SPR.BODY, SPR.OV(15.5, 16, 8, 8), "gold", 3
+'   SPR.ART SPR.FACE, 12, 14, ["k.k"]
+'   all = SPR.FRAME(all)
+OPTION "EXPLICIT"
+IMPORT SPRITE_KIT
+IMPORT SPRITE_STORE
+EXPORT MODULE SPR
+
+DIM pens AS MAP = {}
+DIM inside AS ARRAY = []
+
+' A canvas of side pixels and an empty palette.
+EXPORT SUB OPEN(w, h)
+    SPRITE_KIT.CANVAS(w, h)
+    SPRITE_KIT.WIPE()
+ENDSUB
+
+EXPORT SUB FRESH()
+    SPRITE_KIT.NEWPALETTE()
+    pens = {"k": SPRITE_KIT.INK("night", 0), "n": SPRITE_KIT.INK("night", 3), "w": SPRITE_KIT.INK("snow", 5), _
+            "o": SPRITE_KIT.INK("gold", 0), "O": SPRITE_KIT.INK("gold", 1), "G": SPRITE_KIT.INK("gold", 2), "g": SPRITE_KIT.INK("gold", 3), "y": SPRITE_KIT.INK("gold", 4), _
+            "K": SPRITE_KIT.INK("pink", 0), "D": SPRITE_KIT.INK("pink", 1), "P": SPRITE_KIT.INK("pink", 2), "p": SPRITE_KIT.INK("pink", 3), "q": SPRITE_KIT.INK("pink", 4), "Q": SPRITE_KIT.INK("pink", 5), _
+            "N": SPRITE_KIT.INK("red", 0), "M": SPRITE_KIT.INK("red", 1), "R": SPRITE_KIT.INK("red", 2), "r": SPRITE_KIT.INK("red", 3), "s": SPRITE_KIT.INK("red", 5), "S": SPRITE_KIT.INK("red", 4), _
+            "B": SPRITE_KIT.INK("blue", 1), "b": SPRITE_KIT.INK("blue", 3), "c": SPRITE_KIT.INK("blue", 5), "C": SPRITE_KIT.INK("blue", 0), _
+            "L": SPRITE_KIT.INK("grass", 1), "l": SPRITE_KIT.INK("grass", 3), "t": SPRITE_KIT.INK("grass", 5), "x": SPRITE_KIT.INK("leaf", 0), _
+            "T": SPRITE_KIT.INK("teal", 0), "H": SPRITE_KIT.INK("teal", 1), "h": SPRITE_KIT.INK("teal", 2), "i": SPRITE_KIT.INK("teal", 3), _
+            "V": SPRITE_KIT.INK("violet", 4), "v": SPRITE_KIT.INK("violet", 5), "X": SPRITE_KIT.INK("violet", 0), _
+            "E": SPRITE_KIT.INK("cream", 0), "e": SPRITE_KIT.INK("cream", 1), "f": SPRITE_KIT.INK("cream", 2), "F": SPRITE_KIT.INK("cream", 4), _
+            "A": SPRITE_KIT.INK("ash", 0), "a": SPRITE_KIT.INK("ash", 1), "z": SPRITE_KIT.INK("ash", 4), "Z": SPRITE_KIT.INK("ash", 2), _
+            "U": SPRITE_KIT.INK("wood", 1), "u": SPRITE_KIT.INK("wood", 3), "W": SPRITE_KIT.INK("wood", 0), "J": SPRITE_KIT.INK("wood", 5)}
+ENDSUB
+
+EXPORT FUNC OV(cx, cy, rx, ry) AS ARRAY
+    RETURN SPRITE_KIT.OVAL(cx, cy, rx, ry)
+ENDFUNC
+EXPORT FUNC LI(points) AS ARRAY
+    RETURN SPRITE_KIT.LIMB(points)
+ENDFUNC
+EXPORT FUNC BX(x0, y0, x1, y1) AS ARRAY
+    RETURN SPRITE_KIT.BOX(x0, y0, x1, y1)
+ENDFUNC
+' A closed outline with straight sides, and one with a smooth line.
+EXPORT FUNC SH(points) AS ARRAY
+    RETURN SPRITE_KIT.SHAPE(points, FALSE)
+ENDFUNC
+EXPORT FUNC RO(points) AS ARRAY
+    RETURN SPRITE_KIT.SHAPE(points, TRUE)
+ENDFUNC
+EXPORT FUNC SP(cx, y0, half) AS ARRAY
+    RETURN SPRITE_KIT.SPANS(cx, y0, half)
+ENDFUNC
+' The union of a list of masks.
+EXPORT FUNC ANYOF(masks) AS ARRAY
+    RETURN (SUM(masks, 0) > 0) * 1
+ENDFUNC
+EXPORT FUNC MOVED(m, dx, dy) AS ARRAY
+    RETURN SPRITE_KIT.SLID(m, dx, dy)
+ENDFUNC
+' The upper left rim of a mask, d pixels wide, and the lower right one.
+EXPORT FUNC LIT(m, d = 1) AS ARRAY
+    RETURN m * (1 - SPRITE_KIT.SLID(m, d, d))
+ENDFUNC
+EXPORT FUNC DARK(m, d = 1) AS ARRAY
+    RETURN m * (1 - SPRITE_KIT.SLID(m, -d, -d))
+ENDFUNC
+
+' A part with outline and shading; IN() is its inside afterwards.
+EXPORT SUB ADD(layer, m, ramp$, tone, soft = 2, outline = 0)
+    inside = SPRITE_KIT.PAINT(layer, m, ramp$, tone, soft, outline)
+ENDSUB
+EXPORT FUNC INNER() AS ARRAY
+    RETURN inside
+ENDFUNC
+' One colour on the inside of the last part, where m is, and one anywhere.
+EXPORT SUB OVER(layer, m, ramp$, tone)
+    SPRITE_KIT.TINT(layer, m * inside, SPRITE_KIT.INK(ramp$, tone))
+ENDSUB
+EXPORT SUB FLAT(layer, m, ramp$, tone)
+    SPRITE_KIT.TINT(layer, m, SPRITE_KIT.INK(ramp$, tone))
+ENDSUB
+
+' Takes away what is drawn at the pixels of a mask, on all layers.
+EXPORT SUB CLEAR(m)
+    SPRITE_KIT.TINT(0, m, 0)
+ENDSUB
+
+' Rows of letters: digits are the tones of ramp$, letters those of the legend.
+EXPORT SUB ART(layer, x, y, rows, ramp$ = "ash", plain = FALSE)
+    DIM k AS INTEGER
+    FOR k = 0 TO 5
+        pens{STR$(k)} = SPRITE_KIT.INK(ramp$, k)
+    NEXT k
+    SPRITE_KIT.LETTERS(layer, INT(x), INT(y), rows, pens, plain)
+ENDSUB
+EXPORT SUB DOT(layer, x, y, ramp$, tone, w = 1, h = 1)
+    SPRITE_KIT.DOT(layer, x, y, SPRITE_KIT.INK(ramp$, tone), w, h)
+ENDSUB
+EXPORT SUB RAY(layer, x0, y0, x1, y1, ramp$, tone)
+    SPRITE_KIT.STROKE(layer, x0, y0, x1, y1, SPRITE_KIT.INK(ramp$, tone))
+ENDSUB
+
+' The four layers of the finished frame; the canvas is empty afterwards.
+EXPORT FUNC TAKEN() AS ARRAY
+    DIM four AS ARRAY = SPRITE_KIT.LAYERS()
+    SPRITE_KIT.WIPE()
+    RETURN four
+ENDFUNC
+
+EXPORT FUNC CLIP(name$, count, fps, looped, play$ = "forward") AS MAP
+    RETURN {"name": name$, "count": count, "fps": fps, "loop": looped, "play": play$}
+ENDFUNC
+
+EXPORT SUB SAVE(path$, side, names, all, clips)
+    DIM small AS MAP = SPRITE_KIT.TIGHT(all)
+    SPRITE_STORE.SAVE(path$, side, names, small{"frames"}, clips, small{"palette"})
+    PRINT path$; ": "; LEN(all); " frames, "; LEN(small{"palette"}) - 1; " colours"
+ENDSUB
+
+' The frames side by side as a picture, on a ground of one colour.
+EXPORT SUB LOOK(path$, frames, w, h, zoom, per_row, ramp$ = "grass", tone = 3)
+    DIM rows AS ARRAY = []
+    DIM ground_ink AS INTEGER = SPRITE_KIT.INK(ramp$, tone)
+    DIM at AS INTEGER
+    DIM y AS INTEGER
+    DIM k AS INTEGER
+    DIM seen AS ARRAY = SELECT(LAMBDA f -> SPRITE_KIT.SEEN(f), frames)
+    FOR at = 0 TO LEN(frames) - 1 STEP per_row
+        FOR y = 0 TO h - 1
+            DIM row AS ARRAY = []
+            FOR k = at TO at + per_row - 1
+                PUSH(row, IIF(k < LEN(frames), seen[MIN([k, LEN(frames) - 1])][y * w + IOTA(w, 0)], ZEROS(w)))
+            NEXT k
+            row = FLATTEN(row)
+            PUSH(rows, row + (row = 0) * ground_ink)
+        NEXT y
+    NEXT at
+    SPRITE_KIT.WRITEVIEW(path$, rows, SPRITE_KIT.PALETTE(), zoom)
+ENDSUB
+
+' The n-th word of the command line, or what to take without it.
+EXPORT FUNC WORD$(n, other$)
+    DIM given AS ARRAY = OS.ARGS()
+    IF LEN(given) > n THEN RETURN given[n]
+    RETURN other$
+ENDFUNC

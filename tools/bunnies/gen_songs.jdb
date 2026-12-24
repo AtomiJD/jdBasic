@@ -1,0 +1,53 @@
+' Writes the songs of level 1 as files of the music editor.
+'   jdBasic tools/bunnies/gen_songs.jdb [quick] [id ...]
+' The scores stand in gen_songs_*.jdb. Each song is rendered without a sound
+' device and its master level set to the loudness its score asks for; "quick"
+' leaves the level as it is in the file. Without ids all songs are written.
+OPTION "EXPLICIT"
+IMPORT GEN_SONGS_LIB, GEN_SONGS_SOUNDS, GEN_SONGS_VALE, GEN_SONGS_ROOMS, GEN_SONGS_FIGHT, GEN_SONGS_TITLE
+
+DIM source$ AS STRING = TXTREADER$("wasm/programs/tools/music.jdb")
+EXECUTE LEFT$(source$, INSTR(source$, "' ---- start ----"))
+
+DIM scores AS ARRAY = [GEN_SONGS_TITLE.TITLE(), GEN_SONGS_VALE.DAY(), GEN_SONGS_VALE.NIGHT(), GEN_SONGS_ROOMS.ROOMS(), GEN_SONGS_FIGHT.BATTLE(), GEN_SONGS_FIGHT.KING(), _
+    GEN_SONGS_TITLE.LEVELUP(), GEN_SONGS_TITLE.FOUND(), GEN_SONGS_TITLE.REST(), GEN_SONGS_TITLE.DOWN(), GEN_SONGS_TITLE.WON()]
+DIM wanted AS ARRAY = DROP(1, OS.ARGS())
+DIM quick AS BOOLEAN = FIND_IN_ARRAY(wanted, "quick") >= 0
+wanted = FILTER(LAMBDA w$ -> w$ <> "quick", wanted)
+DIM score AS MAP
+DIM work AS MAP
+DIM text$ AS STRING = ""
+
+FUNC Loudness(seconds AS DOUBLE) AS DOUBLE
+    DIM left AS DOUBLE = seconds
+    DIM part AS ARRAY = []
+    EXECUTE "speaker$ = ""PULL""" + CHR$(10) + "OpenSpeaker" + CHR$(10) + "StartSong(work, """")" + CHR$(10) + "PlayAs(""song"")"
+    part = SOUND.RENDER(256)
+    part = SOUND.LOUDNESS(TRUE)
+    DO WHILE left > 0
+        part = SOUND.RENDER(44100)
+        left = left - 1
+    LOOP
+    RETURN SOUND.LOUDNESS(){"integrated"}
+ENDFUNC
+
+FOR EACH score IN scores
+    IF LEN(wanted) = 0 ORELSE FIND_IN_ARRAY(wanted, score{"id"}) >= 0 THEN
+        DIM path$ AS STRING = "wasm/programs/bunnies/song_" + score{"id"} + ".json"
+        score{"sounds"} = GEN_SONGS_SOUNDS.NEEDED(score{"tracks"})
+        work = GEN_SONGS_LIB.SONGOF(score, EVAL("NewSong()"))
+        work = EVAL("SongFromData(SongData(work))")
+        DIM seconds AS DOUBLE = EVAL("SongSteps(work)") * 15 / work{"bpm"}
+        IF quick THEN
+            IF FILE.EXISTS(path$) THEN work{"mix"}{"master"} = JSON.PARSE(TXTREADER$(path$)){"mix"}{"master"}
+        ELSE
+            DIM now_at AS DOUBLE = Loudness(seconds)
+            work{"mix"}{"master"} = CLAMP(ROUND(work{"mix"}{"master"} * POW(10, (score{"lufs"} - now_at) / 20) * 1000) / 1000, 0.05, 1)
+            work = EVAL("SongFromData(SongData(work))")
+            SOUND.SHUTDOWN
+        ENDIF
+        text$ = JSON.STRINGIFY$(EVAL("SongData(work)"))
+        TXTWRITER path$, text$
+        PRINT score{"id"}; ": "; ROUND(seconds, 1); " s, master "; work{"mix"}{"master"}; ", "; LEN(text$); " bytes"
+    ENDIF
+NEXT score

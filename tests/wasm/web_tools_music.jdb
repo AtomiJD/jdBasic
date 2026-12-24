@@ -278,5 +278,28 @@ Check("it plays four bars and an end", ended > 4.9 ANDALSO ended < 6.2, TRUE)
 Check("every bar sounds", MIN(TAKE(40, peaks)) > 0.05, TRUE)
 Check("it does not start over", MAX(TAKE(-2, peaks)) < 0.02, TRUE)
 
+' ---- a second folder for files that can be opened ----
+DIM own_dir$ AS STRING = REPLACE$(MKTEMP$("own"), "\", "/")
+DIM game_dir$ AS STRING = REPLACE$(MKTEMP$("game"), "\", "/")
+IF FILE.EXISTS(own_dir$) THEN KILL own_dir$
+IF FILE.EXISTS(game_dir$) THEN KILL game_dir$
+MKDIR own_dir$
+MKDIR game_dir$
+TXTWRITER own_dir$ + "/both.json", "{""format"": ""jdbasic-song"", ""from"": ""own""}"
+TXTWRITER game_dir$ + "/both.json", "{""format"": ""jdbasic-song"", ""from"": ""game""}"
+TXTWRITER game_dir$ + "/given.json", "{""format"": ""jdbasic-song""}"
+TXTWRITER game_dir$ + "/other.json", "{""format"": ""something else""}"
+Run("DIM old_home$ = home$|DIM old_given$ = given$|home$ = """ + own_dir$ + "/""|given$ = """ + game_dir$ + "/""|AskOpen")
+Check("own files first, then those given", EVAL("names"), ["both.json", "given.json"])
+Check("the own file comes before the given one", INSTR(TXTREADER$(EVAL("PathOf$(""both.json"")")), "own") > 0, TRUE)
+Check("a given file is found", EVAL("PathOf$(""given.json"")"), game_dir$ + "/given.json")
+Run("home$ = old_home$|given$ = old_given$|dialog$ = """"")
+KILL own_dir$ + "/both.json"
+KILL game_dir$ + "/both.json"
+KILL game_dir$ + "/given.json"
+KILL game_dir$ + "/other.json"
+RMDIR own_dir$
+RMDIR game_dir$
+
 PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
 IF failed > 0 THEN END 1
