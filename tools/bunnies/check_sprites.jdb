@@ -64,6 +64,9 @@ SUB CheckWalk(name$, stored)
         DIM f AS INTEGER
         FOR EACH f IN c{"frames"}
             DIM now_at AS ARRAY = Bounds(stored, f)
+            Check(name$ + " frame " + STR$(f) + " is not empty", LEN(now_at) = 4)
+            IF LEN(now_at) < 4 THEN CONTINUEFOR
+            IF LEN(before) < 4 THEN before = now_at
             Check(name$ + " frame " + STR$(f) + " stands on row 43", now_at[3] = 43, STR$(now_at[3]))
             Check(name$ + " frame " + STR$(f) + " has room at the sides", now_at[0] >= 1 ANDALSO now_at[2] <= 46, FRMV$(now_at))
             Check(name$ + " frame " + STR$(f) + " does not jump", ABS(now_at[1] - before[1]) <= 2 ANDALSO ABS(now_at[0] - before[0]) <= 4 ANDALSO ABS(now_at[2] - before[2]) <= 4, FRMV$(before) + FRMV$(now_at))
@@ -82,7 +85,7 @@ SUB CheckStill(name$, stored, known AS ARRAY, room AS BOOLEAN = TRUE)
     NEXT c
     FOR f = 0 TO LEN(stored{"frames"}) - 1
         DIM at AS ARRAY = Bounds(stored, f)
-        IF room THEN Check(name$ + " frame " + STR$(f) + " has room", at[0] >= 1 ANDALSO at[2] <= 62 ANDALSO at[1] >= 1, JSON.STRINGIFY$(at))
+        IF room ANDALSO LEN(at) = 4 THEN Check(name$ + " frame " + STR$(f) + " has room", at[0] >= 1 ANDALSO at[2] <= 62 ANDALSO at[1] >= 1, JSON.STRINGIFY$(at))
         Check(name$ + " frame " + STR$(f) + " is not empty", LEN(at) = 4)
     NEXT f
 ENDSUB

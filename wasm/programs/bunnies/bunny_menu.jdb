@@ -484,13 +484,29 @@ ENDSUB
 
 ' ---- saving ----
 
+EXPORT DIM SLOT_NOW = 0          ' the place this game was saved to or loaded from, 0 for none
+
 EXPORT SUB SAVEGAME(slot)
     BUNNY_RULES.S{"x"} = BUNNY_WORLD.PLAYER{"x"}
     BUNNY_RULES.S{"y"} = BUNNY_WORLD.PLAYER{"y"}
     BUNNY_RULES.S{"face"} = BUNNY_WORLD.PLAYER{"face"}
     BUNNY_CORE.KEEP("bunnies_save" + STR$(slot) + ".json", BUNNY_RULES.S)
     BUNNY_RULES.MARKSAVED()
+    SLOT_NOW = slot
 ENDSUB
+
+' Saves without asking: to the place of this game, else to the first free one.
+' With no place free nothing is saved, and the way to the title asks.
+EXPORT FUNC SAVEOWN() AS BOOLEAN
+    DIM slot = SLOT_NOW
+    DIM k = 0
+    FOR k = BUNNY_RULES.D{"game"}{"slots"} TO 1 STEP -1
+        IF SLOT_NOW = 0 ANDALSO NOT BUNNY_CORE.ISMINE("bunnies_save" + STR$(k) + ".json") THEN slot = k
+    NEXT k
+    IF slot = 0 THEN RETURN FALSE
+    SAVEGAME(slot)
+    RETURN TRUE
+ENDFUNC
 
 EXPORT FUNC SAVED(slot)
     DIM name$ = "bunnies_save" + STR$(slot) + ".json"
@@ -924,6 +940,7 @@ ENDSUB
 FUNC PickSlot()
     DIM n = AskSlot(FALSE)
     IF n < 0 THEN RETURN NONE
+    SLOT_NOW = n + 1
     RETURN slot_cache[n]
 ENDFUNC
 

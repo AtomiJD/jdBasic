@@ -196,6 +196,14 @@ BUNNY_MENU.SAVEGAME(3)
 Check("a saved game can be read", NOT ISNONE(BUNNY_MENU.SAVED(3)))
 BUNNY_GAME.BEGINSAVED(BUNNY_MENU.SAVED(3))
 Check("three are in the party after loading", LEN(BUNNY_RULES.S{"party"}) = 3)
+' The end of a chapter saves without asking.
+met = BUNNY_RULES.EFFECT("coins 1")
+Check("a game saves itself to its own place", BUNNY_MENU.SAVEOWN() ANDALSO BUNNY_MENU.SLOT_NOW = 3 ANDALSO BUNNY_MENU.SAVED(3){"coins"} = BUNNY_RULES.S{"coins"})
+DIM coins_1 = BUNNY_RULES.S{"coins"}
+BUNNY_MENU.SAVEGAME(1)
+BUNNY_MENU.SLOT_NOW = 0
+met = BUNNY_RULES.EFFECT("coins 1")
+Check("a game without a place leaves the others alone", BUNNY_MENU.SAVEOWN() = (BUNNY_MENU.SLOT_NOW > 0) ANDALSO BUNNY_MENU.SLOT_NOW <> 1 ANDALSO BUNNY_MENU.SLOT_NOW <> 3 ANDALSO BUNNY_MENU.SAVED(1){"coins"} = coins_1 ANDALSO BUNNY_MENU.SAVED(3){"coins"} = coins_1)
 Through("door_mill")
 Shot("mill")
 ThroughTo("in_cellar1")

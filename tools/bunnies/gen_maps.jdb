@@ -248,7 +248,7 @@ SUB WayOver(name$, c, foot)
     DIM ford AS INTEGER = StampOf("Still water"){"tiles"}[0]
     FOR y = foot - s{"rows"} + 1 TO foot
         FOR x = c TO c + s{"cols"} - 1
-            IF s{"solid"}[(y - foot + s{"rows"} - 1) * s{"cols"} + x - c] = 0 THEN
+            IF Inside(x, y) ANDALSO s{"solid"}[(y - foot + s{"rows"} - 1) * s{"cols"} + x - c] = 0 THEN
                 IF blocked[detail[y][x]] = 1 THEN detail[y][x] = ford
                 IF blocked[things[y][x]] = 1 THEN things[y][x] = 0
             ENDIF
