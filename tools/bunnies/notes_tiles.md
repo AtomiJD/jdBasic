@@ -269,6 +269,8 @@ Light
   terrain, `.` is not, each letter covers scale x scale cells (the maze).
 - `clearway Terrain w: c,r c,r ...` takes a terrain away along a way of width w.
 - `vary Path` after `lay`: straight edges take pieces of the mixes `Path, edge ...`.
+- `roll Chance: n` goes on with this number of chance, so that a change above it does
+  not move what is scattered below.
 - `bundle` numbers crowns nobody can stand behind together, along a grid of 12 x 12.
 - `object swap ... tiles=@Stamp_name` writes all tiles of a stamp.
 - `when=` of an object takes `~` for a blank.

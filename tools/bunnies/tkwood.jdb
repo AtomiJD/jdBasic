@@ -300,7 +300,7 @@ ENDSUB
 ' its depth, 2 the shallows.
 EXPORT FUNC SURFACE(level, phase) AS ARRAY
     TK.START(1, 1)
-    DIM tones AS ARRAY = [night[1], blue[0], blue[1], blue[2], glow[2], glow[3]]
+    DIM tones AS ARRAY = [moss[0], blue[0], blue[1], blue[2], glow[2], glow[3]]
     TK.BAR(0, 0, 16, 16, tones[level])
     DIM looks AS MAP = {"a": tones[level + 1], "d": tones[MAX([0, level - 1])], "h": glow[1], "k": glow[3]}
     DIM go AS INTEGER = [0, 1, 2, 1][phase]

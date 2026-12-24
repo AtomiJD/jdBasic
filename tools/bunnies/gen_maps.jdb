@@ -912,6 +912,9 @@ SUB DoStep(text$)
             Drawn(what$, words)
         CASE "vary"
             Vary(what$)
+        CASE "roll"
+            ' goes on with this number of chance, whatever the steps before have used
+            rolls = VAL(words[0])
         CASE "bundle"
             bundled = TRUE
         CASE "tuck"
