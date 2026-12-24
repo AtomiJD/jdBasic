@@ -75,6 +75,7 @@ extern "C" int32_t jdrt_val_num_tag(void* rt, int64_t handle);
 extern "C" const char* jdrt_val_to_str(void* rt, int64_t handle);
 extern "C" void jdrt_str_free(char* s);
 extern "C" void* jdrt_handle_to_hof_array(void* rt, int64_t h);
+extern "C" void* jdrt_handle_to_container(void* rt, int64_t h, int32_t mode);
 extern "C" void jdrt_free_hof_array(void* rt, void* p);
 static inline double keep_vm_handle(double val, int32_t tag) {
     if (tag != JD_TAG_VM_HANDLE || !g_jdrt_handle) return val;
@@ -5945,6 +5946,33 @@ extern "C" void* jdb_rc_new_tree(void* p, int32_t kind) {
         }
     }
     return p;
+}
+
+// An argument for a compiled FUNC's parameter AS ARRAY that came through
+// a call by reference, by the kind its tag says: a VM array is rebuilt as a
+// native tree, a native array is taken as it is, and any other kind holds
+// no array, so the FUNC gets an empty one of its own. With counted set the
+// array the call made is counted, so what the FUNC does not keep goes.
+extern "C" void* jdb_cfn_arg_array(int64_t bits, int32_t tag, int32_t counted) {
+    if (tag == JD_TAG_ARR) return (void*)(intptr_t)bits;
+    if (tag == JD_TAG_VM_HANDLE && g_jdrt_handle) {
+        void* built = jdrt_handle_to_container(g_jdrt_handle, bits, 0);
+        return counted ? jdb_rc_new_tree(built, JD_TAG_ARR) : built;
+    }
+    void* empty = jdb_array_new(0);
+    return counted ? jdb_rc_new(empty, JD_TAG_ARR) : empty;
+}
+
+// The same for a parameter AS MAP: a VM map is rebuilt as a native map, a
+// native map is taken as it is, any other kind gives an empty map.
+extern "C" void* jdb_cfn_arg_map(int64_t bits, int32_t tag, int32_t counted) {
+    if (tag == JD_TAG_NATIVE_MAP) return (void*)(intptr_t)bits;
+    if (tag == JD_TAG_VM_HANDLE && g_jdrt_handle) {
+        void* built = jdrt_handle_to_map(g_jdrt_handle, bits);
+        return counted ? jdb_rc_new_map_tree(built) : built;
+    }
+    void* empty = jdb_map_new();
+    return counted ? jdb_rc_new(empty, JD_TAG_NATIVE_MAP) : empty;
 }
 
 // A fresh array that escapes uncounted (into a builtin that keeps it, a
