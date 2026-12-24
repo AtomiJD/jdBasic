@@ -35,8 +35,20 @@ FUNC where_true(mask)
   RETURN idx
 ENDFUNC
 
+' The hash of a file, or "" for one that cannot be read: another program may
+' delete or lock a file between the walk and the read.
 FUNC hash_file$(path AS STRING)
-  RETURN CODEC.SHA256$(BINREADER$(path))
+  DIM digest AS STRING = ""
+  TRY
+    digest = CODEC.SHA256$(BINREADER$(path))
+  CATCH
+    digest = ""
+  ENDTRY
+  RETURN digest
+ENDFUNC
+
+FUNC file_size(path AS STRING) AS INTEGER
+  RETURN FILE.SIZE(path)
 ENDFUNC
 
 ' --- main ---
@@ -68,11 +80,14 @@ DIM g_paths AS ARRAY = []
 
 DIM h AS STRING
 FOR EACH h IN uniq
+  IF h = "" THEN CONTINUEFOR
   DIM m = (hashes = h)
   DIM c AS INTEGER = SUM(m)
   IF c >= 2 THEN
     DIM matching = files{where_true(m)}
-    DIM sz AS INTEGER = FILE.SIZE(matching[0])
+    ' Same content, same size; a file deleted since the read reports -1.
+    DIM sz AS INTEGER = MAX(SELECT(file_size@, matching))
+    IF sz < 0 THEN sz = 0
     DIM saved AS INTEGER = sz * (c - 1)
     g_saved = APPEND(g_saved, [saved])
     g_count = APPEND(g_count, [c])
@@ -81,6 +96,8 @@ FOR EACH h IN uniq
 NEXT
 
 PRINT "Scanned "; LEN(files); " files in "; root
+DIM n_skipped AS INTEGER = SUM(hashes = "")
+IF n_skipped > 0 THEN PRINT "Skipped "; n_skipped; " files that could not be read"
 
 IF LEN(g_saved) = 0 THEN
   PRINT "no duplicates found"
