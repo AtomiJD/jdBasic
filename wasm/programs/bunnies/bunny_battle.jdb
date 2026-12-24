@@ -112,7 +112,8 @@ SUB DrawUnit(k)
     DIM ms = BUNNY_CORE.NOW_MS - l{"since"} + IIF(l{"clip"} = "", k * 170, 0)
     DIM still = MAP.EXISTS(u{"states"}, "sleep")
     IF still THEN ms = 0
-    BUNNY_CORE.GLASS(x - IIF(l{"big"}, 46, 20), y - 3, IIF(l{"big"}, 92, 40), 6, [20, 16, 44], 90)
+    DIM half = IIF(l{"big"}, 46, IIF(clip$ = "down" ANDALSO u{"side"} = "hero", 28, 20))
+    BUNNY_CORE.GLASS(x - half, y - 3, half * 2, 6, [20, 16, 44], 90)
     IF l{"big"} THEN
         FOR j = 0 TO 3
             BUNNY_CORE.DRAWCLIP(l{"sheet"} + "_" + B{"boss_parts"}[j], clip$, ms, x - 64 + (j MOD 2) * 64, y - 124 + INT(j / 2) * 64)
@@ -247,7 +248,13 @@ SUB Pause(ms)
 ENDSUB
 
 SUB Jump(k, text$, color$, times, late = 0)
-    PUSH(pops, {"x": looks[k]{"x"} + (RND() * 2 - 1) * 8, "y": TopOf(k) + 14, "text": text$, "color": BUNNY_CORE.RGB(B{"colors"}{color$}), "times": times, "since": BUNNY_CORE.NOW_MS + late})
+    ' What comes up over the same figure at the same time stands in rows.
+    DIM rows AS ARRAY = SELECT(LAMBDA p -> p{"row"}, FILTER(LAMBDA USE(k) p -> p{"who"} = k ANDALSO BUNNY_CORE.NOW_MS - p{"since"} < 900, pops))
+    DIM free_row = 0
+    DO WHILE COUNT(rows, free_row) > 0
+        free_row = free_row + 1
+    LOOP
+    PUSH(pops, {"who": k, "row": free_row, "x": looks[k]{"x"}, "y": TopOf(k) + 14 - free_row * 15, "text": text$, "color": BUNNY_CORE.RGB(B{"colors"}{color$}), "times": times, "since": BUNNY_CORE.NOW_MS + late})
 ENDSUB
 
 SUB Fx(id$, k)

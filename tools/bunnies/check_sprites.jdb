@@ -72,9 +72,8 @@ SUB CheckWalk(name$, stored)
     NEXT c
 ENDSUB
 
-' Battle figures and portraits: size, clips known to the contract, layer names,
-' room at the sides; a battle figure also stands on row 59.
-SUB CheckStill(name$, stored, known AS ARRAY, stands AS BOOLEAN, room AS BOOLEAN = TRUE)
+' Portraits: size, clips known to the contract, room at the sides.
+SUB CheckStill(name$, stored, known AS ARRAY, room AS BOOLEAN = TRUE)
     DIM c AS MAP
     DIM f AS INTEGER
     Check(name$ + " is 64 wide", stored{"w"} = 64 ANDALSO stored{"h"} = 64)
@@ -83,9 +82,8 @@ SUB CheckStill(name$, stored, known AS ARRAY, stands AS BOOLEAN, room AS BOOLEAN
     NEXT c
     FOR f = 0 TO LEN(stored{"frames"}) - 1
         DIM at AS ARRAY = Bounds(stored, f)
-        IF room THEN Check(name$ + " frame " + STR$(f) + " has room", at[0] >= 1 ANDALSO at[2] <= 62 ANDALSO at[1] >= 1, FRMV$(at))
-        IF stands THEN Check(name$ + " frame " + STR$(f) + " stands on row 59", at[3] = 59, STR$(at[3]))
-        IF LEN(at) < 4 THEN PRINT "  empty"
+        IF room THEN Check(name$ + " frame " + STR$(f) + " has room", at[0] >= 1 ANDALSO at[2] <= 62 ANDALSO at[1] >= 1, JSON.STRINGIFY$(at))
+        Check(name$ + " frame " + STR$(f) + " is not empty", LEN(at) = 4)
     NEXT f
 ENDSUB
 
@@ -119,7 +117,7 @@ SUB CheckFeet(name$, stored, side, foot, standing AS ARRAY, room)
         Check(name$ + " frame " + STR$(f) + " is not empty", LEN(at) = 4)
         IF LEN(at) = 4 THEN
             Check(name$ + " frame " + STR$(f) + " ends on row " + STR$(foot), at[3] <= foot, STR$(at[3]))
-            Check(name$ + " frame " + STR$(f) + " has room", at[0] >= room ANDALSO at[2] <= side - 1 - room ANDALSO at[1] >= room, FRMV$(at))
+            Check(name$ + " frame " + STR$(f) + " has room", at[0] >= room ANDALSO at[2] <= side - 1 - room ANDALSO at[1] >= room, JSON.STRINGIFY$(at))
         ENDIF
     NEXT f
     FOR EACH clip$ IN standing
@@ -127,6 +125,59 @@ SUB CheckFeet(name$, stored, side, foot, standing AS ARRAY, room)
             Check(name$ + " " + clip$ + " frame " + STR$(f) + " stands on row " + STR$(foot), Bounds(stored, f)[3] = foot, STR$(Bounds(stored, f)[3]))
         NEXT f
     NEXT clip$
+ENDSUB
+
+' The clips in names run on, all others stop at their last picture.
+SUB CheckLoops(name$, stored, names AS ARRAY)
+    DIM c AS MAP
+    FOR EACH c IN stored{"clips"}
+        Check(name$ + " " + c{"name"} + IIF(FIND_IN_ARRAY(names, c{"name"}) >= 0, " runs on", " stops at its end"), (FIND_IN_ARRAY(names, c{"name"}) >= 0) = c{"loop"})
+    NEXT c
+ENDSUB
+
+' The number of the picture of a clip that shows when share of it is over.
+FUNC ShownAt(stored, clip$, share)
+    DIM steps AS ARRAY = []
+    DIM f AS INTEGER
+    DIM k AS INTEGER
+    DIM n AS INTEGER = 0
+    FOR EACH f IN ClipNamed(stored, clip$){"frames"}
+        FOR k = 1 TO stored{"times"}[f]
+            PUSH(steps, n)
+        NEXT k
+        n = n + 1
+    NEXT f
+    RETURN steps[MIN([INT(LEN(steps) * share), LEN(steps) - 1])]
+ENDFUNC
+
+FUNC LengthMs(stored, clip$)
+    RETURN SUM(SELECT(LAMBDA USE(stored) f -> stored{"times"}[f], ClipNamed(stored, clip$){"frames"})) * 1000 / ClipNamed(stored, clip$){"fps"}
+ENDFUNC
+
+DIM heroes AS ARRAY = ["hasi", "moehrchen", "vally"]
+DIM moods AS ARRAY = ["neutral", "happy", "angry", "surprised", "sad", "thinking"]
+
+' The second sheet of a heroine, for the scenes on the map.
+SUB CheckAct(name$, stored)
+    DIM c AS MAP
+    CheckClips(name$, stored, SPLIT("idle_special blink wave cheer surprised sad sleep sit pickup dig push", " "), [4, 2, 4, 4, 2, 2, 2, 2, 3, 4, 3])
+    CheckFeet(name$, stored, 48, 43, SPLIT("idle_special blink wave sad sleep sit pickup dig push", " "), 1)
+    CheckLoops(name$, stored, SPLIT("blink wave sad sleep sit dig push", " "))
+    FOR EACH c IN stored{"clips"}
+        Check(name$ + " " + c{"name"} + " holds a scene up for less than 2.1 s", LengthMs(stored, c{"name"}) <= 2100, STR$(LengthMs(stored, c{"name"})))
+    NEXT c
+ENDSUB
+
+' The sheet for a fight. The game shows the effect of a blow after 0.45 of
+' attack, of a skill after 0.6 of cast or 680 ms, of a thing after 0.6 of item.
+SUB CheckFight(name$, stored)
+    CheckClips(name$, stored, SPLIT("ready attack cast guard hurt down victory item", " "), [4, 6, 5, 3, 2, 4, 4, 4])
+    CheckFeet(name$, stored, 64, 59, SPLIT("ready attack cast guard hurt down item", " "), 1)
+    CheckLoops(name$, stored, ["ready", "guard", "victory"])
+    Check(name$ + " strikes as the blow lands", ShownAt(stored, "attack", 0.45) = 2 ANDALSO LengthMs(stored, "attack") <= 700, STR$(ShownAt(stored, "attack", 0.45)))
+    Check(name$ + " lets the skill go as it lands", ShownAt(stored, "cast", 0.6) = 3 ANDALSO ShownAt(stored, "cast", 680 / LengthMs(stored, "cast")) = 3, STR$(LengthMs(stored, "cast")))
+    Check(name$ + " holds the thing up as it works", ShownAt(stored, "item", 0.6) = 2, STR$(ShownAt(stored, "item", 0.6)))
+    Check(name$ + " flinches as long as a blow stops the fight", LengthMs(stored, "hurt") >= 260)
 ENDSUB
 
 DIM states AS ARRAY = SPLIT("strong firm weak soft slow poison regen sleep guard bubble mirror thrift grey charged", " ")
@@ -168,7 +219,7 @@ SUB CheckKind(starts$, name$, stored)
                 DIM f AS INTEGER
                 FOR f = 0 TO LEN(stored{"frames"}) - 1
                     DIM at AS ARRAY = Bounds(stored, f)
-                    IF LEN(at) = 4 THEN Check(name$ + " frame " + STR$(f) + " has room", IIF(RIGHT$(id$, 1) = "l", at[0] >= 1, at[2] <= 62) ANDALSO (MID$(id$, 5, 1) = "b" ORELSE at[1] >= 1), FRMV$(at))
+                    IF LEN(at) = 4 THEN Check(name$ + " frame " + STR$(f) + " has room", IIF(RIGHT$(id$, 1) = "l", at[0] >= 1, at[2] <= 62) ANDALSO (MID$(id$, 5, 1) = "b" ORELSE at[1] >= 1), JSON.STRINGIFY$(at))
                 NEXT f
                 IF king_table$ = "" THEN king_table$ = JSON.STRINGIFY$(stored{"clips"})
                 Check(name$ + " has the clips of the other quarters", king_table$ = JSON.STRINGIFY$(stored{"clips"}))
@@ -200,8 +251,12 @@ SUB CheckIds()
     DIM id$ AS STRING
     DIM map_id$ AS STRING
     DIM o AS MAP
-    DIM heroes AS ARRAY = ["hasi", "moehrchen", "vally"]
-    DIM waits AS ARRAY = []
+    FOR EACH id$ IN heroes
+        HasSheet("hero_" + id$ + "_walk", "heroine")
+        HasSheet("hero_" + id$ + "_act", "heroine")
+        HasSheet("hero_" + id$ + "_battle", "heroine")
+        HasSheet("face_" + id$, "heroine")
+    NEXT id$
     FOR EACH map_id$ IN ["vale", "rooms"]
         FOR EACH o IN JSON.PARSE(TXTREADER$("wasm/programs/bunnies/map_" + map_id$ + ".json")){"objects"}
             IF MAP.EXISTS(o, "props") ANDALSO MAP.EXISTS(o{"props"}, "type") THEN
@@ -241,16 +296,21 @@ SUB CheckIds()
         DIM file$ AS STRING = folder$ + "/face_" + w[1] + ".json"
         DIM good AS BOOLEAN = FALSE
         IF FILE.EXISTS(file$) THEN good = INSTR(REPLACE$(TXTREADER$(file$), " ", ""), """name"":""" + w[2] + """") >= 0
-        IF NOT good ANDALSO FIND_IN_ARRAY(heroes, w[1]) >= 0 THEN
-            PUSH(waits, w[1] + " " + w[2])
-        ELSE
-            Check("face_" + w[1] + " can look " + w[2], good)
-        ENDIF
+        Check("face_" + w[1] + " can look " + w[2], good)
     NEXT id$
     FOR EACH id$ IN UNIQUE(REGEX.FINDALL("emote [a-z_@]+ [a-z]+", words$))
         Check("a bubble for: " + id$, FIND_IN_ARRAY(emote_ids, SPLIT(id$, " ")[2]) >= 0)
     NEXT id$
-    IF LEN(waits) > 0 THEN PRINT "WAITING for the model sheet: "; JOIN(waits, ", ")
+    ' act <who> <clip>
+    FOR EACH id$ IN UNIQUE(REGEX.FINDALL("act [a-z_@]+ [a-z_]+", words$))
+        DIM who$ AS STRING
+        FOR EACH who$ IN heroes
+            file$ = folder$ + "/hero_" + who$ + "_act.json"
+            good = FALSE
+            IF FILE.EXISTS(file$) THEN good = INSTR(REPLACE$(TXTREADER$(file$), " ", ""), """name"":""" + SPLIT(id$, " ")[2] + """") >= 0
+            Check("hero_" + who$ + "_act can: " + id$, good)
+        NEXT who$
+    NEXT id$
 ENDSUB
 
 ' Portraits whose picture is cut at its edge on purpose.
@@ -281,8 +341,10 @@ FOR EACH starts$ IN FILTER(LAMBDA s$ -> s$ <> "ids", SPLIT(wanted$, ","))
             Check(sheet_file$ + " layer " + one_layer{"name"}, FIND_IN_ARRAY(["body", "clothes", "face", "tool"], one_layer{"name"}) >= 0)
         NEXT one_layer
         IF RIGHT$(sheet_file$, 9) = "_walk.png" THEN CheckWalk(sheet_file$, stored)
-        IF RIGHT$(sheet_file$, 11) = "_battle.png" THEN CheckStill(sheet_file$, stored, ["ready", "attack", "cast", "guard", "hurt", "down", "victory", "item"], TRUE)
-        IF starts$ = "face_" THEN CheckStill(sheet_file$, stored, ["neutral", "happy", "angry", "surprised", "sad", "thinking"], FALSE, FIND_IN_ARRAY(filled, sheet_file$) < 0)
+        IF RIGHT$(sheet_file$, 8) = "_act.png" THEN CheckAct(sheet_file$, stored)
+        IF RIGHT$(sheet_file$, 11) = "_battle.png" THEN CheckFight(sheet_file$, stored)
+        IF starts$ = "face_" THEN CheckStill(sheet_file$, stored, moods, FIND_IN_ARRAY(filled, sheet_file$) < 0)
+        IF starts$ = "face_" ANDALSO FIND_IN_ARRAY(heroes, REPLACE$(MID$(sheet_file$, 5), ".png", "")) >= 0 THEN CheckClips(sheet_file$, stored, moods, [1, 1, 1, 1, 1, 1])
         CheckKind(starts$, sheet_file$, stored)
         PRINT sheet_file$; ": "; LEN(stored{"frames"}); " frames, "; LEN(stored{"pal"}) - 1; " colours, "; LEN(stored{"layers"}); " layers"
     NEXT sheet_file$

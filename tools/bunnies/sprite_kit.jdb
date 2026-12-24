@@ -441,6 +441,37 @@ EXPORT SUB LETTERS(layer, x, y, rows AS ARRAY, legend AS MAP, plain = FALSE)
     NEXT r
 ENDSUB
 
+' ---- a part drawn apart ----
+
+DIM apart AS ARRAY = []
+
+' What follows is drawn on an empty canvas, until BACK lays it over the frame.
+EXPORT SUB ASIDE()
+    PUSH(apart, LAYERS())
+    WIPE()
+ENDSUB
+
+' Lays the part drawn apart over the frame, moved by dx, dy. lean moves its
+' rows sideways, by lean pixels for every row above the row foot.
+EXPORT SUB BACK(dx = 0, dy = 0, lean = 0, foot = 0)
+    DIM part AS ARRAY = LAYERS()
+    DIM k AS INTEGER
+    DIM sy AS ARRAY = plain_y - dy
+    DIM sx AS ARRAY = plain_x - dx - ROUND((foot - sy) * lean)
+    DIM good AS ARRAY = (sx >= 0) * (sx < wide) * (sy >= 0) * (sy < high)
+    DIM from_at AS ARRAY = (sy * wide + sx) * good
+    DIM any_px AS ARRAY = ZEROS(wide * high)
+    FOR k = 0 TO 3
+        part[k] = part[k][from_at] * good
+        any_px = any_px + part[k]
+    NEXT k
+    any_px = (any_px > 0) * 1
+    sheets = POP(apart)
+    FOR k = 0 TO 3
+        sheets[k] = sheets[k] * (1 - any_px) + part[k]
+    NEXT k
+ENDSUB
+
 ' ---- pictures ----
 
 ' The frame as it is seen: the upper layers cover the lower ones.

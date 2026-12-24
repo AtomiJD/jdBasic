@@ -564,8 +564,10 @@ ENDFUNC
 
 ' ---- turning to things ----
 
+' The heroine picks the find up and holds it out.
 SUB GetThing(props)
     DIM done = FALSE
+    IF (props{"item"} ?? "") <> "" ORELSE (props{"coins"} ?? 0) > 0 THEN PlayAct(BUNNY_WORLD.PLAYER, "pickup")
     IF (props{"item"} ?? "") <> "" THEN done = BUNNY_RULES.EFFECT("give " + props{"item"} + " " + STR$(props{"count"} ?? 1))
     IF (props{"coins"} ?? 0) > 0 THEN done = BUNNY_RULES.EFFECT("coins " + STR$(props{"coins"}))
 ENDSUB
@@ -573,6 +575,7 @@ ENDSUB
 EXPORT SUB USENEAR(near)
     DIM a = near{"actor"}
     DIM p = near{"props"}
+    DIM k = 0
     SWITCH near{"type"}
         CASE "person", "animal", "prop", "spot"
             IF near{"type"} = "person" THEN
@@ -599,7 +602,11 @@ EXPORT SUB USENEAR(near)
             GetThing(p)
             SHOWNEWS
         CASE "dig"
-            BUNNY_SOUND.SFX("dig", 0.5, 1)
+            BUNNY_WORLD.PLAYER{"face"} = "right"
+            FOR k = 1 TO 2
+                BUNNY_SOUND.SFX("dig", 0.5, 1)
+                PlayAct(BUNNY_WORLD.PLAYER, "dig")
+            NEXT k
             BUNNY_WORLD.TAKE_AWAY(near{"name"})
             GetThing(p)
             SHOWNEWS

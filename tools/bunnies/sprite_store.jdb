@@ -26,7 +26,8 @@ ENDFUNC
 
 ' frames is a list of frames, each a list of its layers from the bottom up;
 ' clips a list of {"name", "count", "fps", "loop", "play"} in the order of the
-' frames. Layers that stay empty are left out.
+' frames; "times" says for each frame how many steps it stays, without it one.
+' Layers that stay empty are left out.
 EXPORT SUB SAVE(path$, side, names AS ARRAY, frames AS ARRAY, clips AS ARRAY, palette AS ARRAY)
     DIM k AS INTEGER
     DIM f AS INTEGER
@@ -34,6 +35,7 @@ EXPORT SUB SAVE(path$, side, names AS ARRAY, frames AS ARRAY, clips AS ARRAY, pa
     DIM layers AS ARRAY = []
     DIM motion AS ARRAY = []
     DIM first AS INTEGER = 0
+    DIM times AS ARRAY = []
     OpenEditor()
     FOR k = 0 TO LEN(names) - 1
         DIM cels AS ARRAY = []
@@ -46,10 +48,17 @@ EXPORT SUB SAVE(path$, side, names AS ARRAY, frames AS ARRAY, clips AS ARRAY, pa
     NEXT k
     FOR EACH c IN clips
         PUSH(motion, {"name": c{"name"}, "frames": IOTA(c{"count"}, first), "fps": c{"fps"}, "loop": c{"loop"}, "play": c{"play"}})
+        FOR k = 0 TO c{"count"} - 1
+            IF MAP.EXISTS(c, "times") THEN
+                PUSH(times, c{"times"}[k])
+            ELSE
+                PUSH(times, 1)
+            ENDIF
+        NEXT k
         first = first + c{"count"}
     NEXT c
     IF first <> LEN(frames) THEN THROW path$ + ": the clips do not cover the frames"
-    parcel = {"w": side, "h": side, "layers": layers, "pal": palette, "fps": 6, "times": ZEROS(LEN(frames)) + 1, "clips": motion}
+    parcel = {"w": side, "h": side, "layers": layers, "pal": palette, "fps": 6, "times": times, "clips": motion}
     DIM parcel_file$ AS STRING = "tmp/bunnies/spr_" + PATH.BASENAME$(path$) + ".tmp"
     TXTWRITER parcel_file$, JSON.STRINGIFY$(parcel)
     EXECUTE "DIM stored = JSON.PARSE(TXTREADER$(" + Quoted$(parcel_file$) + "))" + CHR$(10) + _

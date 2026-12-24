@@ -431,6 +431,7 @@ EXPORT SUB OPENMAP(name$, at$)
     DIM a = NONE
     FOR EACH a IN ACTORS
         IF a{"sheet"} <> "" THEN k = BUNNY_CORE.SHEET(a{"sheet"}){"w"}
+        IF a{"kind"} = "hero" THEN k = BUNNY_CORE.SHEET(REPLACE$(a{"sheet"}, "_walk", "_act")){"w"}
     NEXT a
     MakeAir
     LOOKAT = NONE
@@ -740,7 +741,9 @@ SUB PushCrate(a, dx, dy)
         pushing = 0
         EXITSUB
     ENDIF
-    IF a{"kind"} <> "push" ORELSE NOT ISNONE(a{"goal"}) THEN EXITSUB
+    IF a{"kind"} <> "push" THEN EXITSUB
+    PLAYER{"push_ms"} = BUNNY_CORE.NOW_MS
+    IF NOT ISNONE(a{"goal"}) THEN EXITSUB
     pushing = pushing + SPENTNOW()
     IF pushing < 0.22 THEN EXITSUB
     pushing = 0
@@ -1361,6 +1364,28 @@ FUNC ClipNow$(a)
     RETURN "idle"
 ENDFUNC
 
+' What a heroine does beside walking: [sheet, clip, ms]. She pushes a crate to
+' the side with both hands, and when she stands for a while she blinks, does
+' something of her own and sits down. The times are in data_world.json.
+FUNC HeroAct(a, ms)
+    DIM now = BUNNY_CORE.NOW_MS
+    DIM acts$ = REPLACE$(a{"sheet"}, "_walk", "_act")
+    DIM rest = W{"rest"}
+    DIM one = NONE
+    IF a{"moving"} ORELSE FROZEN ORELSE NOT MAP.EXISTS(a, "still") THEN a{"still"} = now
+    IF a{"clip"} <> "" ORELSE NOT BUNNY_CORE.THERE(acts$ + ".png") THEN RETURN [a{"sheet"}, ClipNow$(a), ms]
+    IF now - (a{"push_ms"} ?? -9999) < 120 ANDALSO (a{"face"} = "left" ORELSE a{"face"} = "right") THEN RETURN [acts$, "push", ms]
+    IF a{"face"} = "down" ANDALSO NOT a{"moving"} THEN
+        DIM stood = now - a{"still"} - (a{"rank"} ?? 0) * rest{"apart"}
+        IF stood > rest{"sit"} THEN RETURN [acts$, "sit", stood - rest{"sit"}]
+        FOR EACH one IN rest{"acts"}
+            DIM at = stood - one[0]
+            IF at >= 0 ANDALSO at < BUNNY_CORE.CLIPLENGTH(acts$, one[1]) THEN RETURN [acts$, one[1], at]
+        NEXT one
+    ENDIF
+    RETURN [a{"sheet"}, ClipNow$(a), ms]
+ENDFUNC
+
 SUB DrawActor(a, cam_x, cam_y)
     DIM x = INT(a{"x"} - cam_x)
     DIM y = INT(a{"y"} - cam_y)
@@ -1379,7 +1404,14 @@ SUB DrawActor(a, cam_x, cam_y)
     ENDIF
     ' Someone who stands in the grey stands still.
     IF a{"kind"} = "person" ANDALSO INGREY(a{"x"}, a{"y"}) THEN ms = 0
-    IF a{"kind"} = "foe" ANDALSO a{"face"} = "left" THEN
+    IF a{"kind"} = "hero" THEN
+        DIM act = HeroAct(a, ms)
+        IF act[1] = "push" ANDALSO a{"face"} = "left" THEN
+            DrawTurned(act[0], act[1], act[2], x, y)
+        ELSE
+            BUNNY_CORE.DRAWFEET(act[0], act[1], act[2], x, y)
+        ENDIF
+    ELSEIF a{"kind"} = "foe" ANDALSO a{"face"} = "left" THEN
         DrawTurned(a{"sheet"}, ClipNow$(a), ms, x, y)
     ELSE
         BUNNY_CORE.DRAWFEET(a{"sheet"}, ClipNow$(a), ms, x, y)

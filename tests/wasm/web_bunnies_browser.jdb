@@ -60,6 +60,13 @@ SUB TellWhere()
     CDP.JS(page, "ide.fs.writeFile('/bunnies/bunny_world.jdb', " + JSON.STRINGIFY$(world$) + "), 1")
 ENDSUB
 
+' Puts a line behind a line of a module of the game in the page.
+SUB AddLine(name$, after$, new$)
+    DIM text$ AS STRING = REPLACE$("" + CDP.JS(page, "ide.fs.readFile('/bunnies/" + name$ + "',{encoding:'utf8'})"), CHR$(13), "")
+    IF LEN(SPLIT(text$, after$ + CHR$(10))) <> 2 THEN THROW name$ + " has changed"
+    CDP.JS(page, "ide.fs.writeFile('/bunnies/" + name$ + "', " + JSON.STRINGIFY$(REPLACE$(text$, after$ + CHR$(10), after$ + CHR$(10) + new$ + CHR$(10))) + "), 1")
+ENDSUB
+
 ' Copies the game from the server into the files of the page.
 SUB CopyGame()
     DIM f$ AS STRING = ""
@@ -79,6 +86,9 @@ SUB CopyGame()
     core$ = REPLACE$(core$, "    SCREENFLIP" + CHR$(10), "    work_ms = TICK() - NOW_MS" + CHR$(10) + "    SCREENFLIP" + CHR$(10))
     CDP.JS(page, "ide.fs.writeFile('/bunnies/bunny_core.jdb', " + JSON.STRINGIFY$(core$) + "), 1")
     TellWhere
+    AddLine("bunny_sound.jdb", "    song_bpm = piece{""data""}{""bpm""}", "    TXTWRITER ""/song.json"", JSON.STRINGIFY$({""song"": playing$, ""bpm"": song_bpm})")
+    AddLine("bunny_battle.jdb", "    fight = BUNNY_RULES.NEWFIGHT(foes, surprise$)", "    TXTWRITER ""/fight.json"", ""begun""")
+    AddLine("bunny_battle.jdb", "    DIM out$ = BUNNY_RULES.CHECKOVER$(fight)", "    TXTWRITER ""/fight.json"", out$")
 ENDSUB
 
 FUNC Where() AS MAP
@@ -207,6 +217,9 @@ TRY
     ' A figure of the visitor with the name of the game's one: here the princess
     ' as she stands in the game, kept as the pirate.
     CDP.JS(page, "['png','json'].forEach(e=>ide.fs.writeFile('/home/user/hero_vally_walk.'+e, ide.fs.readFile('/bunnies/hero_hasi_walk.'+e))), 1")
+    ' A map of the visitor with a foe close to the player, and a melody of the
+    ' visitor for the fight, told by its speed.
+    CDP.JS(page, "(()=>{const rd=n=>JSON.parse(ide.fs.readFile('/bunnies/'+n,{encoding:'utf8'})); const m=rd('map_vale.json'); const f=m.objects.find(o=>o.name==='foe1'); f.x=" + STR$(later{"x"} + 90) + "; f.y=" + STR$(later{"y"}) + "; ide.fs.writeFile('/home/user/map_vale.json', JSON.stringify(m)); const s=rd('song_battle.json'); s.bpm=91; ide.fs.writeFile('/home/user/song_battle.json', JSON.stringify(s)); return 1})()")
     SLEEP 3000
     CDP.NAVIGATE(page, base$ + "?fs=1&again=1")
     Check("the page is ready again", CDP.WAIT_JS(page, "typeof ide!=='undefined' && !!ide.fs && !!ide.term", 30000))
@@ -223,6 +236,25 @@ TRY
     Check("it goes on in the vale", at{"map"} = "map_vale" ANDALSO at{"coins"} = later{"coins"})
     Check("the visitor's own figure is used", at{"own"} AND at{"sheet"} = "hero_vally_walk")
     Shot("6_own_figure")
+    WalkTo("x", at{"x"} + 90)
+    Check("the foe of the visitor's map begins a fight", CDP.WAIT_JS(page, "(()=>{try{return ide.fs.stat('/fight.json').size>0}catch(e){return false}})()", 8000))
+    SLEEP 5000
+    Shot("7_fight")
+    Cost("fight")
+    Check("the visitor's melody plays in the fight", CDP.WAIT_JS(page, "(()=>{try{const s=JSON.parse(ide.fs.readFile('/song.json',{encoding:'utf8'})); return s.song==='battle' && s.bpm===91}catch(e){return false}})()", 15000))
+    DIM turn AS INTEGER = 0
+    DIM ended AS BOOLEAN = FALSE
+    FOR turn = 1 TO 70
+        Press("Enter", 1)
+        IF turn = 3 THEN Shot("8_blow")
+        ended = CDP.JS(page, "ide.fs.readFile('/fight.json',{encoding:'utf8'}).includes('won')")
+        IF ended THEN EXITFOR
+        SLEEP 250
+    NEXT turn
+    Check("the fight is won", ended)
+    SLEEP 800
+    Shot("9_won")
+    Check("the game goes on after the fight", TalkOut())
 CATCH
     PRINT "stopped: "; ERRMSG$; " at "; ERL
     failed = failed + 1

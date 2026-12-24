@@ -1,4 +1,5 @@
 {"start_map":"map_rooms",
+"rest":{"apart":900,"sit":26000,"acts":[[2200,"blink"],[5400,"blink"],[8000,"idle_special"],[12500,"blink"],[15000,"wave"],[18500,"blink"],[21000,"idle_special"]]},
 "looks":{"mayor":[["flag.vale_saved","mayor_blue"]]},
 "maps":{
 "map_vale":{"sky":true,"grey":"set_vale_grey.png","song":"vale_day","song_night":"vale_night","weather":["petals","clouds","fireflies"],"ambient":[["wind",0.25,"day"],["birds",0.4,"day"],["crickets",0.4,"night"]],"steps":"step_grass","fight":"map_fight_vale","text":"place.vale"},
