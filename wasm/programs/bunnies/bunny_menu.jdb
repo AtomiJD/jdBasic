@@ -171,7 +171,8 @@ ENDSUB
 ' The book of beasts: who was met in a battle, what they carry and, once it was
 ' hit, their weak point.
 SUB BeastPage(st)
-    DIM ids = MAP.KEYS(BUNNY_RULES.D{"foes"})
+    ' Foes of a later chapter are not in the book before it begins.
+    DIM ids = FILTER(LAMBDA q$ -> BUNNY_RULES.HOLDS(BUNNY_RULES.D{"foes"}{q$}{"from"} ?? ""), MAP.KEYS(BUNNY_RULES.D{"foes"}))
     DIM k = 0
     DIM known = BUNNY_RULES.S{"beaten"}
     DIM spared = BUNNY_RULES.S{"spared"}

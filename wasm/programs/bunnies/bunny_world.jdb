@@ -471,6 +471,8 @@ EXPORT SUB OPENMAP(name$, at$)
     MakeAir
     BUNNY_WEATHER.OPENWEATHER(here{"climate"} ?? "", dry_spots)
     prints = []
+    shadow = NONE
+    wave_ms = -1
     LOOKAT = NONE
     dust = []
     MoveCamera(1)
@@ -576,6 +578,7 @@ SUB MakeActors(at$)
     lights = []
     caps = []
     sounds = []
+    BUNNY_RULES.S{"flags"}{"followers"} = 0
     TOUCHED = NONE
     FOR EACH o IN m{"objects"} ?? []
         MakeOne(o)
@@ -597,7 +600,7 @@ SUB MakeActors(at$)
     DIM r = CLAMP(INT(free[1] / TILE), 0, rows_n - 1)
     DIM box = BoxOf(parts, parts[r][c])
     view_box = [box[0] * TILE, box[1] * TILE, box[2] * TILE, box[3] * TILE]
-    spot_info = W{"places"}{at$} ?? {}
+    spot_info = W{"places"}{map_name$ + "/" + at$} ?? W{"places"}{at$} ?? {}
     IF MAP.EXISTS(spot_info, "sound") THEN BUNNY_SOUND.SFX(spot_info{"sound"}, 0.5, 1)
 ENDSUB
 
@@ -610,6 +613,15 @@ EXPORT FUNC LOOKOF$(id$)
     RETURN id$
 ENDFUNC
 
+' What a person does all the time once a condition holds, "" for the usual.
+FUNC ClipFor$(id$)
+    DIM one = NONE
+    FOR EACH one IN (W{"clips"} ?? {}){id$} ?? []
+        IF BUNNY_RULES.HOLDS(one[0]) THEN RETURN one[1]
+    NEXT one
+    RETURN ""
+ENDFUNC
+
 SUB MakeOne(o)
     DIM p = Props(o)
     DIM id$ = p{"id"} ?? ""
@@ -620,14 +632,25 @@ SUB MakeOne(o)
     SWITCH p{"type"} ?? ""
         CASE "person"
             IF NOT ISNONE(BUNNY_RULES.MEMBER(id$)) THEN EXITSUB
+            ' Persons move on with the story; the place "" means that they left.
+            DIM stand = NONE
+            FOR EACH stand IN (here{"stands"} ?? {}){id$} ?? []
+                IF BUNNY_RULES.HOLDS(stand[0]) THEN
+                    IF stand[1] = "" THEN EXITSUB
+                    mid_x = MAPOBJECT(stand[1]){"x"}
+                    foot_y = MAPOBJECT(stand[1]){"y"}
+                    EXITFOR
+                ENDIF
+            NEXT stand
             a = NewActor(o{"name"}, "person", id$, IIF(MAP.EXISTS(BUNNY_RULES.D{"heroes"}, id$), "hero_" + id$ + "_walk", "npc_" + LOOKOF$(id$)), mid_x, foot_y)
             a{"face"} = p{"face"} ?? "down"
             a{"solid"} = TRUE
+            a{"clip"} = ClipFor$(id$)
             IF (p{"path"} ?? "") <> "" THEN a{"path"} = SPLIT(p{"path"}, " ")
         CASE "animal"
             ' An animal may have places of its own for the hours of the day.
             DIM spot = NONE
-            FOR EACH spot IN here{"haunts"}{o{"name"}} ?? []
+            FOR EACH spot IN (here{"haunts"} ?? {}){o{"name"}} ?? []
                 IF BUNNY_RULES.HOURNOW() >= spot[0] THEN
                     mid_x = spot[1]
                     foot_y = spot[2]
@@ -636,6 +659,8 @@ SUB MakeOne(o)
             a = NewActor(o{"name"}, "animal", id$, "animal_" + id$, mid_x, foot_y)
         CASE "foe"
             IF (BUNNY_RULES.S{"taken"}{map_name$ + "/" + o{"name"}} ?? -1) = BUNNY_RULES.S{"day"} THEN EXITSUB
+            ' Some there is only one of.
+            IF (BUNNY_RULES.D{"foes"}{id$}{"once"} ?? FALSE) ANDALSO (BUNNY_RULES.S{"beaten"}{id$} ?? 0) > 0 THEN EXITSUB
             a = NewActor(o{"name"}, "foe", id$, "foe_" + id$, mid_x, foot_y)
             a{"asleep"} = (p{"sleep"} ?? 0) = 1
         CASE "chest"
@@ -647,6 +672,13 @@ SUB MakeOne(o)
             a{"front"} = (p{"front"} ?? 0) = 1
             a{"clip"} = p{"clip"} ?? "idle"
             IF id$ = "bouncecap" ORELSE id$ = "glowcap" THEN PUSH(caps, a)
+            IF id$ = "glowcap" ANDALSO MAP.EXISTS(here, "glows") THEN
+                ' From some moment on the caps of a map glow all the time.
+                IF BUNNY_RULES.HOLDS(here{"glows"}) THEN
+                    a{"clip"} = "on"
+                    a{"lit"} = 1E15
+                ENDIF
+            ENDIF
         CASE "push"
             a = NewActor(o{"name"}, "push", id$, "", mid_x, foot_y)
             a{"solid"} = TRUE
@@ -801,11 +833,118 @@ SUB FeelCaps()
         ELSEIF far < W{"caps"}{"near"} THEN
             IF a{"clip"} <> "on" THEN BUNNY_SOUND.SFX("glow_on", CLAMP(0.5 + (a{"x"} - p{"x"}) / 400, 0, 1), 0.5)
             a{"clip"} = "on"
-            a{"lit"} = BUNNY_CORE.NOW_MS + W{"caps"}{"glow_ms"}
+            a{"lit"} = MAX([a{"lit"} ?? 0, BUNNY_CORE.NOW_MS + W{"caps"}{"glow_ms"}])
         ENDIF
         IF a{"clip"} = "on" ANDALSO BUNNY_CORE.NOW_MS > (a{"lit"} ?? 0) THEN a{"clip"} = "idle"
     NEXT a
     IF NOT on_one THEN hop_ready = TRUE
+ENDSUB
+
+DIM wave_ms = -1                 ' when the glow began to run from cap to cap
+
+' All glow caps light up in turn, the nearest first.
+EXPORT SUB GLOWALL()
+    DIM a = NONE
+    wave_ms = BUNNY_CORE.NOW_MS
+    FOR EACH a IN caps
+        a{"turn"} = MIN([W{"caps"}{"wave_ms"} * 0.9, SQR((a{"x"} - PLAYER{"x"}) ^ 2 + (a{"y"} - PLAYER{"y"}) ^ 2) * W{"caps"}{"wave"}])
+    NEXT a
+ENDSUB
+
+EXPORT FUNC GLOWING() AS BOOLEAN
+    RETURN wave_ms >= 0 ANDALSO BUNNY_CORE.NOW_MS - wave_ms < W{"caps"}{"wave_ms"}
+ENDFUNC
+
+SUB RunGlow()
+    DIM a = NONE
+    IF wave_ms < 0 THEN EXITSUB
+    FOR EACH a IN caps
+        IF a{"id"} = "glowcap" ANDALSO MAP.EXISTS(a, "turn") THEN
+            IF BUNNY_CORE.NOW_MS - wave_ms > a{"turn"} THEN
+                MAP.DELETE(a, "turn")
+                a{"clip"} = "on"
+                a{"lit"} = 1E15
+                IF InView(a{"x"}, a{"y"}) THEN BUNNY_SOUND.SFX("glow_on", 0.5, 0.6)
+            ENDIF
+        ENDIF
+    NEXT a
+    IF NOT GLOWING() THEN wave_ms = -1
+ENDSUB
+
+' ---- the shadow from above ----
+
+DIM shadow_img = -1
+DIM shadow = NONE                ' the pass that is going on: [x of its middle, y, ms, seen]
+DIM shadow_next = 0
+
+' Under a cap or a crown nobody is seen from above.
+EXPORT FUNC HIDDENHERE() AS BOOLEAN
+    DIM a = NONE
+    FOR EACH a IN caps
+        IF ABS(a{"x"} - PLAYER{"x"}) + ABS(a{"y"} - PLAYER{"y"}) * 1.4 < here{"shadow"}{"hide"} THEN RETURN TRUE
+    NEXT a
+    IF LEN(roof_cells) = 0 THEN RETURN FALSE
+    RETURN roof_cells[CLAMP(INT((PLAYER{"y"} - 6) / TILE), 0, rows_n - 1)][CLAMP(INT(PLAYER{"x"} / TILE), 0, cols_n - 1)] > 0
+ENDFUNC
+
+EXPORT FUNC SHADOWNOW()
+    RETURN shadow
+ENDFUNC
+
+' A call, then a shadow crosses the place where the player was. Whom it finds in
+' the open, for them it wakes the sleepers round about.
+SUB PassShadow()
+    DIM rule = here{"shadow"} ?? NONE
+    DIM now = BUNNY_CORE.NOW_MS
+    DIM a = NONE
+    IF ISNONE(rule) ORELSE FROZEN THEN EXITSUB
+    IF ISNONE(shadow) THEN
+        IF NOT INAREA(rule{"area"}) ORELSE BUNNY_RULES.HOLDS(rule{"until"}) THEN
+            shadow_next = now + rule{"first"}
+        ELSEIF now > shadow_next THEN
+            shadow = [PLAYER{"x"}, PLAYER{"y"}, now, FALSE]
+            BUNNY_SOUND.SFX(rule{"call"}, 0.2, 0.8)
+        ENDIF
+        EXITSUB
+    ENDIF
+    DIM share = (now - shadow[2]) / rule{"ms"}
+    IF share >= 1 THEN
+        shadow = NONE
+        shadow_next = now + rule{"every"}[0] + RND() * (rule{"every"}[1] - rule{"every"}[0])
+    ELSEIF share > 0.5 ANDALSO NOT shadow[3] THEN
+        shadow[3] = TRUE
+        IF HIDDENHERE() THEN
+            BUNNY_SOUND.SFX("flutter", 0.8, 0.6)
+        ELSE
+            BUNNY_RULES.S{"flags"}{"shadow_seen"} = (BUNNY_RULES.S{"flags"}{"shadow_seen"} ?? 0) + 1
+            SHOWEMOTE(PLAYER, "alert")
+            BUNNY_SOUND.SFX("owl_roar", 0.5, 0.5)
+            FOR EACH a IN ACTORS
+                IF a{"kind"} = "foe" ANDALSO (a{"asleep"} ?? FALSE) ANDALSO ABS(a{"x"} - PLAYER{"x"}) + ABS(a{"y"} - PLAYER{"y"}) < rule{"wakes"} THEN WakeUp(a)
+            NEXT a
+        ENDIF
+    ENDIF
+ENDSUB
+
+SUB DrawShadow(cam_x, cam_y)
+    DIM k = 0
+    IF ISNONE(shadow) THEN EXITSUB
+    IF shadow_img < 0 THEN
+        shadow_img = GFX.NEWTARGET(240, 110, FALSE)
+        GFX.TARGET shadow_img, TRUE
+        ELLIPSE 120, 58, 24, 40, TRUE, 10, 10, 34
+        ELLIPSE 120, 22, 19, 15, TRUE, 10, 10, 34
+        FOR k = 0 TO 5
+            ELLIPSE 98 - k * 15, 46 + k * k, 22, 20 - k * 2, TRUE, 10, 10, 34
+            ELLIPSE 142 + k * 15, 46 + k * k, 22, 20 - k * 2, TRUE, 10, 10, 34
+        NEXT k
+        GFX.TARGET BUNNY_CORE.VIEWIMAGE()
+    ENDIF
+    DIM share = (BUNNY_CORE.NOW_MS - shadow[2]) / here{"shadow"}{"ms"}
+    DIM x = shadow[0] + (share - 0.5) * 1000 - cam_x
+    DIM y = shadow[1] - cam_y + SIN(share * MATH.PI * 3) * 14
+    DIM beat = 46 + SIN(BUNNY_CORE.NOW_MS / 210) * 9
+    GFX.DRAWQUAD(shadow_img, [x - 120, x + 120, x + 120, x - 120], [y - beat, y - beat, y + beat, y + beat], 120, "BLEND", 1)
 ENDSUB
 
 SUB WalkPlayer()
@@ -1017,7 +1156,9 @@ SUB MoveOthers()
                     IF GoOn(a, a{"speed"}) ANDALSO PLATES()[0] > 0 THEN BUNNY_SOUND.SFX("plate", 0.5, 0.6)
                 ENDIF
             CASE "person"
-                IF NOT ISNONE(a{"goal"}) THEN
+                IF a{"follows"} ?? FALSE THEN
+                    Follow(a, (LEN(BUNNY_RULES.S{"party"}) + a{"order"}) * W{"walk"}{"follow"})
+                ELSEIF NOT ISNONE(a{"goal"}) THEN
                     IF GoOn(a, a{"speed"}) THEN a{"wait"} = BUNNY_CORE.NOW_MS + 1500 + RND() * 4000
                 ELSEIF LEN(a{"path"}) > 0 ANDALSO NOT FROZEN ANDALSO BUNNY_CORE.NOW_MS > a{"wait"} THEN
                     DIM next_spot = MAPOBJECT(a{"path"}[a{"at"} MOD LEN(a{"path"})])
@@ -1195,6 +1336,7 @@ EXPORT SUB FOLLOWME(a)
         IF one{"follows"} ?? FALSE THEN n = n + 1
     NEXT one
     a{"follows"} = TRUE
+    a{"solid"} = FALSE
     a{"order"} = n
     BUNNY_RULES.S{"flags"}{"followers"} = n + 1
 ENDSUB
@@ -1287,6 +1429,13 @@ EXPORT FUNC INAREA(name$) AS BOOLEAN
     DIM o = MAPOBJECT(name$)
     IF ISNONE(o) THEN RETURN FALSE
     RETURN Inside(o, PLAYER{"x"}, PLAYER{"y"})
+ENDFUNC
+
+' near_to is the name of a place or figure and how far away is still near.
+EXPORT FUNC NEARTO(near_to) AS BOOLEAN
+    DIM o = ACTOR(near_to[0]) ?? MAPOBJECT(near_to[0])
+    IF ISNONE(o) THEN RETURN FALSE
+    RETURN SQR((o{"x"} + (o{"w"} ?? 0) / 2 - PLAYER{"x"}) ^ 2 + (o{"y"} + (o{"h"} ?? 0) / 2 - PLAYER{"y"}) ^ 2) < near_to[1]
 ENDFUNC
 
 EXPORT FUNC MAPNAME$()
@@ -1753,7 +1902,7 @@ SUB DrawLight(cam_x, cam_y)
     FOR EACH cap IN caps
         IF cap{"id"} = "glowcap" ANDALSO cap{"clip"} = "on" ANDALSO InView(cap{"x"}, cap{"y"}) THEN GLOW("glow", cap{"x"} - cam_x, cap{"y"} - 12 - cam_y, 170, 190 * CLAMP(((cap{"lit"} ?? 0) - BUNNY_CORE.NOW_MS) / 700, 0, 1))
     NEXT cap
-    IF spot_info{"lamp"} ?? FALSE THEN GLOW(W{"lamp"}{"color"}, PLAYER{"x"} - cam_x, PLAYER{"y"} - 14 - cam_y, W{"lamp"}{"size"} * 1.6, W{"lamp"}{"strength"})
+    IF (spot_info{"lamp"} ?? FALSE) ORELSE ((here{"dark"} ?? FALSE) ANDALSO BUNNY_RULES.AMOUNT(W{"lamp"}{"carried"}) > 0) THEN GLOW(W{"lamp"}{"color"}, PLAYER{"x"} - cam_x, PLAYER{"y"} - 14 - cam_y, W{"lamp"}{"size"} * 1.6, W{"lamp"}{"strength"})
 ENDSUB
 
 SUB HearPlaces()
@@ -1803,6 +1952,7 @@ EXPORT SUB LIVE()
     DIM k = 0
     BUNNY_WEATHER.PASSWEATHER()
     MoveOthers
+    RunGlow
     GrowRings
     HearPlaces
     MoveCamera(MIN([1, SPENTNOW() * IIF(ISNONE(LOOKAT), 9, 3)]))
@@ -1820,6 +1970,7 @@ ENDSUB
 EXPORT SUB PLAY()
     WalkPlayer
     FeelCaps
+    PassShadow
     LIVE
 ENDSUB
 
@@ -2006,6 +2157,7 @@ EXPORT SUB DRAW()
     FOR EACH a IN near
         IF a{"front"} THEN DrawActor(a, cam_x, cam_y)
     NEXT a
+    DrawShadow(cam_x, cam_y)
     DrawAir(cam_x, cam_y)
     DrawLight(cam_x, cam_y)
     Surround(cam_x, cam_y)

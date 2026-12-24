@@ -215,6 +215,7 @@
 
 "object area area_square: 38,33,20,12 id=square",
 "object area area_mill: 78,28,12,5 id=mill",
+"object door to_wood: 47,3,7,1 map=map_wood to=start face=up need=flag.vale_saved shut=door.wood_shut",
 "object area area_wood: 32,5,30,6 id=wood",
 "object area area_pond: 72,36,18,14 id=pond",
 "object area area_field: 8,52,24,15 id=field",

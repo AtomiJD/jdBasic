@@ -113,6 +113,58 @@ Check("it ends at the place", ABS(p{"x"} - land{"x"}) < 1 ANDALSO ABS(p{"y"} - l
 Check("the feet are on the ground again", (p{"lift"} ?? 0) = 0)
 IF LEN(OS.ARGS()) > 2 THEN BUNNY_CORE.SNAP(OS.ARGS()[2])
 Check("who follows flies too", mate_high > 5)
+
+' ---- the real wood ----
+SUB PlayFor(ms)
+    DIM stop_ms = BUNNY_CORE.NOW_MS + ms
+    DO WHILE BUNNY_CORE.NOW_MS < stop_ms
+        Frames(1)
+    LOOP
+ENDSUB
+
+DIM did = BUNNY_RULES.EFFECT("flag saw_owl_tree")
+BUNNY_GAME.HOOKDOOR(["map_wood", "owl_tree"])
+BUNNY_WORLD.FROZEN = FALSE
+p = BUNNY_WORLD.PLAYER
+DIM owlet = BUNNY_WORLD.ACTOR("owlet1")
+DIM open_x = p{"x"}
+DIM open_y = p{"y"}
+Check("a cap or crown hides, open ground does not", NOT BUNNY_WORLD.HIDDENHERE())
+DIM hood = BUNNY_WORLD.ACTOR("cap_home")
+p{"x"} = hood{"x"} + 10
+p{"y"} = hood{"y"} + 4
+Check("under a cap nobody is seen", BUNNY_WORLD.HIDDENHERE())
+p{"x"} = open_x
+p{"y"} = open_y
+FOR k = 1 TO 400
+    IF ISNONE(BUNNY_WORLD.SHADOWNOW()) THEN Frames(1)
+NEXT k
+Check("the owl's shadow comes", NOT ISNONE(BUNNY_WORLD.SHADOWNOW()))
+PlayFor(2200)
+IF LEN(OS.ARGS()) > 2 THEN BUNNY_CORE.SNAP(REPLACE$(OS.ARGS()[2], ".png", "_shadow.png"))
+PlayFor(600)
+Check("in the open it finds the player", (BUNNY_RULES.S{"flags"}{"shadow_seen"} ?? 0) = 1)
+Check("and wakes who sleeps near", NOT owlet{"asleep"})
+PlayFor(2600)
+Check("then it is gone", ISNONE(BUNNY_WORLD.SHADOWNOW()))
+did = BUNNY_RULES.EFFECT("flag prickle_out")
+BUNNY_GAME.HOOKDOOR(["map_wood", "dark_corner"])
+BUNNY_WORLD.FROZEN = FALSE
+p = BUNNY_WORLD.PLAYER
+DIM small = BUNNY_WORLD.ACTOR("prickle")
+BUNNY_WORLD.FOLLOWME(small)
+DIM from_x = p{"x"}
+DIM was_x = small{"x"}
+FOR k = 1 TO 60
+    BUNNY_WORLD.STEPPLAYER(1, 0, FALSE)
+    Frames(1)
+NEXT k
+Check("a person can follow", small{"x"} > was_x + 20)
+Check("caps are dark before the end", NOT BUNNY_WORLD.GLOWING())
+BUNNY_WORLD.GLOWALL()
+PlayFor(3600)
+DIM dark_ones = FILTER(LAMBDA a -> a{"id"} = "glowcap" ANDALSO a{"clip"} <> "on", BUNNY_WORLD.ACTORS)
+Check("the light runs through all caps (" + STR$(LEN(dark_ones)) + " dark)", LEN(dark_ones) = 0)
 GFX.CLOSE
 PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
 IF failed > 0 THEN END 1

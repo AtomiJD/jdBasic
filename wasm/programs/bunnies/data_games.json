@@ -1,2 +1,3 @@
 {"receipts":{"kind":"sort","title":"game.receipts","bins":["bin.income","bin.expense","bin.nonsense"],"cards":[["card.eggs",0],["card.flour",1],["card.roof",1],["card.fish",2],["card.honeycake",0],["card.crown",2],["card.carrots",0],["card.string",1]]},
+"post":{"kind":"sort","title":"game.post","bins":["bin.unke","bin.badger","bin.owl"],"cards":[["card.toad",0],["card.moon",1],["card.quiet",2],["card.kettle",0],["card.price",1]]},
 "song":{"kind":"notes","title":"game.song","notes":4,"answer":[0,1,1,3]}}

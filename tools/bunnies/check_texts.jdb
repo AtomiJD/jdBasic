@@ -47,12 +47,15 @@ SUB Steps(where$, list_of)
             CASE "say"
                 PUSH(needed, w[3])
                 PUSH(needed, "name." + w[1])
+                IF FILE.EXISTS(folder$ + "face_" + w[1] + ".json") THEN
+                    IF FIND_IN_ARRAY(SELECT(LAMBDA c -> c{"name"}, Read("face_" + w[1]){"clips"}), w[2]) < 0 THEN PUSH(bad_steps, where$ + ": no face for " + s$)
+                ENDIF
             CASE "tell"
                 PUSH(needed, w[1])
             CASE "ask"
                 FOR EACH o$ IN DROP(1, w)
                     PUSH(needed, LEFT$(o$, INSTR(o$, ">")))
-                    IF FIND_IN_ARRAY(list_of, ":" + MID$(o$, INSTR(o$, ">") + 1)) < 0 THEN PUSH(bad_steps, where$ + ": " + s$)
+                    IF FIND_IN_ARRAY(list_of, ":" + MID$(SPLIT(o$, "?")[0], INSTR(o$, ">") + 1)) < 0 THEN PUSH(bad_steps, where$ + ": " + s$)
                 NEXT o$
             CASE "goto"
                 IF FIND_IN_ARRAY(list_of, ":" + w[1]) < 0 THEN PUSH(bad_steps, where$ + ": " + s$)
@@ -102,9 +105,24 @@ NEXT one
 FOR EACH k$ IN FILE.LIST(folder$ + "map_*.json")
     FOR EACH one IN JSON.PARSE(TXTREADER$(folder$ + PATH.BASENAME$(k$))){"objects"} ?? []
         IF MAP.EXISTS(one{"props"} ?? {}, "text") THEN PUSH(needed, one{"props"}{"text"})
+        IF MAP.EXISTS(one{"props"} ?? {}, "shut") THEN PUSH(needed, one{"props"}{"shut"})
     NEXT one
 NEXT k$
 
+DIM chapter = NONE
+FOR EACH chapter IN MAP.VALUES(Read("data_game"){"chapters"})
+    needed = APPEND(needed, [chapter{"name"}, chapter{"done"}, chapter{"more"}])
+    IF NOT MAP.EXISTS(scenes, chapter{"lost_scene"}) THEN PUSH(bad_steps, "chapter " + chapter{"lost_scene"})
+NEXT chapter
+FOR EACH one IN MAP.VALUES(Read("data_games"))
+    IF ISMAP(one) THEN needed = APPEND(needed, APPEND(one{"bins"} ?? [], SELECT(LAMBDA c -> c[0], one{"cards"} ?? [])))
+NEXT one
+FOR EACH one IN MAP.VALUES(Read("data_world"){"maps"})
+    PUSH(needed, one{"text"})
+    FOR EACH k$ IN MAP.KEYS(one{"doors"} ?? {})
+        IF NOT MAP.EXISTS(scenes, one{"doors"}{k$}{"scene"}) THEN PUSH(bad_steps, "door " + k$)
+    NEXT k$
+NEXT one
 Check("German has what English has", FILTER(LAMBDA id$ -> NOT MAP.EXISTS(de, id$), MAP.KEYS(en)))
 Check("English has what German has", FILTER(LAMBDA id$ -> NOT MAP.EXISTS(en, id$), MAP.KEYS(de)))
 Check("every text is there", FILTER(LAMBDA id$ -> NOT MAP.EXISTS(en, id$), UNIQUE(needed)))

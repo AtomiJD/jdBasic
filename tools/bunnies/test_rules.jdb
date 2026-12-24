@@ -113,6 +113,11 @@ FUNC PlayFight(foes)
     RETURN [fight{"over"}, fight{"round"}, left_hp / all_hp]
 ENDFUNC
 
+DIM better = FALSE                ' the heroines carry the better things
+DIM sold = {"vally": "iron_sword", "moehrchen": "steel_stamp", "hasi": "star_wand"}
+DIM friends = FALSE               ' everybody they were kind to helps
+DIM times = 60
+
 ' How a kind of battle ends, n times: share won, rounds, life left.
 FUNC Weigh(what$, party, level, foes)
     DIM n = 0
@@ -120,13 +125,20 @@ FUNC Weigh(what$, party, level, foes)
     DIM rounds = 0
     DIM life = 0
     DIM id$ = ""
-    FOR n = 1 TO 60
+    FOR n = 1 TO times
         Fresh()
         FOR EACH id$ IN party
             BUNNY_RULES.JOINPARTY(id$)
         NEXT id$
         DIM h = NONE
+        FOR EACH id$ IN IIF(friends, ["boon strong 12", "boon firm 12", "boon regen 12"], [])
+            known = BUNNY_RULES.EFFECT(id$)
+        NEXT id$
         FOR EACH h IN BUNNY_RULES.S{"party"}
+            IF better THEN
+                h{"wear"}{"weapon"} = sold{h{"id"}}
+                h{"wear"}{"armour"} = "leather_vest"
+            ENDIF
             h{"level"} = level
             BUNNY_RULES.RESTORE(h)
         NEXT h
@@ -136,8 +148,8 @@ FUNC Weigh(what$, party, level, foes)
         rounds = rounds + r[1]
         life = life + r[2]
     NEXT n
-    PRINT what$; ": won "; INT(won / 0.6); "%, rounds "; ROUND(rounds / 60, 1); ", life left "; INT(life / 0.6); "%"
-    RETURN won / 60
+    PRINT what$; ": won "; INT(won * 100 / times); "%, rounds "; ROUND(rounds / times, 1); ", life left "; INT(life * 100 / times); "%"
+    RETURN won / times
 ENDFUNC
 
 Fresh()
@@ -156,6 +168,45 @@ DIM asleep_events = BUNNY_RULES.FOEACTION(eyes, 1, {"id": "bump", "kind": "hit",
 Check("a move can leave a state", MAP.EXISTS(eyes{"units"}[1]{"states"}, "closed"), TRUE)
 Check("shut eyes keep blows off", BUNNY_RULES.FACTOR(eyes{"units"}[1], "take"), 0.15)
 
+' ---- chapter 2 ----
+Fresh()
+BUNNY_RULES.JOINPARTY("moehrchen")
+known = BUNNY_RULES.EFFECT("boon strong 5")
+DIM wood = BUNNY_RULES.NEWFIGHT([["bramble", 4]], "")
+Check("help comes to both", SELECT(LAMBDA u -> u{"states"}{"strong"} ?? 0, TAKE(2, wood{"units"})), [5, 5])
+Check("help comes once", LEN(BUNNY_RULES.NEWFIGHT([["bramble", 4]], ""){"units"}[0]{"states"}), 0)
+wood{"units"}[0]{"hp"} = 500
+wood{"units"}[0]{"max"} = 500
+DIM grasp = FILTER(LAMBDA q -> q{"id"} = "grasp", BUNNY_RULES.D{"foes"}{"bramble"}{"moves"})[0]
+DIM k = 0
+DIM seen = []
+FOR k = 1 TO 20
+    IF NOT MAP.EXISTS(wood{"units"}[0]{"states"}, "held") THEN seen = BUNNY_RULES.FOEACTION(wood, 2, grasp, 0, 1)
+NEXT k
+Check("a bramble holds on", MAP.EXISTS(wood{"units"}[0]{"states"}, "held"), TRUE)
+wood{"units"}[2]{"hp"} = 500
+wood{"units"}[2]{"max"} = 500
+FOR k = 1 TO 20
+    IF MAP.EXISTS(wood{"units"}[0]{"states"}, "held") THEN seen = BUNNY_RULES.ACTION(wood, 1, {"do": "attack", "to": 2}, 1)
+NEXT k
+Check("a blow makes it let go", MAP.EXISTS(wood{"units"}[0]{"states"}, "held"), FALSE)
+wood = BUNNY_RULES.NEWFIGHT([["wisp", 4]], "")
+DIM had = wood{"units"}[0]{"mp"}
+seen = BUNNY_RULES.FOEACTION(wood, 2, FILTER(LAMBDA q -> q{"id"} = "sip", BUNNY_RULES.D{"foes"}{"wisp"}{"moves"})[0], 0, 1)
+Check("a wisp sips magic", had - wood{"units"}[0]{"mp"}, MIN([had, 7]))
+seen = BUNNY_RULES.FOEACTION(wood, 2, FILTER(LAMBDA q -> q{"id"} = "dim", BUNNY_RULES.D{"foes"}{"wisp"}{"moves"})[0], 0, 1)
+Check("a dimmed wisp is hard to hit", BUNNY_RULES.FACTOR(wood{"units"}[2], "take"), 0.1)
+wood = BUNNY_RULES.NEWFIGHT([["owlet", 4]], "")
+DIM hoot = FILTER(LAMBDA q -> q{"id"} = "hoot", BUNNY_RULES.D{"foes"}{"owlet"}{"moves"})[0]
+seen = BUNNY_RULES.FOEACTION(wood, 2, hoot, 0, 1)
+Check("one relative comes", LEN(BUNNY_RULES.STANDING(wood, "foe")), 2)
+seen = BUNNY_RULES.FOEACTION(wood, 2, hoot, 0, 1)
+Check("then no more are called", ANY(SELECT(LAMBDA USE(wood) q -> BUNNY_RULES.FOEMOVE(wood, 2){"id"} = "hoot", IOTA(80))), FALSE)
+Check("nothing is taken yet", BUNNY_RULES.HOLDS("!taken.map_wood/letter1"), TRUE)
+BUNNY_RULES.S{"taken"}{"map_wood/letter1"} = 0
+Check("a letter is taken, on the first day too", BUNNY_RULES.HOLDS("taken.map_wood/letter1"), TRUE)
+Check("a chapter begins", [BUNNY_RULES.EFFECT("begin wood"), BUNNY_RULES.CHAPTER(){"name"}], [TRUE, "game.wood"])
+
 DIM all3 = ["vally", "moehrchen", "hasi"]
 Check("one blob against Vally alone", Weigh("1 blob, Vally 1", ["vally"], 1, [["blobb", 1]]) > 0.95, TRUE)
 Check("two against two", Weigh("blob + dust bunny, two at 1", ["vally", "moehrchen"], 1, [["blobb", 1], ["dustbunny", 1]]) > 0.9, TRUE)
@@ -164,5 +215,20 @@ DIM king_low = Weigh("king, three at 2", all3, 2, [["king", 3]])
 DIM king_mid = Weigh("king, three at 3", all3, 3, [["king", 3]])
 DIM king_top = Weigh("king, three at 4", all3, 4, [["king", 4]])
 Check("the king is hard at 3 and fair at 4", king_mid > 0.4 ANDALSO king_mid < 0.95 ANDALSO king_top > 0.75, TRUE)
+' In the wood each heroine carries what the shops sell.
+better = TRUE
+Check("a wisp and a morel at 4", Weigh("wisp + morel, three at 4", all3, 4, [["wisp", 4], ["morel", 4]]) > 0.9, TRUE)
+Check("two brambles at 5", Weigh("2 brambles, three at 5", all3, 5, [["bramble", 5], ["bramble", 5]]) > 0.9, TRUE)
+Check("two owlets and a wisp at 6", Weigh("2 owlets + wisp, three at 6", all3, 6, [["owlet", 6], ["owlet", 6], ["wisp", 6]]) > 0.85, TRUE)
+DIM shark = Weigh("fog shark, three at 6", all3, 6, [["fogshark", 8]])
+Check("the shark is a hunt, not a wall", shark > 0.6, TRUE)
+times = 200
+DIM owl_low = Weigh("owl, three at 5", all3, 5, [["owl", 6]])
+DIM owl_mid = Weigh("owl, three at 6", all3, 6, [["owl", 6]])
+DIM owl_top = Weigh("owl, three at 7", all3, 7, [["owl", 6]])
+friends = TRUE
+DIM owl_friends = Weigh("owl, three at 6 with friends", all3, 6, [["owl", 6]])
+Check("the owl is hard at 5 and fair at 7", owl_low < 0.7 ANDALSO owl_mid > 0.35 ANDALSO owl_mid < 0.95 ANDALSO owl_top > 0.75, TRUE)
+Check("friends help", owl_friends > owl_mid, TRUE)
 PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
 IF failed > 0 THEN END 1

@@ -383,6 +383,8 @@
    "unke": {"hz": 112, "throat": 0.8, "len": 0.11, "spread": 1.2, "bend": 0.78, "breath": 0.12, "edge": 0.65, "tone": 3000, "melody": [0, -1, 0, -3, 2, -5]},
    "puschel": {"hz": 375, "throat": 1.14, "len": 0.045, "spread": 3, "bend": 1.15, "breath": 0.15, "edge": 0.15, "tone": 6000, "melody": [0, 4, 0, 6, 2, 2, 7, -2, 0]},
    "quabbel": {"hz": 138, "throat": 0.84, "len": 0.12, "spread": 1, "bend": 1, "breath": 0.06, "edge": 0.4, "tone": 3400, "melody": [0, 4, 7, 12, 7, 4, 0, -5]},
+   "frog_a": {"hz": 247, "throat": 0.95, "len": 0.09, "spread": 1, "bend": 1, "breath": 0.05, "edge": 0.4, "tone": 3800, "melody": [0, 7, 0, 12]},
+   "frog_b": {"hz": 370, "throat": 1.1, "len": 0.08, "spread": 1, "bend": 1, "breath": 0.05, "edge": 0.35, "tone": 4400, "melody": [0, 4, 0, 7]},
    "prickle": {"hz": 335, "throat": 1.18, "len": 0.065, "spread": 1, "bend": 0.93, "breath": 0.38, "edge": 0, "tone": 3600, "melody": [0, 1, 0, -2, 0, 3]},
    "badger": {"hz": 98, "throat": 0.88, "len": 0.095, "spread": 1, "bend": 0.86, "breath": 0.18, "edge": 0.35, "tone": 2700, "melody": [0, 0, -1, 0, -2, -4]},
    "owl": {"hz": 196, "throat": 0.86, "len": 0.13, "spread": 1, "bend": 0.94, "breath": 0.3, "edge": 0, "tone": 2600, "melody": [0, 0, 0, 1, 0, -4, -5]},

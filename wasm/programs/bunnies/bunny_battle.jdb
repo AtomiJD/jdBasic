@@ -86,7 +86,13 @@ ENDFUNC
 FUNC RestClip$(k)
     DIM u = fight{"units"}[k]
     IF u{"hp"} <= 0 THEN RETURN "down"
-    IF u{"side"} = "foe" THEN RETURN "idle"
+    IF u{"side"} = "foe" THEN
+        DIM id$ = ""
+        FOR EACH id$ IN MAP.KEYS(B{"state_clips"})
+            IF MAP.EXISTS(u{"states"}, id$) ANDALSO BUNNY_CORE.HASCLIP(looks[k]{"sheet"}, B{"state_clips"}{id$}) THEN RETURN B{"state_clips"}{id$}
+        NEXT id$
+        RETURN "idle"
+    ENDIF
     IF MAP.EXISTS(u{"states"}, "guard") THEN RETURN "guard"
     IF u{"hp"} < u{"max"} * 0.25 THEN RETURN "hurt"
     RETURN "ready"
@@ -484,7 +490,7 @@ SUB ShowEvents(events)
                 BUNNY_SOUND.SFX("cast_heal", 0.5, 0.6)
                 Pause(240)
             CASE "mp"
-                Jump(e{"to"}, "+" + STR$(e{"n"}), "mp", 2)
+                Jump(e{"to"}, IIF(e{"n"} > 0, "+", "") + STR$(e{"n"}), "mp", 2)
                 Fx("note", e{"to"})
                 Pause(240)
             CASE "revived"
@@ -622,6 +628,7 @@ SUB FoeTurn(k)
         SetClip(k, "special")
         Pause(600)
     ENDIF
+    IF MAP.EXISTS(mv, "clip") THEN SetClip(k, mv{"clip"})
     ShowEvents(BUNNY_RULES.FOEACTION(fight, k, mv, to_k, bonus))
     IF fight{"units"}[k]{"hp"} > 0 THEN GoHome(k)
     Pause(260)
@@ -848,7 +855,7 @@ EXPORT FUNC FIGHTNOW$(foes, surprise$)
             n_foe = n_foe + 1
         ENDIF
     NEXT k
-    BUNNY_SOUND.SONG(song$)
+    BUNNY_SOUND.SONG(IIF(song$ = B{"songs"}{"normal"}, B{"songs"}{stage$} ?? song$, song$))
     BUNNY_CORE.SETSCENE(DRAWBATTLE@)
     Curtained(1, 0, 380)
     head$ = IIF(surprise$ = "hero", BUNNY_CORE.T$("fight.surprise"), BUNNY_CORE.T$("fight.begin", BUNNY_CORE.T$("name." + foes[0][0])))

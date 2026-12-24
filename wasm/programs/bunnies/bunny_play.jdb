@@ -116,7 +116,7 @@ ENDSUB
 
 FUNC FaceSheet$(who$)
     IF who$ = "" THEN RETURN ""
-    who$ = BUNNY_WORLD.LOOKOF$(who$)
+    IF BUNNY_CORE.THERE("face_" + BUNNY_WORLD.LOOKOF$(who$) + ".png") THEN who$ = BUNNY_WORLD.LOOKOF$(who$)
     RETURN IIF(BUNNY_CORE.THERE("face_" + who$ + ".png"), "face_" + who$, "")
 ENDFUNC
 
@@ -414,6 +414,12 @@ FUNC DoStep$(text$)
             BUNNY_WORLD.FOLLOWME(Who(w[1]))
         CASE "home"
             DIM done = BUNNY_RULES.EFFECT("add " + w[2] + " " + STR$(BUNNY_WORLD.BRINGHOME(w[1])))
+        CASE "glow"
+            BUNNY_WORLD.GLOWALL()
+            DO
+                BEGINFRAME
+                FINISHFRAME
+            LOOP UNTIL NOT BUNNY_WORLD.GLOWING() ORELSE AUTO ORELSE Over()
         CASE "gone"
             BUNNY_WORLD.TAKE_AWAY(w[1])
             Who(w[1]){"hidden"} = TRUE
@@ -465,7 +471,10 @@ SUB PlayAct(a, clip$)
     a{"clip"} = ""
 ENDSUB
 
-FUNC Ask$(options)
+' "text>label", or "text>label?condition" for an answer that is only there when
+' the condition, one word of the rules, holds.
+FUNC Ask$(all_options)
+    DIM options = SELECT(LAMBDA o$ -> SPLIT(o$, "?")[0], FILTER(LAMBDA o$ -> INSTR(o$, "?") < 0 ORELSE BUNNY_RULES.HOLDS(MID$(o$ + "?", INSTR(o$ + "?", "?") + 1, MAX([0, LEN(o$) - INSTR(o$ + "?", "?") - 1]))), all_options))
     DIM texts = SELECT(LAMBDA o$ -> BUNNY_CORE.T$(LEFT$(o$, INSTR(o$, ">"))), options)
     DIM goals = SELECT(LAMBDA o$ -> MID$(o$, INSTR(o$, ">") + 1), options)
     DIM ids = SELECT(LAMBDA o$ -> LEFT$(o$, INSTR(o$, ">")), options)
@@ -615,7 +624,11 @@ EXPORT SUB USENEAR(near)
             ENDIF
             TALK(IIF(MAP.EXISTS(p, "talk"), p{"talk"}, near{"name"}), p{"id"} ?? "")
         CASE "sign"
-            RUNSTEPS(["sound page", "tell " + p{"text"}], "")
+            IF MAP.EXISTS(BUNNY_RULES.D{"talk"}, near{"name"}) THEN
+                TALK(near{"name"}, "")
+            ELSE
+                RUNSTEPS(["sound page", "tell " + p{"text"}], "")
+            ENDIF
         CASE "chest"
             BUNNY_SOUND.SFX("chest_open", 0.5, 1)
             a{"clip"} = "open"
@@ -625,6 +638,11 @@ EXPORT SUB USENEAR(near)
             GetThing(p)
             SHOWNEWS
         CASE "search"
+            ' A thing with a talk of its own can be used again and again.
+            IF MAP.EXISTS(BUNNY_RULES.D{"talk"}, near{"name"}) THEN
+                TALK(near{"name"}, "")
+                EXITSUB
+            ENDIF
             IF (p{"text"} ?? "") <> "" THEN RUNSTEPS(["tell " + p{"text"}], "")
             BUNNY_SOUND.SFX("search", 0.5, 0.8)
             BUNNY_WORLD.TAKE_AWAY(near{"name"})

@@ -388,6 +388,8 @@ EXPORT FUNC VALUEOF(key$)
             RETURN S{"flags"}{id$} ?? 0
         CASE "item"
             RETURN AMOUNT(id$)
+        CASE "taken"
+            RETURN IIF(MAP.EXISTS(S{"taken"}, id$), 1, 0)
         CASE "with"
             RETURN IIF(ISNONE(MEMBER(id$)), 0, 1)
         CASE "beaten"
@@ -488,6 +490,11 @@ EXPORT FUNC EFFECT(text$) AS BOOLEAN
             JOINPARTY(w[1])
         CASE "quest"
             STARTQUEST(w[1])
+        CASE "begin"
+            S{"chapter"} = w[1]
+        CASE "boon"
+            ' Somebody helps: the next battle begins with this state.
+            S{"boon"} = APPEND(S{"boon"} ?? [], [[w[1], n]])
         CASE "rest"
             FOR EACH h IN S{"party"}
                 RESTORE(h)
@@ -582,6 +589,14 @@ EXPORT FUNC NEWFIGHT(foes, surprise$)
         PUSH(units, {"side": "hero", "id": h{"id"}, "level": h{"level"}, "hp": h{"hp"}, "max": st{"hp"}, "mp": h{"mp"}, "maxmp": st{"mp"}, "atk": st{"atk"}, "def": st{"def"}, _
                      "mag": st{"mag"}, "spd": st{"spd"}, "luck": st{"luck"}, "weak": "", "boss": FALSE, "states": {}, "phase": 1, "next": "", "out": "", "robbed": FALSE})
     NEXT h
+    DIM boon = NONE
+    DIM u = NONE
+    FOR EACH boon IN S{"boon"} ?? []
+        FOR EACH u IN units
+            u{"states"}{boon[0]} = boon[1]
+        NEXT u
+    NEXT boon
+    S{"boon"} = []
     FOR EACH f IN foes
         PUSH(units, FoeUnit(f[0], f[1]))
     NEXT f
@@ -690,6 +705,7 @@ SUB Hurt(fight, k, n, events, how$)
     u{"hp"} = MAX([0, u{"hp"} - n])
     PUSH(events, {"do": "hurt", "to": k, "n": n, "how": how$})
     IF Marked(u, "wakes") ANDALSO how$ <> "poison" THEN MAP.DELETE(u{"states"}, "sleep")
+    IF how$ = "blow" THEN LetGo(fight, k, events)
     IF u{"hp"} = 0 THEN
         u{"states"} = {}
         PUSH(events, {"do": "down", "to": k})
@@ -702,6 +718,21 @@ SUB Hurt(fight, k, n, events, how$)
             PUSH(events, {"do": "phase", "to": k, "n": phase})
         ENDIF
     ENDIF
+ENDSUB
+
+' Who holds somebody lets go when it is hit.
+SUB LetGo(fight, k, events)
+    DIM j = 0
+    FOR j = 0 TO LEN(fight{"units"}) - 1
+        DIM u = fight{"units"}[j]
+        IF (u{"holder"} ?? -1) = k THEN
+            u{"holder"} = -1
+            IF MAP.EXISTS(u{"states"}, "held") THEN
+                MAP.DELETE(u{"states"}, "held")
+                PUSH(events, {"do": "ends", "to": j, "state": "held"})
+            ENDIF
+        ENDIF
+    NEXT j
 ENDSUB
 
 SUB Healed(u, k, n, events)
@@ -947,7 +978,8 @@ EXPORT FUNC FOEMOVE(fight, by)
             IF m{"kind"} = "call" ANDALSO allies < 3 THEN RETURN m
         NEXT m
     ENDIF
-    DIM fits = FILTER(LAMBDA USE(u) q -> (q{"phase"} ?? 1) <= u{"phase"} ANDALSO q{"w"} > 0 ANDALSO NOT (MAP.EXISTS(u{"states"}, "guard") ANDALSO q{"kind"} = "state"), moves)
+    DIM can_call = allies < 3 ANDALSO (fight{"called"} ?? 0) < 2
+    DIM fits = FILTER(LAMBDA USE(u, can_call) q -> (q{"kind"} <> "call" ORELSE can_call) ANDALSO (q{"phase"} ?? 1) <= u{"phase"} ANDALSO q{"w"} > 0 ANDALSO NOT (MAP.EXISTS(u{"states"}, "guard") ANDALSO q{"kind"} = "state"), moves)
     FOR EACH m IN fits
         total = total + m{"w"}
     NEXT m
@@ -978,18 +1010,29 @@ EXPORT FUNC FOEACTION(fight, by, m, k, bonus)
         CASE "hit", "hit_all"
             FOR EACH t IN IIF(m{"kind"} = "hit", [k], STANDING(fight, "hero"))
                 Blow(fight, by, t, m{"power"}, "atk", "", bonus, events)
-                IF MAP.EXISTS(m, "state") ANDALSO RND() < m{"chance"} ANDALSO NOT MAP.EXISTS(fight{"units"}[t]{"states"}, "guard") THEN SetState(fight{"units"}[t], t, m{"state"}, 3, events)
+                IF MAP.EXISTS(m, "state") ANDALSO RND() < m{"chance"} ANDALSO NOT MAP.EXISTS(fight{"units"}[t]{"states"}, "guard") THEN
+                    SetState(fight{"units"}[t], t, m{"state"}, m{"turns"} ?? 3, events)
+                    IF m{"state"} = "held" THEN fight{"units"}[t]{"holder"} = by
+                ENDIF
             NEXT t
+        CASE "sip"
+            DIM drunk = MIN([m{"power"}, fight{"units"}[k]{"mp"}])
+            fight{"units"}[k]{"mp"} = fight{"units"}[k]{"mp"} - drunk
+            IF drunk > 0 THEN PUSH(events, {"do": "mp", "to": k, "n": -drunk})
+            Healed(u, by, drunk * 2, events)
         CASE "state"
             SetState(u, by, m{"state"}, m{"turns"} ?? 2, events)
         CASE "charge"
             u{"next"} = m{"next"}
             SetState(u, by, "charged", 2, events)
         CASE "call"
-            DO WHILE LEN(STANDING(fight, "foe")) < 3
+            DIM came = 0
+            DO WHILE LEN(STANDING(fight, "foe")) < 3 ANDALSO came < (m{"count"} ?? 3)
+                came = came + 1
                 PUSH(fight{"units"}, FoeUnit(m{"foe"}, u{"level"}))
                 PUSH(events, {"do": "comes", "to": LEN(fight{"units"}) - 1})
             LOOP
+            fight{"called"} = (fight{"called"} ?? 0) + came
     ENDSWITCH
     ' Some moves leave the foe itself in a state until its next turn.
     IF MAP.EXISTS(m, "after") THEN SetState(u, by, m{"after"}, 1, events)

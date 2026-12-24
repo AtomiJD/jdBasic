@@ -1,4 +1,14 @@
-{"tiles":{"steps":[{"id":"next","until":"flag.chapter2"}],"do":[]},
+{"tiles":{"steps":[{"id":"next","until":"flag.chapter2"},{"id":"wood","until":"flag.wood_saved"},{"id":"bay","until":"flag.chapter3"}],"do":[]},
+"wood":{"steps":[
+ {"id":"fork","until":"flag.saw_fork"},{"id":"guide","until":"flag.over_brook"},{"id":"post","until":"flag.hasi_letter"},{"id":"word","until":"flag.library_open"},
+ {"id":"owl","until":"beaten.owl"},{"id":"light","until":"flag.wood_saved"}],"do":["coins 120","xp 150"]},
+"choir":{"steps":[{"id":"bass","until":"flag.bass_found"},{"id":"back","until":"flag.frogs_sing"}],"do":["coins 30","xp 60","give tonic 2"]},
+"post":{"steps":[{"id":"collect","until":"flag.post_sorted | item.letter>=5","count":["item.letter",5]},{"id":"sort","until":"flag.post_sorted"}],"do":["coins 45","xp 60"]},
+"soup":{"steps":[{"id":"collect","until":"flag.soup_done | item.mushroom_blue & item.mushroom_red & item.mushroom_poison"},{"id":"back","until":"flag.soup_done"}],"do":["xp 60","give soup 1"]},
+"light":{"steps":[{"id":"lantern","until":"item.lantern"},{"id":"home","until":"flag.prickle_home"}],"do":["coins 40","xp 60","give honey 2"]},
+"lamp":{"steps":[{"id":"choose","until":"flag.lamp_covered | flag.lamp_scared"}],"do":["xp 40"]},
+"shark":{"steps":[{"id":"hunt","until":"beaten.fogshark"}],"do":["xp 60","give shark_tooth 1"]},
+"stones":{"hidden":true,"steps":[{"id":"read","until":"flag.stones_read"}],"do":["xp 50"]},
 "main":{"steps":[
  {"id":"square","until":"flag.talked_mayor"},{"id":"office","until":"flag.met_moehrchen"},{"id":"receipts","until":"flag.receipts"},
  {"id":"shop","until":"with.hasi"},{"id":"key","until":"item.key_mill"},{"id":"mill","until":"flag.saw_cellar"},
