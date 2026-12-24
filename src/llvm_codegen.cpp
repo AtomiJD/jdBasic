@@ -15348,7 +15348,20 @@ void LLVMCodegen::codegen_print(const Stmt& stmt) {
         // kind only its tag tells; the generic index read dispatches on it.
         if (pe.kind == ExprKind::INDEX && pe.left && pe.right && !pe_str_key &&
             !index_admits_array(*pe.right)) {
+            bool saved_cell_kind = m_want_cell_kind;
+            m_want_cell_kind = pe.left->kind == ExprKind::INDEX;
+            const Expr* saved_literal = m_indexed_literal;
+            if (pe.left->kind == ExprKind::ARRAY_LITERAL) m_indexed_literal = pe.left.get();
             TypedValue arr = codegen_expr(*pe.left);
+            m_indexed_literal = saved_literal;
+            m_want_cell_kind = saved_cell_kind;
+            // Any other base is read by the generic index path below, which
+            // takes the value generated here, under the same hints, rather than
+            // running it again.
+            if (arr.tag != JD_TAG_ARR) {
+                m_evaluated_expr = pe.left.get();
+                m_evaluated_tv = arr;
+            }
             if (arr.tag == JD_TAG_ARR) {
                 TypedValue idx = codegen_expr(*pe.right);
                 // An array of positions gathers, the way the generic index
@@ -15406,6 +15419,7 @@ void LLVMCodegen::codegen_print(const Stmt& stmt) {
             }
         }
         TypedValue tv = codegen_expr(*stmt.print_exprs[i]);
+        m_evaluated_expr = nullptr;
         // A call that raised prints nothing: the VM throws before PRINT runs.
         {
             std::function<bool(const Expr&)> has_call = [&](const Expr& e) -> bool {
@@ -17677,6 +17691,10 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                          "the expression nests too deeply to compile");
         }
         throw StackExhausted();
+    }
+    if (m_evaluated_expr == &expr) {
+        m_evaluated_expr = nullptr;
+        return m_evaluated_tv;
     }
     // A container read out of a cell where the value escapes (into another
     // array, a closure, a builtin that keeps it) is pinned itself: pinning

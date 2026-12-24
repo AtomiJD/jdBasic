@@ -1373,6 +1373,10 @@ private:
     // packed the way the bridge takes them.
     TypedValue emit_named_call(LLVMValueRef name_ptr, const Expr& expr);
     TypedValue codegen_expr(const Expr& expr);
+    // An expression whose value the caller has already generated: the next
+    // codegen_expr of it answers that value once instead of running it again.
+    const Expr* m_evaluated_expr = nullptr;
+    TypedValue m_evaluated_tv{};
     TypedValue codegen_binary(const Expr& expr);
     TypedValue codegen_unary(const Expr& expr);
     TypedValue codegen_call(const Expr& expr);

@@ -1,0 +1,138 @@
+' Rows of numbers answered by a builtin that hands back a VM value (JSON.PARSE,
+' CHAN.RECV, AWAIT) read and write by m[i, j] and m[i][j] as the rows hold
+' them: in a variable, a FUNC answer and a parameter, for a matrix and for
+' rows of different lengths. PRINT of a cell of such an answer runs the call
+' once, so a FUNC counts one call and a channel gives up one message.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM calls AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+FUNC Rows() AS VARIANT
+    calls = calls + 1
+    RETURN JSON.PARSE("[[1, 2, 3], [4, 5, 6]]")
+ENDFUNC
+
+FUNC RowsArr() AS ARRAY
+    calls = calls + 1
+    RETURN JSON.PARSE("[[1, 2, 3], [4, 5, 6]]")
+ENDFUNC
+
+FUNC CellComma(v AS VARIANT, i AS INTEGER, k AS INTEGER) AS DOUBLE
+    RETURN v[i, k]
+ENDFUNC
+
+FUNC CellChain(v AS ARRAY, i AS INTEGER, k AS INTEGER) AS DOUBLE
+    RETURN v[i][k]
+ENDFUNC
+
+ASYNC FUNC TaskRows() AS ARRAY
+    RETURN [[10, 20, 30], [40, 50, 60]]
+ENDFUNC
+
+SUB PrintCellOfCall()
+    PRINT Rows()[1, 2]
+ENDSUB
+
+FUNC PrintCellOfCallInFunc() AS INTEGER
+    PRINT Rows()[0][1]
+    RETURN 0
+ENDFUNC
+
+DIM i AS INTEGER = 1
+DIM k AS INTEGER = 2
+DIM src$ AS STRING = "[[1, 2, 3], [4, 5, 6]]"
+
+DIM mv AS VARIANT = JSON.PARSE(src$)
+Check(mv[1, 2] = 6, "a variable AS VARIANT reads m[1, 2]")
+Check(mv[i, k] = 6, "a variable AS VARIANT reads m[i, k]")
+Check(mv[1][2] = 6, "a variable AS VARIANT reads m[1][2]")
+Check(mv[0, 1] = 2, "a variable AS VARIANT reads m[0, 1]")
+
+DIM ma AS ARRAY = JSON.PARSE(src$)
+Check(ma[1, 2] = 6, "a variable AS ARRAY reads m[1, 2]")
+Check(ma[i][k] = 6, "a variable AS ARRAY reads m[i][k]")
+Check(ma[0, 1] = 2, "a variable AS ARRAY reads m[0, 1]")
+
+Check(JSON.PARSE(src$)[1, 2] = 6, "the builtin answer reads [1, 2]")
+Check(JSON.PARSE(src$)[1][2] = 6, "the builtin answer reads [1][2]")
+
+calls = 0
+Check(Rows()[1, 2] = 6, "a FUNC AS VARIANT answer reads [1, 2]")
+Check(Rows()[0][1] = 2, "a FUNC AS VARIANT answer reads [0][1]")
+Check(RowsArr()[1, 2] = 6, "a FUNC AS ARRAY answer reads [1, 2]")
+Check(RowsArr()[1][0] = 4, "a FUNC AS ARRAY answer reads [1][0]")
+Check(calls = 4, "four reads of a FUNC answer run four calls")
+
+Check(CellComma(mv, 1, 2) = 6, "a parameter AS VARIANT reads v[i, k]")
+Check(CellComma(JSON.PARSE(src$), 0, 2) = 3, "a builtin answer handed to a parameter reads v[i, k]")
+Check(CellChain(ma, 1, 1) = 5, "a parameter AS ARRAY reads v[i][k]")
+
+DIM rag AS VARIANT = JSON.PARSE("[[1, 2], [3, 4, 5]]")
+Check(rag[1, 2] = 5, "rows of different lengths read r[1, 2]")
+Check(rag[1][2] = 5, "rows of different lengths read r[1][2]")
+Check(rag[0, 1] = 2, "rows of different lengths read r[0, 1]")
+
+mv[1, 2] = 99
+Check(mv[1, 2] = 99, "m[1, 2] written reads back by m[1, 2]")
+Check(mv[1][2] = 99, "m[1, 2] written reads back by m[1][2]")
+Check(mv[0, 2] = 3, "m[1, 2] written leaves m[0, 2]")
+ma[1][2] = 98
+Check(ma[1, 2] = 98, "m[1][2] written reads back by m[1, 2]")
+ma[0, 0] = 97
+Check(ma[0][0] = 97, "m[0, 0] written reads back by m[0][0]")
+Check(ma[1][2] = 98, "m[0, 0] written leaves m[1][2]")
+
+DIM t AS VARIANT = TaskRows()
+DIM aw AS VARIANT = AWAIT t
+Check(aw[1, 2] = 60, "an AWAIT answer reads [1, 2]")
+Check(aw[0][1] = 20, "an AWAIT answer reads [0][1]")
+
+DIM ch AS DOUBLE = CHAN.OPEN(4)
+CHAN.SEND(ch, [[7, 8], [9, 11]])
+DIM got AS VARIANT = CHAN.RECV(ch)
+Check(got[1, 1] = 11, "a CHAN.RECV answer reads [1, 1]")
+Check(got[1][0] = 9, "a CHAN.RECV answer reads [1][0]")
+
+calls = 0
+PRINT Rows()[1, 2]
+Check(calls = 1, "PRINT of a FUNC answer cell [1, 2] runs the FUNC once")
+calls = 0
+PRINT Rows()[1][2]
+Check(calls = 1, "PRINT of a FUNC answer cell [1][2] runs the FUNC once")
+calls = 0
+PRINT Rows()[1]
+Check(calls = 1, "PRINT of a FUNC answer row runs the FUNC once")
+calls = 0
+PRINT "cell "; Rows()[0, 0]; " row "; Rows()[0]
+Check(calls = 2, "PRINT of two FUNC answer cells runs the FUNC twice")
+calls = 0
+PrintCellOfCall()
+Check(calls = 1, "PRINT in a SUB of a FUNC answer cell runs the FUNC once")
+calls = 0
+DIM unused AS INTEGER = PrintCellOfCallInFunc()
+Check(calls = 1, "PRINT in a FUNC of a FUNC answer cell runs the FUNC once")
+
+CHAN.SEND(ch, [[7, 8], [9, 11]])
+CHAN.SEND(ch, [[17, 18], [19, 21]])
+PRINT CHAN.RECV(ch)[1, 1]
+DIM rest AS VARIANT = CHAN.TRY_RECV(ch)
+Check(TYPEOF(rest) = "ARRAY", "PRINT of a CHAN.RECV cell takes one message")
+IF TYPEOF(rest) = "ARRAY" THEN
+    Check(rest[1, 1] = 21, "the second message is left on the channel")
+ELSE
+    Check(FALSE, "the second message is left on the channel")
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
