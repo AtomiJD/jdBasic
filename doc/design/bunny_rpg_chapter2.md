@@ -1,6 +1,6 @@
 # Three Bunnies, chapter 2: Whisper Wood
 
-Status: concept, nothing of it is built. It builds on `bunny_rpg_plan.md` and on
+Status: agreed on 2026-12-24; samples are being built. It builds on `bunny_rpg_plan.md` and on
 what level 1 has shown.
 
 ## 1. In three sentences
@@ -16,9 +16,10 @@ words may not.
 
 ## 2. Story
 
-1. **At the edge.** The path behind the sign is open now. Vally, who fears
-   nothing, stays very close to the lantern. She is afraid of the dark and would
-   rather eat her eye patch than say so.
+1. **At the edge.** The path behind the sign is open now. Everybody whispers;
+   Vally sings a shanty at full voice. She loves storms, shark hunts and rum, and
+   a wood that only rustles bores her, until a grey fin cuts through the mist on
+   the ground. All stand still. Vally beams: a *shark*. On land!
 2. **The whispers.** The wood says "left" and means a bog. Moehrchen starts a
    list: who said what, and was it true.
 3. **Three guides.** Each offers to lead the way to the owl:
@@ -46,12 +47,13 @@ given a false present by the Baron. That is the thread through all chapters.
 
 ## 3. New rules of play
 
-Three, no more, and each is shown before it is needed.
+Three for the wood and one craft for each heroine, and each is shown before it is needed.
 
 | Rule | How it works | Where it is learned |
 |---|---|---|
 | **True and false lights** | Moths circle a true light, flowers turn to it and it has a reflection in water. A false one has none of these | first fork, with a pool beside it |
 | **Quiet** | Running wakes what sleeps. Walking does not. Under a mushroom cap nobody sees the group when the owl's shadow passes | glade of the sleeping morels |
+| **Three crafts** | On the map each heroine can do what no other can. *Vally* whistles for a storm: it blows the mist away, turns windmills, and wakes everything that sleeps. *Hasi* lights glow caps from afar. *Moehrchen* writes down who said what and marks each sentence true or false once it is proved | Vally at the edge, Moehrchen at the fork, Hasi at the brook |
 | **Mushrooms** | Large caps bounce the group over brooks and fallen trees. Glow caps light up when stepped on and stay lit for a while | behind the first brook |
 
 A wrong path never costs more than a minute: it leads round in a circle, to a
@@ -71,6 +73,7 @@ Nobody is lost for good.
 | Side | Soup for Aunt Unke: three mushrooms, one is poisonous | collect, cook | she wants the poisonous one. "Gives it body" |
 | Side | A light for Prickle: Granny Hedgehog's grandson sits in the dark | escort | he is not afraid, he is hiding from bath day |
 | Side | The lamp and the moths: drive them off or cover the lamp | choice | covered, the lamp shows a hidden picture on the ground |
+| Side | Shark hunt: a grey fin draws its circles through the ground mist | hunt, Vally | it is a mist shark, it is bored and wants to play. Who tires it out may ride it: quick travel through the wood |
 | Hidden | The whispering stones: pairs of stones that say halves of a sentence | secret | together they tell of the tile number 0 |
 
 Carrot Vale goes on: Granny Hedgehog, Mrs Redfox and Mrs Badger have new lines
@@ -86,7 +89,7 @@ as a person after the battle.
 **Animals (6):** moth, firefly swarm, snail with a glowing house, bat, dormouse,
 deer that is only seen far away.
 
-**Foes (4)**
+**Foes (4)** and the mist shark, who is hunted and becomes a friend
 
 | Foe | Habit | Weak point |
 |---|---|---|
@@ -182,12 +185,15 @@ dark, so:
 
 About 30 minutes of play. The pack grows from 2.7 MB to about 4 MB, an estimate.
 
-## 11. Open decisions
+## 11. Decided on 2026-12-24
 
-1. The owl can be **sung to sleep** instead of beaten. Proposal: yes.
-2. **Cooking** already in this chapter. Proposal: yes, small, with eight recipes.
-3. **Vally is afraid of the dark.** Proposal: yes; it makes her dearer, and Hasi's
-   light gets a meaning beyond battle.
+1. The owl can be sung to sleep instead of beaten.
+2. Cooking comes in this chapter, small, with eight recipes. Aunt Unke's soup
+   gets a dash of rum, on Vally's advice.
+3. Vally is afraid of nothing. She is a strong pirate who loves storms, shark
+   hunts and rum; from that come her storm whistle and the mist shark. The rule
+   of quiet is hardest on her, because she is loud, not because she is timid.
+4. The details level 1 still owes are built with this chapter, for both places.
 
 ## 12. What level 1 still owes
 

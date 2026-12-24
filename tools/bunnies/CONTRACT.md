@@ -200,3 +200,36 @@ JSON files (`data_*.json`, `text_de.json`, `text_en.json`, maps). A new chapter
 is new files, no new code. No id of a person, thing, map or quest appears in a
 program. The sounds of `bunny_sound.jdb` are described in `data_sounds.json`
 (music lane), which the module reads through `finder@`.
+
+## Chapter 2: Whisper Wood
+
+Story and rules: `doc/design/bunny_rpg_chapter2.md`. All that stands above goes
+on. New ramps in `colors.jdb`: `moss` (leaves and ground at night), `bark`
+(trunks at night), `glow` (turquoise light), `fungus` (pink light). Warm yellow
+(`gold`, `mustard`) is kept for what can be trusted.
+
+**Bosses of parts that move on their own.** A boss is a list of sprites with a
+place, not four quarters. The owl: `foe_owl_body_t`, `foe_owl_body_b`,
+`foe_owl_wing_l`, `foe_owl_wing_r`, `foe_owl_head`, each 64 x 64, facing right,
+each with its own clips `idle attack special hurt down`; the head also `closed`
+(eyes shut), `turn` (all the way round) and `tired` (low health). Notes for the
+engine go into `tools/bunnies/notes_sprites.md`: the place of
+each part, seen from the middle of the feet, and the order of drawing.
+
+**Ids.** npc and face: `glimmer flunker unke puschel quabbel prickle badger owl`.
+Foe: `wisp morel owlet bramble fogshark` (`fogshark` also with the clip `fin`,
+the fin alone, for the map). Animal: `moth snail bat dormouse deer`. Prop:
+`glowcap` (`idle`, `on`), `bouncecap` (`idle`, `on`), `lantern`.
+
+**Tile sets and maps.** `set_wood` with `set_wood_grey.png`, `set_hollow`; maps
+`map_wood`, `map_hollow`, `map_fight_wood`, `map_fight_owl`. The crowns of thick
+woods must be able to fade over the player as single trees do: they go to `roof`,
+in pieces of at most 12 x 12 cells that belong together. Glow caps and pools
+have moving tiles. Mist, rain, rays, reflections and lights are the engine's.
+
+**Songs.** `wood wood_library owl` and the short piece `j_lullaby`. `owl` has a
+second part that the game enters when the phase changes: the notes name the
+first and last place in the order of each part.
+
+**Weather sounds** (ambient): `rain storm`, sounds `thunder whistle_storm bounce
+glow_on whisper`.
