@@ -326,6 +326,9 @@ public:
     const NativeEntry* native_find(const std::string& name) const;
     bool is_native(const std::string& name) const { return native_find(name) != nullptr; }
     bool is_text_member(ObjectObj* obj, const std::string& member) const;
+    // A member its TYPE declares as a whole-number kind refuses a
+    // floating-point number outside the 64-bit range ("Integer overflow").
+    void refuse_member_overflow(ObjectObj* obj, const std::string& member, const Value& v) const;
     bool function_exists(const std::string& name) const {
         return native_find(name) != nullptr || func_map.count(name) > 0;
     }

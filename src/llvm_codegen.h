@@ -1073,8 +1073,12 @@ private:
     // An i1 that holds when the value's tag says NONE (its runtime tag, or
     // the kind a VM value reports); nullptr when its static tag says another kind.
     LLVMValueRef tag_says_none(const TypedValue& v);
-    // Raises before the store when the value is NONE by its tag.
+    // Raises before the store when the value is NONE by its tag, and for a
+    // whole-number kind when it is a floating-point number outside 64 bits.
     void refuse_none_number(const TypedValue& v, const char* word);
+    // Raises "Integer overflow" when v is a floating-point number (by its
+    // static or runtime tag) outside the 64-bit signed range.
+    void refuse_int_overflow(const TypedValue& v);
     // Raises when none (an i1 or a nonzero integer) holds.
     void refuse_none_if(LLVMValueRef none, const char* word);
     // Variables declared AS ARRAY or AS MAP without a user type, with that
@@ -1383,6 +1387,12 @@ private:
     // and branch to the top-of-stack catch block (or abort if none).
     // Caller positions the builder in the normal-path block afterwards.
     void emit_div_zero_check(TypedValue rhs);
+    // When the i1 overflowed is set: record "Integer overflow" and raise
+    // like a division by zero. The raise block is weighted as never taken.
+    void emit_int_overflow_raise(LLVMValueRef overflowed);
+    // INTEGER + - * through llvm.s{add,sub,mul}.with.overflow, raising on
+    // a result outside 64 bits; two constants that fit fold to a constant.
+    LLVMValueRef emit_checked_int_arith(int op, LLVMValueRef lhs, LLVMValueRef rhs);
     // Reading into a runtime-tagged base that is absent: an optional step
     // yields absent, a plain one raises the interpreter's error. The getter
     // runs only when the base is there.

@@ -198,15 +198,15 @@ PRINT MultiLine$
 
 * **Promotion:** In mixed expressions, `INTEGER` promotes to `DOUBLE`.
 * **Narrowing:** `DOUBLE → INTEGER` occurs when assigning to an integer variable or when using integer-only operators; conversion **truncates toward zero**.
-* **Overflow:** If a result doesn’t fit in 64-bit signed range → DOUBLE.
+* **Overflow:** Compiled (`-c`), an `INTEGER` `+`, `-` or `*` (also a unary minus and the step of a `FOR` counter) whose result does not fit the 64-bit signed range raises the catchable error `Integer overflow`. Interpreted, the result spills to a `DOUBLE`, and the error `Integer overflow` comes when that value is stored into a slot declared as a whole-number kind (`AS INTEGER`, `LONG`, `INT64`, `INT32`, `INT16`, `BYTE`: a variable, a parameter, a `TYPE` member, a `FUNC` result, a `FOR` counter). The difference: loose interpreted code without such a slot (`PRINT big + 1`) keeps answering the `DOUBLE`, where compiled code raises at the operator. A whole number whose kind is known only when the program runs (a `VARIANT`, a map field) spills on both backends and raises at the same stores. A spilled result that rounds to exactly -2^63 as a `DOUBLE` fits the range and is stored as the smallest `INTEGER`.
 
 ### Operators matrix
 
 | Operator                              | Operands                   | Result  | Notes                                                                                           |
 | ------------------------------------- | -------------------------- | ------- | ----------------------------------------------------------------------------------------------- |
-| `+` `-` `*`                           | `INTEGER, INTEGER`         | INTEGER | Integer arithmetic (overflow policy applies).                                                   |
+| `+` `-` `*`                           | `INTEGER, INTEGER`         | INTEGER | Integer arithmetic; a result outside 64 bits follows **Overflow** above.                        |
 | `+` `-` `*`                           | otherwise                  | DOUBLE  | If any side is DOUBLE, result is DOUBLE.                                                        |
-| `-` (unary)                           | `INTEGER`                  | INTEGER | `0 - x`, so `-0` is `0`. Also for a whole number held by a map field, a `JSON.PARSE` field, a parameter without `AS` or a VARIANT, on both backends. |
+| `-` (unary)                           | `INTEGER`                  | INTEGER | `0 - x`, so `-0` is `0`. Also for a whole number held by a map field, a `JSON.PARSE` field, a parameter without `AS` or a VARIANT, on both backends. The smallest `INTEGER` has no negative in 64 bits and follows **Overflow** above. |
 | `/`                                   | any                        | DOUBLE  | Floating division; division by zero is an error, also for any zero cell of an array divisor.    |
 | `\`                                   | numeric (integer division) | INTEGER | **Truncates toward zero**; division by zero is an error, also for any zero cell of an array divisor.                                     |
 | `MOD`                                 | numeric remainder          | INTEGER | `a - trunc(a/b) * b`; division by zero is an error, also for any zero cell of an array divisor.                                          |

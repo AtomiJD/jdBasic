@@ -12734,6 +12734,37 @@ LLVMValueRef LLVMCodegen::tag_says_none(const TypedValue& v) {
 void LLVMCodegen::refuse_none_number(const TypedValue& v, const char* word) {
     if (!word || LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(builder))) return;
     refuse_none_if(tag_says_none(v), word);
+    const std::string w = word;
+    if (w == "BYTE" || w == "INT16" || w == "INT32" || w == "INTEGER")
+        refuse_int_overflow(v);
+}
+
+void LLVMCodegen::refuse_int_overflow(const TypedValue& v) {
+    if (LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(builder))) return;
+    LLVMValueRef d = nullptr;
+    LLVMValueRef is_float = nullptr;
+    if (jd_is_f64_tag(v.tag)) {
+        d = LLVMTypeOf(v.val) == f64_type ? v.val : LLVMBuildBitCast(builder, v.val, f64_type, "io_d");
+    } else if (v.tag == JD_TAG_RUNTIME && v.runtime_tag) {
+        LLVMValueRef bits = v.val;
+        if (LLVMTypeOf(bits) == f64_type) bits = LLVMBuildBitCast(builder, bits, i64_type, "io_bits");
+        else if (LLVMTypeOf(bits) != i64_type) bits = LLVMBuildPtrToInt(builder, bits, i64_type, "io_bits");
+        d = LLVMBuildBitCast(builder, bits, f64_type, "io_d");
+        is_float = LLVMBuildOr(builder,
+            LLVMBuildICmp(builder, LLVMIntEQ, v.runtime_tag, LLVMConstInt(i32_type, JD_TAG_F64, 0), "io_f64"),
+            LLVMBuildICmp(builder, LLVMIntEQ, v.runtime_tag, LLVMConstInt(i32_type, JD_TAG_DATE, 0), "io_date"),
+            "io_float");
+    } else {
+        return;
+    }
+    // Inside the range is -2^63 <= d < 2^63; NaN is outside.
+    LLVMValueRef fits = LLVMBuildAnd(builder,
+        LLVMBuildFCmp(builder, LLVMRealOGE, d, LLVMConstReal(f64_type, -9223372036854775808.0), "io_lo"),
+        LLVMBuildFCmp(builder, LLVMRealOLT, d, LLVMConstReal(f64_type, 9223372036854775808.0), "io_hi"),
+        "io_fits");
+    LLVMValueRef outside = LLVMBuildNot(builder, fits, "io_out");
+    if (is_float) outside = LLVMBuildAnd(builder, is_float, outside, "io_ovf");
+    emit_int_overflow_raise(outside);
 }
 
 void LLVMCodegen::refuse_none_if(LLVMValueRef none, const char* word) {
@@ -15850,7 +15881,7 @@ void LLVMCodegen::codegen_for(const Stmt& stmt) {
     LLVMValueRef cur_val2 = LLVMBuildLoad2(builder, loop_type, var_alloca, "i.load");
     LLVMValueRef next_val = use_f64
         ? LLVMBuildFAdd(builder, cur_val2, step_val, "i.next")
-        : LLVMBuildAdd(builder, cur_val2, step_val, "i.next");
+        : emit_checked_int_arith(static_cast<int>(TokenType::PLUS), cur_val2, step_val);
     LLVMBuildStore(builder, next_val, var_alloca);
     LLVMBuildBr(builder, cond_bb);
 
@@ -17259,7 +17290,9 @@ LLVMCodegen::TypedValue LLVMCodegen::udt_int_read(LLVMValueRef obj, LLVMValueRef
 
 void LLVMCodegen::udt_set_number(LLVMValueRef obj, LLVMValueRef field, const TypedValue& val,
                                  const UDTField* fld) {
-    // A whole number into a member declared so keeps all its 64 bits.
+    // A whole number into a member declared so keeps all its 64 bits; a
+    // floating-point number outside them raises.
+    if (fld && fld->is_int) refuse_int_overflow(val);
     bool tagged = val.tag == JD_TAG_RUNTIME && val.runtime_tag;
     bool whole = fld && fld->is_int && (val.tag == JD_TAG_I64 || tagged);
     LLVMValueRef v = !whole ? coerce_to(val, f64_type) : tagged ? runtime_to_int(val) : val.val;
@@ -22061,9 +22094,16 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
         }
     } else {
         switch (expr.op) {
-            case TokenType::PLUS:      return { LLVMBuildAdd(builder, lhs.val, rhs.val, "add"), JD_TAG_I64 };
-            case TokenType::MINUS:     return { LLVMBuildSub(builder, lhs.val, rhs.val, "sub"), JD_TAG_I64 };
-            case TokenType::STAR:      return { LLVMBuildMul(builder, lhs.val, rhs.val, "mul"), JD_TAG_I64 };
+            case TokenType::PLUS:
+            case TokenType::MINUS:
+            case TokenType::STAR:
+                // Two whole numbers: a result outside 64 bits raises "Integer overflow".
+                if ((lhs.tag == JD_TAG_I64 || lhs.tag == JD_TAG_BOOL) &&
+                    (rhs.tag == JD_TAG_I64 || rhs.tag == JD_TAG_BOOL))
+                    return { emit_checked_int_arith(static_cast<int>(expr.op), lhs.val, rhs.val), JD_TAG_I64 };
+                if (expr.op == TokenType::PLUS)  return { LLVMBuildAdd(builder, lhs.val, rhs.val, "add"), JD_TAG_I64 };
+                if (expr.op == TokenType::MINUS) return { LLVMBuildSub(builder, lhs.val, rhs.val, "sub"), JD_TAG_I64 };
+                return { LLVMBuildMul(builder, lhs.val, rhs.val, "mul"), JD_TAG_I64 };
             case TokenType::SLASH:
             case TokenType::BACKSLASH:
             case TokenType::MOD: {
@@ -22216,6 +22256,11 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_unary(const Expr& expr) {
         LLVMValueRef fneg = LLVMBuildFNeg(builder, coerce_to(operand, f64_type), "fneg");
         LLVMValueRef is_int = LLVMBuildICmp(builder, LLVMIntEQ, rtag,
             LLVMConstInt(i32_type, JD_TAG_I64, 0), "um_isint");
+        // The smallest whole number has no negative in 64 bits and answers
+        // the double, as an overflowing + - * of such values does.
+        is_int = LLVMBuildAnd(builder, is_int,
+            LLVMBuildICmp(builder, LLVMIntNE, operand.val,
+                LLVMConstInt(i64_type, 0x8000000000000000ULL, 0), "um_notmin"), "um_isint2");
         LLVMValueRef ineg = LLVMBuildSub(builder, LLVMConstInt(i64_type, 0, 0), operand.val, "um_ineg");
         LLVMValueRef n_bits = LLVMBuildSelect(builder, is_int, ineg, pun_f64_to_i64(fneg), "um_nbits");
         LLVMValueRef n_tag = LLVMBuildSelect(builder, is_int,
@@ -22322,6 +22367,8 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_unary(const Expr& expr) {
             return { LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 4, "neg_arr"),
                      JD_TAG_ARR };
         }
+        if (operand.tag == JD_TAG_I64 || operand.tag == JD_TAG_BOOL)
+            return { emit_checked_int_arith(static_cast<int>(TokenType::MINUS), LLVMConstInt(i64_type, 0, 0), operand.val), JD_TAG_I64 };
         return { LLVMBuildNeg(builder, operand.val, "neg"), JD_TAG_I64 };
     }
     if (expr.op == TokenType::NOT) {
@@ -34206,6 +34253,73 @@ void LLVMCodegen::emit_div_zero_check(TypedValue rhs) {
     emit_err_line(m_current_stmt_line);
     emit_raise_exit();
     LLVMPositionBuilderAtEnd(builder, ok_bb);
+}
+
+void LLVMCodegen::emit_int_overflow_raise(LLVMValueRef overflowed) {
+    LLVMBasicBlockRef bad_bb = LLVMAppendBasicBlock(current_fn, "intovf");
+    LLVMBasicBlockRef ok_bb  = LLVMAppendBasicBlock(current_fn, "intok");
+    LLVMValueRef br = LLVMBuildCondBr(builder, overflowed, bad_bb, ok_bb);
+    // The raise block is laid out off the straight path.
+    LLVMMetadataRef weights[] = {
+        LLVMMDStringInContext2(ctx, "branch_weights", 14),
+        LLVMValueAsMetadata(LLVMConstInt(LLVMInt32TypeInContext(ctx), 1, 0)),
+        LLVMValueAsMetadata(LLVMConstInt(LLVMInt32TypeInContext(ctx), 1048575, 0)),
+    };
+    LLVMMetadataRef prof = LLVMMDNodeInContext2(ctx, weights, 3);
+    LLVMSetMetadata(br, LLVMGetMDKindIDInContext(ctx, "prof", 4),
+                    LLVMMetadataAsValue(ctx, prof));
+
+    LLVMPositionBuilderAtEnd(builder, bad_bb);
+    LLVMValueRef msg = LLVMBuildGlobalStringPtr(builder, "Integer overflow", ".ovfmsg");
+    auto& es = runtime_funcs["__err_set"];
+    LLVMValueRef eargs[] = { msg, LLVMConstInt(i64_type, 1, 0) };
+    LLVMBuildCall2(builder, es.fn_type, es.fn, eargs, 2, "");
+    emit_err_line(m_current_stmt_line);
+    emit_raise_exit();
+    LLVMPositionBuilderAtEnd(builder, ok_bb);
+}
+
+LLVMValueRef LLVMCodegen::emit_checked_int_arith(int op_kind, LLVMValueRef lhs, LLVMValueRef rhs) {
+    const TokenType op = static_cast<TokenType>(op_kind);
+    // Two constants that do not overflow fold as before, so a constant
+    // expression stays a constant.
+    if (LLVMIsAConstantInt(lhs) && LLVMIsAConstantInt(rhs)) {
+        long long a = LLVMConstIntGetSExtValue(lhs);
+        long long b = LLVMConstIntGetSExtValue(rhs);
+        const long long hi = std::numeric_limits<long long>::max();
+        const long long lo = std::numeric_limits<long long>::min();
+        bool ovf;
+        if (op == TokenType::PLUS)
+            ovf = (b > 0 && a > hi - b) || (b < 0 && a < lo - b);
+        else if (op == TokenType::MINUS)
+            ovf = (b < 0 && a > hi + b) || (b > 0 && a < lo + b);
+        else if (a == 0 || b == 0)
+            ovf = false;
+        else if (a > 0)
+            ovf = b > 0 ? a > hi / b : b < lo / a;
+        else
+            ovf = b > 0 ? a < lo / b : b < hi / a;
+        if (!ovf) {
+            unsigned long long ua = (unsigned long long)a, ub = (unsigned long long)b;
+            unsigned long long r = op == TokenType::PLUS ? ua + ub
+                                 : op == TokenType::MINUS ? ua - ub : ua * ub;
+            return LLVMConstInt(i64_type, r, 1);
+        }
+    }
+    const char* name = op == TokenType::PLUS  ? "llvm.sadd.with.overflow.i64"
+                     : op == TokenType::MINUS ? "llvm.ssub.with.overflow.i64"
+                                              : "llvm.smul.with.overflow.i64";
+    LLVMTypeRef elems[] = { i64_type, LLVMInt1TypeInContext(ctx) };
+    LLVMTypeRef ret_ty = LLVMStructTypeInContext(ctx, elems, 2, 0);
+    LLVMTypeRef params[] = { i64_type, i64_type };
+    LLVMTypeRef fn_ty = LLVMFunctionType(ret_ty, params, 2, 0);
+    LLVMValueRef fn = LLVMGetNamedFunction(module, name);
+    if (!fn) fn = LLVMAddFunction(module, name, fn_ty);
+    LLVMValueRef args[] = { lhs, rhs };
+    LLVMValueRef pair = LLVMBuildCall2(builder, fn_ty, fn, args, 2, "ovf");
+    LLVMValueRef result = LLVMBuildExtractValue(builder, pair, 0, "ovf_val");
+    emit_int_overflow_raise(LLVMBuildExtractValue(builder, pair, 1, "ovf_bit"));
+    return result;
 }
 
 LLVMCodegen::RuntimeFunc* LLVMCodegen::get_runtime_func(const std::string& name) {

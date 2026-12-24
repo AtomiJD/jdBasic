@@ -699,12 +699,18 @@ void Compiler::compile_stmt(const Stmt& stmt) {
             // constructor.
             // TYPENAME.MEMBER.__TEXT__ for each text member, by which a store
             // into the member knows it (VM::is_text_member).
+            // TYPENAME.MEMBER.__WHOLE__ for each member of a whole-number
+            // kind, by which a store into it refuses a number outside 64 bits
+            // (VM::refuse_member_overflow).
             for (auto& mem : stmt.type_members()) {
                 bool text = mem.type == VarType::STRING ||
                     (mem.type == VarType::NONE && !mem.name.empty() && mem.name.back() == '$');
-                if (!text) continue;
+                bool whole = mem.type == VarType::BYTE || mem.type == VarType::CHAR ||
+                    mem.type == VarType::INT16 || mem.type == VarType::INT32 ||
+                    mem.type == VarType::INT64;
+                if (!text && !whole) continue;
                 FuncProto mark;
-                mark.name = stmt.func_name + "." + mem.name + ".__TEXT__";
+                mark.name = stmt.func_name + "." + mem.name + (text ? ".__TEXT__" : ".__WHOLE__");
                 mark.arity = 0;
                 mark.is_sub = true;
                 mark.chunk.emit(OpCode::RETURN_VOID, 0);
