@@ -1057,6 +1057,7 @@ static bool trc_on();
 static char* trc_into_cell(const char* s, bool handed);
 static bool trc_release(const char* s);
 static void trc_retain_cells(JdbArray* a);
+static void trc_retain_pushed(JdbArray* a, double bits);
 
 int32_t jdb_array_classify_elem(JdbArray* arr, double d);
 struct JdbMap;
@@ -1223,6 +1224,7 @@ JdbArray* jdb_array_push(JdbArray* arr, double val, int32_t tag) {
     }
     arr->data[arr->length] = keep_vm_handle(val, tag);
     arr->elem_tags[arr->length] = (int8_t)tag;
+    if (tag == JD_TAG_STR) trc_retain_pushed(arr, val);
     // The array-wide kind bits (string, nested, bool) stay set while every
     // cell is of that kind and are dropped by the first cell that is not,
     // so the readers that only look at the flags stay right for the
@@ -5491,15 +5493,25 @@ static void trc_enter_cells(JdbArray* a) {
     }
 }
 
-// Every text cell of an array that is entered here counts once more.
+// Every text cell of an array that is entered here counts once more: an
+// array the counts know holds one count of each counted text in its cells,
+// whichever way the cell got it (a builtin's copy of another array's cells,
+// a literal over a cell's text), since freeing the array lets go of each.
 static void trc_retain_cells(JdbArray* a) {
-    if (!g_trc.live || !a || !a->data) return;
+    if (!g_trc.live || !a || !a->data || !trc_on()) return;
     for (int64_t i = 0; i < a->length; i++) {
         bool str = a->elem_tags ? a->elem_tags[i] == JD_TAG_STR : (a->flags & 2) != 0;
         if (!str) continue;
         union { double d; int64_t i; } u; u.d = a->data[i];
         trc_retain((const char*)(intptr_t)u.i);
     }
+}
+
+// A text PUSH puts into a cell of an array the counts know counts once more.
+static void trc_retain_pushed(JdbArray* a, double bits) {
+    if (!g_trc.live || !trc_on() || !g_rc.cap || !rc_find((uintptr_t)a)) return;
+    union { double d; int64_t i; } u; u.d = bits;
+    trc_retain((const char*)(intptr_t)u.i);
 }
 
 // A text slot lets go of a counted text. The count may reach zero while the
@@ -5512,6 +5524,17 @@ static void trc_release_later(const char* s) {
     RcEntry* e = trc_find((uintptr_t)s);
     if (!e || e->rc <= 0) return;
     if (--e->rc == 0) g_trc_zero.push_back({ e->key, e->gen });
+}
+
+// A cell written over or popped lets go of its text the way a slot does:
+// the text read out of the cell may still be on its way (a FUNC's answer,
+// an operand of the expression that made the call), so it goes at the
+// next drain with no FUNC frame open. Answers false for a text the table
+// does not know.
+static bool trc_cell_let_go(const char* s) {
+    if (!trc_find((uintptr_t)s)) return false;
+    trc_release_later(s);
+    return true;
 }
 
 static void trc_sweep_zero() {
@@ -5724,6 +5747,7 @@ static RcEntry* rc_materialize(JdbArray* row) {
     c->owner = (uintptr_t)p;
     c->owner_gen = pgen;
     p->flags |= JDB_ARR_OWNS_CHILDREN;
+    trc_retain_cells(row);
     return c;
 }
 
@@ -5870,6 +5894,7 @@ static void rc_register_children(uintptr_t parent_key, uint64_t parent_gen) {
         c->owns_cells = 0;
         c->owner = parent_key;
         c->owner_gen = parent_gen;
+        trc_retain_cells(row);
         any = true;
         rc_register_children(ck, c->gen);
     }
@@ -5900,6 +5925,7 @@ extern "C" void* jdb_rc_new(void* p, int32_t kind) {
     e->owner_gen = 0;
     if (p == g_iif_answer && !g_iif_answer_gen) g_iif_answer_gen = gen;
     g_rc.pool.push_back({ k, gen });
+    if (kind == JD_TAG_ARR) trc_retain_cells((JdbArray*)p);
     return p;
 }
 
@@ -5915,7 +5941,6 @@ extern "C" void* jdb_rc_new_flat(void* p) {
     if (!fresh) return p;
     RcEntry* e = rc_find((uintptr_t)p);
     JdbArray* a = (JdbArray*)p;
-    if (e) trc_retain_cells(a);
     if (!e || !a->data || (!arr_tagged(a) && !arr_all_rows(a))) return p;
     for (int64_t i = 0; i < a->length; i++) {
         if (cell_kind(a, i) == JD_TAG_NATIVE_MAP) {
@@ -6021,10 +6046,11 @@ extern "C" void* jdb_cfn_arg_map(int64_t bits, int32_t tag, int32_t counted) {
 // A fresh array that escapes uncounted (into a builtin that keeps it, a
 // cell of a holder that counts nothing): it is never freed, so the maps and
 // rows it shares with another array are kept for good as well, instead of
-// going when that array lets go of them.
+// going when that array lets go of them; so are the counted texts in it.
 extern "C" void jdb_rc_pin_cells(void* p) {
     if (!p || !g_rc.cap || !rc_ready()) return;
     JdbArray* a = (JdbArray*)p;
+    if (!rc_find((uintptr_t)p)) trc_retain_cells(a);
     if (!a->data || (!arr_tagged(a) && !arr_all_rows(a))) return;
     for (int64_t i = 0; i < a->length; i++) {
         if (cell_kind(a, i) == JD_TAG_NATIVE_MAP) {
@@ -6154,9 +6180,11 @@ static void rc_drop_cell_text(JdbArray* arr, int64_t idx) {
 
 static void rc_drop_popped_text(const void* arr, const char* s) {
     if (!s || !rc_ready() || !rc_on_owner()) return;
-    if (trc_release(s)) return;
     if (!g_rc.cap) return;
     RcEntry* e = rc_find((uintptr_t)arr);
+    // Only an array the counts know holds a count of a counted text in
+    // its cells; a cell of any other may share it with one that does.
+    if (e && e->kind == JD_TAG_ARR ? trc_cell_let_go(s) : trc_find((uintptr_t)s) != nullptr) return;
     if (!e || e->kind != JD_TAG_ARR || !e->owns_cells) return;
     if (!rc_guest_may_free(e->gen)) {
         g_rc.str_later.push_back((char*)s);
@@ -6279,6 +6307,7 @@ extern "C" void jdb_rc_take_cells(int64_t bits) {
             if (!s) continue;
             u.i = (int64_t)(intptr_t)jdb_str_own(s);
             a->data[i] = u.d;
+            trc_cell_let_go(s);
         }
     }
     e->owns_cells = 1;
