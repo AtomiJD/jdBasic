@@ -192,6 +192,13 @@ bool Lexer::read_alias(Token& out) {
     return false;
 }
 
+bool Lexer::names_text_block(const std::string& word) {
+    if (word.empty() || (!std::isalpha((unsigned char)word[0]) && word[0] != '_')) return false;
+    for (size_t i = 1; i < word.size(); i++)
+        if (!std::isalnum((unsigned char)word[i]) && word[i] != '_' && !(word[i] == '$' && i + 1 == word.size())) return false;
+    return true;
+}
+
 // TEXT name$ on a line of its own, the lines of a text and ENDTEXT become the
 // tokens of DIM name$ AS STRING = "...". `out` is the first of them.
 bool Lexer::read_text_block(Token& out) {
@@ -216,9 +223,7 @@ bool Lexer::read_text_block(Token& out) {
         throw std::runtime_error("Parse error at line " + std::to_string(line) + ": ENDTEXT without TEXT");
     if (head.size() != 2 || head[0] != "TEXT") return false;
     const std::string& name = head[1];
-    if (!std::isalpha((unsigned char)name[0]) && name[0] != '_') return false;
-    for (size_t i = 1; i < name.size(); i++)
-        if (!std::isalnum((unsigned char)name[i]) && name[i] != '_' && !(name[i] == '$' && i + 1 == name.size())) return false;
+    if (!names_text_block(name)) return false;
 
     std::vector<std::string> lines;
     size_t indent = 0, at = end;

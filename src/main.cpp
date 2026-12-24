@@ -1610,8 +1610,7 @@ void console_execute(const std::string& cmd, VM& vm, std::string& program_buffer
             words >> first >> second >> third;
             std::transform(first.begin(), first.end(), first.begin(), ::toupper);
             if (first == "ENDTEXT" && second.empty()) return 2;
-            return first == "TEXT" && !second.empty() && third.empty() &&
-                   second.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_$") == std::string::npos ? 1 : 0;
+            return first == "TEXT" && third.empty() && Lexer::names_text_block(second) ? 1 : 0;
         };
         while (std::getline(ss, line)) {
             const int words = first_words(line);

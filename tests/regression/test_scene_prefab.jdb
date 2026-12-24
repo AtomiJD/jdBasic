@@ -1166,6 +1166,18 @@ SUB HandRefused()
     LoadRefused("refuse_member_node.json", Swap$(goodBase$, "'name': 'm',", "'name': 'm', 'weight': 5,"), "a member of a node the layout does not know")
     LoadRefused("refuse_member_geometry.json", Swap$(goodBase$, "{'kind': 'box'}", "{'kind': 'box', 'weight': 5}"), "a member of a geometry the layout does not know")
     LoadRefused("refuse_member_texture.json", Swap$(goodBase$, "{'file': 't.png'}", "{'file': 't.png', 'weight': 5}"), "a member of a texture the layout does not know")
+
+    ' what the engine draws into a texture is named by handles of the running program
+    DIM otherEye AS INTEGER = SCENE.CREATE("perspective")
+    DIM otherPane AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane")})
+    DIM otherWorld AS INTEGER = SCENE.CREATE("scene")
+    LoadRefused("refuse_texture_camera.json", Swap$(goodBase$, "{'file': 't.png'}", "{'camera': " + STR$(otherEye) + "}"), "a texture that names a camera of the program")
+    LoadRefused("refuse_texture_mirror.json", Swap$(goodBase$, "{'file': 't.png'}", "{'mirror': " + STR$(otherPane) + "}"), "a texture that names a mesh of the program as its mirror")
+    LoadRefused("refuse_texture_scene.json", Swap$(goodBase$, "{'file': 't.png'}", "{'scene': " + STR$(otherWorld) + "}"), "a texture that names a scene of the program")
+    SCENE.FREE(otherEye)
+    SCENE.FREE(otherPane)
+    SCENE.FREE(otherWorld)
+
     LoadRefused("refuse_kind_geometries.json", Swap$(goodBase$, "'geometries': [{'kind': 'box'}]", "'geometries': [{'kind': 'basic'}]"), "a material among the geometries")
     LoadRefused("refuse_kind_materials.json", Swap$(goodBase$, "{'kind': 'basic', 'map': {'texture': 0}}", "{'kind': 'box'}"), "a geometry among the materials")
     LoadRefused("refuse_place_geometry.json", Swap$(goodBase$, "'geometry': 0", "'geometry': 1"), "a geometry place outside the list of one entry")
