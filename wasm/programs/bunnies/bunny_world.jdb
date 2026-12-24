@@ -138,6 +138,7 @@ SUB FreePictures()
     map_pic = -1
     swaps = []
     roofs = []
+    near_roofs = []
     pic_under = -1
     pic_over = -1
     pic_above = -1
@@ -575,6 +576,7 @@ SUB MakeActors(at$)
     DIM h = NONE
     DIM k = 0
     ACTORS = []
+    looked_at = [-9999, -9999, -9999]
     lights = []
     caps = []
     sounds = []
@@ -1792,8 +1794,7 @@ SUB DrawWater(near, cam_x, cam_y)
     DIM now = BUNNY_CORE.NOW_MS
     IF water_n = 0 THEN EXITSUB
     DIM z = W{"water"}
-    DIM seen_water = MAX(IIF(WaterPoints(60, 3, 0, cam_x, cam_y) >= 0, 1, 0) * RESHAPE([0, 1], [60, 2])) > 0
-    IF seen_water ANDALSO BUNNY_CORE.EASE > 0.4 THEN
+    IF near_water ANDALSO BUNNY_CORE.EASE > 0.4 THEN
         DIM night = BUNNY_RULES.ISNIGHT()
         IF mirror_img < 0 THEN mirror_img = GFX.NEWTARGET(VIEW_W, VIEW_H, FALSE)
         ' The mirror picture lasts for some frames and moves with the camera.
@@ -1885,8 +1886,8 @@ SUB DrawLight(cam_x, cam_y)
     IF sky[3] > 0 THEN BUNNY_CORE.GLASS(0, 0, VIEW_W, VIEW_H, INT(TAKE(3, sky)), sky[3])
     DrawRays(cam_x, cam_y)
     BUNNY_WEATHER.DRAWWEATHER(cam_x, cam_y)
-    FOR EACH l IN lights
-        IF (night ORELSE l{"night"} = 0) ANDALSO InView(l{"x"}, l{"y"}) ANDALSO NOT (l{"breathe"} = 1 ANDALSO INGREY(l{"x"}, l{"y"})) THEN
+    FOR EACH l IN near_lights
+        IF night ORELSE l{"night"} = 0 THEN
             DIM strength = IIF(night, 150, 60)
             IF l{"flicker"} = 1 THEN strength = strength * (0.88 + 0.12 * SIN(BUNNY_CORE.NOW_MS / 90 + l{"x"}) * SIN(BUNNY_CORE.NOW_MS / 37))
             IF l{"breathe"} = 1 THEN strength = strength * (0.78 + 0.22 * SIN(BUNNY_CORE.NOW_MS / 1100 + l{"x"} * 0.7))
@@ -1931,6 +1932,29 @@ ENDSUB
 
 ' ---- one frame ----
 
+' What lies round the view: a big map has many more lights and crowns than a
+' picture shows. It is looked for again after some steps of the camera.
+DIM looked_at = [-9999, -9999, -9999]
+DIM near_lights = []
+DIM near_roofs = []
+DIM near_water = FALSE
+
+SUB LookAround(cam_x, cam_y)
+    DIM k = 0
+    IF ABS(cam_x - looked_at[0]) + ABS(cam_y - looked_at[1]) <= 24 ANDALSO BUNNY_CORE.NOW_MS - looked_at[2] < 1000 THEN EXITSUB
+    looked_at = [cam_x, cam_y, BUNNY_CORE.NOW_MS]
+    near_lights = FILTER(LAMBDA USE(cam_x, cam_y) l -> ABS(l{"x"} - cam_x - 320) < 344 + l{"size"} * 0.8 ANDALSO ABS(l{"y"} - cam_y - 180) < 204 + l{"size"} * 0.8 + l{"mirror"} ANDALSO InView(l{"x"}, l{"y"}) ANDALSO NOT (l{"breathe"} = 1 ANDALSO INGREY(l{"x"}, l{"y"})), lights)
+    FOR EACH k IN near_roofs
+        roofs[k][5] = IIF(roofs[k][1] < cam_x + VIEW_W ANDALSO roofs[k][1] + roofs[k][3] > cam_x ANDALSO roofs[k][2] < cam_y + VIEW_H ANDALSO roofs[k][2] + roofs[k][4] > cam_y, roofs[k][5], 255)
+    NEXT k
+    near_roofs = []
+    FOR k = 0 TO LEN(roofs) - 1
+        DIM r = roofs[k]
+        IF r[1] < cam_x + VIEW_W + 26 ANDALSO r[1] + r[3] > cam_x - 26 ANDALSO r[2] < cam_y + VIEW_H + 26 ANDALSO r[2] + r[4] > cam_y - 26 THEN PUSH(near_roofs, k)
+    NEXT k
+    IF water_n > 0 THEN near_water = MAX(IIF(WaterPoints(60, 3, 0, cam_x, cam_y) >= 0, 1, 0) * RESHAPE([0, 1], [60, 2])) > 0
+ENDSUB
+
 SUB MoveCamera(share)
     DIM goal_x = IIF(ISNONE(LOOKAT), PLAYER{"x"}, (LOOKAT ?? [0, 0])[0]) - VIEW_W / 2
     DIM goal_y = IIF(ISNONE(LOOKAT), PLAYER{"y"} - 12, (LOOKAT ?? [0, 0])[1]) - VIEW_H / 2
@@ -1961,7 +1985,7 @@ EXPORT SUB LIVE()
     DIM r = CLAMP(INT((PLAYER{"y"} - 6) / TILE), 0, rows_n - 1)
     DIM under = 0
     IF LEN(roof_cells) > 0 ANDALSO LEN(roofs) > 0 THEN under = MAX([roof_cells[r][c], roof_cells[MAX([0, r - 1])][c]])
-    FOR k = 0 TO LEN(roofs) - 1
+    FOR EACH k IN near_roofs
         DIM goal = IIF(k + 1 = under, 96, 255)
         roofs[k][5] = CLAMP(roofs[k][5] + SGN(goal - roofs[k][5]) * SPENTNOW() * 600, 96, 255)
     NEXT k
@@ -2117,6 +2141,7 @@ EXPORT SUB DRAW()
     ' Low sun in the morning and evening throws long shadows to the side.
     sun_shift = 0
     IF (here{"sky"} ?? FALSE) ANDALSO NOT BUNNY_RULES.ISNIGHT() THEN sun_shift = INT(CLAMP((BUNNY_RULES.HOURNOW() - 13) / 6, -1, 1) ^ 3 * 9)
+    LookAround(cam_x, cam_y)
     CLS 14, 12, 28
     DrawPic(pic_under, cam_x, cam_y)
     DrawMoving(cam_x, cam_y)
@@ -2141,7 +2166,8 @@ EXPORT SUB DRAW()
     ENDIF
     DrawPic(pic_above, cam_x, cam_y)
     DrawSwaps("above", cam_x, cam_y)
-    FOR EACH r IN roofs
+    FOR EACH k IN near_roofs
+        r = roofs[k]
         IF r[1] < cam_x + VIEW_W ANDALSO r[1] + r[3] > cam_x ANDALSO r[2] < cam_y + VIEW_H ANDALSO r[2] + r[4] > cam_y THEN
             DIM rx = r[1] - cam_x
             DIM ry = r[2] - cam_y
@@ -2151,7 +2177,7 @@ EXPORT SUB DRAW()
                 GFX.DRAWQUAD(r[0], [rx, rx + r[3], rx + r[3], rx], [ry, ry, ry + r[4], ry + r[4]], INT(r[5]), "BLEND", 1)
             ENDIF
         ENDIF
-    NEXT r
+    NEXT k
     DrawSwaps("roof", cam_x, cam_y)
     DrawGrey(pic_grey_above, cam_x, cam_y)
     FOR EACH a IN near
