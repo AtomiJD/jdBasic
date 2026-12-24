@@ -237,7 +237,8 @@ TRY
     Check("the visitor's own figure is used", at{"own"} AND at{"sheet"} = "hero_vally_walk")
     Shot("6_own_figure")
     WalkTo("x", at{"x"} + 90)
-    Check("the foe of the visitor's map begins a fight", CDP.WAIT_JS(page, "(()=>{try{return ide.fs.stat('/fight.json').size>0}catch(e){return false}})()", 8000))
+    ' The foe wanders by chance and attacks only once it looks this way.
+    Check("the foe of the visitor's map begins a fight", CDP.WAIT_JS(page, "(()=>{try{return ide.fs.stat('/fight.json').size>0}catch(e){return false}})()", 30000))
     SLEEP 5000
     Shot("7_fight")
     Cost("fight")

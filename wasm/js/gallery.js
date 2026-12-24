@@ -5,6 +5,7 @@ const gallery = (function(){
   if (layout.fs) return null;
   // [path, title, what it is, group]; the picture is gallery/<name>.png.
   const CARDS = [
+    ['/bunnies/bunnies.jdb', 'Three Bunnies', 'A role-playing game with a village, a mill and a king of dust. Its figures, maps and songs open in the editors. Arrows walk, Enter talks.', 'Games'],
     ['/space_shooter.jdb', 'Stellar Drift', 'A space shooter in vector style. Arrows fly, Space fires.', 'Games'],
     ['/tetris_game.jdb', 'Tetris', 'Falling blocks in the terminal. Arrows move and turn, Esc ends.', 'Games'],
     ['/snake_game.jdb', 'Snake', 'Eat and grow. W A S D steer, Q ends.', 'Games'],

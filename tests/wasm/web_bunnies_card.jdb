@@ -1,0 +1,92 @@
+' Starts the bunny game from its card in the examples, as a visitor does, and
+' looks whether the editors find its files. The game comes from the build.
+'   jdBasic tests/wasm/web_bunnies_card.jdb [address] [folder for pictures] [picture for the card]
+' With a third argument the title is also written as the picture of the card.
+' Start tools/web_serve.jdb first. Run from the repository root with JDBASIC_PATH
+' naming lib. The browser has no window and makes no sound.
+OPTION "EXPLICIT"
+IMPORT CDP
+
+DIM cli = OS.ARGS()
+DIM base$ AS STRING = "http://127.0.0.1:8190/"
+DIM shots$ AS STRING = ""
+IF LEN(cli) > 1 THEN base$ = cli[1]
+IF LEN(cli) > 2 THEN shots$ = cli[2]
+DIM failed AS INTEGER = 0
+DIM total AS INTEGER = 0
+DIM page AS MAP
+
+SUB Check(what$, okay AS BOOLEAN)
+    total = total + 1
+    IF NOT okay THEN failed = failed + 1
+    PRINT IIF(okay, "PASS ", "FAIL "); what$
+ENDSUB
+
+SUB Shot(name$)
+    IF shots$ <> "" THEN CDP.SHOT(page, shots$ + "/" + name$ + ".png")
+ENDSUB
+
+FUNC OpenMuted() AS MAP
+    DIM profile$ AS STRING = MKTEMP$("cdp") + "_profile"
+    MKDIR profile$
+    TXTWRITER profile$ + "/cdp_profile.mark", "made by CDP.LAUNCH"
+    DIM options AS MAP = {"hidden": TRUE, "output": profile$ + "/browser.log"}
+    DIM pid = OS.SPAWN(CDP.BROWSER$(), ["--remote-debugging-port=0", "--user-data-dir=" + profile$, "--no-first-run", "--no-default-browser-check", "--mute-audio", _
+        "--window-size=1320,860", "--headless=new", "about:blank"], options)
+    DIM port AS INTEGER = 0
+    DIM t0 = TICK()
+    DO WHILE port = 0 ANDALSO TICK() - t0 < 20000
+        SLEEP 50
+        IF FILE.EXISTS(profile$ + "/DevToolsActivePort") THEN port = VAL(SPLIT(TXTREADER$(profile$ + "/DevToolsActivePort"), CHR$(10))[0])
+    LOOP
+    DIM conn AS MAP = CDP.ATTACH(port)
+    conn{"pid"} = pid
+    conn{"profile"} = profile$
+    RETURN conn
+ENDFUNC
+
+' The middle of the canvas, 16 to 10, 320 wide, smaller when it has too many bytes.
+SUB TakePicture(file$)
+    DIM r AS ARRAY = CDP.JS(page, "(c=>[c.x,c.y,c.width,c.height])(document.getElementById('canvas').getBoundingClientRect())")
+    DIM w AS DOUBLE = MIN([r[2], r[3] * 1.6])
+    DIM h AS DOUBLE = w / 1.6
+    DIM wide AS DOUBLE = 320
+    DIM bytes$ AS STRING = ""
+    DO
+        DIM answer = CDP.CMD(page, "Page.captureScreenshot", {"format": "png", "clip": {"x": r[0] + (r[2] - w) / 2, "y": r[1] + (r[3] - h) / 2, "width": w, "height": h, "scale": wide / w}})
+        bytes$ = CODEC.BASE64_DECODE$(answer{"data"})
+        wide = wide * 0.85
+    LOOP UNTIL LEN(bytes$) < 40000 ORELSE wide < 100
+    BINWRITER file$, bytes$
+    PRINT "picture "; LEN(bytes$); " bytes, width "; INT(wide / 0.85)
+ENDSUB
+
+page = OpenMuted()
+TRY
+    DIM t0 = TICK()
+    CDP.NAVIGATE(page, base$, 60000)
+    Check("the page is ready", CDP.WAIT_JS(page, "document.getElementById('status').textContent==='runtime ready' && !!ide.editor", 60000))
+    PRINT "ready after "; TICK() - t0; " ms"
+    CDP.JS(page, "(b=>{if(b)b.click()})(document.getElementById('welcome-close')), gallery.open(), 1")
+    DIM card$ AS STRING = "[...document.querySelectorAll('#gallery .card')].find(c=>c.querySelector('h3').textContent==='Three Bunnies')"
+    Check("the examples have its card", CDP.WAIT_JS(page, "!!" + card$, 5000))
+    SLEEP 800
+    Shot("card_gallery")
+    CDP.JS(page, card$ + ".querySelector('.run').click(), 1")
+    Check("Run starts the game", CDP.WAIT_JS(page, "ide.running && document.getElementById('gfx-overlay').classList.contains('open')", 30000))
+    SLEEP 5000
+    Check("it is still running", CDP.JS(page, "ide.running"))
+    Shot("card_title")
+    IF LEN(cli) > 3 THEN TakePicture(cli[3])
+    CDP.KEY(page, "Enter")
+    SLEEP 3000
+    Shot("card_begin")
+    Check("a new game runs", CDP.JS(page, "ide.running"))
+    Check("figures, maps and songs lie where the editors look", CDP.JS(page, "['hero_hasi_walk.png','map_vale.json','song_title.json'].every(n=>ide.fs.stat('/bunnies/'+n).size>100)"))
+CATCH
+    Check("stopped: " + ERRMSG$ + " at " + STR$(ERL), FALSE)
+FINALLY
+    CDP.QUIT(page)
+ENDTRY
+PRINT "RESULTS: "; total - failed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
