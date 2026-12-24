@@ -10572,11 +10572,16 @@ void LLVMCodegen::codegen_return(const Stmt& stmt) {
         // A text a called FUNC handed over is the caller's own already. Only
         // a FUNC whose callers let go of its answer makes the other texts
         // its own as well; any other lends them as before.
-        bool handed = !reads_slot && rv.tag == JD_TAG_RUNTIME && rv.fresh_native &&
-                      (copy_all_text_returns || fresh_string_funcs.count(current_fn_name));
-        if (!kept_local && str_fn && (reads_slot || handed) && ret_ty == i8_ptr_type &&
+        bool callers_own = copy_all_text_returns || fresh_string_funcs.count(current_fn_name);
+        bool handed = !reads_slot && rv.tag == JD_TAG_RUNTIME && rv.fresh_native && callers_own;
+        // Any other value whose kind only the running program knows (a cell,
+        // a map value) becomes the caller's text the way a text slot takes
+        // it: a text the read made is taken over, a kept one copied.
+        bool slot_text = !reads_slot && !handed && callers_own && rv.tag == JD_TAG_RUNTIME &&
+                         !std::getenv("JDB_NO_STROWN");
+        if (!kept_local && str_fn && (reads_slot || handed || slot_text) && ret_ty == i8_ptr_type &&
             rv.tag == JD_TAG_RUNTIME && rv.runtime_tag) {
-            LLVMValueRef s = coerce_to(rv, i8_ptr_type);
+            LLVMValueRef s = slot_text ? runtime_slot_text(rv) : coerce_to(rv, i8_ptr_type);
             // A text, NONE's constant and a VM value's rendering are kept by
             // their holders: those are copied, every other kind was rendered
             // for this read, so the answer is always the caller's own.
@@ -33156,10 +33161,27 @@ void LLVMCodegen::scan_fresh_string_funcs(const std::vector<StmtPtr>& program) {
         uit->second.hands_text = returns_through_finally(*fn);
     }
 
+    // A RETURN that hands back a text it made: a join, a number, a made
+    // call or an owned local. Its FUNC copies every other answer, so the
+    // caller owns each one, unless every way out is such a RETURN. A read
+    // of a map value or a cell is one too: the read may copy the text or
+    // render a number for this use, and the answer's tag tells the RETURN
+    // whether to take that text over or to copy the one the cell keeps.
+    auto makes_text = [&](const Stmt& fn, const Expr& e, const std::unordered_set<std::string>& owned) {
+        if (expr_yields_fresh_string(e)) return true;
+        if (e.kind == ExprKind::INDEX) return true;
+        if (e.kind == ExprKind::LITERAL_STRING) return false;
+        if (e.kind == ExprKind::VARIABLE && string_param(fn, e.str_val)) return false;
+        return fresh_expr(fn, e, owned);
+    };
+
+    // The FUNCs whose every way out makes its text are decided first, the
+    // FUNCs that copy every answer once no more of those are found.
     bool changed = true;
     int guard = 0;
-    while (changed && guard++ < 8) {
+    while (changed && guard++ < 16) {
         changed = false;
+        for (int copy_pass = 0; copy_pass < 2 && !changed; copy_pass++)
         for (const Stmt* fn : fns) {
             if (fresh_string_funcs.count(fn->func_name)) continue;
             auto uit = user_functions.find(fn->func_name);
@@ -33172,14 +33194,16 @@ void LLVMCodegen::scan_fresh_string_funcs(const std::vector<StmtPtr>& program) {
 
             bool ends_in_return = !fn->body.empty() && fn->body.back() &&
                                   fn->body.back()->kind == StmtKind::RETURN;
-            bool ok = ends_in_return;
-            bool all_copied = false, saw_wait = false, saw_handed = false;
+            bool ok = copy_pass ? !fn->body.empty() : ends_in_return;
+            bool all_copied = copy_pass == 1;
+            bool saw_wait = false, saw_handed = false, saw_made = false;
             std::function<void(const Stmt&, bool)> walk = [&](const Stmt& s, bool waits) {
                 if (!ok) return;
                 // EXITFUNC (is_while) and a RETURN without a value answer an
                 // owned empty text in a FUNC that copies every answer.
                 if (s.kind == StmtKind::EXIT_LOOP && s.is_while && !all_copied) ok = false;
                 if (s.kind == StmtKind::RETURN && waits && s.expr) saw_wait = true;
+                if (s.kind == StmtKind::RETURN && s.expr && makes_text(*fn, *s.expr, *owned)) saw_made = true;
                 // `a ?? b` with a side that calls a FUNC or a builtin making its
                 // text answers that text or one it lent, which only the running
                 // program knows. A dotted name (a method, a module FUNC) is left out.
@@ -33199,15 +33223,13 @@ void LLVMCodegen::scan_fresh_string_funcs(const std::vector<StmtPtr>& program) {
                     for (auto& b : br.body) if (b) walk(*b, waits);
             };
             for (auto& b : fn->body) if (b) walk(*b, false);
-            if (!ok && !fn->body.empty()) {
+            if (all_copied) {
                 // Every answer copied: a RETURN that waits for a FINALLY must not
-                // hand back a text FINALLY can free, and the caller frees each
-                // copy. Every other way out answers an owned empty text. A RETURN
-                // of `a ?? b` with a made side does the same.
-                ok = true;
-                all_copied = true;
-                for (auto& b : fn->body) if (b) walk(*b, false);
-                ok = ok && (saw_wait || saw_handed);
+                // hand back a text FINALLY can free, a RETURN of `a ?? b` with a
+                // made side may answer either, and a text a RETURN made has no
+                // other holder; the caller frees each copy. Every other way out
+                // answers an owned empty text.
+                ok = ok && (saw_wait || saw_handed || saw_made);
                 if (ok) copy_all_text_funcs.insert(fn->func_name);
             }
             if (ok) { fresh_string_funcs.insert(fn->func_name); changed = true; }

@@ -1,0 +1,299 @@
+' A FUNC AS STRING whose last statement is not a RETURN hands every text a
+' RETURN inside it makes to its caller, and the caller lets go of it: both
+' arms of an IF, one arm and falling off the end, a RETURN in a loop, in a
+' SWITCH, after EXITFUNC, an owned local, a number; a FUNC that ends in a
+' RETURN of a global and makes its text on another way out; a TYPE method and
+' a module FUNC of the same shape. A FUNC whose RETURNs only lend a global or
+' a parameter keeps answering it. The caller stores the answer in a STRING,
+' a STRING local of a SUB, a VARIANT or a map, passes it to a builtin or a
+' FUNC, compares it, joins it, calls the FUNC as a statement or through
+' SELECT and a reference, and switches on it. Each shape but SWITCH and the
+' VARIANT runs 3 x 20000 times and the heap stays flat (not checked under
+' JDB_RC_POISON, which keeps what it frees).
+OPTION "EXPLICIT"
+IMPORT TEST_1795_MOD
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+DIM g_text AS STRING = "global"
+
+TYPE Badge
+    label AS STRING
+    FUNC Pick(k AS INTEGER) AS STRING
+        IF k > 0 THEN RETURN "#" + THIS.label + STR$(k)
+    ENDFUNC
+    FUNC Either(k AS INTEGER) AS STRING
+        IF k > 0 THEN
+            RETURN "+" + THIS.label
+        ELSE
+            RETURN THIS.label
+        ENDIF
+    ENDFUNC
+ENDTYPE
+
+FUNC Branches(k AS INTEGER) AS STRING
+    IF k = 1 THEN
+        RETURN "one" + STR$(k)
+    ELSE
+        RETURN "other" + STR$(k)
+    ENDIF
+ENDFUNC
+
+FUNC OneArm(k AS INTEGER) AS STRING
+    IF k = 1 THEN RETURN "one" + STR$(k)
+ENDFUNC
+
+FUNC MadeOrGlobal(k AS INTEGER) AS STRING
+    IF k = 1 THEN RETURN "made" + STR$(k)
+    RETURN g_text
+ENDFUNC
+
+FUNC MadeOrParam(k AS INTEGER, p AS STRING) AS STRING
+    IF k = 1 THEN
+        RETURN p + "!"
+    ELSE
+        RETURN p
+    ENDIF
+ENDFUNC
+
+FUNC MadeOrLiteral(k AS INTEGER) AS STRING
+    IF k = 1 THEN
+        RETURN UCASE$("up" + STR$(k))
+    ELSE
+        RETURN "literal"
+    ENDIF
+ENDFUNC
+
+FUNC InLoop(k AS INTEGER) AS STRING
+    DIM i AS INTEGER = 0
+    FOR i = 1 TO 3
+        IF i = k THEN RETURN "at" + STR$(i)
+    NEXT i
+ENDFUNC
+
+FUNC Switched(k AS INTEGER) AS STRING
+    SWITCH k
+        CASE 1
+            RETURN "case" + STR$(k)
+        CASE 2
+            RETURN g_text
+    ENDSWITCH
+ENDFUNC
+
+FUNC LeavesEarly(k AS INTEGER) AS STRING
+    IF k < 0 THEN EXITFUNC
+    IF k > 0 THEN RETURN "early" + STR$(k)
+ENDFUNC
+
+FUNC LocalArm(k AS INTEGER) AS STRING
+    DIM own_text AS STRING = "loc" + STR$(k)
+    IF k > 0 THEN RETURN own_text
+ENDFUNC
+
+FUNC NumberArm(k AS INTEGER) AS STRING
+    IF k > 0 THEN RETURN k * 2
+ENDFUNC
+
+FUNC PassesOn(k AS INTEGER) AS STRING
+    IF k > 0 THEN RETURN Branches(k)
+ENDFUNC
+
+FUNC LendsOnly(k AS INTEGER, p AS STRING) AS STRING
+    IF k = 1 THEN
+        RETURN g_text
+    ELSE
+        RETURN p
+    ENDIF
+ENDFUNC
+
+FUNC Measure(s AS STRING) AS INTEGER
+    RETURN LEN(s)
+ENDFUNC
+
+FUNC Mapped(x AS VARIANT) AS STRING
+    IF x > 2 THEN RETURN "big" + STR$(x)
+ENDFUNC
+
+DIM tag AS Badge
+tag.label = "b"
+
+' ---- the answers read right ----
+
+Check(Branches(1) = "one1" ANDALSO Branches(2) = "other2", "both arms of an IF")
+Check(OneArm(1) = "one1" ANDALSO OneArm(0) = "", "one arm, then falling off the end")
+Check(MadeOrGlobal(1) = "made1" ANDALSO MadeOrGlobal(0) = "global", "made, or a global at the end")
+Check(MadeOrParam(1, "p") = "p!" ANDALSO MadeOrParam(0, "q") = "q", "made, or a parameter")
+Check(MadeOrLiteral(1) = "UP1" ANDALSO MadeOrLiteral(0) = "literal", "a made call, or a literal")
+Check(InLoop(2) = "at2" ANDALSO InLoop(9) = "", "a RETURN in a loop")
+Check(Switched(1) = "case1" ANDALSO Switched(2) = "global" ANDALSO Switched(3) = "", "a RETURN in a SWITCH")
+Check(LeavesEarly(-1) = "" ANDALSO LeavesEarly(4) = "early4" ANDALSO LeavesEarly(0) = "", "EXITFUNC before the RETURN")
+Check(LocalArm(5) = "loc5" ANDALSO LocalArm(0) = "", "an owned local in one arm")
+Check("" + NumberArm(21) = "42" ANDALSO NumberArm(0) = "", "a number in one arm")
+Check(PassesOn(1) = "one1" ANDALSO PassesOn(0) = "", "the answer of another such FUNC")
+Check(LendsOnly(1, "x") = "global" ANDALSO LendsOnly(0, "y") = "y", "a FUNC that only lends")
+Check(tag.Pick(3) = "#b3" ANDALSO tag.Pick(0) = "", "a method, one arm")
+Check(tag.Either(1) = "+b" ANDALSO tag.Either(0) = "b", "a method, made or a member")
+Check(TEST_1795_MOD.ModPick(1) = "mod1" ANDALSO TEST_1795_MOD.ModPick(2) = "other2", "a module FUNC, both arms")
+Check(TEST_1795_MOD.ModOneArm(7) = "arm7" ANDALSO TEST_1795_MOD.ModOneArm(0) = "", "a module FUNC, one arm")
+Check(g_text = "global" ANDALSO tag.label = "b", "the lent sources keep their text")
+DIM switched_to AS STRING = ""
+SWITCH LocalArm(2)
+    CASE "loc2"
+        switched_to = "local"
+ENDSWITCH
+SWITCH MadeOrGlobal(0)
+    CASE "global"
+        switched_to = switched_to + "+global"
+ENDSWITCH
+Check(switched_to = "local+global", "switched on: " + switched_to)
+
+' ---- heap stays flat ----
+
+DIM heap_marks AS ARRAY = []
+DIM round_no AS INTEGER = 0
+DIM i AS INTEGER = 0
+DIM seen AS INTEGER = 0
+DIM answer AS STRING = ""
+DIM held AS VARIANT = 0
+DIM bag AS MAP = {}
+DIM poison AS BOOLEAN = GETENV$("JDB_RC_POISON") <> ""
+
+SUB HeapCheck(label AS STRING)
+    DIM grew AS INTEGER = heap_marks[2] - heap_marks[0]
+    IF poison THEN grew = 0
+    Check(grew < 20000, label + ": heap grew " + STR$(grew))
+ENDSUB
+
+heap_marks = []
+seen = 0
+FOR round_no = 1 TO 3
+    FOR i = 1 TO 20000
+        answer = Branches(i MOD 2)
+        answer = OneArm(1)
+        answer = OneArm(0)
+        answer = MadeOrGlobal(1)
+        answer = MadeOrGlobal(0)
+        answer = MadeOrParam(i MOD 2, "p")
+        answer = MadeOrLiteral(i MOD 2)
+        answer = InLoop(2)
+        answer = Switched(i MOD 3)
+        answer = LeavesEarly(1)
+        answer = LeavesEarly(-1)
+        answer = LocalArm(1)
+        answer = NumberArm(i)
+        answer = PassesOn(1)
+        answer = LendsOnly(i MOD 2, "l")
+        IF answer = "global" ORELSE answer = "l" THEN seen = seen + 1
+    NEXT i
+    heap_marks = APPEND(heap_marks, SYS.HEAP())
+NEXT round_no
+Check(seen = 60000, "into a STRING read right: " + STR$(seen))
+HeapCheck("into a STRING")
+
+heap_marks = []
+FOR round_no = 1 TO 3
+    FOR i = 1 TO 20000
+        bag{"a"} = OneArm(1)
+        bag{"b"} = MadeOrGlobal(1)
+        bag{"c"} = InLoop(9)
+    NEXT i
+    heap_marks = APPEND(heap_marks, SYS.HEAP())
+NEXT round_no
+Check(bag{"a"} = "one1" ANDALSO bag{"b"} = "made1" ANDALSO bag{"c"} = "", "into a map read right")
+HeapCheck("into a map")
+held = Branches(1)
+Check(held = "one1", "into a VARIANT: made")
+held = OneArm(0)
+Check(held = "", "into a VARIANT: fell off the end")
+held = MadeOrGlobal(0)
+Check(held = "global", "into a VARIANT: a global copied")
+
+heap_marks = []
+seen = 0
+FOR round_no = 1 TO 3
+    FOR i = 1 TO 20000
+        seen = seen + LEN(Branches(1)) + Measure(OneArm(1)) + LEN(MadeOrGlobal(0))
+        IF Switched(1) = "case1" THEN seen = seen + 1
+        IF OneArm(0) <> "" THEN seen = seen - 1000
+        answer = "<" + OneArm(1) + ">"
+        answer = InLoop(3) + MadeOrGlobal(1)
+    NEXT i
+    heap_marks = APPEND(heap_marks, SYS.HEAP())
+NEXT round_no
+Check(seen = 60000 * 15 ANDALSO answer = "at3made1", "passed on, compared and joined read right: " + STR$(seen))
+HeapCheck("passed on, compared and joined")
+
+heap_marks = []
+FOR round_no = 1 TO 3
+    FOR i = 1 TO 20000
+        Branches(1)
+        OneArm(1)
+        MadeOrGlobal(1)
+        LocalArm(1)
+    NEXT i
+    heap_marks = APPEND(heap_marks, SYS.HEAP())
+NEXT round_no
+HeapCheck("called as statements")
+
+heap_marks = []
+FOR round_no = 1 TO 3
+    FOR i = 1 TO 20000
+        answer = tag.Pick(1)
+        answer = tag.Pick(0)
+        answer = tag.Either(1)
+        answer = tag.Either(0)
+        answer = TEST_1795_MOD.ModPick(1)
+        answer = TEST_1795_MOD.ModOneArm(1)
+        answer = TEST_1795_MOD.ModOneArm(0)
+    NEXT i
+    heap_marks = APPEND(heap_marks, SYS.HEAP())
+NEXT round_no
+Check(answer = "" ANDALSO tag.label = "b", "methods and module FUNCs read right")
+HeapCheck("methods and module FUNCs")
+
+DIM nums AS ARRAY = [1, 2, 3, 4]
+DIM picked AS ARRAY = []
+DIM by_ref AS VARIANT = Mapped@
+heap_marks = []
+FOR round_no = 1 TO 3
+    FOR i = 1 TO 5000
+        picked = SELECT(Mapped@, nums)
+        held = by_ref(7)
+    NEXT i
+    heap_marks = APPEND(heap_marks, SYS.HEAP())
+NEXT round_no
+Check(JOIN(SELECT(Mapped@, nums), ",") = ",,big3,big4" ANDALSO held = "big7", "through SELECT and a reference read right: " + JOIN(picked, ","))
+HeapCheck("through SELECT and a reference")
+
+SUB LocalRound()
+    DIM inner AS STRING = ""
+    DIM j AS INTEGER = 0
+    FOR j = 1 TO 20000
+        inner = Branches(j MOD 2)
+        inner = OneArm(0)
+        inner = MadeOrGlobal(j MOD 2)
+        inner = tag.Pick(1)
+        inner = TEST_1795_MOD.ModOneArm(1)
+    NEXT j
+    IF inner <> "arm1" THEN failed = failed + 1
+ENDSUB
+
+heap_marks = []
+FOR round_no = 1 TO 3
+    LocalRound()
+    heap_marks = APPEND(heap_marks, SYS.HEAP())
+NEXT round_no
+HeapCheck("into a STRING local of a SUB")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
