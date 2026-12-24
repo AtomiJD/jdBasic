@@ -11,6 +11,9 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
   lit material lays its pictures along the three axes of the mesh, for rocks,
   terrain and the shapes of `SCENE.MODEL`. It moves, turns and bends with the
   mesh.
+- **SCENE.PICTURE** (#1282) makes pictures for materials from one picture file:
+  a tile without a seam, a normal map, a roughness map, darkened hollows, another
+  size.
 - **SCENE: pictures inside a glTF file** (#1870): `SCENE.LOAD` reads the
   pictures a `.glb` or `.gltf` holds itself, as Blender writes them: PNG, JPG
   and KTX2, in the binary part or as `data:` text. The texture keeps the

@@ -3,6 +3,7 @@
 #include "scene_core.h"
 #include "scene_font.h"
 #include "scene_ktx2.h"
+#include "scene_picture.h"
 #include "errors.h"
 
 #include <SDL3/SDL.h>
@@ -8932,6 +8933,58 @@ Compared compare_pictures(const std::string& path_a, const std::string& path_b, 
     SDL_DestroySurface(a);
     SDL_DestroySurface(b);
     return out;
+}
+
+void make_picture(const std::string& source, const std::string& target, Making making, PictureOptions& options, const char* fn) {
+    // Four floats a pixel, twice: 512 MB for this many.
+    const int64_t most = 4096 * 4096;
+    std::string why;
+    int64_t w = 0, h = 0;
+    SDL_IOStream* io = open_picture(source, w, h, why);
+    if (!io) fail(fn, "cannot read the picture \"" + source + "\": " + why);
+    SDL_CloseIO(io);
+    if (w * h > most)
+        fail(fn, "the picture \"" + source + "\" has " + std::to_string(w * h) + " pixels, up to " + std::to_string(most) + " are worked on");
+    if (options.width == 0) options.width = (int)w;
+    if (options.height == 0) options.height = (int)h;
+    if ((int64_t)options.width * options.height > most)
+        fail(fn, "the new picture would have more than " + std::to_string(most) + " pixels");
+    try {
+        Pixels p((int)w, (int)h);
+        SDL_Surface* rgba = load_rgba_file(source, fn);
+        const bool as_said = rgba->w == p.width && rgba->h == p.height;
+        for (int y = 0; as_said && y < p.height; y++) {
+            const unsigned char* row = (const unsigned char*)rgba->pixels + (size_t)y * (size_t)rgba->pitch;
+            float* out = p.at(0, y);
+            for (int i = 0; i < p.width * 4; i++) out[i] = (float)row[i] / 255.0f;
+        }
+        SDL_DestroySurface(rgba);
+        if (!as_said) fail(fn, "the picture \"" + source + "\" has another size than its head says");
+
+        if (making == Making::Tile) p = tile_of(std::move(p), options.blend);
+        p = resized(std::move(p), options.width, options.height, options.wrap);
+        if (making == Making::Normal) p = normals_of(p, options.strength * 0.02, options.wrap);
+        if (making == Making::Roughness) p = roughness_of(p, options.low, options.high);
+        if (making == Making::Occlusion) {
+            const int radius = options.radius > 0 ? options.radius : std::max(1, std::max(p.width, p.height) / 64);
+            p = occlusion_of(p, radius, options.strength, options.alone, options.wrap);
+        }
+
+        SDL_Surface* made = SDL_CreateSurface(p.width, p.height, SDL_PIXELFORMAT_RGBA32);
+        if (!made) fail(fn, SDL_GetError());
+        for (int y = 0; y < p.height; y++) {
+            unsigned char* row = (unsigned char*)made->pixels + (size_t)y * (size_t)made->pitch;
+            const float* in = p.at(0, y);
+            for (int i = 0; i < p.width * 4; i++)
+                row[i] = (unsigned char)(std::max(0.0f, std::min(1.0f, in[i])) * 255.0f + 0.5f);
+        }
+        const bool ok = IMG_SavePNG(made, target.c_str());
+        why = ok ? "" : SDL_GetError();
+        SDL_DestroySurface(made);
+        if (!ok) fail(fn, "cannot write \"" + target + "\": " + why);
+    } catch (const std::bad_alloc&) {
+        fail(fn, "not enough memory for the picture \"" + source + "\"");
+    }
 }
 
 }  // namespace scene

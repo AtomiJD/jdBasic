@@ -61,4 +61,18 @@ struct Compared {
 // Needs no GL.
 Compared compare_pictures(const std::string& path_a, const std::string& path_b, int tolerance, const char* fn);
 
+// What make_picture makes of a picture file.
+enum class Making { Resize, Tile, Normal, Roughness, Occlusion };
+struct PictureOptions {
+    int width = 0, height = 0;  // 0 keeps the size of the source
+    bool wrap = true;
+    double blend = 0.25;
+    double strength = 1;
+    double low = 0.4, high = 1;
+    int radius = 0;  // 0 takes a 64th of the longer side
+    bool alone = false;
+};
+// Writes `target` (a PNG) and puts its size into the options. Needs no GL.
+void make_picture(const std::string& source, const std::string& target, Making making, PictureOptions& options, const char* fn);
+
 }  // namespace scene
