@@ -505,8 +505,12 @@ bool run_pcode_file(VM& vm, const std::string& path, std::string& err) {
 }
 
 // Runs a p-code file the command line names on a fresh VM, the way
-// run_source runs a source file: same OS.ARGS, same exit code.
+// run_source runs a source file: same OS.ARGS, same exit code. The VM
+// registers its builtins before the file is read: the file's builtin list
+// is resolved against them, and only then is the code verified.
 static int run_pcode_program(const std::string& path) {
+    VM vm;
+    setup_program_vm(vm);
     Chunk* chunk = nullptr;
     std::vector<FuncProto>* funcs = nullptr;
     std::string err;
@@ -514,8 +518,6 @@ static int run_pcode_program(const std::string& path) {
         std::cerr << "Error: " << err << std::endl;
         return 1;
     }
-    VM vm;
-    setup_program_vm(vm);
     vm.load(*chunk, *funcs);
     return run_loaded_program(vm);
 }

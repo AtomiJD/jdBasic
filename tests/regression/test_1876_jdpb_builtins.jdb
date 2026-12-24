@@ -1,0 +1,154 @@
+' A .jdpb whose code calls a builtin through CALL_NATIVE runs from the
+' command line: the builtins are registered before the file is read, so
+' the names in its builtin list resolve, and the verifier then checks every
+' CALL_NATIVE. A copy patched to an argument count the stack cannot hold, a
+' slot the list does not name, a list slot past a u16, a builtin this build
+' does not have or a cut-off name is refused with exit code 1, no crash.
+' Programs --pcode writes with LEN, UCASE$ and LEFT$ in the main program, a
+' FUNC, a SUB and a parameter run as their source does.
+' The exe under test is this interpreter; JDB_PCODE_EXE names another one.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+' A check that runs on one backend only counts a failure and nothing else,
+' so both backends print the same RESULTS line.
+SUB CheckOneSide(ok AS BOOLEAN, label AS STRING)
+    IF NOT ok THEN
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+' Opcodes are only appended, so these numbers hold in later builds.
+DIM OP_LOAD_CONST AS INTEGER = 0
+DIM OP_CALL_NATIVE AS INTEGER = 35
+DIM OP_PRINT AS INTEGER = 38
+DIM OP_PRINT_NL AS INTEGER = 39
+DIM OP_HALT AS INTEGER = 60
+
+FUNC U32$(v AS INTEGER) AS STRING
+    RETURN PACK$("<i", v)
+ENDFUNC
+
+FUNC Sized$(s AS STRING) AS STRING
+    RETURN U32$(LEN(s)) + s
+ENDFUNC
+
+FUNC Lines$(parts AS ARRAY) AS STRING
+    RETURN JOIN(parts, CHR$(10)) + CHR$(10)
+ENDFUNC
+
+' s$ with the bytes from offset `at` (0-based) replaced by new$.
+FUNC Patched$(s$ AS STRING, at AS INTEGER, new$ AS STRING) AS STRING
+    RETURN LEFT$(s$, at) + new$ + RIGHT$(s$, LEN(s$) - at - LEN(new$))
+ENDFUNC
+
+' The body of a file after its 12-byte header: a main chunk that prints
+' LEN("abcd") through CALL_NATIVE `slot` with `argc` arguments, a builtin
+' list of one entry (`list_slot`, `list_name$`), and no functions.
+FUNC Hand$(slot AS INTEGER, argc AS INTEGER, list_slot AS INTEGER, list_name$ AS STRING) AS STRING
+    DIM code$ AS STRING = PACK$("<bs", OP_LOAD_CONST, 0)
+    code$ = code$ + PACK$("<bsb", OP_CALL_NATIVE, slot, argc)
+    code$ = code$ + PACK$("<bbb", OP_PRINT, OP_PRINT_NL, OP_HALT)
+    DIM c$ AS STRING = Sized$(code$) + U32$(1) + PACK$("<b", 9) + Sized$("abcd")
+    c$ = c$ + Sized$("") + U32$(0) + U32$(0) + Sized$("crafted.jdb") + U32$(0)
+    c$ = c$ + U32$(1) + U32$(list_slot) + Sized$(list_name$)
+    RETURN c$ + U32$(0)
+ENDFUNC
+
+
+DIM exe$ AS STRING = GETENV$("JDB_PCODE_EXE")
+IF exe$ = "" ANDALSO OS.FEATURE("INTERPRETER") THEN exe$ = OS.SELF$()
+IF OS.FEATURE("INTERPRETER") THEN CheckOneSide(exe$ <> "", "the interpreter names an exe to run")
+
+DIM work$ AS STRING = ""
+
+' Compiles src$ with --pcode and runs source and p-code: same output, same
+' exit code, and the output holds want$. Returns the path of the .jdpb.
+FUNC SameAsSource$(name$ AS STRING, src$ AS STRING, want$ AS STRING) AS STRING
+    DIM src_path$ AS STRING = PATH.JOIN$(work$, name$ + ".jdb")
+    DIM pc_path$ AS STRING = PATH.JOIN$(work$, name$ + ".jdpb")
+    TXTWRITER src_path$, src$
+    DIM from_src AS MAP = OS.EXEC(exe$, [src_path$])
+    DIM made AS MAP = OS.EXEC(exe$, ["--pcode", "-o", pc_path$, src_path$])
+    CheckOneSide(made{"exit_code"} = 0 ANDALSO FILE.EXISTS(pc_path$), name$ + ": --pcode writes the file: " + made{"output"})
+    DIM from_pc AS MAP = OS.EXEC(exe$, [pc_path$])
+    CheckOneSide(INSTR(from_src{"output"}, want$) >= 0, name$ + ": the source prints '" + want$ + "': " + from_src{"output"})
+    CheckOneSide(from_pc{"exit_code"} = 0 ANDALSO from_pc{"output"} = from_src{"output"}, name$ + ": the p-code runs as the source: " + from_pc{"output"})
+    RETURN pc_path$
+ENDFUNC
+
+' Writes data$ as name$.jdpb, runs it, and expects exit code 1 and a
+' message that holds want$.
+SUB Refused(name$ AS STRING, data$ AS STRING, want$ AS STRING)
+    DIM path$ AS STRING = PATH.JOIN$(work$, name$ + ".jdpb")
+    BINWRITER path$, data$
+    DIM r AS MAP = OS.EXEC(exe$, [path$])
+    DIM said$ AS STRING = r{"output"}
+    DIM code AS INTEGER = r{"exit_code"}
+    CheckOneSide(code = 1, name$ + ": exit code 1, got " + STR$(code) + " " + said$)
+    CheckOneSide(INSTR(said$, want$) >= 0, name$ + ": refused naming '" + want$ + "': " + said$)
+ENDSUB
+
+IF exe$ <> "" THEN
+    work$ = MKTEMP$("pc1876")
+    MKDIR work$
+
+    DIM q$ AS STRING = CHR$(34)
+
+    ' One builtin, one argument: LOAD_CONST, CALL_NATIVE, PRINT.
+    DIM one$ AS STRING = SameAsSource$("one", Lines$(["PRINT LEN(" + q$ + "abcd" + q$ + ")"]), "4")
+
+    DIM forms$ AS STRING = SameAsSource$("forms", Lines$([ _
+        "FUNC Twice(s$ AS STRING) AS INTEGER", _
+        "    RETURN LEN(s$) * 2", _
+        "ENDFUNC", _
+        "SUB Show(n AS INTEGER, t$ AS STRING)", _
+        "    PRINT " + q$ + "n=" + q$ + "; n; " + q$ + " " + q$ + "; UCASE$(t$)", _
+        "ENDSUB", _
+        "DIM words AS ARRAY = [" + q$ + "ab" + q$ + ", " + q$ + "cde" + q$ + "]", _
+        "PRINT LEN(words); " + q$ + " " + q$ + "; LEN(words[1]) + LEN(" + q$ + "z" + q$ + ")", _
+        "Show(Twice(" + q$ + "xyz" + q$ + "), LEFT$(" + q$ + "okay" + q$ + ", 2))"]), "n=6 OK")
+
+    ' A file as a build with a VM writes it: the call to LEN is a
+    ' CALL_NATIVE whose slot the builtin list names. Slot 0 is rewritten
+    ' to the slot LEN has in this build when the file is read.
+    DIM header$ AS STRING = LEFT$(BINREADER$(one$), 12)
+    DIM good$ AS STRING = header$ + Hand$(0, 1, 0, "LEN")
+    DIM good_path$ AS STRING = PATH.JOIN$(work$, "good.jdpb")
+    BINWRITER good_path$, good$
+    DIM ran AS MAP = OS.EXEC(exe$, [good_path$])
+    CheckOneSide(ran{"exit_code"} = 0 ANDALSO TRIM$(ran{"output"}) = "4", "a CALL_NATIVE of LEN runs and prints 4: " + ran{"output"})
+
+    ' The same file read back and patched: the argument count of the
+    ' CALL_NATIVE is its byte at offset 6 of the code, which starts at 16.
+    DIM pc$ AS STRING = BINREADER$(good_path$)
+    CheckOneSide(BYTEAT(pc$, 16 + 3) = OP_CALL_NATIVE ANDALSO BYTEAT(pc$, 16 + 6) = 1, "the written file holds the CALL_NATIVE")
+    ' LEN takes two values where the stack holds one.
+    Refused("argc", Patched$(pc$, 16 + 6, PACK$("<b", 2)), "invalid p-code")
+    Refused("argc_says", Patched$(pc$, 16 + 6, PACK$("<b", 2)), "takes 2 values from a stack that may hold 1")
+    Refused("argc_255", Patched$(pc$, 16 + 6, PACK$("<b", 255)), "invalid p-code")
+    ' Fewer arguments than LEN takes leave the stack deep enough; the
+    ' call itself refuses them when it runs.
+    Refused("argc_0", Patched$(pc$, 16 + 6, PACK$("<b", 0)), "expected at least 1 argument")
+    ' A slot the file does not list, the highest a u16 operand holds.
+    Refused("slot", header$ + Hand$(65535, 1, 0, "LEN"), "is not in the file's list of builtins")
+    Refused("slot_invalid", header$ + Hand$(65535, 1, 0, "LEN"), "invalid p-code")
+    ' The list names a slot past what a CALL_NATIVE operand holds.
+    Refused("list_slot", header$ + Hand$(0, 1, 65536, "LEN"), "bad native slot")
+    ' The list names a builtin this build does not have.
+    Refused("name", header$ + Hand$(0, 1, 0, "QQQ"), "unknown builtin: QQQ")
+    ' A name longer than the rest of the file.
+    Refused("name_len", Patched$(pc$, LEN(pc$) - 4 - 3 - 4, U32$(100)), "bad native name")
+
+    DIM leftover AS STRING
+    FOR EACH leftover IN FILE.LIST(PATH.JOIN$(work$, "*"))
+        KILL PATH.JOIN$(work$, PATH.BASENAME$(leftover))
+    NEXT
+    RMDIR work$
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
