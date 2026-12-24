@@ -22257,7 +22257,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_unary(const Expr& expr) {
         LLVMValueRef is_int = LLVMBuildICmp(builder, LLVMIntEQ, rtag,
             LLVMConstInt(i32_type, JD_TAG_I64, 0), "um_isint");
         // The smallest whole number has no negative in 64 bits and answers
-        // the double, as an overflowing + - * of such values does.
+        // the double, as an overflowing + - * of runtime-tagged values does.
         is_int = LLVMBuildAnd(builder, is_int,
             LLVMBuildICmp(builder, LLVMIntNE, operand.val,
                 LLVMConstInt(i64_type, 0x8000000000000000ULL, 0), "um_notmin"), "um_isint2");
