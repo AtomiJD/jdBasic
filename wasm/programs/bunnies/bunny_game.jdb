@@ -231,6 +231,23 @@ SUB AfterDefeat()
     BUNNY_PLAY.SCENENOW(BUNNY_RULES.CHAPTER(){"lost_scene"})
 ENDSUB
 
+DIM hint_step$ = ""
+DIM hint_at = 0
+
+' Who gets no further for some minutes hears again what the quest asks for.
+SUB Remind()
+    DIM id$ = REPLACE$(BUNNY_RULES.CHAPTER(){"quest"}, "quest.", "")
+    IF NOT MAP.EXISTS(BUNNY_RULES.S{"quests"}, id$) THEN EXITSUB
+    DIM step$ = BUNNY_RULES.STEPOF$(id$)
+    IF step$ <> hint_step$ THEN
+        hint_step$ = step$
+        hint_at = BUNNY_RULES.S{"played"} + G{"hint_after"}
+    ELSEIF step$ <> "" ANDALSO BUNNY_RULES.S{"played"} > hint_at THEN
+        hint_at = BUNNY_RULES.S{"played"} + G{"hint_after"}
+        IF BUNNY_CORE.HASTEXT("quest." + id$ + "." + step$) THEN BUNNY_PLAY.TOAST("icon_ui", "quest", BUNNY_CORE.T$("quest." + id$ + "." + step$))
+    ENDIF
+ENDSUB
+
 ' One frame of walking about, and what comes of it.
 EXPORT SUB GAMEFRAME()
     BUNNY_CORE.STARTFRAME()
@@ -241,6 +258,7 @@ EXPORT SUB GAMEFRAME()
     near_now = BUNNY_WORLD.NEARBY()
     DrawDisplay
     RIGHTSONG
+    Remind
     DIM use_it = BUNNY_CORE.HIT("ok") ORELSE NOT ISNONE(BUNNY_CORE.CLICKED)
     DIM book = BUNNY_CORE.HIT("menu")
     DIM chart = BUNNY_CORE.HIT("map")

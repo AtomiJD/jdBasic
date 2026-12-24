@@ -123,6 +123,81 @@ SUB DrawBoss(l, u, clip$, ms, x, y)
     NEXT p
 ENDSUB
 
+' ---- small things that live around the figures ----
+
+DIM ghost_img = -1
+DIM cut = NONE                   ' the picture of a great skill: [heroine, name, ms]
+DIM stage$ = ""                  ' the map the battle stands on
+
+' A figure that runs leaves pale pictures of itself behind.
+SUB DrawGhosts(l, clip$, ms, x, y)
+    DIM k = 0
+    DIM dx = l{"goal"}[0] - l{"x"}
+    DIM dy = l{"goal"}[1] - l{"y"}
+    DIM far = SQR(dx * dx + dy * dy)
+    IF l{"big"} ORELSE far < 6 ORELSE l{"speed"} < 400 ORELSE BUNNY_CORE.EASE < 0.5 THEN EXITSUB
+    IF ghost_img < 0 THEN ghost_img = GFX.NEWTARGET(96, 96, FALSE)
+    GFX.TARGET ghost_img, TRUE
+    BUNNY_CORE.DRAWFEET(l{"sheet"}, clip$, ms, 48, 88)
+    GFX.TARGET BUNNY_CORE.VIEWIMAGE()
+    FOR k = 3 TO 1 STEP -1
+        DIM gx = INT(x - dx / far * k * 13) - 48
+        DIM gy = INT(y - dy / far * k * 13) - 88
+        GFX.DRAWQUAD(ghost_img, [gx, gx + 96, gx + 96, gx], [gy, gy, gy + 96, gy + 96], 110 - k * 26, "BLEND", 1)
+    NEXT k
+ENDSUB
+
+' Who is nearly beaten sweats.
+SUB DrawSweat(k, x)
+    DIM u = fight{"units"}[k]
+    DIM j = 0
+    IF u{"hp"} <= 0 ORELSE u{"hp"} > u{"max"} * 0.3 THEN EXITSUB
+    FOR j = 0 TO 1
+        DIM share = ((BUNNY_CORE.NOW_MS + j * 460 + k * 130) MOD 920) / 920
+        BUNNY_CORE.GLASS(x + IIF(j = 0, -13, 12) + (j * 2 - 1) * share * 6, TopOf(k) + 22 - SIN(share * MATH.PI) * 7 + share * 10, 2, 3, [170, 220, 255], 230 * (1 - share))
+    NEXT j
+ENDSUB
+
+' Animals watch from the edge and hop when a blow sits well.
+SUB DrawOnlookers()
+    DIM one = NONE
+    DIM k = 0
+    FOR EACH one IN B{"onlookers"}{stage$} ?? []
+        k = k + 1
+        DIM joy = MAX([0, 1 - (BUNNY_CORE.NOW_MS - joy_ms - k * 60) / 700])
+        BUNNY_CORE.DRAWFEET("animal_" + one[0], IIF(joy > 0 ANDALSO joy < 1.1, "special", "idle"), BUNNY_CORE.NOW_MS + k * 370, one[1], one[2] - INT(ABS(SIN(joy * MATH.PI * 2)) * 6))
+    NEXT one
+ENDSUB
+DIM joy_ms = -99999
+
+' The heroine and the name of a great skill slide through the picture.
+SUB DrawCut()
+    IF ISNONE(cut) THEN EXITSUB
+    DIM share = (BUNNY_CORE.NOW_MS - cut[2]) / B{"cut"}{"ms"}
+    IF share >= 1 THEN
+        cut = NONE
+        EXITSUB
+    ENDIF
+    DIM open_now = MIN([1, share * 6, (1 - share) * 6])
+    DIM slide = (1 - open_now) * 300
+    DIM high = 92 * open_now
+    DIM k = 0
+    BUNNY_CORE.GLASS(0, 160 - high / 2, 640, high, [24, 18, 48], 210)
+    GFX.BLEND "ADD"
+    DRAWCOLOR 90, 70, 40, 255
+    FOR k = 0 TO 9
+        DIM lx = 640 - ((BUNNY_CORE.NOW_MS * 1.6 + k * 173) MOD 800)
+        DIM ly = 160 - high / 2 + ((k * 37) MOD 92) * open_now
+        LINE lx, ly, lx + 120, ly
+    NEXT k
+    GFX.BLEND "NONE"
+    DRAWCOLOR 255, 255, 255, 255
+    DIM sh = BUNNY_CORE.SHEET("face_" + cut[0])
+    DIM c = BUNNY_CORE.CLIPOF(sh, "angry")
+    IF sh{"img"} >= 0 THEN GFX.DRAWIMAGE_REGION(sh{"img"}, c{"steps"}[0] * sh{"w"}, 0, sh{"w"}, 44, INT(430 + slide), INT(160 - high / 2) + 2, sh{"w"} * 2, 88)
+    BUNNY_CORE.SAYBIG(80 - slide, 152, cut[1], BUNNY_CORE.COLOR_OF("gold"), 2)
+ENDSUB
+
 SUB DrawUnit(k)
     DIM l = looks[k]
     DIM u = fight{"units"}[k]
@@ -138,7 +213,9 @@ SUB DrawUnit(k)
     IF l{"big"} THEN
         DrawBoss(l, u, clip$, ms, x, y)
     ELSE
+        DrawGhosts(l, clip$, ms, x, y)
         BUNNY_CORE.DRAWFEET(l{"sheet"}, clip$, ms, x, y)
+        DrawSweat(k, x)
     ENDIF
     ' A blow lights the figure up for a moment.
     DIM lit = 1 - (BUNNY_CORE.NOW_MS - l{"flash"}) / 160
@@ -184,12 +261,15 @@ EXPORT SUB DRAWBATTLE()
     MoveLooks
     GFX.DRAWIMAGE(backdrop, 0, 0)
     IF tint[3] > 0 THEN BUNNY_CORE.GLASS(0, 0, 640, 360, INT(TAKE(3, tint)), tint[3] * 0.55)
+    DrawOnlookers
     DIM order = FLATTEN(GRADE(SELECT(LAMBDA q -> q{"y"}, looks)))
     FOR EACH k IN order
         DrawUnit(k)
     NEXT k
     effects = FILTER(LAMBDA e -> BUNNY_CORE.NOW_MS - e{"since"} < e{"ms"}, effects)
     FOR EACH one IN effects
+        ' The light of a spell falls on everyone who stands there.
+        IF MAP.EXISTS(B{"light"}, one{"id"}) THEN BUNNY_WORLD.GLOW(B{"light"}{one{"id"}}, 320, 240, 900, 70 * (1 - (BUNNY_CORE.NOW_MS - one{"since"}) / one{"ms"}))
         IF MAP.EXISTS(B{"light"}, one{"id"}) THEN BUNNY_WORLD.GLOW(B{"light"}{one{"id"}}, one{"x"}, one{"y"} - 28, 190, 150 * (1 - (BUNNY_CORE.NOW_MS - one{"since"}) / one{"ms"}))
         BUNNY_CORE.DRAWCLIP("fx_" + one{"id"}, "play", BUNNY_CORE.NOW_MS - one{"since"}, one{"x"} - 32, one{"y"} - 60)
     NEXT one
@@ -207,6 +287,7 @@ EXPORT SUB DRAWBATTLE()
         ENDIF
     NEXT one
     DrawPanels
+    DrawCut
     IF curtain > 0 THEN BUNNY_CORE.CURTAIN(curtain)
 ENDSUB
 
@@ -339,7 +420,11 @@ SUB ShowEvents(events)
                     BUNNY_CORE.SHAKE(1.5, 0.12)
                     BUNNY_SOUND.SFX("hit" + STR$(1 + INT(RND() * 3)), looks[e{"to"}]{"x"} / 640, 0.9)
                 ENDIF
-                IF e{"weak"} THEN Jump(e{"to"}, BUNNY_CORE.T$("fight.weak"), "crit", 1, 220)
+                IF e{"crit"} ORELSE e{"weak"} THEN joy_ms = BUNNY_CORE.NOW_MS
+                IF e{"weak"} THEN
+                    Jump(e{"to"}, BUNNY_CORE.T$("fight.weak"), "crit", 1, 220)
+                    BUNNY_RULES.S{"flags"}{"weak_" + fight{"units"}[e{"to"}]{"id"}} = 1
+                ENDIF
                 Fx("hit", e{"to"})
             CASE "hurt"
                 looks[e{"to"}]{"flash"} = BUNNY_CORE.NOW_MS
@@ -433,6 +518,11 @@ SUB HeroTurn(k, act)
         sk = BUNNY_RULES.SKILL(act{"id"})
         head$ = BUNNY_CORE.T$("skill." + act{"id"})
         near = sk{"to"} = "foe" ANDALSO (sk{"stat"} ?? "") <> "mag"
+        IF sk{"mp"} >= B{"cut"}{"from_mp"} THEN
+            cut = [fight{"units"}[k]{"id"}, head$, BUNNY_CORE.NOW_MS]
+            BUNNY_SOUND.SFX("cast_light", 0.5, 0.7)
+            Pause(B{"cut"}{"ms"})
+        ENDIF
     ENDIF
     IF act{"do"} = "attack" ORELSE near THEN
         RunTo(k, looks[to_k]{"home"}[0] + IIF(looks[to_k]{"big"}, 74, 46), looks[to_k]{"home"}[1] + 1, 620)
@@ -538,6 +628,8 @@ FUNC PickTarget(side$, can_be_down)
         at = BUNNY_PLAY.MOVEDCHOICE(at, LEN(pool), "left", "right")
         aimed = pool[at]
         head$ = Name$(aimed)
+        ' A weak point that was hit before is told.
+        IF (BUNNY_RULES.S{"flags"}{"weak_" + fight{"units"}[aimed]{"id"}} ?? 0) = 1 THEN head$ = BUNNY_CORE.T$("fight.weakto", Name$(aimed), BUNNY_CORE.T$("el." + fight{"units"}[aimed]{"weak"}))
         IF offered$ <> "" THEN head$ = BUNNY_CORE.T$(IIF(Helped(aimed), "bag.for", "bag.full"), Name$(aimed), BUNNY_CORE.T$("item." + offered$))
         DIM sure = BUNNY_CORE.HIT("ok")
         IF NOT ISNONE(BUNNY_CORE.CLICKED) THEN
@@ -695,7 +787,9 @@ EXPORT FUNC FIGHTNOW$(foes, surprise$)
     fight = NONE
     BUNNY_SOUND.SFX("reveal", 0.5, 0.5)
     Curtained(0, 1, 380)
-    backdrop = GroundPicture(BUNNY_WORLD.MAPDATA(){"fight"})
+    stage$ = BUNNY_WORLD.MAPDATA(){"fight"}
+    cut = NONE
+    backdrop = GroundPicture(stage$)
     fight = BUNNY_RULES.NEWFIGHT(foes, surprise$)
     looks = []
     pops = []

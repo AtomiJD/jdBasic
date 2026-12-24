@@ -7,7 +7,7 @@
 "umbrella_heroes":["hasi","moehrchen"],
 "looks":{"mayor":[["flag.vale_saved","mayor_blue"]]},
 "maps":{
-"map_vale":{"sky":true,"grey":"set_vale_grey.png","song":"vale_day","song_night":"vale_night","climate":"vale","rays":{"color":"warm","from":6,"to":9,"count":4,"strength":26},"weather":["petals","clouds","fireflies","leaves"],"ambient":[["wind",0.25,"day"],["birds",0.4,"day"],["crickets",0.4,"night"]],"steps":"step_grass","fight":"map_fight_vale","text":"place.vale"},
+"map_vale":{"marks":[["door_loft","place.loft","saw_square"],["door_office","place.office","met_moehrchen"],["door_shop","place.shop","saw_shop"],["door_bakery","place.bakery","saw_bakery"],["door_mill","place.mill","saw_mill"]],"sky":true,"grey":"set_vale_grey.png","song":"vale_day","song_night":"vale_night","climate":"vale","rays":{"color":"warm","from":6,"to":9,"count":4,"strength":26},"weather":["petals","clouds","fireflies","leaves"],"ambient":[["wind",0.25,"day"],["birds",0.4,"day"],["crickets",0.4,"night"]],"steps":"step_grass","fight":"map_fight_vale","text":"place.vale"},
 "map_rooms":{"shelves":[{"shop":"keeper","spots":"slot","count":8}],"sky":false,"song":"rooms","weather":["motes"],"ambient":[],"steps":"step_wood","fight":"map_fight_cellar","text":"place.rooms"}},
 "places":{
 "start":{"text":"place.loft","tint":[255,180,90,18]},"in_loft":{"text":"place.loft","tint":[255,180,90,18]},
