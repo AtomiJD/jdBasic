@@ -1,9 +1,9 @@
 ' Checks the songs and the sound module without a sound device.
-'   jdBasic tools/bunnies/check_music.jdb [songs | levels | sounds]
+'   jdBasic tools/bunnies/check_music.jdb [songs | parts | levels | sounds]
 ' songs: every file through the music editor, its tracks, its notes as the
 ' module sends them. levels: loudness, peaks and the seam of the loop as the
 ' module plays them. sounds: every sound id, voices, loops, the other calls.
-' Without a word all three run, about a minute. JDBASIC_PATH must hold
+' parts: songs that are played in part. Without a word all four run, about a minute. JDBASIC_PATH must hold
 ' wasm/programs/bunnies beside lib, so the module is found.
 OPTION "EXPLICIT"
 IMPORT BUNNY_SOUND
@@ -11,8 +11,8 @@ IMPORT BUNNY_SOUND
 CONST FOLDER = "wasm/programs/bunnies/"
 DIM passed AS INTEGER = 0
 DIM failed AS INTEGER = 0
-DIM long_songs AS ARRAY = ["title", "vale_day", "vale_night", "rooms", "battle", "king", "wood"]
-DIM short_songs AS ARRAY = ["j_level", "j_find", "j_rest", "j_down", "j_win"]
+DIM long_songs AS ARRAY = ["title", "vale_day", "vale_night", "rooms", "battle", "king", "wood", "wood_library", "wood_fight", "owl"]
+DIM short_songs AS ARRAY = ["j_level", "j_find", "j_rest", "j_down", "j_win", "j_wood_saved", "j_choir", "j_choir_bass"]
 DIM parts AS ARRAY = DROP(1, OS.ARGS())
 DIM id$ AS STRING = ""
 DIM k AS INTEGER = 0
@@ -140,6 +140,54 @@ ENDIF
 
 ' ---- loudness ----
 
+' A part of a song can go round by itself when it begins and ends with a cycle.
+SUB CheckParts()
+    DIM ed AS MAP = JSON.PARSE(TXTREADER$(FOLDER + "song_owl.json")){"edit"}
+    DIM steps_of AS ARRAY = SELECT(LAMBDA USE(ed) p -> ed{"lengths"}[p], ed{"order"})
+    Check("owl: 26 places, part two begins at place 12", LEN(steps_of) = 26 ANDALSO SUM(TAKE(12, steps_of)) MOD 16 = 0 ANDALSO SUM(DROP(12, steps_of)) MOD 16 = 0)
+    Check("owl: the parts share no pattern", MAX(TAKE(12, ed{"order"})) < MIN(DROP(12, ed{"order"})))
+    DIM n AS INTEGER = 0
+    DIM part$ AS STRING = ""
+    DIM still AS INTEGER = 0
+    DIM longest_still AS INTEGER = 0
+    ' Each part goes round once and a little; the change lies inside the second.
+    PlaySong("owl:1")
+    FOR EACH part$ IN ["owl:1", "owl:2"]
+        BUNNY_SOUND.SONG(part$)
+        longest_still = 0
+        still = 0
+        FOR n = 1 TO 1160
+            still = IIF(MAX(ABS(Frame(2205))) < 0.004, still + 50, 0)
+            longest_still = MAX([longest_still, still])
+            IF n < 60 THEN SLEEP 5
+        NEXT n
+        Check(part$ + " goes round without a gap", longest_still <= 150, STR$(longest_still))
+        Check(part$ + " plays", BUNNY_SOUND.STATE(){"song"} = part$)
+    NEXT part$
+    Check("owl: the parts are as long as in the order", LEN(SPLIT(BUNNY_SOUND.TEXTOF$("owl:1", 0, 0), "] [")) <= 24 ANDALSO BUNNY_SOUND.TEXTOF$("owl:1", 0, 0) <> BUNNY_SOUND.TEXTOF$("owl:2", 0, 0))
+ENDSUB
+
+' Without a song a short piece may begin on the very first step of a cycle.
+SUB CheckStarts()
+    DIM n AS INTEGER = 0
+    DIM silent AS INTEGER = 0
+    FOR n = 1 TO 24
+        DIM piece_peak AS DOUBLE = 0
+        DO
+            DIM unheard AS ARRAY = Frame(64)
+        LOOP UNTIL ABS(SOUND.CYCLE() - FLOOR(SOUND.CYCLE()) - n / 25) < 0.006
+        BUNNY_SOUND.JINGLE("j_rest")
+        DO
+            unheard = Frame(64)
+        LOOP UNTIL BUNNY_SOUND.STATE(){"short"}
+        DO
+            piece_peak = MAX([piece_peak, MAX(ABS(Frame(735)))])
+        LOOP WHILE BUNNY_SOUND.STATE(){"short"}
+        IF piece_peak < 0.01 THEN silent = silent + 1
+    NEXT n
+    Check("a short piece is heard wherever in the cycle it begins", silent = 0, STR$(silent) + " of 24 silent")
+ENDSUB
+
 ' The two tracks of the grey form carry a song of the wood alone, and the choir
 ' on track 7 can be left out.
 SUB CheckWood()
@@ -173,6 +221,12 @@ SUB CheckWood()
     NEXT n
 ENDSUB
 
+IF Wanted("parts") THEN
+    CheckStarts
+    CheckWood
+    CheckParts
+ENDIF
+
 IF Wanted("levels") THEN
     DIM levels AS MAP = {}
     FOR EACH id$ IN long_songs
@@ -196,7 +250,6 @@ IF Wanted("levels") THEN
     NEXT id$
     DIM every AS ARRAY = MAP.VALUES(levels)
     Check("the songs lie within 2 LUFS", MAX(every) - MIN(every) <= 2, STR$(MAX(every) - MIN(every)))
-    CheckWood
     BUNNY_SOUND.SONG("")
     DIM off_peak AS DOUBLE = 1
     FOR k = 1 TO 12
@@ -293,7 +346,8 @@ IF Wanted("sounds") THEN
     DO
     DIM idle = Frame(8)
     LOOP WHILE BUNNY_SOUND.STATE(){"jobs"} > 0
-    DIM names AS ARRAY = APPEND(Ids("Sounds:"), ["note1", "note2", "note3", "note4", "voice_chick", "thunder", "whistle_storm", "whisper", "glow_on", "bounce"])
+    DIM names AS ARRAY = APPEND(Ids("Sounds:"), ["note1", "note2", "note3", "note4", "voice_chick", "thunder", "whistle_storm", "whisper", "glow_on", "bounce", "whisper_true", "flutter", "cook", "cook_done", "owl_call", "owl_roar", _
+        "shark_fin", "shark_bite", "wake", "giggle", "shop_night", "snore"])
     Check("the contract names the sounds", LEN(names) > 45, STR$(LEN(names)))
     DIM quiet_ids AS ARRAY = []
     DIM costs AS ARRAY = []
@@ -324,7 +378,7 @@ IF Wanted("sounds") THEN
     a = BUNNY_SOUND.SAMPLEOF("note2 0"){"wave"}
     Check("the flute is in tune", ABS(SOUND.PITCHOF(a, 16000) - 523.25) < 4, STR$(SOUND.PITCHOF(a, 16000)))
     idle = SOUND.RENDER(44100)
-    FOR EACH id$ IN ["vally", "moehrchen", "hasi", "mayor", "someone"]
+    FOR EACH id$ IN ["vally", "moehrchen", "hasi", "mayor", "someone", "glimmer", "flunker", "unke", "puschel", "quabbel", "prickle", "badger", "owl"]
         SLEEP 80
         FreeTracks
         BUNNY_SOUND.VOICE(id$, "a")
@@ -353,10 +407,12 @@ IF Wanted("sounds") THEN
         Check("the loop " + id$, one_peak > 0.03 ANDALSO one_peak < 0.8, STR$(one_peak))
         IF FIND_IN_ARRAY(["wind", "brook", "fire", "mill", "rain", "storm"], id$) >= 0 THEN Check("the loop " + id$ + " never stops", least > 0.004, STR$(least))
         BUNNY_SOUND.AMBIENT(id$, 0, 0.5)
-        FOR k = 1 TO 60
+        ' The fade follows the clock: half a second of patience, then the fade.
+        DIM let_go AS DOUBLE = TICK()
+        DO
             idle = Frame(735)
             SLEEP 10
-        NEXT k
+        LOOP WHILE TICK() - let_go < 1200
     NEXT id$
     Check("the loops end", one_peak >= 0 ANDALSO MAX(ABS(SOUND.RENDER(4410))) < 0.01)
     PlaySong("vale_day")

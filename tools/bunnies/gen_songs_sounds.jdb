@@ -29,7 +29,9 @@ DIM table AS MAP = { _
     "Wood strings": {"group": "Keys", "wave": "TRIANGLE", "adsr": [0.001, 0.9, 0, 0.4], "osc2": ["SAW", 0, 0.4, 5], "filter": [1700, 0.14], "sweep": [1.5, 0.09], "level": 0.95}, _
     "Mushroom glass": {"group": "Keys", "wave": "SINE", "adsr": [0.012, 1.7, 0, 1.3], "osc2": ["SINE", 19, 0.1, 3], "fm": [0.35, 3], "filter": [8000, 0], "vibrato": [3.6, 1.4], "level": 0.7}, _
     "Staying note": {"group": "Pad", "wave": "TRIANGLE", "adsr": [0.9, 0.6, 0.9, 1.8], "osc2": ["SINE", 0, 0.7, 5], "filter": [1500, 0.08], "sweep": [0.7, 2.2], "vibrato": [3.2, 1.6], "level": 0.95}, _
-    "Frog choir": {"group": "Lead", "wave": "SQUARE", "adsr": [0.008, 0.1, 0.45, 0.06], "osc2": ["SAW", 0, 0.6, 9], "filter": [850, 0.5], "sweep": [1.5, 0.07], "vibrato": [24, 22], "level": 0.7}}
+    "Frog choir": {"group": "Lead", "wave": "SQUARE", "adsr": [0.008, 0.1, 0.45, 0.06], "osc2": ["SAW", 0, 0.6, 9], "filter": [850, 0.5], "sweep": [1.5, 0.07], "vibrato": [24, 22], "level": 0.7}, _
+    "Snoring bass": {"group": "Bass", "wave": "SAW", "adsr": [0.05, 0.25, 0.75, 0.12], "osc2": ["SQUARE", 0, 0.5, 11], "filter": [520, 0.35], "sweep": [1.3, 0.16], "vibrato": [21, 9], "level": 1.2}, _
+    "Owl horn": {"group": "Lead", "wave": "SQUARE", "adsr": [0.03, 0.2, 0.84, 0.13], "osc2": ["SAW", -12, 0.4, 5], "filter": [1900, 0.14], "sweep": [0.9, 0.16], "vibrato": [4.6, 2.8], "glide": 28, "level": 0.8}}
 
 ' The own sounds a song needs, by the names in its tracks.
 EXPORT FUNC NEEDED(tracks AS ARRAY) AS ARRAY

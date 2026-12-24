@@ -483,7 +483,27 @@ FUNC PieceStep(job AS MAP) AS BOOLEAN
         RETURN FALSE
     ENDIF
     pieces{job{"file"}} = {"data": job{"data"}, "notes": job{"notes"}, "steps": job{"steps"}, "texts": job{"texts"}}
+    IF NOT job{"short"} THEN CutParts(job{"file"})
     RETURN TRUE
+ENDFUNC
+
+' A song with parts can be asked for by part, as "owl:1". The data file names
+' the first and last place of each part.
+SUB CutParts(id$)
+    DIM piece AS MAP = pieces{id$}
+    DIM ed AS MAP = piece{"data"}{"edit"}
+    DIM bounds AS ARRAY = book{"parts"}{id$} ?? []
+    DIM steps_of AS ARRAY = SELECT(LAMBDA USE(ed) p -> ed{"lengths"}[p], ed{"order"})
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(bounds) - 1
+        DIM first AS INTEGER = IIF(bounds[k][0] = 0, 0, SUM(TAKE(MAX([1, bounds[k][0]]), steps_of)) / 16)
+        DIM till AS INTEGER = SUM(TAKE(bounds[k][1] + 1, steps_of)) / 16
+        pieces{id$ + ":" + STR$(k + 1)} = {"data": piece{"data"}, "notes": piece{"notes"}, "steps": (till - first) * 16, "texts": SELECT(LAMBDA USE(first, till) row -> TAKE(till - first, DROP(first, row)), piece{"texts"})}
+    NEXT k
+ENDSUB
+
+FUNC FileOf$(id$) AS STRING
+    RETURN SPLIT(id$, ":")[0]
 ENDFUNC
 
 SUB NextTrack(job AS MAP)
@@ -695,7 +715,11 @@ SUB TurnSong()
         EXITSUB
     ENDIF
     IF NOT MAP.EXISTS(pieces, wanted$) THEN
-        AddJob("piece " + wanted$, {"do": "piece", "file": wanted$, "short": FALSE}, TRUE)
+        IF MAP.EXISTS(pieces, FileOf$(wanted$)) THEN
+            wanted$ = FileOf$(wanted$)
+        ELSE
+            AddJob("piece " + FileOf$(wanted$), {"do": "piece", "file": FileOf$(wanted$), "short": FALSE}, TRUE)
+        ENDIF
         EXITSUB
     ENDIF
     ' A short piece has no bars for a loop and is played by JINGLE only.
@@ -703,9 +727,11 @@ SUB TurnSong()
         wanted$ = playing$
         EXITSUB
     ENDIF
-    DIM beats AS INTEGER = IIF(playing$ <> "" ANDALSO FIND_IN_ARRAY(book{"urgent"}, wanted$) < 0, 1, 4)
+    ' From part to part of one song the change falls on a cycle without a gap.
+    DIM same_song AS BOOLEAN = playing$ <> "" ANDALSO FileOf$(playing$) = FileOf$(wanted$)
+    DIM beats AS INTEGER = IIF(same_song ORELSE (playing$ <> "" ANDALSO FIND_IN_ARRAY(book{"urgent"}, FileOf$(wanted$)) < 0), 1, 4)
     DIM leave_at AS DOUBLE = CEIL((SOUND.CYCLE() + mixing{"lead_in"} * song_bpm / 240) * beats) / beats
-    turning = {"song": wanted$, "leave": leave_at, "at": CEIL(leave_at), "track": 0}
+    turning = {"song": wanted$, "leave": leave_at, "at": CEIL(leave_at), "track": 0, "same": same_song}
     IF CEIL(leave_at) > leave_at THEN
         SOUND.AT leave_at
         FOR t = 0 TO 7
@@ -795,7 +821,8 @@ SUB StartShort()
             SOUND.GAIN t, VolumeOf(piece, k) * info{"level"} * MAX([music_level, effect_level])
             DIM text$ AS STRING = Turned$(CycleTexts(piece{"notes"}[k], factor, (start_at - first) * 16, cycles), first, 0)
             IF shift <> 0 ANDALSO NOT drums THEN text$ = "add(" + STR$(shift) + ", " + text$ + ")"
-            SOUND.AT start_at - 0.002
+            ' At the beginning of a cycle the notes are sent for that very cycle.
+            SOUND.AT IIF(start_at = first, first, start_at - 0.002)
             SOUND.SEQ t, text$, "VOICE"
             SOUND.AT first + cycles
             SOUND.SEQ t, "~", "VOICE"
@@ -844,7 +871,7 @@ SUB MixSong()
     DIM whole AS DOUBLE = fade * under * lowered * music_level
     IF MAP.EXISTS(turning, "at") THEN
         IF SOUND.CYCLE() >= turning{"leave"} - 0.01 THEN EXITSUB
-        whole = whole * CLAMP(SecondsTo(turning{"leave"}) / mixing{"turn"}, 0, 1)
+        IF NOT turning{"same"} THEN whole = whole * CLAMP(SecondsTo(turning{"leave"}) / mixing{"turn"}, 0, 1)
     ENDIF
     FOR t = 0 TO 7
         DIM level AS DOUBLE = volumes[t] * opened[t] * whole

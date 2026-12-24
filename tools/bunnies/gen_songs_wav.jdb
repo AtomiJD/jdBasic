@@ -2,8 +2,10 @@
 ' sound device.
 '   jdBasic tools/bunnies/gen_songs_wav.jdb <file.wav> <song> <seconds> [track ...]
 '   jdBasic tools/bunnies/gen_songs_wav.jdb <file.wav> sounds <id> ...
+'   jdBasic tools/bunnies/gen_songs_wav.jdb <file.wav> over <song> <short piece> ...
 ' The first form takes the start of a song; with numbers behind the seconds only
-' these tracks sound. The second plays sounds and loops one after the other.
+' these tracks sound. The second plays sounds and loops one after the other, the
+' third short pieces over a song. <file.wav> voices <speaker> ... lets figures speak.
 ' JDBASIC_PATH must hold wasm/programs/bunnies beside lib.
 OPTION "EXPLICIT"
 IMPORT BUNNY_SOUND
@@ -69,6 +71,47 @@ IF words[1] = "sounds" THEN
             peak = Frame()
         NEXT k
     NEXT id$
+    SOUND.RECORD
+ELSEIF words[1] = "over" THEN
+    ' Short pieces over a song, each one after four seconds of it.
+    BUNNY_SOUND.SONG(words[2])
+    DO
+        peak = Frame()
+    LOOP UNTIL BUNNY_SOUND.STATE(){"song"} = words[2]
+    SOUND.RECORD words[0]
+    DIM piece$ AS STRING = ""
+    FOR EACH piece$ IN DROP(3, words)
+        FOR k = 1 TO 240
+            peak = Frame()
+        NEXT k
+        BUNNY_SOUND.JINGLE(piece$)
+        DIM begun AS BOOLEAN = FALSE
+        k = 0
+        peak = 0
+        DO
+            peak = MAX([peak, Frame()])
+            k = k + 1
+            IF BUNNY_SOUND.STATE(){"short"} THEN begun = TRUE
+        LOOP UNTIL (begun ANDALSO NOT BUNNY_SOUND.STATE(){"short"}) ORELSE k > 1200
+        PRINT RPAD$(piece$, 15); " "; ROUND(k / 60, 1); " s over "; words[2]; ", peak "; ROUND(peak, 3)
+    NEXT piece$
+    FOR k = 1 TO 180
+        peak = Frame()
+    NEXT k
+    SOUND.RECORD
+ELSEIF words[1] = "voices" THEN
+    ' Each speaker says one sentence.
+    CONST SENTENCE = "good evening, this way, no, that way, mind the bog"
+    DIM who$ AS STRING = ""
+    SOUND.RECORD words[0]
+    FOR EACH who$ IN DROP(2, words)
+        peak = 0
+        FOR k = 0 TO LEN(SENTENCE) * 4 + 50
+            IF k MOD 4 = 0 ANDALSO k / 4 < LEN(SENTENCE) THEN BUNNY_SOUND.VOICE(who$, MID$(SENTENCE, INT(k / 4), 1))
+            peak = MAX([peak, Frame()])
+        NEXT k
+        PRINT RPAD$(who$, 15); " peak "; ROUND(peak, 3)
+    NEXT who$
     SOUND.RECORD
 ELSE
     DIM seconds AS DOUBLE = VAL(words[2])

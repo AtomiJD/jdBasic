@@ -51,11 +51,17 @@ which are degrees 5 1 2 3 of the song: over the day song it sings d g g b.
 | battle | E minor, 12 steps a bar | 118 | 85 s | intro 0, A 1 2 1 3, B 4 5 4 6, A varied 10 2 10 3, bridge 7 8 9 7 8 9, stop 11, B 4 5 4 6, A varied 10 2 10 3 |
 | king | C harmonic minor | 104 | 102 s | fanfare 0, march 1 2 1 3, trio 4 5 4 5, stairs 6, motif 11, second phase 7 8 7 3, Vally 9, hush 10, 7 8 9, stairs 6, motif 11 |
 | wood | E minor, 12 steps a bar | 62 | 105 s | intro 0, A 1 2 3, Vally 4, A 5, glow 6 7, count 8 9, shadow 10, A 1 2 3 5, glow 6 7, link 11 |
+| wood_library | E minor | 60 | 88 s | clock 0, owl 1 2, shelves 3 4 5, heart 6, owl in the celesta 7 2, a glow 8, link 9 |
+| wood_fight | B minor, swing 0.2 | 122 | 91 s | intro 0, A 1 2 1 3, B 4 5 4 5, count 6 7, shadow 8, A varied 9 2 9 3, B 4 5 4 5, count 6 7, stop 10 |
+| owl | E minor | 126 | 46 s + 53 s | part one: call 0, stalk 1 2 1 2, heroines 3 4, stalk 1 2, heroines 3 4, the head turns 5; part two: storm 6 7 6 7, exchanged 8 9, together 10 7, storm 6 7, exchanged 8 9, together 10, stop 11 |
 | j_level | C major | 126 | 2.9 s | once |
 | j_find | C major | 112 | 2.1 s | once |
 | j_rest | C major | 76 | 6.3 s | once |
 | j_down | C minor | 80 | 6.0 s | once |
 | j_win | C major | 126 | 7.6 s | once |
+| j_wood_saved | C major | 124 | 7.7 s | once |
+| j_choir | C major | 124 | 6.8 s | once, the bass is missing |
+| j_choir_bass | C major | 124 | 6.8 s | once, the same with the bass |
 
 Motifs in letters:
 
@@ -72,11 +78,18 @@ Motifs in letters:
 - king: Baron c g db c; Vally answers c5 d5 eb5 c5 g5.
 - wood: owl b3 b3 b3 c4 b3 g3 f#3; Vally g4 a4 b4 g4 d5; Hasi g#3 e4 d#4 c#4 b3;
   Moehrchen b4 b4 b4 a#4 b4 e5 g5; Baron e3 b3 f3 e3.
+- wood_library: owl as in the wood; Moehrchen b4 b4 b4 a#4 b4 e5 g5; Hasi g4 e5 d5
+  c5 b4; Vally on tiptoe g4 a4 b4 g4 and the celesta's d5; Baron e3 b3 f3 e3.
+- wood_fight: Vally in minor b4 c#5 d5 b4 f#5, in major d5 e5 f#5 d5 a5; Hasi f#4 d5
+  c#5 b4 a4; Moehrchen f#5 f#5 f#5 f5 f#5 b4 d5; Baron b3 f#4 c4 b3.
+- owl: owl b3 b3 b3 c4 b3 g4 f#4; Vally e5 f#5 g5 e5 b5; Hasi b4 g5 f#5 e5 d5;
+  Moehrchen b5 b5 b5 a#5 b5.
+- j_wood_saved: g3 g3 g3 a3 g3 e3 d3 c3, the owl's motif to its end.
 
 ## Whisper Wood
 
-`wood` is a sample: the first 35 seconds (places 0 to 5 of the order) are worked
-out, the rest stands in a simpler form. Written in `gen_songs_wood.jdb`.
+In `wood` the first 35 seconds (places 0 to 5 of the order) are worked out most,
+the rest stands in a simpler form. Written in `gen_songs_wood.jdb`.
 
 The note b stays through all twelve patterns and is a tone of every chord. What
 moves is the bass and what lies between: Em9, Am, C, F with a sharp fourth, G,
@@ -90,7 +103,7 @@ on the beat is the fourth voice, the morel that snores.
 
 | # | Touch |
 |---|---|
-| 1 | The owl cannot sleep: her motif stops on the second step and never reaches e. `j_lullaby` can end it there |
+| 1 | The owl cannot sleep: her motif stops on the second step and never reaches e. Only `j_wood_saved` takes the last step |
 | 2 | One note stays, and it is also the top of every plucked chord in A, so the grey form keeps it |
 | 3 | The plucked chord a e b does not change between F and F# half diminished; only the bass tells which it is |
 | 4 | F, the step of the Baron's wrong note, lies under the second line of the owl |
@@ -111,9 +124,46 @@ The new sounds:
   far thunder (`thunder_far`) come beside them by themselves.
 - `whistle_storm` whistles Vally's motif in the key of the song; the wind answers.
 - `glow_on` climbs the scale when caps light up within 2.5 seconds of each other.
-- `whisper` has four variants and almost no room: a false whisper. True ones are
-  to have an echo; that needs a second id.
+- `whisper` is dry, a false whisper; `whisper_true` has room and an echo of three.
 - `thunder` comes without a delay; the game waits after its flash.
+
+### The owl's two parts
+
+| Part | Places of the order | Cycles of the sequencer | Patterns |
+|---|---|---|---|
+| one, on the branch | 0 to 11 | 0 to 23 | 0 to 5 |
+| two, lights out and the storm of whispers | 12 to 25 | 24 to 51 | 6 to 11 |
+
+Each part begins and ends with a cycle and leads back into its own beginning.
+The game asks for a part by its number, `SONG("owl:1")` and `SONG("owl:2")`;
+`SONG("owl")` plays both one after the other. The bounds stand in the list `parts`
+of `data_sounds.json`. The change falls on the next cycle, at most 1.9 s later.
+
+### Touches in the other pieces
+
+| Piece | Touch |
+|---|---|
+| wood_library | the clock ticks once a second; b stays as in the wood |
+| wood_library | each shelf holds the motif of a heroine, Moehrchen's is answered correctly |
+| wood_library | Vally goes on tiptoe and leaves out her last note; a book falls, the clock stops, and the celesta puts the note in |
+| wood_library | in the middle the clock is silent and the owl's heart is heard, with the Baron's motif |
+| wood_fight | a walking bass and claps on two and four: a fight that sneaks |
+| wood_fight | Vally's rise creeps in the clarinet and is shouted by the concertina in part B, in D major |
+| wood_fight | Moehrchen's count is answered wrong, then the count comes again and the pencil ticks |
+| owl | the owl calls high, then stalks low with the same motif |
+| owl | her head turns: the celesta goes once round all twelve tones while the band holds its breath |
+| owl | part two has the owl's motif in the bass and twice as many drums |
+| owl | the motifs change their instruments, as the names in the menu change their places |
+| owl | at the end of part two Vally's rise lies over the owl's motif, and both fit |
+| j_wood_saved | the glass runs up faster and faster, sounds fly by as birds, and the owl's motif reaches the key note |
+| j_choir | the cantor taps where the bass is missing, the smallest frog ends on a question |
+| j_choir_bass | the same notes, now the snoring bass stands on the beat and leads to the last chord |
+
+Sounds of chapter 2 beside those of the weather: `flutter`, `cook`, `cook_done`,
+`owl_call` (the first notes of her motif, in the key of the song), `owl_roar`,
+`shark_fin` (two low notes a semitone apart, then the swish), `shark_bite`, `wake`,
+`giggle`, `shop_night` (three knocks, a creak, a dark bell), `snore`. The owl
+speaks on the steps of her own motif, Quabbel sings a chord.
 
 ## Plan, section 6: Music
 
@@ -130,7 +180,7 @@ The new sounds:
 | 9 | parts A, B, C and a bridge | done: day has A, B, C and a break, battle A, B and a bridge |
 | 10 | fills before each part | done in the four songs with drums throughout |
 | 11 | short pieces for level, find, rest, defeat | done, and one for the victory |
-| 12 | second part of a boss from phase two | half: the part is in the king's song, but follows its place in the loop, not his health |
+| 12 | second part of a boss from phase two | written for the owl; the module needs a call for it, see below |
 
 More details of the music:
 

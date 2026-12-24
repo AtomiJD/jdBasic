@@ -268,6 +268,13 @@ ENDFUNC
 
 DIM dark_now = 0
 
+' A phase may have a part of the song for itself.
+SUB SongOfPhase()
+    DIM ph = PhaseOf()
+    IF ISNONE(ph) THEN EXITSUB
+    IF MAP.EXISTS(ph, "song") THEN BUNNY_SOUND.SONG(ph{"song"})
+ENDSUB
+
 ' In some phases the light goes out; only a glow shows where somebody stands.
 SUB DrawDark()
     DIM ph = PhaseOf()
@@ -501,6 +508,7 @@ SUB ShowEvents(events)
                 BUNNY_SOUND.SFX("chest_find", 0.5, 0.8)
                 Pause(700)
             CASE "phase"
+                SongOfPhase
                 BUNNY_SOUND.SFX(looks[e{"to"}]{"boss"}{"roar"} ?? "king_roar", 0.4, 1)
                 BUNNY_CORE.SHAKE(5, 0.7)
                 SetClip(e{"to"}, "special")
