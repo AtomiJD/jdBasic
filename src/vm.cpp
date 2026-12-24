@@ -2843,6 +2843,17 @@ void VM::run() {
                 target &= static_cast<uint8_t>(~(CAST_REFUSE_NONE | CAST_REFUSE_MARKER));
                 if (target == CAST_KEEP) { push(v); break; }
             }
+            if (target == CAST_TRUNC_INT) {
+                if (is_float_type(v.type)) {
+                    double d = v.to_double();
+                    if (d >= -9223372036854775808.0 && d < 9223372036854775808.0) {
+                        push(cast_value(v, ValueType::INT64));
+                        break;
+                    }
+                }
+                push(v);
+                break;
+            }
             if (target & CAST_SCALAR_ONLY) {
                 target &= static_cast<uint8_t>(~CAST_SCALAR_ONLY);
                 if (!is_numeric(v.type)) { push(v); break; }

@@ -167,6 +167,10 @@ constexpr uint8_t CAST_REFUSE_NONE = 0x20;
 constexpr uint8_t CAST_REFUSE_MARKER = 0x10;
 // Target of a CAST that only refuses: the value itself is left as it is.
 constexpr uint8_t CAST_KEEP = 0x00;
+// Target of a CAST into a variable declared AS INTEGER: a floating-point
+// number inside the 64-bit range drops its fraction (toward zero); any
+// other value, among them a number outside that range, is left as it is.
+constexpr uint8_t CAST_TRUNC_INT = 0x0D;
 
 struct Chunk {
     std::vector<uint8_t> code;

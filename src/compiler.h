@@ -131,6 +131,14 @@ private:
     std::unordered_set<std::string> map_typed_globals;
     // A store into a variable declared AS STRING refuses a channel marker, one into AS MAP refuses NONE.
     void emit_kind_guard(const std::string& name, int line);
+    // Names last declared AS INTEGER (parameters included), and the globals among them.
+    std::unordered_set<std::string> int_typed_vars;
+    std::unordered_set<std::string> int_typed_globals;
+    bool is_int_name(const std::string& name) const;
+    // A floating-point number stored into a variable declared AS INTEGER drops its fraction.
+    void emit_int_store(const std::string& name, int line);
+    // At the start of a FUNC or SUB: a parameter AS INTEGER drops the fraction it was handed.
+    void emit_int_params(const std::vector<Param>& params, int line);
 
     // JDB_TYPE_TRACE=<file>: every store, parameter and RETURN also hands
     // its value to __TYPETRACE, which writes the kind it holds

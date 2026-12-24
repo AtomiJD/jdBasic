@@ -15538,9 +15538,33 @@ void LLVMCodegen::codegen_for(const Stmt& stmt) {
     };
 
     LLVMValueRef step_val;
+    if (stmt.step_expr && vi && vi->tag == JD_TAG_I64 && step_is_fraction(*stmt.step_expr))
+        report_error(stmt.source_file(), stmt.line,
+            "FOR " + stmt.var_name + ": the STEP is not a whole number, but the counter is declared AS INTEGER");
     if (stmt.step_expr) {
         TypedValue sv = codegen_expr(*stmt.step_expr);
         step_val = to_loop_type(sv, "ftoi");
+        if (vi && vi->tag == JD_TAG_I64 && !use_f64 &&
+            (jd_is_f64_tag(sv.tag) || (sv.tag == JD_TAG_RUNTIME && sv.runtime_tag))) {
+            // A counter declared AS INTEGER counts in whole numbers, so a
+            // STEP with a fraction would never move it.
+            LLVMValueRef as_f64 = jd_is_f64_tag(sv.tag) ? sv.val : coerce_to(sv, f64_type);
+            LLVMValueRef back = LLVMBuildSIToFP(builder, step_val, f64_type, "stepback");
+            LLVMValueRef frac = LLVMBuildFCmp(builder, LLVMRealONE, back, as_f64, "stepfrac");
+            LLVMBasicBlockRef bad_bb = LLVMAppendBasicBlock(current_fn, "for.stepfrac");
+            LLVMBasicBlockRef ok_bb  = LLVMAppendBasicBlock(current_fn, "for.stepok");
+            LLVMBuildCondBr(builder, frac, bad_bb, ok_bb);
+            LLVMPositionBuilderAtEnd(builder, bad_bb);
+            std::string text = "FOR " + stmt.var_name +
+                ": the STEP is not a whole number, but the counter is declared AS INTEGER";
+            LLVMValueRef msg = LLVMBuildGlobalStringPtr(builder, text.c_str(), ".stepmsg");
+            auto& es = runtime_funcs["__err_set"];
+            LLVMValueRef eargs[] = { msg, LLVMConstInt(i64_type, 1, 0) };
+            LLVMBuildCall2(builder, es.fn_type, es.fn, eargs, 2, "");
+            emit_err_line(m_current_stmt_line);
+            emit_raise_exit();
+            LLVMPositionBuilderAtEnd(builder, ok_bb);
+        }
     } else {
         step_val = use_f64 ? LLVMConstReal(f64_type, 1.0)
                            : LLVMConstInt(i64_type, 1, 0);

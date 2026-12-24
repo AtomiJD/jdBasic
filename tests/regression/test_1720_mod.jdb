@@ -1,0 +1,13 @@
+' IMPORT helper of test_1720_int_store_truncates.jdb: a module variable
+' declared AS INTEGER, written by the module's own SUB.
+EXPORT MODULE TEST_1720_MOD
+
+EXPORT DIM held AS INTEGER = 0
+
+EXPORT SUB SETHELD(v AS VARIANT)
+    held = v
+ENDSUB
+
+EXPORT FUNC GETHELD() AS DOUBLE
+    RETURN held
+ENDFUNC
