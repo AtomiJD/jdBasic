@@ -15,6 +15,15 @@ SUB Check(ok AS BOOLEAN, label AS STRING)
     ENDIF
 ENDSUB
 
+' A check that runs on one backend only counts when it fails, so both
+' backends print the same RESULTS line.
+SUB CheckOnly(ok AS BOOLEAN, label AS STRING)
+    IF NOT ok THEN
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
 TYPE Bag
     n AS INTEGER
     items AS ARRAY
@@ -89,17 +98,17 @@ IF NOT OS.FEATURE("INTERPRETER") AND GETENV$("JDB_RC_POISON") = "" THEN
     FOR i = 1 TO 10000
         t = t + CountOf(i)
     NEXT i
-    Check(SYS.HEAP() - h0 < 262144, "a local instance lets go of its array member")
+    CheckOnly(SYS.HEAP() - h0 < 262144, "a local instance lets go of its array member")
     h0 = SYS.HEAP()
     FOR i = 1 TO 10000
         b = MakeBag(i)
     NEXT i
-    Check(SYS.HEAP() - h0 < 262144, "an answered instance replaced in a loop lets go of its members")
+    CheckOnly(SYS.HEAP() - h0 < 262144, "an answered instance replaced in a loop lets go of its members")
     h0 = SYS.HEAP()
     FOR i = 1 TO 10000
         g.items = [i, i]
     NEXT i
-    Check(SYS.HEAP() - h0 < 262144, "a member written in a loop lets go of the container it held")
+    CheckOnly(SYS.HEAP() - h0 < 262144, "a member written in a loop lets go of the container it held")
 ENDIF
 
 PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
