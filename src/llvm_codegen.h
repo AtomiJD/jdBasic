@@ -809,6 +809,20 @@ private:
     bool takes_receive(const std::string& var_name) const;
     std::unordered_map<std::string, LLVMValueRef> owned_local_shadow;
     void scan_owned_str_locals(const std::vector<StmtPtr>& program);
+    // Slots of variables the program declares as text (their VarInfo tag is
+    // STR when their scope closes), for the text counts of JDB_TEXT_RC: every
+    // store into one counts the new text and lets go of the old one.
+    std::vector<LLVMValueRef> text_slot_list;
+    std::unordered_set<LLVMValueRef> text_slots;
+    // Runtime-tagged slots: the value slot with its tag slot, both ways.
+    std::unordered_map<LLVMValueRef, std::pair<LLVMValueRef, LLVMValueRef>> tagged_text_pairs;
+    enum { TEXT_SLOT_OTHER, TEXT_SLOT_STR, TEXT_SLOT_TAGGED, TEXT_SLOT_TAG, TEXT_SLOT_MIXED };
+    std::unordered_map<LLVMValueRef, int> text_slot_kind;
+    std::unordered_map<LLVMValueRef, LLVMValueRef> tag_slot_of;
+    bool text_rc_compile = std::getenv("JDB_TEXT_RC") != nullptr;
+    void collect_text_slots(const Scope& scope);
+    void collect_all_text_slots();
+    void instrument_text_slots();
     bool owns_local_string(const std::string& var_name) const;
     // Whether a store to this name writes an owned local of the current
     // function: the function owns a local of that name and the name already
