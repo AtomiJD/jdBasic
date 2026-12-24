@@ -875,6 +875,11 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_rc_assign",  "__rc_assign",  void_type, {i64_type, i64_type, i32_type}, -1);
     reg("jdb_rc_mark",    "__rc_mark",    i64_type, {}, -1);
     reg("jdb_rc_drain",   "__rc_drain",   void_type, {i64_type, i32_type}, -1);
+    reg("jdb_text_slot_store", "__text_slot_store", void_type, {i64_type, i64_type}, -1);
+    reg("jdb_text_slot_leave", "__text_slot_leave", void_type, {i64_type}, -1);
+    reg("jdb_text_rc_enable", "__text_rc_enable", void_type, {}, -1);
+    reg("jdb_text_slot_store_tagged", "__text_slot_store_tagged", void_type, {i64_type, i32_type, i64_type, i32_type}, -1);
+    reg("jdb_text_slot_leave_tagged", "__text_slot_leave_tagged", void_type, {i64_type, i32_type}, -1);
     reg("jdb_array_lit_append", "__arr_lit_append", i8_ptr_type, {arr_w_p, f64_type}, JD_TAG_ARR);
     reg("jdb_array_lit_append_tagged", "__arr_lit_append_tagged",
         i8_ptr_type, {arr_w_p, f64_type, i32_type}, JD_TAG_ARR);
@@ -6501,6 +6506,9 @@ bool LLVMCodegen::compile(const std::vector<StmtPtr>& program,
         LLVMBuildRet(builder, LLVMConstInt(i32_type, 0, 0));
     }
 
+    if (!scopes.empty()) collect_text_slots(scopes.front());
+    instrument_text_slots();
+
     // Verify module
     char* err = nullptr;
     if (LLVMVerifyModule(module, LLVMReturnStatusAction, &err)) {
@@ -6752,6 +6760,10 @@ void LLVMCodegen::codegen_program(const std::vector<StmtPtr>& program) {
         auto rule_it = runtime_funcs.find("__rc_set_rule");
         if (rule_it != runtime_funcs.end())
             LLVMBuildCall2(builder, rule_it->second.fn_type, rule_it->second.fn, nullptr, 0, "");
+    }
+    if (text_rc_compile) {
+        auto& on = runtime_funcs["__text_rc_enable"];
+        LLVMBuildCall2(builder, on.fn_type, on.fn, nullptr, 0, "");
     }
     if (rc_on && !http_handler_subs.empty()) {
         auto allow_it = runtime_funcs.find("__rc_allow_guests");
@@ -8166,6 +8178,7 @@ LLVMBasicBlockRef LLVMCodegen::get_label_block(const std::string& name) {
 }
 
 void LLVMCodegen::codegen_stmt(const Stmt& stmt) {
+    collect_all_text_slots();
     if (jdb_stack::low()) {
         if (!stack_error_reported) {
             stack_error_reported = true;
@@ -10180,6 +10193,7 @@ void LLVMCodegen::codegen_function(const Stmt& stmt) {
     }
 
     // Pop scope and restore
+    collect_text_slots(scopes.back());
     scopes.pop_back();
     current_fn = saved_fn;
     current_fn_name = saved_fn_name;
@@ -18972,6 +18986,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
             LLVMBuildRet(builder, ret_val);
 
             // Restore state - position builder back at the EXACT block we were in
+            collect_text_slots(scopes.back());
             scopes.pop_back();
             current_fn = saved_fn;
             current_exit_bb = saved_exit_bb;
@@ -30990,6 +31005,212 @@ bool LLVMCodegen::writes_owned_local(const std::string& var_name) {
     for (size_t i = scopes.size(); i-- > 1; )
         if (scopes[i].vars.count(var_name)) return true;
     return false;
+}
+
+// Notes the kind every slot of the scope's variables holds now. A slot seen
+// with two kinds (a name declared again with another type, a slot reused)
+// is left out of the counts, so a number is never counted as a text. A slot
+// declared as a number that then takes runtime-tagged values is a tagged
+// pair: its tag slot starts out as no text.
+void LLVMCodegen::collect_text_slots(const Scope& scope) {
+    if (!text_rc_compile) return;
+    auto note = [&](LLVMValueRef slot, int kind) {
+        auto [it, fresh] = text_slot_kind.emplace(slot, kind);
+        if (fresh || it->second == kind) return;
+        it->second = (it->second == TEXT_SLOT_OTHER && kind == TEXT_SLOT_TAGGED) ? TEXT_SLOT_TAGGED : TEXT_SLOT_MIXED;
+    };
+    for (auto& [name, vi] : scope.vars) {
+        if (!vi.alloca_val) continue;
+        if (!LLVMIsAAllocaInst(vi.alloca_val) && !LLVMIsAGlobalVariable(vi.alloca_val)) continue;
+        if (vi.tag == JD_TAG_RUNTIME && vi.runtime_tag_alloca) {
+            note(vi.alloca_val, TEXT_SLOT_TAGGED);
+            note(vi.runtime_tag_alloca, TEXT_SLOT_TAG);
+            tag_slot_of[vi.alloca_val] = vi.runtime_tag_alloca;
+        } else {
+            note(vi.alloca_val, vi.tag == JD_TAG_STR ? TEXT_SLOT_STR : TEXT_SLOT_OTHER);
+        }
+    }
+}
+
+void LLVMCodegen::collect_all_text_slots() {
+    if (!text_rc_compile) return;
+    for (auto& sc : scopes) collect_text_slots(sc);
+}
+
+// Under JDB_TEXT_RC at compile time, every store into a text slot calls
+// __text_slot_store with the new and the old bits, a local text slot starts
+// out empty, and each return lets go of the function's local text slots.
+void LLVMCodegen::instrument_text_slots() {
+    if (!text_rc_compile) return;
+    size_t mixed = 0;
+    for (auto& [slot, kind] : text_slot_kind) {
+        if (kind == TEXT_SLOT_MIXED) {
+            mixed++;
+            if (std::getenv("JDB_TEXT_RC_DEBUG")) fprintf(stderr, "  left out (two kinds): %s\n", LLVMGetValueName(slot));
+            continue;
+        }
+        if (kind == TEXT_SLOT_STR && text_slots.insert(slot).second) text_slot_list.push_back(slot);
+        if (kind != TEXT_SLOT_TAGGED) continue;
+        LLVMValueRef tag = tag_slot_of[slot];
+        auto tk = text_slot_kind.find(tag);
+        if (tk == text_slot_kind.end() || tk->second != TEXT_SLOT_TAG) {
+            mixed++;
+            if (std::getenv("JDB_TEXT_RC_DEBUG")) fprintf(stderr, "  left out (tag slot): %s\n", LLVMGetValueName(slot));
+            continue;
+        }
+        std::pair<LLVMValueRef, LLVMValueRef> p{ slot, tag };
+        tagged_text_pairs[slot] = p;
+        tagged_text_pairs[tag] = p;
+    }
+    if (std::getenv("JDB_TEXT_RC_DEBUG"))
+        fprintf(stderr, "text slots %zu, tagged %zu, left out %zu\n", text_slot_list.size(),
+                tagged_text_pairs.size() / 2, mixed);
+    if (text_slot_list.empty() && tagged_text_pairs.empty()) return;
+    auto& st = runtime_funcs["__text_slot_store"];
+    auto& lv = runtime_funcs["__text_slot_leave"];
+    auto& stt = runtime_funcs["__text_slot_store_tagged"];
+    auto& lvt = runtime_funcs["__text_slot_leave_tagged"];
+    // A runtime-tagged slot: the value and the tag written one after the
+    // other in a block are one store, seen with both halves before the
+    // first and both after the second; a half written alone is a store of
+    // its own, the other half holding what it held.
+    struct TaggedStore { LLVMValueRef first, last; std::pair<LLVMValueRef, LLVMValueRef> pair; };
+    std::vector<TaggedStore> tagged;
+    std::unordered_map<LLVMValueRef, std::vector<std::pair<LLVMValueRef, LLVMValueRef>>> tagged_locals_of;
+    auto as_bits = [&](LLVMValueRef v) -> LLVMValueRef {
+        LLVMTypeRef t = LLVMTypeOf(v);
+        switch (LLVMGetTypeKind(t)) {
+            case LLVMPointerTypeKind: return LLVMBuildPtrToInt(builder, v, i64_type, "ts_bits");
+            case LLVMIntegerTypeKind:
+                return LLVMGetIntTypeWidth(t) == 64 ? v : nullptr;
+            case LLVMDoubleTypeKind: return LLVMBuildBitCast(builder, v, i64_type, "ts_bits");
+            default: return nullptr;
+        }
+    };
+    // A counted slot moves to the start of its entry block, ahead of every
+    // store, so its old value can be read before each one and it can start
+    // out empty.
+    {
+        std::vector<LLVMValueRef> late;
+        for (LLVMValueRef fn = LLVMGetFirstFunction(module); fn; fn = LLVMGetNextFunction(fn)) {
+            LLVMBasicBlockRef entry = LLVMGetFirstBasicBlock(fn);
+            if (!entry) continue;
+            for (LLVMBasicBlockRef bb = entry; bb; bb = LLVMGetNextBasicBlock(bb))
+                for (LLVMValueRef in = LLVMGetFirstInstruction(bb); in; in = LLVMGetNextInstruction(in))
+                    if (LLVMIsAAllocaInst(in) && (text_slots.count(in) || tagged_text_pairs.count(in)))
+                        late.push_back(in);
+        }
+        for (LLVMValueRef a : late) {
+            LLVMBasicBlockRef entry = LLVMGetEntryBasicBlock(LLVMGetBasicBlockParent(LLVMGetInstructionParent(a)));
+            LLVMInstructionRemoveFromParent(a);
+            LLVMPositionBuilderBefore(builder, LLVMGetFirstInstruction(entry));
+            LLVMInsertIntoBuilder(builder, a);
+        }
+    }
+    std::vector<LLVMValueRef> stores;
+    std::unordered_map<LLVMValueRef, std::vector<LLVMValueRef>> locals_of;
+    std::vector<LLVMValueRef> rets;
+    for (LLVMValueRef fn = LLVMGetFirstFunction(module); fn; fn = LLVMGetNextFunction(fn)) {
+        for (LLVMBasicBlockRef bb = LLVMGetFirstBasicBlock(fn); bb; bb = LLVMGetNextBasicBlock(bb)) {
+            std::unordered_set<LLVMValueRef> joined;
+            for (LLVMValueRef in = LLVMGetFirstInstruction(bb); in; in = LLVMGetNextInstruction(in)) {
+                if (LLVMIsAStoreInst(in) && text_slots.count(LLVMGetOperand(in, 1))) stores.push_back(in);
+                else if (LLVMIsAStoreInst(in) && tagged_text_pairs.count(LLVMGetOperand(in, 1))) {
+                    if (joined.count(in)) continue;
+                    LLVMValueRef half = LLVMGetOperand(in, 1);
+                    auto pair = tagged_text_pairs[half];
+                    LLVMValueRef other = half == pair.first ? pair.second : pair.first;
+                    LLVMValueRef last = in;
+                    for (LLVMValueRef n = LLVMGetNextInstruction(in); n; n = LLVMGetNextInstruction(n)) {
+                        if (!LLVMIsAStoreInst(n)) continue;
+                        LLVMValueRef to = LLVMGetOperand(n, 1);
+                        if (to == half) break;
+                        if (to == other) { last = n; joined.insert(n); break; }
+                    }
+                    tagged.push_back({ in, last, pair });
+                }
+                else if (LLVMIsAReturnInst(in)) rets.push_back(in);
+                else if (LLVMIsAAllocaInst(in) && bb == LLVMGetEntryBasicBlock(fn)) {
+                    if (text_slots.count(in)) locals_of[fn].push_back(in);
+                    auto pit = tagged_text_pairs.find(in);
+                    if (pit != tagged_text_pairs.end() && pit->second.first == in &&
+                        LLVMIsAAllocaInst(pit->second.second) &&
+                        LLVMGetInstructionParent(pit->second.second) == bb)
+                        tagged_locals_of[fn].push_back(pit->second);
+                }
+            }
+        }
+    }
+    // A slot made in the middle of a function may not reach the place where
+    // the old value is read; such a pair stays out of the counts.
+    auto reaches = [](LLVMValueRef slot, LLVMValueRef at) {
+        if (LLVMIsAGlobalVariable(slot)) return true;
+        LLVMBasicBlockRef bb = LLVMGetInstructionParent(slot);
+        if (bb != LLVMGetEntryBasicBlock(LLVMGetBasicBlockParent(bb))) return false;
+        if (LLVMGetInstructionParent(at) != bb) return true;
+        for (LLVMValueRef in = LLVMGetNextInstruction(slot); in; in = LLVMGetNextInstruction(in))
+            if (in == at) return true;
+        return false;
+    };
+    size_t unreached = 0;
+    for (auto& t : tagged) {
+        if (!reaches(t.pair.first, t.first) || !reaches(t.pair.second, t.first)) {
+            unreached++;
+            if (std::getenv("JDB_TEXT_RC_DEBUG")) fprintf(stderr, "  out of reach: %s\n", LLVMGetValueName(t.pair.first));
+            continue;
+        }
+        LLVMPositionBuilderBefore(builder, t.first);
+        LLVMValueRef ov = LLVMBuildLoad2(builder, i64_type, t.pair.first, "tst_oldv");
+        LLVMValueRef ot = LLVMBuildLoad2(builder, i32_type, t.pair.second, "tst_oldt");
+        LLVMPositionBuilderBefore(builder, LLVMGetNextInstruction(t.last));
+        LLVMValueRef nv = LLVMBuildLoad2(builder, i64_type, t.pair.first, "tst_newv");
+        LLVMValueRef nt = LLVMBuildLoad2(builder, i32_type, t.pair.second, "tst_newt");
+        LLVMValueRef a[] = { nv, nt, ov, ot };
+        LLVMBuildCall2(builder, stt.fn_type, stt.fn, a, 4, "");
+    }
+    if (std::getenv("JDB_TEXT_RC_DEBUG")) fprintf(stderr, "tagged stores %zu, out of reach %zu\n", tagged.size(), unreached);
+    for (auto& [fn, pairs] : tagged_locals_of) {
+        for (auto& p : pairs) {
+            LLVMPositionBuilderBefore(builder, LLVMGetNextInstruction(p.first));
+            LLVMBuildStore(builder, LLVMConstNull(i64_type), p.first);
+            LLVMPositionBuilderBefore(builder, LLVMGetNextInstruction(p.second));
+            LLVMBuildStore(builder, LLVMConstInt(i32_type, JD_TAG_NONE, 0), p.second);
+        }
+    }
+    for (LLVMValueRef r : rets) {
+        auto it = tagged_locals_of.find(LLVMGetBasicBlockParent(LLVMGetInstructionParent(r)));
+        if (it == tagged_locals_of.end()) continue;
+        LLVMPositionBuilderBefore(builder, r);
+        for (auto& p : it->second) {
+            LLVMValueRef a[] = { LLVMBuildLoad2(builder, i64_type, p.first, "tsl_v"),
+                                 LLVMBuildLoad2(builder, i32_type, p.second, "tsl_t") };
+            LLVMBuildCall2(builder, lvt.fn_type, lvt.fn, a, 2, "");
+        }
+    }
+    for (LLVMValueRef s : stores) {
+        LLVMPositionBuilderBefore(builder, s);
+        LLVMValueRef nv = as_bits(LLVMGetOperand(s, 0));
+        if (!nv) continue;
+        LLVMValueRef old = LLVMBuildLoad2(builder, i64_type, LLVMGetOperand(s, 1), "ts_old");
+        LLVMValueRef a[] = { nv, old };
+        LLVMBuildCall2(builder, st.fn_type, st.fn, a, 2, "");
+    }
+    for (auto& [fn, slots] : locals_of) {
+        for (LLVMValueRef slot : slots) {
+            LLVMPositionBuilderBefore(builder, LLVMGetNextInstruction(slot));
+            LLVMBuildStore(builder, LLVMConstNull(i64_type), slot);
+        }
+    }
+    for (LLVMValueRef r : rets) {
+        auto it = locals_of.find(LLVMGetBasicBlockParent(LLVMGetInstructionParent(r)));
+        if (it == locals_of.end()) continue;
+        LLVMPositionBuilderBefore(builder, r);
+        for (LLVMValueRef slot : it->second) {
+            LLVMValueRef old = LLVMBuildLoad2(builder, i64_type, slot, "ts_leave");
+            LLVMValueRef a[] = { old };
+            LLVMBuildCall2(builder, lv.fn_type, lv.fn, a, 1, "");
+        }
+    }
 }
 
 void LLVMCodegen::adopt_runtime_text(const std::string& var_name, TypedValue& rhs) {
