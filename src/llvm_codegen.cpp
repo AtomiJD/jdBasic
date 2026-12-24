@@ -7609,6 +7609,9 @@ void LLVMCodegen::codegen_program(const std::vector<StmtPtr>& program) {
             codegen_type_decl(*stmt);
     }
     m_defer_type_methods = false;
+    // The methods are declared now with their answer kinds, so the scan
+    // decides for them as it did for the FUNCs, before any body is compiled.
+    scan_fresh_string_funcs(program);
     for (auto& stmt : program) {
         if (stmt && stmt->kind == StmtKind::TYPE_DECL)
             codegen_type_methods(*stmt);
@@ -23989,11 +23992,17 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
             LLVMGetTypeKind(LLVMTypeOf(obj.val)) == LLVMIntegerTypeKind) {
             std::vector<TypedValue> vals;
             for (auto& a : expr.args) { vals.push_back(codegen_expr(*a)); mark_handed(*a, vals.back()); }
+            // A text the method handed over stays the caller's to let go of.
+            LLVMValueRef handed = scratch_alloca(LLVMInt1TypeInContext(ctx), "mth_handed");
+            LLVMBuildStore(builder, LLVMConstInt(LLVMInt1TypeInContext(ctx), 0, 0), handed);
             TypedValue got = runtime_owner_split(obj, [&]() -> TypedValue {
                 return member_call_values(obj, method_name, vals);
             }, [&]() -> TypedValue {
-                return udt_call_runtime(obj, method_name, vals);
+                TypedValue r = udt_call_runtime(obj, method_name, vals);
+                if (r.fresh_native) LLVMBuildStore(builder, r.fresh_native, handed);
+                return r;
             });
+            got.fresh_native = LLVMBuildLoad2(builder, LLVMInt1TypeInContext(ctx), handed, "mth_handed_v");
             return got;
         }
         LLVMValueRef obj_ptr = obj.val;
@@ -24051,7 +24060,11 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
                                                           args.data(), (unsigned)args.size(), "mcall");
                     drop_method_args(full_name, vals);
                     if (fi.return_tag == JD_TAG_RUNTIME) return unpack_dyn_ret(result, fi.hands_text);
-                    return { result, fi.return_tag };
+                    TypedValue out{ result, fi.return_tag };
+                    // A method that always allocates its text hands it over.
+                    if (fi.return_tag == JD_TAG_STR && fresh_string_funcs.count(full_name))
+                        out.owned = true;
+                    return out;
                 }
             }
         }
@@ -24140,7 +24153,11 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
                                                                   args.data(), (unsigned)args.size(), "mcall");
                             drop_method_args(resolved, vals);
                             if (fit->second.return_tag == JD_TAG_RUNTIME) return unpack_dyn_ret(result, fit->second.hands_text);
-                            return { result, fit->second.return_tag };
+                            TypedValue out{ result, fit->second.return_tag };
+                            // A method that always allocates its text hands it over.
+                            if (fit->second.return_tag == JD_TAG_STR && fresh_string_funcs.count(resolved))
+                                out.owned = true;
+                            return out;
                         }
                     }
                 }
@@ -29929,11 +29946,18 @@ LLVMCodegen::TypedValue LLVMCodegen::member_call_on(const TypedValue& obj, const
     LLVMValueRef is = LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 2, "udt_is");
     LLVMValueRef to_vm = LLVMBuildICmp(builder, LLVMIntEQ, is,
         LLVMConstInt(i32_type, 0, 0), "udt_isnt");
-    return runtime_owner_split(obj, [&]() -> TypedValue {
+    // A text the method handed over stays the caller's to let go of.
+    LLVMValueRef handed = scratch_alloca(LLVMInt1TypeInContext(ctx), "mth_handed");
+    LLVMBuildStore(builder, LLVMConstInt(LLVMInt1TypeInContext(ctx), 0, 0), handed);
+    TypedValue got = runtime_owner_split(obj, [&]() -> TypedValue {
         return member_call_values(obj, method, vals);
     }, [&]() -> TypedValue {
-        return udt_call_runtime(obj, method, vals);
+        TypedValue r = udt_call_runtime(obj, method, vals);
+        if (r.fresh_native) LLVMBuildStore(builder, r.fresh_native, handed);
+        return r;
     }, to_vm);
+    got.fresh_native = LLVMBuildLoad2(builder, LLVMInt1TypeInContext(ctx), handed, "mth_handed_v");
+    return got;
 }
 
 // Calls a method of a runtime object with arguments evaluated already.
@@ -30652,6 +30676,42 @@ LLVMCodegen::TypedValue LLVMCodegen::udt_call_instance(LLVMValueRef this_ptr, co
     if (kind == -1) return { LLVMConstInt(i64_type, 0, 0), JD_TAG_I64 };
     if (kind == JD_TAG_RUNTIME) return got;
     if (jd_is_f64_tag(kind)) return { pun_i64_to_f64(got.val), kind };
+    if (kind == JD_TAG_STR && !std::getenv("JDB_NO_STROWN")) {
+        bool any_fresh = false, all_fresh = true;
+        for (auto& [tn, flds] : udt_types) {
+            std::string full = tn + "." + upper;
+            auto fit = user_functions.find(full);
+            if (fit == user_functions.end() || fit->second.param_tags.size() != vals.size() + 1)
+                continue;
+            if (fresh_string_funcs.count(full)) any_fresh = true;
+            else all_fresh = false;
+        }
+        if (any_fresh) {
+            // The text is the caller's own: a method that made it handed it
+            // over, the answer of any other TYPE's method is copied.
+            LLVMValueRef p = LLVMBuildIntToPtr(builder, got.val, i8_ptr_type, "mth_ptr");
+            if (!all_fresh) {
+                LLVMBasicBlockRef bb_here = LLVMGetInsertBlock(builder);
+                LLVMBasicBlockRef bb_copy = LLVMAppendBasicBlock(current_fn, "mth.copy");
+                LLVMBasicBlockRef bb_done = LLVMAppendBasicBlock(current_fn, "mth.owned");
+                LLVMBuildCondBr(builder, got.fresh_native, bb_done, bb_copy);
+                LLVMPositionBuilderAtEnd(builder, bb_copy);
+                auto& own = runtime_funcs["__str_own"];
+                LLVMValueRef cp = LLVMBuildCall2(builder, own.fn_type, own.fn, &p, 1, "mth_copy");
+                LLVMBasicBlockRef bb_copy_end = LLVMGetInsertBlock(builder);
+                LLVMBuildBr(builder, bb_done);
+                LLVMPositionBuilderAtEnd(builder, bb_done);
+                LLVMValueRef phi = LLVMBuildPhi(builder, i8_ptr_type, "mth_text");
+                LLVMValueRef iv[] = { p, cp };
+                LLVMBasicBlockRef ib[] = { bb_here, bb_copy_end };
+                LLVMAddIncoming(phi, iv, ib, 2);
+                p = phi;
+            }
+            TypedValue out{ p, JD_TAG_STR };
+            out.owned = true;
+            return out;
+        }
+    }
     if (param_slot_type(kind) == i8_ptr_type)
         return { LLVMBuildIntToPtr(builder, got.val, i8_ptr_type, "mth_ptr"), kind };
     return { got.val, kind };
@@ -30728,6 +30788,8 @@ LLVMCodegen::TypedValue LLVMCodegen::udt_call_runtime(const TypedValue& obj, con
         rtags.push_back(t);
         LLVMValueRef owned = no_text;
         if (fi.return_tag == JD_TAG_RUNTIME && r.fresh_native) owned = r.fresh_native;
+        if (fi.return_tag == JD_TAG_STR && fresh_string_funcs.count(cand_names[c]))
+            owned = LLVMConstInt(LLVMInt1TypeInContext(ctx), 1, 0);
         rowned.push_back(owned);
         from.push_back(LLVMGetInsertBlock(builder));
         LLVMBuildBr(builder, bb_join);
@@ -32682,12 +32744,13 @@ bool LLVMCodegen::returns_through_finally(const Stmt& fn) {
 void LLVMCodegen::scan_fresh_string_funcs(const std::vector<StmtPtr>& program) {
     if (std::getenv("JDB_NO_STROWN")) return;
     std::vector<const Stmt*> fns;
+    std::unordered_set<const Stmt*> methods;
     for (auto& stmt : program) {
         if (!stmt) continue;
         if (stmt->kind == StmtKind::FUNCTION) fns.push_back(stmt.get());
         if (stmt->kind == StmtKind::TYPE_DECL)
             for (auto& m : stmt->body)
-                if (m && m->kind == StmtKind::FUNCTION) fns.push_back(m.get());
+                if (m && m->kind == StmtKind::FUNCTION) { fns.push_back(m.get()); methods.insert(m.get()); }
     }
 
     // What a RETURN may hand back: a concatenation or a number (both
@@ -32702,6 +32765,34 @@ void LLVMCodegen::scan_fresh_string_funcs(const std::vector<StmtPtr>& program) {
             return owned.count(e.str_val) > 0 || string_param(fn, e.str_val);
         if (e.kind == ExprKind::CALL) {
             if (expr_yields_fresh_string(e)) return true;
+            // A method that hands its text over, called on THIS or on a
+            // parameter declared AS a TYPE.
+            std::string obj_name, callee;
+            if (e.func_name == "__METHOD__" && e.left && e.left->kind == ExprKind::MEMBER_ACCESS &&
+                e.left->left && e.left->left->kind == ExprKind::VARIABLE) {
+                obj_name = e.left->left->str_val;
+                callee = e.left->str_val;
+            } else if (size_t d = e.func_name.find('.');
+                       d != std::string::npos && e.func_name.find('.', d + 1) == std::string::npos) {
+                obj_name = e.func_name.substr(0, d);
+                callee = e.func_name.substr(d + 1);
+            }
+            std::string obj_type;
+            size_t own_dot = fn.func_name.rfind('.');
+            if (!callee.empty() && upper_name(obj_name) == "THIS" && methods.count(&fn) &&
+                own_dot != std::string::npos)
+                obj_type = fn.func_name.substr(0, own_dot);
+            else if (!callee.empty())
+                for (auto& p : fn.params())
+                    if (upper_name(p.name) == upper_name(obj_name) && !p.type_name.empty() &&
+                        udt_types.count(p.type_name))
+                        obj_type = p.type_name;
+            if (!obj_type.empty()) {
+                std::string full = obj_type + "." + upper_name(callee);
+                auto mit = user_functions.find(full);
+                return mit != user_functions.end() && mit->second.return_tag == JD_TAG_STR &&
+                       fresh_string_funcs.count(full) > 0;
+            }
             // A FUNC that hands its text answer over (own_dyn_text_answer).
             auto cit = user_functions.find(e.func_name);
             if (cit == user_functions.end()) cit = user_functions.find(upper_name(e.func_name));
@@ -32746,7 +32837,7 @@ void LLVMCodegen::scan_fresh_string_funcs(const std::vector<StmtPtr>& program) {
                 if (s.kind == StmtKind::RETURN && waits && s.expr) saw_wait = true;
                 // `a ?? b` with a side that calls a FUNC or a builtin making its
                 // text answers that text or one it lent, which only the running
-                // program knows. A method is left out: its callers keep its answer.
+                // program knows. A dotted name (a method, a module FUNC) is left out.
                 auto made_call = [&](const ExprPtr& side) {
                     return side && side->kind == ExprKind::CALL && fresh_expr(*fn, *side, *owned);
                 };

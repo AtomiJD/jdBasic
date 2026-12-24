@@ -1,0 +1,322 @@
+' A TYPE method answers its text as a FUNC does: a text the method makes
+' (a concatenation, a copied literal, parameter or local, an answer through
+' FINALLY, the text of another method on THIS) is the caller's own and is
+' let go of once the caller is done with it; a method answering a member
+' lends it, and the member stays with the instance. Covered for a method
+' AS STRING and AS VARIANT, called on a variable, an array cell, a member
+' and a parameter or held in a VARIANT or a map, through a method name two TYPEs
+' share (with the same kind or another), and for a TYPE from a module.
+' Each form runs 20000 times into a SUB's local and the heap stays flat
+' (not checked under JDB_RC_POISON, which keeps what it frees). The loops
+' write SUB locals: a global STRING of a program with an IMPORT keeps
+' every text written to it, from a FUNC as from a method.
+' test_1793_one_type.jdb covers a program with a single TYPE.
+OPTION "EXPLICIT"
+IMPORT TEST_1793_MOD
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+DIM g_fin AS INTEGER = 0
+DIM g_len AS INTEGER = 0
+
+TYPE Person
+    name AS STRING
+    FUNC Made() AS STRING
+        RETURN THIS.name + "-made"
+    ENDFUNC
+    FUNC Member() AS STRING
+        RETURN THIS.name
+    ENDFUNC
+    FUNC Fin() AS STRING
+        TRY
+            RETURN THIS.name
+        FINALLY
+            g_fin = g_fin + 1
+        ENDTRY
+    ENDFUNC
+    FUNC FinVar() AS VARIANT
+        TRY
+            RETURN THIS.name
+        FINALLY
+            THIS.name = THIS.name + ""
+        ENDTRY
+    ENDFUNC
+    FUNC VarMade() AS VARIANT
+        RETURN THIS.name + "-v"
+    ENDFUNC
+    FUNC Echo(a AS STRING) AS STRING
+        RETURN a
+    ENDFUNC
+    FUNC Lit() AS STRING
+        RETURN "lit"
+    ENDFUNC
+    FUNC Loc() AS STRING
+        DIM s AS STRING = THIS.name + "-loc"
+        RETURN s
+    ENDFUNC
+    FUNC Early(leave AS BOOLEAN) AS STRING
+        IF leave THEN EXITFUNC
+        TRY
+            RETURN THIS.name
+        FINALLY
+            g_fin = g_fin + 1
+        ENDTRY
+    ENDFUNC
+    FUNC Pass() AS STRING
+        RETURN THIS.Made()
+    ENDFUNC
+    FUNC Wrapped() AS STRING
+        RETURN "[" + THIS.Made() + "]"
+    ENDFUNC
+    FUNC Who() AS STRING
+        RETURN "P:" + THIS.name
+    ENDFUNC
+    FUNC Show() AS STRING
+        RETURN "show:" + THIS.name
+    ENDFUNC
+ENDTYPE
+
+TYPE Robot
+    name AS STRING
+    FUNC Who() AS STRING
+        RETURN THIS.name
+    ENDFUNC
+ENDTYPE
+
+TYPE Counter
+    num AS INTEGER
+    FUNC Show() AS INTEGER
+        RETURN THIS.num
+    ENDFUNC
+ENDTYPE
+
+TYPE Holder
+    p AS Person
+ENDTYPE
+
+SUB Swallow(s AS STRING)
+    g_len = g_len + LEN(s)
+ENDSUB
+
+FUNC Relay(x AS Person) AS STRING
+    RETURN x.Made()
+ENDFUNC
+
+DIM who AS Person
+who.name = "ann"
+DIM bot AS Robot
+bot.name = "r2"
+DIM box AS Holder
+box.p.name = "bea"
+DIM crowd AS ARRAY = [who, bot]
+DIM tally AS Counter
+tally.num = 7
+DIM mixed AS ARRAY = [who, tally]
+DIM held AS VARIANT = who
+DIM bag AS MAP = {"p": who}
+DIM tg AS TEST_1793_MOD.Tag = TEST_1793_MOD.NewTag("mod")
+DIM arg AS STRING = "keep"
+DIM poison AS BOOLEAN = GETENV$("JDB_RC_POISON") <> ""
+
+' ---- values ----
+
+Check(who.Made() = "ann-made", "a method makes its text")
+Check(who.Member() = "ann", "a method answers a member")
+Check(who.Fin() = "ann", "a method answers through FINALLY")
+Check(who.FinVar() = "ann", "a VARIANT method answers through FINALLY")
+Check(who.VarMade() = "ann-v", "a VARIANT method makes its text")
+Check(who.Echo(arg) = "keep", "a method answers its parameter")
+Check(arg = "keep", "the argument keeps its text")
+Check(who.Lit() = "lit", "a method answers a literal")
+Check(who.Loc() = "ann-loc", "a method answers a local")
+Check(who.Early(TRUE) = "", "a method left by EXITFUNC answers the empty text")
+Check(who.Early(FALSE) = "ann", "a method answers through FINALLY after an IF")
+Check(who.Pass() = "ann-made", "a method answers the text of a method on THIS")
+Check(who.Wrapped() = "[ann-made]", "a method joins the text of a method on THIS")
+Check(box.p.Made() = "bea-made", "a method of a member makes its text")
+Check(crowd[0].Who() = "P:ann", "a shared method name: the TYPE that makes its text")
+Check(crowd[1].Who() = "r2", "a shared method name: the TYPE that answers a member")
+Check(mixed[0].Show() = "show:ann", "a method name two TYPEs answer with different kinds: the text")
+Check(mixed[1].Show() = 7, "a method name two TYPEs answer with different kinds: the number")
+Check(held.Made() = "ann-made", "a method on an instance held in a VARIANT makes its text")
+Check(bag{"p"}.Made() = "ann-made", "a method on an instance held in a map value makes its text")
+Check(Relay(who) = "ann-made", "a FUNC answers the text of a method on its parameter")
+Check(tg.Made() = "#mod", "a module TYPE method makes its text")
+Check(tg.Member() = "mod", "a module TYPE method answers a member")
+Check(tg.Fin() = "mod", "a module TYPE method answers through FINALLY")
+Check(tg.Twice() = "#mod", "a module TYPE method answers a method on THIS")
+
+' ---- heap stays flat ----
+
+SUB HeapCheck(label AS STRING, start AS INTEGER)
+    DIM grew AS INTEGER = SYS.HEAP() - start
+    IF poison THEN grew = 0
+    Check(grew < 65536, label + ": heap grew " + STR$(grew))
+ENDSUB
+
+SUB WarmUp()
+    DIM t AS STRING = ""
+    DIM i AS INTEGER = 0
+    FOR i = 1 TO 2000
+        t = who.Made()
+        t = who.Fin()
+        t = who.FinVar()
+        t = tg.Made()
+        t = tg.Fin()
+        t = crowd[i MOD 2].Who()
+        t = Relay(who)
+    NEXT i
+ENDSUB
+
+SUB MadeLoop()
+    DIM t AS STRING = ""
+    DIM i AS INTEGER = 0
+    DIM h0 AS INTEGER = SYS.HEAP()
+    FOR i = 1 TO 20000
+        t = who.Made()
+    NEXT i
+    HeapCheck("a made text", h0)
+    Check(t = "ann-made", "the last made text reads right")
+ENDSUB
+
+SUB MemberLoop()
+    DIM t AS STRING = ""
+    DIM i AS INTEGER = 0
+    DIM h0 AS INTEGER = SYS.HEAP()
+    FOR i = 1 TO 20000
+        t = who.Member()
+    NEXT i
+    HeapCheck("a member answer", h0)
+    Check(t = "ann", "the last member answer reads right")
+ENDSUB
+
+SUB FinallyLoop()
+    DIM t AS STRING = ""
+    DIM i AS INTEGER = 0
+    DIM h0 AS INTEGER = SYS.HEAP()
+    FOR i = 1 TO 20000
+        t = who.Fin()
+        t = who.FinVar()
+    NEXT i
+    HeapCheck("answers through FINALLY", h0)
+ENDSUB
+
+SUB VariantLoop()
+    DIM t AS STRING = ""
+    DIM i AS INTEGER = 0
+    DIM h0 AS INTEGER = SYS.HEAP()
+    FOR i = 1 TO 20000
+        t = who.VarMade()
+    NEXT i
+    HeapCheck("a VARIANT method's made text", h0)
+    Check(t = "ann-v", "the last VARIANT answer reads right")
+ENDSUB
+
+SUB CopiedLoop()
+    DIM t AS STRING = ""
+    DIM i AS INTEGER = 0
+    DIM h0 AS INTEGER = SYS.HEAP()
+    FOR i = 1 TO 20000
+        t = who.Echo(arg)
+        t = who.Lit()
+        t = who.Loc()
+        t = who.Early((i MOD 2) = 0)
+    NEXT i
+    HeapCheck("a copied parameter, literal and local, and EXITFUNC", h0)
+ENDSUB
+
+SUB OnThisLoop()
+    DIM t AS STRING = ""
+    DIM i AS INTEGER = 0
+    DIM h0 AS INTEGER = SYS.HEAP()
+    FOR i = 1 TO 20000
+        t = who.Pass()
+        t = who.Wrapped()
+    NEXT i
+    HeapCheck("a method on THIS from another method", h0)
+ENDSUB
+
+SUB ConsumerLoop()
+    DIM t AS STRING = ""
+    DIM n AS INTEGER = 0
+    DIM i AS INTEGER = 0
+    DIM h0 AS INTEGER = SYS.HEAP()
+    FOR i = 1 TO 20000
+        who.Made()
+        n = n + LEN(who.Made())
+        IF who.Made() = "x" THEN n = n + 1
+        Swallow(who.Made())
+        t = IIF(i > 0, who.Made(), "no")
+        t = who.Made() + "!"
+    NEXT i
+    HeapCheck("a made text as a statement, in LEN, a compare, a SUB argument, IIF and a join", h0)
+    Check(n = 160000, "LEN of the made texts adds up")
+ENDSUB
+
+SUB ReachLoop()
+    DIM t AS STRING = ""
+    DIM i AS INTEGER = 0
+    DIM h0 AS INTEGER = SYS.HEAP()
+    FOR i = 1 TO 20000
+        t = box.p.Made()
+        t = Relay(who)
+    NEXT i
+    HeapCheck("a method of a member and on a FUNC's parameter", h0)
+ENDSUB
+
+SUB SharedLoop()
+    DIM t AS STRING = ""
+    DIM i AS INTEGER = 0
+    DIM h0 AS INTEGER = SYS.HEAP()
+    FOR i = 1 TO 20000
+        t = crowd[i MOD 2].Who()
+        t = held.Made()
+        t = bag{"p"}.Made()
+        IF mixed[0].Show() = "x" THEN t = ""
+    NEXT i
+    HeapCheck("a method name two TYPEs share, an instance held in a VARIANT or a map value", h0)
+ENDSUB
+
+SUB ModuleLoop()
+    DIM t AS STRING = ""
+    DIM i AS INTEGER = 0
+    DIM h0 AS INTEGER = SYS.HEAP()
+    FOR i = 1 TO 20000
+        t = tg.Made()
+        t = tg.Member()
+        t = tg.Fin()
+        t = tg.Twice()
+    NEXT i
+    HeapCheck("a module TYPE method", h0)
+ENDSUB
+
+WarmUp()
+MadeLoop()
+MemberLoop()
+Check(who.name = "ann", "the member stays with the instance")
+FinallyLoop()
+Check(who.name = "ann", "the member answered through FINALLY stays with the instance")
+VariantLoop()
+CopiedLoop()
+Check(arg = "keep", "the argument keeps its text after the loop")
+OnThisLoop()
+ConsumerLoop()
+ReachLoop()
+Check(box.p.name = "bea", "the member of a member stays")
+SharedLoop()
+Check(bot.name = "r2" AND crowd[1].Who() = "r2", "the member of the TYPE that lends stays")
+ModuleLoop()
+Check(tg.label = "mod", "the member of a module TYPE stays with the instance")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

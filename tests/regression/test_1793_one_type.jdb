@@ -1,0 +1,139 @@
+' In a program with one TYPE a method is called straight, not through the
+' run-time choice of a TYPE: a text the method makes (a concatenation, a
+' copied literal or parameter, an answer through FINALLY, the text of
+' another method on THIS) is the caller's own and is let go of; a method
+' answering a member lends it. Each form runs 20000 times into a SUB's
+' local and the heap stays flat (not checked under JDB_RC_POISON, which
+' keeps what it frees).
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+DIM g_fin AS INTEGER = 0
+
+TYPE Person
+    name AS STRING
+    FUNC Made() AS STRING
+        RETURN THIS.name + "-made"
+    ENDFUNC
+    FUNC Member() AS STRING
+        RETURN THIS.name
+    ENDFUNC
+    FUNC Fin() AS STRING
+        TRY
+            RETURN THIS.name
+        FINALLY
+            g_fin = g_fin + 1
+        ENDTRY
+    ENDFUNC
+    FUNC FinVar() AS VARIANT
+        TRY
+            RETURN THIS.name
+        FINALLY
+            THIS.name = THIS.name + ""
+        ENDTRY
+    ENDFUNC
+    FUNC VarMade() AS VARIANT
+        RETURN THIS.name + "-v"
+    ENDFUNC
+    FUNC Echo(a AS STRING) AS STRING
+        RETURN a
+    ENDFUNC
+    FUNC Lit() AS STRING
+        RETURN "lit"
+    ENDFUNC
+    FUNC Pass() AS STRING
+        RETURN THIS.Made()
+    ENDFUNC
+ENDTYPE
+
+FUNC Relay(x AS Person) AS STRING
+    RETURN x.Made()
+ENDFUNC
+
+DIM who AS Person
+who.name = "ann"
+DIM arg AS STRING = "keep"
+DIM poison AS BOOLEAN = GETENV$("JDB_RC_POISON") <> ""
+
+Check(who.Made() = "ann-made", "a method makes its text")
+Check(who.Member() = "ann", "a method answers a member")
+Check(who.Fin() = "ann", "a method answers through FINALLY")
+Check(who.FinVar() = "ann", "a VARIANT method answers through FINALLY")
+Check(who.VarMade() = "ann-v", "a VARIANT method makes its text")
+Check(who.Echo(arg) = "keep", "a method answers its parameter")
+Check(who.Lit() = "lit", "a method answers a literal")
+Check(who.Pass() = "ann-made", "a method answers the text of a method on THIS")
+Check(Relay(who) = "ann-made", "a FUNC answers the text of a method on its parameter")
+
+SUB HeapCheck(label AS STRING, start AS INTEGER)
+    DIM grew AS INTEGER = SYS.HEAP() - start
+    IF poison THEN grew = 0
+    Check(grew < 65536, label + ": heap grew " + STR$(grew))
+ENDSUB
+
+SUB Loops()
+    DIM t AS STRING = ""
+    DIM n AS INTEGER = 0
+    DIM i AS INTEGER = 0
+    DIM h0 AS INTEGER = 0
+    FOR i = 1 TO 2000
+        t = who.Made()
+        t = who.Fin()
+        t = Relay(who)
+    NEXT i
+    h0 = SYS.HEAP()
+    FOR i = 1 TO 20000
+        t = who.Made()
+    NEXT i
+    HeapCheck("a made text", h0)
+    h0 = SYS.HEAP()
+    FOR i = 1 TO 20000
+        t = who.Member()
+    NEXT i
+    HeapCheck("a member answer", h0)
+    h0 = SYS.HEAP()
+    FOR i = 1 TO 20000
+        t = who.Fin()
+        t = who.FinVar()
+    NEXT i
+    HeapCheck("answers through FINALLY", h0)
+    h0 = SYS.HEAP()
+    FOR i = 1 TO 20000
+        t = who.VarMade()
+        t = who.Echo(arg)
+        t = who.Lit()
+    NEXT i
+    HeapCheck("a VARIANT method's text, a copied parameter and literal", h0)
+    h0 = SYS.HEAP()
+    FOR i = 1 TO 20000
+        t = who.Pass()
+        t = Relay(who)
+    NEXT i
+    HeapCheck("a method on THIS and on a FUNC's parameter", h0)
+    h0 = SYS.HEAP()
+    FOR i = 1 TO 20000
+        who.Made()
+        n = n + LEN(who.Made())
+        t = who.Made() + "!"
+    NEXT i
+    HeapCheck("a made text as a statement, in LEN and in a join", h0)
+    Check(n = 160000, "LEN of the made texts adds up")
+ENDSUB
+
+Loops()
+Check(who.name = "ann", "the member stays with the instance")
+Check(arg = "keep", "the argument keeps its text")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
