@@ -1,0 +1,64 @@
+' A FUNC with ARRAY parameters that is called through a reference (REDUCE,
+' a reference read from an array cell) compiles and answers what the
+' interpreter answers: an ARRAY next to a DOUBLE, two ARRAYs, an ARRAY
+' answer, and a VM array, a native array and no array as the argument.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+FUNC Doubled(acc AS ARRAY, v AS DOUBLE) AS ARRAY
+    RETURN APPEND(acc, v * 2)
+ENDFUNC
+
+FUNC Both(a AS ARRAY, b AS ARRAY) AS INTEGER
+    RETURN LEN(a) * 10 + LEN(b)
+ENDFUNC
+
+FUNC Joined(a AS ARRAY, b AS ARRAY) AS ARRAY
+    DIM merged AS ARRAY = a + 0
+    FOR EACH x IN b
+        merged = APPEND(merged, x)
+    NEXT x
+    RETURN merged
+ENDFUNC
+
+DIM folded AS ARRAY = REDUCE(Doubled@, [1, 2, 3], [])
+Check(LEN(folded) = 3, "REDUCE over a FUNC with an ARRAY and a DOUBLE parameter")
+Check(folded[0] = 2 ANDALSO folded[2] = 6, "with the values it built")
+
+DIM refs AS ARRAY = [Both@, Joined@]
+DIM g AS VARIANT
+g = refs[0]
+DIM n AS INTEGER
+n = g([1, 2], [3, 4, 5])
+Check(n = 23, "two ARRAY parameters through a reference from an array cell")
+
+DIM parsed AS ARRAY = JSON.PARSE("[7, 8, 9, 10]")
+n = g(parsed, [1])
+Check(n = 41, "a VM array as the argument")
+
+DIM h AS VARIANT
+h = refs[1]
+DIM joined AS ARRAY
+joined = h([1, 2], [3])
+Check(LEN(joined) = 3 ANDALSO joined[2] = 3, "an ARRAY answer from two ARRAY parameters")
+
+DIM pass_no AS INTEGER
+DIM total AS INTEGER = 0
+FOR pass_no = 1 TO 200
+    total = total + g([pass_no], [1, 2])
+NEXT pass_no
+Check(total = 200 * 12, "the same call in a loop")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
