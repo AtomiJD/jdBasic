@@ -1,0 +1,120 @@
+' Writes music and sounds as the game mixes them into a WAV file, without a
+' sound device.
+'   jdBasic tools/bunnies/gen_songs_wav.jdb <file.wav> <song> <seconds> [track ...]
+'   jdBasic tools/bunnies/gen_songs_wav.jdb <file.wav> sounds <id> ...
+' The first form takes the start of a song; with numbers behind the seconds only
+' these tracks sound. The second plays sounds and loops one after the other.
+' JDBASIC_PATH must hold wasm/programs/bunnies beside lib.
+OPTION "EXPLICIT"
+IMPORT BUNNY_SOUND
+
+CONST FOLDER = "wasm/programs/bunnies/"
+CONST RATE = 44100
+DIM words AS ARRAY = DROP(1, OS.ARGS())
+DIM book AS MAP = JSON.PARSE(TXTREADER$(FOLDER + "data_sounds.json"))
+DIM row$ AS STRING = ""
+DIM k AS INTEGER = 0
+
+FUNC Finder(name$) AS STRING
+    RETURN FOLDER + name$
+ENDFUNC
+
+' One frame of the game at the speed of the clock on the wall.
+FUNC Frame() AS DOUBLE
+    SLEEP 16
+    BUNNY_SOUND.UPDATE()
+    RETURN MAX(ABS(SOUND.RENDER(735)))
+ENDFUNC
+
+IF LEN(words) < 3 THEN
+    PRINT "file, song and seconds, or file, sounds and ids"
+    END 1
+ENDIF
+SOUND.INIT "PULL"
+BUNNY_SOUND.SETUP(Finder@)
+BUNNY_SOUND.LEVELS(1, 1)
+DO
+    BUNNY_SOUND.UPDATE()
+LOOP WHILE BUNNY_SOUND.STATE(){"jobs"} > 0
+DIM unused AS MAP = {}
+DIM peak AS DOUBLE = 0
+
+IF words[1] = "sounds" THEN
+    DIM id$ AS STRING = ""
+    SOUND.RECORD words[0]
+    FOR EACH id$ IN DROP(2, words)
+        DIM loops AS BOOLEAN = MAP.EXISTS(book{"ambients"}, id$)
+        DIM times AS INTEGER = 1
+        IF NOT loops THEN
+            times = MIN([book{"sounds"}{id$}{"variants"}, 3])
+            IF MAP.EXISTS(book{"sounds"}{id$}, "ladder") THEN times = 5
+        ENDIF
+        DIM n AS INTEGER = 0
+        peak = 0
+        unused = SOUND.LOUDNESS(TRUE)
+        FOR n = 1 TO times
+            DIM frames AS INTEGER = 390
+            IF NOT loops THEN
+                BUNNY_SOUND.SFX(id$, IIF(times = 1, 0.5, (n - 1) / MAX([times - 1, 1]) * 0.6 + 0.2), 1)
+                frames = CEIL(BUNNY_SOUND.SAMPLEOF(id$ + " 0"){"seconds"} * 60) + 12
+                IF times = 5 THEN frames = 34
+            ENDIF
+            FOR k = 1 TO frames
+                IF loops THEN BUNNY_SOUND.AMBIENT(id$, IIF(k < 330, 1, 0), 0.5)
+                peak = MAX([peak, Frame()])
+            NEXT k
+        NEXT n
+        PRINT RPAD$(id$, 15); " peak "; ROUND(peak, 3); "  "; ROUND(SOUND.LOUDNESS(){"integrated"}, 1); " LUFS"
+        FOR k = 1 TO 50
+            peak = Frame()
+        NEXT k
+    NEXT id$
+    SOUND.RECORD
+ELSE
+    DIM seconds AS DOUBLE = VAL(words[2])
+    DIM only AS ARRAY = SELECT(LAMBDA w$ -> VAL(w$), DROP(3, words))
+    DIM bar_s AS DOUBLE = 0
+    DIM left AS DOUBLE = seconds
+    DIM info AS MAP = JSON.PARSE(TXTREADER$(FOLDER + "song_" + words[1] + ".json"))
+    BUNNY_SOUND.TRACKS(only)
+    FOR k = 1 TO 70
+        peak = Frame()
+    NEXT k
+    BUNNY_SOUND.SONG(words[1])
+    DO
+        BUNNY_SOUND.UPDATE()
+        peak = MAX(ABS(SOUND.RENDER(64)))
+    LOOP UNTIL BUNNY_SOUND.STATE(){"song"} = words[1]
+    SOUND.RECORD words[0]
+    unused = SOUND.LOUDNESS(TRUE)
+    DIM quiet_ms AS INTEGER = 0
+    DIM longest AS INTEGER = 0
+    DIM bars AS ARRAY = []
+    DIM high AS DOUBLE = 0
+    DIM means AS ARRAY = []
+    DIM n_bars AS INTEGER = 0
+    bar_s = 180 / info{"bpm"}
+    FOR k = 1 TO CEIL(seconds * 50)
+        BUNNY_SOUND.UPDATE()
+        DIM part AS ARRAY = SOUND.RENDER(RATE / 50)
+        peak = MAX(ABS(part))
+        high = MAX([high, peak])
+        quiet_ms = IIF(peak < 0.004, quiet_ms + 20, 0)
+        longest = MAX([longest, quiet_ms])
+        IF k / 50 >= (n_bars + 1) * bar_s THEN
+            n_bars = n_bars + 1
+            PUSH(bars, STR$(ROUND(20 * LOG10(MAX([high, 0.0001])), 1)))
+            means = APPEND(means, SOUND.LOUDNESS(){"integrated"})
+            unused = SOUND.LOUDNESS(TRUE)
+            high = 0
+        ENDIF
+    NEXT k
+    PRINT words[0]; ": "; ROUND(10 * LOG10(MEAN(POW(10, means / 10))), 1); " LUFS, longest silence "; longest; " ms"
+    PRINT "peak of each twelve steps: "; JOIN(bars, " ")
+    PRINT "LUFS of each twelve steps: "; JOIN(SELECT(LAMBDA v -> STR$(ROUND(v, 1)), means), " ")
+    peak = MAX(ABS(SOUND.RENDER(8)))
+    DIM levels AS ARRAY = SOUND.LEVELS()
+    PRINT "level of the tracks: "; JOIN(SELECT(LAMBDA v -> STR$(ROUND(v, 4)), TAKE(8, levels)), " ")
+    SOUND.RECORD
+ENDIF
+SOUND.SHUTDOWN

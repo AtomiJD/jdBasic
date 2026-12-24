@@ -1582,7 +1582,7 @@ SUB DrawLight(cam_x, cam_y)
     DrawRays(cam_x, cam_y)
     BUNNY_WEATHER.DRAWWEATHER(cam_x, cam_y)
     FOR EACH l IN lights
-        IF (night ORELSE l{"night"} = 0) ANDALSO InView(l{"x"}, l{"y"}) THEN
+        IF (night ORELSE l{"night"} = 0) ANDALSO InView(l{"x"}, l{"y"}) ANDALSO NOT (l{"breathe"} = 1 ANDALSO INGREY(l{"x"}, l{"y"})) THEN
             DIM strength = IIF(night, 150, 60)
             IF l{"flicker"} = 1 THEN strength = strength * (0.88 + 0.12 * SIN(BUNNY_CORE.NOW_MS / 90 + l{"x"}) * SIN(BUNNY_CORE.NOW_MS / 37))
             IF l{"breathe"} = 1 THEN strength = strength * (0.78 + 0.22 * SIN(BUNNY_CORE.NOW_MS / 1100 + l{"x"} * 0.7))

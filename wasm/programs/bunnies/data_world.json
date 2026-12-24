@@ -2,13 +2,13 @@
 "rest":{"apart":900,"sit":26000,"acts":[[2200,"blink"],[5400,"blink"],[8000,"idle_special"],[12500,"blink"],[15000,"wave"],[18500,"blink"],[21000,"idle_special"]]},
 "ground":{"water":["water","ford"],"earth":["path","cobble","field","sand","slab"],"dust":[[196,220,140],[220,236,250],[236,214,176]],"print_ms":9000},
 "water":{"mirror":96,"points":60,"glitter":[255,255,255,210],"stars":[226,234,255,190],"glitter_ms":900,"leaves":9,"current":7,"moon":[452,214,11],"fish":{"every":[6000,16000],"ms":620,"sound":"splash"}},
-"shy":{"bird":{"near":46,"far":120,"high":34,"ms":900,"rests":5000,"sound":"flutter"}},
+"shy":{"bird":{"near":46,"far":120,"high":34,"ms":900,"rests":5000,"sound":"bird_call1"}},
 "dry_animals":["bird","butterfly"],
 "umbrella_heroes":["hasi","moehrchen"],
 "looks":{"mayor":[["flag.vale_saved","mayor_blue"]]},
 "maps":{
 "map_vale":{"haunts":{"cat":[[10,948,548],[15,1108,484],[19,232,800],[22,904,941]]},"marks":[["door_loft","place.loft","saw_square"],["door_office","place.office","met_moehrchen"],["door_shop","place.shop","saw_shop"],["door_bakery","place.bakery","saw_bakery"],["door_mill","place.mill","saw_mill"]],"sky":true,"grey":"set_vale_grey.png","song":"vale_day","song_night":"vale_night","climate":"vale","rays":{"color":"warm","from":6,"to":9,"count":4,"strength":26},"weather":["petals","clouds","fireflies","leaves"],"ambient":[["wind",0.25,"day"],["birds",0.4,"day"],["crickets",0.4,"night"]],"steps":"step_grass","fight":"map_fight_vale","text":"place.vale"},
-"map_wood_sample":{"sky":false,"hour":23,"tint":[18,16,58,34],"climate":"wood","rays":{"color":"moon","from":0,"to":24,"count":5,"strength":30},"grey":"set_wood_grey.png","song":"wood","weather":["spores","leaves"],"ambient":[["wind",0.2,"all"],["whisper",0.25,"all"]],"steps":"step_grass","fight":"map_fight_vale","text":"place.wood"},
+"map_wood_sample":{"tracks":{"list":[0,1,2,3,4,5,6],"until":"flag.frogs_sing"},"sky":false,"hour":23,"climate":"wood","rays":{"color":"moon","from":0,"to":24,"count":4,"strength":20},"grey":"set_wood_grey.png","song":"wood","weather":["spores","leaves"],"ambient":[["wind",0.2,"all"],["whisper",0.25,"all"]],"steps":"step_grass","fight":"map_fight_vale","text":"place.wood"},
 "map_rooms":{"shelves":[{"shop":"keeper","spots":"slot","count":8}],"sky":false,"song":"rooms","weather":["motes"],"ambient":[],"steps":"step_wood","fight":"map_fight_cellar","text":"place.rooms"}},
 "places":{
 "start":{"text":"place.loft","tint":[255,180,90,18]},"in_loft":{"text":"place.loft","tint":[255,180,90,18]},

@@ -14,7 +14,7 @@ EXPORT MODULE BUNNY_GAME
 DIM G = {}                       ' data_game.json
 DIM door_ready = FALSE
 DIM song_now$ = "?"
-DIM grey_now = FALSE
+DIM tracks_now$ = ""
 DIM place_text$ = ""
 DIM place_ms = -9999
 DIM near_now = NONE
@@ -112,10 +112,18 @@ SUB RIGHTSONG()
         song_now$ = want$
         BUNNY_SOUND.SONG(want$)
     ENDIF
-    DIM grey = BUNNY_WORLD.INGREY(BUNNY_WORLD.PLAYER{"x"}, BUNNY_WORLD.PLAYER{"y"})
-    IF grey <> grey_now THEN
-        grey_now = grey
-        BUNNY_SOUND.TRACKS(IIF(grey, BUNNY_RULES.CHAPTER(){"grey_tracks"}, []))
+    ' In the grey only some tracks are left; a map can hold back others until
+    ' its condition holds.
+    DIM tracks = []
+    DIM rule = here{"tracks"} ?? NONE
+    IF BUNNY_WORLD.INGREY(BUNNY_WORLD.PLAYER{"x"}, BUNNY_WORLD.PLAYER{"y"}) THEN
+        tracks = BUNNY_RULES.CHAPTER(){"grey_tracks"}
+    ELSEIF NOT ISNONE(rule) THEN
+        IF NOT BUNNY_RULES.HOLDS(rule{"until"}) THEN tracks = rule{"list"}
+    ENDIF
+    IF JOIN(tracks, " ") <> tracks_now$ THEN
+        tracks_now$ = JOIN(tracks, " ")
+        BUNNY_SOUND.TRACKS(tracks)
     ENDIF
 ENDSUB
 

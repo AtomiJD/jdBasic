@@ -9,6 +9,7 @@ Run the programs from the repository root with `lib` and
 | change a score | `gen_songs_<name>.jdb`, then `gen_songs.jdb [quick] <id>` |
 | change a sound | `data_sounds.json`, then `gen_samples.jdb` |
 | listen | `listen_music.jdb <id>`, also `grey <song>`, `sounds`, `loops`, `voices`, `songs` |
+| write a song or sounds into a WAV file without playing them | `gen_songs_wav.jdb <file> <song> <seconds> [track ...]`, `gen_songs_wav.jdb <file> sounds <id> ...` |
 | see a song (harmony, clashes, leaps, note roll) | `gen_songs_look.jdb <id> roll energy`, `gen_songs_bands.jdb <id>` |
 | check | `check_music.jdb [songs / levels / sounds]` |
 
@@ -34,6 +35,7 @@ A `song_*.json` opens in the music editor and can be saved there. Running
 | Moehrchen | 5 5 5 #4 5 1 3 | g g g f# g c e | a dry count with a chromatic neighbour |
 | Hasi | 3 1 7 6 5 | e c' b a g | a leap of a sixth that walks down |
 | Baron Zero | 1 5 b2 1 | c g db c | a fifth, then the wrong note |
+| The Grey Owl | 5 5 5 b6 5 b3 2 | g g g ab g eb d | a long call, three short ones, a fall that stops one step before the key note |
 
 The hidden melody of the scarecrow is 1 2 2 4 on the flutes `note1` to `note4`,
 which are degrees 5 1 2 3 of the song: over the day song it sings d g g b.
@@ -48,6 +50,7 @@ which are degrees 5 1 2 3 of the song: over the day song it sings d g g b.
 | rooms | C major, swing 0.22 | 108 | 89 s | intro 0, A 1 2 1 3, B 4 5 4 6, count 7, A with counterpoint 8 9 8 3, cellar 10, B 4 6, A 8 3, turn 11 |
 | battle | E minor, 12 steps a bar | 118 | 85 s | intro 0, A 1 2 1 3, B 4 5 4 6, A varied 10 2 10 3, bridge 7 8 9 7 8 9, stop 11, B 4 5 4 6, A varied 10 2 10 3 |
 | king | C harmonic minor | 104 | 102 s | fanfare 0, march 1 2 1 3, trio 4 5 4 5, stairs 6, motif 11, second phase 7 8 7 3, Vally 9, hush 10, 7 8 9, stairs 6, motif 11 |
+| wood | E minor, 12 steps a bar | 62 | 105 s | intro 0, A 1 2 3, Vally 4, A 5, glow 6 7, count 8 9, shadow 10, A 1 2 3 5, glow 6 7, link 11 |
 | j_level | C major | 126 | 2.9 s | once |
 | j_find | C major | 112 | 2.1 s | once |
 | j_rest | C major | 76 | 6.3 s | once |
@@ -67,6 +70,50 @@ Motifs in letters:
 - battle: Vally in minor e5 f#5 g5 e5 b5, in major g5 a5 b5 g5 d6; Hasi c5 a5 g5;
   Baron e4 b4 f4 e4.
 - king: Baron c g db c; Vally answers c5 d5 eb5 c5 g5.
+- wood: owl b3 b3 b3 c4 b3 g3 f#3; Vally g4 a4 b4 g4 d5; Hasi g#3 e4 d#4 c#4 b3;
+  Moehrchen b4 b4 b4 a#4 b4 e5 g5; Baron e3 b3 f3 e3.
+
+## Whisper Wood
+
+`wood` is a sample: the first 35 seconds (places 0 to 5 of the order) are worked
+out, the rest stands in a simpler form. Written in `gen_songs_wood.jdb`.
+
+The note b stays through all twelve patterns and is a tone of every chord. What
+moves is the bass and what lies between: Em9, Am, C, F with a sharp fourth, G,
+F# half diminished, B7. The glow turns to E major and keeps the b.
+
+**Track 7 is the choir of frogs.** It is written in the glow (6 7) and the count
+(8 9), first at 35 seconds. Until its quest is done the game asks for
+`TRACKS([0, 1, 2, 3, 4, 5, 6])`, afterwards for `TRACKS([])`. With `[]` from the
+start the frogs are heard at once. Three voices sing off the beat, the low note
+on the beat is the fourth voice, the morel that snores.
+
+| # | Touch |
+|---|---|
+| 1 | The owl cannot sleep: her motif stops on the second step and never reaches e. `j_lullaby` can end it there |
+| 2 | One note stays, and it is also the top of every plucked chord in A, so the grey form keeps it |
+| 3 | The plucked chord a e b does not change between F and F# half diminished; only the bass tells which it is |
+| 4 | F, the step of the Baron's wrong note, lies under the second line of the owl |
+| 5 | The mushrooms answer the owl's three short notes, after the second line with a tone that leads astray |
+| 6 | A twig snaps, everything stops, Vally's rise comes 4 LUFS louder than what was before, with a stamp and a clap |
+| 7 | Then the wood is 10 LUFS softer: the staying note, two blinks of the glass, and the owl's falling third, "uh-uh" |
+| 8 | After that the concertina tries to hum along very softly |
+| 9 | In the next line the glass follows the owl as a canon, half a bar later: a true echo |
+| 10 | Two soft kicks close together are the owl's heart; in the shadow it beats twice as often |
+| 11 | Hasi's leap opens the glow, and in E major it ends on the staying note |
+| 12 | Moehrchen's count is on the staying note as well; the wood repeats it with a wrong end, then with the right one, and she ticks it off |
+| 13 | In the shadow the clarinet plays the Baron's motif |
+| 14 | At the end the owl's call gets slower and nearly falls asleep, then the song begins again |
+
+The new sounds:
+
+- `rain` and `storm` are loops for `AMBIENT`. Drops (`drip`), gusts, creaks and
+  far thunder (`thunder_far`) come beside them by themselves.
+- `whistle_storm` whistles Vally's motif in the key of the song; the wind answers.
+- `glow_on` climbs the scale when caps light up within 2.5 seconds of each other.
+- `whisper` has four variants and almost no room: a false whisper. True ones are
+  to have an echo; that needs a second id.
+- `thunder` comes without a delay; the game waits after its flash.
 
 ## Plan, section 6: Music
 
@@ -115,7 +162,7 @@ More details of the music:
 | 6 | voices per person | done: four written ones, all others made from the name |
 | 7 | chest in three steps | done: latch, creaking lid, thud; the find follows as `chest_find` |
 | 8 | coins that climb in pitch | done: `ladder`, ten steps of the scale |
-| 9 | weather | half: wind with gusts; rain and storm come with their level |
+| 9 | weather | done as sounds: wind with gusts, `rain` with drops from leaves, `storm` with creaks and far thunder, `thunder` for a flash |
 | 10 | spell sounds by element | done for level 1: light, heal, stamp, note |
 | 11 | mill, forge, clock | mill and clock done, and a fire; the forge is open |
 | 12 | silence in the grey land | done by the game: it asks for no loops there |

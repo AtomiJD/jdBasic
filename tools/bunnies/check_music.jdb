@@ -11,7 +11,7 @@ IMPORT BUNNY_SOUND
 CONST FOLDER = "wasm/programs/bunnies/"
 DIM passed AS INTEGER = 0
 DIM failed AS INTEGER = 0
-DIM long_songs AS ARRAY = ["title", "vale_day", "vale_night", "rooms", "battle", "king"]
+DIM long_songs AS ARRAY = ["title", "vale_day", "vale_night", "rooms", "battle", "king", "wood"]
 DIM short_songs AS ARRAY = ["j_level", "j_find", "j_rest", "j_down", "j_win"]
 DIM parts AS ARRAY = DROP(1, OS.ARGS())
 DIM id$ AS STRING = ""
@@ -140,6 +140,39 @@ ENDIF
 
 ' ---- loudness ----
 
+' The two tracks of the grey form carry a song of the wood alone, and the choir
+' on track 7 can be left out.
+SUB CheckWood()
+    DIM n AS INTEGER = 0
+    DIM still AS INTEGER = 0
+    DIM longest_still AS INTEGER = 0
+    DIM choice AS ARRAY = []
+    FOR EACH choice IN [[2, 5], [0, 1, 2, 3, 4, 5, 6]]
+        PlaySong("vale_night")
+        FOR n = 1 TO 70
+            BUNNY_SOUND.TRACKS(choice)
+            DIM unheard AS ARRAY = Frame(735)
+            SLEEP 16
+        NEXT n
+        PlaySong("wood")
+        still = 0
+        longest_still = 0
+        unheard = SOUND.LEVELS()
+        FOR n = 1 TO 2100
+            still = IIF(MAX(ABS(Frame(2205))) < 0.004, still + 50, 0)
+            longest_still = MAX([longest_still, still])
+        NEXT n
+        Check("wood with tracks " + JOIN(choice, " ") + " never rests longer than half a second", longest_still <= 500, STR$(longest_still))
+        unheard = SOUND.LEVELS()
+        Check("wood with tracks " + JOIN(choice, " ") + " plays no others", MAX(SELECT(LAMBDA USE(choice, unheard) q -> IIF(FIND_IN_ARRAY(choice, q) < 0, unheard[q], 0), IOTA(8, 0))) < 0.001)
+    NEXT choice
+    BUNNY_SOUND.TRACKS([])
+    FOR n = 1 TO 50
+        unheard = Frame(735)
+        SLEEP 16
+    NEXT n
+ENDSUB
+
 IF Wanted("levels") THEN
     DIM levels AS MAP = {}
     FOR EACH id$ IN long_songs
@@ -163,6 +196,7 @@ IF Wanted("levels") THEN
     NEXT id$
     DIM every AS ARRAY = MAP.VALUES(levels)
     Check("the songs lie within 2 LUFS", MAX(every) - MIN(every) <= 2, STR$(MAX(every) - MIN(every)))
+    CheckWood
     BUNNY_SOUND.SONG("")
     DIM off_peak AS DOUBLE = 1
     FOR k = 1 TO 12
@@ -259,7 +293,7 @@ IF Wanted("sounds") THEN
     DO
     DIM idle = Frame(8)
     LOOP WHILE BUNNY_SOUND.STATE(){"jobs"} > 0
-    DIM names AS ARRAY = APPEND(Ids("Sounds:"), ["note1", "note2", "note3", "note4", "voice_chick"])
+    DIM names AS ARRAY = APPEND(Ids("Sounds:"), ["note1", "note2", "note3", "note4", "voice_chick", "thunder", "whistle_storm", "whisper", "glow_on", "bounce"])
     Check("the contract names the sounds", LEN(names) > 45, STR$(LEN(names)))
     DIM quiet_ids AS ARRAY = []
     DIM costs AS ARRAY = []
@@ -300,7 +334,7 @@ IF Wanted("sounds") THEN
         NEXT k
         Check("the voice of " + id$, one_peak > 0.03 ANDALSO one_peak < 0.7, STR$(one_peak))
     NEXT id$
-    FOR EACH id$ IN Ids("Ambient:")
+    FOR EACH id$ IN APPEND(Ids("Ambient:"), ["rain", "storm"])
         FOR k = 1 TO 2000
             BUNNY_SOUND.AMBIENT(id$, 1, 0.5)
             idle = Frame(64)
@@ -317,7 +351,7 @@ IF Wanted("sounds") THEN
             SLEEP 2
         NEXT k
         Check("the loop " + id$, one_peak > 0.03 ANDALSO one_peak < 0.8, STR$(one_peak))
-        IF FIND_IN_ARRAY(["wind", "brook", "fire", "mill"], id$) >= 0 THEN Check("the loop " + id$ + " never stops", least > 0.004, STR$(least))
+        IF FIND_IN_ARRAY(["wind", "brook", "fire", "mill", "rain", "storm"], id$) >= 0 THEN Check("the loop " + id$ + " never stops", least > 0.004, STR$(least))
         BUNNY_SOUND.AMBIENT(id$, 0, 0.5)
         FOR k = 1 TO 60
             idle = Frame(735)

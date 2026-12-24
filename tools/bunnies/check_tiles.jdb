@@ -50,7 +50,7 @@ DIM texts AS MAP = ReadJson("text_en")
 
 ' ---- the sets ----
 
-DIM set_names AS ARRAY = ["set_vale", "set_rooms", "set_menu"]
+DIM set_names AS ARRAY = ["set_vale", "set_rooms", "set_menu", "set_wood"]
 DIM set$ AS STRING
 FOR EACH set$ IN set_names
     DIM size AS ARRAY = IMAGE.SIZE(HOME_DIR$ + set$ + ".png")
@@ -74,6 +74,8 @@ FOR EACH set$ IN set_names
 NEXT
 DIM grey_size AS ARRAY = IMAGE.SIZE(HOME_DIR$ + "set_vale_grey.png")
 Tell("the grey set has the size of the set", IIF(SUM(ABS(grey_size - IMAGE.SIZE(HOME_DIR$ + "set_vale.png"))) = 0, [], grey_size))
+grey_size = IMAGE.SIZE(HOME_DIR$ + "set_wood_grey.png")
+Tell("the grey wood has the size of the wood", IIF(SUM(ABS(grey_size - IMAGE.SIZE(HOME_DIR$ + "set_wood.png"))) = 0, [], grey_size))
 DIM menu_groups AS ARRAY = SELECT(LAMBDA g -> g{"name"} + " " + STR$(g{"count"}), ReadJson("set_menu"){"groups"})
 Tell("the frames of the menu", FILTER(LAMBDA USE(menu_groups) g$ -> FIND_IN_ARRAY(menu_groups, g$ + " 9") < 0, ["Window", "Paper", "Button", "Button on", "Slot"]))
 
@@ -82,7 +84,7 @@ Tell("the frames of the menu", FILTER(LAMBDA USE(menu_groups) g$ -> FIND_IN_ARRA
 DIM maps AS MAP = {}
 DIM walls_of AS MAP = {}
 DIM form$ AS STRING
-DIM map_sizes AS MAP = {"map_vale": [96, 72], "map_rooms": [80, 48], "map_fight_vale": [40, 23], "map_fight_cellar": [40, 23]}
+DIM map_sizes AS MAP = {"map_vale": [96, 72], "map_rooms": [80, 48], "map_fight_vale": [40, 23], "map_fight_cellar": [40, 23], "map_wood_sample": [48, 32]}
 FOR EACH form$ IN MAP.KEYS(map_sizes)
     DIM m AS MAP = ReadJson(form$)
     maps{form$} = m
@@ -116,7 +118,7 @@ FOR EACH form$ IN MAP.KEYS(map_sizes)
     Tell(form$ + ": the editor loses nothing", lost)
     walls_of{form$} = EVAL("WallGrid(first_doc)")
     DIM seen_names AS ARRAY = SELECT(LAMBDA l -> l{"name"}, m{"layers"})
-    Tell(form$ + ": the layers", IIF(JOIN(seen_names, " ") = JOIN(layer_names, " "), [], seen_names))
+    Tell(form$ + ": the layers", IIF(REPLACE$(JOIN(seen_names, " "), " roof pieces", " roof") = JOIN(layer_names, " "), [], seen_names))
     DIM last AS INTEGER = high
     DIM wrong AS ARRAY = []
     DIM layer AS MAP
@@ -133,9 +135,9 @@ FOR EACH form$ IN MAP.KEYS(map_sizes)
     Tell(form$ + ": tiles that exist", wrong)
     wrong = []
     FOR EACH layer IN m{"layers"}
-        IF FIND_IN_ARRAY(["ground", "detail", "things", "solid"], layer{"name"}) < 0 ANDALSO MAX(FLATTEN(moving[layer{"data"}])) > 0 THEN PUSH(wrong, layer{"name"})
-        IF layer{"above"} <> (layer{"name"} = "above" ORELSE layer{"name"} = "roof") THEN PUSH(wrong, layer{"name"} + " above")
-        IF (layer{"name"} = "solid" ANDALSO layer{"alpha"} <> 0) ORELSE (layer{"name"} = "shade" ANDALSO layer{"alpha"} <> 110) THEN PUSH(wrong, layer{"name"} + " alpha")
+        IF FIND_IN_ARRAY(["ground", "detail", "things", "solid", "pieces"], layer{"name"}) < 0 ANDALSO MAX(FLATTEN(moving[layer{"data"}])) > 0 THEN PUSH(wrong, layer{"name"})
+        IF layer{"above"} <> (layer{"name"} = "above" ORELSE layer{"name"} = "roof" ORELSE layer{"name"} = "pieces") THEN PUSH(wrong, layer{"name"} + " above")
+        IF ((layer{"name"} = "solid" ORELSE layer{"name"} = "pieces") ANDALSO layer{"alpha"} <> 0) ORELSE (layer{"name"} = "shade" ANDALSO layer{"alpha"} <> 110) THEN PUSH(wrong, layer{"name"} + " alpha")
     NEXT
     Tell(form$ + ": how the layers show, moving tiles only below", wrong)
 NEXT
@@ -467,6 +469,101 @@ FOR n = 1 TO 3
     IF NOT CanBring(by_name{"map_rooms"}{"push" + STR$(n)}, by_name{"map_rooms"}{"plate" + STR$(n)}) THEN PUSH(stay, "push" + STR$(n))
 NEXT n
 Tell("every crate can be pushed to its plate", stay)
+' ---- the wood ----
+
+DIM wood_maps AS ARRAY = ["map_wood_sample"]
+DIM light_colors AS ARRAY = MAP.KEYS(ReadJson("data_world"){"lights"})
+FOR EACH form$ IN wood_maps
+    DIM wood AS MAP = maps{form$}
+    DIM wood_walls AS ARRAY = walls_of{form$}
+    DIM by_layer AS MAP = {}
+    FOR EACH layer IN wood{"layers"}
+        by_layer{layer{"name"}} = layer{"data"}
+    NEXT
+    Tell(form$ + " has ground everywhere", IIF(MIN(FLATTEN(by_layer{"ground"})) > 0, [], ["holes"]))
+    ' every cell of the roof has a number and every number a roof
+    DIM parts AS ARRAY = by_layer{"pieces"}
+    Tell(form$ + ": pieces and roof cover the same cells", IIF(SUM(FLATTEN(ABS(IIF(parts > 0, 1, 0) - IIF(by_layer{"roof"} > 0, 1, 0)))) = 0, [], ["they differ"]))
+    DIM too_large AS ARRAY = []
+    DIM no_piece AS INTEGER
+    FOR no_piece = 1 TO MAX(FLATTEN(parts))
+        DIM inside AS ARRAY = IIF(parts = no_piece, 1, 0)
+        DIM in_rows AS ARRAY = FILTER(LAMBDA USE(inside) v -> MAX(inside[v]) > 0, IOTA(LEN(inside), 0))
+        IF LEN(in_rows) > 0 THEN
+            DIM turned AS ARRAY = TRANSPOSE(inside)
+            DIM in_cols AS ARRAY = FILTER(LAMBDA USE(turned) v -> MAX(turned[v]) > 0, IOTA(LEN(turned), 0))
+            IF MAX(in_rows) - MIN(in_rows) > 11 ORELSE MAX(in_cols) - MIN(in_cols) > 11 THEN PUSH(too_large, no_piece)
+        ENDIF
+    NEXT no_piece
+    Tell(form$ + ": no piece larger than 12 x 12 cells", too_large)
+    ' crowns and large caps are the stamps of five rows and more
+    DIM of_crown AS ARRAY = ZEROS(5000)
+    FOR EACH one IN ReadJson(REPLACE$(wood{"tileset"}, ".png", "")){"stamps"}
+        IF one{"rows"} > 4 THEN
+            FOR EACH t IN one{"tiles"}
+                IF t > 0 THEN of_crown[t] = 1
+            NEXT
+        ENDIF
+    NEXT
+    DIM stuck AS ARRAY = []
+    FOR rr = 0 TO wood{"rows"} - 1
+        FOR cc = 0 TO wood{"cols"} - 1
+            IF of_crown[by_layer{"above"}[rr][cc]] = 1 ANDALSO wood_walls[rr][cc] = 0 THEN PUSH(stuck, STR$(cc) + "," + STR$(rr))
+        NEXT cc
+    NEXT rr
+    Tell(form$ + ": no crown over a way that cannot fade", stuck)
+    Arrive(form$, by_name{form$}{"start"})
+    DIM apart AS ARRAY = []
+    DIM poor AS ARRAY = []
+    DIM lamps AS ARRAY = []
+    FOR EACH o IN wood{"objects"}
+        DIM about AS MAP = o{"props"}
+        FOR EACH name$ IN needs{about{"type"}} ?? []
+            IF NOT MAP.EXISTS(about, name$) THEN PUSH(poor, o{"name"} + " has no " + name$)
+        NEXT
+        IF MAP.EXISTS(limits, about{"type"}) THEN
+            IF NearestTo(form$, o) > limits{about{"type"}} THEN PUSH(apart, o{"name"})
+        ENDIF
+        IF about{"type"} = "light" THEN
+            PUSH(lamps, [o{"x"}, o{"y"}, about{"size"} * 0.8, IIF(about{"color"} = "moon", 0, 1)])
+            IF FIND_IN_ARRAY(light_colors, about{"color"}) < 0 THEN PUSH(poor, o{"name"} + " color")
+            FOR EACH name$ IN ["flicker", "night", "breathe"]
+                IF FIND_IN_ARRAY([0, 1], about{name$} ?? 0) < 0 THEN PUSH(poor, o{"name"} + " " + name$)
+            NEXT
+        ENDIF
+    NEXT
+    Tell(form$ + ": a way leads from the start to everything", apart)
+    Tell(form$ + ": values that exist", poor)
+    ' what glows has a light of its own near it; the moon does not count
+    DIM shining AS ARRAY = ZEROS(5000)
+    FOR EACH one IN ReadJson(REPLACE$(wood{"tileset"}, ".png", "")){"stamps"}
+        IF INSTR(LCASE$(one{"name"}), "glow") >= 0 ORELSE FIND_IN_ARRAY(["House cap", "Moon cap", "Bell caps", "Moon lilies", "Night bells", "Lantern post"], one{"name"}) >= 0 THEN
+            FOR EACH t IN one{"tiles"}
+                IF t > 0 THEN shining[t] = 1
+            NEXT
+        ENDIF
+    NEXT
+    DIM unlit AS ARRAY = []
+    FOR EACH part$ IN ["detail", "things", "roof"]
+        FOR rr = 0 TO wood{"rows"} - 1
+            FOR cc = 0 TO wood{"cols"} - 1
+                IF shining[by_layer{part$}[rr][cc]] = 1 THEN
+                    IF LEN(FILTER(LAMBDA USE(rr, cc) q -> q[3] = 1 ANDALSO SQR((q[0] - cc * 16 - 8) ^ 2 + (q[1] - rr * 16 - 8) ^ 2) <= q[2], lamps)) = 0 THEN PUSH(unlit, STR$(cc) + "," + STR$(rr))
+                ENDIF
+            NEXT cc
+        NEXT rr
+    NEXT
+    Tell(form$ + ": a light at everything that glows", unlit)
+    DIM most AS INTEGER = 0
+    FOR rr = 0 TO wood{"rows"} - 23
+        FOR cc = 0 TO wood{"cols"} - 40
+            most = MAX([most, LEN(FILTER(LAMBDA USE(rr, cc) q -> q[0] > cc * 16 - q[2] ANDALSO q[0] < cc * 16 + 640 + q[2] ANDALSO q[1] > rr * 16 - q[2] ANDALSO q[1] < rr * 16 + 368 + q[2], lamps))])
+        NEXT cc
+    NEXT rr
+    Tell(form$ + ": at most 24 lights in any view", IIF(most <= 24, [], [most]))
+    PRINT "cells to walk on in "; form$; ": "; SUM(FLATTEN(reached{form$})); " of "; SUM(FLATTEN(IIF(wood_walls = 0, 1, 0))); " free ones, "; most; " lights in a view at most"
+NEXT
+
 DIM free_cells AS INTEGER = SUM(FLATTEN(IIF(walls_of{"map_vale"} = 0, 1, 0)))
 DIM walked AS INTEGER = SUM(FLATTEN(reached{"map_vale"}))
 PRINT "cells to walk on in map_vale: "; walked; " of "; free_cells; " free ones"
