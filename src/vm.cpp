@@ -1589,7 +1589,9 @@ void VM::run() {
                         }
                         case OpCode::IDIV:
                             if (y == 0) { int eln = cf.chunk->line_at(trace_ip); throw jdError(ErrCode::DIVISION_BY_ZERO, "Division by zero", eln); }
-                            r = jdb_num::int_div(x, y); break; // truncates toward zero
+                            // Truncates toward zero; the smallest integer by -1 has no 64-bit answer.
+                            overflow = (x == INT64_MIN && y == -1);
+                            r = jdb_num::int_div(x, y); break;
                         case OpCode::MOD_OP:
                             if (y == 0) { int eln = cf.chunk->line_at(trace_ip); throw jdError(ErrCode::DIVISION_BY_ZERO, "Division by zero", eln); }
                             r = jdb_num::int_mod(x, y); break;
@@ -1606,6 +1608,7 @@ void VM::run() {
                             case OpCode::ADD: dr = dx + dy; break;
                             case OpCode::SUB: dr = dx - dy; break;
                             case OpCode::MUL: dr = dx * dy; break;
+                            case OpCode::IDIV: dr = -dx; break;
                             default:          dr = 0; break;
                         }
                         fa.type = ValueType::FLOAT64;
@@ -3444,6 +3447,7 @@ Value VM::arithmetic(const Value& a, const Value& b, OpCode op) {
             }
             case OpCode::IDIV:
                 if (ib == 0) throw jdError(ErrCode::DIVISION_BY_ZERO, "Division by zero");
+                overflow = (ia == INT64_MIN && ib == -1);
                 result = jdb_num::int_div(ia, ib); break;
             case OpCode::MOD_OP:
                 if (ib == 0) throw jdError(ErrCode::DIVISION_BY_ZERO, "Division by zero");
@@ -3456,6 +3460,7 @@ Value VM::arithmetic(const Value& a, const Value& b, OpCode op) {
                 case OpCode::ADD: dr = da + db; break;
                 case OpCode::SUB: dr = da - db; break;
                 case OpCode::MUL: dr = da * db; break;
+                case OpCode::IDIV: dr = -da; break;
                 default:          dr = 0; break;
             }
             return Value::make_f64(dr);

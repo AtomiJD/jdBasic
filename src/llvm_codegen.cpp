@@ -22133,6 +22133,17 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
                 LLVMValueRef safe = LLVMBuildSelect(builder, minus1, LLVMConstInt(i64_type, 1, 0), rhs.val, "div_rhs");
                 if (expr.op == TokenType::MOD)
                     return { LLVMBuildSRem(builder, lhs.val, safe, "mod"), JD_TAG_I64 };
+                // Two whole numbers: the smallest integer by -1 has no 64-bit
+                // quotient and raises "Integer overflow".
+                if (expr.op == TokenType::BACKSLASH &&
+                    (lhs.tag == JD_TAG_I64 || lhs.tag == JD_TAG_BOOL) &&
+                    (rhs.tag == JD_TAG_I64 || rhs.tag == JD_TAG_BOOL)) {
+                    LLVMValueRef is_min = LLVMBuildICmp(builder, LLVMIntEQ, lhs.val,
+                        LLVMConstInt(i64_type, 0x8000000000000000ULL, 0), "div_min");
+                    LLVMValueRef ovf = LLVMBuildAnd(builder, minus1, is_min, "div_ovf");
+                    if (!(LLVMIsAConstantInt(ovf) && LLVMConstIntGetZExtValue(ovf) == 0))
+                        emit_int_overflow_raise(ovf);
+                }
                 LLVMValueRef q = LLVMBuildSDiv(builder, lhs.val, safe, "div");
                 LLVMValueRef neg = LLVMBuildSub(builder, LLVMConstInt(i64_type, 0, 0), lhs.val, "div_neg");
                 return { LLVMBuildSelect(builder, minus1, neg, q, "div_q"), JD_TAG_I64 };

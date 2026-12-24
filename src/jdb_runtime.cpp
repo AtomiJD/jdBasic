@@ -3569,7 +3569,10 @@ static inline double scalar_op(double a, double b, int op) {
             if (frac_divisor(b)) return (double)to_i64(a / b);
             int64_t bi = to_i64(b);
             if (bi == 0) return 0;
-            return (double)jdb_num::int_div(to_i64(a), bi);
+            int64_t ai = to_i64(a);
+            // A cell is a double: the smallest integer by -1 answers 2^63.
+            if (ai == INT64_MIN && bi == -1) return 9223372036854775808.0;
+            return (double)jdb_num::int_div(ai, bi);
         }
         default: return 0;
     }
@@ -8202,6 +8205,11 @@ int64_t jdb_dyn_arith(int64_t a, int32_t ta, int64_t b, int32_t tb,
                 return jdb_num::int_mod(a, b);
             default:
                 if (b == 0) { jdb_err_set("Division by zero", 1); return 0; }
+                // The smallest integer by -1 spills to the DOUBLE 2^63, as + - * do.
+                if (a == INT64_MIN && b == -1) {
+                    if (out_tag) *out_tag = JD_TAG_F64;
+                    union { double d; int64_t i; } q; q.d = 9223372036854775808.0; return q.i;
+                }
                 return jdb_num::int_div(a, b);
         }
     }
