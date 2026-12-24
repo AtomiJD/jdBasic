@@ -531,18 +531,21 @@ SUB MapPage()
     DIM y = 180 - ph * times / 2
     BUNNY_CORE.PANEL("paper", x - 10, y - 10, pw * times + 20, ph * times + 20)
     GFX.DRAWIMAGE_REGION(pic[0], box[0], box[1], pw, ph, INT(x), INT(y), INT(pw * times), INT(ph * times))
-    ' Places are named once the player has been near them.
+    ' Places are named once the player has been near them. Where the story goes
+    ' on is named at once, with a sign that hops.
     DIM mark = NONE
     FOR EACH mark IN BUNNY_WORLD.MAPDATA(){"marks"} ?? []
         DIM o = BUNNY_WORLD.MAPOBJECT(mark[0])
         IF NOT ISNONE(o) THEN
             IF ABS(o{"x"} - BUNNY_WORLD.PLAYER{"x"}) + ABS(o{"y"} - BUNNY_WORLD.PLAYER{"y"}) < 220 THEN BUNNY_RULES.S{"flags"}{"near_" + mark[0]} = 1
-            IF (BUNNY_RULES.S{"flags"}{"near_" + mark[0]} ?? 0) = 1 ORELSE (BUNNY_RULES.S{"flags"}{mark[2]} ?? 0) >= 1 THEN
+            DIM is_goal = LEN(mark) > 3 ANDALSO BUNNY_RULES.HOLDS(mark[3])
+            IF is_goal ORELSE (BUNNY_RULES.S{"flags"}{"near_" + mark[0]} ?? 0) = 1 ORELSE (BUNNY_RULES.S{"flags"}{mark[2]} ?? 0) >= 1 THEN
                 DIM mx = x + (o{"x"} - box[0]) * times
                 DIM my = y + (o{"y"} - box[1]) * times
                 DIM wide = BUNNY_CORE.WIDTHOF(T$(mark[1]))
                 BUNNY_CORE.GLASS(INT(mx - wide / 2) - 3, INT(my) + 3, wide + 6, 12, [30, 22, 46], 170)
-                BUNNY_CORE.SAYMID(mx, my + 5, T$(mark[1]), BUNNY_CORE.COLOR_OF("text"))
+                BUNNY_CORE.SAYMID(mx, my + 5, T$(mark[1]), BUNNY_CORE.COLOR_OF(IIF(is_goal, "gold", "text")))
+                IF is_goal THEN BUNNY_CORE.ICON("icon_ui", "quest", mx - 8, IIF(my - 20 < y, my + 17, my - 19) + ABS(SIN(BUNNY_CORE.NOW_MS / 260)) * 4)
             ENDIF
         ENDIF
     NEXT mark

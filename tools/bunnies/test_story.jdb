@@ -162,6 +162,8 @@ ENDSUB
 SUB PlayWood()
     DIM h = NONE
     DIM n = 0
+    Visit("way_square")
+    Check("the signpost tells the way to the wood", Holds("flag.read_way"))
     ' An evening with wisps and morels on the way.
     DIM did = BUNNY_RULES.EFFECT("xp 260")
     did = BUNNY_RULES.EFFECT("coins 60")

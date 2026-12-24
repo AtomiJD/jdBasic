@@ -123,6 +123,17 @@ FOR EACH one IN MAP.VALUES(Read("data_world"){"maps"})
         IF NOT MAP.EXISTS(scenes, one{"doors"}{k$}{"scene"}) THEN PUSH(bad_steps, "door " + k$)
     NEXT k$
 NEXT one
+DIM fights = Read("data_battle")
+DIM ui_clips = SELECT(LAMBDA c -> c{"name"}, Read("icon_ui"){"clips"})
+Check("every word of the battle menu has a text and an icon", FILTER(LAMBDA w$ -> NOT MAP.EXISTS(de, "fight." + w$) ORELSE FIND_IN_ARRAY(ui_clips, fights{"menu_icons"}{w$}) < 0, MAP.KEYS(fights{"menu_icons"})))
+DIM silent = []
+FOR EACH one IN MAP.VALUES(fights{"bosses"})
+    DIM ph = NONE
+    FOR EACH ph IN MAP.VALUES(one{"phases"} ?? {})
+        IF (ph{"muddle"} ?? 0) = 1 ANDALSO NOT MAP.EXISTS(de, ph{"tell"} ?? "") THEN PUSH(silent, one{"song"})
+    NEXT ph
+NEXT one
+Check("a phase that swaps the words says so", silent)
 Check("German has what English has", FILTER(LAMBDA id$ -> NOT MAP.EXISTS(de, id$), MAP.KEYS(en)))
 Check("English has what German has", FILTER(LAMBDA id$ -> NOT MAP.EXISTS(en, id$), MAP.KEYS(de)))
 Check("every text is there", FILTER(LAMBDA id$ -> NOT MAP.EXISTS(en, id$), UNIQUE(needed)))

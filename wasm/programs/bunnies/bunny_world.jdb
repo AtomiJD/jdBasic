@@ -1946,6 +1946,16 @@ DIM near_water = FALSE
 DIM roof_under = -1              ' the crown the player stands under, from 1
 DIM roof_until = 0
 DIM near_actors = NONE
+DIM near_calls = []              ' things in the view that ask to be read
+
+' A thing that has news shows a sign over it until its condition ends.
+SUB DrawCalls(cam_x, cam_y)
+    DIM o = NONE
+    IF FROZEN THEN EXITSUB
+    FOR EACH o IN near_calls
+        BUNNY_CORE.ICON("icon_emotes", "alert", o{"x"} + (o{"w"} ?? 0) / 2 - 8 - cam_x, o{"y"} - 66 - cam_y - ABS(SIN(BUNNY_CORE.NOW_MS / 300)) * 5)
+    NEXT o
+ENDSUB
 
 ' The figures that count now. In a scene anybody may be called from far away.
 FUNC Around()
@@ -1962,6 +1972,12 @@ SUB LookAround(cam_x, cam_y)
         roofs[k][5] = IIF(roofs[k][1] < cam_x + VIEW_W ANDALSO roofs[k][1] + roofs[k][3] > cam_x ANDALSO roofs[k][2] < cam_y + VIEW_H ANDALSO roofs[k][2] + roofs[k][4] > cam_y, roofs[k][5], 255)
     NEXT k
     near_actors = FILTER(LAMBDA USE(cam_x, cam_y) q -> q{"kind"} = "hero" ORELSE (q{"follows"} ?? FALSE) ORELSE (ABS(q{"x"} - cam_x - 320) < 560 ANDALSO ABS(q{"y"} - cam_y - 180) < 420), ACTORS)
+    near_calls = []
+    DIM call_ = NONE
+    FOR EACH call_ IN here{"calls"} ?? []
+        DIM o = MAPOBJECT(call_[0])
+        IF NOT ISNONE(o) ANDALSO ABS(o{"x"} - cam_x - 320) < 380 ANDALSO ABS(o{"y"} - cam_y - 180) < 280 ANDALSO BUNNY_RULES.HOLDS(call_[1]) THEN PUSH(near_calls, o)
+    NEXT call_
     near_roofs = []
     FOR k = 0 TO LEN(roofs) - 1
         DIM r = roofs[k]
@@ -2208,6 +2224,7 @@ EXPORT SUB DRAW()
     DrawShadow(cam_x, cam_y)
     DrawAir(cam_x, cam_y)
     DrawLight(cam_x, cam_y)
+    DrawCalls(cam_x, cam_y)
     Surround(cam_x, cam_y)
 ENDSUB
 

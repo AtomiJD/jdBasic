@@ -193,12 +193,12 @@ EXPORT SUB SAYTEXT(who$, mood$, text$)
 ENDSUB
 
 ' A list to choose from; answers the number, -1 for back.
-EXPORT FUNC CHOOSE(items, x, y, wide, start = 0, can_leave = TRUE)
+EXPORT FUNC CHOOSE(items, x, y, wide, start = 0, can_leave = TRUE, icons = FALSE)
     DIM at = start
     DO
         BEGINFRAME
         at = MOVEDCHOICE(at, LEN(items))
-        DIM clicked = DRAWLIST(items, x, y, wide, at)
+        DIM clicked = DRAWLIST(items, x, y, wide, at, icons)
         IF clicked >= 0 THEN at = clicked
         IF clicked >= 0 ORELSE BUNNY_CORE.HIT("ok") THEN
             BUNNY_SOUND.SFX("ok", 0.5, 0.6)
@@ -224,8 +224,9 @@ EXPORT FUNC MOVEDCHOICE(at, n, before$ = "up", after$ = "down")
     RETURN (out + n) MOD n
 ENDFUNC
 
-' Draws a list in a window; answers the entry that was clicked, or -1.
-EXPORT FUNC DRAWLIST(items, x, y, wide, at)
+' Draws a list in a window; answers the entry that was clicked, or -1. With
+' icons every entry has its picture from icon_ui before the text.
+EXPORT FUNC DRAWLIST(items, x, y, wide, at, icons = FALSE)
     DIM k = 0
     DIM out = -1
     DIM c = BUNNY_CORE.CLICKED
@@ -236,7 +237,8 @@ EXPORT FUNC DRAWLIST(items, x, y, wide, at)
             BUNNY_CORE.GLASS(x + 8, row_y, wide - 16, 16, BUNNY_CORE.COLOR_OF("gold"), 110)
             BUNNY_CORE.ICON("icon_ui", "cursor", x + 4 + INT(BUNNY_CORE.NOW_MS / 220) MOD 2, row_y)
         ENDIF
-        BUNNY_CORE.SAY(x + 24, row_y + 2, items[k], Ink())
+        IF ISARR(icons) THEN BUNNY_CORE.ICON("icon_ui", icons[k], x + 22, row_y)
+        BUNNY_CORE.SAY(x + IIF(ISARR(icons), 42, 24), row_y + 2, items[k], Ink())
         IF NOT ISNONE(c) THEN
             IF c[0] > x ANDALSO c[0] < x + wide ANDALSO c[1] >= row_y ANDALSO c[1] < row_y + 17 THEN out = k
         ENDIF

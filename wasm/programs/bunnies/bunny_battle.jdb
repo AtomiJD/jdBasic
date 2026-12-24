@@ -520,6 +520,14 @@ SUB ShowEvents(events)
                 SetClip(e{"to"}, "special")
                 Pause(700)
                 looks[e{"to"}]{"clip"} = ""
+                DIM ph = PhaseOf()
+                IF NOT ISNONE(ph) THEN
+                    IF MAP.EXISTS(ph, "tell") THEN
+                        head$ = BUNNY_CORE.T$(ph{"tell"})
+                        Pause(2200)
+                        head$ = ""
+                    ENDIF
+                ENDIF
             CASE "comes"
                 DIM free = B{"calls"}[(e{"to"}) MOD LEN(B{"calls"})]
                 PUSH(looks, NewLook(fight{"units"}[e{"to"}], free, TRUE))
@@ -712,12 +720,18 @@ FUNC ChooseAct(k)
         IF LEN(spare) > 0 THEN PUSH(kinds, "spare")
         PUSH(kinds, "flee")
         DIM words = SELECT(LAMBDA q$ -> BUNNY_CORE.T$("fight." + q$), kinds)
-        ' Whispers can swap the words of the menu; the places stay.
+        DIM signs = SELECT(LAMBDA q$ -> B{"menu_icons"}{q$}, kinds)
+        ' Whispers can swap the words of the menu; places and icons stay, and
+        ' the line at the top says so.
         DIM ph = PhaseOf()
         IF NOT ISNONE(ph) THEN
-            IF (ph{"muddle"} ?? 0) = 1 THEN words = ROTATE(words, [1 + fight{"round"} MOD (LEN(words) - 1)])
+            IF (ph{"muddle"} ?? 0) = 1 THEN
+                words = SELECT(LAMBDA q$ -> "*" + q$ + "*", ROTATE(words, [1 + fight{"round"} MOD (LEN(words) - 1)]))
+                head$ = BUNNY_CORE.T$(ph{"tell"})
+            ENDIF
         ENDIF
-        at = BUNNY_PLAY.CHOOSE(words, 12, 350 - LEN(kinds) * 17 - 20, 120, MIN([at, LEN(kinds) - 1]), FALSE)
+        at = BUNNY_PLAY.CHOOSE(words, 12, 350 - LEN(kinds) * 17 - 20, 126, MIN([at, LEN(kinds) - 1]), FALSE, signs)
+        head$ = ""
         IF BUNNY_CORE.QUIT_ASKED THEN RETURN {"do": "guard"}
         DIM to_k = -1
         SWITCH kinds[at]

@@ -101,6 +101,12 @@
  {"when":"flag.home_@","do":["emote @ heart"]},
  {"when":"quest.chicks=none","do":["tell chick.wild"]},
  {"do":["emote @ heart","sound voice_chick","follow @"]}],
+"way_square":[
+ {"when":"flag.vale_saved","do":["sound page","tell sign.to_wood","flag read_way"]},
+ {"do":["sound page","tell sign.square"]}],
+"way_west":[
+ {"when":"flag.vale_saved","do":["sound page","tell sign.to_wood","flag read_way"]},
+ {"do":["sound page","tell sign.square"]}],
 "scarecrow":[
  {"when":"flag.scarecrow","do":["tell scare.4"]},
  {"do":["quest song","tell scare.1","ask scare.play>play scare.leave>leave",":leave","end",":play","game song scarecrow","if !flag.scarecrow then tell scare.2","if !flag.scarecrow then end","clip @ on","jingle j_find","tell scare.3"]}]}

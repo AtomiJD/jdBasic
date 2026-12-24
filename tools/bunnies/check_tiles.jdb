@@ -525,6 +525,7 @@ Tell("map_wood: every picture that a rule shows fits its place", SELECT(LAMBDA q
 ' A find that is its own picture vanishes when it is taken: a swap at its place
 ' shows it, and no tile below shows it as well.
 DIM lost_finds AS ARRAY = []
+DIM hidden_finds AS ARRAY = []
 DIM find_name$ AS STRING
 FOR EACH find_name$ IN Words("letter1 letter2 letter3 letter4 letter5 soup1 soup2 soup3")
     DIM find_at AS MAP = by_name{"map_wood"}{find_name$}
@@ -536,10 +537,12 @@ FOR EACH find_name$ IN Words("letter1 letter2 letter3 letter4 letter5 soup1 soup
         DIM below AS MAP
         FOR EACH below IN maps{"map_wood"}{"layers"}
             IF below{"data"}[INT(find_at{"y"} / 16)][INT(find_at{"x"} / 16)] = its_tile THEN PUSH(lost_finds, find_name$ + " also in " + below{"name"})
+            IF FIND_IN_ARRAY(["above", "roof"], below{"name"}) >= 0 ANDALSO below{"data"}[INT(find_at{"y"} / 16)][INT(find_at{"x"} / 16)] > 0 THEN PUSH(hidden_finds, find_name$ + " under " + below{"name"})
         NEXT
     ENDIF
 NEXT
 Tell("map_wood: letters and soup mushrooms vanish when they are taken", lost_finds)
+Tell("map_wood: nothing covers a letter or a soup mushroom", hidden_finds)
 DIM no_find AS ARRAY = FILTER(LAMBDA USE(by_name) q -> LEFT$(q{"props"}{"when"}, 16) = "!taken.map_wood/" ANDALSO NOT MAP.EXISTS(by_name{"map_wood"}, MID$(q{"props"}{"when"}, 16)), OfKind("map_wood", "swap"))
 no_find = APPEND(no_find, FILTER(LAMBDA USE(by_name) q -> LEFT$(q{"props"}{"when"}, 16) = "!taken.map_wood/" ANDALSO (by_name{"map_wood"}{MID$(q{"props"}{"when"}, 16)} ?? q){"x"} <> q{"x"}, OfKind("map_wood", "swap")))
 Tell("map_wood: every picture of a find lies at its find", SELECT(LAMBDA q -> q{"name"}, no_find))
