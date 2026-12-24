@@ -1,0 +1,300 @@
+' TEXGEN against an image API of this process: what a request holds, that a
+' picture is paid for once, the ledger and both budgets, what a refusal, a
+' broken answer and a silent server leave behind, that the key reaches no
+' error, file or answer, and with OPENGL the pictures of a surface.
+
+IMPORT TESTKIT, IMG, ASSETLIB, TEXGEN
+
+DIM work$ AS STRING = MKTEMP$("jdbtexgen")
+MKDIR work$
+DIM nl$ AS STRING = CHR$(10)
+DIM secret$ AS STRING = "sk-selftest-0123456789abcdef"
+DIM old_key$ AS STRING = GETENV$("OPENAI_API_KEY")
+SETENV "OPENAI_API_KEY", ""
+DIM errors$ AS STRING = ""
+
+' A picture of 16 x 16 with a gradient.
+FUNC SmallPng$()
+    DIM cells AS ARRAY = []
+    DIM x AS INTEGER = 0
+    DIM y AS INTEGER = 0
+    FOR y = 0 TO 15
+        FOR x = 0 TO 15
+            cells = APPEND(cells, [x * 16, y * 16, 128])
+        NEXT x
+    NEXT y
+    RETURN IMG.ENCODE$(IMG.FROMPIXELS(16, 16, 3, FLATTEN(cells)))
+ENDFUNC
+
+' The same picture with a text chunk of n bytes before its end.
+FUNC FatPng$(png$, n AS INTEGER)
+    DIM filler$ AS STRING = "tEXt" + "Comment" + CHR$(0) + REPEAT$("jdBasic ", INT(n / 8))
+    DIM chunk$ AS STRING = PACK$(">I", LEN(filler$) - 4) + filler$ + PACK$(">I", CODEC.CRC32(filler$))
+    RETURN LEFT$(png$, LEN(png$) - 12) + chunk$ + RIGHT$(png$, 12)
+ENDFUNC
+
+DIM small$ AS STRING = SmallPng$()
+DIM big$ AS STRING = FatPng$(small$, 3000000)
+
+DIM hits AS INTEGER = 0
+DIM asked AS MAP = {}
+DIM bearer$ AS STRING = ""
+DIM mode$ AS STRING = "small"
+
+FUNC HANDLE_IMAGES(request AS MAP) AS MAP
+    hits = hits + 1
+    asked = JSON.PARSE(request{"body"})
+    bearer$ = ""
+    DIM names AS ARRAY = MAP.KEYS(request{"headers"})
+    DIM i AS INTEGER = 0
+    FOR i = 0 TO LEN(names) - 1
+        IF LCASE$(names[i]) = "authorization" THEN bearer$ = request{"headers"}{names[i]}
+    NEXT i
+    IF mode$ = "denied" THEN RETURN {"__http_status": 401, "__http_body": JSON.STRINGIFY$({"error": {"type": "invalid_request_error", "code": "invalid_api_key", "message": "Incorrect API key provided: " + secret$}})}
+    IF mode$ = "blocked" THEN RETURN {"__http_status": 400, "__http_body": JSON.STRINGIFY$({"error": {"type": "image_generation_user_error", "code": "moderation_blocked", "message": "no"}})}
+    IF mode$ = "down" THEN RETURN {"__http_status": 503, "__http_body": "<html>" + secret$ + "</html>"}
+    IF mode$ = "empty" THEN RETURN {"data": []}
+    IF mode$ = "slow" THEN SLEEP 2500
+    DIM bytes$ AS STRING = small$
+    IF mode$ = "big" THEN bytes$ = big$
+    IF mode$ = "cut" THEN bytes$ = LEFT$(small$, LEN(small$) - 6)
+    RETURN {"created": 1, "data": [{"b64_json": CODEC.BASE64_ENCODE$(bytes$)}], "usage": {"input_tokens": 100, "output_tokens": 1000, "total_tokens": 1100}}
+ENDFUNC
+
+FUNC NewErr$(folder$, options AS VARIANT)
+    DIM msg$ AS STRING = ""
+    TRY
+        DIM g AS MAP = TEXGEN.NEW(folder$, options)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    errors$ = errors$ + msg$ + CHR$(10)
+    RETURN msg$
+ENDFUNC
+
+FUNC PictureErr$(gen AS MAP, asset$, prompt$, options AS VARIANT)
+    DIM msg$ AS STRING = ""
+    TRY
+        DIM got AS MAP = TEXGEN.PICTURE(gen, asset$, prompt$, options)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    errors$ = errors$ + msg$ + CHR$(10)
+    RETURN msg$
+ENDFUNC
+
+FUNC SpentErr$(gen AS MAP)
+    DIM msg$ AS STRING = ""
+    TRY
+        DIM got AS MAP = TEXGEN.SPENT(gen)
+    CATCH
+        msg$ = ERRMSG$
+    ENDTRY
+    RETURN msg$
+ENDFUNC
+
+FUNC Holds(text$, part$) AS BOOLEAN
+    RETURN INSTR(text$, part$) >= 0
+ENDFUNC
+
+TESTKIT.SUITE("options")
+TESTKIT.ISTRUE(Holds(NewErr$(work$ + "/o", {"colour": 1}), "TEXGEN.NEW: there is no option"), "an unknown option")
+TESTKIT.ISTRUE(Holds(NewErr$(work$ + "/o", {"size": "640x480"}), "the size"), "an unknown size")
+TESTKIT.ISTRUE(Holds(NewErr$(work$ + "/o", {"quality": "best"}), "the quality"), "an unknown quality")
+TESTKIT.ISTRUE(Holds(NewErr$(work$ + "/o", {"budget": -1}), "must be from 0"), "a budget below zero")
+TESTKIT.ISTRUE(Holds(NewErr$(work$ + "/o", {"budget": "2"}), "must be a number"), "a budget that is text")
+TESTKIT.ISTRUE(Holds(NewErr$(work$ + "/o", {"base": "http://example.com/v1"}), "https://"), "no plain http to another machine")
+TESTKIT.ISTRUE(Holds(NewErr$(work$ + "/o", {"base": "http://127.0.0.1:1@example.com"}), "https://"), "nor behind a user name")
+TESTKIT.ISTRUE(Holds(NewErr$("", 0), "the folder is empty"), "a folder is needed")
+TESTKIT.ISFALSE(FILE.EXISTS(work$ + "/o"), "a refused call makes no folder")
+
+TESTKIT.SUITE("the plan")
+DIM home$ AS STRING = work$ + "/assets"
+DIM gen AS MAP = TEXGEN.NEW(home$, {"style": "  Muted colours. "})
+DIM p AS MAP = TEXGEN.PLAN(gen, "picture", " a red door ")
+TESTKIT.EQ(p{"prompt"}, "Muted colours." + nl$ + "a red door", "style and prompt, trimmed")
+TESTKIT.EQ(p{"request"}{"model"}, "gpt-image-2.6-flare", "the model")
+TESTKIT.EQ(p{"request"}{"background"}, "opaque", "an opaque picture")
+TESTKIT.ISFALSE(p{"cached"}, "not in the cache")
+TESTKIT.NEAR(p{"usd"}, 0.04347, 0.0002, "the price of a medium picture and its prompt")
+TESTKIT.EQ(TEXGEN.PLAN(gen, "sprite", "a key"){"request"}{"background"}, "transparent", "a sprite is transparent")
+TESTKIT.ISTRUE(Holds(TEXGEN.PLAN(gen, "surface", "rock"){"prompt"}, "straight from above"), "a surface asks for a flat view")
+TESTKIT.EQ(TEXGEN.PLAN(gen, "picture", "a red door"){"key"}, p{"key"}, "the same prompt has the same key")
+TESTKIT.NE(TEXGEN.PLAN(gen, "picture", "a blue door"){"key"}, p{"key"}, "another prompt another one")
+TESTKIT.NE(TEXGEN.PLAN(gen, "picture", "a red door", {"quality": "low"}){"key"}, p{"key"}, "another quality too")
+TESTKIT.NE(TEXGEN.PLAN(gen, "picture", "a red door", {"size": "1536x1024"}){"key"}, p{"key"}, "and another size")
+TESTKIT.ISTRUE(Holds(PictureErr$(gen, "door", "  ", 0), "the prompt is empty"), "an empty prompt")
+TESTKIT.ISTRUE(Holds(PictureErr$(gen, "door", REPEAT$("x", 32001), 0), "32000"), "a prompt that is too long")
+DIM own AS MAP = TEXGEN.NEW(home$, {"model": "other-model"})
+TESTKIT.ISTRUE(Holds(PictureErr$(own, "door", "a red door", 0), "the price of the model"), "a model without a price is refused")
+own = TEXGEN.NEW(home$, {"model": "other-model", "price": 0.5})
+TESTKIT.EQ(TEXGEN.PLAN(own, "picture", "a red door"){"usd"}, 0.5, "unless the caller names one")
+
+TESTKIT.SUITE("a picture from the cache")
+DIM missing$ AS STRING = PictureErr$(gen, "door", "a red door", 0)
+TESTKIT.ISTRUE(Holds(missing$, "the picture is not in the cache and"), "without a key there is no request")
+TESTKIT.EQ(TEXGEN.SPENT(gen){"total"}, 0, "and nothing is booked")
+BINWRITER p{"file"}, small$
+DIM door AS MAP = TEXGEN.PICTURE(gen, "door", "a red door", {"tags": ["wood"], "licence": "own"})
+TESTKIT.ISTRUE(door{"cached"}, "a picture that lies there is taken")
+TESTKIT.EQ(door{"usd"}, 0, "for nothing")
+TESTKIT.EQ(door{"file"}, home$ + "/door.png", "as a file of the folder")
+TESTKIT.ISTRUE(BINREADER$(door{"file"}) = small$, "byte for byte")
+DIM item AS MAP = ASSETLIB.FIND(home$, "door")
+TESTKIT.EQ(item{"origin"}, "generated", "the list says generated")
+TESTKIT.EQ(item{"prompt"}, "Muted colours." + nl$ + "a red door", "with the whole prompt")
+TESTKIT.EQ(item{"source"}, "gpt-image-2.6-flare 1024x1024 medium", "and the model")
+TESTKIT.EQARRAY(item{"tags"}, ["picture", "wood"], "the tags")
+TESTKIT.EQ(item{"licence"}, "own", "the licence")
+
+TESTKIT.SUITE("names that belong to something else")
+DIM put AS MAP = ASSETLIB.PUT(home$, {"name": "crate"})
+TESTKIT.ISTRUE(Holds(PictureErr$(gen, "crate", "a red door", 0), "not a generated picture"), "a model keeps its name")
+TESTKIT.EQ(ASSETLIB.FIND(home$, "crate"){"file"}, "crate.glb", "and its entry")
+BINWRITER home$ + "/mine.png", "hand made"
+TESTKIT.ISTRUE(Holds(PictureErr$(gen, "mine", "a red door", 0), "not in the list"), "a file of the user stays")
+TESTKIT.EQ(BINREADER$(home$ + "/mine.png"), "hand made", "as it was")
+TESTKIT.ISTRUE(Holds(PictureErr$(gen, "../door", "a red door", 0), "the name"), "a name is no path")
+TESTKIT.ISTRUE(Holds(PictureErr$(gen, "door", "a red door", {"pixels": 64}), "there is no option"), "a picture has no option of a surface")
+
+TESTKIT.SUITE("a surface")
+DIM ps AS MAP = TEXGEN.PLAN(gen, "surface", "rock")
+BINWRITER ps{"file"}, small$
+IF OS.FEATURE("OPENGL") THEN
+    DIM rock AS MAP = TEXGEN.SURFACE(gen, "rock", "rock", {"pixels": 32})
+    TESTKIT.EQ(rock{"material"}{"map"}, home$ + "/rock.png", "the colours")
+    DIM slots AS ARRAY = ["map", "normalmap", "roughnessmap"]
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO 2
+        DIM one AS MAP = IMG.READPNG(rock{"material"}{slots[k]})
+        TESTKIT.EQ(IMG.WIDTH(one), 32, slots[k] + " in the size asked for")
+    NEXT k
+    DIM stone AS INTEGER = SCENE.CREATE("standard", rock{"material"})
+    TESTKIT.EQ(SCENE.GET(stone, "normalmap"), home$ + "/rock_normal.png", "a material takes them as they are")
+    DIM first$ AS STRING = BINREADER$(home$ + "/rock_normal.png")
+    rock = TEXGEN.SURFACE(gen, "rock", "rock", {"pixels": 32})
+    TESTKIT.ISTRUE(BINREADER$(home$ + "/rock_normal.png") = first$, "a second time the same bytes")
+ELSE
+    DIM why$ AS STRING = ""
+    TRY
+        DIM none_made AS MAP = TEXGEN.SURFACE(gen, "rock", "rock")
+    CATCH
+        why$ = ERRMSG$
+    ENDTRY
+    TESTKIT.ISTRUE(Holds(why$, "no OPENGL"), "a surface needs OPENGL")
+ENDIF
+
+TESTKIT.SUITE("a ledger that cannot be read")
+DIM torn AS MAP = TEXGEN.NEW(work$ + "/torn")
+TXTWRITER work$ + "/torn/cache/ledger.jsonl", "{" + nl$
+TESTKIT.ISTRUE(Holds(SpentErr$(torn), "line 1 of"), "is an error and not zero")
+
+IF OS.FEATURE("HTTP") THEN
+    HTTP.SERVER.ON_POST("/v1/images/generations", HANDLE_IMAGES@)
+    IF NOT HTTP.SERVER.START(18987) THEN
+        PRINT "could not start the stub server on 18987"
+        END 1
+    ENDIF
+    SETENV "OPENAI_API_KEY", secret$
+    DIM base$ AS STRING = "http://127.0.0.1:18987/v1"
+
+    TESTKIT.SUITE("a request")
+    DIM shop$ AS STRING = work$ + "/shop"
+    DIM live AS MAP = TEXGEN.NEW(shop$, {"base": base$, "budget": 0.2, "daybudget": 0.1})
+    DIM fresh AS MAP = TEXGEN.SPRITE(live, "key", "a golden key")
+    TESTKIT.EQ(hits, 1, "one request")
+    TESTKIT.EQ(bearer$, "Bearer " + secret$, "with the key in its header")
+    TESTKIT.EQ(asked{"model"}, "gpt-image-2.6-flare", "the model")
+    TESTKIT.EQ(asked{"size"}, "1024x1024", "the size")
+    TESTKIT.EQ(asked{"quality"}, "medium", "the quality")
+    TESTKIT.EQ(asked{"background"}, "transparent", "the background")
+    TESTKIT.EQ(asked{"output_format"}, "png", "as PNG")
+    TESTKIT.EQ(asked{"n"}, 1, "one picture")
+    TESTKIT.ISTRUE(STARTSWITH(asked{"prompt"}, "a golden key"), "the prompt")
+    TESTKIT.ISFALSE(fresh{"cached"}, "a new picture")
+    TESTKIT.ISTRUE(fresh{"material"}{"transparent"}, "a sprite is drawn see-through")
+    TESTKIT.NEAR(fresh{"usd"}, 0.0305, 0.0000001, "the cost from the tokens of the answer")
+    TESTKIT.NEAR(TEXGEN.SPENT(live){"total"}, 0.0305, 0.0000001, "is what the ledger says")
+    TESTKIT.NEAR(TEXGEN.SPENT(live){"left"}, 0.0695, 0.0000001, "and the day has the rest")
+
+    TESTKIT.SUITE("the second time")
+    DIM ledger$ AS STRING = BINREADER$(shop$ + "/cache/ledger.jsonl")
+    DIM again AS MAP = TEXGEN.SPRITE(live, "key", "a golden key")
+    DIM other AS MAP = TEXGEN.SPRITE(TEXGEN.NEW(shop$, {"base": base$, "budget": 0}), "key2", "a golden key")
+    TESTKIT.EQ(hits, 1, "no request")
+    TESTKIT.ISTRUE(again{"cached"}, "from the cache")
+    TESTKIT.EQ(other{"usd"}, 0, "also under another name and without a budget")
+    TESTKIT.ISTRUE(BINREADER$(shop$ + "/cache/ledger.jsonl") = ledger$, "the ledger is the same")
+
+    TESTKIT.SUITE("a picture of real size")
+    mode$ = "big"
+    DIM large AS MAP = TEXGEN.PICTURE(live, "large", "a large one")
+    TESTKIT.ISTRUE(BINREADER$(large{"file"}) = big$, "three megabytes arrive as they are")
+
+    TESTKIT.SUITE("the budgets")
+    mode$ = "small"
+    ' 0.061 are gone, a picture may take 0.0435.
+    DIM before AS INTEGER = hits
+    TESTKIT.ISTRUE(Holds(PictureErr$(live, "third", "a third one", 0), "the budget of the day is spent"), "the day")
+    DIM wide AS MAP = TEXGEN.NEW(shop$, {"base": base$, "budget": 0.1, "daybudget": 9})
+    TESTKIT.ISTRUE(Holds(PictureErr$(wide, "third", "a third one", 0), "the budget is spent"), "the whole")
+    TESTKIT.EQ(hits, before, "both before a request")
+    TESTKIT.NEAR(TEXGEN.SPENT(wide){"total"}, 0.061, 0.0000001, "and without an entry")
+    DIM apart AS MAP = TEXGEN.NEW(shop$, {"base": base$, "daybudget": 0.05, "ledger": work$ + "/apart.jsonl"})
+    DIM third AS MAP = TEXGEN.PICTURE(apart, "third", "a third one")
+    TESTKIT.NEAR(TEXGEN.SPENT(apart){"total"}, 0.0305, 0.0000001, "a ledger of its own counts alone")
+    TESTKIT.NEAR(TEXGEN.SPENT(wide){"total"}, 0.061, 0.0000001, "and leaves the other as it is")
+
+    TESTKIT.SUITE("refusals")
+    DIM bad AS MAP = TEXGEN.NEW(work$ + "/bad", {"base": base$, "timeout": 1})
+    mode$ = "denied"
+    DIM said$ AS STRING = PictureErr$(bad, "a", "one", 0)
+    TESTKIT.ISTRUE(Holds(said$, "answered 401 (invalid_request_error invalid_api_key)"), "a wrong key, by its code")
+    TESTKIT.EQ(TEXGEN.SPENT(bad){"total"}, 0, "costs nothing")
+    mode$ = "blocked"
+    TESTKIT.ISTRUE(Holds(PictureErr$(bad, "a", "one", 0), "moderation_blocked"), "a prompt that is not allowed")
+    DIM one_cost AS DOUBLE = TEXGEN.PLAN(bad, "picture", "one"){"usd"}
+    TESTKIT.NEAR(TEXGEN.SPENT(bad){"total"}, one_cost, 0.0000001, "may have cost a picture")
+    before = hits
+    mode$ = "down"
+    TESTKIT.ISTRUE(Holds(PictureErr$(bad, "a", "one", 0), "answered 503"), "a server that is down")
+    TESTKIT.EQ(hits, before + 1, "is asked once")
+    TESTKIT.NEAR(TEXGEN.SPENT(bad){"total"}, 2 * one_cost, 0.0000001, "and stays booked")
+    mode$ = "empty"
+    TESTKIT.ISTRUE(Holds(PictureErr$(bad, "a", "one", 0), "holds no PNG"), "an answer without a picture")
+    mode$ = "cut"
+    TESTKIT.ISTRUE(Holds(PictureErr$(bad, "a", "one", 0), "holds no PNG"), "a picture that is cut off")
+    TESTKIT.ISFALSE(TEXGEN.PLAN(bad, "picture", "one"){"cached"}, "is not kept")
+    TESTKIT.EQ(LEN(ASSETLIB.LIST(work$ + "/bad")), 0, "and no entry is made")
+    mode$ = "slow"
+    before = hits
+    TESTKIT.ISTRUE(Holds(PictureErr$(bad, "a", "one", 0), "stay booked"), "no answer in time")
+    TESTKIT.NEAR(TEXGEN.SPENT(bad){"total"}, 5 * one_cost, 0.0000001, "stays booked")
+    HTTP.SERVER.STOP()
+
+    TESTKIT.SUITE("the key")
+    TESTKIT.ISFALSE(Holds(errors$, secret$), "is in no error")
+    TESTKIT.ISFALSE(Holds(JSON.STRINGIFY$(live) + JSON.STRINGIFY$(fresh) + JSON.STRINGIFY$(TEXGEN.PLAN(live, "picture", "x")), secret$), "in no answer")
+    DIM folders AS ARRAY = ["/shop", "/shop/cache", "/bad", "/bad/cache"]
+    DIM leaks AS INTEGER = 0
+    DIM n_read AS INTEGER = 0
+    DIM f AS INTEGER = 0
+    DIM j AS INTEGER = 0
+    FOR f = 0 TO LEN(folders) - 1
+        DIM names AS ARRAY = FILE.LIST(work$ + folders[f] + "/*")
+        FOR j = 0 TO LEN(names) - 1
+            DIM path$ AS STRING = work$ + folders[f] + "/" + PATH.BASENAME$(names[j])
+            IF NOT FILE.ISDIR(path$) THEN
+                n_read = n_read + 1
+                IF Holds(BINREADER$(path$), secret$) THEN leaks = leaks + 1
+            ENDIF
+        NEXT j
+    NEXT f
+    TESTKIT.ISTRUE(n_read >= 8, "the files are looked at")
+    TESTKIT.EQ(leaks, 0, "and in no file")
+ELSE
+    TESTKIT.SKIP("requests need the HTTP build flag")
+ENDIF
+
+SETENV "OPENAI_API_KEY", old_key$
+PRINT TESTKIT.REPORT()

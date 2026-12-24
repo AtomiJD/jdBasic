@@ -13,7 +13,7 @@
 <td><code>+</code> <code>-</code> <code>*</code></td>
 <td><code>INTEGER, INTEGER</code></td>
 <td>INTEGER</td>
-<td>Integer arithmetic (overflow policy applies).</td>
+<td>Integer arithmetic; a result outside 64 bits follows <strong>Overflow</strong> above.</td>
 </tr>
 <tr>
 <td><code>+</code> <code>-</code> <code>*</code></td>
@@ -25,7 +25,7 @@
 <td><code>-</code> (unary)</td>
 <td><code>INTEGER</code></td>
 <td>INTEGER</td>
-<td><code>0 - x</code>, so <code>-0</code> is <code>0</code>. Also for a whole number held by a map field, a <code>JSON.PARSE</code> field, a parameter without <code>AS</code> or a VARIANT, on both backends.</td>
+<td><code>0 - x</code>, so <code>-0</code> is <code>0</code>. Also for a whole number held by a map field, a <code>JSON.PARSE</code> field, a parameter without <code>AS</code> or a VARIANT, on both backends. The smallest <code>INTEGER</code> has no negative in 64 bits and follows <strong>Overflow</strong> above.</td>
 </tr>
 <tr>
 <td><code>/</code></td>
@@ -37,7 +37,7 @@
 <td><code>\</code></td>
 <td>numeric (integer division)</td>
 <td>INTEGER</td>
-<td><strong>Truncates toward zero</strong>; division by zero is an error, also for any zero cell of an array divisor.</td>
+<td><strong>Truncates toward zero</strong>; division by zero is an error, also for any zero cell of an array divisor. The smallest <code>INTEGER</code> divided by <code>-1</code> has no 64-bit quotient and follows <strong>Overflow</strong> above; a cell of an array answers the <code>DOUBLE</code> 2^63.</td>
 </tr>
 <tr>
 <td><code>MOD</code></td>

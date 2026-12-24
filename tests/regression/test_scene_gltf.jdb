@@ -1909,6 +1909,9 @@ ENDFUNC
 SUB LoadLimits()
     ' 1001 nodes that each use a mesh of 1000 primitives would be more than 1000000 meshes
     RefusedDoc("l_objects.gltf", ManyNodesDoc$(1001), "a file whose load would make more than 1000000 objects")
+    DIM manyMsg$ AS STRING = LoadError$(InFolder$(tmpDir$, "l_objects.gltf"))
+    ' a root, 1001 groups and 1001000 meshes
+    Check(INSTR(manyMsg$, "1002002 nodes") >= 0, "the error tells how many nodes the whole file would make, counted before the first is made")
     DIM few AS INTEGER = LoadDoc("l_objects_few.gltf", ManyNodesDoc$(2))
     DIM fewKids AS ARRAY = GetArr(few, "children")
     DIM firstKid AS INTEGER = 0

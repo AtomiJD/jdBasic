@@ -1,0 +1,200 @@
+' "triplanar" of a lit material: its pictures laid along the three axes of the mesh.
+OPTION "EXPLICIT"
+OPTION "STRICT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM folder$ AS STRING = ""
+DIM paintFile$ AS STRING = ""
+DIM bendFile$ AS STRING = ""
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+FUNC PngChunk$(tag$, body$) AS STRING
+    RETURN PACK$(">i", LEN(body$)) + tag$ + body$ + PACK$(">I", CODEC.CRC32(tag$ + body$))
+ENDFUNC
+
+FUNC PngBytes$(w AS INTEGER, h AS INTEGER, raw$) AS STRING
+    DIM sign$ AS STRING = CHR$(137) + "PNG" + CHR$(13) + CHR$(10) + CHR$(26) + CHR$(10)
+    DIM head$ AS STRING = PACK$(">ii", w, h) + CHR$(8) + CHR$(2) + CHR$(0) + CHR$(0) + CHR$(0)
+    RETURN sign$ + PngChunk$("IHDR", head$) + PngChunk$("IDAT", CODEC.DEFLATE$(raw$, 6, "zlib")) + PngChunk$("IEND", "")
+ENDFUNC
+
+' 16 x 16 pixels, no two rows and no two columns alike.
+FUNC Picture$(bends AS BOOLEAN) AS STRING
+    DIM raw$ AS STRING = ""
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    FOR y = 0 TO 15
+        raw$ = raw$ + CHR$(0)
+        FOR x = 0 TO 15
+            IF bends THEN
+                raw$ = raw$ + CHR$(78 + x * 6) + CHR$(168 - y * 6) + CHR$(230)
+            ELSE
+                raw$ = raw$ + CHR$(40 + x * 13) + CHR$(40 + y * 13) + CHR$(60 + ((x + y) MOD 4) * 40)
+            ENDIF
+        NEXT x
+    NEXT y
+    RETURN PngBytes$(16, 16, raw$)
+ENDFUNC
+
+FUNC World(mesh AS INTEGER) AS INTEGER
+    DIM top AS INTEGER = SCENE.CREATE("scene", {"background": [10, 20, 30]})
+    SCENE.ADD(top, SCENE.CREATE("ambient", {"intensity": 0.4}))
+    SCENE.ADD(top, SCENE.CREATE("directional", {"position": [3, 5, 4], "intensity": 0.7}))
+    SCENE.ADD(top, mesh)
+    RETURN top
+ENDFUNC
+
+SUB Shoot(top AS INTEGER, eye AS ARRAY, file$)
+    DIM cam AS INTEGER = SCENE.CREATE("perspective", {"fov": 40, "position": eye, "lookat": [0, 0, 0]})
+    SCENE.SNAPSHOT(top, cam, folder$ + "/" + file$, 160, 120)
+ENDSUB
+
+FUNC Differing(a$, b$, slack AS INTEGER) AS DOUBLE
+    DIM r AS MAP = SCENE.COMPARE(folder$ + "/" + a$, folder$ + "/" + b$, slack)
+    RETURN CDBL(r{"differing"})
+ENDFUNC
+
+FUNC Texture(file$, shift AS DOUBLE) AS INTEGER
+    RETURN SCENE.CREATE("texture", {"file": file$, "mipmaps": FALSE, "offset": [shift, shift]})
+ENDFUNC
+
+FUNC SetError$(h AS INTEGER, v AS DOUBLE) AS STRING
+    DIM told$ AS STRING = ""
+    TRY
+        SCENE.SET(h, "triplanar", v)
+    CATCH
+        told$ = ERRMSG$
+    ENDTRY
+    RETURN told$
+ENDFUNC
+
+' On a box of side 1 the planes give the texture coordinates of the box, half a picture further.
+SUB BoxAgrees(kind$, slots AS ARRAY)
+    DIM byUv AS INTEGER = SCENE.CREATE(kind$)
+    DIM byAxes AS INTEGER = SCENE.CREATE(kind$, {"triplanar": 1})
+    DIM slot$ AS STRING
+    FOR EACH slot$ IN slots
+        DIM file$ AS STRING = paintFile$
+        IF slot$ = "normalmap" THEN file$ = bendFile$
+        SCENE.SET(byUv, slot$, Texture(file$, 0))
+        SCENE.SET(byAxes, slot$, Texture(file$, 0.5))
+        IF slot$ = "emissivemap" THEN
+            SCENE.SET(byUv, "emissive", [90, 90, 90])
+            SCENE.SET(byAxes, "emissive", [90, 90, 90])
+        ENDIF
+        IF slot$ = "metalnessmap" THEN
+            SCENE.SET(byUv, "metalness", 1)
+            SCENE.SET(byAxes, "metalness", 1)
+        ENDIF
+    NEXT
+    DIM box AS INTEGER = SCENE.CREATE("box")
+    DIM mesh AS INTEGER = SCENE.CREATE("mesh", {"geometry": box, "material": byUv, "rotation": [0, 15, 0], "scale": [1.2, 1, 0.8]})
+    DIM top AS INTEGER = World(mesh)
+    DIM side AS INTEGER
+    DIM eyes AS ARRAY = [[1.6, 1.4, 1.8], [-1.6, -1.4, -1.8]]
+    FOR side = 0 TO 1
+        SCENE.SET(mesh, "material", byUv)
+        Shoot(top, eyes[side], "uv.png")
+        SCENE.SET(mesh, "material", byAxes)
+        Shoot(top, eyes[side], "axes.png")
+        DIM off AS DOUBLE = Differing("uv.png", "axes.png", 6)
+        IF off > 60 THEN PRINT "  "; kind$; " view "; side; ": "; off; " pixels differ"
+        Check(off <= 60, kind$ + " with " + JOIN(slots, ", ") + ", view " + STR$(side) + ": a box shows along its axes what its texture coordinates show")
+    NEXT side
+    SCENE.SET(byAxes, "triplanar", 0)
+    Shoot(top, eyes[0], "off.png")
+    SCENE.SET(byAxes, "triplanar", 2)
+    Shoot(top, eyes[0], "two.png")
+    Check(Differing("off.png", "two.png", 6) > 300, kind$ + ": another number of repeats shows another picture")
+ENDSUB
+
+SUB Properties()
+    DIM paint AS INTEGER = SCENE.CREATE("standard")
+    Check(CDBL(SCENE.GET(paint, "triplanar")) = 0, "it is 0 at the start")
+    SCENE.SET(paint, "triplanar", 2.5)
+    Check(CDBL(SCENE.GET(paint, "triplanar")) = 2.5, "it reads back what was written")
+    Check(INSTR(SetError$(paint, -1), "SCENE.SET") >= 0, "below 0 is an error")
+    Check(INSTR(SetError$(paint, 1000001), "SCENE.SET") >= 0, "above 1000000 is an error")
+    Check(INSTR(SetError$(SCENE.CREATE("basic"), 1), "triplanar") >= 0, "a basic material does not have it")
+
+    ' a file holds it only when it is not 0
+    DIM top AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("box"), "material": paint})
+    DIM ending$ AS STRING
+    FOR EACH ending$ IN [".json", ".gltf", ".glb"]
+        DIM file$ AS STRING = folder$ + "/kept" + ending$
+        SCENE.SET(paint, "triplanar", 2.5)
+        SCENE.SAVE(top, file$)
+        DIM again AS INTEGER = SCENE.LOAD(file$)
+        Check(CDBL(SCENE.GET(CINT(SCENE.GET(again, "material")), "triplanar")) = 2.5, "a " + ending$ + " file keeps it")
+        SCENE.SET(paint, "triplanar", 0)
+        SCENE.SAVE(top, file$)
+        Check(INSTR(BINREADER$(file$), "triplanar") < 0, "a " + ending$ + " file does not name it when it is 0")
+    NEXT
+ENDSUB
+
+' The picture belongs to the mesh: a moved and turned mesh takes it along.
+SUB MovesAlong()
+    DIM paint AS INTEGER = SCENE.CREATE("lambert", {"triplanar": 1.5, "map": Texture(paintFile$, 0)})
+    DIM ball AS INTEGER = SCENE.CREATE("sphere", {"radius": 0.7, "widthsegments": 32, "heightsegments": 16})
+    DIM mesh AS INTEGER = SCENE.CREATE("mesh", {"geometry": ball, "material": paint})
+    DIM top AS INTEGER = SCENE.CREATE("scene")
+    SCENE.ADD(top, SCENE.CREATE("ambient", {"intensity": 1}))
+    SCENE.ADD(top, mesh)
+    Shoot(top, [0, 0, 3], "front.png")
+    SCENE.SET(mesh, "rotation", [0, 90, 0])
+    Shoot(top, [3, 0, 0], "turned.png")
+    Check(Differing("front.png", "turned.png", 8) < 100, "a ball turned with the camera shows the same picture")
+    Shoot(top, [0, 0, 3], "other.png")
+    Check(Differing("front.png", "other.png", 8) > 1000, "a ball turned alone shows another side")
+    SCENE.SET(mesh, "rotation", [0, 0, 0])
+    SCENE.SET(mesh, "instances", [[0, 0, 0, 0, 90, 0, 1, 1, 1]])
+    Shoot(top, [3, 0, 0], "instance.png")
+    Check(Differing("front.png", "instance.png", 8) < 100, "an instance takes the picture along")
+ENDSUB
+
+' A shape without texture coordinates, and a "surface" of the program that reads the result.
+SUB Shapes()
+    DIM rock AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("geometry", {"positions": [-1, -1, 0, 1, -1, 0, 0, 1, 0], "indices": [0, 1, 2]})})
+    DIM paint AS INTEGER = SCENE.CREATE("standard", {"map": Texture(paintFile$, 0)})
+    SCENE.SET(rock, "material", paint)
+    DIM top AS INTEGER = World(rock)
+    Shoot(top, [0, 0, 4], "none.png")
+    SCENE.SET(paint, "triplanar", 1)
+    Shoot(top, [0, 0, 4], "laid.png")
+    Check(Differing("none.png", "laid.png", 8) > 1000, "a geometry without texture coordinates shows the picture")
+
+    DIM own AS INTEGER = SCENE.CREATE("shader", {"map": Texture(paintFile$, 0), "triplanar": 1, "surface": "vec3 laid(vec3 c) { return c; } void surface(inout Surface s) { s.color = laid(s.color); }"})
+    SCENE.SET(rock, "material", own)
+    Shoot(top, [0, 0, 4], "own.png")
+    Check(Differing("own.png", "laid.png", 2) = 0, "a surface of the program gets the laid colour, and may use the name of an engine function")
+    Check(LEN(SCENE.STATS(){"warnings"}) = 0, "no warnings")
+ENDSUB
+
+IF OS.FEATURE("OPENGL") THEN
+    folder$ = REPLACE$(MKTEMP$("tri"), "\", "/")
+    MKDIR folder$
+    paintFile$ = folder$ + "/paint.png"
+    bendFile$ = folder$ + "/bend.png"
+    BINWRITER paintFile$, Picture$(FALSE)
+    BINWRITER bendFile$, Picture$(TRUE)
+    Properties()
+    BoxAgrees("lambert", ["map"])
+    BoxAgrees("phong", ["map", "normalmap"])
+    BoxAgrees("standard", ["map", "normalmap", "roughnessmap", "metalnessmap", "emissivemap"])
+    BoxAgrees("toon", ["map", "emissivemap"])
+    MovesAlong()
+    Shapes()
+ELSE
+    PRINT "SCENE.* needs the OPENGL build flag, nothing to check"
+ENDIF
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

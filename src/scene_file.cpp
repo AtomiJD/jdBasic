@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <new>
 #include <unordered_map>
 
 namespace scene {
@@ -405,6 +406,7 @@ std::vector<std::string> saved_properties(const Object& o) {
         out.erase(std::remove_if(out.begin(), out.end(),
                                  [](const std::string& p) { return p.compare(0, 10, "translucen") == 0; }),
                   out.end());
+    if (is_lit(o.kind) && o.triplanar == 0) out.erase(std::remove(out.begin(), out.end(), "triplanar"), out.end());
     if ((o.kind == Kind::Point || o.kind == Kind::Spot) && o.mindistance == 0.01)
         out.erase(std::remove(out.begin(), out.end(), "mindistance"), out.end());
     // The glow of each instance and the sorted faces are written only when a mesh has them.
@@ -1191,6 +1193,8 @@ int64_t load(const std::string& path, const char* fn) {
         const std::string said = e.what();
         if (said.find(path) != std::string::npos) throw;
         throw jdError(e.code, said + ", in \"" + path + "\"");
+    } catch (const std::bad_alloc&) {
+        fail(fn, "not enough memory to load \"" + path + "\"");
     }
 }
 

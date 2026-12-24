@@ -1,0 +1,114 @@
+' One prompt makes the stone of a rock: a tile without a seam, its normal
+' map and its roughness map, laid on a shape without texture coordinates.
+' The second call with the same prompt costs nothing.
+'
+'   jdBasic jdb/demos/jdlibs/texgen_demo.jdb [folder]
+'   jdBasic jdb/demos/jdlibs/texgen_demo.jdb [folder] --live
+'
+' Without --live the image API is a server in this program that draws the
+' picture itself. With --live the prompt goes to OpenAI: it needs
+' OPENAI_API_KEY and costs about 4 cents the first time.
+' Writes rock_look.png into the folder. Needs OPENGL and HTTP.
+
+IMPORT IMG, TEXGEN
+
+DIM folder$ AS STRING = ""
+DIM live AS BOOLEAN = FALSE
+DIM words AS ARRAY = OS.ARGS()
+DIM k AS INTEGER = 0
+FOR k = 0 TO LEN(words) - 1
+    DIM word$ AS STRING = words[k]
+    IF word$ = "--live" THEN
+        live = TRUE
+    ELSEIF NOT ENDSWITH(LCASE$(word$), ".jdb") ANDALSO k > 0 THEN
+        folder$ = word$
+    ENDIF
+NEXT k
+IF folder$ = "" THEN folder$ = MKTEMP$("jdbtexgen")
+
+IF NOT OS.FEATURE("OPENGL") ORELSE NOT OS.FEATURE("HTTP") THEN
+    PRINT "This demo needs a build with OPENGL and HTTP."
+    END
+ENDIF
+
+' Grey stone of 256 x 256: grains on a few slow waves.
+FUNC DrawStone$()
+    DIM cells AS ARRAY = ZEROS([256 * 256 * 3])
+    DIM x AS INTEGER = 0
+    DIM y AS INTEGER = 0
+    DIM at AS INTEGER = 0
+    RANDOMSEED(7)
+    FOR y = 0 TO 255
+        FOR x = 0 TO 255
+            DIM v AS DOUBLE = 130 + 35 * SIN(x / 19 + 2 * SIN(y / 23)) + 25 * COS(y / 11 + SIN(x / 13)) + 30 * RND()
+            cells[at] = INT(v)
+            cells[at + 1] = INT(v * 0.97)
+            cells[at + 2] = INT(v * 0.9)
+            at = at + 3
+        NEXT x
+    NEXT y
+    RETURN IMG.ENCODE$(IMG.FROMPIXELS(256, 256, 3, cells))
+ENDFUNC
+
+FUNC HANDLE_IMAGES(request AS MAP) AS MAP
+    RETURN {"data": [{"b64_json": CODEC.BASE64_ENCODE$(DrawStone$())}], "usage": {"input_tokens": 60, "output_tokens": 1449}}
+ENDFUNC
+
+DIM options AS MAP = {"style": "Natural materials, muted colours, fine detail.", "budget": 0.15, "daybudget": 0.15}
+IF NOT live THEN
+    HTTP.SERVER.ON_POST("/v1/images/generations", HANDLE_IMAGES@)
+    IF NOT HTTP.SERVER.START(18988) THEN
+        PRINT "port 18988 is taken"
+        END 1
+    ENDIF
+    options{"base"} = "http://127.0.0.1:18988/v1"
+    SETENV "OPENAI_API_KEY", "no-key-needed-here"
+ENDIF
+
+DIM gen AS MAP = TEXGEN.NEW(folder$, options)
+DIM prompt$ AS STRING = "Weathered grey granite with thin cracks and small patches of green moss."
+DIM rock AS MAP = TEXGEN.SURFACE(gen, "rock", prompt$, {"tags": ["stone"], "strength": 1.5})
+PRINT "first call:  cached "; rock{"cached"}; ", dollars "; rock{"usd"}
+rock = TEXGEN.SURFACE(gen, "rock", prompt$, {"tags": ["stone"], "strength": 1.5})
+PRINT "second call: cached "; rock{"cached"}; ", dollars "; rock{"usd"}
+PRINT "spent: "; TEXGEN.SPENT(gen)
+
+' ── the picture ──────────────────────────────────────────
+
+DIM top AS INTEGER = SCENE.CREATE("scene", {"background": [40, 44, 52]})
+SCENE.ADD(top, SCENE.CREATE("ambient", {"intensity": 0.35}))
+SCENE.ADD(top, SCENE.CREATE("directional", {"position": [4, 6, 5], "intensity": 1.4}))
+
+SUB Show(root AS INTEGER, picture$, x AS DOUBLE, times AS INTEGER)
+    DIM pic AS INTEGER = SCENE.CREATE("texture", {"file": picture$, "repeat": [times, times]})
+    DIM look AS INTEGER = SCENE.CREATE("basic", {"map": pic})
+    SCENE.ADD(root, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 2.4, "height": 2.4}), "material": look, "position": [x, 0, 0]}))
+ENDSUB
+
+Show(top, rock{"file"}, -2.7, 2)
+Show(top, rock{"material"}{"normalmap"}, 0, 1)
+
+' A lump as a field of distances, negative inside; it has no texture coordinates.
+DIM n AS INTEGER = 40
+DIM dist AS ARRAY = ZEROS([n * n * n])
+DIM i AS INTEGER = 0
+DIM j AS INTEGER = 0
+FOR k = 0 TO n - 1
+    FOR j = 0 TO n - 1
+        FOR i = 0 TO n - 1
+            DIM px AS DOUBLE = i * 3 / (n - 1) - 1.5
+            DIM py AS DOUBLE = j * 3 / (n - 1) - 1.5
+            DIM pz AS DOUBLE = k * 3 / (n - 1) - 1.5
+            dist[(k * n + j) * n + i] = SQR(px * px + py * py * 1.5 + pz * pz) - 1.05 + 0.12 * SIN(3 * px + 1) * COS(4 * py) + 0.1 * SIN(5 * pz + 2 * px)
+        NEXT i
+    NEXT j
+NEXT k
+DIM lump AS INTEGER = SCENE.MODEL("field", {"size": [n, n, n], "values": dist, "spacing": 3 / (n - 1), "origin": [-1.5, -1.5, -1.5]})
+DIM stone AS INTEGER = SCENE.CREATE("standard", rock{"material"})
+SCENE.SET(stone, "triplanar", 0.6)
+SCENE.ADD(top, SCENE.CREATE("mesh", {"geometry": lump, "material": stone, "position": [2.7, 0, 0]}))
+
+DIM cam AS INTEGER = SCENE.CREATE("perspective", {"fov": 36, "position": [0, 0.6, 7.5], "lookat": [0, 0, 0]})
+SCENE.SNAPSHOT(top, cam, folder$ + "/rock_look.png", 1200, 480)
+PRINT "look at "; folder$ + "/rock_look.png"
+IF NOT live THEN HTTP.SERVER.STOP()

@@ -1,0 +1,190 @@
+' SCENE.PICTURE: a seamless tile, a normal map, a roughness map, occlusion and another size from a picture file.
+IMPORT IMG
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM folder$ AS STRING = ""
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+FUNC At$(file$) AS STRING
+    RETURN folder$ + "/" + file$
+ENDFUNC
+
+SUB Paint(file$, w AS INTEGER, h AS INTEGER, per AS INTEGER, px AS ARRAY)
+    DIM pic AS MAP = IMG.FROMPIXELS(w, h, per, px)
+    IMG.WRITEPNG(pic, At$(file$))
+ENDSUB
+
+' One part (0 red, 1 green, 2 blue, 3 alpha) of every pixel.
+FUNC Part(file$, which AS INTEGER) AS ARRAY
+    DIM pic AS MAP = IMG.READPNG(At$(file$))
+    DIM full AS MAP = IMG.TOCHANNELS(pic, 4)
+    DIM px AS ARRAY = IMG.PIXELS(full)
+    DIM n AS INTEGER = INT(LEN(px) / 4)
+    DIM out AS ARRAY = ZEROS(n)
+    DIM i AS INTEGER
+    FOR i = 0 TO n - 1
+        out[i] = px[i * 4 + which]
+    NEXT i
+    RETURN out
+ENDFUNC
+
+FUNC Said$(source$, target$, what$, options AS MAP) AS STRING
+    DIM told$ AS STRING = ""
+    TRY
+        DIM made AS MAP = SCENE.PICTURE(At$(source$), At$(target$), what$, options)
+    CATCH
+        told$ = ERRMSG$
+    ENDTRY
+    RETURN told$
+ENDFUNC
+
+SUB Tiles()
+    ' a slope of brightness from left to right and from top to bottom: the hardest seam
+    DIM w AS INTEGER = 64
+    DIM h AS INTEGER = 32
+    DIM px AS ARRAY = ZEROS(w * h * 3)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    FOR y = 0 TO h - 1
+        FOR x = 0 TO w - 1
+            px[(y * w + x) * 3] = x * 4
+            px[(y * w + x) * 3 + 1] = y * 8
+            px[(y * w + x) * 3 + 2] = 100
+        NEXT x
+    NEXT y
+    Paint("slope.png", w, h, 3, px)
+    DIM made AS MAP = SCENE.PICTURE(At$("slope.png"), At$("tile.png"), "tile")
+    Check(CINT(made{"width"}) = 64 ANDALSO CINT(made{"height"}) = 32, "a tile has the size of its source")
+    DIM red AS ARRAY = Part("tile.png", 0)
+    DIM green AS ARRAY = Part("tile.png", 1)
+    DIM blue AS ARRAY = Part("tile.png", 2)
+    Check(ABS(px[0] - px[(w - 1) * 3]) = 252, "the source has a hard seam")
+    DIM seam AS DOUBLE = 0
+    DIM inside AS DOUBLE = 0
+    FOR y = 0 TO h - 1
+        seam = MAX([seam, ABS(red[y * w] - red[y * w + w - 1])])
+        FOR x = 1 TO w - 1
+            inside = MAX([inside, ABS(red[y * w + x] - red[y * w + x - 1])])
+        NEXT x
+    NEXT y
+    Check(seam <= inside ANDALSO inside < 40, "left and right meet as softly as two columns inside: " + STR$(seam) + " and " + STR$(inside))
+    seam = 0
+    inside = 0
+    FOR x = 0 TO w - 1
+        seam = MAX([seam, ABS(green[x] - green[(h - 1) * w + x])])
+        FOR y = 1 TO h - 1
+            inside = MAX([inside, ABS(green[y * w + x] - green[(y - 1) * w + x])])
+        NEXT y
+    NEXT x
+    Check(seam <= inside ANDALSO inside < 70, "top and bottom meet as softly as two rows inside: " + STR$(seam) + " and " + STR$(inside))
+    Check(MIN(blue) = 100 ANDALSO MAX(blue) = 100, "an even colour stays as it is")
+    made = SCENE.PICTURE(At$("slope.png"), At$("tile2.png"), "tile", {"width": 128, "height": 128, "blend": 0.5})
+    Check(CINT(IMG.WIDTH(IMG.READPNG(At$("tile2.png")))) = 128 ANDALSO CINT(made{"height"}) = 128, "a tile in another size")
+ENDSUB
+
+SUB Reliefs()
+    ' a bright bump in the middle of a dark field
+    DIM px AS ARRAY = ZEROS(32 * 32 * 3) + 40
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    DIM c AS INTEGER
+    DIM v AS DOUBLE
+    FOR y = 0 TO 31
+        FOR x = 0 TO 31
+            v = 40 + 200 * EXP(-((x - 16) * (x - 16) + (y - 16) * (y - 16)) / 20)
+            FOR c = 0 TO 2
+                px[(y * 32 + x) * 3 + c] = INT(v)
+            NEXT c
+        NEXT x
+    NEXT y
+    Paint("bump.png", 32, 32, 3, px)
+    DIM made AS MAP = SCENE.PICTURE(At$("bump.png"), At$("bump_n.png"), "normal", {"strength": 4})
+    DIM red AS ARRAY = Part("bump_n.png", 0)
+    DIM green AS ARRAY = Part("bump_n.png", 1)
+    DIM blue AS ARRAY = Part("bump_n.png", 2)
+    Check(red[0] = 128 ANDALSO green[0] = 128 ANDALSO blue[0] = 255, "a flat place points straight out")
+    Check(red[16 * 32 + 20] > 150 ANDALSO red[16 * 32 + 12] < 106, "the right side of a bump leans right, the left side left")
+    Check(green[12 * 32 + 16] > 150 ANDALSO green[20 * 32 + 16] < 106, "its upper side leans up, its lower side down")
+    DIM i AS INTEGER = 16 * 32 + 20
+    DIM lenSq AS DOUBLE = (red[i] / 127.5 - 1) ^ 2 + (green[i] / 127.5 - 1) ^ 2 + (blue[i] / 127.5 - 1) ^ 2
+    Check(ABS(lenSq - 1) < 0.03, "a direction has the length 1")
+    made = SCENE.PICTURE(At$("bump.png"), At$("flat_n.png"), "normal", {"strength": 0})
+    DIM flat AS ARRAY = Part("flat_n.png", 2)
+    Check(MIN(flat) = 255, "strength 0 is a flat surface")
+
+    made = SCENE.PICTURE(At$("bump.png"), At$("bump_r.png"), "roughness", {"low": 0.2, "high": 0.8})
+    DIM rough AS ARRAY = Part("bump_r.png", 1)
+    Check(rough[0] = 204 ANDALSO rough[16 * 32 + 16] = 51, "the darkest place takes high, the brightest low")
+
+    made = SCENE.PICTURE(At$("bump.png"), At$("bump_o.png"), "occlusion", {"radius": 3, "alone": TRUE})
+    DIM open AS ARRAY = Part("bump_o.png", 0)
+    Check(open[0] = 255 ANDALSO open[16 * 32 + 16] = 255, "a flat place and the top of a bump are open")
+    ' 7 pixels from the top: 57 there, about 68 in the mean around it, so 1 - 2 * 11 / 255
+    Check(ABS(open[16 * 32 + 23] - 233) <= 4, "the foot of a bump is darker")
+    made = SCENE.PICTURE(At$("bump.png"), At$("bump_c.png"), "occlusion", {"radius": 3})
+    DIM shaded AS ARRAY = Part("bump_c.png", 0)
+    DIM before AS ARRAY = Part("bump.png", 0)
+    Check(shaded[0] = before[0] ANDALSO shaded[16 * 32 + 22] < before[16 * 32 + 22], "without alone it is the picture with its hollows darkened")
+ENDSUB
+
+SUB Sizes()
+    ' red, and clear pixels that hold green
+    DIM px AS ARRAY = ZEROS(8 * 8 * 4)
+    DIM i AS INTEGER
+    FOR i = 0 TO 63
+        IF (i MOD 2) = 0 THEN
+            px[i * 4] = 200
+            px[i * 4 + 3] = 255
+        ELSE
+            px[i * 4 + 1] = 255
+        ENDIF
+    NEXT i
+    Paint("clear.png", 8, 8, 4, px)
+    DIM made AS MAP = SCENE.PICTURE(At$("clear.png"), At$("small.png"), "resize", {"width": 4, "height": 2})
+    DIM pic AS MAP = IMG.READPNG(At$("small.png"))
+    Check(CINT(IMG.WIDTH(pic)) = 4 ANDALSO CINT(IMG.HEIGHT(pic)) = 2, "another size")
+    DIM green AS ARRAY = Part("small.png", 1)
+    DIM red AS ARRAY = Part("small.png", 0)
+    DIM alpha AS ARRAY = Part("small.png", 3)
+    Check(MAX(green) = 0 ANDALSO MIN(red) >= 198, "a clear pixel brings no colour in")
+    Check(MIN(alpha) > 90 ANDALSO MAX(alpha) < 165, "half of the pixels clear is half clear")
+    made = SCENE.PICTURE(At$("clear.png"), At$("clear.png"), "resize")
+    DIM same AS ARRAY = Part("clear.png", 0)
+    Check(CINT(made{"width"}) = 8 ANDALSO same[0] = 200, "the target may be the source, and no size keeps the size")
+ENDSUB
+
+SUB Refusals()
+    Check(INSTR(Said$("none.png", "x.png", "tile", {}), "none.png") >= 0, "a source that is not there is named")
+    Check(INSTR(Said$("bump.png", "x.jpg", "tile", {}), ".png") >= 0, "a target that is no .png")
+    Check(INSTR(Said$("bump.png", "x.png", "glow", {}), "glow") >= 0, "a word it does not know")
+    Check(INSTR(Said$("bump.png", "x.png", "tile", {"radius": 3}), "radius") >= 0, "an option of another kind")
+    Check(Said$("bump.png", "x.png", "tile", {"blend": 0.9}) <> "", "a blend above 0.5")
+    Check(Said$("bump.png", "x.png", "normal", {"wrap": 1}) <> "", "wrap that is no BOOLEAN")
+    Check(Said$("bump.png", "x.png", "resize", {"width": 16384, "height": 16384}) <> "", "too many pixels")
+    Check(Said$("bump.png", "no/such/x.png", "resize", {}) <> "", "a folder that is not there")
+    Check(NOT FILE.EXISTS(At$("x.png")), "a refused call writes nothing")
+ENDSUB
+
+IF OS.FEATURE("OPENGL") THEN
+    folder$ = REPLACE$(MKTEMP$("pic"), "\", "/")
+    MKDIR folder$
+    Tiles()
+    Reliefs()
+    Sizes()
+    Refusals()
+ELSE
+    PRINT "SCENE.* needs the OPENGL build flag, nothing to check"
+ENDIF
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
