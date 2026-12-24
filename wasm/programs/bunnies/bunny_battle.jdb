@@ -18,6 +18,7 @@ DIM effects = []
 DIM head$ = ""                   ' the line at the top
 DIM active = -1
 DIM aimed = -1
+DIM offered$ = ""                ' the thing somebody is being chosen for
 DIM ring = NONE                  ' [unit, start, ms] of the timing ring
 DIM curtain = 0
 DIM tint = [0, 0, 0, 0]
@@ -204,6 +205,10 @@ SUB DrawRing()
     CIRCLE INT(l{"x"}), y, r + 1, FALSE, c[0], c[1], c[2]
 ENDSUB
 
+FUNC PanelX(n)
+    RETURN 196 + n * 148
+ENDFUNC
+
 SUB DrawPanels()
     DIM k = 0
     DIM n = 0
@@ -211,20 +216,24 @@ SUB DrawPanels()
         DIM u = fight{"units"}[k]
         DIM l = looks[k]
         IF u{"side"} = "hero" THEN
-            DIM x = 196 + n * 148
-            BUNNY_CORE.PANEL(IIF(k = active, "button on", "button"), x, 306 - IIF(k = active, 4, 0), 142, 50)
-            BUNNY_CORE.SAY(x + 10, 312 - IIF(k = active, 4, 0), Name$(k), BUNNY_CORE.COLOR_OF("text"))
-            BUNNY_CORE.SAYRIGHT(x + 132, 312 - IIF(k = active, 4, 0), STR$(u{"hp"}) + "/" + STR$(u{"max"}), BUNNY_CORE.COLOR_OF("text"))
-            RunningBar(x + 10, 326 - IIF(k = active, 4, 0), 122, 8, u{"hp"}, l{"shown"}, u{"max"}, BUNNY_CORE.COLOR_OF(IIF(u{"hp"} < u{"max"} * 0.3, "bad", "good")))
-            BUNNY_CORE.BAR(x + 10, 337 - IIF(k = active, 4, 0), 122, 6, u{"mp"} / MAX([1, u{"maxmp"}]), [92, 150, 236])
+            DIM x = PanelX(n)
+            DIM y = 306 - IIF(k = active, 4, 0)
+            DIM got = [0, 0]
+            IF offered$ <> "" THEN got = BUNNY_RULES.GAIN(offered$, u{"hp"}, u{"max"}, u{"mp"}, u{"maxmp"})
+            BUNNY_CORE.PANEL(IIF(k = active, "button on", "button"), x, y, 142, 50)
+            IF k = aimed THEN BUNNY_CORE.GLASS(x + 3, y + 3, 136, 44, BUNNY_CORE.COLOR_OF("gold"), 90)
+            BUNNY_CORE.SAY(x + 10, y + 6, Name$(k), BUNNY_CORE.COLOR_OF("text"))
+            BUNNY_CORE.SAYRIGHT(x + 132, y + 6, BUNNY_PLAY.CHANGE$(u{"hp"}, got[0], u{"max"}), BUNNY_CORE.COLOR_OF("text"))
+            BUNNY_PLAY.RUNNINGBAR(x + 10, y + 20, 122, 8, u{"hp"}, MAX([l{"shown"}, u{"hp"} + got[0]]), u{"max"}, BUNNY_CORE.COLOR_OF(IIF(u{"hp"} < u{"max"} * 0.3, "bad", "good")))
+            BUNNY_PLAY.RUNNINGBAR(x + 10, y + 31, 122, 6, u{"mp"}, u{"mp"} + got[1], MAX([1, u{"maxmp"}]), [92, 150, 236])
             n = n + 1
         ELSEIF u{"hp"} > 0 ANDALSO u{"out"} = "" ANDALSO l{"seen"} > 0 THEN
             IF u{"boss"} THEN
                 BUNNY_CORE.PANEL("button", 170, 30, 300, 30)
                 BUNNY_CORE.SAYMID(320, 33, Name$(k), Ink())
-                RunningBar(182, 46, 276, 9, u{"hp"}, l{"shown"}, u{"max"}, BUNNY_CORE.COLOR_OF("bad"))
+                BUNNY_PLAY.RUNNINGBAR(182, 46, 276, 9, u{"hp"}, l{"shown"}, u{"max"}, BUNNY_CORE.COLOR_OF("bad"))
             ELSE
-                RunningBar(INT(l{"x"}) - 18, INT(TopOf(k)) + 2, 36, 5, u{"hp"}, l{"shown"}, u{"max"}, BUNNY_CORE.COLOR_OF("bad"))
+                BUNNY_PLAY.RUNNINGBAR(INT(l{"x"}) - 18, INT(TopOf(k)) + 2, 36, 5, u{"hp"}, l{"shown"}, u{"max"}, BUNNY_CORE.COLOR_OF("bad"))
             ENDIF
         ENDIF
         IF k = aimed THEN BUNNY_CORE.ICON("icon_ui", "down", INT(l{"x"}) - 8, INT(TopOf(k)) - 16 + INT(BUNNY_CORE.NOW_MS / 160) MOD 3)
@@ -236,10 +245,6 @@ SUB DrawPanels()
     ENDIF
 ENDSUB
 
-SUB RunningBar(x, y, w, h, now_v, shown, most, c)
-    BUNNY_CORE.BAR(x, y, w, h, MAX([shown, now_v]) / most, [250, 236, 190])
-    IF now_v > 0 THEN RECT x + 1, y + 1, MAX([1, INT((w - 2) * now_v / most)]), h - 2, TRUE, c[0], c[1], c[2]
-ENDSUB
 
 ' ---- time ----
 
@@ -482,17 +487,40 @@ ENDSUB
 
 ' ---- choices ----
 
+' The place of a heroine in the row of panels.
+FUNC PanelOf(k)
+    RETURN LEN(FILTER(LAMBDA USE(k) q -> q < k ANDALSO fight{"units"}[q]{"side"} = "hero", IOTA(LEN(fight{"units"}), 0)))
+ENDFUNC
+
+' How full somebody is in what the offered thing gives, life otherwise.
+FUNC Fullness(k)
+    DIM u = fight{"units"}[k]
+    DIM item = BUNNY_RULES.D{"items"}{offered$} ?? {}
+    IF MAP.EXISTS(item, "mp") ANDALSO NOT MAP.EXISTS(item, "heal") THEN RETURN u{"mp"} / MAX([1, u{"maxmp"}])
+    RETURN u{"hp"} / u{"max"}
+ENDFUNC
+
+FUNC Helped(k) AS BOOLEAN
+    RETURN offered$ = "" ORELSE BUNNY_RULES.USEFULNOW(offered$, fight{"units"}[k])
+ENDFUNC
+
+' Whom an act is for; among the heroines the one who needs it most comes first.
 FUNC PickTarget(side$, can_be_down)
     DIM pool = BUNNY_RULES.STANDING(fight, side$)
     DIM k = 0
     DIM at = 0
     IF can_be_down THEN pool = FILTER(LAMBDA USE(fight, side$) q -> fight{"units"}[q]{"side"} = side$, IOTA(LEN(fight{"units"}), 0))
+    IF side$ = "hero" THEN
+        DIM need = SELECT(LAMBDA q -> Fullness(q) + IIF(Helped(q), 0, 10), pool)
+        at = FIND_IN_ARRAY(need, MIN(need))
+    ENDIF
     DO
         BUNNY_PLAY.BEGINFRAME()
         at = BUNNY_PLAY.MOVEDCHOICE(at, LEN(pool))
         at = BUNNY_PLAY.MOVEDCHOICE(at, LEN(pool), "left", "right")
         aimed = pool[at]
         head$ = Name$(aimed)
+        IF offered$ <> "" THEN head$ = BUNNY_CORE.T$(IIF(Helped(aimed), "bag.for", "bag.full"), Name$(aimed), BUNNY_CORE.T$("item." + offered$))
         DIM sure = BUNNY_CORE.HIT("ok")
         IF NOT ISNONE(BUNNY_CORE.CLICKED) THEN
             FOR k = 0 TO LEN(pool) - 1
@@ -500,7 +528,15 @@ FUNC PickTarget(side$, can_be_down)
                     at = k
                     sure = TRUE
                 ENDIF
+                IF side$ = "hero" ANDALSO BUNNY_CORE.CLICKED[1] >= 302 ANDALSO ABS(BUNNY_CORE.CLICKED[0] - PanelX(PanelOf(pool[k])) - 71) < 71 THEN
+                    at = k
+                    sure = TRUE
+                ENDIF
             NEXT k
+        ENDIF
+        IF sure ANDALSO NOT Helped(pool[at]) THEN
+            BUNNY_SOUND.SFX("locked", 0.5, 0.7)
+            sure = FALSE
         ENDIF
         DIM leave = BUNNY_CORE.HIT("back")
         BUNNY_PLAY.FINISHFRAME()
@@ -579,9 +615,12 @@ FUNC ChooseItem()
         head$ = ""
         RETURN NONE
     ENDIF
-    DIM n = BUNNY_PLAY.CHOOSE(SELECT(LAMBDA id$ -> BUNNY_CORE.T$("item." + id$) + " x" + STR$(BUNNY_RULES.AMOUNT(id$)), own), 12, 330 - LEN(own) * 17, 170)
+    DIM names = SELECT(LAMBDA id$ -> STR$(BUNNY_RULES.AMOUNT(id$)) + " x " + BUNNY_CORE.T$("item." + id$) + "  *" + BUNNY_PLAY.EFFECTS$(id$) + "*", own)
+    DIM n = BUNNY_PLAY.CHOOSE(names, 12, 280 - LEN(own) * 17, MAX(SELECT(LAMBDA q$ -> BUNNY_CORE.WIDTHOF(q$), names)) + 40)
     IF n < 0 THEN RETURN NONE
+    offered$ = own[n]
     DIM to_k = PickTarget("hero", FALSE)
+    offered$ = ""
     IF to_k < 0 THEN RETURN NONE
     RETURN {"do": "item", "id": own[n], "to": to_k}
 ENDFUNC

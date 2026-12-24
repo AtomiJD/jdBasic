@@ -241,6 +241,30 @@ EXPORT FUNC DRAWLIST(items, x, y, wide, at)
     RETURN out
 ENDFUNC
 
+' What a thing does, in words.
+EXPORT FUNC EFFECTS$(id$)
+    DIM item = BUNNY_RULES.D{"items"}{id$}
+    DIM out = []
+    DIM key$ = ""
+    IF MAP.EXISTS(item, "heal") THEN PUSH(out, BUNNY_CORE.T$("stat.hp") + " +" + STR$(item{"heal"}))
+    FOR EACH key$ IN ["mp", "atk", "def", "mag", "spd", "luck"]
+        IF MAP.EXISTS(item, key$) THEN PUSH(out, BUNNY_CORE.T$("stat." + key$) + " +" + STR$(item{key$}))
+    NEXT key$
+    IF item{"cure"} ?? FALSE THEN PUSH(out, BUNNY_CORE.T$("bag.cure"))
+    RETURN JOIN(out, ", ")
+ENDFUNC
+
+' A bar of what is there, with a pale part up to another value.
+EXPORT SUB RUNNINGBAR(x, y, w, h, now_v, shown, most, c)
+    BUNNY_CORE.BAR(x, y, w, h, MAX([shown, now_v]) / most, [250, 236, 190])
+    IF now_v > 0 THEN RECT x + 1, y + 1, MAX([1, INT((w - 2) * now_v / most)]), h - 2, TRUE, c[0], c[1], c[2]
+ENDSUB
+
+' "10/36", or "10 > 25/36" when something is on offer.
+EXPORT FUNC CHANGE$(now_v, more, most)
+    RETURN STR$(now_v) + IIF(more > 0, " > " + STR$(now_v + more), "") + "/" + STR$(most)
+ENDFUNC
+
 ' ---- scenes ----
 
 EXPORT SUB SCENENOW(id$)

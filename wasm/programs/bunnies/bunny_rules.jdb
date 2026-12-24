@@ -181,19 +181,35 @@ EXPORT FUNC BAGLIST(kinds)
     RETURN out
 ENDFUNC
 
-EXPORT FUNC USEFUL(id$, h) AS BOOLEAN
+' What a thing gives somebody with these values: [life, magic].
+EXPORT FUNC GAIN(id$, hp, max_hp, mp, max_mp)
     DIM item = D{"items"}{id$}
+    IF item{"type"} <> "use" ORELSE hp <= 0 THEN RETURN [0, 0]
+    RETURN [MIN([item{"heal"} ?? 0, max_hp - hp]), MIN([item{"mp"} ?? 0, max_mp - mp])]
+ENDFUNC
+
+EXPORT FUNC GAINOF(id$, h)
     DIM st = STATS(h)
-    IF item{"type"} <> "use" ORELSE h{"hp"} <= 0 THEN RETURN FALSE
-    RETURN ((item{"heal"} ?? 0) > 0 ANDALSO h{"hp"} < st{"hp"}) ORELSE ((item{"mp"} ?? 0) > 0 ANDALSO h{"mp"} < st{"mp"})
+    RETURN GAIN(id$, h{"hp"}, st{"hp"}, h{"mp"}, st{"mp"})
+ENDFUNC
+
+EXPORT FUNC USEFUL(id$, h) AS BOOLEAN
+    RETURN MAX(GAINOF(id$, h)) > 0
+ENDFUNC
+
+' The same in a battle, where a thing may also take bad states away.
+EXPORT FUNC USEFULNOW(id$, u) AS BOOLEAN
+    DIM bad = FILTER(LAMBDA s$ -> D{"rules"}{"states"}{s$}{"bad"} ?? FALSE, MAP.KEYS(u{"states"}))
+    IF u{"hp"} <= 0 THEN RETURN FALSE
+    IF (D{"items"}{id$}{"cure"} ?? FALSE) ANDALSO LEN(bad) > 0 THEN RETURN TRUE
+    RETURN MAX(GAIN(id$, u{"hp"}, u{"max"}, u{"mp"}, u{"maxmp"})) > 0
 ENDFUNC
 
 EXPORT FUNC USEITEM(id$, h) AS BOOLEAN
     IF AMOUNT(id$) < 1 ORELSE NOT USEFUL(id$, h) THEN RETURN FALSE
-    DIM item = D{"items"}{id$}
-    DIM st = STATS(h)
-    h{"hp"} = MIN([st{"hp"}, h{"hp"} + (item{"heal"} ?? 0)])
-    h{"mp"} = MIN([st{"mp"}, h{"mp"} + (item{"mp"} ?? 0)])
+    DIM got = GAINOF(id$, h)
+    h{"hp"} = h{"hp"} + got[0]
+    h{"mp"} = h{"mp"} + got[1]
     GIVE(id$, -1)
     RETURN TRUE
 ENDFUNC
@@ -783,9 +799,10 @@ SUB UseInFight(fight, by, id$, k, events)
     GIVE(id$, -1)
     PUSH(events, {"do": "item", "by": by, "to": k, "id": id$})
     IF (item{"heal"} ?? 0) > 0 THEN Healed(u, k, item{"heal"}, events)
-    IF (item{"mp"} ?? 0) > 0 THEN
-        u{"mp"} = MIN([u{"maxmp"}, u{"mp"} + item{"mp"}])
-        PUSH(events, {"do": "mp", "to": k, "n": item{"mp"}})
+    DIM got_mp = MIN([item{"mp"} ?? 0, u{"maxmp"} - u{"mp"}])
+    IF got_mp > 0 THEN
+        u{"mp"} = u{"mp"} + got_mp
+        PUSH(events, {"do": "mp", "to": k, "n": got_mp})
     ENDIF
     IF item{"cure"} ?? FALSE THEN Cleansed(u, k, events)
 ENDSUB

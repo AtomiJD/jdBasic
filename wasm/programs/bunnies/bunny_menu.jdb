@@ -46,7 +46,7 @@ DIM pages = ["party", "bag", "skills", "quests", "map", "save", "options", "titl
 
 EXPORT SUB OPENBOOK(first$)
     DIM page_n = MAX([0, FIND_IN_ARRAY(pages, first$)])
-    DIM st = {"at": 0, "who": 0, "inside": FALSE, "note": "", "col": 0}
+    DIM st = {"at": 0, "who": 0, "inside": FALSE, "note": "", "col": 0, "pick": FALSE, "target": 0}
     DIM open_now = TRUE
     DIM to_title = FALSE
     BUNNY_WORLD.FROZEN = TRUE
@@ -70,6 +70,7 @@ EXPORT SUB OPENBOOK(first$)
             Sfx("page")
             st{"at"} = 0
             st{"note"} = ""
+            st{"pick"} = FALSE
         ENDIF
         BUNNY_CORE.PANEL("window", 150, 20, 470, 320)
         DIM enter = FALSE
@@ -85,7 +86,10 @@ EXPORT SUB OPENBOOK(first$)
         ENDIF
         IF BUNNY_CORE.HIT("back") ORELSE BUNNY_CORE.HIT("menu") THEN
             Sfx("cancel")
-            IF st{"inside"} THEN
+            IF st{"pick"} THEN
+                st{"pick"} = FALSE
+                st{"note"} = ""
+            ELSEIF st{"inside"} THEN
                 st{"inside"} = FALSE
                 st{"note"} = ""
             ELSE
@@ -201,52 +205,120 @@ SUB PartyPage(st)
     st{"inside"} = FALSE
 ENDSUB
 
-' Whom something is for; answers the heroine or NONE.
-FUNC AskWho(fits)
-    DIM names = SELECT(LAMBDA h -> BUNNY_CORE.T$("name." + h{"id"}), fits)
-    IF LEN(fits) = 0 THEN RETURN NONE
-    IF LEN(fits) = 1 THEN RETURN fits[0]
-    DIM n = BUNNY_PLAY.CHOOSE(names, 420, 150, 150)
-    IF n < 0 THEN RETURN NONE
-    RETURN fits[n]
-ENDFUNC
 
 SUB Grid(ids, st, x, y, columns, rows_shown)
     DIM k = 0
     DIM first = MAX([0, INT(st{"at"} / columns) - rows_shown + 1]) * columns
+    DIM was = st{"at"}
+    DIM picks = st{"pick"} ?? FALSE
     FOR k = first TO MIN([LEN(ids), first + columns * rows_shown]) - 1
         DIM cx = x + ((k - first) MOD columns) * 36
         DIM cy = y + INT((k - first) / columns) * 36
         BUNNY_CORE.PANEL("slot", cx, cy, 34, 34)
         IF ClickedIn(cx, cy, 34, 34) THEN
-            IF st{"at"} = k ANDALSO st{"inside"} THEN BUNNY_CORE.PRESS("ok")
+            IF st{"at"} = k ANDALSO st{"inside"} ANDALSO NOT picks THEN BUNNY_CORE.PRESS("ok")
             st{"at"} = k
             st{"inside"} = TRUE
+            st{"pick"} = FALSE
         ENDIF
         IF k = st{"at"} ANDALSO st{"inside"} THEN BUNNY_CORE.GLASS(cx + 2, cy + 2, 30, 30, BUNNY_CORE.COLOR_OF("gold"), 130)
         BUNNY_CORE.ICON("icon_items", ids[k], cx + 5, cy + 5 - IIF(k = st{"at"} ANDALSO st{"inside"}, 1, 0))
         DIM n = BUNNY_RULES.AMOUNT(ids[k])
         IF n > 1 THEN BUNNY_CORE.SAYRIGHT(cx + 32, cy + 22, STR$(n), BUNNY_CORE.COLOR_OF("text"))
     NEXT k
-    IF st{"inside"} THEN
+    IF st{"inside"} ANDALSO NOT picks THEN
         IF BUNNY_CORE.HIT("left") THEN st{"at"} = MAX([0, st{"at"} - 1])
         IF BUNNY_CORE.HIT("right") THEN st{"at"} = MIN([LEN(ids) - 1, st{"at"} + 1])
         IF BUNNY_CORE.HIT("up") THEN st{"at"} = IIF(st{"at"} >= columns, st{"at"} - columns, st{"at"})
         IF BUNNY_CORE.HIT("down") THEN st{"at"} = MIN([LEN(ids) - 1, st{"at"} + columns])
     ENDIF
+    IF st{"at"} <> was THEN st{"note"} = ""
 ENDSUB
 
-' What a thing does, in words.
 FUNC Effects$(id$)
-    DIM item = BUNNY_RULES.D{"items"}{id$}
-    DIM out = []
-    DIM key$ = ""
-    IF MAP.EXISTS(item, "heal") THEN PUSH(out, T$("stat.hp") + " +" + STR$(item{"heal"}))
-    FOR EACH key$ IN ["mp", "atk", "def", "mag", "spd", "luck"]
-        IF MAP.EXISTS(item, key$) THEN PUSH(out, T$("stat." + key$) + " +" + STR$(item{key$}))
-    NEXT key$
-    RETURN JOIN(out, ", ")
+    RETURN BUNNY_PLAY.EFFECTS$(id$)
 ENDFUNC
+
+FUNC FitsWho(id$, h) AS BOOLEAN
+    IF BUNNY_RULES.D{"items"}{id$}{"type"} = "use" THEN RETURN BUNNY_RULES.USEFUL(id$, h)
+    RETURN BUNNY_RULES.CANWEAR(id$, h)
+ENDFUNC
+
+' What can be done with a thing outside a battle: use, wear, fight, stuff, key.
+FUNC Purpose$(id$)
+    DIM item = BUNNY_RULES.D{"items"}{id$}
+    SWITCH item{"type"}
+        CASE "use"
+            RETURN IIF(MAP.EXISTS(item, "heal") ORELSE MAP.EXISTS(item, "mp"), "use", "fight")
+        CASE "stuff", "key"
+            RETURN item{"type"}
+    ENDSWITCH
+    RETURN "wear"
+ENDFUNC
+
+' The heroines under the bag, each with what the chosen thing would change.
+' Answers the one that was clicked, or -1.
+FUNC Cards(id$, st)
+    DIM k = 0
+    DIM j = 0
+    DIM out = -1
+    DIM key$ = ""
+    DIM party = Party()
+    DIM what$ = Purpose$(id$)
+    FOR k = 0 TO LEN(party) - 1
+        DIM h = party[k]
+        DIM v = BUNNY_RULES.STATS(h)
+        DIM x = 162 + k * 149
+        DIM y = 169
+        DIM ok = st{"inside"} ANDALSO FitsWho(id$, h)
+        DIM got = [0, 0]
+        BUNNY_CORE.PANEL("paper", x, y, 148, 74)
+        IF st{"pick"} ANDALSO k = st{"target"} THEN BUNNY_CORE.GLASS(x + 3, y + 3, 142, 68, BUNNY_CORE.COLOR_OF("gold"), 120)
+        BUNNY_CORE.DRAWCLIP("face_" + h{"id"}, IIF(h{"hp"} < v{"hp"} * 0.3, "sad", "happy"), 0, x + 5, y + 5)
+        BUNNY_CORE.SAY(x + 74, y + 7, T$("name." + h{"id"}), Ink())
+        IF what$ = "wear" ANDALSO st{"inside"} THEN
+            DIM change = BUNNY_RULES.COMPARED(id$, h)
+            DIM rows = []
+            FOR EACH key$ IN MAP.KEYS(change)
+                PUSH(rows, T$("stat." + key$) + " " + IIF(change{key$} > 0, "+", "") + STR$(change{key$}))
+            NEXT key$
+            IF LEN(rows) = 0 THEN rows = [T$(IIF(ok, "bag.same", "bag.nofit"))]
+            Rows(x + 74, y + 22, TAKE(3, rows), IIF(ok, BUNNY_CORE.COLOR_OF("gain"), Pale()))
+        ELSE
+            IF ok THEN got = BUNNY_RULES.GAINOF(id$, h)
+            BUNNY_PLAY.RUNNINGBAR(x + 74, y + 21, 66, 8, h{"hp"}, h{"hp"} + got[0], v{"hp"}, BUNNY_CORE.COLOR_OF(IIF(h{"hp"} < v{"hp"} * 0.3, "bad", "good")))
+            BUNNY_CORE.SAY(x + 74, y + 31, BUNNY_PLAY.CHANGE$(h{"hp"}, got[0], v{"hp"}), IIF(got[0] > 0, BUNNY_CORE.COLOR_OF("gain"), Ink()))
+            BUNNY_PLAY.RUNNINGBAR(x + 74, y + 46, 66, 7, h{"mp"}, h{"mp"} + got[1], v{"mp"}, [92, 150, 236])
+            BUNNY_CORE.SAY(x + 74, y + 55, BUNNY_PLAY.CHANGE$(h{"mp"}, got[1], v{"mp"}), IIF(got[1] > 0, BUNNY_CORE.COLOR_OF("gain"), Ink()))
+        ENDIF
+        IF ClickedIn(x, y, 148, 74) THEN out = k
+    NEXT k
+    RETURN out
+ENDFUNC
+
+' Gives the thing to somebody or puts it on, and says what came of it.
+SUB HandOver(id$, h, st)
+    DIM name$ = T$("name." + h{"id"})
+    IF NOT FitsWho(id$, h) THEN
+        Sfx("locked")
+        EXITSUB
+    ENDIF
+    IF Purpose$(id$) = "use" THEN
+        DIM got = BUNNY_RULES.GAINOF(id$, h)
+        DIM told = []
+        IF NOT BUNNY_RULES.USEITEM(id$, h) THEN EXITSUB
+        IF got[0] > 0 THEN PUSH(told, T$("stat.hp") + " +" + STR$(got[0]))
+        IF got[1] > 0 THEN PUSH(told, T$("stat.mp") + " +" + STR$(got[1]))
+        st{"note"} = name$ + ": " + JOIN(told, ", ")
+        Sfx("cast_heal")
+    ELSE
+        BUNNY_RULES.PUTON(id$, h)
+        st{"note"} = T$("bag.worn", name$, T$("item." + id$))
+        st{"pick"} = FALSE
+        Sfx("ok")
+    ENDIF
+    IF BUNNY_RULES.AMOUNT(id$) = 0 THEN st{"pick"} = FALSE
+ENDSUB
 
 SUB BagPage(st)
     DIM ids = BUNNY_RULES.BAGLIST([])
@@ -257,33 +329,50 @@ SUB BagPage(st)
         EXITSUB
     ENDIF
     st{"at"} = CLAMP(st{"at"}, 0, LEN(ids) - 1)
-    Grid(ids, st, 168, 58, 12, 5)
+    Grid(ids, st, 168, 56, 12, 3)
     DIM id$ = ids[st{"at"}]
-    DIM item = BUNNY_RULES.D{"items"}{id$}
+    DIM what$ = Purpose$(id$)
+    DIM party = Party()
+    IF st{"pick"} THEN st{"target"} = BUNNY_PLAY.MOVEDCHOICE(BUNNY_PLAY.MOVEDCHOICE(st{"target"}, LEN(party)), LEN(party), "left", "right")
+    DIM clicked = Cards(id$, st)
+    DIM hint$ = T$("bag.pick", BUNNY_CORE.KEYNAME$("ok"))
+    IF st{"inside"} THEN hint$ = T$("bag." + what$, BUNNY_CORE.KEYNAME$("ok"))
+    IF st{"pick"} THEN
+        DIM who = party[st{"target"}]
+        hint$ = T$(IIF(what$ = "wear", "bag.nowear", "bag.full"), T$("name." + who{"id"}), T$("item." + id$))
+        IF FitsWho(id$, who) THEN hint$ = BUNNY_CORE.KEYNAME$("ok") + ": " + T$("bag.for", T$("name." + who{"id"}), T$("item." + id$))
+    ENDIF
     BUNNY_CORE.PANEL("paper", 162, 246, 446, 86)
     BUNNY_CORE.ICON("icon_items", id$, 172, 258, 2)
     BUNNY_CORE.SAY(232, 256, T$("item." + id$), Ink())
     Rows(232, 272, BUNNY_CORE.WRAPPED(T$("about." + id$), 360), Ink())
-    BUNNY_CORE.SAY(232, 302, Effects$(id$), BUNNY_CORE.COLOR_OF("mark"))
-    BUNNY_CORE.SAYRIGHT(596, 256, st{"note"}, BUNNY_CORE.COLOR_OF("mark"))
-    IF st{"inside"} ANDALSO BUNNY_CORE.HIT("ok") THEN
-        DIM h = NONE
-        IF item{"type"} = "use" THEN
-            h = AskWho(FILTER(LAMBDA USE(id$) q -> BUNNY_RULES.USEFUL(id$, q), Party()))
-            IF ISNONE(h) THEN
-                Sfx("cancel")
-            ELSEIF BUNNY_RULES.USEITEM(id$, h) THEN
-                Sfx("cast_heal")
-            ENDIF
+    BUNNY_CORE.SAY(232, 300, Effects$(id$), BUNNY_CORE.COLOR_OF("gain"))
+    BUNNY_CORE.SAY(232, 315, hint$, Pale())
+    BUNNY_CORE.SAYRIGHT(596, 256, st{"note"}, BUNNY_CORE.COLOR_OF("gain"))
+    IF NOT st{"inside"} THEN EXITSUB
+    IF clicked >= 0 ANDALSO (what$ = "use" ORELSE what$ = "wear") THEN
+        st{"target"} = clicked
+        HandOver(id$, party[clicked], st)
+    ELSEIF BUNNY_CORE.HIT("ok") THEN
+        IF st{"pick"} THEN
+            HandOver(id$, party[st{"target"}], st)
+        ELSEIF what$ = "use" ORELSE what$ = "wear" THEN
+            st{"pick"} = TRUE
+            st{"note"} = ""
+            st{"target"} = FirstFor(id$, party)
+            Sfx("ok")
         ELSE
-            h = AskWho(FILTER(LAMBDA USE(id$) q -> BUNNY_RULES.CANWEAR(id$, q), Party()))
-            IF NOT ISNONE(h) THEN
-                BUNNY_RULES.PUTON(id$, h)
-                Sfx("ok")
-            ENDIF
+            Sfx("locked")
         ENDIF
     ENDIF
 ENDSUB
+
+' Who is offered a thing first: the one it fits and who has the least left.
+FUNC FirstFor(id$, party)
+    DIM key$ = IIF(MAP.EXISTS(BUNNY_RULES.D{"items"}{id$}, "heal"), "hp", "mp")
+    DIM need = SELECT(LAMBDA USE(id$, key$) h -> h{key$} / BUNNY_RULES.STATS(h){key$} + IIF(FitsWho(id$, h), 0, 10), party)
+    RETURN FIND_IN_ARRAY(need, MIN(need))
+ENDFUNC
 
 SUB SkillPage(st)
     DIM party = Party()
@@ -699,7 +788,7 @@ SUB ShopDetails(id$, shop_now, kind$)
     Rows(430, 122, BUNNY_CORE.WRAPPED(T$("about." + id$), 170), Ink())
     DIM item = BUNNY_RULES.D{"items"}{id$}
     IF item{"type"} = "use" ORELSE item{"type"} = "stuff" THEN
-        BUNNY_CORE.SAY(430, 156, Effects$(id$), BUNNY_CORE.COLOR_OF("mark"))
+        BUNNY_CORE.SAY(430, 156, Effects$(id$), BUNNY_CORE.COLOR_OF("gain"))
         EXITSUB
     ENDIF
     FOR EACH h IN Party()
