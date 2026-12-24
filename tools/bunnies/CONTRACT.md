@@ -227,9 +227,8 @@ woods must be able to fade over the player as single trees do: they go to `roof`
 in pieces of at most 12 x 12 cells that belong together. Glow caps and pools
 have moving tiles. Mist, rain, rays, reflections and lights are the engine's.
 
-**Songs.** `wood wood_library owl` and the short piece `j_lullaby`. `owl` has a
-second part that the game enters when the phase changes: the notes name the
+**Songs.** `wood wood_library owl`. `owl` has a second part that the game enters when the phase changes: the notes name the
 first and last place in the order of each part.
 
-**Weather sounds** (ambient): `rain storm`, sounds `thunder whistle_storm bounce
-glow_on whisper`.
+**Weather sounds** (ambient): `rain storm`, sounds `thunder bounce glow_on
+whisper whisper_true` (the true one has an echo).

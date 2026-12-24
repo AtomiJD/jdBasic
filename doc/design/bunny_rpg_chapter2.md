@@ -1,6 +1,6 @@
 # Three Bunnies, chapter 2: Whisper Wood
 
-Status: agreed on 2026-12-24; samples are being built. It builds on `bunny_rpg_plan.md` and on
+Status: agreed on 2026-12-24, samples approved, being built. It builds on `bunny_rpg_plan.md` and on
 what level 1 has shown.
 
 ## 1. In three sentences
@@ -37,8 +37,9 @@ words may not.
    so that it is quiet. The Baron gave her the tile: "Whoever keeps it will have
    silence." She has not slept for a hundred days, for now it is so quiet that
    she hears her own heart.
-6. **The end.** Battle or lullaby. Then the glow runs from the tile through the
-   whole wood, mushroom by mushroom, and the sounds fly home. 1022 are missing.
+6. **The end.** The battle. Then the glow runs from the tile through the whole
+   wood, mushroom by mushroom, and the sounds fly home. The owl hears the wood
+   again and falls asleep in the middle of an insult. 1022 are missing.
 7. **The way on.** The owl has seen a grey ship in **Shell Bay**. Vally has never
    packed so fast.
 
@@ -47,13 +48,12 @@ given a false present by the Baron. That is the thread through all chapters.
 
 ## 3. New rules of play
 
-Three for the wood and one craft for each heroine, and each is shown before it is needed.
+Three, and each is shown before it is needed.
 
 | Rule | How it works | Where it is learned |
 |---|---|---|
 | **True and false lights** | Moths circle a true light, flowers turn to it and it has a reflection in water. A false one has none of these | first fork, with a pool beside it |
 | **Quiet** | Running wakes what sleeps. Walking does not. Under a mushroom cap nobody sees the group when the owl's shadow passes | glade of the sleeping morels |
-| **Three crafts** | On the map each heroine can do what no other can. *Vally* whistles for a storm: it blows the mist away, turns windmills, and wakes everything that sleeps. *Hasi* lights glow caps from afar. *Moehrchen* writes down who said what and marks each sentence true or false once it is proved | Vally at the edge, Moehrchen at the fork, Hasi at the brook |
 | **Mushrooms** | Large caps bounce the group over brooks and fallen trees. Glow caps light up when stepped on and stay lit for a while | behind the first brook |
 
 A wrong path never costs more than a minute: it leads round in a circle, to a
@@ -70,10 +70,10 @@ Nobody is lost for good.
 | Main | The wood that lies: edge, three guides, post office, library, owl | story, choice | the light everybody warns of is the honest one |
 | Side | The choir without a bass: three frogs look for their fourth voice | music, bring | the bass is a morel that snores. A track of the wood's song returns |
 | Side | Lost post: five letters, whose are they? | puzzle, Moehrchen | addresses are descriptions such as "to the one who always looks down" |
-| Side | Soup for Aunt Unke: three mushrooms, one is poisonous | collect, cook | she wants the poisonous one. "Gives it body" |
+| Side | Soup for Aunt Unke: three mushrooms, one is poisonous | collect, cook | she wants the poisonous one. "Gives it body". Vally adds a dash of rum, and Unke says something kind for the first time |
 | Side | A light for Prickle: Granny Hedgehog's grandson sits in the dark | escort | he is not afraid, he is hiding from bath day |
 | Side | The lamp and the moths: drive them off or cover the lamp | choice | covered, the lamp shows a hidden picture on the ground |
-| Side | Shark hunt: a grey fin draws its circles through the ground mist | hunt, Vally | it is a mist shark, it is bored and wants to play. Who tires it out may ride it: quick travel through the wood |
+| Side | Shark hunt: a grey fin draws its circles through the ground mist | hunt, Vally | it is a mist shark. All others hide, Vally has the best day of the year. Beaten, it leaves a tooth that she wears from then on |
 | Hidden | The whispering stones: pairs of stones that say halves of a sentence | secret | together they tell of the tile number 0 |
 
 Carrot Vale goes on: Granny Hedgehog, Mrs Redfox and Mrs Badger have new lines
@@ -89,7 +89,7 @@ as a person after the battle.
 **Animals (6):** moth, firefly swarm, snail with a glowing house, bat, dormouse,
 deer that is only seen far away.
 
-**Foes (4)** and the mist shark, who is hunted and becomes a friend
+**Foes (4)** and the mist shark, who is hunted
 
 | Foe | Habit | Weak point |
 |---|---|---|
@@ -108,9 +108,8 @@ head that turns all the way round.
 3. *The storm of whispers.* She throws sounds from her shelves. The names in the
    command menu change places, their icons do not.
 
-**The other way:** who has helped the choir can sing her the lullaby, four short
-rounds in the manner of the scarecrow's song. She falls asleep in the middle of
-an insult. Both ways give the tile; the lullaby gives her as a friend.
+Beaten, she is no enemy any more: she sleeps, and later she is a person of the
+library with new lines.
 
 ## 6. Places
 
@@ -133,8 +132,7 @@ colours differently.
 - Wood by night: a clarinet for the owl's motif, plucked strings, a choir of
   frogs that comes in after the quest. Grey form with two tracks.
 - Library: a clock, a celesta, much silence.
-- Battle in the wood, the owl with a second part from phase two, the lullaby as
-  a short piece that carries the motif of the wood.
+- Battle in the wood, the owl with a second part from phase two.
 - The motifs of the three heroines are met again in each of them.
 - Whispers come from left or right. True ones have an echo, false ones do not.
 
@@ -179,28 +177,24 @@ dark, so:
    wood, thirty seconds of the wood's song.
 3. A look at the samples together, then the rest.
 4. Main session: quests, texts in both languages, the owl's battle, cooking.
-5. A test program plays the chapter from start to end, once with the battle and
-   once with the lullaby, also from a save of the end of chapter 1.
+5. A test program plays the chapter from start to end, also from a save of the
+   end of chapter 1.
 6. Walk through it together.
 
 About 30 minutes of play. The pack grows from 2.7 MB to about 4 MB, an estimate.
 
-## 11. Decisions and proposals, 2026-12-24
-
-Decided:
+## 11. Decided on 2026-12-24
 
 1. Vally is afraid of nothing. She is a strong pirate who loves storms, shark
    hunts and rum. The rule of quiet is hardest on her, because she is loud, not
    because she is timid.
 2. The details level 1 still owes are built with this chapter, for both places.
-
-Proposed, not yet confirmed:
-
-1. The owl can be sung to sleep instead of beaten.
-2. Cooking comes in this chapter, small, with eight recipes. Aunt Unke's soup
+3. Cooking comes in this chapter, small, with eight recipes. Aunt Unke's soup
    gets a dash of rum, on Vally's advice.
-3. Each heroine has a craft of her own on the map; Vally's is the storm whistle.
-4. The mist shark only wants to play and becomes quick travel after the hunt.
+4. The samples stay as they are: the song of the wood, the orange eyes of the
+   owl, the mist shark.
+5. Not built: a lullaby instead of the battle, a craft for each heroine on the
+   map, the shark as a mount.
 
 ## 12. What level 1 still owes
 
