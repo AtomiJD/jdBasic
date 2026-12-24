@@ -955,7 +955,10 @@ private:
     std::unordered_set<std::string> loop_global_warned;
     int each_global_counter = 0;
     int destruct_src_counter = 0;
-    bool body_lets_escape(const std::vector<StmtPtr>& body, const std::string& p);
+    // With answer set, only that expression is judged (a LAMBDA body), and a
+    // bare p as the whole answer escapes.
+    bool body_lets_escape(const std::vector<StmtPtr>& body, const std::string& p,
+                          const Expr* answer = nullptr);
     // FOR EACH loops after which the keys or characters walked can go.
     std::unordered_set<const Stmt*> foreach_release;
     void scan_foreach_release(const std::vector<StmtPtr>& program);

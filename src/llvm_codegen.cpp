@@ -19016,6 +19016,23 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                 from_runtime = LLVMBuildICmp(builder, LLVMIntNE,
                     LLVMBuildCall2(builder, tk->fn_type, tk->fn, nullptr, 0, "from_rt"),
                     LLVMConstInt(i32_type, 0, 0), "from_rt_b");
+            // The texts a compiled call through a variable handed to this
+            // lambda, taken before the body can make calls of its own. Bits
+            // left for another function stay where they are.
+            LLVMValueRef lam_handed = nullptr;
+            if (arity > 0 && !std::getenv("JDB_NO_STROWN")) {
+                LLVMValueRef to = LLVMBuildLoad2(builder, i8_ptr_type, funcref_handed_to(), "l_hto");
+                LLVMValueRef mine = LLVMBuildICmp(builder, LLVMIntEQ,
+                    LLVMBuildPtrToInt(builder, to, i64_type, "l_hto_i"),
+                    LLVMBuildPtrToInt(builder, lambda_fn, i64_type, "l_self_i"), "l_hmine");
+                LLVMValueRef m = LLVMBuildLoad2(builder, i32_type, funcref_handed_mask(), "l_hmask");
+                LLVMValueRef zero = LLVMConstInt(i32_type, 0, 0);
+                lam_handed = LLVMBuildSelect(builder, mine, m, zero, "l_handed");
+                LLVMBuildStore(builder, LLVMBuildSelect(builder, mine, LLVMConstNull(i8_ptr_type), to, "l_hto2"),
+                               funcref_handed_to());
+                LLVMBuildStore(builder, LLVMBuildSelect(builder, mine, zero, m, "l_hmask2"),
+                               funcref_handed_mask());
+            }
 
             // The captured copies come first: a parameter sharing a name with
             // a capture has to win, and it is created after these.
@@ -19257,6 +19274,19 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
             } else if (body.tag == JD_TAG_RUNTIME) {
                 ret_val = coerce_to(body, f64_type);
             }
+            // A text handed over for a parameter the body only reads goes
+            // once the answer is made.
+            if (lam_handed)
+                for (int i = 0; i < arity && i < 32; i++) {
+                    static const std::vector<StmtPtr> no_body;
+                    if (body_lets_escape(no_body, expr.lambda_params[i], expr.right.get())) continue;
+                    LLVMValueRef bit = LLVMBuildICmp(builder, LLVMIntNE,
+                        LLVMBuildAnd(builder, lam_handed, LLVMConstInt(i32_type, 1u << i, 0), "l_hbit"),
+                        LLVMConstInt(i32_type, 0, 0), "l_handed_i");
+                    TypedValue held{ pun_f64_to_i64(LLVMGetParam(lambda_fn, i)), JD_TAG_RUNTIME,
+                                     LLVMConstInt(i32_type, JD_TAG_STR, 0) };
+                    drop_handed_text(held, bit);
+                }
             LLVMBuildStore(builder, ret_wire_dyn ? ret_wire_dyn : LLVMConstInt(i32_type, ret_wire, 0),
                            funcref_ret_channel());
             // A lambda held in a variable (a closure a FUNC returned) can
@@ -23982,7 +24012,22 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
             t.fresh_flat = true;
             return t;
         };
-        TypedValue a = codegen_expr(*expr.args[0]);
+        // A first argument that is a literal of constants is only read: the
+        // answer copies its cells, so it is counted and goes at the end of
+        // the pass.
+        auto constant_literal = [](const Expr& e) {
+            if (e.kind != ExprKind::ARRAY_LITERAL) return false;
+            for (auto& x : e.args)
+                if (!x || (x->kind != ExprKind::LITERAL_INT && x->kind != ExprKind::LITERAL_FLOAT &&
+                           x->kind != ExprKind::LITERAL_STRING && x->kind != ExprKind::LITERAL_BOOL))
+                    return false;
+            return true;
+        };
+        TypedValue a;
+        {
+            ScopedRcEscape _esc0(this, constant_literal(*expr.args[0]) ? false : rc_escape != 0);
+            a = codegen_expr(*expr.args[0]);
+        }
         // A cell read keeps the kind it holds: a column SLICE took out of an
         // untyped parameter is a number array to the compiler but may hold
         // texts, which went in as their pointer bits.
@@ -31847,7 +31892,13 @@ void LLVMCodegen::scan_owned_str_locals(const std::vector<StmtPtr>& program) {
         std::unordered_set<std::string> banned;
         std::unordered_set<std::string> declared_text;
         bool unsafe = false;
-        for (auto& p : fn.params()) banned.insert(p.name);
+        // A STRING parameter the body writes owns what it is given there;
+        // the caller's argument is never its own, so its shadow starts empty.
+        std::unordered_set<std::string> text_params;
+        for (auto& p : fn.params()) {
+            if (p.type == VarType::STRING && !p.as_date && !p.as_variant) text_params.insert(p.name);
+            else banned.insert(p.name);
+        }
 
         // A bare read handed to a call that may keep it, or placed into
         // an array or map literal, aliases the buffer.
@@ -31858,6 +31909,8 @@ void LLVMCodegen::scan_owned_str_locals(const std::vector<StmtPtr>& program) {
                     if (a) collect_passthrough_names(*a, banned);
             if (e.kind == ExprKind::PIPE_EXPR && e.left)
                 collect_passthrough_names(*e.left, banned);
+            for (auto& c : e.lambda_captures)
+                if (text_params.count(c)) banned.insert(c);
             if (e.left) scan_calls(*e.left);
             if (e.right) scan_calls(*e.right);
             for (auto& a : e.args) if (a) scan_calls(*a);
@@ -31865,6 +31918,11 @@ void LLVMCodegen::scan_owned_str_locals(const std::vector<StmtPtr>& program) {
 
         std::function<void(const Stmt&)> walk = [&](const Stmt& s) {
             if (s.kind == StmtKind::FUNCTION || s.kind == StmtKind::SUB) { unsafe = true; return; }
+            if ((s.kind == StmtKind::LET || s.kind == StmtKind::ASSIGN) &&
+                text_params.count(s.var_name) && s.index_chain.empty()) {
+                candidates.insert(s.var_name);
+                declared_text.insert(s.var_name);
+            }
             if (s.expr) scan_calls(*s.expr);
             if (s.loop_cond) scan_calls(*s.loop_cond);
             if (s.end_expr) scan_calls(*s.end_expr);
@@ -31961,7 +32019,8 @@ bool LLVMCodegen::param_escapes_at(const std::string& fn, size_t i) const {
 
 // Can the string or array `p` holds outlive the statements in body? A bare
 // read is safe only where nothing keeps the pointer (see scan_param_escapes).
-bool LLVMCodegen::body_lets_escape(const std::vector<StmtPtr>& body, const std::string& p) {
+bool LLVMCodegen::body_lets_escape(const std::vector<StmtPtr>& body, const std::string& p,
+                                   const Expr* answer) {
     // Does `p` occur anywhere in e (a lambda capture included)?
     std::function<bool(const Expr&, const std::string&)> mentions =
         [&](const Expr& e, const std::string& p) -> bool {
@@ -32041,6 +32100,10 @@ bool LLVMCodegen::body_lets_escape(const std::vector<StmtPtr>& body, const std::
         if (is_p(e)) { if (bare_escapes) esc = true; return; }
         scan(*e);
     };
+    if (answer) {
+        top(answer, true);
+        return esc;
+    }
     bool return_copies = escape_scan_fn && fresh_string_funcs.count(escape_scan_fn->func_name) &&
                          string_param(*escape_scan_fn, p);
     // A slot that copies what it is given keeps no pointer: a string
