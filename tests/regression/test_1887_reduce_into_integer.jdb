@@ -1,0 +1,221 @@
+' SUM, MIN and MAX of an array stored into a slot declared as a whole-number
+' kind: an exact whole-number answer is stored as it is; an answer that only
+' a DOUBLE holds is cut toward zero when it fits the 64-bit range and raises
+' "Integer overflow" when it does not, on both backends. A cell of CUMSUM or
+' CUMPROD read into such a slot follows the same rule.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; what
+    ENDIF
+ENDSUB
+
+FUNC Overflowed(msg AS STRING) AS BOOLEAN
+    RETURN INSTR(msg, "Integer overflow") >= 0
+ENDFUNC
+
+FUNC SumOf(x AS ARRAY) AS INTEGER
+    RETURN SUM(x)
+ENDFUNC
+
+FUNC Echo(n AS INTEGER) AS INTEGER
+    RETURN n
+ENDFUNC
+
+TYPE Counter
+    hits AS INTEGER
+    title AS STRING
+ENDTYPE
+
+DIM big AS INTEGER = 9223372036854775807
+DIM small AS INTEGER = -big - 1
+DIM msg AS STRING = ""
+DIM r AS INTEGER = 7
+DIM shared AS INTEGER = 0
+
+DIM over[2] AS INTEGER
+over[0] = big
+over[1] = 1
+DIM under[2] AS INTEGER
+under[0] = small
+under[1] = -5000
+DIM near[2] AS INTEGER
+near[0] = big
+near[1] = -1
+
+SUB StoreSum(x AS ARRAY)
+    shared = SUM(x)
+ENDSUB
+
+msg = ""
+TRY
+    r = SUM(over)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(Overflowed(msg), "SUM past the largest INTEGER stored into an INTEGER raises")
+Check(r = 7, "the INTEGER keeps its value")
+
+msg = ""
+TRY
+    r = SUM(under)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(Overflowed(msg), "SUM below the smallest INTEGER stored into an INTEGER raises")
+
+msg = ""
+TRY
+    DIM d AS INTEGER = SUM(over)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(Overflowed(msg), "DIM with SUM past the range as initializer raises")
+
+msg = ""
+TRY
+    r = SumOf(over)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(Overflowed(msg), "a FUNC AS INTEGER answering SUM past the range raises")
+Check(SumOf([40, 2]) = 42, "a FUNC AS INTEGER answering SUM of 40 and 2")
+
+msg = ""
+TRY
+    r = Echo(SUM(over))
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(Overflowed(msg), "SUM past the range handed to a parameter AS INTEGER raises")
+
+DIM c AS Counter
+c.hits = 5
+msg = ""
+TRY
+    c.hits = SUM(over)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(Overflowed(msg), "SUM past the range stored into a member AS INTEGER raises")
+Check(c.hits = 5, "the member keeps its value")
+
+StoreSum(near)
+Check(shared = 9223372036854775806, "a SUB stores an exact SUM into a global AS INTEGER")
+msg = ""
+TRY
+    StoreSum(over)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(Overflowed(msg), "a SUB storing SUM past the range into a global AS INTEGER raises")
+Check(shared = 9223372036854775806, "the global keeps its value")
+
+' Inside the range the answer is exact, past 2^53 too.
+r = SUM(near)
+Check(r = 9223372036854775806, "SUM of big and -1 is exact")
+DIM swing[3] AS INTEGER
+swing[0] = big
+swing[1] = 1
+swing[2] = -1
+msg = ""
+TRY
+    r = SUM(swing)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(Overflowed(msg), "a running sum past the range falls back to the DOUBLE 2^63 and raises")
+DIM rows AS ARRAY = [[4503599627370496, 4503599627370496], [3, 0]]
+r = SUM(rows)
+Check(r = 9007199254740995, "SUM of rows is exact past 2^53")
+
+' A leaf with a fraction: the DOUBLE answer is cut toward zero.
+DIM frac AS ARRAY = [1.5, 2.25]
+r = SUM(frac)
+Check(r = 3, "SUM of 1.5 and 2.25 into an INTEGER is 3")
+r = MAX(frac)
+Check(r = 2, "MAX of 1.5 and 2.25 into an INTEGER is 2")
+r = MIN(frac)
+Check(r = 1, "MIN of 1.5 and 2.25 into an INTEGER is 1")
+
+DIM huge AS ARRAY = [1E300, 1.5]
+msg = ""
+TRY
+    r = SUM(huge)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(Overflowed(msg), "SUM of 1E300 and 1.5 into an INTEGER raises")
+msg = ""
+TRY
+    r = MAX(huge)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(Overflowed(msg), "MAX of 1E300 and 1.5 into an INTEGER raises")
+r = MIN(huge)
+Check(r = 1, "MIN of 1E300 and 1.5 into an INTEGER is 1")
+DIM deep AS ARRAY = [-1E300, 1.5]
+msg = ""
+TRY
+    r = MIN(deep)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(Overflowed(msg), "MIN of -1E300 and 1.5 into an INTEGER raises")
+
+' The largest INTEGER beside a fraction is still the exact extreme.
+DIM mixed AS ARRAY = [0, 0.5]
+mixed[0] = big
+mixed[1] = 0.5
+r = MAX(mixed)
+Check(r = big, "MAX of big and 0.5 into an INTEGER is big")
+r = MIN(mixed)
+Check(r = 0, "MIN of big and 0.5 into an INTEGER is 0")
+DIM low_mixed AS ARRAY = [0, -0.5]
+low_mixed[0] = small
+low_mixed[1] = -0.5
+r = MIN(low_mixed)
+Check(r = small, "MIN of small and -0.5 into an INTEGER is small")
+
+' A cell of CUMSUM or CUMPROD read into an INTEGER.
+DIM partial AS ARRAY = CUMSUM([4611686018427387904, 4611686018427387904])
+msg = ""
+TRY
+    r = partial[1]
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(Overflowed(msg), "the last cell of CUMSUM past the range read into an INTEGER raises")
+r = partial[0]
+Check(r = 4611686018427387904, "the first cell of CUMSUM is 2^62")
+DIM growth AS ARRAY = CUMPROD([3037000500, 3037000500, 4])
+r = growth[0]
+Check(r = 3037000500, "the first cell of CUMPROD")
+msg = ""
+TRY
+    r = growth[2]
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(Overflowed(msg), "a cell of CUMPROD past the range read into an INTEGER raises")
+DIM spread AS ARRAY = [1E300, 2]
+msg = ""
+TRY
+    r = spread[0]
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(Overflowed(msg), "a cell holding 1E300 read into an INTEGER raises")
+r = spread[1]
+Check(r = 2, "a cell holding 2 read into an INTEGER")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

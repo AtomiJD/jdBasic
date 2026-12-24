@@ -20411,6 +20411,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                 auto& gi = runtime_funcs["__array_get_int"];
                 LLVMValueRef gargs[] = { arr_ptr, idx };
                 LLVMValueRef bi = LLVMBuildCall2(builder, gi.fn_type, gi.fn, gargs, 2, "elem_i");
+                emit_read_err_check();
                 LLVMBasicBlockRef bb_b_end = LLVMGetInsertBlock(builder);
                 LLVMBuildBr(builder, bb_j);
                 LLVMPositionBuilderAtEnd(builder, bb_j);

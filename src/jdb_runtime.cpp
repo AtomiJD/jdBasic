@@ -1849,11 +1849,13 @@ double jdb_array_max(JdbArray* arr) { return fold_array(arr, 3, 0.0); }
 
 // SUM, MIN and MAX for a reader that wants a whole number: exact while every
 // leaf is a whole number and a sum does not overflow, else the double answer
-// cut to a whole number.
+// cut to a whole number. A double answer outside -2^63 <= d < 2^63, or NaN,
+// raises "Integer overflow", as its store into a whole-number slot does.
 static inline int64_t whole_cut(double d) {
-    if (d != d) return 0;
-    if (d >= 9223372036854775807.0) return INT64_MAX;
-    if (d <= -9223372036854775808.0) return INT64_MIN;
+    if (!(d >= -9223372036854775808.0 && d < 9223372036854775808.0)) {
+        jdb_err_set("Integer overflow", 1);
+        return 0;
+    }
     return (int64_t)d;
 }
 static bool walk_whole_leaves(const JdbArray* a, const std::function<void(int64_t)>& f, int depth = 0) {
@@ -1884,6 +1886,34 @@ int64_t jdb_array_sum_int(JdbArray* arr) {
     });
     return whole && !overflow ? s : whole_cut(jdb_array_sum(arr));
 }
+// A leaf by its exact value: a whole-number cell keeps its bits, every other
+// number is its double, a leaf that is no number counts as 0.
+struct ExactLeaf { bool is_int; int64_t i; double d; };
+// -1, 0 or 1 for a whole number against a double, 2 when the double is NaN.
+static int cmp_int_double(int64_t i, double d) {
+    if (d != d) return 2;
+    if (d >= 9223372036854775808.0) return -1;
+    if (d < -9223372036854775808.0) return 1;
+    double t = std::trunc(d);
+    int64_t ti = (int64_t)t;
+    if (i != ti) return i < ti ? -1 : 1;
+    return d > t ? -1 : d < t ? 1 : 0;
+}
+static bool exact_less(const ExactLeaf& x, const ExactLeaf& y) {
+    if (x.is_int && y.is_int) return x.i < y.i;
+    if (!x.is_int && !y.is_int) return x.d < y.d;
+    if (x.is_int) return cmp_int_double(x.i, y.d) == -1;
+    return cmp_int_double(y.i, x.d) == 1;
+}
+static void walk_exact_leaves(JdbArray* a, const std::function<void(const ExactLeaf&)>& f) {
+    if (!a) return;
+    for (int64_t i = 0; i < a->length; i++) {
+        int k = cell_kind(a, i);
+        if (k == JD_TAG_ARR) { walk_exact_leaves(decode_inner(a->data[i]), f); continue; }
+        if (cell_is_int(a, i)) f(ExactLeaf{ true, cell_bits(a, i), 0.0 });
+        else f(ExactLeaf{ false, 0, kind_is_num(k) ? cell_num(a, i) : 0.0 });
+    }
+}
 static int64_t whole_extreme(JdbArray* arr, bool largest) {
     bool seen = false;
     int64_t m = 0;
@@ -1891,7 +1921,14 @@ static int64_t whole_extreme(JdbArray* arr, bool largest) {
         if (!seen || (largest ? v > m : v < m)) { m = v; seen = true; }
     });
     if (whole) return m;
-    return whole_cut(largest ? jdb_array_max(arr) : jdb_array_min(arr));
+    // A leaf with a fraction or outside the range: the extreme by exact value;
+    // a whole-number cell answers itself, a double is cut.
+    ExactLeaf best{ false, 0, 0.0 };
+    seen = false;
+    walk_exact_leaves(arr, [&](const ExactLeaf& x) {
+        if (!seen || (largest ? exact_less(best, x) : exact_less(x, best))) { best = x; seen = true; }
+    });
+    return best.is_int ? best.i : whole_cut(best.d);
 }
 int64_t jdb_array_min_int(JdbArray* arr) { return whole_extreme(arr, false); }
 int64_t jdb_array_max_int(JdbArray* arr) { return whole_extreme(arr, true); }
@@ -2738,11 +2775,14 @@ void jdb_array_set_int(JdbArray* arr, int64_t idx, int64_t v) {
 }
 
 // The whole number a cell holds: an I64 cell's bits, any other number cut
-// toward zero as a double is.
+// toward zero as a double is; a number cell outside the range raises
+// "Integer overflow".
 int64_t jdb_array_get_int(JdbArray* arr, int64_t idx) {
     if (arr && idx >= 0 && idx < arr->length && cell_is_int(arr, idx)) {
         return cell_bits(arr, idx);
     }
+    if (arr && idx >= 0 && idx < arr->length && cell_is_num(arr, idx))
+        return whole_cut(jdb_array_get(arr, idx));
     return (int64_t)jdb_array_get(arr, idx);
 }
 
