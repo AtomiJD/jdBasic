@@ -8,6 +8,7 @@
 #include "scene_gl.h"
 #include "scene_pick.h"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <string>
