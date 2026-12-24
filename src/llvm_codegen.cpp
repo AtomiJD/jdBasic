@@ -16356,20 +16356,19 @@ void LLVMCodegen::codegen_switch(const Stmt& stmt) {
     // case_labels empty.
     TypedValue switch_val = codegen_expr(*stmt.expr);
     if (m_raise_pending) emit_read_err_check();
-    // A text the expression handed over is compared against every CASE and
-    // then let go of at the next drain, which comes after the comparisons.
-    if (!std::getenv("JDB_NO_STROWN") && switch_val.tag == JD_TAG_RUNTIME &&
-        switch_val.fresh_native && LLVMTypeOf(switch_val.val) == i64_type) {
-        LLVMBasicBlockRef bb_d = LLVMAppendBasicBlock(current_fn, "sw.text_later");
-        LLVMBasicBlockRef bb_n = LLVMAppendBasicBlock(current_fn, "sw.text_kept");
-        LLVMBuildCondBr(builder, switch_val.fresh_native, bb_d, bb_n);
-        LLVMPositionBuilderAtEnd(builder, bb_d);
-        auto& dl = runtime_funcs["__str_drop_later"];
-        LLVMValueRef sp = LLVMBuildIntToPtr(builder, switch_val.val, i8_ptr_type, "sw_text");
-        LLVMBuildCall2(builder, dl.fn_type, dl.fn, &sp, 1, "");
-        LLVMBuildBr(builder, bb_n);
-        LLVMPositionBuilderAtEnd(builder, bb_n);
+    // A text the expression handed over is only compared against the CASE
+    // labels: it goes when a body or DEFAULT is entered, or at the end when
+    // no label matched. The flag says whether it is still held.
+    LLVMValueRef sw_held = nullptr;
+    if (LLVMValueRef h = handed_text(*stmt.expr, switch_val)) {
+        sw_held = scratch_alloca(LLVMInt1TypeInContext(ctx), "sw_held");
+        LLVMBuildStore(builder, h, sw_held);
     }
+    auto drop_switch_text = [&]() {
+        if (!sw_held || LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(builder))) return;
+        drop_handed_text(switch_val, LLVMBuildLoad2(builder, LLVMInt1TypeInContext(ctx), sw_held, "sw_held_v"));
+        LLVMBuildStore(builder, LLVMConstInt(LLVMInt1TypeInContext(ctx), 0, 0), sw_held);
+    };
     LLVMBasicBlockRef merge_bb = LLVMAppendBasicBlockInContext(ctx, current_fn, "sw.end");
     switch_exits.push_back(merge_bb);
     switch_nest_depths.push_back(nest.size());
@@ -16423,6 +16422,7 @@ void LLVMCodegen::codegen_switch(const Stmt& stmt) {
         bool is_default = branch.case_labels.empty() && !branch.condition;
 
         if (is_default) {
+            drop_switch_text();
             for (auto& s : branch.body) { if (s) codegen_stmt(*s); }
             if (!LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(builder)))
                 LLVMBuildBr(builder, merge_bb);
@@ -16473,6 +16473,7 @@ void LLVMCodegen::codegen_switch(const Stmt& stmt) {
         }
 
         LLVMPositionBuilderAtEnd(builder, body_bb);
+        drop_switch_text();
         for (auto& s : branch.body) { if (s) codegen_stmt(*s); }
         if (!LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(builder)))
             LLVMBuildBr(builder, merge_bb);
@@ -16486,6 +16487,7 @@ void LLVMCodegen::codegen_switch(const Stmt& stmt) {
     switch_exits.pop_back();
     switch_nest_depths.pop_back();
     LLVMPositionBuilderAtEnd(builder, merge_bb);
+    drop_switch_text();
 }
 
 // ── FOR EACH ────────────────────────────────────────────────

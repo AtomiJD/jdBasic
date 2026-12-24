@@ -1,0 +1,187 @@
+' A text a FUNC makes for its caller and hands to SWITCH is compared
+' against the CASE labels and let go of once a CASE body or DEFAULT is
+' entered, or at the end when no label matches: a matching CASE,
+' DEFAULT, no match, EXITSWITCH and a RETURN out of a CASE body, a SWITCH
+' inside a FUNC and a nested SWITCH, with a FUNC AS STRING that always
+' makes its text, a FUNC AS VARIANT whose RETURN waits for FINALLY, and a
+' text a builtin or a join makes (UCASE$(w), w + "!").
+' Each heap section runs 3 x 4000 times and the heap stays flat (not
+' checked under JDB_RC_POISON, which keeps what it frees).
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+DIM big AS STRING = REPEAT$("abcdefgh", 16)
+DIM g_fin AS INTEGER = 0
+DIM sink AS INTEGER = 0
+
+FUNC Word(k AS INTEGER) AS STRING
+    IF k = 1 THEN RETURN "one" + ""
+    IF k = 2 THEN RETURN "two" + ""
+    RETURN big + STR$(k)
+ENDFUNC
+
+FUNC SFresh() AS STRING
+    RETURN big + "!"
+ENDFUNC
+
+FUNC VFin(k AS INTEGER) AS VARIANT
+    TRY
+        IF k = 1 THEN RETURN "one" + ""
+        RETURN big + "?"
+    FINALLY
+        g_fin = g_fin + 1
+    ENDTRY
+ENDFUNC
+
+FUNC Classify(k AS INTEGER) AS INTEGER
+    SWITCH Word(k)
+        CASE "one"
+            RETURN 1
+        CASE "two"
+            RETURN 2
+    ENDSWITCH
+    RETURN 0
+ENDFUNC
+
+FUNC Named(k AS INTEGER) AS STRING
+    DIM out AS STRING = "none"
+    SWITCH Word(k)
+        CASE "one", "two"
+            out = "small"
+        DEFAULT
+            out = "big"
+    ENDSWITCH
+    RETURN out
+ENDFUNC
+
+FUNC Nested(a AS INTEGER, b AS INTEGER) AS INTEGER
+    DIM got AS INTEGER = 0
+    SWITCH Word(a)
+        CASE "one"
+            SWITCH Word(b)
+                CASE "two" : got = 12
+                DEFAULT : got = 10
+            ENDSWITCH
+        DEFAULT
+            got = -1
+    ENDSWITCH
+    RETURN got
+ENDFUNC
+
+FUNC LeaveEarly(k AS INTEGER) AS INTEGER
+    DIM got AS INTEGER = 0
+    SWITCH Word(k)
+        CASE "one"
+            got = 1
+            IF k = 1 THEN EXITSWITCH
+            got = 99
+        DEFAULT
+            got = 5
+    ENDSWITCH
+    RETURN got
+ENDFUNC
+
+FUNC OnVariant(k AS INTEGER) AS INTEGER
+    SWITCH VFin(k)
+        CASE "one" : RETURN 1
+        DEFAULT : RETURN 2
+    ENDSWITCH
+    RETURN 0
+ENDFUNC
+
+FUNC Shouted(w AS STRING) AS INTEGER
+    SWITCH UCASE$(w)
+        CASE "ONE" : RETURN 1
+        CASE "TWO" : RETURN 2
+    ENDSWITCH
+    RETURN 0
+ENDFUNC
+
+FUNC Banged(w AS STRING) AS INTEGER
+    SWITCH w + "!"
+        CASE "one!" : RETURN 1
+        DEFAULT : RETURN 2
+    ENDSWITCH
+    RETURN 0
+ENDFUNC
+
+DIM hits AS INTEGER = 0
+SWITCH SFresh()
+    CASE big + "!"
+        hits = hits + 1
+    DEFAULT
+        hits = hits + 10
+ENDSWITCH
+Check(hits = 1, "SWITCH on a made text matches its CASE")
+SWITCH SFresh()
+    CASE "x"
+        hits = hits + 100
+ENDSWITCH
+Check(hits = 1, "SWITCH on a made text with no matching CASE")
+Check(Classify(1) = 1 ANDALSO Classify(2) = 2 ANDALSO Classify(3) = 0, "RETURN out of a CASE body")
+Check(Named(1) = "small" ANDALSO Named(2) = "small" ANDALSO Named(7) = "big", "a CASE of two labels and DEFAULT")
+Check(Nested(1, 2) = 12 ANDALSO Nested(1, 3) = 10 ANDALSO Nested(3, 2) = -1, "a nested SWITCH")
+Check(LeaveEarly(1) = 1 ANDALSO LeaveEarly(4) = 5, "EXITSWITCH")
+Check(OnVariant(1) = 1 ANDALSO OnVariant(2) = 2, "SWITCH on a VARIANT text whose RETURN waits for FINALLY")
+Check(g_fin = 2, "FINALLY ran for each call: " + STR$(g_fin))
+Check(Shouted("one") = 1 ANDALSO Shouted("Two") = 2 ANDALSO Shouted(big) = 0, "SWITCH on UCASE$ of a parameter")
+Check(Banged("one") = 1 ANDALSO Banged(big) = 2, "SWITCH on a text joined from a parameter")
+
+' ---- heap stays flat ----
+
+DIM heap_marks AS ARRAY = []
+DIM poison AS BOOLEAN = GETENV$("JDB_RC_POISON") <> ""
+
+SUB HeapCheck(label AS STRING)
+    DIM grew AS INTEGER = heap_marks[2] - heap_marks[0]
+    IF poison THEN grew = 0
+    Check(grew < 100000, label + ": heap grew " + STR$(grew))
+ENDSUB
+
+SUB SwitchRounds(n AS INTEGER)
+    DIM j AS INTEGER
+    FOR j = 1 TO n
+        SWITCH SFresh()
+            CASE "x" : sink = sink + 1
+            DEFAULT : sink = sink + 2
+        ENDSWITCH
+        SWITCH SFresh()
+            CASE "x" : sink = sink + 1
+        ENDSWITCH
+        sink = sink + Classify(3) + Classify(1) + Nested(1, 3) + LeaveEarly(1) + LeaveEarly(4)
+        sink = sink + Shouted(big) + Shouted("two") + Banged(big) + Banged("one")
+    NEXT j
+ENDSUB
+
+SUB VariantRounds(n AS INTEGER)
+    DIM j AS INTEGER
+    FOR j = 1 TO n
+        sink = sink + OnVariant(2) + OnVariant(1)
+    NEXT j
+ENDSUB
+
+DIM which AS INTEGER = 0
+DIM names AS ARRAY = ["SWITCH on a made STRING", "SWITCH on a VARIANT text"]
+DIM round_no AS INTEGER = 0
+FOR which = 0 TO 1
+    heap_marks = []
+    FOR round_no = 1 TO 3
+        IF which = 0 THEN SwitchRounds(4000) ELSE VariantRounds(4000)
+        heap_marks = APPEND(heap_marks, SYS.HEAP())
+    NEXT round_no
+    HeapCheck(names[which])
+NEXT which
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
