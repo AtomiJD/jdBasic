@@ -1383,8 +1383,20 @@ void jdb_array_set(JdbArray* arr, int64_t idx, double val) {
     jdb_err_set(msg.c_str(), 13);
 }
 
-// One line from standard input for INPUT, without its line ending.
+// On a thread of an ASYNC FUNC, the error of a statement that belongs to the
+// program's thread; NULL on the program's thread (vm_bridge.cpp).
+#ifdef _WIN32
+__declspec(dllimport)
+#endif
+const char* jdrt_task_refusal(const char* name);
+
+// One line from standard input for INPUT, without its line ending. stdin
+// belongs to the program's thread: in an ASYNC FUNC INPUT raises instead.
 char* jdb_input_line(void) {
+    if (const char* refusal = jdrt_task_refusal("INPUT")) {
+        jdb_err_set(refusal, 1);
+        return _strdup("");
+    }
     fflush(stdout);
     char buf[4096];
     if (!fgets(buf, sizeof buf, stdin)) return _strdup("");

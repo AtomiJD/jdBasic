@@ -33,6 +33,10 @@ JDRT_API void  jdrt_shutdown(JdRT rt);
 // Close the window and the audio device, before exit()
 JDRT_API void  jdrt_close_devices(void);
 
+// On a thread of an ASYNC FUNC, the error a statement of the program's
+// thread (INPUT) raises there; NULL on the program's thread
+JDRT_API const char* jdrt_task_refusal(const char* name);
+
 // Around a wait of the compiled program: lets the VM's exec lock go so an
 // HTTP handler can run, and takes it back (exec_lock.h).
 JDRT_API int   jdrt_exec_yield_begin(void);

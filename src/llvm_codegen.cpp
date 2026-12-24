@@ -8712,6 +8712,42 @@ void LLVMCodegen::codegen_stmt(const Stmt& stmt) {
                 exprs[i] = std::move(call.args[i]);
             break;
         }
+        case StmtKind::LOCATE_STMT:
+        case StmtKind::COLOR_STMT:
+        case StmtKind::CURSOR_STMT: {
+            // LOCATE row, col / COLOR fg, bg / CURSOR state run the VM's
+            // builtin of the same name through the bridge, as the interpreter
+            // calls it, so a task refuses them the way it refuses CLS. They
+            // compile as the call statement, which also lets go of its answer.
+            Stmt as_call;
+            as_call.kind = StmtKind::EXPR_STMT;
+            as_call.line = stmt.line;
+            as_call.file = stmt.file;
+            as_call.expr = std::make_unique<Expr>();
+            Expr& call = *as_call.expr;
+            call.kind = ExprKind::CALL;
+            call.line = stmt.line;
+            call.func_name = stmt.kind == StmtKind::LOCATE_STMT ? "LOCATE"
+                           : stmt.kind == StmtKind::COLOR_STMT  ? "COLOR" : "CURSOR";
+            auto& exprs = const_cast<std::vector<ExprPtr>&>(stmt.print_exprs);
+            auto& single = const_cast<ExprPtr&>(stmt.expr);
+            if (stmt.kind == StmtKind::CURSOR_STMT) {
+                if (single) call.args.push_back(std::move(single));
+            } else {
+                for (auto& e : exprs)
+                    if (e) call.args.push_back(std::move(e));
+            }
+            codegen_stmt(as_call);
+            if (stmt.kind == StmtKind::CURSOR_STMT) {
+                if (!call.args.empty()) single = std::move(call.args[0]);
+            } else {
+                for (size_t i = 0; i < call.args.size() && i < exprs.size(); i++)
+                    exprs[i] = std::move(call.args[i]);
+            }
+            m_current_stmt_file = stmt.source_file();
+            m_current_stmt_line = stmt.line;
+            break;
+        }
         case StmtKind::END_STMT: {
             // END ends the whole program with the status it was given,
             // wherever it stands, which is what the interpreter does.
@@ -8839,6 +8875,13 @@ void LLVMCodegen::codegen_input(const Stmt& stmt) {
     }
     auto& rd = runtime_funcs["__input_line"];
     LLVMValueRef line = LLVMBuildCall2(builder, rd.fn_type, rd.fn, nullptr, 0, "inline");
+    // In an ASYNC FUNC the read raises; TRY sees it before the store, and
+    // the empty line the read answered goes with the error.
+    emit_err_check([&]() {
+        auto& drop = runtime_funcs["__str_drop"];
+        LLVMValueRef dargs[] = { line };
+        LLVMBuildCall2(builder, drop.fn_type, drop.fn, dargs, 1, "");
+    });
     if (vi->tag == JD_TAG_STR) {
         LLVMBuildStore(builder, line, vi->alloca_val);
         return;

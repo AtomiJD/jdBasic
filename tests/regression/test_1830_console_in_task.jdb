@@ -1,0 +1,234 @@
+' The console builtins that belong to the program's thread refuse to run in
+' an ASYNC FUNC on both backends: LOCATE, COLOR, CURSOR, GETX, GETY,
+' INPUT_HIDDEN$ and the INPUT statement raise "<NAME>: cannot be called in an
+' ASYNC FUNC, as it belongs to the program's thread", which TRY catches with
+' ERR = 1, also from a FUNC, a SUB or a reference the task calls. PRINT stays
+' allowed in a task, and outside a task the builtins run. A refused INPUT
+' never reads stdin, so the test runs with stdin closed.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+FUNC Refusal(fn AS STRING) AS STRING
+    RETURN fn + ": cannot be called in an ASYNC FUNC, as it belongs to the program's thread | 1"
+ENDFUNC
+
+ASYNC FUNC LocateInTask() AS STRING
+    TRY
+        LOCATE 1, 1
+        RETURN "ran"
+    CATCH
+        RETURN ERRMSG$ + " | " + STR$(ERR)
+    ENDTRY
+ENDFUNC
+
+ASYNC FUNC ColorInTask() AS STRING
+    TRY
+        COLOR 7, 0
+        RETURN "ran"
+    CATCH
+        RETURN ERRMSG$ + " | " + STR$(ERR)
+    ENDTRY
+ENDFUNC
+
+ASYNC FUNC CursorInTask() AS STRING
+    TRY
+        CURSOR TRUE
+        RETURN "ran"
+    CATCH
+        RETURN ERRMSG$ + " | " + STR$(ERR)
+    ENDTRY
+ENDFUNC
+
+ASYNC FUNC ColumnInTask() AS STRING
+    TRY
+        DIM x AS INTEGER = GETX() + 1
+        RETURN "ran " + STR$(x)
+    CATCH
+        RETURN ERRMSG$ + " | " + STR$(ERR)
+    ENDTRY
+ENDFUNC
+
+ASYNC FUNC RowInTask() AS STRING
+    TRY
+        DIM y AS INTEGER = GETY() * 2
+        RETURN "ran " + STR$(y)
+    CATCH
+        RETURN ERRMSG$ + " | " + STR$(ERR)
+    ENDTRY
+ENDFUNC
+
+ASYNC FUNC HiddenInTask() AS STRING
+    TRY
+        DIM secret$ AS STRING = INPUT_HIDDEN$("")
+        RETURN "ran " + secret$
+    CATCH
+        RETURN ERRMSG$ + " | " + STR$(ERR)
+    ENDTRY
+ENDFUNC
+
+ASYNC FUNC InputInTask() AS STRING
+    TRY
+        DIM answer$ AS STRING
+        INPUT ""; answer$
+        RETURN "ran " + answer$
+    CATCH
+        RETURN ERRMSG$ + " | " + STR$(ERR)
+    ENDTRY
+ENDFUNC
+
+ASYNC FUNC NumberInputInTask() AS STRING
+    TRY
+        DIM amount AS DOUBLE = 0
+        INPUT ""; amount
+        RETURN "ran " + STR$(amount)
+    CATCH
+        RETURN ERRMSG$ + " | " + STR$(ERR)
+    ENDTRY
+ENDFUNC
+
+FUNC ColumnOf() AS INTEGER
+    RETURN GETX()
+ENDFUNC
+
+ASYNC FUNC ColumnThroughFunc() AS STRING
+    TRY
+        DIM x AS INTEGER = ColumnOf()
+        RETURN "ran"
+    CATCH
+        RETURN ERRMSG$ + " | " + STR$(ERR)
+    ENDTRY
+ENDFUNC
+
+SUB AskName()
+    DIM who$ AS STRING
+    INPUT ""; who$
+ENDSUB
+
+ASYNC FUNC InputThroughSub() AS STRING
+    TRY
+        AskName()
+        RETURN "ran"
+    CATCH
+        RETURN ERRMSG$ + " | " + STR$(ERR)
+    ENDTRY
+ENDFUNC
+
+SUB Paint(fg AS INTEGER)
+    COLOR fg, 0
+ENDSUB
+
+ASYNC FUNC ColorThroughSubParam(fg AS INTEGER) AS STRING
+    TRY
+        Paint(fg)
+        RETURN "ran"
+    CATCH
+        RETURN ERRMSG$ + " | " + STR$(ERR)
+    ENDTRY
+ENDFUNC
+
+SUB HideCursor()
+    CURSOR FALSE
+ENDSUB
+
+ASYNC FUNC CursorThroughRef() AS STRING
+    TRY
+        DIM refs AS ARRAY = [HideCursor@]
+        DIM hook AS VARIANT
+        hook = refs[0]
+        hook()
+        RETURN "ran"
+    CATCH
+        RETURN ERRMSG$ + " | " + STR$(ERR)
+    ENDTRY
+ENDFUNC
+
+ASYNC FUNC PrintInTask(word AS STRING) AS STRING
+    TRY
+        PRINT "a task prints "; word
+        RETURN "ran"
+    CATCH
+        RETURN ERRMSG$ + " | " + STR$(ERR)
+    ENDTRY
+ENDFUNC
+
+DIM said$ AS STRING
+DIM t AS VARIANT
+
+t = LocateInTask()
+said$ = AWAIT t
+Check(said$ = Refusal("LOCATE"), "LOCATE in an ASYNC FUNC refuses, got " + said$)
+
+t = ColorInTask()
+said$ = AWAIT t
+Check(said$ = Refusal("COLOR"), "COLOR in an ASYNC FUNC refuses, got " + said$)
+
+t = CursorInTask()
+said$ = AWAIT t
+Check(said$ = Refusal("CURSOR"), "CURSOR in an ASYNC FUNC refuses, got " + said$)
+
+t = ColumnInTask()
+said$ = AWAIT t
+Check(said$ = Refusal("GETX"), "GETX in an expression in an ASYNC FUNC refuses, got " + said$)
+
+t = RowInTask()
+said$ = AWAIT t
+Check(said$ = Refusal("GETY"), "GETY in an expression in an ASYNC FUNC refuses, got " + said$)
+
+t = HiddenInTask()
+said$ = AWAIT t
+Check(said$ = Refusal("INPUT_HIDDEN$"), "INPUT_HIDDEN$ in an ASYNC FUNC refuses, got " + said$)
+
+t = InputInTask()
+said$ = AWAIT t
+Check(said$ = Refusal("INPUT"), "INPUT into a text in an ASYNC FUNC refuses, got " + said$)
+
+t = NumberInputInTask()
+said$ = AWAIT t
+Check(said$ = Refusal("INPUT"), "INPUT into a number in an ASYNC FUNC refuses, got " + said$)
+
+t = ColumnThroughFunc()
+said$ = AWAIT t
+Check(said$ = Refusal("GETX"), "GETX in a FUNC an ASYNC FUNC calls refuses, got " + said$)
+
+t = InputThroughSub()
+said$ = AWAIT t
+Check(said$ = Refusal("INPUT"), "INPUT in a SUB an ASYNC FUNC calls refuses, got " + said$)
+
+t = ColorThroughSubParam(7)
+said$ = AWAIT t
+Check(said$ = Refusal("COLOR"), "COLOR with a parameter in a SUB an ASYNC FUNC calls refuses, got " + said$)
+
+t = CursorThroughRef()
+said$ = AWAIT t
+Check(said$ = Refusal("CURSOR"), "CURSOR in a SUB an ASYNC FUNC calls through a reference refuses, got " + said$)
+
+t = PrintInTask("text")
+said$ = AWAIT t
+Check(said$ = "ran", "PRINT in an ASYNC FUNC runs, got " + said$)
+
+' After the tasks the builtins run on the program's thread.
+DIM mainSaid$ AS STRING = "ran"
+DIM col AS INTEGER = 0
+DIM row AS INTEGER = 0
+TRY
+    col = GETX()
+    row = GETY()
+CATCH
+    mainSaid$ = ERRMSG$
+ENDTRY
+Check(mainSaid$ = "ran", "GETX and GETY run in the program after the tasks, got " + mainSaid$)
+Check(col >= 1 AND row >= 1, "GETX and GETY answer a position from 1 in the program")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
