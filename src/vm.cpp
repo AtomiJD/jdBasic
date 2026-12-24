@@ -2458,6 +2458,9 @@ void VM::run() {
 
         case OpCode::INPUT_VAR: {
             uint16_t name_idx = read_u16();
+            // stdin belongs to the program's thread: a line a task read
+            // would be lost to the program.
+            if (runs_task) throw std::runtime_error(thread_bound_refusal("INPUT"));
             std::string input;
             is_waiting_input = true;
             std::fflush(stdout);
@@ -2839,6 +2842,17 @@ void VM::run() {
                         " cannot be kept in a variable declared AS STRING; declare it AS VARIANT, or use a name ending in $ without AS");
                 target &= static_cast<uint8_t>(~(CAST_REFUSE_NONE | CAST_REFUSE_MARKER));
                 if (target == CAST_KEEP) { push(v); break; }
+            }
+            if (target == CAST_TRUNC_INT) {
+                if (is_float_type(v.type)) {
+                    double d = v.to_double();
+                    if (d >= -9223372036854775808.0 && d < 9223372036854775808.0) {
+                        push(cast_value(v, ValueType::INT64));
+                        break;
+                    }
+                }
+                push(v);
+                break;
             }
             if (target & CAST_SCALAR_ONLY) {
                 target &= static_cast<uint8_t>(~CAST_SCALAR_ONLY);
@@ -3759,11 +3773,15 @@ size_t VM::native_registry_bytes() const {
     return n;
 }
 
+std::string VM::thread_bound_refusal(const std::string& name) {
+    return name + ": cannot be called in an ASYNC FUNC, as it belongs to the program's thread";
+}
+
 void VM::refuse_thread_bound() {
     const std::vector<std::string> names = thread_bound_names;
     for (const std::string& name : names) {
         register_native(name, [name](const std::vector<Value>&) -> Value {
-            throw std::runtime_error(name + ": cannot be called in an ASYNC FUNC, as it belongs to the program's thread");
+            throw std::runtime_error(thread_bound_refusal(name));
         });
     }
 }

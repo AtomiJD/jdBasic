@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <algorithm>
 #include <stdexcept>
+#include <cmath>
 #include "token.h"
 
 enum class VarType {
@@ -150,6 +151,16 @@ struct Expr {
         }
     }
 };
+
+// A literal STEP with a fractional part (0.5, -0.25), which a counter
+// declared AS INTEGER cannot take.
+inline bool step_is_fraction(const Expr& e) {
+    const Expr* lit = &e;
+    if (lit->kind == ExprKind::UNARY && lit->op == TokenType::MINUS && lit->right)
+        lit = lit->right.get();
+    return lit->kind == ExprKind::LITERAL_FLOAT &&
+           lit->float_val != std::trunc(lit->float_val);
+}
 
 inline ExprPtr make_int_lit(int64_t v, int line) {
     auto e = std::make_unique<Expr>();

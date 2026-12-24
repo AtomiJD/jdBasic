@@ -1,0 +1,167 @@
+' A TYPE instance is shared by reference: a module FUNC that RETURNs a
+' module global of a module TYPE answers that same instance, and a member
+' or method of the global named inside the module is the global's, as in
+' a FUNC of the main program. A variable that takes the instances a FUNC
+' made for its caller owns them and lets go of each at the next write,
+' also when a FUNC, SUB or method (of the program or of a module) has a
+' local of the same name.
+OPTION "EXPLICIT"
+IMPORT TEST_1881_MOD
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+TYPE Cell
+    x AS INTEGER
+ENDTYPE
+
+TYPE Box
+    x AS INTEGER
+ENDTYPE
+
+TYPE Holder
+    inner AS Cell
+    SUB INIT(p AS Cell)
+        THIS.inner = p
+    ENDSUB
+ENDTYPE
+
+TYPE Walker
+    n AS INTEGER
+    SUB Walk()
+        DIM c AS INTEGER = 2
+        THIS.n = THIS.n + c
+    ENDSUB
+ENDTYPE
+
+DIM boxKeep AS Box
+DIM held AS Cell
+
+FUNC MakeCell(k AS INTEGER) AS Cell
+    DIM q AS Cell
+    q.x = k
+    RETURN q
+ENDFUNC
+
+FUNC KeepBox(k AS INTEGER) AS Box
+    boxKeep.x = k
+    RETURN boxKeep
+ENDFUNC
+
+FUNC SpinBox(n AS INTEGER) AS INTEGER
+    DIM i AS INTEGER
+    DIM t AS INTEGER = 0
+    DIM c AS Box
+    FOR i = 1 TO n
+        c = KeepBox(i)
+        t = t + c.x
+    NEXT i
+    RETURN t + boxKeep.x
+ENDFUNC
+
+SUB Shadow()
+    DIM c AS INTEGER = 1
+    c = c + 1
+ENDSUB
+
+FUNC LocalCells(n AS INTEGER) AS INTEGER
+    DIM c AS Cell
+    DIM i AS INTEGER
+    FOR i = 1 TO n
+        c = MakeCell(i)
+    NEXT i
+    RETURN c.x
+ENDFUNC
+
+DIM d AS Cell
+DIM e AS Cell
+DIM handed AS Holder
+
+SUB LetOut()
+    held = d
+    DIM d AS INTEGER = 3
+    d = d + 1
+ENDSUB
+
+SUB HandInCtor()
+    DIM e AS Holder(e)
+    handed = e
+ENDSUB
+
+' The instance of a module global a module FUNC answers.
+Check(SpinBox(5) = 20, "a FUNC that answers a global: 15 + 5")
+Check(SpinBox(3) = 9, "a FUNC that answers a global: 6 + 3")
+Check(TEST_1881_MOD.Spin(5) = 20, "a module FUNC that answers a module global: 15 + 5")
+Check(TEST_1881_MOD.Spin(3) = 9, "a module FUNC that answers a module global: 6 + 3")
+Check(TEST_1881_MOD.Direct(7) = 7, "a member of the answer read in an expression")
+Check(TEST_1881_MOD.WriteThrough(4) = 40, "a write through the receiver changes the module global")
+Check(TEST_1881_MOD.SameAsKeep(6) = 6, "a DIM with the module global as its value is the same instance")
+Check(TEST_1881_MOD.ViaParam(8) = 8, "the answer handed to a parameter")
+Check(TEST_1881_MOD.BumpTwice() = 2, "a method called on a module global")
+Check(TEST_1881_MOD.BumpTwice() = 4, "a method called on a module global keeps its member")
+
+DIM i AS INTEGER
+DIM h0 AS INTEGER
+DIM rounds AS INTEGER = 10000
+DIM limit AS INTEGER = 65536
+DIM c AS Cell
+DIM m AS TEST_1881_MOD.Cell
+DIM w AS Walker
+
+' JDB_RC_POISON keeps what is freed, so the heap is not measured there.
+DIM poisoned AS BOOLEAN = GETENV$("JDB_RC_POISON") <> ""
+
+' Each form runs once before it is measured.
+FOR i = 1 TO 50
+    c = MakeCell(i)
+    m = TEST_1881_MOD.Fresh(i)
+NEXT i
+Shadow()
+w.Walk()
+
+h0 = SYS.HEAP()
+FOR i = 1 TO rounds
+    c = MakeCell(i)
+NEXT i
+Check(poisoned ORELSE SYS.HEAP() - h0 < limit, "a global named like a local of a SUB, a method and a module FUNC does not grow")
+Check(c.x = rounds, "the global holds the last answer")
+
+h0 = SYS.HEAP()
+FOR i = 1 TO rounds
+    m = TEST_1881_MOD.Fresh(i)
+NEXT i
+Check(poisoned ORELSE SYS.HEAP() - h0 < limit, "a global that takes the answer of a module FUNC does not grow")
+Check(m.x = rounds, "the global holds the last module answer")
+
+Check(LocalCells(5) = 5, "a FUNC local named like the global takes its answers")
+Check(w.n = 2, "a method with a local named like the global")
+
+' A SUB that hands the global on before its own DIM of the name keeps the
+' instance alive for the one it handed it to.
+d = MakeCell(5)
+LetOut()
+FOR i = 1 TO 100
+    d = MakeCell(i + 1000)
+NEXT i
+Check(held.x = 5, "an instance handed on before a DIM of the same name stays")
+Check(d.x = 1100, "the global holds the last answer after the SUB")
+
+e = MakeCell(7)
+HandInCtor()
+FOR i = 1 TO 100
+    e = MakeCell(i + 2000)
+NEXT i
+Check(handed.inner.x = 7, "an instance handed to INIT by a DIM of the same name stays")
+Check(e.x = 2100, "the global holds the last answer after the DIM")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

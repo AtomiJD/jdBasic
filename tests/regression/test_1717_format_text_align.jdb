@@ -1,0 +1,102 @@
+' FORMAT$ pads a text without an alignment on the left, so it stands
+' right-aligned like a number. {:<N} left-aligns, {:>N} right-aligns and
+' {:^N} centres, with the extra space of an odd pad on the right.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+FUNC Padded(t AS STRING) AS STRING
+    RETURN FORMAT$("[{:5}]", t)
+ENDFUNC
+
+FUNC PaddedNum(n AS INTEGER) AS STRING
+    RETURN FORMAT$("[{:5}]", n)
+ENDFUNC
+
+SUB CheckInSub(t AS STRING)
+    DIM r AS STRING = FORMAT$("[{:5}][{:<5}]", t, t)
+    Check(r = "[   ab][ab   ]", "text in a SUB [" + r + "]")
+ENDSUB
+
+DIM s AS STRING = "ab"
+DIM n AS INTEGER = 42
+DIM d AS DOUBLE = 2.5
+DIM got AS STRING
+
+' a text in a variable
+got = FORMAT$("[{:5}]", s)
+Check(got = "[   ab]", "{:5} of a text [" + got + "]")
+got = FORMAT$("[{:5s}]", s)
+Check(got = "[   ab]", "{:5s} of a text [" + got + "]")
+got = FORMAT$("[{:<5}]", s)
+Check(got = "[ab   ]", "{:<5} of a text [" + got + "]")
+got = FORMAT$("[{:>5}]", s)
+Check(got = "[   ab]", "{:>5} of a text [" + got + "]")
+got = FORMAT$("[{:^5}]", s)
+Check(got = "[ ab  ]", "{:^5} of a text [" + got + "]")
+got = FORMAT$("[{:^6}]", s)
+Check(got = "[  ab  ]", "{:^6} of a text [" + got + "]")
+got = FORMAT$("[{:<5s}]", s)
+Check(got = "[ab   ]", "{:<5s} of a text [" + got + "]")
+
+' fill characters
+got = FORMAT$("[{:*<5}]", s)
+Check(got = "[ab***]", "{:*<5} of a text [" + got + "]")
+got = FORMAT$("[{:*>5}]", s)
+Check(got = "[***ab]", "{:*>5} of a text [" + got + "]")
+got = FORMAT$("[{:*^5}]", s)
+Check(got = "[*ab**]", "{:*^5} of a text [" + got + "]")
+
+' the ticket's line: four placeholders in one call
+got = FORMAT$("[{:5s}][{:5}][{:<5}][{:>5}]", s, s, s, s)
+Check(got = "[   ab][   ab][ab   ][   ab]", "four specs in one call [" + got + "]")
+
+' a text literal and a text built by an expression
+got = FORMAT$("[{:5}]", "ab")
+Check(got = "[   ab]", "{:5} of a literal [" + got + "]")
+got = FORMAT$("[{:<5}]", "a" + "b")
+Check(got = "[ab   ]", "{:<5} of an expression [" + got + "]")
+
+' a text that is as wide as the field or wider is not cut
+got = FORMAT$("[{:2}][{:<1}]", s, s)
+Check(got = "[ab][ab]", "width not above the length [" + got + "]")
+
+' an integer
+got = FORMAT$("[{:5}]", n)
+Check(got = "[   42]", "{:5} of an integer [" + got + "]")
+got = FORMAT$("[{:5d}]", n)
+Check(got = "[   42]", "{:5d} of an integer [" + got + "]")
+got = FORMAT$("[{:<5}]", n)
+Check(got = "[42   ]", "{:<5} of an integer [" + got + "]")
+got = FORMAT$("[{:>5}]", n)
+Check(got = "[   42]", "{:>5} of an integer [" + got + "]")
+got = FORMAT$("[{:^5}]", n)
+Check(got = "[ 42  ]", "{:^5} of an integer [" + got + "]")
+
+' a double
+got = FORMAT$("[{:5}]", d)
+Check(got = "[  2.5]", "{:5} of a double [" + got + "]")
+got = FORMAT$("[{:<5}]", d)
+Check(got = "[2.5  ]", "{:<5} of a double [" + got + "]")
+got = FORMAT$("[{:^7.2f}]", d)
+Check(got = "[ 2.50  ]", "{:^7.2f} of a double [" + got + "]")
+
+' a FUNC parameter and a SUB
+got = Padded(s)
+Check(got = "[   ab]", "text through a FUNC parameter [" + got + "]")
+got = PaddedNum(n)
+Check(got = "[   42]", "integer through a FUNC parameter [" + got + "]")
+CheckInSub(s)
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

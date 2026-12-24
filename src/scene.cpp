@@ -156,6 +156,12 @@ scene::Prop prop_for(const std::string& name, const Value& v, const char* fn) {
         }
         return out;
     }
+    if (name == "values" && is_plain_map(v)) {
+        scene::Prop out;
+        out.type = scene::Prop::Values;
+        out.records.push_back(record_of(v, name, fn));
+        return out;
+    }
     // The six paths of a cube map.
     if (name == "files" && v.type == ValueType::ARRAY && v.as_array() && !v.as_array()->elements.empty()) {
         scene::Prop paths;
@@ -240,6 +246,12 @@ Value value_of(const scene::Prop& p) {
             for (const auto& w : p.weights) m.as_object()->set(w.first, Value::make_f64(w.second));
             return m;
         }
+        case scene::Prop::Values: {
+            // The keys are the names as they were given.
+            Value m = Value::make_object();
+            for (const auto& field : p.records[0].fields) m.as_object()->set(field.first, value_of(field.second));
+            return m;
+        }
         case scene::Prop::Records: {
             Value arr = Value::make_array();
             for (const scene::Record& r : p.records) {
@@ -305,6 +317,10 @@ Value dump_part(int64_t handle, const char* fn) {
     m.as_object()->set("handle", Value::make_i64(handle));
     m.as_object()->set("kind", Value::make_string(scene::kind_name(o->kind)));
     put_own_properties(m, handle, fn);
+    if (o->picture_camera != 0 || o->picture_mirror != 0)
+        for (const char* p : {"camera", "mirror", "scene", "width", "height", "live"})
+            m.as_object()->set(p, value_of(scene::get(handle, p, fn)));
+    if (o->held) m.as_object()->set("embedded", value_of(scene::get(handle, "embedded", fn)));
     if (!o->morphs.empty()) m.as_object()->set("morphs", value_of(scene::get(handle, "morphs", fn)));
     if (!o->joints.empty() && !o->jointweights.empty()) m.as_object()->set("joints", Value::make_bool(true));
     return m;
@@ -580,9 +596,15 @@ void register_scene_builtins(VM& vm) {
         return m;
     });
 
-    vm.register_native("SCENE.CLONE", 1, 1, [](const std::vector<Value>& args) -> Value {
+    vm.register_native("SCENE.CLONE", 1, 2, [](const std::vector<Value>& args) -> Value {
         const char* fn = "SCENE.CLONE";
-        return Value::make_i64(scene::clone_tree(handle_arg(args[0], fn), fn));
+        bool own_materials = false;
+        if (args.size() > 1) {
+            if (args[1].type != ValueType::BOOLEAN)
+                throw jdError(ErrCode::RUNTIME_ERROR, std::string(fn) + ": the second argument must be TRUE or FALSE");
+            own_materials = args[1].to_bool();
+        }
+        return Value::make_i64(scene::clone_tree(handle_arg(args[0], fn), own_materials, fn));
     });
 
     vm.register_native("SCENE.SAVE", 2, 2, [](const std::vector<Value>& args) -> Value {
@@ -676,6 +698,22 @@ void register_scene_builtins(VM& vm) {
         return list;
     });
 
+    vm.register_native("SCENE.FLY", 3, 6, [](const std::vector<Value>& args) -> Value {
+        const char* fn = "SCENE.FLY";
+        const int64_t camera = handle_arg(args[0], fn);
+        const double turnx = number_arg(args[1], fn, "turnx"), turny = number_arg(args[2], fn, "turny");
+        if (args.size() == 4 || args.size() == 5)
+            throw jdError(ErrCode::RUNTIME_ERROR, std::string(fn) + ": give forward, right and up, or none of them");
+        double move[3] = {0, 0, 0}, place[3];
+        if (args.size() == 6) {
+            move[0] = number_arg(args[3], fn, "forward");
+            move[1] = number_arg(args[4], fn, "right");
+            move[2] = number_arg(args[5], fn, "up");
+        }
+        scene::fly(camera, turnx, turny, move, place, fn);
+        return numbers(place, 3);
+    });
+
     vm.register_native("SCENE.ORBIT", 4, 7, [](const std::vector<Value>& args) -> Value {
         const char* fn = "SCENE.ORBIT";
         const int64_t camera = handle_arg(args[0], fn);
@@ -725,6 +763,8 @@ void register_scene_builtins(VM& vm) {
         fields->set("texture_bytes", Value::make_i64(s.texture_bytes));
         fields->set("shadow_maps", Value::make_i64(s.shadow_maps));
         fields->set("shadow_calls", Value::make_i64(s.shadow_calls));
+        fields->set("targets", Value::make_i64(s.targets));
+        fields->set("target_calls", Value::make_i64(s.target_calls));
         fields->set("lens", Value::make_bool(s.lens));
         fields->set("antialias", Value::make_string(s.antialias));
         fields->set("samples", Value::make_i64(s.samples));

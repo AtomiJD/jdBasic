@@ -1150,7 +1150,7 @@ void VM::register_system_builtins() {
     });
 
     register_native("DUMP", 0, 1, [this](const std::vector<Value>& args) -> Value {
-        std::string what = args.empty() ? std::string("GLOBAL") : args[0].to_string();
+        std::string what = args.empty() ? std::string("GLOBAL") : TextArg(args[0]).get();
         std::transform(what.begin(), what.end(), what.begin(), ::toupper);
 
         if (what == "REACT") {
@@ -1220,7 +1220,7 @@ void VM::register_system_builtins() {
     // its parse tree; nothing runs. A parse error raises.
     register_native("JDB.NAMES", 1, 1, [this](const std::vector<Value>& args) -> Value {
         std::string code = (args[0].type == ValueType::STRING && args[0].as_string())
-                               ? args[0].as_string()->data : args[0].to_string();
+                               ? args[0].as_string()->data : TextArg(args[0]).get();
         code += "\n";
         Lexer lexer(code);
         auto tokens = lexer.tokenize();

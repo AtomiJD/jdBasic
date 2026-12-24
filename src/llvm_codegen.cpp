@@ -338,14 +338,12 @@ static int map_return_tag(const Stmt& fn) {
     for (auto& p : fn.params())
         if (p.type == VarType::OBJECT && p.type_name.empty() && p.name != "THIS")
             maps.insert(p.name);
-    bool any_return = false, all_native = true, all_handle = true, bare_exit = false;
+    bool any_return = false, all_native = true, all_handle = true;
     std::function<void(const Stmt&)> walk = [&](const Stmt& s) {
         if (s.kind == StmtKind::DIM && !s.var_name.empty() &&
             (s.var_type == VarType::OBJECT ||
              (s.expr && s.expr->kind == ExprKind::MAP_LITERAL)))
             maps.insert(s.var_name);
-        if ((s.kind == StmtKind::RETURN && !s.expr) || (s.kind == StmtKind::EXIT_LOOP && s.is_while))
-            bare_exit = true;
         if (s.kind == StmtKind::RETURN && s.expr) {
             any_return = true;
             const Expr& e = *s.expr;
@@ -366,9 +364,9 @@ static int map_return_tag(const Stmt& fn) {
         for (auto& f : s.finally_body()) if (f) walk(*f);
     };
     for (auto& b : fn.body) if (b) walk(*b);
-    // A FUNC AS a TYPE that only ends at its last line answers the new
-    // instance it makes there.
-    if (!any_return && !bare_exit && !fn.return_udt().empty()) return JD_TAG_NATIVE_MAP;
+    // A FUNC AS a TYPE without a value RETURN answers the new instance it
+    // makes at its end, at a bare RETURN and at EXITFUNC.
+    if (!any_return && !fn.return_udt().empty()) return JD_TAG_NATIVE_MAP;
     if (!any_return) return JD_TAG_VM_HANDLE;
     if (all_native) return JD_TAG_NATIVE_MAP;
     if (all_handle) return JD_TAG_VM_HANDLE;
@@ -563,8 +561,24 @@ void LLVMCodegen::declare_runtime_functions() {
     // Helper to register a runtime function
     // Reuses existing LLVM function declaration if the C name was already added
     std::unordered_map<std::string, std::pair<LLVMValueRef, LLVMTypeRef>> declared;
+    // A pointer parameter is written as the kind its C declaration takes:
+    // txt_p for a char*, arr_p for a JdbArray* the binding reads, arr_w_p
+    // for one it writes in place and answers, i8_ptr_type for any other
+    // pointer. The markers never reach the IR: reg() declares each as a
+    // pointer and keeps the kind beside it.
+    LLVMTypeRef txt_p = LLVMStructCreateNamed(ctx, "jdb.param.text");
+    LLVMTypeRef arr_p = LLVMStructCreateNamed(ctx, "jdb.param.array");
+    LLVMTypeRef arr_w_p = LLVMStructCreateNamed(ctx, "jdb.param.array_written");
     auto reg = [&](const std::string& name, const std::string& jdb_name,
                    LLVMTypeRef ret, std::vector<LLVMTypeRef> params, int ret_tag) {
+        std::vector<PtrParam> kinds(params.size(), PtrParam::Other);
+        for (size_t i = 0; i < params.size(); i++) {
+            if (params[i] == txt_p) kinds[i] = PtrParam::Text;
+            else if (params[i] == arr_p) kinds[i] = PtrParam::Array;
+            else if (params[i] == arr_w_p) kinds[i] = PtrParam::ArrayWritten;
+            else continue;
+            params[i] = i8_ptr_type;
+        }
         LLVMTypeRef ft = LLVMFunctionType(ret, params.empty() ? nullptr : params.data(),
                                            (unsigned)params.size(), 0);
         LLVMValueRef fn;
@@ -576,32 +590,32 @@ void LLVMCodegen::declare_runtime_functions() {
             fn = LLVMAddFunction(module, name.c_str(), ft);
             declared[name] = {fn, ft};
         }
-        runtime_funcs[jdb_name] = { fn, ft, ret_tag };
+        runtime_funcs[jdb_name] = { fn, ft, ret_tag, kinds };
         // An old name's runtime function also serves its new name, unless
         // the new name is registered on its own (before or after).
         if (const NameAlias* a = jdb_name_alias(jdb_name)) {
             auto& slot = runtime_funcs[a->new_name];
-            if (!slot.fn) slot = { fn, ft, ret_tag };
+            if (!slot.fn) slot = { fn, ft, ret_tag, kinds };
         }
     };
 
     // I/O
     reg("jdb_print_int",    "__print_int",    void_type, {i64_type}, -1);
     reg("jdb_print_double", "__print_double",  void_type, {f64_type}, -1);
-    reg("jdb_print_str",    "__print_str",     void_type, {i8_ptr_type}, -1);
+    reg("jdb_print_str",    "__print_str",     void_type, {txt_p}, -1);
     reg("jdb_print_bool",   "__print_bool",    void_type, {i64_type}, -1);
     reg("jdb_print_nl",     "__print_nl",      void_type, {}, -1);
     reg("jdb_print_space",  "__print_space",   void_type, {}, -1);
     reg("jdb_str_bool",     "__str_bool",      i8_ptr_type, {i64_type}, JD_TAG_STR);
-    reg("jdb_str_str",      "__str_str",       i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
+    reg("jdb_str_str",      "__str_str",       i8_ptr_type, {txt_p}, JD_TAG_STR);
     reg("jdb_map_str",      "__map_str",       i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
 
     // String operations
-    reg("jdb_str_concat",   "__str_concat",    i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_STR);
-    reg("jdb_str_own",      "__str_own",       i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
-    reg("jdb_str_drop",     "__str_drop",      void_type,   {i8_ptr_type}, -1);
-    reg("jdb_str_drop_later", "__str_drop_later", void_type, {i8_ptr_type}, -1);
-    reg("jdrt_str_free",    "__jdrt_str_free", void_type,   {i8_ptr_type}, -1);
+    reg("jdb_str_concat",   "__str_concat",    i8_ptr_type, {txt_p, txt_p}, JD_TAG_STR);
+    reg("jdb_str_own",      "__str_own",       i8_ptr_type, {txt_p}, JD_TAG_STR);
+    reg("jdb_str_drop",     "__str_drop",      void_type,   {txt_p}, -1);
+    reg("jdb_str_drop_later", "__str_drop_later", void_type, {txt_p}, -1);
+    reg("jdrt_str_free",    "__jdrt_str_free", void_type,   {txt_p}, -1);
     reg("jdrt_free_flat_array", "__jdrt_free_flat_array", void_type, {i8_ptr_type}, -1);
     reg("jdb_end_program",  "__end_program",   void_type,   {i64_type}, -1);
     reg("jdb_int_to_str",   "__int_to_str",    i8_ptr_type, {i64_type}, JD_TAG_STR);
@@ -632,14 +646,14 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_atan2",  "ATAN2",  f64_type, {f64_type, f64_type}, JD_TAG_F64);
     reg("jdb_round",  "ROUND",  f64_type, {f64_type}, JD_TAG_F64);
     reg("jdb_round_p","__round_p", f64_type, {f64_type, f64_type}, JD_TAG_F64);
-    reg("jdb_array_round_p", "__arr_round_p", i8_ptr_type, {i8_ptr_type, f64_type}, JD_TAG_ARR);
-    reg("jdb_reshape", "__reshape", i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_replace", "__arr_replace", i8_ptr_type, {i8_ptr_type, i8_ptr_type, i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_rotate", "__arr_rotate", i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_shift", "__arr_shift", i8_ptr_type, {i8_ptr_type, i8_ptr_type, f64_type}, JD_TAG_ARR);
-    reg("jdb_array_slice", "__arr_slice", i8_ptr_type, {i8_ptr_type, i64_type, i64_type}, JD_TAG_ARR);
-    reg("jdb_array_slice_band", "__arr_slice_band", i8_ptr_type, {i8_ptr_type, i64_type, i64_type, i64_type}, JD_TAG_ARR);
-    reg("jdb_join_arr","JOIN",     i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_STR);
+    reg("jdb_array_round_p", "__arr_round_p", i8_ptr_type, {arr_p, f64_type}, JD_TAG_ARR);
+    reg("jdb_reshape", "__reshape", i8_ptr_type, {arr_p, arr_p}, JD_TAG_ARR);
+    reg("jdb_array_replace", "__arr_replace", i8_ptr_type, {arr_p, txt_p, txt_p}, JD_TAG_ARR);
+    reg("jdb_array_rotate", "__arr_rotate", i8_ptr_type, {arr_p, arr_p}, JD_TAG_ARR);
+    reg("jdb_array_shift", "__arr_shift", i8_ptr_type, {arr_p, arr_p, f64_type}, JD_TAG_ARR);
+    reg("jdb_array_slice", "__arr_slice", i8_ptr_type, {arr_p, i64_type, i64_type}, JD_TAG_ARR);
+    reg("jdb_array_slice_band", "__arr_slice_band", i8_ptr_type, {arr_p, i64_type, i64_type, i64_type}, JD_TAG_ARR);
+    reg("jdb_join_arr","JOIN",     i8_ptr_type, {arr_p, txt_p}, JD_TAG_STR);
     reg("jdb_trunc",  "TRUNC",  f64_type, {f64_type}, JD_TAG_F64);
     reg("jdb_sign_i", "SIGN",   i64_type, {f64_type}, JD_TAG_I64);
     reg("jdb_sign_i", "SGN",    i64_type, {f64_type}, JD_TAG_I64);
@@ -655,7 +669,7 @@ void LLVMCodegen::declare_runtime_functions() {
 
     // Math (special)
     reg("jdb_int",    "INT",    i64_type, {f64_type}, JD_TAG_I64);
-    reg("jdb_val",    "VAL",    f64_type, {i8_ptr_type}, JD_TAG_F64);
+    reg("jdb_val",    "VAL",    f64_type, {txt_p}, JD_TAG_F64);
     reg("jdb_rnd",    "RND",    f64_type, {f64_type}, JD_TAG_F64);
     reg("jdb_rnd",    "RANDOM", f64_type, {f64_type}, JD_TAG_F64);
     reg("jdb_random2","__random2", f64_type, {f64_type, f64_type}, JD_TAG_F64);
@@ -686,163 +700,165 @@ void LLVMCodegen::declare_runtime_functions() {
     // Arrays (JdbArray* is opaque pointer = i8_ptr_type)
     reg("jdb_array_new",  "__array_new",  i8_ptr_type, {i64_type}, JD_TAG_ARR);
     reg("jdb_array_new_2d", "__array_new_2d", i8_ptr_type, {i64_type, i64_type, f64_type}, JD_TAG_ARR);
-    reg("jdb_array_set",  "__array_set",  void_type, {i8_ptr_type, i64_type, f64_type}, -1);
+    reg("jdb_array_set",  "__array_set",  void_type, {arr_w_p, i64_type, f64_type}, -1);
     reg("jdb_array_drop_unstored", "__array_drop_unstored", void_type,
-        {i8_ptr_type, i64_type, i8_ptr_type}, -1);
+        {arr_w_p, i64_type, arr_w_p}, -1);
     reg("jdb_array_set_tagged", "__array_set_tagged", void_type,
-        {i8_ptr_type, i64_type, f64_type, i32_type}, -1);
+        {arr_w_p, i64_type, f64_type, i32_type}, -1);
     reg("jdb_array_set_tagged_handed", "__array_set_tagged_handed", void_type,
-        {i8_ptr_type, i64_type, f64_type, i32_type, i32_type}, -1);
-    reg("jdb_array_get",  "__array_get",  f64_type, {i8_ptr_type, i64_type}, JD_TAG_F64);
-    reg("jdb_array_step_write", "__array_step_write", i8_ptr_type, {i8_ptr_type, i64_type}, JD_TAG_ARR);
+        {arr_w_p, i64_type, f64_type, i32_type, i32_type}, -1);
+    reg("jdb_array_get",  "__array_get",  f64_type, {arr_p, i64_type}, JD_TAG_F64);
+    reg("jdb_array_step_write", "__array_step_write", i8_ptr_type, {arr_w_p, i64_type}, JD_TAG_ARR);
     // Unary `-"abc"` → string char-split array (UTF-8 aware).
-    reg("jdb_str_to_chars", "__str_to_chars", i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
+    reg("jdb_str_to_chars", "__str_to_chars", i8_ptr_type, {txt_p}, JD_TAG_ARR);
     // Fancy/vector indexing helper: arr[indices_array] → new array.
-    reg("jdb_array_gather", "__array_gather", i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_F64);
+    reg("jdb_array_gather", "__array_gather", i8_ptr_type, {arr_p, arr_p}, JD_TAG_F64);
     reg("jdb_array_gather_tagged", "__array_gather_tagged", i8_ptr_type,
-        {i64_type, i32_type, i8_ptr_type}, JD_TAG_F64);
-    reg("jdb_array_len",  "LEN",          i64_type, {i8_ptr_type}, JD_TAG_I64);
+        {i64_type, i32_type, arr_p}, JD_TAG_F64);
+    reg("jdb_array_len",  "LEN",          i64_type, {arr_p}, JD_TAG_I64);
     reg("jdb_iota",       "IOTA",         i8_ptr_type, {i64_type}, JD_TAG_ARR);
     reg("jdb_iota3",      "__iota3",      i8_ptr_type, {f64_type, f64_type, f64_type}, JD_TAG_ARR);
-    reg("jdb_array_pop",    "__arr_pop",     f64_type,    {i8_ptr_type}, JD_TAG_F64);
-    reg("jdb_array_pop_tagged", "__arr_pop_tagged", i64_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_RUNTIME);
-    reg("jdb_array_pop_str","__arr_pop_str", i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
+    reg("jdb_array_pop",    "__arr_pop",     f64_type,    {arr_w_p}, JD_TAG_F64);
+    reg("jdb_array_pop_tagged", "__arr_pop_tagged", i64_type, {arr_w_p, i8_ptr_type}, JD_TAG_RUNTIME);
+    reg("jdb_array_pop_str","__arr_pop_str", i8_ptr_type, {arr_w_p}, JD_TAG_STR);
     reg("jdb_zeros",      "ZEROS",        i8_ptr_type, {i64_type}, JD_TAG_ARR);
     reg("jdb_ones",       "ONES",         i8_ptr_type, {i64_type}, JD_TAG_ARR);
     reg("jdb_filled",     "__filled",     i8_ptr_type, {i64_type, i32_type, f64_type}, JD_TAG_ARR);
-    reg("jdb_mean",       "MEAN",         f64_type, {i8_ptr_type}, JD_TAG_F64);
-    reg("jdb_stdev",      "STDEV",        f64_type, {i8_ptr_type}, JD_TAG_F64);
-    reg("jdb_array_median","MEDIAN",      f64_type, {i8_ptr_type}, JD_TAG_F64);
-    reg("jdb_array_variance","VARIANCE",  f64_type, {i8_ptr_type}, JD_TAG_F64);
-    reg("jdb_array_sum",  "SUM",          f64_type, {i8_ptr_type}, JD_TAG_F64);
-    reg("jdb_array_product","PRODUCT",    f64_type, {i8_ptr_type}, JD_TAG_F64);
+    reg("jdb_mean",       "MEAN",         f64_type, {arr_p}, JD_TAG_F64);
+    reg("jdb_stdev",      "STDEV",        f64_type, {arr_p}, JD_TAG_F64);
+    reg("jdb_array_median","MEDIAN",      f64_type, {arr_p}, JD_TAG_F64);
+    reg("jdb_array_variance","VARIANCE",  f64_type, {arr_p}, JD_TAG_F64);
+    reg("jdb_array_sum",  "SUM",          f64_type, {arr_p}, JD_TAG_F64);
+    reg("jdb_array_product","PRODUCT",    f64_type, {arr_p}, JD_TAG_F64);
     reg("jdb_reduce_tagged","__reduce_tagged", f64_type, {i64_type, i32_type, i32_type}, JD_TAG_F64);
     reg("jdb_array_reduce_axis", "__arr_reduce_axis", i8_ptr_type,
-        {i8_ptr_type, i64_type, i32_type}, JD_TAG_ARR);
-    reg("jdb_array_min",  "__arr_min",    f64_type, {i8_ptr_type}, JD_TAG_F64);
-    reg("jdb_array_max",  "__arr_max",    f64_type, {i8_ptr_type}, JD_TAG_F64);
-    reg("jdb_array_sum_int", "__arr_sum_int", i64_type, {i8_ptr_type}, JD_TAG_I64);
-    reg("jdb_array_min_int", "__arr_min_int", i64_type, {i8_ptr_type}, JD_TAG_I64);
-    reg("jdb_array_max_int", "__arr_max_int", i64_type, {i8_ptr_type}, JD_TAG_I64);
+        {arr_p, i64_type, i32_type}, JD_TAG_ARR);
+    reg("jdb_array_min",  "__arr_min",    f64_type, {arr_p}, JD_TAG_F64);
+    reg("jdb_array_max",  "__arr_max",    f64_type, {arr_p}, JD_TAG_F64);
+    reg("jdb_array_sum_int", "__arr_sum_int", i64_type, {arr_p}, JD_TAG_I64);
+    reg("jdb_array_min_int", "__arr_min_int", i64_type, {arr_p}, JD_TAG_I64);
+    reg("jdb_array_max_int", "__arr_max_int", i64_type, {arr_p}, JD_TAG_I64);
     // Backed by i64, but tagged BOOL so PRINT/STR$ render TRUE/FALSE the way
     // the interpreter does rather than 1/0.
-    reg("jdb_array_any",  "ANY",          i64_type, {i8_ptr_type}, JD_TAG_BOOL);
-    reg("jdb_array_all",  "ALL",          i64_type, {i8_ptr_type}, JD_TAG_BOOL);
-    reg("jdb_array_dot",  "DOT",          f64_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_F64);
+    reg("jdb_array_any",  "ANY",          i64_type, {arr_p}, JD_TAG_BOOL);
+    reg("jdb_array_all",  "ALL",          i64_type, {arr_p}, JD_TAG_BOOL);
+    reg("jdb_array_dot",  "DOT",          f64_type, {arr_p, arr_p}, JD_TAG_F64);
     // Unary array math: bypass the function-pointer-callback applier so
     // the compiler can inline + vectorise the inner loop.
-    reg("jdb_array_sin",   "__arr_sin",   i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_cos",   "__arr_cos",   i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_tan",   "__arr_tan",   i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_asin",  "__arr_asin",  i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_acos",  "__arr_acos",  i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_atan",  "__arr_atan",  i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_sinh",  "__arr_sinh",  i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_cosh",  "__arr_cosh",  i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_tanh",  "__arr_tanh",  i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_exp",   "__arr_exp",   i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_log",   "__arr_log",   i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_log10", "__arr_log10", i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_sqr",   "__arr_sqr",   i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_abs",   "__arr_abs",   i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_floor", "__arr_floor", i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_ceil",  "__arr_ceil",  i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_round", "__arr_round", i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_trunc", "__arr_trunc", i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_reverse","REVERSE",    i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_sort", "SORT",         i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_sort_dir", "__SORT_DIR", i8_ptr_type, {i8_ptr_type, f64_type}, JD_TAG_ARR);
-    reg("jdb_array_append","APPEND",      i8_ptr_type, {i8_ptr_type, f64_type}, JD_TAG_ARR);
-    reg("jdb_array_append_arr","__append_arr", i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_fillv", "FILLV",       i8_ptr_type, {i8_ptr_type, f64_type}, JD_TAG_ARR);
-    reg("jdb_array_copyv", "COPYV",       i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_ARR);
+    reg("jdb_array_sin",   "__arr_sin",   i8_ptr_type, {arr_p}, JD_TAG_ARR);
+    reg("jdb_array_cos",   "__arr_cos",   i8_ptr_type, {arr_p}, JD_TAG_ARR);
+    reg("jdb_array_tan",   "__arr_tan",   i8_ptr_type, {arr_p}, JD_TAG_ARR);
+    reg("jdb_array_asin",  "__arr_asin",  i8_ptr_type, {arr_p}, JD_TAG_ARR);
+    reg("jdb_array_acos",  "__arr_acos",  i8_ptr_type, {arr_p}, JD_TAG_ARR);
+    reg("jdb_array_atan",  "__arr_atan",  i8_ptr_type, {arr_p}, JD_TAG_ARR);
+    reg("jdb_array_sinh",  "__arr_sinh",  i8_ptr_type, {arr_p}, JD_TAG_ARR);
+    reg("jdb_array_cosh",  "__arr_cosh",  i8_ptr_type, {arr_p}, JD_TAG_ARR);
+    reg("jdb_array_tanh",  "__arr_tanh",  i8_ptr_type, {arr_p}, JD_TAG_ARR);
+    reg("jdb_array_exp",   "__arr_exp",   i8_ptr_type, {arr_p}, JD_TAG_ARR);
+    reg("jdb_array_log",   "__arr_log",   i8_ptr_type, {arr_p}, JD_TAG_ARR);
+    reg("jdb_array_log10", "__arr_log10", i8_ptr_type, {arr_p}, JD_TAG_ARR);
+    reg("jdb_array_sqr",   "__arr_sqr",   i8_ptr_type, {arr_p}, JD_TAG_ARR);
+    reg("jdb_array_abs",   "__arr_abs",   i8_ptr_type, {arr_p}, JD_TAG_ARR);
+    reg("jdb_array_floor", "__arr_floor", i8_ptr_type, {arr_p}, JD_TAG_ARR);
+    reg("jdb_array_ceil",  "__arr_ceil",  i8_ptr_type, {arr_p}, JD_TAG_ARR);
+    reg("jdb_array_round", "__arr_round", i8_ptr_type, {arr_p}, JD_TAG_ARR);
+    reg("jdb_array_trunc", "__arr_trunc", i8_ptr_type, {arr_p}, JD_TAG_ARR);
+    reg("jdb_array_reverse","REVERSE",    i8_ptr_type, {arr_p}, JD_TAG_ARR);
+    reg("jdb_array_sort", "SORT",         i8_ptr_type, {arr_p}, JD_TAG_ARR);
+    reg("jdb_array_sort_dir", "__SORT_DIR", i8_ptr_type, {arr_p, f64_type}, JD_TAG_ARR);
+    reg("jdb_array_append","APPEND",      i8_ptr_type, {arr_p, f64_type}, JD_TAG_ARR);
+    reg("jdb_array_append_arr","__append_arr", i8_ptr_type, {arr_p, arr_p}, JD_TAG_ARR);
+    reg("jdb_array_fillv", "FILLV",       i8_ptr_type, {arr_w_p, f64_type}, JD_TAG_ARR);
+    reg("jdb_array_copyv", "COPYV",       i8_ptr_type, {arr_w_p, arr_p}, JD_TAG_ARR);
     // Tagged variants - preserve per-element JdTag so arr[i] reads return
     // the right RUNTIME-tag for downstream coerce_to / TYPEOF / FMT$.
     reg("jdb_array_append_tagged","__arr_append_tagged",
-        i8_ptr_type, {i8_ptr_type, f64_type, i32_type}, -1);
+        i8_ptr_type, {arr_p, f64_type, i32_type}, -1);
     reg("jdb_array_push", "__arr_push",
-        i8_ptr_type, {i8_ptr_type, f64_type, i32_type}, JD_TAG_ARR);
+        i8_ptr_type, {arr_w_p, f64_type, i32_type}, JD_TAG_ARR);
     // Whole numbers into and out of cells: past 2^53 the cell keeps 64 bits.
-    reg("jdb_array_push_int", "__arr_push_int", i8_ptr_type, {i8_ptr_type, i64_type}, JD_TAG_ARR);
-    reg("jdb_array_append_int", "__arr_append_int", i8_ptr_type, {i8_ptr_type, i64_type}, JD_TAG_ARR);
-    reg("jdb_array_lit_append_int", "__arr_lit_append_int", i8_ptr_type, {i8_ptr_type, i64_type}, JD_TAG_ARR);
-    reg("jdb_array_set_int", "__array_set_int", void_type, {i8_ptr_type, i64_type, i64_type}, -1);
-    reg("jdb_array_get_int", "__array_get_int", i64_type, {i8_ptr_type, i64_type}, JD_TAG_I64);
+    reg("jdb_array_push_int", "__arr_push_int", i8_ptr_type, {arr_w_p, i64_type}, JD_TAG_ARR);
+    reg("jdb_array_append_int", "__arr_append_int", i8_ptr_type, {arr_p, i64_type}, JD_TAG_ARR);
+    reg("jdb_array_lit_append_int", "__arr_lit_append_int", i8_ptr_type, {arr_w_p, i64_type}, JD_TAG_ARR);
+    reg("jdb_array_set_int", "__array_set_int", void_type, {arr_w_p, i64_type, i64_type}, -1);
+    reg("jdb_array_get_int", "__array_get_int", i64_type, {arr_p, i64_type}, JD_TAG_I64);
     reg("jdb_tagged_arr_push", "__tagged_arr_push",
         i8_ptr_type, {i64_type, i32_type, f64_type, i32_type}, -1);
     reg("jdb_array_get_tagged","__arr_get_tagged",
-        f64_type, {i8_ptr_type, i64_type, i8_ptr_type}, -1);
-    reg("jdb_array_count","COUNT",        i64_type, {i8_ptr_type, f64_type}, JD_TAG_I64);
-    reg("jdb_array_indexof","INDEXOF",    i64_type, {i8_ptr_type, f64_type}, JD_TAG_I64);
-    reg("jdb_array_indexof_str","__indexof_str", i64_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_I64);
-    reg("jdb_array_count_str","__count_str", i64_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_I64);
-    reg("jdb_array_has_str","__arr_has_str", i64_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_I64);
-    reg("jdb_array_has_num","__arr_has_num", i64_type, {i8_ptr_type, f64_type}, JD_TAG_I64);
-    reg("jdb_array_unique","UNIQUE",      i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_unique_str","__unique_str", i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_cumsum","CUMSUM",      i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_cumprod","CUMPROD",    i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
+        f64_type, {arr_p, i64_type, i8_ptr_type}, -1);
+    reg("jdb_array_count","COUNT",        i64_type, {arr_p, f64_type}, JD_TAG_I64);
+    reg("jdb_array_indexof","INDEXOF",    i64_type, {arr_p, f64_type}, JD_TAG_I64);
+    reg("jdb_array_indexof_str","__indexof_str", i64_type, {arr_p, txt_p}, JD_TAG_I64);
+    reg("jdb_array_count_str","__count_str", i64_type, {arr_p, txt_p}, JD_TAG_I64);
+    reg("jdb_array_has_str","__arr_has_str", i64_type, {arr_p, txt_p}, JD_TAG_I64);
+    reg("jdb_array_has_num","__arr_has_num", i64_type, {arr_p, f64_type}, JD_TAG_I64);
+    reg("jdb_array_unique","UNIQUE",      i8_ptr_type, {arr_p}, JD_TAG_ARR);
+    reg("jdb_array_unique_str","__unique_str", i8_ptr_type, {arr_p}, JD_TAG_ARR);
+    reg("jdb_array_cumsum","CUMSUM",      i8_ptr_type, {arr_p}, JD_TAG_ARR);
+    reg("jdb_array_cumprod","CUMPROD",    i8_ptr_type, {arr_p}, JD_TAG_ARR);
     // TAKE / DROP - interpreter signature is (n, arr); the (arr, n) variant
     // jdb_array_take / jdb_array_drop stays for any internal callers.
-    reg("jdb_take_n",     "TAKE",         i8_ptr_type, {i64_type, i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_drop_n",     "DROP",         i8_ptr_type, {i64_type, i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_diff", "DIFF",         i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_flatten","FLATTEN",    i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_shuffle","SHUFFLE",    i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
+    reg("jdb_take_n",     "TAKE",         i8_ptr_type, {i64_type, arr_p}, JD_TAG_ARR);
+    reg("jdb_drop_n",     "DROP",         i8_ptr_type, {i64_type, arr_p}, JD_TAG_ARR);
+    reg("jdb_array_diff", "DIFF",         i8_ptr_type, {arr_p, arr_p}, JD_TAG_ARR);
+    reg("jdb_array_flatten","FLATTEN",    i8_ptr_type, {arr_p}, JD_TAG_ARR);
+    reg("jdb_array_shuffle","SHUFFLE",    i8_ptr_type, {arr_p}, JD_TAG_ARR);
     reg("jdb_array_insert", "__arr_insert", i8_ptr_type,
-        {i8_ptr_type, f64_type, i64_type, i32_type}, JD_TAG_ARR);
+        {arr_p, f64_type, i64_type, i32_type}, JD_TAG_ARR);
     reg("jdb_linspace",   "LINSPACE",     i8_ptr_type, {f64_type, f64_type, i64_type}, JD_TAG_ARR);
     reg("jdb_range",      "RANGE",        i8_ptr_type, {i64_type, i64_type, i64_type}, JD_TAG_ARR);
-    reg("jdb_grade",      "GRADE",        i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
+    reg("jdb_grade",      "GRADE",        i8_ptr_type, {arr_p}, JD_TAG_ARR);
 
     // Array arithmetic (native, no VM bridge needed)
-    reg("jdb_array_binop",       "__arr_binop",       i8_ptr_type, {i8_ptr_type, i8_ptr_type, i32_type}, JD_TAG_ARR);
-    reg("jdb_array_scalar_op",   "__arr_scalar_op",   i8_ptr_type, {i8_ptr_type, f64_type, i32_type, i32_type}, JD_TAG_ARR);
-    reg("jdb_array_cmp_scalar",  "__arr_cmp_scalar",  i8_ptr_type, {i8_ptr_type, f64_type, i32_type}, JD_TAG_ARR);
-    reg("jdb_array_cmp_scalar_str","__arr_cmp_scalar_str", i8_ptr_type, {i8_ptr_type, i8_ptr_type, i32_type}, JD_TAG_ARR);
-    reg("jdb_array_cmp_arr",     "__arr_cmp_arr",     i8_ptr_type, {i8_ptr_type, i8_ptr_type, i32_type}, JD_TAG_ARR);
-    reg("jdb_array_set_nested",  "__arr_set_nested",  void_type, {i8_ptr_type}, -1);
-    reg("jdb_array_set_string_elems", "__arr_set_string_elems", void_type, {i8_ptr_type}, -1);
-    reg("jdb_array_set_bool_elems", "__arr_set_bool_elems", void_type, {i8_ptr_type}, -1);
-    reg("jdb_array_set_date_elems", "__arr_set_date_elems", void_type, {i8_ptr_type}, -1);
-    reg("jdb_array_classify_elem", "__arr_classify", i32_type, {i8_ptr_type, f64_type}, JD_TAG_STR);
-    reg("jdb_str_repeat", "__str_repeat", i8_ptr_type, {i8_ptr_type, i64_type}, JD_TAG_STR);
-    reg("jdb_setlocale",  "SETLOCALE",    void_type, {i8_ptr_type}, -1);
+    reg("jdb_array_binop",       "__arr_binop",       i8_ptr_type, {arr_p, arr_p, i32_type}, JD_TAG_ARR);
+    reg("jdb_array_scalar_op",   "__arr_scalar_op",   i8_ptr_type, {arr_p, f64_type, i32_type, i32_type}, JD_TAG_ARR);
+    reg("jdb_array_cmp_scalar",  "__arr_cmp_scalar",  i8_ptr_type, {arr_p, f64_type, i32_type}, JD_TAG_ARR);
+    reg("jdb_array_cmp_scalar_str","__arr_cmp_scalar_str", i8_ptr_type, {arr_p, txt_p, i32_type}, JD_TAG_ARR);
+    reg("jdb_array_cmp_arr",     "__arr_cmp_arr",     i8_ptr_type, {arr_p, arr_p, i32_type}, JD_TAG_ARR);
+    reg("jdb_array_set_nested",  "__arr_set_nested",  void_type, {arr_w_p}, -1);
+    reg("jdb_array_set_string_elems", "__arr_set_string_elems", void_type, {arr_w_p}, -1);
+    reg("jdb_array_set_bool_elems", "__arr_set_bool_elems", void_type, {arr_w_p}, -1);
+    reg("jdb_array_set_date_elems", "__arr_set_date_elems", void_type, {arr_w_p}, -1);
+    reg("jdb_array_classify_elem", "__arr_classify", i32_type, {arr_p, f64_type}, JD_TAG_STR);
+    reg("jdb_str_repeat", "__str_repeat", i8_ptr_type, {txt_p, i64_type}, JD_TAG_STR);
+    reg("jdb_setlocale",  "SETLOCALE",    void_type, {txt_p}, -1);
     // Maps / Objects
     reg("jdb_map_new",    "__map_new",    i8_ptr_type, {}, JD_TAG_NATIVE_MAP);
-    reg("jdb_map_set_f64","__map_set_f64",void_type,   {i8_ptr_type, i8_ptr_type, f64_type}, -1);
-    reg("jdb_map_set_str","__map_set_str",void_type,   {i8_ptr_type, i8_ptr_type, i8_ptr_type}, -1);
-    reg("jdb_map_set_tagged","__map_set_tagged",void_type, {i8_ptr_type, i8_ptr_type, f64_type, i32_type}, -1);
-    reg("jdb_map_set_int","__map_set_int",void_type, {i8_ptr_type, i8_ptr_type, i64_type}, -1);
-    reg("jdb_map_set_bits","__map_set_bits",void_type, {i8_ptr_type, i8_ptr_type, i64_type, i32_type}, -1);
+    reg("jdb_map_set_f64","__map_set_f64",void_type,   {i8_ptr_type, txt_p, f64_type}, -1);
+    reg("jdb_map_set_str","__map_set_str",void_type,   {i8_ptr_type, txt_p, txt_p}, -1);
+    reg("jdb_map_set_tagged","__map_set_tagged",void_type, {i8_ptr_type, txt_p, f64_type, i32_type}, -1);
+    reg("jdb_map_set_int","__map_set_int",void_type, {i8_ptr_type, txt_p, i64_type}, -1);
+    reg("jdb_map_set_bits","__map_set_bits",void_type, {i8_ptr_type, txt_p, i64_type, i32_type}, -1);
     reg("jdb_slot_map_for_write", "__slot_map_for_write", i8_ptr_type, {f64_type}, JD_TAG_NATIVE_MAP);
     reg("jdb_index_number", "__index_number", i8_ptr_type, {f64_type}, JD_TAG_ARR);
     reg("jdb_udt_base", "__udt_base", i8_ptr_type, {i64_type, f64_type}, JD_TAG_ARR);
-    reg("jdb_array_cell_is_vm", "__arr_cell_is_vm", i32_type, {i8_ptr_type, i64_type}, JD_TAG_I64);
-    reg("jdb_array_cell_takes_chain", "__arr_cell_takes_chain", i32_type, {i8_ptr_type, i64_type}, JD_TAG_I64);
-    reg("jdb_map_value_takes_chain", "__map_value_takes_chain", i32_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_I64);
+    reg("jdb_array_cell_is_vm", "__arr_cell_is_vm", i32_type, {arr_p, i64_type}, JD_TAG_I64);
+    reg("jdb_array_cell_takes_chain", "__arr_cell_takes_chain", i32_type, {arr_p, i64_type}, JD_TAG_I64);
+    reg("jdb_map_value_takes_chain", "__map_value_takes_chain", i32_type, {i8_ptr_type, txt_p}, JD_TAG_I64);
     reg("jdb_chain_cell_tag", "__chain_cell_tag", i32_type, {i8_ptr_type, i32_type, i64_type, i32_type}, JD_TAG_I64);
-    reg("jdb_array_cell_row", "__arr_cell_row", i8_ptr_type, {i8_ptr_type, i64_type, f64_type}, JD_TAG_ARR);
-    reg("jdb_array_cell_map", "__arr_cell_map", i8_ptr_type, {i8_ptr_type, i64_type, f64_type}, JD_TAG_NATIVE_MAP);
+    reg("jdb_array_cell_row", "__arr_cell_row", i8_ptr_type, {arr_p, i64_type, f64_type}, JD_TAG_ARR);
+    reg("jdb_array_cell_map", "__arr_cell_map", i8_ptr_type, {arr_p, i64_type, f64_type}, JD_TAG_NATIVE_MAP);
     reg("jdb_tagged_key_set", "__tagged_key_set", void_type,
-        {i64_type, i32_type, i8_ptr_type, i64_type, i32_type}, -1);
-    reg("jdb_map_get_f64","__map_get_f64",f64_type,    {i8_ptr_type, i8_ptr_type}, JD_TAG_F64);
-    reg("jdb_map_get_whole","__map_get_whole",i32_type, {i8_ptr_type, i8_ptr_type, i8_ptr_type}, JD_TAG_I64);
-    reg("jdb_map_get_str","__map_get_str",i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_STR);
-    reg("jdb_map_has",    "__map_has",    i64_type,    {i8_ptr_type, i8_ptr_type}, JD_TAG_I64);
-    reg("jdb_map_is_none", "__map_is_none", i64_type,  {i8_ptr_type, i8_ptr_type}, JD_TAG_I64);
-    reg("jdb_map_delete", "__map_delete", i64_type,    {i8_ptr_type, i8_ptr_type}, JD_TAG_I64);
+        {i64_type, i32_type, txt_p, i64_type, i32_type}, -1);
+    reg("jdb_map_get_f64","__map_get_f64",f64_type,    {i8_ptr_type, txt_p}, JD_TAG_F64);
+    reg("jdb_map_get_whole","__map_get_whole",i32_type, {i8_ptr_type, txt_p, i8_ptr_type}, JD_TAG_I64);
+    reg("jdb_map_get_str","__map_get_str",i8_ptr_type, {i8_ptr_type, txt_p}, JD_TAG_STR);
+    reg("jdb_map_has",    "__map_has",    i64_type,    {i8_ptr_type, txt_p}, JD_TAG_I64);
+    reg("jdb_map_is_none", "__map_is_none", i64_type,  {i8_ptr_type, txt_p}, JD_TAG_I64);
+    reg("jdb_map_delete", "__map_delete", i64_type,    {i8_ptr_type, txt_p}, JD_TAG_I64);
     reg("jdb_map_free_tree", "__map_free_tree", void_type, {i8_ptr_type}, -1);
     reg("jdb_map_merge", "__map_merge", void_type, {i64_type, i32_type, i64_type, i32_type}, -1);
     reg("jdb_map_clear", "__map_clear", void_type, {i64_type, i32_type}, -1);
     reg("jdb_map_set_origin", "__map_set_origin", void_type, {i8_ptr_type, i64_type}, -1);
-    reg("jdb_udt_get_map", "__udt_get_map", i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_NATIVE_MAP);
-    reg("jdb_udt_get_arr", "__udt_get_arr", i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_ARR);
+    reg("jdb_udt_get_map", "__udt_get_map", i8_ptr_type, {i8_ptr_type, txt_p}, JD_TAG_NATIVE_MAP);
+    reg("jdb_udt_get_arr", "__udt_get_arr", i8_ptr_type, {i8_ptr_type, txt_p}, JD_TAG_ARR);
     reg("jdb_rc_new",     "__rc_new",     i8_ptr_type, {i8_ptr_type, i32_type}, -1);
     reg("jdb_rc_new_rows", "__rc_new_rows", i8_ptr_type, {i8_ptr_type}, -1);
     reg("jdb_rc_new_flat", "__rc_new_flat", i8_ptr_type, {i8_ptr_type}, -1);
     reg("jdb_rc_new_map_tree", "__rc_new_map_tree", i8_ptr_type, {i8_ptr_type}, -1);
     reg("jdb_rc_new_tree", "__rc_new_tree", i8_ptr_type, {i8_ptr_type, i32_type}, -1);
+    reg("jdb_cfn_arg_array", "__cfn_arg_array", i8_ptr_type, {i64_type, i32_type, i32_type}, -1);
+    reg("jdb_cfn_arg_map", "__cfn_arg_map", i8_ptr_type, {i64_type, i32_type, i32_type}, -1);
     reg("jdb_rc_pin_cells", "__rc_pin_cells", void_type, {i8_ptr_type}, -1);
     reg("jdb_rc_pin",     "__rc_pin",     void_type, {i64_type}, -1);
     reg("jdb_rc_own_cells", "__rc_own_cells", void_type, {i64_type}, -1);
@@ -851,7 +867,7 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_rc_lend_texts", "__rc_lend_texts", void_type, {i64_type, i32_type}, -1);
     reg("jdb_rc_claim_texts", "__rc_claim_texts", void_type, {i64_type}, -1);
     reg("jdb_rc_take_cells", "__rc_take_cells", void_type, {i64_type}, -1);
-    reg("jdb_rc_take_cells_handed", "__rc_take_cells_handed", void_type, {i64_type, i8_ptr_type}, -1);
+    reg("jdb_rc_take_cells_handed", "__rc_take_cells_handed", void_type, {i64_type, txt_p}, -1);
     reg("jdb_rc_own_row_cells", "__rc_own_row_cells", void_type, {i64_type}, -1);
     reg("jdb_rc_adopt",   "__rc_adopt",   void_type, {i64_type, i64_type}, -1);
     reg("jdb_rc_adopt_cell", "__rc_adopt_cell", void_type, {i64_type, i64_type, i64_type}, -1);
@@ -861,35 +877,40 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_rc_assign",  "__rc_assign",  void_type, {i64_type, i64_type, i32_type}, -1);
     reg("jdb_rc_mark",    "__rc_mark",    i64_type, {}, -1);
     reg("jdb_rc_drain",   "__rc_drain",   void_type, {i64_type, i32_type}, -1);
-    reg("jdb_array_lit_append", "__arr_lit_append", i8_ptr_type, {i8_ptr_type, f64_type}, JD_TAG_ARR);
+    reg("jdb_text_slot_store", "__text_slot_store", void_type, {i64_type, i64_type}, -1);
+    reg("jdb_text_slot_leave", "__text_slot_leave", void_type, {i64_type}, -1);
+    reg("jdb_text_rc_enable", "__text_rc_enable", void_type, {}, -1);
+    reg("jdb_text_slot_store_tagged", "__text_slot_store_tagged", void_type, {i64_type, i32_type, i64_type, i32_type}, -1);
+    reg("jdb_text_slot_leave_tagged", "__text_slot_leave_tagged", void_type, {i64_type, i32_type}, -1);
+    reg("jdb_array_lit_append", "__arr_lit_append", i8_ptr_type, {arr_w_p, f64_type}, JD_TAG_ARR);
     reg("jdb_array_lit_append_tagged", "__arr_lit_append_tagged",
-        i8_ptr_type, {i8_ptr_type, f64_type, i32_type}, JD_TAG_ARR);
+        i8_ptr_type, {arr_w_p, f64_type, i32_type}, JD_TAG_ARR);
     reg("jdb_map_count",  "__map_count",  i64_type,    {i8_ptr_type}, JD_TAG_I64);
     reg("jdb_map_keys",   "__map_keys",   i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_map_get_obj","__map_get_obj",i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_NATIVE_MAP);
+    reg("jdb_map_get_obj","__map_get_obj",i8_ptr_type, {i8_ptr_type, txt_p}, JD_TAG_NATIVE_MAP);
     // The same step inside an assignment chain, where a missing entry is an
     // error rather than a NONE to carry on with.
-    reg("jdb_map_get_obj_for_write","__map_step_write",i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_NATIVE_MAP);
-    reg("jdb_str_sub",    "__str_sub",    i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_STR);
-    reg("jdb_str_slice",  "__str_slice",  i8_ptr_type, {i8_ptr_type, i64_type, i32_type}, JD_TAG_STR);
+    reg("jdb_map_get_obj_for_write","__map_step_write",i8_ptr_type, {i8_ptr_type, txt_p}, JD_TAG_NATIVE_MAP);
+    reg("jdb_str_sub",    "__str_sub",    i8_ptr_type, {txt_p, txt_p}, JD_TAG_STR);
+    reg("jdb_str_slice",  "__str_slice",  i8_ptr_type, {txt_p, i64_type, i32_type}, JD_TAG_STR);
     // Native generic vectorization helpers (avoid VM bridge overhead)
-    reg("jdb_array_apply_ff",   "__arr_apply_ff",   i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_apply_ss",   "__arr_apply_ss",   i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_apply_ifs",  "__arr_apply_ifs",  i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_apply_sfi",  "__arr_apply_sfi",  i8_ptr_type, {i8_ptr_type, i64_type, i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_apply_sfii", "__arr_apply_sfii", i8_ptr_type, {i8_ptr_type, i64_type, i64_type, i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_array_len_shape",   "__arr_len_shape",   i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_matmul",            "__matmul",          i8_ptr_type, {i8_ptr_type, i8_ptr_type, i32_type}, JD_TAG_ARR);
-    reg("jdb_transpose",         "__transpose",       i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
+    reg("jdb_array_apply_ff",   "__arr_apply_ff",   i8_ptr_type, {arr_p, i8_ptr_type}, JD_TAG_ARR);
+    reg("jdb_array_apply_ss",   "__arr_apply_ss",   i8_ptr_type, {arr_p, i8_ptr_type}, JD_TAG_ARR);
+    reg("jdb_array_apply_ifs",  "__arr_apply_ifs",  i8_ptr_type, {arr_p, i8_ptr_type}, JD_TAG_ARR);
+    reg("jdb_array_apply_sfi",  "__arr_apply_sfi",  i8_ptr_type, {arr_p, i64_type, i8_ptr_type}, JD_TAG_ARR);
+    reg("jdb_array_apply_sfii", "__arr_apply_sfii", i8_ptr_type, {arr_p, i64_type, i64_type, i8_ptr_type}, JD_TAG_ARR);
+    reg("jdb_array_len_shape",   "__arr_len_shape",   i8_ptr_type, {arr_p}, JD_TAG_ARR);
+    reg("jdb_matmul",            "__matmul",          i8_ptr_type, {arr_p, arr_p, i32_type}, JD_TAG_ARR);
+    reg("jdb_transpose",         "__transpose",       i8_ptr_type, {arr_p}, JD_TAG_ARR);
     reg("jdb_rc_cell_out",       "__rc_cell_out",     void_type,   {i64_type}, -1);
-    reg("jdb_print_array_elem",  "__print_arr_elem",  void_type, {i8_ptr_type, i64_type}, -1);
-    reg("jdb_array_str_concat",  "__arr_str_concat",  i8_ptr_type, {i8_ptr_type, i8_ptr_type, i32_type}, JD_TAG_ARR);
-    reg("jdb_trace",             "__trace",           void_type, {i8_ptr_type, i64_type}, -1);
+    reg("jdb_print_array_elem",  "__print_arr_elem",  void_type, {arr_p, i64_type}, -1);
+    reg("jdb_array_str_concat",  "__arr_str_concat",  i8_ptr_type, {arr_p, txt_p, i32_type}, JD_TAG_ARR);
+    reg("jdb_trace",             "__trace",           void_type, {txt_p, i64_type}, -1);
 
     // Exception state - THROW stores msg/code, CATCH reads via ERRMSG$/ERR.
-    reg("jdb_err_set",       "__err_set",   void_type,   {i8_ptr_type, i64_type}, -1);
+    reg("jdb_err_set",       "__err_set",   void_type,   {txt_p, i64_type}, -1);
     reg("jdb_err_clear",     "__err_clear", void_type,   {}, -1);
-    reg("jdb_err_set_if_clear", "__err_set_ifclear", void_type, {i8_ptr_type, i64_type}, -1);
+    reg("jdb_err_set_if_clear", "__err_set_ifclear", void_type, {txt_p, i64_type}, -1);
     reg("jdb_input_line",    "__input_line", i8_ptr_type, {}, JD_TAG_STR);
     reg("jdb_err_msg",          "ERRMSG$",  i8_ptr_type, {}, JD_TAG_STR);
     // ERR → user-visible reader (with shadow fallback). The raw-code
@@ -906,7 +927,7 @@ void LLVMCodegen::declare_runtime_functions() {
     // TRY ... FINALLY without CATCH keeps the caught error in its frame
     // while FINALLY runs and sets it again afterwards.
     reg("jdb_err_hold",      "__err_hold",    void_type, {i8_ptr_type, i8_ptr_type, i8_ptr_type}, -1);
-    reg("jdb_err_pass_on",   "__err_pass_on", void_type, {i8_ptr_type, i64_type, i64_type}, -1);
+    reg("jdb_err_pass_on",   "__err_pass_on", void_type, {txt_p, i64_type, i64_type}, -1);
     // Hands the pending error of the calling thread over and clears it.
     reg("jdb_err_take",      "__err_take",    i64_type,  {i8_ptr_type, i64_type}, -1);
 
@@ -929,113 +950,113 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_recursion_depth",    "__rec_depth",   i64_type, {}, JD_TAG_I64);
 
     // Event system
-    reg("jdb_event_on",       "__event_on",      void_type, {i8_ptr_type, i8_ptr_type}, -1);
-    reg("jdb_event_raise_str","__event_raise_s", void_type, {i8_ptr_type, i8_ptr_type}, -1);
-    reg("jdb_event_raise_arr","__event_raise_a", void_type, {i8_ptr_type, i8_ptr_type}, -1);
+    reg("jdb_event_on",       "__event_on",      void_type, {txt_p, i8_ptr_type}, -1);
+    reg("jdb_event_raise_str","__event_raise_s", void_type, {txt_p, txt_p}, -1);
+    reg("jdb_event_raise_arr","__event_raise_a", void_type, {txt_p, arr_p}, -1);
 
     // Native-mode event dispatch trampoline (jdb_runtime.cpp). Each
     // ON "X" CALL H statement emits a jdrt_register_event_handler call;
     // the trampoline (jdrt_dispatch_event) is wired to the bridge once
     // at startup via jdrt_set_event_dispatcher.
     reg("jdrt_register_event_handler", "__jdrt_reg_evh",
-        void_type, {i8_ptr_type, i8_ptr_type}, -1);
+        void_type, {txt_p, i8_ptr_type}, -1);
     reg("jdrt_register_compiled_fn", "__jdrt_reg_cfn",
-        void_type, {i8_ptr_type, i8_ptr_type, i8_ptr_type}, -1);
+        void_type, {i8_ptr_type, txt_p, i8_ptr_type}, -1);
     reg("jdrt_dispatch_event", "__jdrt_dispatch_evt",
-        void_type, {i8_ptr_type, i8_ptr_type, i8_ptr_type, i32_type}, -1);
+        void_type, {txt_p, i8_ptr_type, i8_ptr_type, i32_type}, -1);
     reg("jdrt_set_event_dispatcher", "__jdrt_set_evt_disp",
         void_type, {i8_ptr_type, i8_ptr_type}, -1);
 
     // OS.FEATURE - query whether a build feature is present in this binary
-    reg("jdb_os_feature",     "OS.FEATURE",      i64_type, {i8_ptr_type}, JD_TAG_BOOL);
+    reg("jdb_os_feature",     "OS.FEATURE",      i64_type, {txt_p}, JD_TAG_BOOL);
 
     // OS
     reg("jdb_set_args",   "__set_args",   void_type, {i32_type, i8_ptr_type}, -1);
     reg("jdb_os_args",    "OS.ARGS",      i8_ptr_type, {}, JD_TAG_ARR);
-    reg("jdb_array_get_str", "__array_get_str", i8_ptr_type, {i8_ptr_type, i64_type}, JD_TAG_STR);
+    reg("jdb_array_get_str", "__array_get_str", i8_ptr_type, {arr_p, i64_type}, JD_TAG_STR);
     reg("jdb_val_ptr",    "__val_ptr",    f64_type, {f64_type}, JD_TAG_F64);
 
     // FORMAT$ (1-4 args)
-    reg("jdb_format1", "__format1", i8_ptr_type, {i8_ptr_type, f64_type}, JD_TAG_STR);
-    reg("jdb_format2", "__format2", i8_ptr_type, {i8_ptr_type, f64_type, f64_type}, JD_TAG_STR);
-    reg("jdb_format3", "__format3", i8_ptr_type, {i8_ptr_type, f64_type, f64_type, f64_type}, JD_TAG_STR);
-    reg("jdb_format4", "__format4", i8_ptr_type, {i8_ptr_type, f64_type, f64_type, f64_type, f64_type}, JD_TAG_STR);
-    reg("jdb_format1_t", "__format1_t", i8_ptr_type, {i8_ptr_type, i8_ptr_type, i64_type}, JD_TAG_STR);
-    reg("jdb_format2_t", "__format2_t", i8_ptr_type, {i8_ptr_type, i8_ptr_type, i64_type, i64_type}, JD_TAG_STR);
-    reg("jdb_format3_t", "__format3_t", i8_ptr_type, {i8_ptr_type, i8_ptr_type, i64_type, i64_type, i64_type}, JD_TAG_STR);
-    reg("jdb_format4_t", "__format4_t", i8_ptr_type, {i8_ptr_type, i8_ptr_type, i64_type, i64_type, i64_type, i64_type}, JD_TAG_STR);
+    reg("jdb_format1", "__format1", i8_ptr_type, {txt_p, f64_type}, JD_TAG_STR);
+    reg("jdb_format2", "__format2", i8_ptr_type, {txt_p, f64_type, f64_type}, JD_TAG_STR);
+    reg("jdb_format3", "__format3", i8_ptr_type, {txt_p, f64_type, f64_type, f64_type}, JD_TAG_STR);
+    reg("jdb_format4", "__format4", i8_ptr_type, {txt_p, f64_type, f64_type, f64_type, f64_type}, JD_TAG_STR);
+    reg("jdb_format1_t", "__format1_t", i8_ptr_type, {txt_p, txt_p, i64_type}, JD_TAG_STR);
+    reg("jdb_format2_t", "__format2_t", i8_ptr_type, {txt_p, txt_p, i64_type, i64_type}, JD_TAG_STR);
+    reg("jdb_format3_t", "__format3_t", i8_ptr_type, {txt_p, txt_p, i64_type, i64_type, i64_type}, JD_TAG_STR);
+    reg("jdb_format4_t", "__format4_t", i8_ptr_type, {txt_p, txt_p, i64_type, i64_type, i64_type, i64_type}, JD_TAG_STR);
     // Hand the VM-bridge handle over to jdb_runtime.obj so format-tagged
     // 'h' args (VM handles) can call into jdrt_val_to_f64 / val_to_str.
     reg("jdb_runtime_set_handle", "__runtime_set_handle", void_type, {i8_ptr_type}, JD_TAG_F64);
 
     // String builtins
-    reg("jdb_len_str",  "LEN$",     i64_type, {i8_ptr_type}, JD_TAG_I64);
-    reg("jdb_mid_lax",  "MID$",     i8_ptr_type, {i8_ptr_type, i64_type, i64_type}, JD_TAG_STR);
-    reg("jdb_mid",      "MID",      i8_ptr_type, {i8_ptr_type, i64_type, i64_type}, JD_TAG_STR);
-    reg("jdb_left",     "LEFT$",    i8_ptr_type, {i8_ptr_type, i64_type}, JD_TAG_STR);
-    reg("jdb_left",     "LEFT",     i8_ptr_type, {i8_ptr_type, i64_type}, JD_TAG_STR);
-    reg("jdb_right",    "RIGHT$",   i8_ptr_type, {i8_ptr_type, i64_type}, JD_TAG_STR);
-    reg("jdb_right",    "RIGHT",    i8_ptr_type, {i8_ptr_type, i64_type}, JD_TAG_STR);
-    reg("jdb_upper",    "UPPER$",   i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
-    reg("jdb_lower",    "LOWER$",   i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
-    reg("jdb_trim",     "TRIM$",    i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
+    reg("jdb_len_str",  "LEN$",     i64_type, {txt_p}, JD_TAG_I64);
+    reg("jdb_mid_lax",  "MID$",     i8_ptr_type, {txt_p, i64_type, i64_type}, JD_TAG_STR);
+    reg("jdb_mid",      "MID",      i8_ptr_type, {txt_p, i64_type, i64_type}, JD_TAG_STR);
+    reg("jdb_left",     "LEFT$",    i8_ptr_type, {txt_p, i64_type}, JD_TAG_STR);
+    reg("jdb_left",     "LEFT",     i8_ptr_type, {txt_p, i64_type}, JD_TAG_STR);
+    reg("jdb_right",    "RIGHT$",   i8_ptr_type, {txt_p, i64_type}, JD_TAG_STR);
+    reg("jdb_right",    "RIGHT",    i8_ptr_type, {txt_p, i64_type}, JD_TAG_STR);
+    reg("jdb_upper",    "UPPER$",   i8_ptr_type, {txt_p}, JD_TAG_STR);
+    reg("jdb_lower",    "LOWER$",   i8_ptr_type, {txt_p}, JD_TAG_STR);
+    reg("jdb_trim",     "TRIM$",    i8_ptr_type, {txt_p}, JD_TAG_STR);
     reg("jdb_chr",      "CHR$",     i8_ptr_type, {i64_type}, JD_TAG_STR);
     reg("jdb_chr",      "CHR",      i8_ptr_type, {i64_type}, JD_TAG_STR);
-    reg("jdb_asc",      "ASC",      i64_type, {i8_ptr_type}, JD_TAG_I64);
-    reg("jdb_instr",    "INSTR",    i64_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_I64);
-    reg("jdb_lenw",     "LENW",     i64_type, {i8_ptr_type}, JD_TAG_I64);
-    reg("jdb_midw",     "MIDW$",    i8_ptr_type, {i8_ptr_type, i64_type, i64_type}, JD_TAG_STR);
-    reg("jdb_leftw",    "LEFTW$",   i8_ptr_type, {i8_ptr_type, i64_type}, JD_TAG_STR);
-    reg("jdb_rightw",   "RIGHTW$",  i8_ptr_type, {i8_ptr_type, i64_type}, JD_TAG_STR);
-    reg("jdb_instrw",   "INSTRW",   i64_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_I64);
-    reg("jdb_replace",  "REPLACE$", i8_ptr_type, {i8_ptr_type, i8_ptr_type, i8_ptr_type}, JD_TAG_STR);
+    reg("jdb_asc",      "ASC",      i64_type, {txt_p}, JD_TAG_I64);
+    reg("jdb_instr",    "INSTR",    i64_type, {txt_p, txt_p}, JD_TAG_I64);
+    reg("jdb_lenw",     "LENW",     i64_type, {txt_p}, JD_TAG_I64);
+    reg("jdb_midw",     "MIDW$",    i8_ptr_type, {txt_p, i64_type, i64_type}, JD_TAG_STR);
+    reg("jdb_leftw",    "LEFTW$",   i8_ptr_type, {txt_p, i64_type}, JD_TAG_STR);
+    reg("jdb_rightw",   "RIGHTW$",  i8_ptr_type, {txt_p, i64_type}, JD_TAG_STR);
+    reg("jdb_instrw",   "INSTRW",   i64_type, {txt_p, txt_p}, JD_TAG_I64);
+    reg("jdb_replace",  "REPLACE$", i8_ptr_type, {txt_p, txt_p, txt_p}, JD_TAG_STR);
     reg("jdb_str",      "STR$",     i8_ptr_type, {f64_type}, JD_TAG_STR);
-    reg("jdb_array_str","__str_arr",i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
+    reg("jdb_array_str","__str_arr",i8_ptr_type, {arr_p}, JD_TAG_ARR);
     reg("jdb_str",      "STR",      i8_ptr_type, {f64_type}, JD_TAG_STR);
     reg("jdb_space",    "SPACE$",   i8_ptr_type, {i64_type}, JD_TAG_STR);
-    reg("jdb_str_eq",   "__str_eq",  i64_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_I64);
-    reg("jdb_str_cmp",  "__str_cmp", i64_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_I64);
+    reg("jdb_str_eq",   "__str_eq",  i64_type, {txt_p, txt_p}, JD_TAG_I64);
+    reg("jdb_str_cmp",  "__str_cmp", i64_type, {txt_p, txt_p}, JD_TAG_I64);
     reg("jdb_dyn_cmp",  "__dyn_cmp", i64_type, {i64_type, i32_type, i64_type, i32_type}, JD_TAG_I64);
     reg("jdb_dyn_truth", "__dyn_truth", i64_type, {i64_type, i32_type}, JD_TAG_I64);
-    reg("jdb_bit_operand", "__bit_operand", void_type, {i64_type, i32_type, i8_ptr_type}, -1);
+    reg("jdb_bit_operand", "__bit_operand", void_type, {i64_type, i32_type, txt_p}, -1);
     reg("jdb_dyn_arith", "__dyn_arith", i64_type, {i64_type, i32_type, i64_type, i32_type, i32_type, i8_ptr_type}, JD_TAG_I64);
     reg("jdb_dyn_cmp_arr", "__dyn_cmp_arr", i64_type, {i64_type, i32_type, i64_type, i32_type, i32_type, i8_ptr_type}, JD_TAG_I64);
     reg("jdb_dyn_logic", "__dyn_logic", i64_type, {i64_type, i32_type, i64_type, i32_type, i32_type, i8_ptr_type}, JD_TAG_I64);
-    reg("jdb_str_ne",   "__str_ne",  i64_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_I64);
-    reg("jdb_ltrim",    "LTRIM$",   i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
-    reg("jdb_rtrim",    "RTRIM$",   i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
-    reg("jdb_startswith","STARTSWITH", i64_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_BOOL);
-    reg("jdb_endswith", "ENDSWITH", i64_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_BOOL);
+    reg("jdb_str_ne",   "__str_ne",  i64_type, {txt_p, txt_p}, JD_TAG_I64);
+    reg("jdb_ltrim",    "LTRIM$",   i8_ptr_type, {txt_p}, JD_TAG_STR);
+    reg("jdb_rtrim",    "RTRIM$",   i8_ptr_type, {txt_p}, JD_TAG_STR);
+    reg("jdb_startswith","STARTSWITH", i64_type, {txt_p, txt_p}, JD_TAG_BOOL);
+    reg("jdb_endswith", "ENDSWITH", i64_type, {txt_p, txt_p}, JD_TAG_BOOL);
     reg("jdb_hex",      "HEX$",    i8_ptr_type, {i64_type}, JD_TAG_STR);
     reg("jdb_bin",      "BIN$",    i8_ptr_type, {i64_type}, JD_TAG_STR);
     reg("jdb_oct",      "OCT$",    i8_ptr_type, {i64_type}, JD_TAG_STR);
-    reg("jdb_insert_str","INSERT$", i8_ptr_type, {i8_ptr_type, i8_ptr_type, i64_type}, JD_TAG_STR);
+    reg("jdb_insert_str","INSERT$", i8_ptr_type, {txt_p, txt_p, i64_type}, JD_TAG_STR);
     // Aliases
-    reg("jdb_upper",    "UCASE$",  i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
-    reg("jdb_upper",    "UCASE",   i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
-    reg("jdb_lower",    "LCASE$",  i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
-    reg("jdb_lower",    "LCASE",   i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
+    reg("jdb_upper",    "UCASE$",  i8_ptr_type, {txt_p}, JD_TAG_STR);
+    reg("jdb_upper",    "UCASE",   i8_ptr_type, {txt_p}, JD_TAG_STR);
+    reg("jdb_lower",    "LCASE$",  i8_ptr_type, {txt_p}, JD_TAG_STR);
+    reg("jdb_lower",    "LCASE",   i8_ptr_type, {txt_p}, JD_TAG_STR);
 
     // File I/O
-    reg("jdb_txtreader",       "TXTREADER$",  i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
+    reg("jdb_txtreader",       "TXTREADER$",  i8_ptr_type, {txt_p}, JD_TAG_STR);
     // 3-arg TXTWRITER: 2-arg calls pad 0 → no append, 3-arg picks append
-    reg("jdb_txtwriter3",      "TXTWRITER",   void_type, {i8_ptr_type, i8_ptr_type, i64_type}, -1);
+    reg("jdb_txtwriter3",      "TXTWRITER",   void_type, {txt_p, txt_p, i64_type}, -1);
     // Codepage-aware variants. The codegen routes TXTREADER$/TXTWRITER calls
     // here when an encoding arg is present (see the upper-rewrite block in
     // codegen_call). Underscore prefix keeps them out of the user namespace.
-    reg("jdb_txtreader_enc",   "__TXTREADER_ENC", i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_STR);
+    reg("jdb_txtreader_enc",   "__TXTREADER_ENC", i8_ptr_type, {txt_p, txt_p}, JD_TAG_STR);
     reg("jdb_txtwriter_enc",   "__TXTWRITER_ENC", void_type,
-        {i8_ptr_type, i8_ptr_type, i64_type, i8_ptr_type}, -1);
+        {txt_p, txt_p, i64_type, txt_p}, -1);
     reg("jdb_pwd",             "PWD",         i8_ptr_type, {}, JD_TAG_STR);
-    reg("jdb_cd",              "CD",          i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
-    reg("jdb_mkdir_native",    "MKDIR",       void_type, {i8_ptr_type}, -1);
-    reg("jdb_rmdir",           "RMDIR",       void_type, {i8_ptr_type}, -1);
-    reg("jdb_kill",            "KILL",        void_type, {i8_ptr_type}, -1);
-    reg("jdb_file_exists",     "FILE.EXISTS", i64_type, {i8_ptr_type}, JD_TAG_BOOL);
-    reg("jdb_file_size",       "FILE.SIZE",   i64_type, {i8_ptr_type}, JD_TAG_I64);
-    reg("jdb_file_isdir",      "FILE.ISDIR",  i64_type, {i8_ptr_type}, JD_TAG_BOOL);
-    reg("jdb_path_dirname",    "PATH.DIRNAME$",   i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
-    reg("jdb_path_normalize",  "PATH.NORMALIZE$", i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
+    reg("jdb_cd",              "CD",          i8_ptr_type, {txt_p}, JD_TAG_STR);
+    reg("jdb_mkdir_native",    "MKDIR",       void_type, {txt_p}, -1);
+    reg("jdb_rmdir",           "RMDIR",       void_type, {txt_p}, -1);
+    reg("jdb_kill",            "KILL",        void_type, {txt_p}, -1);
+    reg("jdb_file_exists",     "FILE.EXISTS", i64_type, {txt_p}, JD_TAG_BOOL);
+    reg("jdb_file_size",       "FILE.SIZE",   i64_type, {txt_p}, JD_TAG_I64);
+    reg("jdb_file_isdir",      "FILE.ISDIR",  i64_type, {txt_p}, JD_TAG_BOOL);
+    reg("jdb_path_dirname",    "PATH.DIRNAME$",   i8_ptr_type, {txt_p}, JD_TAG_STR);
+    reg("jdb_path_normalize",  "PATH.NORMALIZE$", i8_ptr_type, {txt_p}, JD_TAG_STR);
 
     // Date/Time
     // NOW is a date, NOW_EPOCH the same instant as a plain number that a
@@ -1052,22 +1073,22 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_second",      "SECOND",      i64_type, {f64_type}, JD_TAG_I64);
     reg("jdb_weekday",     "WEEKDAY",     i64_type, {f64_type}, JD_TAG_I64);
     // String-based date accessors (for ISO strings from CVDATE/DATEADD)
-    reg("jdb_year_str",    "__year_str",   i64_type, {i8_ptr_type}, JD_TAG_I64);
-    reg("jdb_month_str",   "__month_str",  i64_type, {i8_ptr_type}, JD_TAG_I64);
-    reg("jdb_day_str",     "__day_str",    i64_type, {i8_ptr_type}, JD_TAG_I64);
-    reg("jdb_hour_str",    "__hour_str",   i64_type, {i8_ptr_type}, JD_TAG_I64);
-    reg("jdb_minute_str",  "__minute_str", i64_type, {i8_ptr_type}, JD_TAG_I64);
-    reg("jdb_second_str",  "__second_str", i64_type, {i8_ptr_type}, JD_TAG_I64);
-    reg("jdb_format_date", "FORMAT_DATE", i8_ptr_type, {i8_ptr_type, i8_ptr_type, f64_type}, JD_TAG_STR);
-    reg("jdb_format_date_num", "__format_date_num", i8_ptr_type, {f64_type, i8_ptr_type, f64_type}, JD_TAG_STR);
-    reg("jdb_format_date_vec", "__format_date_vec", i8_ptr_type, {i8_ptr_type, i8_ptr_type, f64_type}, JD_TAG_ARR);
+    reg("jdb_year_str",    "__year_str",   i64_type, {txt_p}, JD_TAG_I64);
+    reg("jdb_month_str",   "__month_str",  i64_type, {txt_p}, JD_TAG_I64);
+    reg("jdb_day_str",     "__day_str",    i64_type, {txt_p}, JD_TAG_I64);
+    reg("jdb_hour_str",    "__hour_str",   i64_type, {txt_p}, JD_TAG_I64);
+    reg("jdb_minute_str",  "__minute_str", i64_type, {txt_p}, JD_TAG_I64);
+    reg("jdb_second_str",  "__second_str", i64_type, {txt_p}, JD_TAG_I64);
+    reg("jdb_format_date", "FORMAT_DATE", i8_ptr_type, {txt_p, txt_p, f64_type}, JD_TAG_STR);
+    reg("jdb_format_date_num", "__format_date_num", i8_ptr_type, {f64_type, txt_p, f64_type}, JD_TAG_STR);
+    reg("jdb_format_date_vec", "__format_date_vec", i8_ptr_type, {arr_p, txt_p, f64_type}, JD_TAG_ARR);
 
     // System
-    reg("jdb_getenv",  "GETENV$",  i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
-    reg("jdb_setenv",  "SETENV",   void_type,   {i8_ptr_type, i8_ptr_type}, -1);
-    reg("jdb_mktemp",  "MKTEMP$",  i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
+    reg("jdb_getenv",  "GETENV$",  i8_ptr_type, {txt_p}, JD_TAG_STR);
+    reg("jdb_setenv",  "SETENV",   void_type,   {txt_p, txt_p}, -1);
+    reg("jdb_mktemp",  "MKTEMP$",  i8_ptr_type, {txt_p}, JD_TAG_STR);
     reg("jdb_iif",     "IIF",      f64_type, {i64_type, f64_type, f64_type}, JD_TAG_F64);
-    reg("jdb_array_iif", "__arr_iif", i8_ptr_type, {i8_ptr_type, i64_type, i32_type, i64_type, i32_type}, JD_TAG_ARR);
+    reg("jdb_array_iif", "__arr_iif", i8_ptr_type, {arr_p, i64_type, i32_type, i64_type, i32_type}, JD_TAG_ARR);
     reg("jdb_isnum",   "ISNUM",    i64_type, {f64_type}, JD_TAG_BOOL);
 
     // Bit rotation (2-arg, implicit 64-bit width; 3-arg falls back to VM bridge)
@@ -1076,55 +1097,56 @@ void LLVMCodegen::declare_runtime_functions() {
     // GCD/LCM - variadic in VM, 2-arg native form reachable via VM bridge
 
     // String padding (jdb_str_repeat already declared above as __str_repeat)
-    reg("jdb_str_repeat", "REPEAT$",  i8_ptr_type, {i8_ptr_type, i64_type}, JD_TAG_STR);
+    reg("jdb_str_repeat", "REPEAT$",  i8_ptr_type, {txt_p, i64_type}, JD_TAG_STR);
     // 3-arg bindings; 2-arg calls pad null for pad and jdb_lpad treats null as " "
-    reg("jdb_lpad",       "LPAD$",    i8_ptr_type, {i8_ptr_type, i64_type, i8_ptr_type}, JD_TAG_STR);
-    reg("jdb_rpad",       "RPAD$",    i8_ptr_type, {i8_ptr_type, i64_type, i8_ptr_type}, JD_TAG_STR);
+    reg("jdb_lpad",       "LPAD$",    i8_ptr_type, {txt_p, i64_type, txt_p}, JD_TAG_STR);
+    reg("jdb_rpad",       "RPAD$",    i8_ptr_type, {txt_p, i64_type, txt_p}, JD_TAG_STR);
 
     // Codec
-    reg("jdb_base64_encode", "CODEC.BASE64_ENCODE$", i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
-    reg("jdb_base64_decode", "CODEC.BASE64_DECODE$", i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
+    reg("jdb_base64_encode", "CODEC.BASE64_ENCODE$", i8_ptr_type, {txt_p}, JD_TAG_STR);
+    reg("jdb_base64_decode", "CODEC.BASE64_DECODE$", i8_ptr_type, {txt_p}, JD_TAG_STR);
     reg("jdb_uuid",          "CODEC.UUID$",          i8_ptr_type, {}, JD_TAG_STR);
-    reg("jdb_sha256",        "CODEC.SHA256$",        i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
+    reg("jdb_sha256",        "CODEC.SHA256$",        i8_ptr_type, {txt_p}, JD_TAG_STR);
     // 3-arg binding; a 2-arg call pads null and the runtime defaults to SHA256
-    reg("jdb_hmac_sha256",   "CODEC.HMAC$",          i8_ptr_type, {i8_ptr_type, i8_ptr_type, i8_ptr_type}, JD_TAG_STR);
+    reg("jdb_hmac_sha256",   "CODEC.HMAC$",          i8_ptr_type, {txt_p, txt_p, txt_p}, JD_TAG_STR);
     reg("jdb_randombytes",   "CODEC.RANDOMBYTES$",   i8_ptr_type, {i64_type}, JD_TAG_STR);
-    reg("jdb_pbkdf2",        "CODEC.PBKDF2$",        i8_ptr_type, {i8_ptr_type, i8_ptr_type, i64_type, i64_type}, JD_TAG_STR);
+    reg("jdb_pbkdf2",        "CODEC.PBKDF2$",        i8_ptr_type, {txt_p, txt_p, i64_type, i64_type}, JD_TAG_STR);
 
     // UDT (User-Defined Types)
-    reg("jdb_udt_new",     "__udt_new",     i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
+    reg("jdb_udt_new",     "__udt_new",     i8_ptr_type, {txt_p}, JD_TAG_ARR);
     reg("jdb_udt_free",    "__udt_free",    void_type,   {i8_ptr_type}, -1);
     reg("jdb_udt_free_later", "__udt_free_later", void_type, {i8_ptr_type}, -1);
-    reg("jdb_udt_set_f64", "__udt_set_f64", void_type, {i8_ptr_type, i8_ptr_type, f64_type}, -1);
-    reg("jdb_udt_get_f64", "__udt_get_f64", f64_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_F64);
-    reg("jdb_udt_set_i64", "__udt_set_i64", void_type, {i8_ptr_type, i8_ptr_type, i64_type}, -1);
-    reg("jdb_udt_get_i64", "__udt_get_i64", i64_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_I64);
-    reg("jdb_udt_set_str", "__udt_set_str", void_type, {i8_ptr_type, i8_ptr_type, i8_ptr_type}, -1);
-    reg("jdb_udt_get_str", "__udt_get_str", i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_STR);
+    reg("jdb_udt_set_f64", "__udt_set_f64", void_type, {i8_ptr_type, txt_p, f64_type}, -1);
+    reg("jdb_udt_set_container", "__udt_set_cont", void_type, {i8_ptr_type, txt_p, i64_type}, -1);
+    reg("jdb_udt_get_f64", "__udt_get_f64", f64_type, {i8_ptr_type, txt_p}, JD_TAG_F64);
+    reg("jdb_udt_set_i64", "__udt_set_i64", void_type, {i8_ptr_type, txt_p, i64_type}, -1);
+    reg("jdb_udt_get_i64", "__udt_get_i64", i64_type, {i8_ptr_type, txt_p}, JD_TAG_I64);
+    reg("jdb_udt_set_str", "__udt_set_str", void_type, {i8_ptr_type, txt_p, txt_p}, -1);
+    reg("jdb_udt_get_str", "__udt_get_str", i8_ptr_type, {i8_ptr_type, txt_p}, JD_TAG_STR);
     reg("jdb_output_capture_begin", "OUTPUT.CAPTURE_BEGIN", void_type, {}, -1);
     reg("jdb_output_capture_end",   "OUTPUT.CAPTURE_END$",  i8_ptr_type, {}, JD_TAG_STR);
     reg("jdb_output_capture_peek",  "OUTPUT.CAPTURE_PEEK$", i8_ptr_type, {}, JD_TAG_STR);
-    reg("jdb_udt_set_obj", "__udt_set_obj", void_type, {i8_ptr_type, i8_ptr_type, i8_ptr_type}, -1);
-    reg("jdb_udt_layout", "__udt_layout", void_type, {i8_ptr_type, i8_ptr_type}, -1);
-    reg("jdb_udt_get_obj", "__udt_get_obj", i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_udt_obj_for_write", "__udt_obj_for_write", i8_ptr_type, {i8_ptr_type, i8_ptr_type, i8_ptr_type}, JD_TAG_ARR);
+    reg("jdb_udt_set_obj", "__udt_set_obj", void_type, {i8_ptr_type, txt_p, i8_ptr_type}, -1);
+    reg("jdb_udt_layout", "__udt_layout", void_type, {i8_ptr_type, txt_p}, -1);
+    reg("jdb_udt_get_obj", "__udt_get_obj", i8_ptr_type, {i8_ptr_type, txt_p}, JD_TAG_ARR);
+    reg("jdb_udt_obj_for_write", "__udt_obj_for_write", i8_ptr_type, {i8_ptr_type, txt_p, i8_ptr_type}, JD_TAG_ARR);
     reg("jdb_udt_get_tagged", "__udt_get_tagged", i32_type,
-        {i64_type, i32_type, i8_ptr_type, i8_ptr_type, i32_type, i8_ptr_type}, JD_TAG_I64);
+        {i64_type, i32_type, txt_p, txt_p, i32_type, i8_ptr_type}, JD_TAG_I64);
     reg("jdb_udt_has_member", "__udt_has_member", i32_type,
-        { i64_type, i32_type, i8_ptr_type }, JD_TAG_I64);
+        { i64_type, i32_type, txt_p }, JD_TAG_I64);
     reg("jdb_udt_is_instance", "__udt_is_instance", i32_type,
         { i64_type, i32_type }, JD_TAG_I64);
     reg("jdb_udt_get_own", "__udt_get_own", i32_type,
-        { i64_type, i32_type, i8_ptr_type, i8_ptr_type, i8_ptr_type }, JD_TAG_I64);
+        { i64_type, i32_type, txt_p, txt_p, i8_ptr_type }, JD_TAG_I64);
     reg("jdb_udt_set_tagged", "__udt_set_tagged", void_type,
-        {i64_type, i32_type, i8_ptr_type, i8_ptr_type, i64_type, i32_type}, -1);
+        {i64_type, i32_type, txt_p, txt_p, i64_type, i32_type}, -1);
     reg("jdb_udt_method_of", "__udt_method_of", i32_type,
-        {i64_type, i32_type, i8_ptr_type, i8_ptr_type}, JD_TAG_I64);
+        {i64_type, i32_type, txt_p, txt_p}, JD_TAG_I64);
 
     // Higher-order functions (take function pointers)
     // jdb_select_fn(fn_ptr, array) -> array
-    reg("jdb_select_fn", "__select_fn", i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_pipe_fn", "__pipe_fn", i8_ptr_type, {i8_ptr_type, i8_ptr_type, i32_type}, JD_TAG_ARR);
+    reg("jdb_select_fn", "__select_fn", i8_ptr_type, {i8_ptr_type, arr_p}, JD_TAG_ARR);
+    reg("jdb_pipe_fn", "__pipe_fn", i8_ptr_type, {i8_ptr_type, arr_p, i32_type}, JD_TAG_ARR);
     // The element a higher-order loop hands to a lambda, and the tag of its answer.
     reg("jdb_hof_elem_tag", "__hof_elem_tag", i32_type, {}, JD_TAG_I64);
     reg("jdb_hof_elem_bits", "__hof_elem_bits", i64_type, {}, JD_TAG_I64);
@@ -1141,7 +1163,7 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_closure_enter", "__closure_enter", i8_ptr_type, {i8_ptr_type}, JD_TAG_I64);
     reg("jdb_closure_leave", "__closure_leave", void_type, {}, -1);
     reg("jdb_closure_free", "__closure_free", void_type, {i8_ptr_type}, -1);
-    reg("jdb_funcref_name_add", "__funcref_name_add", void_type, {i8_ptr_type, i8_ptr_type}, -1);
+    reg("jdb_funcref_name_add", "__funcref_name_add", void_type, {i8_ptr_type, txt_p}, -1);
     reg("jdb_funcref_text", "__funcref_text", i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
     reg("jdb_take_runtime_call", "__take_runtime_call", i32_type, {}, JD_TAG_I64);
     // How many arguments an indirect call passed, read by a FUNC wrapper.
@@ -1150,55 +1172,55 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_closure_get", "__closure_get", i64_type, {i32_type}, JD_TAG_I64);
     reg("jdb_closure_get_tag", "__closure_get_tag", i32_type, {i32_type}, JD_TAG_I64);
     // jdb_filter_fn(fn_ptr, array) -> array
-    reg("jdb_filter_fn", "__filter_fn", i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_take_while_fn", "__take_while_fn", i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_ARR);
-    reg("jdb_drop_while_fn", "__drop_while_fn", i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_ARR);
+    reg("jdb_filter_fn", "__filter_fn", i8_ptr_type, {i8_ptr_type, arr_p}, JD_TAG_ARR);
+    reg("jdb_take_while_fn", "__take_while_fn", i8_ptr_type, {i8_ptr_type, arr_p}, JD_TAG_ARR);
+    reg("jdb_drop_while_fn", "__drop_while_fn", i8_ptr_type, {i8_ptr_type, arr_p}, JD_TAG_ARR);
     // jdb_reduce_tagged_fn(fn_ptr, array, init, init_tag) -> double
-    reg("jdb_reduce_tagged_fn", "__reduce_fn", f64_type, {i8_ptr_type, i8_ptr_type, f64_type, i32_type, i32_type}, JD_TAG_F64);
+    reg("jdb_reduce_tagged_fn", "__reduce_fn", f64_type, {i8_ptr_type, arr_p, f64_type, i32_type, i32_type}, JD_TAG_F64);
     // jdb_reduce_first_fn(fn_ptr, array) -> double, the first cell is the start
-    reg("jdb_reduce_first_fn", "__reduce_first_fn", f64_type, {i8_ptr_type, i8_ptr_type, i32_type}, JD_TAG_F64);
+    reg("jdb_reduce_first_fn", "__reduce_first_fn", f64_type, {i8_ptr_type, arr_p, i32_type}, JD_TAG_F64);
     // jdb_outer_fn(a, b, op_fn) -> 2D table; op is a double(double,double) funcref
-    reg("jdb_outer_fn", "__outer_fn", i8_ptr_type, {i8_ptr_type, i8_ptr_type, i8_ptr_type}, JD_TAG_ARR);
+    reg("jdb_outer_fn", "__outer_fn", i8_ptr_type, {arr_p, arr_p, i8_ptr_type}, JD_TAG_ARR);
     // jdb_agg_fn(reducer_fn, keys, values, reduced_tag) -> [[key, reduced], ...]
-    reg("jdb_agg_fn", "__agg_fn", i8_ptr_type, {i8_ptr_type, i8_ptr_type, i8_ptr_type, i32_type}, JD_TAG_ARR);
+    reg("jdb_agg_fn", "__agg_fn", i8_ptr_type, {i8_ptr_type, arr_p, arr_p, i32_type}, JD_TAG_ARR);
 
     // VM Bridge (for builtins not in the static runtime)
     reg("jdrt_init",     "__jdrt_init",     i8_ptr_type, {}, -1);
     reg("jdrt_shutdown", "__jdrt_shutdown", void_type, {i8_ptr_type}, -1);
     // Typed calls: args as i64[], tags as i32[]
     reg("jdrt_call_typed_f64",  "__jdrt_call_typed_f64",  f64_type,
-        {i8_ptr_type, i8_ptr_type, i8_ptr_type, i8_ptr_type, i32_type}, JD_TAG_F64);
+        {i8_ptr_type, txt_p, i8_ptr_type, i8_ptr_type, i32_type}, JD_TAG_F64);
     reg("jdrt_call_typed_str",  "__jdrt_call_typed_str",  i8_ptr_type,
-        {i8_ptr_type, i8_ptr_type, i8_ptr_type, i8_ptr_type, i32_type}, JD_TAG_STR);
+        {i8_ptr_type, txt_p, i8_ptr_type, i8_ptr_type, i32_type}, JD_TAG_STR);
     reg("jdrt_call_typed_void", "__jdrt_call_typed_void", void_type,
-        {i8_ptr_type, i8_ptr_type, i8_ptr_type, i8_ptr_type, i32_type}, -1);
+        {i8_ptr_type, txt_p, i8_ptr_type, i8_ptr_type, i32_type}, -1);
     reg("jdrt_call_typed_obj",  "__jdrt_call_typed_obj",  i64_type,
-        {i8_ptr_type, i8_ptr_type, i8_ptr_type, i8_ptr_type, i32_type}, JD_TAG_I64);
+        {i8_ptr_type, txt_p, i8_ptr_type, i8_ptr_type, i32_type}, JD_TAG_I64);
     reg("jdrt_call_typed_arr",  "__jdrt_call_typed_arr",  i8_ptr_type,
-        {i8_ptr_type, i8_ptr_type, i8_ptr_type, i8_ptr_type, i32_type}, JD_TAG_ARR);
+        {i8_ptr_type, txt_p, i8_ptr_type, i8_ptr_type, i32_type}, JD_TAG_ARR);
     reg("jdrt_call_typed_tagged", "__jdrt_call_typed_tagged", i64_type,
-        {i8_ptr_type, i8_ptr_type, i8_ptr_type, i8_ptr_type, i32_type, i8_ptr_type},
+        {i8_ptr_type, txt_p, i8_ptr_type, i8_ptr_type, i32_type, i8_ptr_type},
         JD_TAG_RUNTIME);
     reg("jdrt_call_typed_native", "__jdrt_call_typed_native", i64_type,
-        {i8_ptr_type, i8_ptr_type, i8_ptr_type, i8_ptr_type, i32_type, i8_ptr_type},
+        {i8_ptr_type, txt_p, i8_ptr_type, i8_ptr_type, i32_type, i8_ptr_type},
         JD_TAG_RUNTIME);
     // Field access on VM Value handles (objects from JSON.PARSE$, MAP.* etc.)
     reg("jdrt_obj_get_f64", "__jdrt_obj_get_f64", f64_type,
-        {i8_ptr_type, i64_type, i8_ptr_type}, JD_TAG_F64);
+        {i8_ptr_type, i64_type, txt_p}, JD_TAG_F64);
     reg("jdrt_obj_get_whole", "__jdrt_obj_get_whole", i32_type,
-        {i8_ptr_type, i64_type, i8_ptr_type, i8_ptr_type}, JD_TAG_I64);
+        {i8_ptr_type, i64_type, txt_p, i8_ptr_type}, JD_TAG_I64);
     reg("jdrt_obj_get_str", "__jdrt_obj_get_str", i8_ptr_type,
-        {i8_ptr_type, i64_type, i8_ptr_type}, JD_TAG_STR);
+        {i8_ptr_type, i64_type, txt_p}, JD_TAG_STR);
     reg("jdrt_obj_get_obj", "__jdrt_obj_get_obj", i64_type,
-        {i8_ptr_type, i64_type, i8_ptr_type}, JD_TAG_I64);
+        {i8_ptr_type, i64_type, txt_p}, JD_TAG_I64);
     reg("jdrt_obj_get_arr", "__jdrt_obj_get_arr", i8_ptr_type,
-        {i8_ptr_type, i64_type, i8_ptr_type}, JD_TAG_ARR);
+        {i8_ptr_type, i64_type, txt_p}, JD_TAG_ARR);
     reg("jdrt_obj_is_none", "__jdrt_obj_is_none", i64_type,
-        {i8_ptr_type, i64_type, i8_ptr_type}, JD_TAG_I64);
+        {i8_ptr_type, i64_type, txt_p}, JD_TAG_I64);
     reg("jdrt_obj_exists",  "__jdrt_obj_exists",  i64_type,
-        {i8_ptr_type, i64_type, i8_ptr_type}, JD_TAG_I64);
+        {i8_ptr_type, i64_type, txt_p}, JD_TAG_I64);
     reg("jdrt_obj_delete",  "__jdrt_obj_delete",  i64_type,
-        {i8_ptr_type, i64_type, i8_ptr_type}, JD_TAG_I64);
+        {i8_ptr_type, i64_type, txt_p}, JD_TAG_I64);
     reg("jdrt_handle_to_hof_array", "__jdrt_handle_to_hof_array", i8_ptr_type,
         {i8_ptr_type, i64_type}, JD_TAG_ARR);
     reg("jdrt_free_hof_array", "__jdrt_free_hof_array", void_type,
@@ -1238,23 +1260,23 @@ void LLVMCodegen::declare_runtime_functions() {
         {i8_ptr_type, i64_type}, JD_TAG_I64);
     // Tagged value getters: return tag (i32), write val to i64* out param.
     reg("jdb_map_get_tagged",  "__map_get_tagged",  i32_type,
-        {i8_ptr_type, i8_ptr_type, i8_ptr_type}, JD_TAG_I64);
+        {i8_ptr_type, txt_p, i8_ptr_type}, JD_TAG_I64);
     reg("jdrt_obj_get_tagged", "__jdrt_obj_get_tagged", i32_type,
-        {i8_ptr_type, i64_type, i8_ptr_type, i8_ptr_type}, JD_TAG_I64);
+        {i8_ptr_type, i64_type, txt_p, i8_ptr_type}, JD_TAG_I64);
     reg("jdrt_obj_set_tagged", "__jdrt_obj_set_tagged", void_type,
-        {i8_ptr_type, i64_type, i8_ptr_type, i64_type, i32_type}, -1);
+        {i8_ptr_type, i64_type, txt_p, i64_type, i32_type}, -1);
     reg("jdrt_release_value", "__jdrt_release_value", void_type,
         {i8_ptr_type, i64_type}, -1);
     // Unified tagged dispatchers (handle both native map + VM handles)
     reg("jdrt_tagged_get",     "__jdrt_tagged_get",     i32_type,
-        {i8_ptr_type, i64_type, i32_type, i8_ptr_type, i8_ptr_type}, JD_TAG_I64);
+        {i8_ptr_type, i64_type, i32_type, txt_p, i8_ptr_type}, JD_TAG_I64);
     // Members of runtime objects (COM properties and methods, VM fields).
     reg("jdrt_member_get",  "__jdrt_member_get",  i32_type,
-        {i8_ptr_type, i64_type, i32_type, i8_ptr_type, i8_ptr_type}, JD_TAG_I64);
+        {i8_ptr_type, i64_type, i32_type, txt_p, i8_ptr_type}, JD_TAG_I64);
     reg("jdrt_member_set",  "__jdrt_member_set",  void_type,
-        {i8_ptr_type, i64_type, i32_type, i8_ptr_type, i64_type, i32_type}, -1);
+        {i8_ptr_type, i64_type, i32_type, txt_p, i64_type, i32_type}, -1);
     reg("jdrt_member_call", "__jdrt_member_call", i32_type,
-        {i8_ptr_type, i64_type, i32_type, i8_ptr_type, i8_ptr_type, i8_ptr_type,
+        {i8_ptr_type, i64_type, i32_type, txt_p, i8_ptr_type, i8_ptr_type,
          i32_type, i8_ptr_type}, JD_TAG_I64);
     reg("jdrt_tagged_arr_get", "__jdrt_tagged_arr_get", i32_type,
         {i8_ptr_type, i64_type, i32_type, i64_type, i8_ptr_type}, JD_TAG_I64);
@@ -1295,49 +1317,49 @@ void LLVMCodegen::declare_runtime_functions() {
     // A date is epoch seconds tagged JD_TAG_DATE, as it is in the VM, so the
     // name a program calls answers one. The __*_iso forms are the ISO-string
     // versions, which still serve text coming from a file or a map field.
-    reg("jdb_dateadd_num",  "DATEADD",  f64_type, {i8_ptr_type, f64_type, f64_type}, JD_TAG_DATE);
-    reg("jdb_datediff_num", "DATEDIFF", f64_type, {i8_ptr_type, f64_type, f64_type}, JD_TAG_F64);
-    reg("jdb_cvdate_to_num", "CVDATE",  f64_type, {i8_ptr_type}, JD_TAG_DATE);
-    reg("jdb_cvdate_to_num", "CDATE",   f64_type, {i8_ptr_type}, JD_TAG_DATE);
-    reg("jdb_dateadd",  "__dateadd_iso",  i8_ptr_type, {i8_ptr_type, f64_type, i8_ptr_type}, JD_TAG_STR);
-    reg("jdb_datediff", "__datediff_iso", f64_type,    {i8_ptr_type, i8_ptr_type, i8_ptr_type}, JD_TAG_F64);
-    reg("jdb_cvdate",   "__cvdate_iso",   i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
-    reg("jdb_datediff_vec", "__datediff_vec", i8_ptr_type, {i8_ptr_type, i8_ptr_type, i8_ptr_type}, JD_TAG_ARR);
+    reg("jdb_dateadd_num",  "DATEADD",  f64_type, {txt_p, f64_type, f64_type}, JD_TAG_DATE);
+    reg("jdb_datediff_num", "DATEDIFF", f64_type, {txt_p, f64_type, f64_type}, JD_TAG_F64);
+    reg("jdb_cvdate_to_num", "CVDATE",  f64_type, {txt_p}, JD_TAG_DATE);
+    reg("jdb_cvdate_to_num", "CDATE",   f64_type, {txt_p}, JD_TAG_DATE);
+    reg("jdb_dateadd",  "__dateadd_iso",  i8_ptr_type, {txt_p, f64_type, txt_p}, JD_TAG_STR);
+    reg("jdb_datediff", "__datediff_iso", f64_type,    {txt_p, txt_p, txt_p}, JD_TAG_F64);
+    reg("jdb_cvdate",   "__cvdate_iso",   i8_ptr_type, {txt_p}, JD_TAG_STR);
+    reg("jdb_datediff_vec", "__datediff_vec", i8_ptr_type, {txt_p, txt_p, arr_p}, JD_TAG_ARR);
     reg("jdb_cvdate_num", "__cvdate_num", i8_ptr_type, {f64_type}, JD_TAG_STR);
-    reg("jdb_cvdate_arr", "__cvdate_arr", i8_ptr_type, {i8_ptr_type}, JD_TAG_ARR);
+    reg("jdb_cvdate_arr", "__cvdate_arr", i8_ptr_type, {arr_p}, JD_TAG_ARR);
 
     // Regex
     // REGEX.MATCH answers the captured groups when the pattern has any, and
     // a truth value when it has none, so it goes through the VM bridge like
     // the legacy REGEX_MATCH. Registered as a plain boolean native call it
     // answered 1 where the interpreter handed back the groups.
-    reg("jdb_regex_replace", "REGEX.REPLACE",  i8_ptr_type, {i8_ptr_type, i8_ptr_type, i8_ptr_type}, JD_TAG_STR);
-    reg("jdb_regex_replace_text_first", "REGEX_REPLACE$", i8_ptr_type, {i8_ptr_type, i8_ptr_type, i8_ptr_type}, JD_TAG_STR);
-    reg("jdb_regex_findall", "REGEX.FINDALL",  i8_ptr_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_ARR);
+    reg("jdb_regex_replace", "REGEX.REPLACE",  i8_ptr_type, {txt_p, txt_p, txt_p}, JD_TAG_STR);
+    reg("jdb_regex_replace_text_first", "REGEX_REPLACE$", i8_ptr_type, {txt_p, txt_p, txt_p}, JD_TAG_STR);
+    reg("jdb_regex_findall", "REGEX.FINDALL",  i8_ptr_type, {txt_p, txt_p}, JD_TAG_ARR);
 
     // TYPEOF (compile-time tag)
     reg("jdb_typeof_tag", "__typeof_tag", i8_ptr_type, {i64_type}, JD_TAG_STR);
     reg("jdb_typeof_f64", "__typeof_f64", i8_ptr_type, {f64_type}, JD_TAG_STR);
-    reg("jdb_typeof_str", "__typeof_str", i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
+    reg("jdb_typeof_str", "__typeof_str", i8_ptr_type, {txt_p}, JD_TAG_STR);
     reg("jdb_typeof_val", "__typeof_val", i8_ptr_type, {i64_type, i64_type}, JD_TAG_STR);
     reg("jdb_val_is_udt", "__val_is_udt", i64_type, {i64_type, i64_type}, JD_TAG_I64);
     reg("jdb_val_is_array", "__val_is_array", i32_type, {i64_type, i32_type}, JD_TAG_I64);
 
     // FRMV$ (format array)
-    reg("jdb_frmv", "__arr_text", i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
-    reg("jdb_frmv_matrix", "FRMV$", i8_ptr_type, {i8_ptr_type}, JD_TAG_STR);
+    reg("jdb_frmv", "__arr_text", i8_ptr_type, {arr_p}, JD_TAG_STR);
+    reg("jdb_frmv_matrix", "FRMV$", i8_ptr_type, {arr_p}, JD_TAG_STR);
 
     // Misc
     reg("jdb_cdbl",     "CDBL",       f64_type, {f64_type}, JD_TAG_F64);
     reg("jdb_cint",     "CINT",       i64_type, {f64_type}, JD_TAG_I64);
     reg("jdb_clng",     "CLNG",       i64_type, {f64_type}, JD_TAG_I64);
     reg("jdb_csng",     "CSNG",       f64_type, {f64_type}, JD_TAG_F64);
-    reg("jdb_conv_str", "__CONV_STR", f64_type, {i8_ptr_type, i8_ptr_type}, JD_TAG_F64);
+    reg("jdb_conv_str", "__CONV_STR", f64_type, {txt_p, txt_p}, JD_TAG_F64);
     reg("jdb_cbool",    "CBOOL",      i64_type, {f64_type}, JD_TAG_BOOL);
     reg("jdb_tostr",    "TOSTR",      i8_ptr_type, {f64_type}, JD_TAG_STR);
     reg("jdb_cstr",     "CSTR",       i8_ptr_type, {f64_type}, JD_TAG_STR);
-    reg("jdb_tonum",    "TONUM",      f64_type, {i8_ptr_type}, JD_TAG_F64);
-    reg("jdb_byteat",   "BYTEAT",     i64_type, {i8_ptr_type, i64_type}, JD_TAG_I64);
+    reg("jdb_tonum",    "TONUM",      f64_type, {txt_p}, JD_TAG_F64);
+    reg("jdb_byteat",   "BYTEAT",     i64_type, {txt_p, i64_type}, JD_TAG_I64);
     reg("jdb_os_getos", "OS.GETOS",   i8_ptr_type, {}, JD_TAG_STR);
     reg("jdb_os_getos", "OS.GETOS$",  i8_ptr_type, {}, JD_TAG_STR);
     reg("jdb_os_hostname","OS.HOSTNAME$", i8_ptr_type, {}, JD_TAG_STR);
@@ -3240,10 +3262,11 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
     for (auto& [name, decl] : decls) {
         if (!decl.stmt) continue;
         // AS DATE parses as STRING, so such a FUNC starts out typed as text.
-        // AWAIT and a function reference hand on no date kind, so there the
-        // text stays.
+        // A function reference hands on no date kind, so there the text
+        // stays. An ASYNC FUNC hands its declared kind to the task, which
+        // keeps the answer as a date.
         bool declared_date = decl.stmt->returns_date && decl.return_tag == JD_TAG_STR &&
-                             !decl.is_async && !funcref_named.count(name);
+                             !funcref_named.count(name);
         if (decl.return_tag != JD_TAG_F64 && !declared_date) continue;
         bool any = false, all = true;
         scan_date_returns(*decl.stmt, any, all);
@@ -5965,6 +5988,7 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
                 user_functions[name].declared_types.push_back(p.as_variant ? VarType::NONE : p.type);
             for (auto& p : decl.stmt->params())
                 user_functions[name].date_params.push_back(p.as_date);
+            user_functions[name].returns_date = decl.stmt->returns_date;
             for (auto& p : decl.stmt->params())
                 user_functions[name].join_params.push_back(
                     p.as_variant || (p.type == VarType::ARRAY && p.type_name.empty()));
@@ -6486,6 +6510,9 @@ bool LLVMCodegen::compile(const std::vector<StmtPtr>& program,
         LLVMBuildRet(builder, LLVMConstInt(i32_type, 0, 0));
     }
 
+    if (!scopes.empty()) collect_text_slots(scopes.front());
+    instrument_text_slots();
+
     // Verify module
     char* err = nullptr;
     if (LLVMVerifyModule(module, LLVMReturnStatusAction, &err)) {
@@ -6738,6 +6765,10 @@ void LLVMCodegen::codegen_program(const std::vector<StmtPtr>& program) {
         if (rule_it != runtime_funcs.end())
             LLVMBuildCall2(builder, rule_it->second.fn_type, rule_it->second.fn, nullptr, 0, "");
     }
+    if (text_rc_compile) {
+        auto& on = runtime_funcs["__text_rc_enable"];
+        LLVMBuildCall2(builder, on.fn_type, on.fn, nullptr, 0, "");
+    }
     if (rc_on && !http_handler_subs.empty()) {
         auto allow_it = runtime_funcs.find("__rc_allow_guests");
         auto hooks_it = runtime_funcs.find("__jdrt_set_rc_guest_hooks");
@@ -6886,16 +6917,25 @@ void LLVMCodegen::codegen_program(const std::vector<StmtPtr>& program) {
             register_udt_fields(*stmt);
     }
     scan_udt_this(program);
+    scan_fresh_udt_answers(program);
+    scan_udt_method_receivers(program);
     {
         std::vector<const std::vector<StmtPtr>*> bodies = { &program };
+        std::vector<const Stmt*> owners = { nullptr };
         for (auto& s : program)
             if (s && (s->kind == StmtKind::FUNCTION || s->kind == StmtKind::SUB ||
                       s->kind == StmtKind::TYPE_DECL)) {
                 bodies.push_back(&s->body);
+                owners.push_back(s->kind == StmtKind::TYPE_DECL ? nullptr : s.get());
                 if (s->kind == StmtKind::TYPE_DECL)
-                    for (auto& m : s->body) if (m) bodies.push_back(&m->body);
+                    for (auto& m : s->body)
+                        if (m) {
+                            bodies.push_back(&m->body);
+                            owners.push_back(m.get());
+                        }
             }
-        udt_free_locals = udt_free_candidates(bodies);
+        udt_free_locals = udt_free_candidates(bodies, &owners);
+        main_udt_free_locals = udt_free_locals;
     }
 
     // Pre-scan DIM AS TypeName to know which variables are UDT objects
@@ -7569,6 +7609,9 @@ void LLVMCodegen::codegen_program(const std::vector<StmtPtr>& program) {
             codegen_type_decl(*stmt);
     }
     m_defer_type_methods = false;
+    // The methods are declared now with their answer kinds, so the scan
+    // decides for them as it did for the FUNCs, before any body is compiled.
+    scan_fresh_string_funcs(program);
     for (auto& stmt : program) {
         if (stmt && stmt->kind == StmtKind::TYPE_DECL)
             codegen_type_methods(*stmt);
@@ -8142,6 +8185,7 @@ LLVMBasicBlockRef LLVMCodegen::get_label_block(const std::string& name) {
 }
 
 void LLVMCodegen::codegen_stmt(const Stmt& stmt) {
+    collect_all_text_slots();
     if (jdb_stack::low()) {
         if (!stack_error_reported) {
             stack_error_reported = true;
@@ -8183,11 +8227,27 @@ void LLVMCodegen::codegen_stmt(const Stmt& stmt) {
         case StmtKind::LET:
         case StmtKind::ASSIGN: {
             UdtWrite uw = udt_write_begin(stmt);
+            // A slot that owns its instance and takes a fresh one lets go of
+            // the one it held once the new one is in.
+            std::string fresh_type = stmt.expr && stmt.index_chain.empty()
+                ? fresh_udt_answer(*stmt.expr) : std::string();
+            LLVMValueRef owned_slot = nullptr, owned_old = nullptr;
+            if (!fresh_type.empty() && owns_udt_slot(stmt.var_name)) {
+                owned_slot = lookup_var(stmt.var_name)->alloca_val;
+                owned_old = LLVMBuildLoad2(builder, i8_ptr_type, owned_slot, "udt.owned.old");
+            }
             ScopedArrayJoin _array_join(this, stmt.var_name.find('.') == std::string::npos &&
                 takes_array_join(stmt.var_name) ? stmt.expr.get() : nullptr);
             if (!codegen_self_append(stmt)) codegen_let_or_assign(stmt);
             finish_pending_adopts();
             udt_write_end(uw);
+            if (owned_old && !LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(builder))) {
+                LLVMValueRef now = LLVMBuildLoad2(builder, i8_ptr_type, owned_slot, "udt.owned.now");
+                LLVMValueRef other = LLVMBuildICmp(builder, LLVMIntNE, owned_old, now, "udt.owned.other");
+                LLVMValueRef gone = LLVMBuildSelect(builder, other, owned_old,
+                                                    LLVMConstNull(i8_ptr_type), "udt.owned.gone");
+                emit_udt_release(gone, fresh_type);
+            }
             break;
         }
         case StmtKind::DIM:
@@ -8239,6 +8299,10 @@ void LLVMCodegen::codegen_stmt(const Stmt& stmt) {
             }
             if (stmt.expr) {
                 TypedValue unused = codegen_expr(*stmt.expr);
+                // A fresh instance nobody takes goes here.
+                std::string fresh = fresh_udt_answer(*stmt.expr);
+                if (!fresh.empty() && !LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(builder)))
+                    if (LLVMValueRef p = udt_answer_ptr(unused)) emit_udt_release(p, fresh);
                 // A text the call handed over and nobody takes goes here.
                 if (!std::getenv("JDB_NO_STROWN")) {
                     if (unused.tag == JD_TAG_STR && unused.owned &&
@@ -8655,6 +8719,42 @@ void LLVMCodegen::codegen_stmt(const Stmt& stmt) {
                 exprs[i] = std::move(call.args[i]);
             break;
         }
+        case StmtKind::LOCATE_STMT:
+        case StmtKind::COLOR_STMT:
+        case StmtKind::CURSOR_STMT: {
+            // LOCATE row, col / COLOR fg, bg / CURSOR state run the VM's
+            // builtin of the same name through the bridge, as the interpreter
+            // calls it, so a task refuses them the way it refuses CLS. They
+            // compile as the call statement, which also lets go of its answer.
+            Stmt as_call;
+            as_call.kind = StmtKind::EXPR_STMT;
+            as_call.line = stmt.line;
+            as_call.file = stmt.file;
+            as_call.expr = std::make_unique<Expr>();
+            Expr& call = *as_call.expr;
+            call.kind = ExprKind::CALL;
+            call.line = stmt.line;
+            call.func_name = stmt.kind == StmtKind::LOCATE_STMT ? "LOCATE"
+                           : stmt.kind == StmtKind::COLOR_STMT  ? "COLOR" : "CURSOR";
+            auto& exprs = const_cast<std::vector<ExprPtr>&>(stmt.print_exprs);
+            auto& single = const_cast<ExprPtr&>(stmt.expr);
+            if (stmt.kind == StmtKind::CURSOR_STMT) {
+                if (single) call.args.push_back(std::move(single));
+            } else {
+                for (auto& e : exprs)
+                    if (e) call.args.push_back(std::move(e));
+            }
+            codegen_stmt(as_call);
+            if (stmt.kind == StmtKind::CURSOR_STMT) {
+                if (!call.args.empty()) single = std::move(call.args[0]);
+            } else {
+                for (size_t i = 0; i < call.args.size() && i < exprs.size(); i++)
+                    exprs[i] = std::move(call.args[i]);
+            }
+            m_current_stmt_file = stmt.source_file();
+            m_current_stmt_line = stmt.line;
+            break;
+        }
         case StmtKind::END_STMT: {
             // END ends the whole program with the status it was given,
             // wherever it stands, which is what the interpreter does.
@@ -8672,7 +8772,10 @@ void LLVMCodegen::codegen_stmt(const Stmt& stmt) {
         }
         case StmtKind::EXIT_LOOP:
             // Parser overloads is_while=true to mean EXITFUNC (early return).
-            if (stmt.is_while) {
+            if (stmt.is_while && emit_declared_zero_return(stmt.line)) {
+                LLVMBasicBlockRef dead = LLVMAppendBasicBlock(current_fn, "post_exitfunc");
+                LLVMPositionBuilderAtEnd(builder, dead);
+            } else if (stmt.is_while) {
                 LLVMTypeRef ret_ty = LLVMGetReturnType(LLVMGlobalGetValueType(current_fn));
                 LLVMValueRef rv = nullptr;
                 if (ret_ty == f64_type) {
@@ -8779,6 +8882,13 @@ void LLVMCodegen::codegen_input(const Stmt& stmt) {
     }
     auto& rd = runtime_funcs["__input_line"];
     LLVMValueRef line = LLVMBuildCall2(builder, rd.fn_type, rd.fn, nullptr, 0, "inline");
+    // In an ASYNC FUNC the read raises; TRY sees it before the store, and
+    // the empty line the read answered goes with the error.
+    emit_err_check([&]() {
+        auto& drop = runtime_funcs["__str_drop"];
+        LLVMValueRef dargs[] = { line };
+        LLVMBuildCall2(builder, drop.fn_type, drop.fn, dargs, 1, "");
+    });
     if (vi->tag == JD_TAG_STR) {
         LLVMBuildStore(builder, line, vi->alloca_val);
         return;
@@ -9072,12 +9182,25 @@ static bool udt_bare_in_expr(const Expr& e, const std::string& n,
     return false;
 }
 
+// The FUNC a plain call names, in capitals, when the set holds it.
+static bool calls_one_of(const Expr* e, const std::unordered_set<std::string>* funcs) {
+    return funcs && e && e->kind == ExprKind::CALL && funcs->count(upper_name(e->func_name));
+}
+
 // skip_overwrites: a plain write to n (n = v) gives n another instance and
-// does not hand on the one it held.
+// does not hand on the one it held. fresh_calls: the FUNCs (in capitals)
+// whose answer is an instance nobody else holds; a plain write of one of
+// their answers to n hands nothing on either. own_return: RETURN n hands n
+// to the caller, which becomes its only holder.
 static bool udt_bare_in_stmt(const Stmt& s, const std::string& n, bool skip_dims,
                              const std::unordered_set<std::string>* text_fields = nullptr,
-                             bool skip_overwrites = false) {
+                             bool skip_overwrites = false,
+                             const std::unordered_set<std::string>* fresh_calls = nullptr,
+                             bool own_return = false) {
     auto ex = [&](const ExprPtr& e) { return e && udt_bare_in_expr(*e, n, text_fields); };
+    if (own_return && s.kind == StmtKind::RETURN && s.expr &&
+        s.expr->kind == ExprKind::VARIABLE && s.expr->str_val == n)
+        return false;
     // A text field answered or stored into a cell or a field as it is
     // outlives the instance; a variable takes a copy of it.
     bool plain_target = (s.kind == StmtKind::LET || s.kind == StmtKind::ASSIGN ||
@@ -9090,7 +9213,8 @@ static bool udt_bare_in_stmt(const Stmt& s, const std::string& n, bool skip_dims
     if (s.var_name == n) {
         bool its_dim = s.kind == StmtKind::DIM && skip_dims;
         bool field_write = s.kind == StmtKind::INDEX_ASSIGN;
-        bool overwrite = skip_overwrites && s.index_chain.empty() &&
+        bool overwrite = (skip_overwrites || calls_one_of(s.expr.get(), fresh_calls)) &&
+                         s.index_chain.empty() &&
                          (s.kind == StmtKind::LET || s.kind == StmtKind::ASSIGN);
         if (!its_dim && !field_write && !overwrite) return true;
     }
@@ -9108,11 +9232,11 @@ static bool udt_bare_in_stmt(const Stmt& s, const std::string& n, bool skip_dims
     for (auto& br : s.branches) {
         if (ex(br.condition)) return true;
         for (auto& lab : br.case_labels) if (ex(lab.first) || ex(lab.second)) return true;
-        for (auto& b : br.body) if (b && udt_bare_in_stmt(*b, n, skip_dims, text_fields, skip_overwrites)) return true;
+        for (auto& b : br.body) if (b && udt_bare_in_stmt(*b, n, skip_dims, text_fields, skip_overwrites, fresh_calls, own_return)) return true;
     }
-    for (auto& b : s.body)           if (b && udt_bare_in_stmt(*b, n, skip_dims, text_fields, skip_overwrites)) return true;
-    for (auto& c : s.catch_body())   if (c && udt_bare_in_stmt(*c, n, skip_dims, text_fields, skip_overwrites)) return true;
-    for (auto& f : s.finally_body()) if (f && udt_bare_in_stmt(*f, n, skip_dims, text_fields, skip_overwrites)) return true;
+    for (auto& b : s.body)           if (b && udt_bare_in_stmt(*b, n, skip_dims, text_fields, skip_overwrites, fresh_calls, own_return)) return true;
+    for (auto& c : s.catch_body())   if (c && udt_bare_in_stmt(*c, n, skip_dims, text_fields, skip_overwrites, fresh_calls, own_return)) return true;
+    for (auto& f : s.finally_body()) if (f && udt_bare_in_stmt(*f, n, skip_dims, text_fields, skip_overwrites, fresh_calls, own_return)) return true;
     return false;
 }
 
@@ -9130,15 +9254,18 @@ void LLVMCodegen::scan_udt_this(const std::vector<StmtPtr>& program) {
 // bodies[0] is the frame's own code; every body is searched for a use
 // that lets the instance out.
 std::unordered_set<std::string> LLVMCodegen::udt_free_candidates(
-    const std::vector<const std::vector<StmtPtr>*>& bodies) {
+    const std::vector<const std::vector<StmtPtr>*>& bodies,
+    const std::vector<const Stmt*>* owners) {
     std::unordered_map<std::string, std::string> found;
     std::unordered_set<std::string> mixed;
     std::function<void(const Stmt&)> collect = [&](const Stmt& s) {
         if (s.kind == StmtKind::FUNCTION || s.kind == StmtKind::SUB ||
             s.kind == StmtKind::TYPE_DECL) return;
         if (s.kind == StmtKind::DIM && !s.var_name.empty()) {
-            // A DIM with a value holds an instance made elsewhere.
-            bool udt = !s.label.empty() && udt_types.count(s.label) && !s.expr;
+            // A DIM with a value holds an instance made elsewhere, unless the
+            // value is the answer of a FUNC that made it for its caller.
+            bool udt = !s.label.empty() && udt_types.count(s.label) &&
+                       (!s.expr || fresh_udt_answer(*s.expr) == s.label);
             auto it = found.find(s.var_name);
             if (!udt) mixed.insert(s.var_name);
             else if (it != found.end() && it->second != s.label) mixed.insert(s.var_name);
@@ -9157,10 +9284,35 @@ std::unordered_set<std::string> LLVMCodegen::udt_free_candidates(
         auto uit = udt_types.find(type);
         if (uit != udt_types.end())
             for (auto& f : uit->second) if (f.is_string) text_fields.insert(f.name);
+        std::unordered_set<std::string> fresh_calls;
+        for (auto& [fn, answer_type] : fresh_udt_answers)
+            if (answer_type == type) fresh_calls.insert(fn);
         bool bare = false;
-        for (size_t b = 0; b < bodies.size() && !bare; b++)
-            for (auto& s : *bodies[b])
-                if (s && udt_bare_in_stmt(*s, name, b == 0, &text_fields)) { bare = true; break; }
+        for (size_t b = 0; b < bodies.size() && !bare; b++) {
+            // A parameter of the same name is what the name means in its body.
+            const Stmt* owner = owners && b < owners->size() ? (*owners)[b] : nullptr;
+            bool shadowed = false;
+            if (owner && b > 0)
+                for (auto& p : owner->params()) if (p.name == name) shadowed = true;
+            if (shadowed) continue;
+            for (auto& s : *bodies[b]) {
+                // The FUNCs, SUBs and methods are searched as bodies of their own.
+                if (owners && (b == 0 || !owner) && s && (s->kind == StmtKind::FUNCTION ||
+                    s->kind == StmtKind::SUB || s->kind == StmtKind::TYPE_DECL))
+                    continue;
+                // A DIM of the name directly in a FUNC, SUB or method body
+                // makes a local of its own: from there on the name is that
+                // local in the body. What the DIM itself reads is searched.
+                if (owner && s && s->kind == StmtKind::DIM && s->var_name == name) {
+                    if (udt_bare_in_stmt(*s, name, true, &text_fields, false, &fresh_calls)) bare = true;
+                    break;
+                }
+                if (s && udt_bare_in_stmt(*s, name, b == 0, &text_fields, false, &fresh_calls)) {
+                    bare = true;
+                    break;
+                }
+            }
+        }
         if (!bare) out.insert(name);
     }
     return out;
@@ -9292,6 +9444,11 @@ void LLVMCodegen::udt_write_end(const UdtWrite& w) {
 
 void LLVMCodegen::emit_udt_free(LLVMValueRef slot_ptr, const std::string& type_name) {
     LLVMValueRef obj = LLVMBuildLoad2(builder, i8_ptr_type, slot_ptr, "udt.old");
+    emit_udt_release(obj, type_name);
+    LLVMBuildStore(builder, LLVMConstNull(i8_ptr_type), slot_ptr);
+}
+
+void LLVMCodegen::emit_udt_release(LLVMValueRef obj, const std::string& type_name) {
     LLVMValueRef has = LLVMBuildICmp(builder, LLVMIntNE, obj,
                                      LLVMConstNull(i8_ptr_type), "udt.has");
     LLVMBasicBlockRef bb_free = LLVMAppendBasicBlockInContext(ctx, current_fn, "udt.free");
@@ -9307,9 +9464,183 @@ void LLVMCodegen::emit_udt_free(LLVMValueRef slot_ptr, const std::string& type_n
     auto& uf = runtime_funcs["__udt_free_later"];
     LLVMValueRef fargs[] = { obj };
     LLVMBuildCall2(builder, uf.fn_type, uf.fn, fargs, 1, "");
-    LLVMBuildStore(builder, LLVMConstNull(i8_ptr_type), slot_ptr);
     LLVMBuildBr(builder, bb_done);
     LLVMPositionBuilderAtEnd(builder, bb_done);
+}
+
+// A FUNC AS a TYPE whose every answer is made for its caller alone: a local
+// DIMmed in it as that TYPE and otherwise used only for its members and
+// methods, the zero instance of a RETURN without a value and of the end, or
+// the answer of another such FUNC.
+void LLVMCodegen::scan_fresh_udt_answers(const std::vector<StmtPtr>& program) {
+    fresh_udt_answers.clear();
+    udt_fn_stmts.clear();
+    std::vector<const Stmt*> funcs;
+    for (auto& s : program) {
+        if (!s || (s->kind != StmtKind::FUNCTION && s->kind != StmtKind::SUB)) continue;
+        udt_fn_stmts[upper_name(s->func_name)] = s.get();
+        const std::string& t = s->return_udt();
+        if (s->kind == StmtKind::FUNCTION && !s->declares_variant && !s->is_async_func &&
+            !t.empty() && udt_types.count(t) && !udt_types_leaking_this.count(t))
+            funcs.push_back(s.get());
+    }
+    for (bool grew = true; grew; ) {
+        grew = false;
+        for (const Stmt* f : funcs) {
+            std::string key = upper_name(f->func_name);
+            if (fresh_udt_answers.count(key) || !answers_fresh_udt(*f)) continue;
+            fresh_udt_answers[key] = f->return_udt();
+            grew = true;
+        }
+    }
+}
+
+bool LLVMCodegen::answers_fresh_udt(const Stmt& fn) {
+    const std::string& type = fn.return_udt();
+    std::unordered_set<std::string> text_fields, fresh_calls, params;
+    if (auto uit = udt_types.find(type); uit != udt_types.end())
+        for (auto& f : uit->second) if (f.is_string) text_fields.insert(f.name);
+    for (auto& [f, t] : fresh_udt_answers) if (t == type) fresh_calls.insert(f);
+    for (auto& p : fn.params()) params.insert(p.name);
+    std::string own_name = upper_name(fn.func_name);
+    // Per local: whether every DIM of it makes an instance of the TYPE.
+    std::unordered_map<std::string, bool> made;
+    std::vector<const Expr*> answers;
+    bool ok = true;
+    std::function<void(const Stmt&)> walk = [&](const Stmt& s) {
+        if (s.kind == StmtKind::FUNCTION || s.kind == StmtKind::SUB ||
+            s.kind == StmtKind::TYPE_DECL) return;
+        if (s.kind == StmtKind::DIM && !s.var_name.empty()) {
+            bool mine = s.label == type && (!s.expr || calls_one_of(s.expr.get(), &fresh_calls));
+            auto it = made.find(s.var_name);
+            made[s.var_name] = (it == made.end() || it->second) && mine;
+        }
+        if (s.kind == StmtKind::RETURN && s.expr) answers.push_back(s.expr.get());
+        if ((s.kind == StmtKind::LET || s.kind == StmtKind::ASSIGN) &&
+            upper_name(s.var_name) == own_name)
+            ok = false;
+        for (auto& br : s.branches) for (auto& b : br.body) if (b) walk(*b);
+        for (auto& b : s.body)           if (b) walk(*b);
+        for (auto& c : s.catch_body())   if (c) walk(*c);
+        for (auto& f : s.finally_body()) if (f) walk(*f);
+    };
+    for (auto& s : fn.body) if (s) walk(*s);
+    if (!ok) return false;
+    for (const Expr* a : answers) {
+        if (calls_one_of(a, &fresh_calls)) continue;
+        if (a->kind != ExprKind::VARIABLE || params.count(a->str_val)) return false;
+        auto it = made.find(a->str_val);
+        if (it == made.end() || !it->second) return false;
+        for (auto& s : fn.body)
+            if (s && udt_bare_in_stmt(*s, a->str_val, true, &text_fields, false, &fresh_calls, true))
+                return false;
+    }
+    return true;
+}
+
+std::string LLVMCodegen::fresh_udt_answer(const Expr& e) const {
+    if (e.kind != ExprKind::CALL) return std::string();
+    auto it = fresh_udt_answers.find(upper_name(e.func_name));
+    return it == fresh_udt_answers.end() ? std::string() : it->second;
+}
+
+// Whether the FUNC or SUB may keep the instance handed as its i-th
+// argument: it does unless that parameter, declared AS the TYPE, is only
+// used for its members and methods.
+bool LLVMCodegen::udt_param_kept(const std::string& fn, size_t i, const std::string& type_name) {
+    auto it = udt_fn_stmts.find(upper_name(fn));
+    if (it == udt_fn_stmts.end() || it->second->is_async_func) return true;
+    const auto& params = it->second->params();
+    if (i >= params.size() || params[i].type_name != type_name ||
+        udt_types_leaking_this.count(type_name))
+        return true;
+    std::unordered_set<std::string> text_fields;
+    if (auto uit = udt_types.find(type_name); uit != udt_types.end())
+        for (auto& f : uit->second) if (f.is_string) text_fields.insert(f.name);
+    for (auto& s : it->second->body)
+        if (s && udt_bare_in_stmt(*s, params[i].name, false, &text_fields)) return true;
+    return false;
+}
+
+// A member read out as a number or a truth value: nothing of the instance
+// goes with it.
+bool LLVMCodegen::udt_field_is_number(const std::string& type_name, const std::string& field) const {
+    auto uit = udt_types.find(type_name);
+    if (uit == udt_types.end()) return false;
+    for (auto& f : uit->second)
+        if (f.name == field)
+            return !f.is_string && !f.is_map && !f.is_array && f.udt_type.empty();
+    return false;
+}
+
+LLVMValueRef LLVMCodegen::udt_answer_ptr(const TypedValue& v) {
+    if (!v.val) return nullptr;
+    switch (LLVMGetTypeKind(LLVMTypeOf(v.val))) {
+        case LLVMPointerTypeKind: return v.val;
+        case LLVMIntegerTypeKind:
+            if (LLVMTypeOf(v.val) != i64_type) return nullptr;
+            return LLVMBuildIntToPtr(builder, v.val, i8_ptr_type, "udt.ans");
+        case LLVMDoubleTypeKind:
+            return LLVMBuildIntToPtr(builder, pun_f64_to_i64(v.val), i8_ptr_type, "udt.ans");
+        case LLVMStructTypeKind:
+            if (LLVMTypeOf(v.val) != dyn_ret_ty()) return nullptr;
+            return LLVMBuildIntToPtr(builder, LLVMBuildExtractValue(builder, v.val, 0, "udt.ans.bits"),
+                                     i8_ptr_type, "udt.ans");
+        default: return nullptr;
+    }
+}
+
+bool LLVMCodegen::owns_udt_slot(const std::string& var) {
+    if (var.empty() || var.find('.') != std::string::npos) return false;
+    // Every write to such a variable is an instance of its TYPE, so a slot
+    // that also carries a runtime tag holds the instance's pointer too.
+    VarInfo* vi = lookup_var(var);
+    if (!udt_pointer_slot(vi) && !(vi && vi->alloca_val && vi->tag == JD_TAG_RUNTIME))
+        return false;
+    bool global = false;
+    if (!scopes.empty()) {
+        auto g0 = scopes[0].vars.find(var);
+        global = g0 != scopes[0].vars.end() && &g0->second == vi;
+    }
+    if (scopes.size() <= 1 || !global) return udt_free_locals.count(var) > 0 || owns_udt_answer_local(var);
+    // A method of the global's instance may be running below this write.
+    return main_udt_free_locals.count(var) > 0 && !udt_method_receivers.count(upper_name(var));
+}
+
+// The names (in capitals) a method is called on anywhere in the program.
+void LLVMCodegen::scan_udt_method_receivers(const std::vector<StmtPtr>& program) {
+    udt_method_receivers.clear();
+    std::function<void(const Expr&)> in = [&](const Expr& x) {
+        if (x.kind == ExprKind::CALL) {
+            size_t dot = x.func_name.find('.');
+            if (dot != std::string::npos && dot > 0)
+                udt_method_receivers.insert(upper_name(x.func_name.substr(0, dot)));
+            if (x.left && x.left->kind == ExprKind::VARIABLE)
+                udt_method_receivers.insert(upper_name(x.left->str_val));
+        }
+        for (auto& a : x.args) if (a) in(*a);
+        if (x.left) in(*x.left);
+        if (x.right) in(*x.right);
+    };
+    auto opt = [&](const ExprPtr& e) { if (e) in(*e); };
+    std::function<void(const Stmt&)> walk = [&](const Stmt& st) {
+        opt(st.expr);
+        opt(st.loop_cond);
+        opt(st.end_expr);
+        opt(st.step_expr);
+        for (auto& pe : st.print_exprs) opt(pe);
+        for (auto& ic : st.index_chain) opt(ic);
+        for (auto& ca : st.ctor_args()) opt(ca);
+        for (auto& b : st.body) if (b) walk(*b);
+        for (auto& br : st.branches) {
+            opt(br.condition);
+            for (auto& [lo, hi] : br.case_labels) { opt(lo); opt(hi); }
+            for (auto& b : br.body) if (b) walk(*b);
+        }
+        for (auto& c : st.catch_body()) if (c) walk(*c);
+        for (auto& f : st.finally_body()) if (f) walk(*f);
+    };
+    for (auto& s : program) if (s) walk(*s);
 }
 
 // After emit_dispose_cleanup, which has run DISPOSE already.
@@ -9350,12 +9681,93 @@ LLVMValueRef LLVMCodegen::fresh_udt_instance(const std::string& type_name) {
     return obj;
 }
 
+static bool declares_map_answer(const Stmt& fn) {
+    return fn.kind == StmtKind::FUNCTION && !fn.declares_variant && !fn.returns_date &&
+           fn.return_type == VarType::OBJECT && fn.return_udt().empty();
+}
+
+// A FUNC declared with a kind, or named with a $: it answers the zero of that
+// kind where it has no value to answer. AS VARIANT, no type and TENSOR answer NONE.
+static bool declares_zero_answer(const Stmt& fn) {
+    if (fn.kind != StmtKind::FUNCTION || fn.declares_variant) return false;
+    if (fn.returns_date) return true;
+    switch (fn.return_type) {
+        case VarType::BOOLEAN: case VarType::BYTE: case VarType::CHAR:
+        case VarType::INT16: case VarType::INT32: case VarType::INT64:
+        case VarType::FLOAT16: case VarType::FLOAT32: case VarType::FLOAT64:
+        case VarType::STRING: case VarType::ARRAY: case VarType::ANY: case VarType::OBJECT:
+            return true;
+        case VarType::NONE:
+            return !fn.func_name.empty() && fn.func_name.back() == '$';
+        default:
+            return false;
+    }
+}
+
+LLVMValueRef LLVMCodegen::declared_zero_answer(const Stmt& fn, LLVMTypeRef ret_ty) {
+    LLVMValueRef zero = LLVMConstNull(ret_ty);
+    auto uf = user_functions.find(fn.func_name);
+    if (ret_ty == i8_ptr_type && uf != user_functions.end() && uf->second.return_tag == JD_TAG_STR)
+        zero = LLVMBuildGlobalStringPtr(builder, "", ".ret_empty");
+    if (ret_ty == dyn_ret_ty()) {
+        LLVMValueRef members[] = { LLVMConstInt(i64_type, 0, 0),
+                                   LLVMConstInt(i32_type, JD_TAG_NONE, 0) };
+        zero = LLVMConstStructInContext(ctx, members, 2, 0);
+    }
+    if (fn.returns_date && ret_ty == f64_type)
+        zero = LLVMConstReal(f64_type, std::numeric_limits<double>::quiet_NaN());
+    // A method answers its instance in the shape a RETURN of a local gives it.
+    const std::string& udt = fn.declares_variant ? std::string() : fn.return_udt();
+    if (!udt.empty() && (ret_ty == i8_ptr_type || ret_ty == f64_type || ret_ty == dyn_ret_ty()))
+        if (LLVMValueRef obj = fresh_udt_instance(udt))
+            zero = ret_ty == i8_ptr_type ? obj
+                 : ret_ty == f64_type ? coerce_to({ obj, JD_TAG_ARR }, f64_type)
+                 : pack_dyn_ret({ obj, JD_TAG_ARR });
+    return zero;
+}
+
+void LLVMCodegen::return_empty_map(int line) {
+    Stmt answer;
+    answer.kind = StmtKind::RETURN;
+    answer.line = line;
+    answer.expr = std::make_unique<Expr>();
+    answer.expr->kind = ExprKind::MAP_LITERAL;
+    answer.expr->line = line;
+    codegen_return(answer);
+}
+
+bool LLVMCodegen::emit_declared_zero_return(int line) {
+    if (!current_fn_stmt || !declares_zero_answer(*current_fn_stmt)) return false;
+    LLVMTypeRef ret_ty = LLVMGetReturnType(LLVMGlobalGetValueType(current_fn));
+    if (ret_ty == void_type) return false;
+    if (declares_map_answer(*current_fn_stmt)) {
+        return_empty_map(line);
+        return true;
+    }
+    emit_return_through(declared_zero_answer(*current_fn_stmt, ret_ty));
+    return true;
+}
+
 void LLVMCodegen::emit_udt_free_locals() {
     for (auto& name : udt_free_locals) {
         VarInfo* vi = lookup_var(name);
         if (!vi || !vi->alloca_val) continue;
         emit_udt_free(vi->alloca_val, "");
     }
+    // A RETURN emptied the slot it handed back; what is left was disposed
+    // by emit_dispose_cleanup and is freed here.
+    for (auto& name : udt_answer_locals) {
+        VarInfo* vi = lookup_var(name);
+        if (!vi || !vi->alloca_val || !LLVMIsAAllocaInst(vi->alloca_val)) continue;
+        emit_udt_free(vi->alloca_val, "");
+    }
+}
+
+bool LLVMCodegen::owns_udt_answer_local(const std::string& var) const {
+    if (!udt_answer_locals.count(var)) return false;
+    for (auto& e : nest)
+        if (e.kind == NestEntry::TRY_FINALLY) return false;
+    return true;
 }
 
 void LLVMCodegen::codegen_function(const Stmt& stmt) {
@@ -9395,6 +9807,8 @@ void LLVMCodegen::codegen_function(const Stmt& stmt) {
     udt_borrow_flags.clear();
     const std::vector<StmtPtr>* saved_fn_body = current_fn_body;
     current_fn_body = &stmt.body;
+    const Stmt* saved_fn_stmt = current_fn_stmt;
+    current_fn_stmt = &stmt;
     auto saved_foreach_holds = std::move(foreach_holds);
     foreach_holds.clear();
     auto saved_nest = std::move(nest);
@@ -9402,6 +9816,29 @@ void LLVMCodegen::codegen_function(const Stmt& stmt) {
     dispose_locals.clear();
     auto saved_udt_free = std::move(udt_free_locals);
     udt_free_locals = udt_free_candidates({ &stmt.body });
+    auto saved_udt_answer = std::move(udt_answer_locals);
+    udt_answer_locals.clear();
+    {
+        // A FUNC whose every answer is made for its caller hands back only
+        // locals it owns, so what is left in them is the frame's.
+        std::string key = upper_name(stmt.func_name);
+        auto own = udt_fn_stmts.find(key);
+        if (stmt.kind == StmtKind::FUNCTION && fresh_udt_answers.count(key) &&
+            own != udt_fn_stmts.end() && own->second == &stmt) {
+            std::function<void(const Stmt&)> walk = [&](const Stmt& s) {
+                if (s.kind == StmtKind::FUNCTION || s.kind == StmtKind::SUB ||
+                    s.kind == StmtKind::TYPE_DECL) return;
+                if (s.kind == StmtKind::RETURN && s.expr && s.expr->kind == ExprKind::VARIABLE &&
+                    !udt_free_locals.count(s.expr->str_val))
+                    udt_answer_locals.insert(s.expr->str_val);
+                for (auto& br : s.branches) for (auto& b : br.body) if (b) walk(*b);
+                for (auto& b : s.body)           if (b) walk(*b);
+                for (auto& c : s.catch_body())   if (c) walk(*c);
+                for (auto& f : s.finally_body()) if (f) walk(*f);
+            };
+            for (auto& s : stmt.body) if (s) walk(*s);
+        }
+    }
     auto saved_labels = std::move(label_blocks);
     label_blocks.clear();
     auto saved_owned_locals = std::move(owned_str_locals);
@@ -9808,45 +10245,19 @@ void LLVMCodegen::codegen_function(const Stmt& stmt) {
     // return is the zero of the declared kind: 0 or FALSE for numeric funcs,
     // the empty text for text funcs, the empty date, an empty map, a new
     // instance of a TYPE, and nullptr (the empty array) for an array.
-    const bool declared_map = !stmt.declares_variant && !stmt.returns_date &&
-        stmt.return_type == VarType::OBJECT && stmt.return_udt().empty();
-    const std::string& declared_udt = stmt.declares_variant ? std::string() : stmt.return_udt();
     if (!LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(builder)) && current_retval_alloca &&
-        declared_map) {
-        Stmt answer;
-        answer.kind = StmtKind::RETURN;
-        answer.line = stmt.line;
-        answer.expr = std::make_unique<Expr>();
-        answer.expr->kind = ExprKind::MAP_LITERAL;
-        answer.expr->line = stmt.line;
-        codegen_return(answer);
+        declares_map_answer(stmt)) {
+        return_empty_map(stmt.line);
     }
     if (!LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(builder))) {
         if (current_retval_alloca) {
-            LLVMValueRef fallthrough = LLVMConstNull(ret_ty);
-            auto uf = user_functions.find(current_fn_name);
-            if (ret_ty == i8_ptr_type && uf != user_functions.end() && uf->second.return_tag == JD_TAG_STR)
-                fallthrough = LLVMBuildGlobalStringPtr(builder, "", ".ret_empty");
-            if (ret_ty == dyn_ret_ty()) {
-                LLVMValueRef members[] = { LLVMConstInt(i64_type, 0, 0),
-                                           LLVMConstInt(i32_type, JD_TAG_NONE, 0) };
-                fallthrough = LLVMConstStructInContext(ctx, members, 2, 0);
-            }
+            LLVMValueRef fallthrough = declared_zero_answer(stmt, ret_ty);
             // A FUNC that copies every text answer answers an owned empty text.
             if (ret_ty == i8_ptr_type && copy_all_text_funcs.count(stmt.func_name) &&
                 fit->second.return_tag == JD_TAG_STR) {
                 auto& own = runtime_funcs["__str_own"];
                 fallthrough = LLVMBuildCall2(builder, own.fn_type, own.fn, &fallthrough, 1, "answer_empty");
             }
-            if (stmt.returns_date && ret_ty == f64_type)
-                fallthrough = LLVMConstReal(f64_type, std::numeric_limits<double>::quiet_NaN());
-            // A method answers its instance in the shape a RETURN of a local gives it.
-            if (!declared_udt.empty() &&
-                (ret_ty == i8_ptr_type || ret_ty == f64_type || ret_ty == dyn_ret_ty()))
-                if (LLVMValueRef obj = fresh_udt_instance(declared_udt))
-                    fallthrough = ret_ty == i8_ptr_type ? obj
-                                : ret_ty == f64_type ? coerce_to({ obj, JD_TAG_ARR }, f64_type)
-                                : pack_dyn_ret({ obj, JD_TAG_ARR });
             LLVMBuildStore(builder, fallthrough, current_retval_alloca);
         }
         LLVMBuildBr(builder, current_exit_bb);
@@ -9876,6 +10287,7 @@ void LLVMCodegen::codegen_function(const Stmt& stmt) {
     }
 
     // Pop scope and restore
+    collect_text_slots(scopes.back());
     scopes.pop_back();
     current_fn = saved_fn;
     current_fn_name = saved_fn_name;
@@ -9885,9 +10297,11 @@ void LLVMCodegen::codegen_function(const Stmt& stmt) {
     dispose_locals = std::move(saved_dispose);
     udt_borrow_flags = std::move(saved_borrow_flags);
     current_fn_body = saved_fn_body;
+    current_fn_stmt = saved_fn_stmt;
     foreach_holds = std::move(saved_foreach_holds);
     nest = std::move(saved_nest);
     udt_free_locals = std::move(saved_udt_free);
+    udt_answer_locals = std::move(saved_udt_answer);
     label_blocks = std::move(saved_labels);
     owned_str_locals = std::move(saved_owned_locals);
     received_text_locals = std::move(saved_received_texts);
@@ -10031,6 +10445,18 @@ void LLVMCodegen::codegen_return(const Stmt& stmt) {
         for (auto& d : dispose_locals) {
             if (!handed_back.count(d.var_name)) continue;
             VarInfo* dv = lookup_var(d.var_name);
+            if (dv && dv->alloca_val && LLVMIsAAllocaInst(dv->alloca_val)) {
+                if (finally_ahead) hand_back_after_finally.push_back(dv->alloca_val);
+                else LLVMBuildStore(builder, LLVMConstNull(i8_ptr_type), dv->alloca_val);
+            }
+        }
+        // The same for a local the exit block frees, whatever its TYPE.
+        for (auto& name : udt_answer_locals) {
+            if (!handed_back.count(name)) continue;
+            bool tracked = false;
+            for (auto& d : dispose_locals) if (d.var_name == name) tracked = true;
+            if (tracked) continue;
+            VarInfo* dv = lookup_var(name);
             if (dv && dv->alloca_val && LLVMIsAAllocaInst(dv->alloca_val)) {
                 if (finally_ahead) hand_back_after_finally.push_back(dv->alloca_val);
                 else LLVMBuildStore(builder, LLVMConstNull(i8_ptr_type), dv->alloca_val);
@@ -10390,6 +10816,7 @@ void LLVMCodegen::codegen_return(const Stmt& stmt) {
         }
         { LLVMValueRef ret_out = coerce_to(rv, ret_ty); emit_return_through(ret_out); }
     } else {
+        if (emit_declared_zero_return(stmt.line)) return;
         // A bare RETURN in a text FUNC answers the empty text.
         LLVMValueRef ret_out = nullptr;
         auto uf = user_functions.find(current_fn_name);
@@ -10850,7 +11277,7 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
                 LLVMValueRef field_str = LLVMBuildGlobalStringPtr(builder, leaf.c_str(), ".fld");
                 TypedValue val;
                 {
-                    ScopedRcEscape _esc(this, true);
+                    ScopedRcEscape _esc(this, !(leaf_fld && leaf_fld->udt_type.empty() && (leaf_fld->is_map || leaf_fld->is_array) && member_adopts(stmt.expr.get())));
                     val = codegen_expr(*stmt.expr);
                 }
                 bool is_obj = leaf_fld && !leaf_fld->udt_type.empty();
@@ -12560,6 +12987,9 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
             // the local is not freed, since it does not own the instance.
             VarInfo* vi = dim_slot();
             if (!vi) vi = &create_var(stmt.var_name, JD_TAG_ARR);
+            // A slot that owns its instance lets go of the one an earlier
+            // pass of this DIM gave it.
+            if (udt_free_locals.count(stmt.var_name) || owns_udt_answer_local(stmt.var_name)) emit_udt_free(vi->alloca_val, stmt.label);
             LLVMBuildStore(builder, LLVMConstNull(i8_ptr_type), vi->alloca_val);
             vi->tag = JD_TAG_ARR;
             var_udt_type[stmt.var_name] = stmt.label;
@@ -12611,7 +13041,7 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
             }
             VarInfo* vi = dim_slot();
             if (!vi) vi = &create_var(stmt.var_name, JD_TAG_ARR);
-            if (udt_free_locals.count(stmt.var_name)) emit_udt_free(vi->alloca_val, stmt.label);
+            if (udt_free_locals.count(stmt.var_name) || owns_udt_answer_local(stmt.var_name)) emit_udt_free(vi->alloca_val, stmt.label);
             LLVMBuildStore(builder, obj, vi->alloca_val);
             vi->tag = JD_TAG_ARR;
             var_udt_type[stmt.var_name] = stmt.label;
@@ -13558,7 +13988,14 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
     if (!stmt.print_exprs.empty() && !stmt.label.empty()) {
         TypedValue obj = udt_write_owner(*stmt.print_exprs[0]);
         TypedValue val;
-        { ScopedRcEscape _esc(this, true); val = codegen_expr(*stmt.expr); }
+        bool member_counts = false;
+        {
+            std::string owner_t = expr_udt_type(*stmt.print_exprs[0]);
+            const UDTField* cf = owner_t.empty() ? nullptr : udt_field(owner_t, stmt.label);
+            member_counts = cf && cf->udt_type.empty() && (cf->is_map || cf->is_array) &&
+                            member_adopts(stmt.expr.get());
+        }
+        { ScopedRcEscape _esc(this, !member_counts); val = codegen_expr(*stmt.expr); }
         if (expr_udt_type(*stmt.print_exprs[0]).empty() &&
             (obj.tag == JD_TAG_VM_HANDLE ||
              (obj.tag == JD_TAG_RUNTIME && member_expr(*stmt.print_exprs[0])))) {
@@ -14155,6 +14592,14 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
         // with its own tag, so the entry keeps the type the cell had.
         TypedValue val_tv{ nullptr, JD_TAG_F64 };
         bool adopt = adopts_value(stmt.var_name, stmt.expr.get());
+        bool member_counts = false;
+        if (!field_name.empty()) {
+            auto mt = var_udt_type.find(stmt.var_name);
+            const UDTField* cf = mt == var_udt_type.end() ? nullptr : udt_field(mt->second, field_name);
+            member_counts = cf && cf->udt_type.empty() && (cf->is_map || cf->is_array) &&
+                            member_adopts(stmt.expr.get());
+            if (member_counts) adopt = true;
+        }
         {
             ScopedLeafTag _vlt(this, stmt.expr->kind == ExprKind::INDEX ? JD_TAG_RUNTIME : -1);
             ScopedRcEscape _esc(this, !adopt);
@@ -14228,7 +14673,7 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
         }
 
         // UDT field assignment
-        if (adopt) rc_pin(val_tv);
+        if (adopt && !member_counts) rc_pin(val_tv);
         {
             auto tit = var_udt_type.find(stmt.var_name);
             const UDTField* fld = tit == var_udt_type.end() ? nullptr : udt_field(tit->second, field_name);
@@ -15157,9 +15602,33 @@ void LLVMCodegen::codegen_for(const Stmt& stmt) {
     };
 
     LLVMValueRef step_val;
+    if (stmt.step_expr && vi && vi->tag == JD_TAG_I64 && step_is_fraction(*stmt.step_expr))
+        report_error(stmt.source_file(), stmt.line,
+            "FOR " + stmt.var_name + ": the STEP is not a whole number, but the counter is declared AS INTEGER");
     if (stmt.step_expr) {
         TypedValue sv = codegen_expr(*stmt.step_expr);
         step_val = to_loop_type(sv, "ftoi");
+        if (vi && vi->tag == JD_TAG_I64 && !use_f64 &&
+            (jd_is_f64_tag(sv.tag) || (sv.tag == JD_TAG_RUNTIME && sv.runtime_tag))) {
+            // A counter declared AS INTEGER counts in whole numbers, so a
+            // STEP with a fraction would never move it.
+            LLVMValueRef as_f64 = jd_is_f64_tag(sv.tag) ? sv.val : coerce_to(sv, f64_type);
+            LLVMValueRef back = LLVMBuildSIToFP(builder, step_val, f64_type, "stepback");
+            LLVMValueRef frac = LLVMBuildFCmp(builder, LLVMRealONE, back, as_f64, "stepfrac");
+            LLVMBasicBlockRef bad_bb = LLVMAppendBasicBlock(current_fn, "for.stepfrac");
+            LLVMBasicBlockRef ok_bb  = LLVMAppendBasicBlock(current_fn, "for.stepok");
+            LLVMBuildCondBr(builder, frac, bad_bb, ok_bb);
+            LLVMPositionBuilderAtEnd(builder, bad_bb);
+            std::string text = "FOR " + stmt.var_name +
+                ": the STEP is not a whole number, but the counter is declared AS INTEGER";
+            LLVMValueRef msg = LLVMBuildGlobalStringPtr(builder, text.c_str(), ".stepmsg");
+            auto& es = runtime_funcs["__err_set"];
+            LLVMValueRef eargs[] = { msg, LLVMConstInt(i64_type, 1, 0) };
+            LLVMBuildCall2(builder, es.fn_type, es.fn, eargs, 2, "");
+            emit_err_line(m_current_stmt_line);
+            emit_raise_exit();
+            LLVMPositionBuilderAtEnd(builder, ok_bb);
+        }
     } else {
         step_val = use_f64 ? LLVMConstReal(f64_type, 1.0)
                            : LLVMConstInt(i64_type, 1, 0);
@@ -16675,12 +17144,17 @@ void LLVMCodegen::udt_set_number(LLVMValueRef obj, LLVMValueRef field, const Typ
     LLVMBuildCall2(builder, set_fn.fn_type, set_fn.fn, args, 3, "");
 }
 
+// A container read out of a member. When the read escapes (stored where no
+// count follows it, returned, handed on), it is held for good, as a read of
+// a variable slot is, since the instance may let go of it first.
 LLVMCodegen::TypedValue LLVMCodegen::udt_container_read(LLVMValueRef obj, LLVMValueRef field,
                                                          const UDTField& fld) {
     auto& get_fn = runtime_funcs[fld.is_map ? "__udt_get_map" : "__udt_get_arr"];
     LLVMValueRef args[] = { obj, field };
-    return { LLVMBuildCall2(builder, get_fn.fn_type, get_fn.fn, args, 2, "fcont"),
-             fld.is_map ? JD_TAG_NATIVE_MAP : JD_TAG_ARR };
+    TypedValue r{ LLVMBuildCall2(builder, get_fn.fn_type, get_fn.fn, args, 2, "fcont"),
+                  fld.is_map ? JD_TAG_NATIVE_MAP : JD_TAG_ARR };
+    if (rc_escape) rc_pin(r);
+    return r;
 }
 
 // The member keeps a container of its declared kind: a VM one becomes a
@@ -16692,9 +17166,10 @@ void LLVMCodegen::udt_set_container(LLVMValueRef obj, LLVMValueRef field, TypedV
                                     const UDTField& fld, const Expr* src) {
     bool is_map = fld.is_map;
     int want = is_map ? JD_TAG_NATIVE_MAP : JD_TAG_ARR;
-    auto& set_fn = runtime_funcs["__udt_set_f64"];
+    // The instance counts the container it holds in the member.
+    auto& set_fn = runtime_funcs["__udt_set_cont"];
     auto store_bits = [&](LLVMValueRef bits) {
-        LLVMValueRef args[] = { obj, field, pun_i64_to_f64(bits) };
+        LLVMValueRef args[] = { obj, field, bits };
         LLVMBuildCall2(builder, set_fn.fn_type, set_fn.fn, args, 3, "");
     };
     auto set_mismatch = [&]() {
@@ -17684,6 +18159,12 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                     LLVMValueRef rtag = LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 6, "udt_tag");
                     LLVMValueRef rval = LLVMBuildLoad2(builder, i64_type, out, "udt_val");
                     emit_err_check();
+                    // A number read out of a fresh answer leaves nothing that
+                    // holds the instance.
+                    std::string fresh = fresh_udt_answer(*expr.left);
+                    if (!fresh.empty() && udt_field_is_number(fresh, field_name) &&
+                        !LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(builder)))
+                        emit_udt_release(LLVMBuildIntToPtr(builder, bits, i8_ptr_type, "udt.tmp"), fresh);
                     return { rval, JD_TAG_RUNTIME, rtag };
                 }
                 // A map has keys, not members: m.x is NONE, m{"x"} reads the key.
@@ -17849,7 +18330,37 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                 if (rc_rule && escapes && !rule_keeper) escapes = false;
             }
             TypedValue r;
+            // An argument that is a fresh instance the callee only reads goes
+            // once the call is over.
+            std::unordered_map<const Expr*, LLVMValueRef> temp_args;
+            std::vector<std::pair<const Expr*, std::string>> temp_arg_types;
+            if (!fresh_udt_answers.empty() && udt_fn_stmts.count(upper_name(expr.func_name)))
+                for (size_t i = 0; i < expr.args.size(); i++) {
+                    const Expr* a = expr.args[i].get();
+                    std::string t = a ? fresh_udt_answer(*a) : std::string();
+                    if (t.empty() || udt_param_kept(expr.func_name, i, t)) continue;
+                    LLVMValueRef held;
+                    {
+                        LLVMBasicBlockRef cur = LLVMGetInsertBlock(builder);
+                        LLVMBasicBlockRef entry = LLVMGetEntryBasicBlock(current_fn);
+                        LLVMValueRef first = LLVMGetFirstInstruction(entry);
+                        if (first) LLVMPositionBuilderBefore(builder, first);
+                        else LLVMPositionBuilderAtEnd(builder, entry);
+                        held = LLVMBuildAlloca(builder, i8_ptr_type, "udt.arg");
+                        LLVMBuildStore(builder, LLVMConstNull(i8_ptr_type), held);
+                        LLVMPositionBuilderAtEnd(builder, cur);
+                    }
+                    temp_args[a] = held;
+                    temp_arg_types.push_back({ a, t });
+                }
+            std::unordered_map<const Expr*, LLVMValueRef>* outer_temp_args = udt_temp_args;
             {
+                struct RestoreTempArgs {
+                    std::unordered_map<const Expr*, LLVMValueRef>*& slot;
+                    std::unordered_map<const Expr*, LLVMValueRef>* saved;
+                    ~RestoreTempArgs() { slot = saved; }
+                } restore_temp_args{ udt_temp_args, outer_temp_args };
+                udt_temp_args = temp_args.empty() ? nullptr : &temp_args;
                 struct RestoreCallEscapes {
                     bool& slot; bool saved;
                     ~RestoreCallEscapes() { slot = saved; }
@@ -17868,6 +18379,19 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                 m_call_leaf_tag = outer_hint;
                 ScopedLeafTag _args(this, upper_name(expr.func_name) == "IIF" ? outer_hint : -1);
                 r = codegen_call(expr);
+            }
+            if (!LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(builder)))
+                for (auto& [a, t] : temp_arg_types) {
+                    LLVMValueRef held = temp_args[a];
+                    LLVMValueRef obj = LLVMBuildLoad2(builder, i8_ptr_type, held, "udt.arg.obj");
+                    LLVMBuildStore(builder, LLVMConstNull(i8_ptr_type), held);
+                    emit_udt_release(obj, t);
+                }
+            if (udt_temp_args) {
+                auto held = udt_temp_args->find(&expr);
+                if (held != udt_temp_args->end())
+                    if (LLVMValueRef p = udt_answer_ptr(r))
+                        LLVMBuildStore(builder, p, held->second);
             }
             m_raise_pending = true;
             bool iif = iif_returning_funcs.count(expr.func_name) ||
@@ -18593,6 +19117,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
             LLVMBuildRet(builder, ret_val);
 
             // Restore state - position builder back at the EXACT block we were in
+            collect_text_slots(scopes.back());
             scopes.pop_back();
             current_fn = saved_fn;
             current_exit_bb = saved_exit_bb;
@@ -18826,16 +19351,13 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
                     // into garbage-formatted doubles.
                     if (leaf_hint == 2) {
                         TypedValue s{ coerce_to(r, i8_ptr_type), JD_TAG_STR };
-                        // An absent cell reads as the text NONE, not as the
-                        // number it would format to.
+                        // An absent cell reads as the text NONE. coerce_to
+                        // hands NONE as the literal empty text, which nobody
+                        // frees.
                         {
                             LLVMValueRef is_none = LLVMBuildICmp(builder, LLVMIntEQ, r.runtime_tag,
                                 LLVMConstInt(i32_type, JD_TAG_NONE, 0), "rd_isnone");
                             LLVMValueRef none_txt = LLVMBuildGlobalStringPtr(builder, "NONE", ".none_txt");
-                            LLVMValueRef unused = LLVMBuildSelect(builder, is_none, s.val,
-                                LLVMConstNull(i8_ptr_type), "rd_none_unused");
-                            auto& dropf = runtime_funcs["__str_drop"];
-                            LLVMBuildCall2(builder, dropf.fn_type, dropf.fn, &unused, 1, "");
                             s.val = LLVMBuildSelect(builder, is_none, none_txt, s.val, "rd_none_sel");
                         }
                         if (std::getenv("JDB_NO_STROWN")) return s;
@@ -21805,104 +22327,22 @@ LLVMValueRef LLVMCodegen::build_compiled_call_wrapper(const std::string& fn_name
                 break;
             }
             case JD_TAG_NATIVE_MAP: {
-                // A map that came across as a VM value is rebuilt here, and
-                // counted, so what the call does not keep of it is freed
-                // when the call is over.
-                LLVMValueRef as_ptr = LLVMBuildIntToPtr(builder, bits, i8_ptr_type, "cfn_ptr");
-                auto* unbox = get_runtime_func("__jdrt_handle_to_map");
-                if (unbox) {
-                    LLVMValueRef is_handle = LLVMBuildICmp(builder, LLVMIntEQ, tag,
-                        LLVMConstInt(i32_type, JD_TAG_VM_HANDLE, 0), "cfn_ishandle");
-                    LLVMBasicBlockRef bb_from = LLVMGetInsertBlock(builder);
-                    LLVMBasicBlockRef bb_vm = LLVMAppendBasicBlock(current_fn, "cfn.unbox");
-                    LLVMBasicBlockRef bb_go = LLVMAppendBasicBlock(current_fn, "cfn.map");
-                    LLVMBuildCondBr(builder, is_handle, bb_vm, bb_go);
-                    LLVMPositionBuilderAtEnd(builder, bb_vm);
-                    LLVMValueRef hg = LLVMGetNamedGlobal(module, "__jdrt_handle");
-                    LLVMValueRef rt = LLVMBuildLoad2(builder, i8_ptr_type, hg, "rt");
-                    LLVMValueRef uargs[] = { rt, bits };
-                    LLVMValueRef built = LLVMBuildCall2(builder, unbox->fn_type, unbox->fn,
-                                                        uargs, 2, "cfn_unbox");
-                    if (rc_on && !rc_escape) {
-                        auto& tree = runtime_funcs["__rc_new_map_tree"];
-                        built = LLVMBuildCall2(builder, tree.fn_type, tree.fn, &built, 1, "cfn_tree");
-                    }
-                    LLVMBasicBlockRef bb_vm_end = LLVMGetInsertBlock(builder);
-                    LLVMBuildBr(builder, bb_go);
-                    // Anything else but a native map (a number, a text, no
-                    // value) holds no map: its bits are never read as one,
-                    // the FUNC gets an empty map of its own.
-                    LLVMPositionBuilderAtEnd(builder, bb_from);
-                    LLVMInstructionEraseFromParent(LLVMGetBasicBlockTerminator(bb_from));
-                    LLVMBasicBlockRef bb_chk = LLVMAppendBasicBlock(current_fn, "cfn.chk");
-                    LLVMBasicBlockRef bb_empty = LLVMAppendBasicBlock(current_fn, "cfn.empty");
-                    LLVMBuildCondBr(builder, is_handle, bb_vm, bb_chk);
-                    LLVMPositionBuilderAtEnd(builder, bb_chk);
-                    LLVMValueRef is_native = LLVMBuildICmp(builder, LLVMIntEQ, tag,
-                        LLVMConstInt(i32_type, JD_TAG_NATIVE_MAP, 0), "cfn_isnative");
-                    LLVMBuildCondBr(builder, is_native, bb_go, bb_empty);
-                    LLVMPositionBuilderAtEnd(builder, bb_empty);
-                    auto& mnew = runtime_funcs["__map_new"];
-                    LLVMValueRef empty = LLVMBuildCall2(builder, mnew.fn_type, mnew.fn,
-                                                        nullptr, 0, "cfn_empty");
-                    empty = rc_born(empty, JD_TAG_NATIVE_MAP);
-                    LLVMBasicBlockRef bb_empty_end = LLVMGetInsertBlock(builder);
-                    LLVMBuildBr(builder, bb_go);
-                    LLVMPositionBuilderAtEnd(builder, bb_go);
-                    LLVMValueRef phi = LLVMBuildPhi(builder, i8_ptr_type, "cfn_map");
-                    LLVMValueRef vals[] = { built, as_ptr, empty };
-                    LLVMBasicBlockRef from[] = { bb_vm_end, bb_chk, bb_empty_end };
-                    LLVMAddIncoming(phi, vals, from, 3);
-                    as_ptr = phi;
-                }
-                inner.push_back(as_ptr);
+                // Picked by the tag in the runtime, as for an array below.
+                auto& pick = runtime_funcs["__cfn_arg_map"];
+                LLVMValueRef pargs[] = { bits, tag,
+                    LLVMConstInt(i32_type, (rc_on && !rc_escape) ? 1 : 0, 0) };
+                inner.push_back(LLVMBuildCall2(builder, pick.fn_type, pick.fn, pargs, 3, "cfn_map"));
                 break;
             }
             case JD_TAG_ARR: {
-                // An array that came across as a VM value is rebuilt here as
-                // a native tree and counted like the map above. A native
-                // array is taken as it is; any other kind holds no array, its
-                // bits are never read as one, and the FUNC gets an empty
-                // array of its own.
-                auto* conv = get_runtime_func("__jdrt_handle_to_container");
-                LLVMValueRef hg = LLVMGetNamedGlobal(module, "__jdrt_handle");
-                LLVMValueRef as_ptr = LLVMBuildIntToPtr(builder, bits, i8_ptr_type, "cfn_ptr");
-                if (conv && hg) {
-                    LLVMValueRef is_handle = LLVMBuildICmp(builder, LLVMIntEQ, tag,
-                        LLVMConstInt(i32_type, JD_TAG_VM_HANDLE, 0), "cfn_ishandle");
-                    LLVMValueRef is_native = LLVMBuildICmp(builder, LLVMIntEQ, tag,
-                        LLVMConstInt(i32_type, JD_TAG_ARR, 0), "cfn_isarr");
-                    LLVMBasicBlockRef bb_vm = LLVMAppendBasicBlock(current_fn, "cfn.unbox_arr");
-                    LLVMBasicBlockRef bb_chk = LLVMAppendBasicBlock(current_fn, "cfn.chk_arr");
-                    LLVMBasicBlockRef bb_empty = LLVMAppendBasicBlock(current_fn, "cfn.empty_arr");
-                    LLVMBasicBlockRef bb_go = LLVMAppendBasicBlock(current_fn, "cfn.arr");
-                    LLVMBuildCondBr(builder, is_handle, bb_vm, bb_chk);
-                    LLVMPositionBuilderAtEnd(builder, bb_vm);
-                    LLVMValueRef rt = LLVMBuildLoad2(builder, i8_ptr_type, hg, "rt");
-                    LLVMValueRef cargs[] = { rt, bits, LLVMConstInt(i32_type, 0, 0) };
-                    LLVMValueRef built = LLVMBuildCall2(builder, conv->fn_type, conv->fn,
-                                                        cargs, 3, "cfn_unbox_arr");
-                    built = rc_tree_born(built, JD_TAG_ARR);
-                    LLVMBasicBlockRef bb_vm_end = LLVMGetInsertBlock(builder);
-                    LLVMBuildBr(builder, bb_go);
-                    LLVMPositionBuilderAtEnd(builder, bb_chk);
-                    LLVMBuildCondBr(builder, is_native, bb_go, bb_empty);
-                    LLVMPositionBuilderAtEnd(builder, bb_empty);
-                    auto& anew = runtime_funcs["__array_new"];
-                    LLVMValueRef zero = LLVMConstInt(i64_type, 0, 0);
-                    LLVMValueRef empty = LLVMBuildCall2(builder, anew.fn_type, anew.fn,
-                                                        &zero, 1, "cfn_empty_arr");
-                    empty = rc_born(empty, JD_TAG_ARR);
-                    LLVMBasicBlockRef bb_empty_end = LLVMGetInsertBlock(builder);
-                    LLVMBuildBr(builder, bb_go);
-                    LLVMPositionBuilderAtEnd(builder, bb_go);
-                    LLVMValueRef phi = LLVMBuildPhi(builder, i8_ptr_type, "cfn_arr");
-                    LLVMValueRef vals[] = { built, as_ptr, empty };
-                    LLVMBasicBlockRef from[] = { bb_vm_end, bb_chk, bb_empty_end };
-                    LLVMAddIncoming(phi, vals, from, 3);
-                    as_ptr = phi;
-                }
-                inner.push_back(as_ptr);
+                // The runtime picks by the tag: a VM array is rebuilt as a
+                // native tree, a native array is taken as it is, any other
+                // kind gives an empty array of the FUNC's own. One call keeps
+                // the wrapper free of branches the optimiser would fold.
+                auto& pick = runtime_funcs["__cfn_arg_array"];
+                LLVMValueRef pargs[] = { bits, tag,
+                    LLVMConstInt(i32_type, (rc_on && !rc_escape) ? 1 : 0, 0) };
+                inner.push_back(LLVMBuildCall2(builder, pick.fn_type, pick.fn, pargs, 3, "cfn_arr"));
                 break;
             }
             case JD_TAG_STR: case JD_TAG_FUNCREF:
@@ -22697,6 +23137,16 @@ LLVMValueRef LLVMCodegen::build_funcref_wrapper(const std::string& fn_name, int 
         ret_val = to_bridge ? pun_i64_to_f64(call) : LLVMBuildSIToFP(builder, call, f64_type, "itof");
         LLVMBuildStore(builder, LLVMConstInt(i32_type, fi.return_tag, 0), funcref_ret_channel());
         if (fi.return_tag == JD_TAG_BOOL) hof_kind = LLVMConstInt(i32_type, JD_TAG_BOOL, 0);
+    } else if (to_bridge && fi.return_tag == JD_TAG_STR && fi.returns_date) {
+        // A FUNC declared AS DATE that answers its date as text hands the
+        // task the date the text names.
+        ret_val = text_into_date(call);
+        if (fresh_string_funcs.count(fn_name)) {
+            auto& drop = runtime_funcs["__str_drop"];
+            LLVMValueRef dargs[] = { call };
+            LLVMBuildCall2(builder, drop.fn_type, drop.fn, dargs, 1, "");
+        }
+        LLVMBuildStore(builder, LLVMConstInt(i32_type, JD_TAG_DATE, 0), funcref_ret_channel());
     } else if (fi.return_tag == JD_TAG_STR || fi.return_tag == JD_TAG_ARR ||
                fi.return_tag == JD_TAG_NATIVE_MAP || fi.return_tag == JD_TAG_FUNCREF) {
         // A text the caller of a function reference may drop: one the FUNC
@@ -23542,11 +23992,17 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
             LLVMGetTypeKind(LLVMTypeOf(obj.val)) == LLVMIntegerTypeKind) {
             std::vector<TypedValue> vals;
             for (auto& a : expr.args) { vals.push_back(codegen_expr(*a)); mark_handed(*a, vals.back()); }
+            // A text the method handed over stays the caller's to let go of.
+            LLVMValueRef handed = scratch_alloca(LLVMInt1TypeInContext(ctx), "mth_handed");
+            LLVMBuildStore(builder, LLVMConstInt(LLVMInt1TypeInContext(ctx), 0, 0), handed);
             TypedValue got = runtime_owner_split(obj, [&]() -> TypedValue {
                 return member_call_values(obj, method_name, vals);
             }, [&]() -> TypedValue {
-                return udt_call_runtime(obj, method_name, vals);
+                TypedValue r = udt_call_runtime(obj, method_name, vals);
+                if (r.fresh_native) LLVMBuildStore(builder, r.fresh_native, handed);
+                return r;
             });
+            got.fresh_native = LLVMBuildLoad2(builder, LLVMInt1TypeInContext(ctx), handed, "mth_handed_v");
             return got;
         }
         LLVMValueRef obj_ptr = obj.val;
@@ -23604,7 +24060,11 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
                                                           args.data(), (unsigned)args.size(), "mcall");
                     drop_method_args(full_name, vals);
                     if (fi.return_tag == JD_TAG_RUNTIME) return unpack_dyn_ret(result, fi.hands_text);
-                    return { result, fi.return_tag };
+                    TypedValue out{ result, fi.return_tag };
+                    // A method that always allocates its text hands it over.
+                    if (fi.return_tag == JD_TAG_STR && fresh_string_funcs.count(full_name))
+                        out.owned = true;
+                    return out;
                 }
             }
         }
@@ -23693,7 +24153,11 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
                                                                   args.data(), (unsigned)args.size(), "mcall");
                             drop_method_args(resolved, vals);
                             if (fit->second.return_tag == JD_TAG_RUNTIME) return unpack_dyn_ret(result, fit->second.hands_text);
-                            return { result, fit->second.return_tag };
+                            TypedValue out{ result, fit->second.return_tag };
+                            // A method that always allocates its text hands it over.
+                            if (fit->second.return_tag == JD_TAG_STR && fresh_string_funcs.count(resolved))
+                                out.owned = true;
+                            return out;
                         }
                     }
                 }
@@ -23972,6 +24436,16 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
                         }
                         as_f64 = pun_i64_to_f64(iv);
                         wire_tag = LLVMConstInt(i32_type, JD_TAG_I64, 0);
+                    } else if ((av.tag == JD_TAG_DATE || av.tag == JD_TAG_VM_HANDLE ||
+                                (av.tag == JD_TAG_RUNTIME && av.runtime_tag)) &&
+                               ptag == JD_TAG_STR &&
+                               (size_t)i < fi.date_params.size() && fi.date_params[i]) {
+                        // An AS DATE parameter holds its date as text, as a
+                        // direct call hands a date, a VM value or a VARIANT
+                        // over.
+                        LLVMValueRef txt = coerce_to(av, i8_ptr_type);
+                        as_f64 = pun_i64_to_f64(LLVMBuildPtrToInt(builder, txt, i64_type, "dt2s_i"));
+                        wire_tag = LLVMConstInt(i32_type, JD_TAG_STR, 0);
                     } else if (jd_is_f64_tag(av.tag)) {
                         as_f64 = av.val;
                         wire_tag = LLVMConstInt(i32_type, av.tag, 0);
@@ -24031,7 +24505,10 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
                 LLVMValueRef call_args[] = {
                     rt, fn_ptr, args_ptr,
                     LLVMConstInt(i32_type, arity, 0),
-                    LLVMConstInt(i32_type, fi.return_tag, 0),
+                    // The bridge wrapper answers a FUNC declared AS DATE
+                    // as a date, also when the body answers text.
+                    LLVMConstInt(i32_type, (fi.return_tag == JD_TAG_STR && fi.returns_date)
+                                               ? JD_TAG_DATE : fi.return_tag, 0),
                     tags_ptr, setter,
                     LLVMBuildBitCast(builder, getter, i8_ptr_type, "rtag_get_p"),
                     take_err ? LLVMBuildBitCast(builder, take_err->fn, i8_ptr_type, "err_take_p")
@@ -26969,7 +27446,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
         TypedValue a = codegen_expr(*expr.args[0]);
         TypedValue d = codegen_expr(*expr.args[1]);
         auto& f = runtime_funcs["__SORT_DIR"];
-        LLVMValueRef sargs[] = { coerce_to(a, i8_ptr_type), coerce_to(d, f64_type) };
+        LLVMValueRef sargs[] = { coerce_to(a, i8_ptr_type, f.ptr_param(0)), coerce_to(d, f64_type) };
         // A new array over the source's cells.
         TypedValue out{ LLVMBuildCall2(builder, f.fn_type, f.fn, sargs, 2, "sortdir"), JD_TAG_ARR };
         out.fresh_container = true;
@@ -27513,7 +27990,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
             std::vector<LLVMTypeRef> pts(nargs);
             LLVMGetParamTypes(sfn.fn_type, pts.data());
             std::vector<LLVMValueRef> sargs(nargs);
-            for (int i = 0; i < nargs; i++) sargs[i] = coerce_to(arg_cache[i], pts[i]);
+            for (int i = 0; i < nargs; i++) sargs[i] = coerce_to(arg_cache[i], pts[i], sfn.ptr_param(i));
             LLVMValueRef sres = LLVMBuildCall2(builder, sfn.fn_type, sfn.fn,
                                                sargs.data(), nargs, "ew_s");
             LLVMValueRef sbits = sfn.return_tag == JD_TAG_F64 ? pun_f64_to_i64(sres)
@@ -28409,13 +28886,32 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
             // the tagged path; coerce_to handles the resulting RUNTIME tag.
             // Already evaluated exactly once up top with this param's hint.
             TypedValue av = arg_cache[i];
+            const PtrParam pk = rf.ptr_param(i);
+            // An array the builtin writes in place has to be there: NONE
+            // raises, as the interpreter raises.
+            if (pk == PtrParam::ArrayWritten && av.tag == JD_TAG_RUNTIME && av.runtime_tag) {
+                LLVMValueRef is_none = LLVMBuildICmp(builder, LLVMIntEQ, av.runtime_tag,
+                    LLVMConstInt(i32_type, JD_TAG_NONE, 0), "warg_isnone");
+                LLVMBasicBlockRef bb_err = LLVMAppendBasicBlockInContext(ctx, current_fn, "warg.none");
+                LLVMBasicBlockRef bb_ok = LLVMAppendBasicBlockInContext(ctx, current_fn, "warg.ok");
+                LLVMBuildCondBr(builder, is_none, bb_err, bb_ok);
+                LLVMPositionBuilderAtEnd(builder, bb_err);
+                std::string msg = upper + ": argument " + std::to_string(i + 1) + " must be an array";
+                auto& es = runtime_funcs["__err_set"];
+                LLVMValueRef eargs[] = { LLVMBuildGlobalStringPtr(builder, msg.c_str(), ".warg"),
+                                         LLVMConstInt(i64_type, 11, 0) };
+                LLVMBuildCall2(builder, es.fn_type, es.fn, eargs, 2, "");
+                emit_err_line(expr.line);
+                emit_raise_exit();
+                LLVMPositionBuilderAtEnd(builder, bb_ok);
+            }
             if (param_types[i] == i8_ptr_type && av.tag == JD_TAG_RUNTIME && av.runtime_tag) {
                 LLVMValueRef fa = nullptr, fs = nullptr;
-                args.push_back(runtime_ptr_arg(av, &fa, &fs));
+                args.push_back(runtime_ptr_arg(av, &fa, &fs, pk));
                 if (fa) converted_arrs.push_back(fa);
                 if (fs) converted_strs.push_back(fs);
             } else
-                args.push_back(coerce_to(av, param_types[i]));
+                args.push_back(coerce_to(av, param_types[i], pk));
         }
         // Pad any unsupplied parameters with type-appropriate defaults so the
         // call is well-formed. -1 is the "rest of string / open length"
@@ -29179,6 +29675,20 @@ void LLVMCodegen::drop_map_key_text(LLVMValueRef key, LLVMValueRef made) {
     LLVMPositionBuilderAtEnd(builder, done_bb);
 }
 
+LLVMValueRef LLVMCodegen::none_pointer_arg(PtrParam kind) {
+    if (kind == PtrParam::Text)
+        return LLVMBuildGlobalStringPtr(builder, "", ".none_text");
+    if (kind == PtrParam::Other) return LLVMConstNull(i8_ptr_type);
+    // An array header with no cells, zeroed on every pass: data null,
+    // length 0, no flags, no tags, no parent. 64 bytes hold the header.
+    LLVMTypeRef hdr_ty = LLVMArrayType(LLVMInt8TypeInContext(ctx), 64);
+    LLVMValueRef hdr = scratch_alloca(hdr_ty, "none_arr");
+    LLVMSetAlignment(hdr, 8);
+    LLVMBuildMemSet(builder, hdr, LLVMConstInt(LLVMInt8TypeInContext(ctx), 0, 0),
+                    LLVMConstInt(i64_type, 64, 0), 8);
+    return hdr;
+}
+
 // A runtime-tagged value carries its type at run time, so the string case is
 // a pointer already in the bits and everything else has to be rendered.
 LLVMValueRef LLVMCodegen::runtime_to_str(LLVMValueRef bits, LLVMValueRef rtag, const char* none_text) {
@@ -29436,11 +29946,18 @@ LLVMCodegen::TypedValue LLVMCodegen::member_call_on(const TypedValue& obj, const
     LLVMValueRef is = LLVMBuildCall2(builder, fn.fn_type, fn.fn, args, 2, "udt_is");
     LLVMValueRef to_vm = LLVMBuildICmp(builder, LLVMIntEQ, is,
         LLVMConstInt(i32_type, 0, 0), "udt_isnt");
-    return runtime_owner_split(obj, [&]() -> TypedValue {
+    // A text the method handed over stays the caller's to let go of.
+    LLVMValueRef handed = scratch_alloca(LLVMInt1TypeInContext(ctx), "mth_handed");
+    LLVMBuildStore(builder, LLVMConstInt(LLVMInt1TypeInContext(ctx), 0, 0), handed);
+    TypedValue got = runtime_owner_split(obj, [&]() -> TypedValue {
         return member_call_values(obj, method, vals);
     }, [&]() -> TypedValue {
-        return udt_call_runtime(obj, method, vals);
+        TypedValue r = udt_call_runtime(obj, method, vals);
+        if (r.fresh_native) LLVMBuildStore(builder, r.fresh_native, handed);
+        return r;
     }, to_vm);
+    got.fresh_native = LLVMBuildLoad2(builder, LLVMInt1TypeInContext(ctx), handed, "mth_handed_v");
+    return got;
 }
 
 // Calls a method of a runtime object with arguments evaluated already.
@@ -30159,6 +30676,42 @@ LLVMCodegen::TypedValue LLVMCodegen::udt_call_instance(LLVMValueRef this_ptr, co
     if (kind == -1) return { LLVMConstInt(i64_type, 0, 0), JD_TAG_I64 };
     if (kind == JD_TAG_RUNTIME) return got;
     if (jd_is_f64_tag(kind)) return { pun_i64_to_f64(got.val), kind };
+    if (kind == JD_TAG_STR && !std::getenv("JDB_NO_STROWN")) {
+        bool any_fresh = false, all_fresh = true;
+        for (auto& [tn, flds] : udt_types) {
+            std::string full = tn + "." + upper;
+            auto fit = user_functions.find(full);
+            if (fit == user_functions.end() || fit->second.param_tags.size() != vals.size() + 1)
+                continue;
+            if (fresh_string_funcs.count(full)) any_fresh = true;
+            else all_fresh = false;
+        }
+        if (any_fresh) {
+            // The text is the caller's own: a method that made it handed it
+            // over, the answer of any other TYPE's method is copied.
+            LLVMValueRef p = LLVMBuildIntToPtr(builder, got.val, i8_ptr_type, "mth_ptr");
+            if (!all_fresh) {
+                LLVMBasicBlockRef bb_here = LLVMGetInsertBlock(builder);
+                LLVMBasicBlockRef bb_copy = LLVMAppendBasicBlock(current_fn, "mth.copy");
+                LLVMBasicBlockRef bb_done = LLVMAppendBasicBlock(current_fn, "mth.owned");
+                LLVMBuildCondBr(builder, got.fresh_native, bb_done, bb_copy);
+                LLVMPositionBuilderAtEnd(builder, bb_copy);
+                auto& own = runtime_funcs["__str_own"];
+                LLVMValueRef cp = LLVMBuildCall2(builder, own.fn_type, own.fn, &p, 1, "mth_copy");
+                LLVMBasicBlockRef bb_copy_end = LLVMGetInsertBlock(builder);
+                LLVMBuildBr(builder, bb_done);
+                LLVMPositionBuilderAtEnd(builder, bb_done);
+                LLVMValueRef phi = LLVMBuildPhi(builder, i8_ptr_type, "mth_text");
+                LLVMValueRef iv[] = { p, cp };
+                LLVMBasicBlockRef ib[] = { bb_here, bb_copy_end };
+                LLVMAddIncoming(phi, iv, ib, 2);
+                p = phi;
+            }
+            TypedValue out{ p, JD_TAG_STR };
+            out.owned = true;
+            return out;
+        }
+    }
     if (param_slot_type(kind) == i8_ptr_type)
         return { LLVMBuildIntToPtr(builder, got.val, i8_ptr_type, "mth_ptr"), kind };
     return { got.val, kind };
@@ -30235,6 +30788,8 @@ LLVMCodegen::TypedValue LLVMCodegen::udt_call_runtime(const TypedValue& obj, con
         rtags.push_back(t);
         LLVMValueRef owned = no_text;
         if (fi.return_tag == JD_TAG_RUNTIME && r.fresh_native) owned = r.fresh_native;
+        if (fi.return_tag == JD_TAG_STR && fresh_string_funcs.count(cand_names[c]))
+            owned = LLVMConstInt(LLVMInt1TypeInContext(ctx), 1, 0);
         rowned.push_back(owned);
         from.push_back(LLVMGetInsertBlock(builder));
         LLVMBuildBr(builder, bb_join);
@@ -30581,6 +31136,212 @@ bool LLVMCodegen::writes_owned_local(const std::string& var_name) {
     for (size_t i = scopes.size(); i-- > 1; )
         if (scopes[i].vars.count(var_name)) return true;
     return false;
+}
+
+// Notes the kind every slot of the scope's variables holds now. A slot seen
+// with two kinds (a name declared again with another type, a slot reused)
+// is left out of the counts, so a number is never counted as a text. A slot
+// declared as a number that then takes runtime-tagged values is a tagged
+// pair: its tag slot starts out as no text.
+void LLVMCodegen::collect_text_slots(const Scope& scope) {
+    if (!text_rc_compile) return;
+    auto note = [&](LLVMValueRef slot, int kind) {
+        auto [it, fresh] = text_slot_kind.emplace(slot, kind);
+        if (fresh || it->second == kind) return;
+        it->second = (it->second == TEXT_SLOT_OTHER && kind == TEXT_SLOT_TAGGED) ? TEXT_SLOT_TAGGED : TEXT_SLOT_MIXED;
+    };
+    for (auto& [name, vi] : scope.vars) {
+        if (!vi.alloca_val) continue;
+        if (!LLVMIsAAllocaInst(vi.alloca_val) && !LLVMIsAGlobalVariable(vi.alloca_val)) continue;
+        if (vi.tag == JD_TAG_RUNTIME && vi.runtime_tag_alloca) {
+            note(vi.alloca_val, TEXT_SLOT_TAGGED);
+            note(vi.runtime_tag_alloca, TEXT_SLOT_TAG);
+            tag_slot_of[vi.alloca_val] = vi.runtime_tag_alloca;
+        } else {
+            note(vi.alloca_val, vi.tag == JD_TAG_STR ? TEXT_SLOT_STR : TEXT_SLOT_OTHER);
+        }
+    }
+}
+
+void LLVMCodegen::collect_all_text_slots() {
+    if (!text_rc_compile) return;
+    for (auto& sc : scopes) collect_text_slots(sc);
+}
+
+// Under JDB_TEXT_RC at compile time, every store into a text slot calls
+// __text_slot_store with the new and the old bits, a local text slot starts
+// out empty, and each return lets go of the function's local text slots.
+void LLVMCodegen::instrument_text_slots() {
+    if (!text_rc_compile) return;
+    size_t mixed = 0;
+    for (auto& [slot, kind] : text_slot_kind) {
+        if (kind == TEXT_SLOT_MIXED) {
+            mixed++;
+            if (std::getenv("JDB_TEXT_RC_DEBUG")) fprintf(stderr, "  left out (two kinds): %s\n", LLVMGetValueName(slot));
+            continue;
+        }
+        if (kind == TEXT_SLOT_STR && text_slots.insert(slot).second) text_slot_list.push_back(slot);
+        if (kind != TEXT_SLOT_TAGGED) continue;
+        LLVMValueRef tag = tag_slot_of[slot];
+        auto tk = text_slot_kind.find(tag);
+        if (tk == text_slot_kind.end() || tk->second != TEXT_SLOT_TAG) {
+            mixed++;
+            if (std::getenv("JDB_TEXT_RC_DEBUG")) fprintf(stderr, "  left out (tag slot): %s\n", LLVMGetValueName(slot));
+            continue;
+        }
+        std::pair<LLVMValueRef, LLVMValueRef> p{ slot, tag };
+        tagged_text_pairs[slot] = p;
+        tagged_text_pairs[tag] = p;
+    }
+    if (std::getenv("JDB_TEXT_RC_DEBUG"))
+        fprintf(stderr, "text slots %zu, tagged %zu, left out %zu\n", text_slot_list.size(),
+                tagged_text_pairs.size() / 2, mixed);
+    if (text_slot_list.empty() && tagged_text_pairs.empty()) return;
+    auto& st = runtime_funcs["__text_slot_store"];
+    auto& lv = runtime_funcs["__text_slot_leave"];
+    auto& stt = runtime_funcs["__text_slot_store_tagged"];
+    auto& lvt = runtime_funcs["__text_slot_leave_tagged"];
+    // A runtime-tagged slot: the value and the tag written one after the
+    // other in a block are one store, seen with both halves before the
+    // first and both after the second; a half written alone is a store of
+    // its own, the other half holding what it held.
+    struct TaggedStore { LLVMValueRef first, last; std::pair<LLVMValueRef, LLVMValueRef> pair; };
+    std::vector<TaggedStore> tagged;
+    std::unordered_map<LLVMValueRef, std::vector<std::pair<LLVMValueRef, LLVMValueRef>>> tagged_locals_of;
+    auto as_bits = [&](LLVMValueRef v) -> LLVMValueRef {
+        LLVMTypeRef t = LLVMTypeOf(v);
+        switch (LLVMGetTypeKind(t)) {
+            case LLVMPointerTypeKind: return LLVMBuildPtrToInt(builder, v, i64_type, "ts_bits");
+            case LLVMIntegerTypeKind:
+                return LLVMGetIntTypeWidth(t) == 64 ? v : nullptr;
+            case LLVMDoubleTypeKind: return LLVMBuildBitCast(builder, v, i64_type, "ts_bits");
+            default: return nullptr;
+        }
+    };
+    // A counted slot moves to the start of its entry block, ahead of every
+    // store, so its old value can be read before each one and it can start
+    // out empty.
+    {
+        std::vector<LLVMValueRef> late;
+        for (LLVMValueRef fn = LLVMGetFirstFunction(module); fn; fn = LLVMGetNextFunction(fn)) {
+            LLVMBasicBlockRef entry = LLVMGetFirstBasicBlock(fn);
+            if (!entry) continue;
+            for (LLVMBasicBlockRef bb = entry; bb; bb = LLVMGetNextBasicBlock(bb))
+                for (LLVMValueRef in = LLVMGetFirstInstruction(bb); in; in = LLVMGetNextInstruction(in))
+                    if (LLVMIsAAllocaInst(in) && (text_slots.count(in) || tagged_text_pairs.count(in)))
+                        late.push_back(in);
+        }
+        for (LLVMValueRef a : late) {
+            LLVMBasicBlockRef entry = LLVMGetEntryBasicBlock(LLVMGetBasicBlockParent(LLVMGetInstructionParent(a)));
+            LLVMInstructionRemoveFromParent(a);
+            LLVMPositionBuilderBefore(builder, LLVMGetFirstInstruction(entry));
+            LLVMInsertIntoBuilder(builder, a);
+        }
+    }
+    std::vector<LLVMValueRef> stores;
+    std::unordered_map<LLVMValueRef, std::vector<LLVMValueRef>> locals_of;
+    std::vector<LLVMValueRef> rets;
+    for (LLVMValueRef fn = LLVMGetFirstFunction(module); fn; fn = LLVMGetNextFunction(fn)) {
+        for (LLVMBasicBlockRef bb = LLVMGetFirstBasicBlock(fn); bb; bb = LLVMGetNextBasicBlock(bb)) {
+            std::unordered_set<LLVMValueRef> joined;
+            for (LLVMValueRef in = LLVMGetFirstInstruction(bb); in; in = LLVMGetNextInstruction(in)) {
+                if (LLVMIsAStoreInst(in) && text_slots.count(LLVMGetOperand(in, 1))) stores.push_back(in);
+                else if (LLVMIsAStoreInst(in) && tagged_text_pairs.count(LLVMGetOperand(in, 1))) {
+                    if (joined.count(in)) continue;
+                    LLVMValueRef half = LLVMGetOperand(in, 1);
+                    auto pair = tagged_text_pairs[half];
+                    LLVMValueRef other = half == pair.first ? pair.second : pair.first;
+                    LLVMValueRef last = in;
+                    for (LLVMValueRef n = LLVMGetNextInstruction(in); n; n = LLVMGetNextInstruction(n)) {
+                        if (!LLVMIsAStoreInst(n)) continue;
+                        LLVMValueRef to = LLVMGetOperand(n, 1);
+                        if (to == half) break;
+                        if (to == other) { last = n; joined.insert(n); break; }
+                    }
+                    tagged.push_back({ in, last, pair });
+                }
+                else if (LLVMIsAReturnInst(in)) rets.push_back(in);
+                else if (LLVMIsAAllocaInst(in) && bb == LLVMGetEntryBasicBlock(fn)) {
+                    if (text_slots.count(in)) locals_of[fn].push_back(in);
+                    auto pit = tagged_text_pairs.find(in);
+                    if (pit != tagged_text_pairs.end() && pit->second.first == in &&
+                        LLVMIsAAllocaInst(pit->second.second) &&
+                        LLVMGetInstructionParent(pit->second.second) == bb)
+                        tagged_locals_of[fn].push_back(pit->second);
+                }
+            }
+        }
+    }
+    // A slot made in the middle of a function may not reach the place where
+    // the old value is read; such a pair stays out of the counts.
+    auto reaches = [](LLVMValueRef slot, LLVMValueRef at) {
+        if (LLVMIsAGlobalVariable(slot)) return true;
+        LLVMBasicBlockRef bb = LLVMGetInstructionParent(slot);
+        if (bb != LLVMGetEntryBasicBlock(LLVMGetBasicBlockParent(bb))) return false;
+        if (LLVMGetInstructionParent(at) != bb) return true;
+        for (LLVMValueRef in = LLVMGetNextInstruction(slot); in; in = LLVMGetNextInstruction(in))
+            if (in == at) return true;
+        return false;
+    };
+    size_t unreached = 0;
+    for (auto& t : tagged) {
+        if (!reaches(t.pair.first, t.first) || !reaches(t.pair.second, t.first)) {
+            unreached++;
+            if (std::getenv("JDB_TEXT_RC_DEBUG")) fprintf(stderr, "  out of reach: %s\n", LLVMGetValueName(t.pair.first));
+            continue;
+        }
+        LLVMPositionBuilderBefore(builder, t.first);
+        LLVMValueRef ov = LLVMBuildLoad2(builder, i64_type, t.pair.first, "tst_oldv");
+        LLVMValueRef ot = LLVMBuildLoad2(builder, i32_type, t.pair.second, "tst_oldt");
+        LLVMPositionBuilderBefore(builder, LLVMGetNextInstruction(t.last));
+        LLVMValueRef nv = LLVMBuildLoad2(builder, i64_type, t.pair.first, "tst_newv");
+        LLVMValueRef nt = LLVMBuildLoad2(builder, i32_type, t.pair.second, "tst_newt");
+        LLVMValueRef a[] = { nv, nt, ov, ot };
+        LLVMBuildCall2(builder, stt.fn_type, stt.fn, a, 4, "");
+    }
+    if (std::getenv("JDB_TEXT_RC_DEBUG")) fprintf(stderr, "tagged stores %zu, out of reach %zu\n", tagged.size(), unreached);
+    for (auto& [fn, pairs] : tagged_locals_of) {
+        for (auto& p : pairs) {
+            LLVMPositionBuilderBefore(builder, LLVMGetNextInstruction(p.first));
+            LLVMBuildStore(builder, LLVMConstNull(i64_type), p.first);
+            LLVMPositionBuilderBefore(builder, LLVMGetNextInstruction(p.second));
+            LLVMBuildStore(builder, LLVMConstInt(i32_type, JD_TAG_NONE, 0), p.second);
+        }
+    }
+    for (LLVMValueRef r : rets) {
+        auto it = tagged_locals_of.find(LLVMGetBasicBlockParent(LLVMGetInstructionParent(r)));
+        if (it == tagged_locals_of.end()) continue;
+        LLVMPositionBuilderBefore(builder, r);
+        for (auto& p : it->second) {
+            LLVMValueRef a[] = { LLVMBuildLoad2(builder, i64_type, p.first, "tsl_v"),
+                                 LLVMBuildLoad2(builder, i32_type, p.second, "tsl_t") };
+            LLVMBuildCall2(builder, lvt.fn_type, lvt.fn, a, 2, "");
+        }
+    }
+    for (LLVMValueRef s : stores) {
+        LLVMPositionBuilderBefore(builder, s);
+        LLVMValueRef nv = as_bits(LLVMGetOperand(s, 0));
+        if (!nv) continue;
+        LLVMValueRef old = LLVMBuildLoad2(builder, i64_type, LLVMGetOperand(s, 1), "ts_old");
+        LLVMValueRef a[] = { nv, old };
+        LLVMBuildCall2(builder, st.fn_type, st.fn, a, 2, "");
+    }
+    for (auto& [fn, slots] : locals_of) {
+        for (LLVMValueRef slot : slots) {
+            LLVMPositionBuilderBefore(builder, LLVMGetNextInstruction(slot));
+            LLVMBuildStore(builder, LLVMConstNull(i64_type), slot);
+        }
+    }
+    for (LLVMValueRef r : rets) {
+        auto it = locals_of.find(LLVMGetBasicBlockParent(LLVMGetInstructionParent(r)));
+        if (it == locals_of.end()) continue;
+        LLVMPositionBuilderBefore(builder, r);
+        for (LLVMValueRef slot : it->second) {
+            LLVMValueRef old = LLVMBuildLoad2(builder, i64_type, slot, "ts_leave");
+            LLVMValueRef a[] = { old };
+            LLVMBuildCall2(builder, lv.fn_type, lv.fn, a, 1, "");
+        }
+    }
 }
 
 void LLVMCodegen::adopt_runtime_text(const std::string& var_name, TypedValue& rhs) {
@@ -31549,6 +32310,21 @@ void LLVMCodegen::scan_child_owners(const std::vector<StmtPtr>& program) {
         if (!banned.count(c)) child_owner_vars.insert(c);
 }
 
+bool LLVMCodegen::member_adopts(const Expr* value) {
+    if (!rc_on || !value) return false;
+    switch (value->kind) {
+    case ExprKind::ARRAY_LITERAL: case ExprKind::MAP_LITERAL: case ExprKind::CALL:
+    case ExprKind::BINARY: case ExprKind::UNARY:
+        return true;
+    case ExprKind::VARIABLE: {
+        VarInfo* vi = lookup_var(value->str_val);
+        return vi && rc_tag(vi->tag) && expr_udt_type(*value).empty();
+    }
+    default:
+        return false;
+    }
+}
+
 // Whether a cell of var's container counts the value written into it. A
 // literal, a call and an operator answer something the cell is the first
 // holder of; a variable's slot counts what it holds, so the cell joins it. A
@@ -31968,12 +32744,13 @@ bool LLVMCodegen::returns_through_finally(const Stmt& fn) {
 void LLVMCodegen::scan_fresh_string_funcs(const std::vector<StmtPtr>& program) {
     if (std::getenv("JDB_NO_STROWN")) return;
     std::vector<const Stmt*> fns;
+    std::unordered_set<const Stmt*> methods;
     for (auto& stmt : program) {
         if (!stmt) continue;
         if (stmt->kind == StmtKind::FUNCTION) fns.push_back(stmt.get());
         if (stmt->kind == StmtKind::TYPE_DECL)
             for (auto& m : stmt->body)
-                if (m && m->kind == StmtKind::FUNCTION) fns.push_back(m.get());
+                if (m && m->kind == StmtKind::FUNCTION) { fns.push_back(m.get()); methods.insert(m.get()); }
     }
 
     // What a RETURN may hand back: a concatenation or a number (both
@@ -31988,6 +32765,34 @@ void LLVMCodegen::scan_fresh_string_funcs(const std::vector<StmtPtr>& program) {
             return owned.count(e.str_val) > 0 || string_param(fn, e.str_val);
         if (e.kind == ExprKind::CALL) {
             if (expr_yields_fresh_string(e)) return true;
+            // A method that hands its text over, called on THIS or on a
+            // parameter declared AS a TYPE.
+            std::string obj_name, callee;
+            if (e.func_name == "__METHOD__" && e.left && e.left->kind == ExprKind::MEMBER_ACCESS &&
+                e.left->left && e.left->left->kind == ExprKind::VARIABLE) {
+                obj_name = e.left->left->str_val;
+                callee = e.left->str_val;
+            } else if (size_t d = e.func_name.find('.');
+                       d != std::string::npos && e.func_name.find('.', d + 1) == std::string::npos) {
+                obj_name = e.func_name.substr(0, d);
+                callee = e.func_name.substr(d + 1);
+            }
+            std::string obj_type;
+            size_t own_dot = fn.func_name.rfind('.');
+            if (!callee.empty() && upper_name(obj_name) == "THIS" && methods.count(&fn) &&
+                own_dot != std::string::npos)
+                obj_type = fn.func_name.substr(0, own_dot);
+            else if (!callee.empty())
+                for (auto& p : fn.params())
+                    if (upper_name(p.name) == upper_name(obj_name) && !p.type_name.empty() &&
+                        udt_types.count(p.type_name))
+                        obj_type = p.type_name;
+            if (!obj_type.empty()) {
+                std::string full = obj_type + "." + upper_name(callee);
+                auto mit = user_functions.find(full);
+                return mit != user_functions.end() && mit->second.return_tag == JD_TAG_STR &&
+                       fresh_string_funcs.count(full) > 0;
+            }
             // A FUNC that hands its text answer over (own_dyn_text_answer).
             auto cit = user_functions.find(e.func_name);
             if (cit == user_functions.end()) cit = user_functions.find(upper_name(e.func_name));
@@ -32032,7 +32837,7 @@ void LLVMCodegen::scan_fresh_string_funcs(const std::vector<StmtPtr>& program) {
                 if (s.kind == StmtKind::RETURN && waits && s.expr) saw_wait = true;
                 // `a ?? b` with a side that calls a FUNC or a builtin making its
                 // text answers that text or one it lent, which only the running
-                // program knows. A method is left out: its callers keep its answer.
+                // program knows. A dotted name (a method, a module FUNC) is left out.
                 auto made_call = [&](const ExprPtr& side) {
                     return side && side->kind == ExprKind::CALL && fresh_expr(*fn, *side, *owned);
                 };
@@ -32451,7 +33256,7 @@ LLVMValueRef LLVMCodegen::runtime_into_date(TypedValue tv) {
     return phi;
 }
 
-LLVMValueRef LLVMCodegen::coerce_to(TypedValue tv, LLVMTypeRef target) {
+LLVMValueRef LLVMCodegen::coerce_to(TypedValue tv, LLVMTypeRef target, PtrParam kind) {
     // Runtime-tagged value (tag 7): branch on runtime tag to pick the
     // right conversion. Three cases matter:
     //   STR (2)        - pun i64 back to char* (or VAL→f64)
@@ -32563,8 +33368,21 @@ LLVMValueRef LLVMCodegen::coerce_to(TypedValue tv, LLVMTypeRef target) {
             LLVMBuildBr(builder, bb_merge);
             LLVMBasicBlockRef bb_vmh_end = LLVMGetInsertBlock(builder);
 
-            // A function reference renders as the name of its function.
+            // NONE handed to a pointer is the empty value of the kind the
+            // pointer takes: a text slot never holds NONE.
             LLVMPositionBuilderAtEnd(builder, bb_other);
+            LLVMValueRef is_none_s = LLVMBuildICmp(builder, LLVMIntEQ, tv.runtime_tag,
+                LLVMConstInt(i32_type, JD_TAG_NONE, 0), "str_isnone");
+            LLVMBasicBlockRef bb_none_s = LLVMAppendBasicBlock(current_fn, "dyn.none");
+            LLVMBasicBlockRef bb_some_s = LLVMAppendBasicBlock(current_fn, "dyn.some");
+            LLVMBuildCondBr(builder, is_none_s, bb_none_s, bb_some_s);
+            LLVMPositionBuilderAtEnd(builder, bb_none_s);
+            LLVMValueRef none_s = none_pointer_arg(kind);
+            LLVMBuildBr(builder, bb_merge);
+            LLVMBasicBlockRef bb_none_s_end = LLVMGetInsertBlock(builder);
+
+            // A function reference renders as the name of its function.
+            LLVMPositionBuilderAtEnd(builder, bb_some_s);
             LLVMValueRef fref_s = nullptr;
             LLVMBasicBlockRef bb_fref_end = nullptr;
             if (auto* ftext = get_runtime_func("__funcref_text")) {
@@ -32634,10 +33452,10 @@ LLVMValueRef LLVMCodegen::coerce_to(TypedValue tv, LLVMTypeRef target) {
 
             LLVMPositionBuilderAtEnd(builder, bb_merge);
             LLVMValueRef phi = LLVMBuildPhi(builder, i8_ptr_type, "dyn_str");
-            LLVMValueRef vals[] = { sptr, arr_s, vmh_s, fstr, fref_s };
-            LLVMBasicBlockRef bbs[] = { bb_str_end, bb_arr_end, bb_vmh_end, bb_other_end,
-                                        bb_fref_end };
-            LLVMAddIncoming(phi, vals, bbs, fref_s ? 5 : 4);
+            LLVMValueRef vals[] = { sptr, arr_s, vmh_s, none_s, fstr, fref_s };
+            LLVMBasicBlockRef bbs[] = { bb_str_end, bb_arr_end, bb_vmh_end, bb_none_s_end,
+                                        bb_other_end, bb_fref_end };
+            LLVMAddIncoming(phi, vals, bbs, fref_s ? 6 : 5);
             return phi;
         }
         if (target == i64_type) {
@@ -32952,13 +33770,14 @@ LLVMValueRef LLVMCodegen::emit_reduce_by_kind(const std::string& upper, const Ty
         i64_type, "red_truth64");
 }
 
-LLVMValueRef LLVMCodegen::runtime_ptr_arg(TypedValue tv, LLVMValueRef* fresh_arr, LLVMValueRef* fresh_str) {
+LLVMValueRef LLVMCodegen::runtime_ptr_arg(TypedValue tv, LLVMValueRef* fresh_arr, LLVMValueRef* fresh_str,
+                                          PtrParam ptr_kind) {
     auto* conv = get_runtime_func("__jdrt_handle_to_hof_array");
     auto* vts = get_runtime_func("__jdrt_val_to_str");
     auto* vk = get_runtime_func("__jdrt_val_kind");
     if (fresh_arr) *fresh_arr = nullptr;
     if (fresh_str) *fresh_str = nullptr;
-    if (!conv || !vts || !vk) return coerce_to(tv, i8_ptr_type);
+    if (!conv || !vts || !vk) return coerce_to(tv, i8_ptr_type, ptr_kind);
     LLVMValueRef is_vmh = LLVMBuildICmp(builder, LLVMIntEQ, tv.runtime_tag,
         LLVMConstInt(i32_type, JD_TAG_VM_HANDLE, 0), "rpa_isvmh");
     LLVMBasicBlockRef bb_vm = LLVMAppendBasicBlockInContext(ctx, current_fn, "rpa.vm");
@@ -32990,7 +33809,7 @@ LLVMValueRef LLVMCodegen::runtime_ptr_arg(TypedValue tv, LLVMValueRef* fresh_arr
     LLVMBuildBr(builder, bb_join);
 
     LLVMPositionBuilderAtEnd(builder, bb_nat);
-    LLVMValueRef as_nat = coerce_to(tv, i8_ptr_type);
+    LLVMValueRef as_nat = coerce_to(tv, i8_ptr_type, ptr_kind);
     LLVMBasicBlockRef bb_nat_end = LLVMGetInsertBlock(builder);
     LLVMBuildBr(builder, bb_join);
 
@@ -33159,8 +33978,10 @@ LLVMCodegen::TypedValue LLVMCodegen::coerce_to_tag(TypedValue tv, int target_tag
     // A date wants the f64 conversion and then says it is a date.
     if (jd_is_f64_tag(target_tag)) return { coerce_to(tv, f64_type), target_tag };
     if (target_tag == JD_TAG_I64) return { coerce_to(tv, i64_type), JD_TAG_I64 };
-    if (target_tag == JD_TAG_STR || target_tag == JD_TAG_ARR || target_tag == JD_TAG_NATIVE_MAP)
-        return { coerce_to(tv, i8_ptr_type), target_tag };
+    if (target_tag == JD_TAG_STR)
+        return { coerce_to(tv, i8_ptr_type, PtrParam::Text), target_tag };
+    if (target_tag == JD_TAG_ARR || target_tag == JD_TAG_NATIVE_MAP)
+        return { coerce_to(tv, i8_ptr_type, PtrParam::Other), target_tag };
     return tv;
 }
 

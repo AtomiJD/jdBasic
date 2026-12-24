@@ -1,0 +1,183 @@
+' IMPORT helper of test_1794_bare_return_zero.jdb: module FUNCs of every
+' declared kind that leave through a bare RETURN or EXITFUNC.
+EXPORT MODULE TEST_1794_BARE_MOD
+
+EXPORT TYPE Box
+    n AS INTEGER
+    SUB INIT()
+        THIS.n = 5
+    ENDSUB
+ENDTYPE
+
+EXPORT FUNC MIfInt(k AS INTEGER) AS INTEGER
+    IF k = 1 THEN
+        RETURN 7
+    ENDIF
+    RETURN
+ENDFUNC
+EXPORT FUNC MXSwInt(k AS INTEGER) AS INTEGER
+    SWITCH k
+        CASE 1
+            RETURN 7
+        CASE 2
+            EXITFUNC
+    ENDSWITCH
+    RETURN 7
+ENDFUNC
+EXPORT FUNC MOnlyInt(k AS INTEGER) AS INTEGER
+    IF k = 2 THEN
+        RETURN
+    ENDIF
+    EXITFUNC
+ENDFUNC
+EXPORT FUNC MIfDbl(k AS INTEGER) AS DOUBLE
+    IF k = 1 THEN
+        RETURN 2.5
+    ENDIF
+    RETURN
+ENDFUNC
+EXPORT FUNC MXSwDbl(k AS INTEGER) AS DOUBLE
+    SWITCH k
+        CASE 1
+            RETURN 2.5
+        CASE 2
+            EXITFUNC
+    ENDSWITCH
+    RETURN 2.5
+ENDFUNC
+EXPORT FUNC MOnlyDbl(k AS INTEGER) AS DOUBLE
+    IF k = 2 THEN
+        RETURN
+    ENDIF
+    EXITFUNC
+ENDFUNC
+EXPORT FUNC MIfFlag(k AS INTEGER) AS BOOLEAN
+    IF k = 1 THEN
+        RETURN TRUE
+    ENDIF
+    RETURN
+ENDFUNC
+EXPORT FUNC MXSwFlag(k AS INTEGER) AS BOOLEAN
+    SWITCH k
+        CASE 1
+            RETURN TRUE
+        CASE 2
+            EXITFUNC
+    ENDSWITCH
+    RETURN TRUE
+ENDFUNC
+EXPORT FUNC MOnlyFlag(k AS INTEGER) AS BOOLEAN
+    IF k = 2 THEN
+        RETURN
+    ENDIF
+    EXITFUNC
+ENDFUNC
+EXPORT FUNC MIfTxt(k AS INTEGER) AS STRING
+    IF k = 1 THEN
+        RETURN "s"
+    ENDIF
+    RETURN
+ENDFUNC
+EXPORT FUNC MXSwTxt(k AS INTEGER) AS STRING
+    SWITCH k
+        CASE 1
+            RETURN "s"
+        CASE 2
+            EXITFUNC
+    ENDSWITCH
+    RETURN "s"
+ENDFUNC
+EXPORT FUNC MOnlyTxt(k AS INTEGER) AS STRING
+    IF k = 2 THEN
+        RETURN
+    ENDIF
+    EXITFUNC
+ENDFUNC
+EXPORT FUNC MIfDt(k AS INTEGER) AS DATE
+    IF k = 1 THEN
+        RETURN CVDATE("2024-01-15")
+    ENDIF
+    RETURN
+ENDFUNC
+EXPORT FUNC MXSwDt(k AS INTEGER) AS DATE
+    SWITCH k
+        CASE 1
+            RETURN CVDATE("2024-01-15")
+        CASE 2
+            EXITFUNC
+    ENDSWITCH
+    RETURN CVDATE("2024-01-15")
+ENDFUNC
+EXPORT FUNC MOnlyDt(k AS INTEGER) AS DATE
+    IF k = 2 THEN
+        RETURN
+    ENDIF
+    EXITFUNC
+ENDFUNC
+EXPORT FUNC MIfArr(k AS INTEGER) AS ARRAY
+    IF k = 1 THEN
+        RETURN [1, 2]
+    ENDIF
+    RETURN
+ENDFUNC
+EXPORT FUNC MXSwArr(k AS INTEGER) AS ARRAY
+    SWITCH k
+        CASE 1
+            RETURN [1, 2]
+        CASE 2
+            EXITFUNC
+    ENDSWITCH
+    RETURN [1, 2]
+ENDFUNC
+EXPORT FUNC MOnlyArr(k AS INTEGER) AS ARRAY
+    IF k = 2 THEN
+        RETURN
+    ENDIF
+    EXITFUNC
+ENDFUNC
+EXPORT FUNC MIfMap(k AS INTEGER) AS MAP
+    IF k = 1 THEN
+        RETURN {"a": 1}
+    ENDIF
+    RETURN
+ENDFUNC
+EXPORT FUNC MXSwMap(k AS INTEGER) AS MAP
+    SWITCH k
+        CASE 1
+            RETURN {"a": 1}
+        CASE 2
+            EXITFUNC
+    ENDSWITCH
+    RETURN {"a": 1}
+ENDFUNC
+EXPORT FUNC MOnlyMap(k AS INTEGER) AS MAP
+    IF k = 2 THEN
+        RETURN
+    ENDIF
+    EXITFUNC
+ENDFUNC
+EXPORT FUNC MIfObj(k AS INTEGER) AS Box
+    DIM q AS Box
+    q.n = 9
+    IF k = 1 THEN
+        RETURN q
+    ENDIF
+    RETURN
+ENDFUNC
+EXPORT FUNC MXSwObj(k AS INTEGER) AS Box
+    DIM q AS Box
+    q.n = 9
+    SWITCH k
+        CASE 1
+            RETURN q
+        CASE 2
+            EXITFUNC
+    ENDSWITCH
+    RETURN q
+ENDFUNC
+EXPORT FUNC MOnlyObj(k AS INTEGER) AS Box
+    IF k = 2 THEN
+        RETURN
+    ENDIF
+    EXITFUNC
+ENDFUNC

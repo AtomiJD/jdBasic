@@ -75,6 +75,7 @@ extern "C" int32_t jdrt_val_num_tag(void* rt, int64_t handle);
 extern "C" const char* jdrt_val_to_str(void* rt, int64_t handle);
 extern "C" void jdrt_str_free(char* s);
 extern "C" void* jdrt_handle_to_hof_array(void* rt, int64_t h);
+extern "C" void* jdrt_handle_to_container(void* rt, int64_t h, int32_t mode);
 extern "C" void jdrt_free_hof_array(void* rt, void* p);
 static inline double keep_vm_handle(double val, int32_t tag) {
     if (tag != JD_TAG_VM_HANDLE || !g_jdrt_handle) return val;
@@ -742,12 +743,15 @@ static char* text_out(const std::string& s) {
 // behaviour of never freeing, so a pointer this file did not allocate can
 // never reach jdb_str_drop.
 
+static void trc_forget_dropped(const char* s);
+
 char* jdb_str_own(const char* s) {
     return jdb_str_dup_binary(s);
 }
 
 void jdb_str_drop(char* s) {
     if (!s) return;
+    trc_forget_dropped(s);
     jdrt_forget_binary(s);
     free(s);
 }
@@ -1049,6 +1053,10 @@ struct NumView {
 static void rc_drop_popped_text(const void* arr, const char* s);
 // A string cell about to be written over, in an array that owns its texts.
 static void rc_drop_cell_text(JdbArray* arr, int64_t idx);
+static bool trc_on();
+static char* trc_into_cell(const char* s, bool handed);
+static bool trc_release(const char* s);
+static void trc_retain_cells(JdbArray* a);
 
 int32_t jdb_array_classify_elem(JdbArray* arr, double d);
 struct JdbMap;
@@ -1376,8 +1384,20 @@ void jdb_array_set(JdbArray* arr, int64_t idx, double val) {
     jdb_err_set(msg.c_str(), 13);
 }
 
-// One line from standard input for INPUT, without its line ending.
+// On a thread of an ASYNC FUNC, the error of a statement that belongs to the
+// program's thread; NULL on the program's thread (vm_bridge.cpp).
+#ifdef _WIN32
+__declspec(dllimport)
+#endif
+const char* jdrt_task_refusal(const char* name);
+
+// One line from standard input for INPUT, without its line ending. stdin
+// belongs to the program's thread: in an ASYNC FUNC INPUT raises instead.
 char* jdb_input_line(void) {
+    if (const char* refusal = jdrt_task_refusal("INPUT")) {
+        jdb_err_set(refusal, 1);
+        return _strdup("");
+    }
     fflush(stdout);
     char buf[4096];
     if (!fgets(buf, sizeof buf, stdin)) return _strdup("");
@@ -2098,7 +2118,11 @@ static void array_set_tagged(JdbArray* arr, int64_t idx, double val, int32_t tag
     if (rc_holds_rows(arr)) rc_implicit_overwrite(arr, idx);
     // Off the owner thread the counts are not read and no cell text is
     // freed, so the cell keeps the pointer it is handed there.
-    if (tag == JD_TAG_STR && !handed && rc_on_owner() && rc_owns_texts((uintptr_t)arr)) {
+    if (tag == JD_TAG_STR && trc_on()) {
+        union { double d; int64_t i; } u; u.d = val;
+        u.i = (int64_t)(intptr_t)trc_into_cell((const char*)(intptr_t)u.i, handed);
+        val = u.d;
+    } else if (tag == JD_TAG_STR && !handed && rc_on_owner() && rc_owns_texts((uintptr_t)arr)) {
         union { double d; int64_t i; } u; u.d = val;
         u.i = (int64_t)(intptr_t)jdb_str_dup_binary((const char*)(intptr_t)u.i);
         val = u.d;
@@ -2254,7 +2278,10 @@ static void tagged_arr_put(int64_t base, int32_t base_tag, int64_t idx, int64_t 
         // or one text written to several cells, and no cell may share them.
         // Off the owner thread the counts are not read: the copy is made
         // either way, so it may leak but is never freed twice.
-        if (tag == JD_TAG_STR && (scatter || !rc_on_owner() || rc_owns_texts((uintptr_t)arr))) {
+        if (tag == JD_TAG_STR && trc_on()) {
+            char* t = trc_into_cell((const char*)(intptr_t)bits, false);
+            memcpy(&d, &t, sizeof d);
+        } else if (tag == JD_TAG_STR && (scatter || !rc_on_owner() || rc_owns_texts((uintptr_t)arr))) {
             char* copy = jdb_str_dup_binary((const char*)(intptr_t)bits);
             memcpy(&d, &copy, sizeof d);
         }
@@ -5272,6 +5299,230 @@ static bool rc_poison() {
     return on == 1;
 }
 
+
+// ── Text counts (programs compiled with JDB_TEXT_RC) ─────────────────────────────
+//
+// A text written into an array cell through the runtime's cell setters is
+// entered here with the number of cells that hold it; the cell lets go of
+// it when it is written over, popped or freed with its array, and the text
+// goes at zero. The cell's tag has said STR before this table is asked: it
+// only counts, and a text it does not know is left as before. The entries
+// are RcEntry like the containers', in a table of their own, so a lookup of
+// a container never meets a text.
+struct TrcTable {
+    RcEntry* slots = nullptr;
+    size_t cap = 0, used = 0, live = 0;
+};
+static TrcTable g_trc;
+static uint64_t g_trc_entered = 0, g_trc_freed = 0, g_trc_foreign = 0;
+
+static void trc_debug_stats() {
+    fprintf(stderr, "TEXTRC live=%zu entered=%llu freed=%llu foreign_drops=%llu\n", g_trc.live,
+            (unsigned long long)g_trc_entered, (unsigned long long)g_trc_freed,
+            (unsigned long long)g_trc_foreign);
+}
+
+// Turned on by a program compiled with JDB_TEXT_RC, whose text slots count
+// what they hold: without them a counted text would be freed under a slot.
+static bool g_trc_enabled = false;
+
+extern "C" void jdb_text_rc_enable(void) {
+    if (g_trc_enabled) return;
+    g_trc_enabled = true;
+    if (std::getenv("JDB_RC_STATS")) atexit(trc_debug_stats);
+}
+
+static bool trc_wanted() {
+    return g_trc_enabled;
+}
+
+static bool trc_on() {
+    return trc_wanted() && rc_ready() && rc_on_owner();
+}
+
+static RcEntry* trc_find(uintptr_t k) {
+    if (!g_trc.cap || k < 2) return nullptr;
+    size_t mask = g_trc.cap - 1;
+    for (size_t i = rc_hash(k) & mask;; i = (i + 1) & mask) {
+        RcEntry& e = g_trc.slots[i];
+        if (e.key == k) return &e;
+        if (e.key == 0) return nullptr;
+    }
+}
+
+static void trc_rehash(size_t cap) {
+    RcEntry* old = g_trc.slots;
+    size_t old_cap = g_trc.cap;
+    g_trc.slots = (RcEntry*)calloc(cap, sizeof(RcEntry));
+    if (!g_trc.slots) jdb_fatal_oom();
+    g_trc.cap = cap;
+    g_trc.used = g_trc.live;
+    size_t mask = cap - 1;
+    for (size_t j = 0; j < old_cap; j++) {
+        if (old[j].key < 2) continue;
+        size_t i = rc_hash(old[j].key) & mask;
+        while (g_trc.slots[i].key != 0) i = (i + 1) & mask;
+        g_trc.slots[i] = old[j];
+    }
+    free(old);
+}
+
+[[noreturn]] static void trc_broken(const char* what, const void* p) {
+    fprintf(stderr, "TEXT_RC: %s %p\n", what, p);
+    fflush(stderr);
+    std::abort();
+}
+
+// Enters a text one cell holds. A live entry at the same address means a
+// text was freed without its count; a container there means the address is
+// taken by something that is no text.
+static void trc_enter(char* s) {
+    uintptr_t k = (uintptr_t)s;
+    if (trc_find(k)) trc_broken("text entered over a live entry", s);
+    if (g_rc.cap && rc_find(k)) trc_broken("text entered over a container", s);
+    if ((g_trc.used + 1) * 2 > g_trc.cap)
+        trc_rehash(g_trc.cap ? (g_trc.live * 4 > g_trc.cap ? g_trc.cap * 2 : g_trc.cap) : 1024);
+    size_t mask = g_trc.cap - 1;
+    RcEntry* tomb = nullptr;
+    for (size_t i = rc_hash(k) & mask;; i = (i + 1) & mask) {
+        RcEntry& e = g_trc.slots[i];
+        if (e.key == 1 && !tomb) tomb = &e;
+        if (e.key == 0) {
+            RcEntry* at = tomb ? tomb : &e;
+            if (!tomb) g_trc.used++;
+            *at = RcEntry{};
+            at->key = k;
+            at->gen = g_rc.next_gen++;
+            at->rc = 1;
+            at->kind = JD_TAG_STR;
+            g_trc.live++;
+            g_trc_entered++;
+            return;
+        }
+    }
+}
+
+static void trc_remove(RcEntry* e) {
+    e->key = 1;
+    g_trc.live--;
+}
+
+// The text a cell setter stores: the caller's own text when it is handed,
+// else a copy, entered with a count of one.
+static char* trc_into_cell(const char* s, bool handed) {
+    char* t = handed && s ? (char*)s : jdb_str_dup_binary(s);
+    trc_enter(t);
+    return t;
+}
+
+// One more cell holds a counted text (an array made over another's cells).
+static void trc_retain(const char* s) {
+    if (RcEntry* e = trc_find((uintptr_t)s)) e->rc++;
+}
+
+// A cell lets go of a text. Answers false for a text the table does not
+// know, which the caller treats as before.
+static bool trc_release(const char* s) {
+    RcEntry* e = trc_find((uintptr_t)s);
+    if (!e) return false;
+    if (--e->rc > 0) return true;
+    uint64_t gen = e->gen;
+    trc_remove(e);
+    g_trc_freed++;
+    if (!rc_guest_may_free(gen)) { g_rc.str_later.push_back((char*)s); return true; }
+    if (rc_poison()) { if (*s) ((char*)s)[0] = '\x7f'; }
+    else jdb_str_drop((char*)s);
+    return true;
+}
+
+// The text cells of an array the bridge built: each is a copy made for its
+// cell alone and is entered with a count of one. A text the table knows
+// already is left as it is.
+static void trc_enter_cells(JdbArray* a) {
+    for (int64_t i = 0; i < a->length; i++) {
+        bool str = a->elem_tags ? a->elem_tags[i] == JD_TAG_STR : (a->flags & 2) != 0;
+        if (!str) continue;
+        union { double d; int64_t i; } u; u.d = a->data[i];
+        char* s = (char*)(intptr_t)u.i;
+        if (s && !trc_find((uintptr_t)s)) trc_enter(s);
+    }
+}
+
+// Every text cell of an array that is entered here counts once more.
+static void trc_retain_cells(JdbArray* a) {
+    if (!g_trc.live || !a || !a->data) return;
+    for (int64_t i = 0; i < a->length; i++) {
+        bool str = a->elem_tags ? a->elem_tags[i] == JD_TAG_STR : (a->flags & 2) != 0;
+        if (!str) continue;
+        union { double d; int64_t i; } u; u.d = a->data[i];
+        trc_retain((const char*)(intptr_t)u.i);
+    }
+}
+
+// A text slot lets go of a counted text. The count may reach zero while the
+// value is still on its way somewhere (a FUNC's answer read out of a local),
+// so it goes only at the next drain with no FUNC frame open, if nothing has
+// counted it again by then.
+static std::vector<RcPoolItem> g_trc_zero;
+
+static void trc_release_later(const char* s) {
+    RcEntry* e = trc_find((uintptr_t)s);
+    if (!e || e->rc <= 0) return;
+    if (--e->rc == 0) g_trc_zero.push_back({ e->key, e->gen });
+}
+
+static void trc_sweep_zero() {
+    for (auto& it : g_trc_zero) {
+        RcEntry* e = trc_find(it.key);
+        if (!e || e->gen != it.gen || e->rc != 0) continue;
+        char* s = (char*)e->key;
+        uint64_t gen = e->gen;
+        trc_remove(e);
+        g_trc_freed++;
+        if (!rc_guest_may_free(gen)) { g_rc.str_later.push_back(s); continue; }
+        if (rc_poison()) { if (*s) s[0] = '\x7f'; }
+        else jdb_str_drop(s);
+    }
+    g_trc_zero.clear();
+}
+
+// A store into a slot the program declares as a text: the slot counts the
+// text it now holds and lets go of the one it held.
+extern "C" void jdb_text_slot_store(int64_t new_bits, int64_t old_bits) {
+    if (!g_trc.live || new_bits == old_bits || !trc_on()) return;
+    trc_retain((const char*)(intptr_t)new_bits);
+    trc_release_later((const char*)(intptr_t)old_bits);
+}
+
+// The same for a slot whose kind travels in a tag beside it: only a value
+// whose tag says STR is a text.
+extern "C" void jdb_text_slot_store_tagged(int64_t new_bits, int32_t new_tag,
+                                           int64_t old_bits, int32_t old_tag) {
+    if (!g_trc.live || !trc_on()) return;
+    bool new_text = new_tag == JD_TAG_STR, old_text = old_tag == JD_TAG_STR;
+    if (new_text && old_text && new_bits == old_bits) return;
+    if (new_text) trc_retain((const char*)(intptr_t)new_bits);
+    if (old_text) trc_release_later((const char*)(intptr_t)old_bits);
+}
+
+extern "C" void jdb_text_slot_leave_tagged(int64_t old_bits, int32_t old_tag) {
+    if (!g_trc.live || !trc_on() || old_tag != JD_TAG_STR) return;
+    trc_release_later((const char*)(intptr_t)old_bits);
+}
+
+// A local text slot at the end of its FUNC or SUB.
+extern "C" void jdb_text_slot_leave(int64_t old_bits) {
+    if (!g_trc.live || !trc_on()) return;
+    trc_release_later((const char*)(intptr_t)old_bits);
+}
+
+// jdb_str_drop of a text the table still counts: a holder the counts do not
+// see freed it. The entry goes so the address can be used again; the number
+// shows in JDB_RC_STATS.
+static void trc_forget_dropped(const char* s) {
+    if (!g_trc.live || !rc_on_owner()) return;
+    if (RcEntry* e = trc_find((uintptr_t)s)) { trc_remove(e); g_trc_foreign++; }
+}
 // The arrays the last IIF over an array condition built (jdb_array_iif): its
 // answer and the rows it made. A row of an arm that IIF put into the answer
 // is not among them, and one that is freed leaves.
@@ -5345,13 +5596,14 @@ static void rc_free_container(uintptr_t k, uint8_t kind, bool owns_cells, uint64
         // counts them too.
         if ((a->flags & JDB_ARR_OWNS_CHILDREN) && a->data)
             for (int64_t i = 0; i < a->length; i++) rc_release_child(k, gen, a->data[i]);
-        if (owns_cells && a->data) {
+        if ((owns_cells || g_trc.live) && a->data) {
             for (int64_t i = 0; i < a->length; i++) {
                 bool str = a->elem_tags ? a->elem_tags[i] == JD_TAG_STR : (a->flags & 2) != 0;
                 if (!str) continue;
                 union { double d; int64_t i; } u; u.d = a->data[i];
                 char* s = (char*)(intptr_t)u.i;
                 if (!s) continue;
+                if (trc_release(s) || !owns_cells) continue;
                 if (rc_poison()) { if (*s) s[0] = '\x7f'; }
                 else jdb_str_drop(s);
             }
@@ -5593,6 +5845,7 @@ extern "C" void* jdb_rc_new(void* p, int32_t kind) {
     // is entered as its matrix's.
     if (kind == JD_TAG_ARR && (((JdbArray*)p)->flags & JDB_ARR_IMPLICIT_ROW)) rc_row_out((JdbArray*)p);
     if (rc_find(k)) return p;
+    if (g_trc.live && trc_find(k)) trc_broken("container born over a counted text", p);
     RcEntry* e = rc_insert(k);
     uint64_t gen = g_rc.next_gen++;
     e->gen = gen;
@@ -5619,6 +5872,7 @@ extern "C" void* jdb_rc_new_flat(void* p) {
     if (!fresh) return p;
     RcEntry* e = rc_find((uintptr_t)p);
     JdbArray* a = (JdbArray*)p;
+    if (e) trc_retain_cells(a);
     if (!e || !a->data || (!arr_tagged(a) && !arr_all_rows(a))) return p;
     for (int64_t i = 0; i < a->length; i++) {
         if (cell_kind(a, i) == JD_TAG_NATIVE_MAP) {
@@ -5684,6 +5938,7 @@ extern "C" void* jdb_rc_new_tree(void* p, int32_t kind) {
             continue;
         }
         JdbArray* a = (JdbArray*)c;
+        if (a->data && trc_on()) trc_enter_cells(a);
         if (!a->data || (!arr_tagged(a) && !arr_all_rows(a))) continue;
         for (int64_t i = 0; i < a->length; i++) {
             int ck = cell_kind(a, i);
@@ -5691,6 +5946,33 @@ extern "C" void* jdb_rc_new_tree(void* p, int32_t kind) {
         }
     }
     return p;
+}
+
+// An argument for a compiled FUNC's parameter AS ARRAY that came through
+// a call by reference, by the kind its tag says: a VM array is rebuilt as a
+// native tree, a native array is taken as it is, and any other kind holds
+// no array, so the FUNC gets an empty one of its own. With counted set the
+// array the call made is counted, so what the FUNC does not keep goes.
+extern "C" void* jdb_cfn_arg_array(int64_t bits, int32_t tag, int32_t counted) {
+    if (tag == JD_TAG_ARR) return (void*)(intptr_t)bits;
+    if (tag == JD_TAG_VM_HANDLE && g_jdrt_handle) {
+        void* built = jdrt_handle_to_container(g_jdrt_handle, bits, 0);
+        return counted ? jdb_rc_new_tree(built, JD_TAG_ARR) : built;
+    }
+    void* empty = jdb_array_new(0);
+    return counted ? jdb_rc_new(empty, JD_TAG_ARR) : empty;
+}
+
+// The same for a parameter AS MAP: a VM map is rebuilt as a native map, a
+// native map is taken as it is, any other kind gives an empty map.
+extern "C" void* jdb_cfn_arg_map(int64_t bits, int32_t tag, int32_t counted) {
+    if (tag == JD_TAG_NATIVE_MAP) return (void*)(intptr_t)bits;
+    if (tag == JD_TAG_VM_HANDLE && g_jdrt_handle) {
+        void* built = jdrt_handle_to_map(g_jdrt_handle, bits);
+        return counted ? jdb_rc_new_map_tree(built) : built;
+    }
+    void* empty = jdb_map_new();
+    return counted ? jdb_rc_new(empty, JD_TAG_NATIVE_MAP) : empty;
 }
 
 // A fresh array that escapes uncounted (into a builtin that keeps it, a
@@ -5828,7 +6110,9 @@ static void rc_drop_cell_text(JdbArray* arr, int64_t idx) {
 }
 
 static void rc_drop_popped_text(const void* arr, const char* s) {
-    if (!s || !g_rc.cap || !rc_ready() || !rc_on_owner()) return;
+    if (!s || !rc_ready() || !rc_on_owner()) return;
+    if (trc_release(s)) return;
+    if (!g_rc.cap) return;
     RcEntry* e = rc_find((uintptr_t)arr);
     if (!e || e->kind != JD_TAG_ARR || !e->owns_cells) return;
     if (!rc_guest_may_free(e->gen)) {
@@ -6084,6 +6368,7 @@ extern "C" void jdb_rc_drain(int64_t mark, int32_t main_level) {
     if (main_level) g_rc.func_depth = 0;
     if (g_rc.func_depth == 0 && (!g_rc.str_later.empty() || !g_rc.udt_later.empty()))
         rc_drop_later_strings();
+    if (g_rc.func_depth == 0 && !g_trc_zero.empty()) trc_sweep_zero();
     size_t from = mark < 0 ? 0 : (size_t)mark;
     if (from >= g_rc.pool.size() && g_rc.zombies.empty()) return;
     if (!g_rc.cap || !rc_ready()) return;
@@ -9320,6 +9605,10 @@ struct JdbObject {
     // udt_kind_in, or v for a member of no declared kind; a constant the
     // compiler writes once per TYPE.
     const char* layout = nullptr;
+    // The containers held in members AS ARRAY or AS MAP that this instance
+    // counts, by member name: the setter retains what it stores here and
+    // the free lets go of exactly these.
+    std::unordered_map<std::string, int64_t> held;
 };
 
 // An instance as the interpreter prints it: {"__TYPE__": "NAME", "MEMBER":
@@ -9412,6 +9701,26 @@ void jdb_udt_set_f64(JdbObject* obj, const char* field, double val) {
     });
 }
 
+// A container into a member AS ARRAY or AS MAP: the instance counts the new
+// one before it lets go of the one it held there, so `q.a = q.a` keeps it.
+void jdb_udt_set_container(JdbObject* obj, const char* field, int64_t bits) {
+    jdb_guard_void([&] {
+        if (!obj || !field) return;
+        union { double d; int64_t i; } u; u.i = bits;
+        obj->num_fields[field] = u.d;
+        auto it = obj->held.find(field);
+        int64_t old = it != obj->held.end() ? it->second : 0;
+        if (old == bits) return;
+        if (bits) {
+            jdb_rc_retain(bits);
+            obj->held[field] = bits;
+        } else if (it != obj->held.end()) {
+            obj->held.erase(it);
+        }
+        if (old) jdb_rc_release(old, 1);
+    });
+}
+
 void jdb_udt_set_i64(JdbObject* obj, const char* field, int64_t val) {
     jdb_guard_void([&] {
         if (!obj || !field) return;
@@ -9442,11 +9751,14 @@ static void udt_drop_text(char* s) {
     else free(s);
 }
 
-// An instance the compiler proved nobody else holds: its own texts and the
-// object go. A nested instance may be shared, so it stays.
+// An instance the compiler proved nobody else holds: its own texts, the
+// containers it counts in its members and the object go. A nested
+// instance may be shared, so it stays.
 void jdb_udt_free(JdbObject* obj) {
     if (!obj) return;
     for (auto& kv : obj->str_fields) udt_drop_text(kv.second);
+    for (auto& kv : obj->held) jdb_rc_release(kv.second, 1);
+    obj->held.clear();
     if (rc_poison()) {
         obj->num_fields.clear();
         obj->int_fields.clear();
@@ -9678,12 +9990,12 @@ void jdb_udt_set_tagged(int64_t bits, int32_t tag, const char* field,
         // The slot is read back as a JdbMap*: only a map goes in, a VM map
         // as a native copy.
         if (vtag == JD_TAG_NATIVE_MAP && vbits && !udt_is_live((void*)(intptr_t)vbits)) {
-            jdb_udt_set_f64(obj, field, u.d);
+            jdb_udt_set_container(obj, field, vbits);
         } else if (vtag == JD_TAG_VM_HANDLE && g_jdrt_handle) {
             JdbMap* m = jdb_map_new();
             map_merge_from_vm(m, vbits);
             union { double d; int64_t i; } w; w.i = (int64_t)(intptr_t)m;
-            jdb_udt_set_f64(obj, field, w.d);
+            jdb_udt_set_container(obj, field, w.i);
         } else {
             jdb_err_set("Cannot assign this value to a member declared AS MAP", 1);
         }
@@ -9691,13 +10003,13 @@ void jdb_udt_set_tagged(int64_t bits, int32_t tag, const char* field,
         // The slot is read back as a JdbArray*: only an array goes in, a VM
         // array as a native copy, NONE as an empty member.
         if (vtag == JD_TAG_ARR && !udt_is_live((void*)(intptr_t)vbits)) {
-            jdb_udt_set_f64(obj, field, u.d);
+            jdb_udt_set_container(obj, field, vbits);
         } else if (vtag == JD_TAG_VM_HANDLE && g_jdrt_handle) {
             union { double d; int64_t i; } w;
             w.i = (int64_t)(intptr_t)jdrt_handle_to_hof_array(g_jdrt_handle, vbits);
-            jdb_udt_set_f64(obj, field, w.d);
+            jdb_udt_set_container(obj, field, w.i);
         } else if (vtag == JD_TAG_NONE) {
-            jdb_udt_set_f64(obj, field, 0.0);
+            jdb_udt_set_container(obj, field, 0);
         } else {
             jdb_err_set("Cannot assign this value to a member declared AS ARRAY", 1);
         }

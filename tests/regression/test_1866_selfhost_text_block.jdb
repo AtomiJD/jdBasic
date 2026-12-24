@@ -1,0 +1,116 @@
+' The scanner in selfhost/ makes the same tokens for TEXT ... ENDTEXT as the
+' lexer of jdBasic, and stops at the same faulty blocks. The scanner and its
+' token printer run in one file with the declarations of jdbc.jdb, so the
+' parser and the code generator are not needed.
+
+OPTION "EXPLICIT"
+
+DIM failed AS INTEGER = 0
+DIM total AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what$)
+    total = total + 1
+    IF NOT ok THEN
+        PRINT "FAIL "; what$
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+IF NOT OS.FEATURE("INTERPRETER") THEN
+    PRINT "interpreter-only: runs the scanner with jdBasic"
+    PRINT "OK"
+    END
+ENDIF
+IF NOT FILE.EXISTS("selfhost/jdbc.jdb") THEN
+    PRINT "SKIP: run from the repository root"
+    END
+ENDIF
+
+DIM nl$ AS STRING = CHR$(10)
+
+FUNC Source$(path$) AS STRING
+    RETURN REPLACE$(TXTREADER$(path$), CHR$(13), "")
+ENDFUNC
+
+' The part of a text before a mark; the mark has to be there.
+FUNC Before$(text$, mark$) AS STRING
+    DIM at AS INTEGER = INSTR(text$, mark$)
+    IF at < 0 THEN THROW "no '" + mark$ + "' in selfhost/"
+    RETURN LEFT$(text$, at)
+ENDFUNC
+
+' A module as plain code of the program.
+FUNC Inline$(text$) AS STRING
+    DIM body$ AS STRING = MID$(text$, INSTR(text$, nl$), LEN(text$))
+    RETURN REPLACE$(body$, nl$ + "EXPORT SUB ", nl$ + "SUB ")
+ENDFUNC
+
+DIM scanner$ AS STRING = MKTEMP$("scan") + ".jdb"
+TEXT driver$
+
+    lexError = ""
+    LOAD_TABLES()
+    DIM cli = OS.ARGS()
+    src = REPLACE$(TXTREADER$(cli[1]), CHR$(13) + CHR$(10), CHR$(10))
+    TOKENIZE()
+    IF lexError <> "" THEN
+        PRINT "Lex error: "; lexError
+    ELSE
+        EMIT_TOKENS()
+    ENDIF
+    ENDTEXT
+TXTWRITER scanner$, Before$(Source$("selfhost/jdbc.jdb"), "IMPORT JDBC_LEX") + _
+    Inline$(Source$("selfhost/jdbc_lex.jdb")) + _
+    Before$(Inline$(Source$("selfhost/jdbc_dmp.jdb")), "' ── Printing the tree") + driver$ + nl$
+
+SUB Compare(path$, what$)
+    DIM want AS MAP = OS.EXEC(OS.SELF$(), ["--dump-tokens", path$])
+    DIM got AS MAP = OS.EXEC(OS.SELF$(), [scanner$, path$])
+    DIM w$ AS STRING = TRIM$(REPLACE$(want{"output"}, CHR$(13), ""))
+    DIM g$ AS STRING = TRIM$(REPLACE$(got{"output"}, CHR$(13), ""))
+    Check(LEN(w$) > 0 ANDALSO g$ = w$, what$)
+    IF g$ <> w$ THEN
+        DIM a AS ARRAY = APPEND(SPLIT(w$, nl$), "(end)")
+        DIM b AS ARRAY = APPEND(SPLIT(g$, nl$), "(end)")
+        DIM i AS INTEGER = 0
+        DO WHILE i < LEN(a) - 1 ANDALSO i < LEN(b) - 1
+            IF a[i] <> b[i] THEN EXITDO
+            i = i + 1
+        LOOP
+        PRINT "  token "; i; " want: "; a[i]
+        PRINT "  token "; i; " got:  "; b[i]
+    ENDIF
+ENDSUB
+
+DIM probe$ AS STRING = MKTEMP$("block") + ".jdb"
+
+' The tokens of a source, or the error both report with want_error$ in it.
+SUB Same(source$, want_error$, what$)
+    TXTWRITER probe$, source$
+    Compare(probe$, what$)
+    IF want_error$ <> "" THEN
+        DIM got AS MAP = OS.EXEC(OS.SELF$(), [scanner$, probe$])
+        Check(INSTR(got{"output"}, want_error$) >= 0, what$ + ": " + want_error$)
+    ENDIF
+ENDSUB
+
+Compare("selfhost/fixtures/decls.jdb", "a file without a block")
+Compare("selfhost/fixtures/commands.jdb", "the drawing statements")
+Compare("selfhost/fixtures/text_block.jdb", "the fixture with blocks")
+Compare("tests/regression/test_text_block.jdb", "the test of the language feature")
+
+DIM crlf$ AS STRING = CHR$(13) + nl$
+Same("TEXT a$" + crlf$ + CHR$(9) + " x  " + crlf$ + CHR$(9) + "y" + crlf$ + CHR$(9) + "ENDTEXT" + crlf$ + "PRINT a$" + crlf$, "", "line ends of Windows, tabs, blanks at the end")
+Same("TEXT a$" + nl$ + "x" + nl$ + "ENDTEXT", "", "no line end behind ENDTEXT")
+Same("TEXT a$'c" + nl$ + "ENDTEXT'c" + nl$ + "b = 1" + nl$, "", "comments without a blank")
+Same("TEXT print" + nl$ + "x" + nl$ + "ENDTEXT" + nl$, "", "a keyword as the name")
+Same("b = 1 : TEXT a$" + nl$, "", "TEXT behind a colon opens no block")
+Same("TEXT a$ b" + nl$ + "TEXT 1a" + nl$ + "TEXT a$b" + nl$ + "TEXT" + nl$ + "x = ENDTEXT" + nl$ + "ENDTEXT 1" + nl$, "", "lines that only look like a block")
+Same("DIM b AS INTEGER" + nl$ + "TEXT a$" + nl$ + "x" + nl$, "Parse error at line 2: TEXT A$ has no ENDTEXT", "a block without ENDTEXT")
+Same("TEXT a$", "Parse error at line 1: TEXT A$ has no ENDTEXT", "TEXT as the last line")
+Same("DIM b AS INTEGER" + nl$ + nl$ + "  endtext ' c" + nl$, "Parse error at line 3: ENDTEXT without TEXT", "ENDTEXT without TEXT")
+
+KILL probe$
+KILL scanner$
+PRINT "RESULTS: "; total - failed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

@@ -1,0 +1,373 @@
+' A FUNC AS a TYPE that answers an instance it made hands that instance to
+' its caller: a variable that takes it owns it and lets go of it when it
+' takes the next one, a DIM with the answer as its value owns it for the
+' frame, and an answer that is only read for a number, handed to a FUNC or
+' SUB that only reads it, or not taken at all goes after its use. A loop of
+' such calls does not grow the heap, and SUB DISPOSE runs once per instance.
+' An instance a FUNC answers that something else holds stays where it is.
+OPTION "EXPLICIT"
+IMPORT TEST_1874_MOD
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+TYPE Cell
+    x AS INTEGER
+ENDTYPE
+
+TYPE Named
+    x AS INTEGER
+    s AS STRING
+ENDTYPE
+
+TYPE Bag
+    n AS INTEGER
+    items AS ARRAY
+ENDTYPE
+
+TYPE Started
+    x AS INTEGER
+    SUB INIT()
+        THIS.x = 5
+    ENDSUB
+ENDTYPE
+
+TYPE Counted
+    x AS INTEGER
+    SUB DISPOSE()
+        disposed = disposed + 1
+    ENDSUB
+ENDTYPE
+
+TYPE Stepper
+    x AS INTEGER
+    SUB Advance()
+        DIM j AS INTEGER
+        DIM t AS INTEGER = 0
+        ReplaceStepper(THIS.x)
+        FOR j = 1 TO 100
+            t = t + j
+        NEXT j
+        seen = THIS.x
+    ENDSUB
+ENDTYPE
+
+DIM seen AS INTEGER = 0
+
+DIM disposed AS INTEGER = 0
+DIM kept AS Cell
+DIM held AS Cell
+
+FUNC MakeCell(k AS INTEGER) AS Cell
+    DIM q AS Cell
+    q.x = k
+    RETURN q
+ENDFUNC
+
+FUNC PassCell(k AS INTEGER) AS Cell
+    RETURN MakeCell(k + 1)
+ENDFUNC
+
+FUNC ZeroCell(k AS INTEGER) AS Cell
+    IF k > 0 THEN RETURN
+ENDFUNC
+
+FUNC EndCell(k AS INTEGER) AS Cell
+ENDFUNC
+
+FUNC HeldCell() AS Cell
+    RETURN held
+ENDFUNC
+
+FUNC MakeNamed(k AS INTEGER) AS Named
+    DIM q AS Named
+    q.x = k
+    q.s = "name" + STR$(k)
+    RETURN q
+ENDFUNC
+
+FUNC MakeBag(k AS INTEGER) AS Bag
+    DIM q AS Bag
+    q.n = k
+    q.items = [k, k + 1, k + 2]
+    RETURN q
+ENDFUNC
+
+FUNC MakeStarted(k AS INTEGER) AS Started
+    DIM q AS Started
+    q.x = q.x + k
+    RETURN q
+ENDFUNC
+
+FUNC MakeCounted(k AS INTEGER) AS Counted
+    DIM q AS Counted
+    q.x = k
+    RETURN q
+ENDFUNC
+
+FUNC ReadCell(c AS Cell) AS INTEGER
+    RETURN c.x
+ENDFUNC
+
+FUNC ReadCounted(c AS Counted) AS INTEGER
+    RETURN c.x
+ENDFUNC
+
+FUNC KeepCell(c AS Cell) AS INTEGER
+    kept = c
+    RETURN c.x
+ENDFUNC
+
+FUNC NameOf(c AS Named) AS STRING
+    RETURN c.s
+ENDFUNC
+
+DIM total AS INTEGER = 0
+
+SUB AddCell(c AS Cell)
+    DIM j AS INTEGER
+    FOR j = 1 TO 3
+        total = total + c.x
+    NEXT j
+ENDSUB
+
+SUB TakeInSub(k AS INTEGER)
+    DIM c2 AS Cell = MakeCell(k)
+    total = total + c2.x
+ENDSUB
+
+SUB OverwriteInSub(k AS INTEGER)
+    DIM c3 AS Cell
+    DIM j AS INTEGER
+    FOR j = 1 TO 3
+        c3 = MakeCell(k + j)
+    NEXT j
+    total = total + c3.x
+ENDSUB
+
+SUB CountedInSub(k AS INTEGER)
+    DIM d2 AS Counted = MakeCounted(k)
+    total = total + d2.x
+ENDSUB
+
+DIM g AS Cell
+
+SUB SetGlobal(k AS INTEGER)
+    g = MakeCell(k)
+ENDSUB
+
+FUNC MakeStepper(k AS INTEGER) AS Stepper
+    DIM q AS Stepper
+    q.x = k
+    RETURN q
+ENDFUNC
+
+DIM sp AS Stepper
+
+SUB ReplaceStepper(k AS INTEGER)
+    sp = MakeStepper(k + 100)
+ENDSUB
+
+DIM i AS INTEGER
+DIM h0 AS INTEGER
+DIM rounds AS INTEGER = 10000
+DIM limit AS INTEGER = 65536
+
+' Each form runs once before it is measured.
+FOR i = 1 TO 50
+    g = MakeCell(i)
+    TakeInSub(i)
+    total = total + MakeCell(i).x + ReadCell(MakeCell(i))
+NEXT i
+
+DIM c AS Cell
+h0 = SYS.HEAP()
+FOR i = 1 TO rounds
+    c = MakeCell(i)
+NEXT i
+Check(SYS.HEAP() - h0 < limit, "a global that takes the answer in a loop does not grow")
+Check(c.x = rounds, "the global holds the last answer")
+
+h0 = SYS.HEAP()
+FOR i = 1 TO rounds
+    SetGlobal(i)
+NEXT i
+Check(SYS.HEAP() - h0 < limit, "a SUB that writes the answer to a global does not grow")
+Check(g.x = rounds, "the global a SUB wrote holds the last answer")
+
+h0 = SYS.HEAP()
+FOR i = 1 TO rounds
+    TakeInSub(i)
+NEXT i
+Check(SYS.HEAP() - h0 < limit, "a SUB that DIMs a local from the answer does not grow")
+
+h0 = SYS.HEAP()
+FOR i = 1 TO rounds
+    OverwriteInSub(i)
+NEXT i
+Check(SYS.HEAP() - h0 < limit, "a SUB local that takes three answers does not grow")
+
+total = 0
+h0 = SYS.HEAP()
+FOR i = 1 TO rounds
+    total = total + MakeCell(2).x
+NEXT i
+Check(SYS.HEAP() - h0 < limit, "an answer only read for a member does not grow")
+Check(total = 2 * rounds, "the member read from each answer")
+
+total = 0
+h0 = SYS.HEAP()
+FOR i = 1 TO rounds
+    total = total + ReadCell(MakeCell(3))
+NEXT i
+Check(SYS.HEAP() - h0 < limit, "an answer handed to a FUNC that reads it does not grow")
+Check(total = 3 * rounds, "the FUNC read each answer")
+
+total = 0
+h0 = SYS.HEAP()
+FOR i = 1 TO rounds
+    AddCell(MakeCell(1))
+NEXT i
+Check(SYS.HEAP() - h0 < limit, "an answer handed to a SUB with a loop does not grow")
+Check(total = 3 * rounds, "the SUB read each answer three times")
+
+h0 = SYS.HEAP()
+FOR i = 1 TO rounds
+    MakeCell(i)
+NEXT i
+Check(SYS.HEAP() - h0 < limit, "an answer nobody takes does not grow")
+
+h0 = SYS.HEAP()
+FOR i = 1 TO rounds
+    c = PassCell(i)
+NEXT i
+Check(SYS.HEAP() - h0 < limit, "the answer of another FUNC handed on does not grow")
+Check(c.x = rounds + 1, "the answer handed on")
+
+h0 = SYS.HEAP()
+FOR i = 1 TO rounds
+    c = ZeroCell(i)
+NEXT i
+Check(SYS.HEAP() - h0 < limit, "the zero instance of a bare RETURN does not grow")
+Check(c.x = 0, "the zero instance of a bare RETURN")
+
+h0 = SYS.HEAP()
+FOR i = 1 TO rounds
+    c = EndCell(i)
+NEXT i
+Check(SYS.HEAP() - h0 < limit, "the zero instance of the end does not grow")
+
+DIM n AS Named
+h0 = SYS.HEAP()
+FOR i = 1 TO rounds
+    n = MakeNamed(i)
+NEXT i
+Check(SYS.HEAP() - h0 < limit, "an answer with a STRING member does not grow")
+Check(n.s = "name" + STR$(rounds), "the STRING member of the last answer")
+Check(MakeNamed(4).x = 4, "a number member of an answer with a STRING member")
+
+DIM names[3] AS STRING
+names[0] = MakeNamed(7).s
+DIM one AS STRING = MakeNamed(8).s
+Check(names[0] = "name7", "a STRING member of an answer stored in a cell")
+Check(one = "name8", "a STRING member of an answer stored in a variable")
+Check(NameOf(MakeNamed(9)) = "name9", "a STRING member answered by the FUNC it was handed to")
+
+DIM b AS Bag
+FOR i = 1 TO rounds
+    b = MakeBag(i)
+NEXT i
+Check(b.items[2] = rounds + 2, "the ARRAY member of the last answer")
+Check(b.n = rounds, "a number member of an answer with an ARRAY member")
+
+DIM st AS Started
+h0 = SYS.HEAP()
+FOR i = 1 TO rounds
+    st = MakeStarted(i)
+NEXT i
+Check(SYS.HEAP() - h0 < limit, "an answer of a TYPE with SUB INIT does not grow")
+Check(st.x = 5 + rounds, "SUB INIT ran on the answer")
+
+DIM d AS Counted
+disposed = 0
+FOR i = 1 TO 100
+    d = MakeCounted(i)
+NEXT i
+Check(disposed = 100, "SUB DISPOSE runs once on each instance a global let go of")
+Check(d.x = 100, "the global keeps the last instance")
+disposed = 0
+FOR i = 1 TO 100
+    CountedInSub(i)
+NEXT i
+Check(disposed = 100, "SUB DISPOSE runs once on each instance a SUB local owned")
+disposed = 0
+total = 0
+FOR i = 1 TO 100
+    total = total + MakeCounted(i).x
+NEXT i
+Check(disposed = 100, "SUB DISPOSE runs once on each answer read for a member")
+Check(total = 5050, "the members read from the answers")
+disposed = 0
+total = 0
+FOR i = 1 TO 100
+    total = total + ReadCounted(MakeCounted(i))
+NEXT i
+Check(disposed = 100, "SUB DISPOSE runs once on each answer handed to a FUNC")
+Check(total = 5050, "the FUNC read each answer")
+
+DIM m AS TEST_1874_MOD.MCell
+h0 = SYS.HEAP()
+FOR i = 1 TO rounds
+    m = TEST_1874_MOD.MakeM(i)
+    total = total + TEST_1874_MOD.MakeM(2).x
+NEXT i
+Check(SYS.HEAP() - h0 < limit, "the answer of a module FUNC does not grow")
+Check(m.x = rounds, "the global holds the last answer of the module FUNC")
+FOR i = 1 TO 40
+    total = total + TEST_1874_MOD.SumM(250)
+NEXT i
+total = 0
+h0 = SYS.HEAP()
+FOR i = 1 TO 40
+    total = total + TEST_1874_MOD.SumM(250)
+NEXT i
+Check(SYS.HEAP() - h0 < limit, "a module FUNC that takes answers in its own loop does not grow")
+Check(total = 40 * (250 * 251 / 2 + 250), "the module FUNC read every answer")
+
+' A method of a global's instance calls a SUB that gives the global a new
+' instance: the method's own instance stays while it runs.
+sp = MakeStepper(7)
+sp.Advance()
+Check(seen = 7, "a method reads its instance after a SUB replaced the global")
+Check(sp.x = 107, "the global holds the instance the SUB gave it")
+
+' A FUNC that keeps what it is handed, and a FUNC that answers an instance
+' held elsewhere: neither instance goes.
+DIM w AS INTEGER = KeepCell(MakeCell(42))
+Check(w = 42, "a FUNC that keeps its argument reads it")
+FOR i = 1 TO 20
+    total = total + MakeCell(i).x
+NEXT i
+Check(kept.x = 42, "the instance a FUNC kept stays")
+held.x = 17
+DIM h AS Cell
+FOR i = 1 TO 3
+    h = HeldCell()
+NEXT i
+FOR i = 1 TO 20
+    total = total + MakeCell(i).x
+NEXT i
+Check(h.x = 17, "an answer held elsewhere is read through the variable")
+Check(held.x = 17, "an answer held elsewhere stays with its holder")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

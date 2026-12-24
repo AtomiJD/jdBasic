@@ -1,0 +1,50 @@
+' --pretty indents the lines behind a call of a SUB named TEXT, and leaves the
+' lines of a TEXT block as they stand.
+
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM nl$ AS STRING = CHR$(10)
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+FUNC Formatted$(exe$, source$) AS STRING
+    DIM path$ AS STRING = MKTEMP$("pretty") + ".jdb"
+    TXTWRITER path$, source$
+    DIM child AS MAP = OS.EXEC(exe$, ["--pretty", path$])
+    KILL path$
+    DIM said$ AS STRING = child{"output"}
+    RETURN REPLACE$(said$, CHR$(13), "")
+ENDFUNC
+
+DIM exe$ AS STRING = ""
+DIM name$ AS STRING
+FOR EACH name$ IN ["build_test/jdBasic.exe", "build/jdBasic.exe", "build_test/jdbasic", "build/jdbasic"]
+    IF exe$ = "" ANDALSO FILE.EXISTS(name$) THEN exe$ = PATH.ABS$(name$)
+NEXT
+
+IF exe$ = "" THEN
+    PRINT "no interpreter at build/, nothing to check"
+ELSE
+    DIM word$ AS STRING
+    FOR EACH word$ IN ["5", "5a", "a$b"]
+        DIM got$ AS STRING = Formatted$(exe$, "TEXT " + word$ + nl$ + "IF a THEN" + nl$ + "b = 1" + nl$ + "ENDIF" + nl$)
+        Check(INSTR(got$, nl$ + "    b = 1") >= 0, "TEXT " + word$ + " starts no block, the lines behind it are indented")
+    NEXT
+    FOR EACH word$ IN ["made$", "made", "_m1"]
+        DIM kept$ AS STRING = Formatted$(exe$, "TEXT " + word$ + nl$ + "IF a THEN" + nl$ + "b = 1" + nl$ + "ENDTEXT" + nl$ + "IF a THEN" + nl$ + "c = 1" + nl$ + "ENDIF" + nl$)
+        Check(INSTR(kept$, nl$ + "b = 1") >= 0, "the lines of TEXT " + word$ + " stay as they are")
+        Check(INSTR(kept$, nl$ + "    c = 1") >= 0, "and the lines behind its ENDTEXT are indented")
+    NEXT
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

@@ -1,0 +1,456 @@
+' The "disc", the "bevel" of an "extrude", the "mindistance" of a light and
+' SCENE.CLONE with materials of its own. Needs OPENGL.
+
+OPTION "EXPLICIT"
+
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM folder$ AS STRING = MKTEMP$("soft")
+MKDIR folder$
+
+' The picture DecodePng read last.
+DIM picW AS INTEGER = 0
+DIM picH AS INTEGER = 0
+DIM picN AS INTEGER = 0
+DIM picPx AS ARRAY = []
+DIM picWhy$ AS STRING = ""
+
+DIM red AS ARRAY = [255, 0, 0]
+DIM green AS ARRAY = [0, 255, 0]
+DIM blue AS ARRAY = [0, 0, 255]
+DIM yellow AS ARRAY = [255, 255, 0]
+DIM white AS ARRAY = [255, 255, 255]
+DIM black AS ARRAY = [0, 0, 0]
+
+SUB Check(ok AS BOOLEAN, label$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$
+    ENDIF
+ENDSUB
+
+SUB IntCheck(got AS INTEGER, want AS INTEGER, label$)
+    IF got <> want THEN PRINT "  got: "; got; " want: "; want
+    Check(got = want, label$)
+ENDSUB
+
+FUNC PaethOf(a AS INTEGER, b AS INTEGER, c AS INTEGER) AS INTEGER
+    DIM p AS INTEGER = a + b - c
+    DIM pa AS INTEGER = ABS(p - a)
+    DIM pb AS INTEGER = ABS(p - b)
+    DIM pc AS INTEGER = ABS(p - c)
+    IF pa <= pb ANDALSO pa <= pc THEN RETURN a
+    IF pb <= pc THEN RETURN b
+    RETURN c
+ENDFUNC
+
+FUNC Unfilter(raw$, w AS INTEGER, h AS INTEGER, n AS INTEGER) AS ARRAY
+    DIM rowLen AS INTEGER = w * n
+    DIM out AS ARRAY = RESHAPE([0], [rowLen * h])
+    DIM rowNo AS INTEGER
+    DIM i AS INTEGER
+    DIM kindOfRow AS INTEGER
+    DIM src AS INTEGER
+    DIM dst AS INTEGER
+    DIM v AS INTEGER
+    DIM a AS INTEGER
+    DIM b AS INTEGER
+    DIM c AS INTEGER
+    FOR rowNo = 0 TO h - 1
+        src = rowNo * (rowLen + 1)
+        dst = rowNo * rowLen
+        kindOfRow = BYTEAT(raw$, src)
+        FOR i = 0 TO rowLen - 1
+            v = BYTEAT(raw$, src + 1 + i)
+            IF kindOfRow <> 0 THEN
+                a = 0
+                b = 0
+                c = 0
+                IF i >= n THEN a = CINT(out[dst + i - n])
+                IF rowNo > 0 THEN b = CINT(out[dst + i - rowLen])
+                IF i >= n ANDALSO rowNo > 0 THEN c = CINT(out[dst + i - rowLen - n])
+                IF kindOfRow = 1 THEN v = v + a
+                IF kindOfRow = 2 THEN v = v + b
+                IF kindOfRow = 3 THEN v = v + INT((a + b) / 2)
+                IF kindOfRow = 4 THEN v = v + PaethOf(a, b, c)
+                v = v MOD 256
+            ENDIF
+            out[dst + i] = v
+        NEXT i
+    NEXT rowNo
+    RETURN out
+ENDFUNC
+
+FUNC DecodePng(png$) AS BOOLEAN
+    picW = 0
+    picH = 0
+    picN = 0
+    picPx = []
+    picWhy$ = ""
+    DIM total AS INTEGER = LEN(png$)
+    IF total < 57 THEN
+        picWhy$ = "shorter than a PNG"
+        RETURN FALSE
+    ENDIF
+    IF BYTEAT(png$, 0) <> 137 ORELSE BYTEAT(png$, 1) <> 80 ORELSE BYTEAT(png$, 2) <> 78 ORELSE BYTEAT(png$, 3) <> 71 THEN
+        picWhy$ = "no PNG signature"
+        RETURN FALSE
+    ENDIF
+    DIM at AS INTEGER = 8
+    DIM packed$ AS STRING = ""
+    DIM ended AS BOOLEAN = FALSE
+    DIM head AS ARRAY = []
+    DIM bodyLen AS INTEGER = 0
+    DIM tag$ AS STRING = ""
+    DIM bitsPer AS INTEGER = 0
+    DIM colourKind AS INTEGER = 0
+    DIM laced AS INTEGER = 0
+    DO
+        head = UNPACK(">i", png$, at)
+        bodyLen = CINT(head[0])
+        tag$ = MID$(png$, at + 4, 4)
+        IF tag$ = "IHDR" THEN
+            head = UNPACK(">ii", png$, at + 8)
+            picW = CINT(head[0])
+            picH = CINT(head[1])
+            bitsPer = BYTEAT(png$, at + 16)
+            colourKind = BYTEAT(png$, at + 17)
+            laced = BYTEAT(png$, at + 20)
+        ENDIF
+        IF tag$ = "IDAT" THEN packed$ = packed$ + MID$(png$, at + 8, bodyLen)
+        IF tag$ = "IEND" THEN ended = TRUE
+        at = at + 12 + bodyLen
+    LOOP WHILE NOT ended ANDALSO at + 12 <= total
+    IF bitsPer <> 8 ORELSE laced <> 0 THEN
+        picWhy$ = "not an 8-bit picture without interlace"
+        RETURN FALSE
+    ENDIF
+    IF colourKind = 2 THEN picN = 3
+    IF colourKind = 6 THEN picN = 4
+    IF picN = 0 THEN
+        picWhy$ = "neither RGB nor RGBA"
+        RETURN FALSE
+    ENDIF
+    DIM raw$ AS STRING = CODEC.INFLATE$(packed$, "zlib")
+    IF LEN(raw$) <> (picW * picN + 1) * picH THEN
+        picWhy$ = "pixel data of the wrong length"
+        RETURN FALSE
+    ENDIF
+    picPx = Unfilter(raw$, picW, picH, picN)
+    RETURN TRUE
+ENDFUNC
+
+' Draws the scene into picPx.
+SUB Shot(world AS INTEGER, eye AS INTEGER, side AS INTEGER)
+    DIM path$ AS STRING = PATH.JOIN$(folder$, "shot.png")
+    SCENE.SNAPSHOT(world, eye, path$, side, side)
+    IF NOT DecodePng(BINREADER$(path$)) THEN Check(FALSE, "the picture reads: " + picWhy$)
+    KILL path$
+ENDSUB
+
+' Checks the colour of a pixel, row 0 at the top.
+SUB PixelCheck(x AS INTEGER, y AS INTEGER, want AS ARRAY, label$)
+    DIM first AS INTEGER = (y * picW + x) * picN
+    DIM k AS INTEGER
+    DIM ok AS BOOLEAN = first + 2 < LEN(picPx)
+    FOR k = 0 TO 2
+        IF ok THEN ok = ABS(picPx[first + k] - want[k]) <= 3
+    NEXT k
+    IF NOT ok ANDALSO first + 2 < LEN(picPx) THEN
+        PRINT "  got: "; picPx[first]; " "; picPx[first + 1]; " "; picPx[first + 2]; " want: "; want
+    ENDIF
+    Check(ok, label$)
+ENDSUB
+
+FUNC Near(a AS ARRAY, b AS ARRAY) AS BOOLEAN
+    RETURN MAX(ABS(a - b)) < 0.000001
+ENDFUNC
+
+' The message of SCENE.MODEL("extrude", opts), "" when it works.
+FUNC Extruding$(opts AS MAP) AS STRING
+    TRY
+        SCENE.FREE(SCENE.MODEL("extrude", opts))
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN ""
+ENDFUNC
+
+FUNC PlaceKey$(p AS ARRAY, i AS INTEGER) AS STRING
+    RETURN FORMAT$("{:.6f},{:.6f},{:.6f}", p[i * 3] + 10, p[i * 3 + 1] + 10, p[i * 3 + 2] + 10)
+ENDFUNC
+
+' The volume of a geometry, or -1 when it has an open edge or one used twice in a direction.
+FUNC ClosedVolume(h AS INTEGER) AS DOUBLE
+    DIM p AS ARRAY = SCENE.GET(h, "positions")
+    DIM ix AS ARRAY = SCENE.GET(h, "indices")
+    DIM edges AS MAP = {}
+    DIM volume AS DOUBLE = 0
+    DIM t AS INTEGER, k AS INTEGER
+    FOR t = 0 TO LEN(ix) - 3 STEP 3
+        DIM a AS INTEGER = ix[t] * 3, b AS INTEGER = ix[t + 1] * 3, c AS INTEGER = ix[t + 2] * 3
+        volume = volume + p[a] * (p[b + 1] * p[c + 2] - p[b + 2] * p[c + 1]) + p[a + 1] * (p[b + 2] * p[c] - p[b] * p[c + 2]) + p[a + 2] * (p[b] * p[c + 1] - p[b + 1] * p[c])
+        FOR k = 0 TO 2
+            DIM way$ AS STRING = PlaceKey$(p, ix[t + k]) + ">" + PlaceKey$(p, ix[t + (k + 1) MOD 3])
+            IF MAP.EXISTS(edges, way$) THEN RETURN -1
+            edges{way$} = 1
+        NEXT k
+    NEXT t
+    DIM one$ AS STRING
+    FOR EACH one$ IN MAP.KEYS(edges)
+        DIM ends AS ARRAY = SPLIT(one$, ">")
+        IF NOT MAP.EXISTS(edges, ends[1] + ">" + ends[0]) THEN RETURN -1
+    NEXT
+    RETURN volume / 6
+ENDFUNC
+
+' The volume of an outline of the area `area` and the edges `around` with all
+' corners square, whose area shrinks by around * i - turns * i * i at an inset i.
+FUNC RoundedVolume(area AS DOUBLE, around AS DOUBLE, turns AS DOUBLE, depth AS DOUBLE, w AS DOUBLE, steps AS INTEGER) AS DOUBLE
+    DIM total AS DOUBLE = area * (depth - 2 * w)
+    DIM s AS INTEGER, k AS INTEGER
+    FOR s = 1 TO steps
+        DIM t0 AS DOUBLE = MATH.PI / 2 * (s - 1) / steps, t1 AS DOUBLE = MATH.PI / 2 * s / steps
+        DIM i0 AS DOUBLE = w * (1 - SIN(t0)), i1 AS DOUBLE = w * (1 - SIN(t1))
+        DIM part AS DOUBLE = 0
+        FOR k = 0 TO 2
+            DIM i AS DOUBLE = i0 + (i1 - i0) * k / 2
+            part = part + IIF(k = 1, 4, 1) * (area - around * i + turns * i * i)
+        NEXT k
+        total = total + 2 * part / 6 * w * (COS(t0) - COS(t1))
+    NEXT s
+    RETURN total
+ENDFUNC
+
+SUB Rounded(opts AS MAP, area AS DOUBLE, around AS DOUBLE, turns AS DOUBLE, corners AS INTEGER, holes AS INTEGER, label$)
+    DIM h AS INTEGER = SCENE.MODEL("extrude", opts)
+    DIM w AS DOUBLE = opts{"bevel"}, depth AS DOUBLE = opts{"depth"}
+    DIM steps AS INTEGER = 4
+    IF MAP.EXISTS(opts, "bevelsegments") THEN steps = opts{"bevelsegments"}
+    DIM rows AS INTEGER = 2 * steps + IIF(w < depth / 2, 2, 1)
+    IntCheck(SCENE.GET(h, "vertices"), 2 * corners * (rows + 1), label$ + ": vertices")
+    IntCheck(SCENE.GET(h, "triangles"), 2 * (corners - 2 + 2 * holes) + 2 * corners * (rows - 1), label$ + ": triangles")
+    DIM got AS DOUBLE = ClosedVolume(h), want AS DOUBLE = RoundedVolume(area, around, turns, depth, w, steps)
+    IF ABS(got - want) > 0.00001 THEN PRINT "  got "; got; ", want "; want
+    Check(ABS(got - want) <= 0.00001, label$ + ": closed, and its volume")
+    DIM n AS ARRAY = SCENE.GET(h, "normals")
+    DIM i AS INTEGER
+    DIM ok AS BOOLEAN = TRUE
+    FOR i = 0 TO LEN(n) - 3 STEP 3
+        IF ABS(n[i] * n[i] + n[i + 1] * n[i + 1] + n[i + 2] * n[i + 2] - 1) > 0.00001 THEN ok = FALSE
+    NEXT i
+    Check(ok, label$ + ": normals of length 1")
+    SCENE.FREE(h)
+ENDSUB
+
+SUB Bevels()
+    DIM box AS ARRAY = [0, 0, 3, 0, 3, 2, 0, 2]
+    DIM ell AS ARRAY = [0, 0, 3, 0, 3, 1, 1, 1, 1, 3, 0, 3]
+    Rounded({"shape": box, "depth": 1, "bevel": 0.2}, 6, 10, 4, 4, 0, "a board")
+    Rounded({"shape": REVERSE([0, 0, 0, 3, 2, 3, 2, 0]), "depth": 1, "bevel": 0.2, "bevelsegments": 1}, 6, 10, 4, 4, 0, "one segment, the corners the other way round")
+    Rounded({"shape": box, "depth": 1, "bevel": 0.5}, 6, 10, 4, 4, 0, "a bevel of half the depth")
+    Rounded({"shape": ell, "depth": 1, "bevel": 0.3, "bevelsegments": 6}, 5, 12, 4, 6, 0, "an L with a corner that turns inward")
+    Rounded({"shape": box, "holes": [[1, 0.5, 2, 0.5, 2, 1.5, 1, 1.5]], "depth": 0.6, "bevel": 0.2}, 5, 14, 0, 8, 1, "a board with a hole")
+
+    DIM h AS INTEGER = SCENE.MODEL("extrude", {"shape": box, "depth": 1, "bevel": 0.2})
+    Check(Near(SCENE.GET(h, "bounds"), [0, 0, 0, 3, 2, 1]), "the bevel does not change the size")
+    DIM p AS ARRAY = SCENE.GET(h, "positions"), n AS ARRAY = SCENE.GET(h, "normals")
+    Check(Near(TAKE(3, p), [0.2, 0.2, 0]) ANDALSO Near(TAKE(3, n), [0, 0, -1]), "the back is smaller by the bevel and flat")
+    DIM ok AS BOOLEAN = TRUE
+    DIM i AS INTEGER
+    ' The lower edge: a quarter of a pipe of radius 0.2 around y = 0.2, z = 0.2.
+    FOR i = 8 TO 12
+        DIM k AS INTEGER = (8 + (i - 8) * 2) * 3
+        IF NOT Near([p[k + 1], p[k + 2]], [0.2 + 0.2 * n[k + 1], 0.2 + 0.2 * n[k + 2]]) THEN ok = FALSE
+    NEXT i
+    Check(ok, "the edge is a quarter of a pipe, with its normals")
+    SCENE.FREE(h)
+
+    ' A ring of 24 corners: 15 degrees each, so the wall is shaded round.
+    DIM ring AS ARRAY = []
+    FOR i = 0 TO 23
+        ring = APPEND(ring, COS(i * MATH.PI / 12))
+        ring = APPEND(ring, SIN(i * MATH.PI / 12))
+    NEXT i
+    h = SCENE.MODEL("extrude", {"shape": ring, "depth": 1, "bevel": 0.25})
+    p = SCENE.GET(h, "positions")
+    n = SCENE.GET(h, "normals")
+    ok = TRUE
+    FOR i = 0 TO LEN(p) - 3 STEP 3
+        IF ABS(p[i + 2] - 0.25) < 0.000001 ANDALSO NOT Near([p[i], p[i + 1], 0], [n[i], n[i + 1], n[i + 2]]) THEN ok = FALSE
+    NEXT i
+    Check(ok, "corners below 30 degrees are shaded round")
+    SCENE.FREE(h)
+
+    DIM plain AS INTEGER = SCENE.MODEL("extrude", {"shape": ell, "depth": 1}), zero AS INTEGER = SCENE.MODEL("extrude", {"shape": ell, "depth": 1, "bevel": 0})
+    Check(Near(SCENE.GET(plain, "positions"), SCENE.GET(zero, "positions")) ANDALSO SCENE.GET(zero, "vertices") = 36, "bevel 0 is the board of before")
+
+    Check(INSTR(Extruding$({"shape": box, "depth": 1, "bevel": 0.6}), "half the depth") >= 0, "a bevel of more than half the depth")
+    Check(INSTR(Extruding$({"shape": box, "depth": 1, "bevel": -0.1}), "half the depth") >= 0, "a bevel below 0")
+    Check(INSTR(Extruding$({"shape": box, "depth": 1, "bevel": 0.1, "bevelsegments": 0}), "from 1 to 32") >= 0, "no bevelsegments")
+    Check(INSTR(Extruding$({"shape": box, "depth": 4, "bevel": 1.1}), "too wide") >= 0, "wider than half of the board")
+    Check(INSTR(Extruding$({"shape": [0, 0, 4, 0, 4, 3, 2.2, 3, 2.2, 1, 1.8, 1, 1.8, 3, 0, 3], "depth": 2, "bevel": 0.6}), "too wide") >= 0, "a notch reaches the lower edge")
+    Check(INSTR(Extruding$({"shape": [0, 0, 10, 0, 10, 10, 0, 10], "holes": [[1, 1, 9, 1, 9, 9, 1, 9]], "depth": 2, "bevel": 0.9}), "too wide") >= 0, "a hole grows past the outline")
+    Check(INSTR(Extruding$({"shape": [0, 0, 9, 0, 9, 4, 0, 4], "holes": [[1, 1, 4, 1, 4, 3, 1, 3], [5, 1, 8, 1, 8, 3, 5, 3]], "depth": 2, "bevel": 0.6}), "too wide") >= 0, "two holes grow into each other")
+ENDSUB
+
+SUB Discs()
+    DIM d AS INTEGER = SCENE.CREATE("disc")
+    Check(SCENE.GET(d, "radius") = 1 ANDALSO SCENE.GET(d, "radialsegments") = 32, "radius and radialsegments at the start")
+    IntCheck(SCENE.GET(d, "vertices"), 34, "vertices")
+    IntCheck(SCENE.GET(d, "triangles"), 32, "triangles")
+    SCENE.SET(d, "radius", 1.5)
+    SCENE.SET(d, "radialsegments", 64)
+    Check(Near(SCENE.GET(d, "bounds"), [-1.5, -1.5, 0, 1.5, 1.5, 0]), "flat, around its origin")
+    DIM low AS BOOLEAN = FALSE
+    TRY
+        SCENE.SET(d, "radialsegments", 2)
+    CATCH
+        low = INSTR(ERRMSG$, "from 3 to 512") >= 0
+    ENDTRY
+    Check(low, "radialsegments 2")
+
+    DIM world AS INTEGER = SCENE.CREATE("scene", {"background": white})
+    DIM m AS INTEGER = SCENE.CREATE("mesh", {"geometry": d, "material": SCENE.CREATE("basic", {"color": red}), "name": "spot"})
+    SCENE.ADD(world, m)
+    DIM eye AS INTEGER = SCENE.CREATE("orthographic", {"position": [0, 0, 5], "left": -2, "right": 2, "top": 2, "bottom": -2})
+    Shot(world, eye, 64)
+    PixelCheck(32, 32, red, "the disc faces +z")
+    PixelCheck(32, 10, red, "up to its edge")
+    PixelCheck(32, 5, white, "and no further")
+    PixelCheck(12, 12, white, "with round corners")
+    SCENE.SET(m, "rotation", [0, 180, 0])
+    Shot(world, eye, 64)
+    PixelCheck(32, 32, white, "its back is not drawn")
+    SCENE.SET(m, "rotation", [0, 0, 0])
+
+    DIM ending$ AS STRING
+    FOR EACH ending$ IN ["json", "glb"]
+        DIM path$ AS STRING = PATH.JOIN$(folder$, "disc." + ending$)
+        SCENE.SAVE(world, path$)
+        DIM back AS INTEGER = SCENE.LOAD(path$)
+        KILL path$
+        DIM shape AS INTEGER = SCENE.GET(SCENE.FIND(back, "spot"), "geometry")
+        Check(SCENE.GET(shape, "triangles") = 64 ANDALSO Near(SCENE.GET(shape, "bounds"), [-1.5, -1.5, 0, 1.5, 1.5, 0]), ending$ + " keeps the disc")
+        IF ending$ = "json" THEN Check(SCENE.GET(shape, "kind") = "disc", "json keeps its kind")
+    NEXT
+ENDSUB
+
+SUB Lamp(kind$, paint$)
+    DIM name$ AS STRING = kind$ + " on " + paint$
+    DIM world AS INTEGER = SCENE.CREATE("scene", {"background": black})
+    DIM paint AS INTEGER = SCENE.CREATE(paint$)
+    IF paint$ = "shader" THEN SCENE.SET(paint, "surface", "void surface(inout Surface s) { s.roughness = 1.0; }")
+    SCENE.ADD(world, SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 4, "height": 4}), "material": paint}))
+    DIM lamp AS INTEGER = SCENE.CREATE(kind$, {"position": [0, 0, 0.5], "intensity": 0.5})
+    SCENE.ADD(world, lamp)
+    DIM eye AS INTEGER = SCENE.CREATE("orthographic", {"position": [0, 0, 5], "left": -2, "right": 2, "top": 2, "bottom": -2})
+    Shot(world, eye, 64)
+    PixelCheck(32, 32, white, name$ + ": half a unit away it burns out")
+    SCENE.SET(lamp, "mindistance", 1)
+    Shot(world, eye, 64)
+    DIM near0 AS INTEGER = picPx[(32 * 64 + 32) * picN]
+    Check(near0 >= 120 ANDALSO near0 <= 140, name$ + ": with mindistance 1 it has the light of one unit, " + STR$(near0))
+    SCENE.SET(lamp, "position", [0, 0, 1.5])
+    Shot(world, eye, 64)
+    DIM far1 AS INTEGER = picPx[(32 * 64 + 32) * picN]
+    SCENE.SET(lamp, "mindistance", 0.01)
+    Shot(world, eye, 64)
+    IntCheck(picPx[(32 * 64 + 32) * picN], far1, name$ + ": beyond it nothing changes")
+ENDSUB
+
+SUB Lamps()
+    DIM kind$ AS STRING, paint$ AS STRING
+    FOR EACH kind$ IN ["point", "spot"]
+        FOR EACH paint$ IN ["lambert", "standard", "shader"]
+            Lamp(kind$, paint$)
+        NEXT
+        DIM lamp AS INTEGER = SCENE.CREATE(kind$, {"name": "lamp"})
+        Check(SCENE.GET(lamp, "mindistance") = 0.01, kind$ + ": mindistance at the start")
+        DIM refused AS BOOLEAN = FALSE
+        TRY
+            SCENE.SET(lamp, "mindistance", 0)
+        CATCH
+            refused = INSTR(ERRMSG$, "mindistance") >= 0
+        ENDTRY
+        Check(refused, kind$ + ": mindistance 0")
+        DIM path$ AS STRING = PATH.JOIN$(folder$, "lamp.json")
+        SCENE.SAVE(lamp, path$)
+        Check(INSTR(TXTREADER$(path$), "mindistance") < 0, kind$ + ": the start is not written")
+        SCENE.SET(lamp, "mindistance", 0.75)
+        SCENE.SAVE(lamp, path$)
+        Check(SCENE.GET(SCENE.LOAD(path$), "mindistance") = 0.75, kind$ + ": json keeps mindistance")
+        KILL path$
+    NEXT
+ENDSUB
+
+FUNC CloneFails(node AS INTEGER, own AS VARIANT) AS BOOLEAN
+    TRY
+        SCENE.CLONE(node, own)
+    CATCH
+        RETURN INSTR(ERRMSG$, "TRUE or FALSE") >= 0
+    ENDTRY
+    RETURN FALSE
+ENDFUNC
+
+SUB Copies()
+    DIM shape AS INTEGER = SCENE.CREATE("plane"), dot AS INTEGER = SCENE.CREATE("texture", {"file": "none.png"})
+    DIM skin AS INTEGER = SCENE.CREATE("lambert", {"color": [200, 100, 50], "transparent": TRUE, "emissivemap": dot})
+    DIM cloth AS INTEGER = SCENE.CREATE("basic", {"color": blue})
+    DIM doll AS INTEGER = SCENE.CREATE("group", {"name": "doll"})
+    SCENE.ADD(doll, SCENE.CREATE("mesh", {"name": "head", "geometry": shape, "material": skin}))
+    SCENE.ADD(doll, SCENE.CREATE("mesh", {"name": "hand", "geometry": shape, "material": skin}))
+    SCENE.ADD(doll, SCENE.CREATE("mesh", {"name": "coat", "geometry": shape, "material": cloth}))
+    SCENE.ADD(doll, SCENE.CREATE("mesh", {"name": "bare", "geometry": shape}))
+    DIM twin AS INTEGER = SCENE.CLONE(doll), own AS INTEGER = SCENE.CLONE(doll, TRUE)
+    Check(SCENE.GET(SCENE.FIND(twin, "head"), "material") = skin ANDALSO SCENE.GET(SCENE.FIND(SCENE.CLONE(doll, FALSE), "head"), "material") = skin, "without TRUE the material is shared")
+    DIM fresh AS INTEGER = SCENE.GET(SCENE.FIND(own, "head"), "material"), coat AS INTEGER = SCENE.GET(SCENE.FIND(own, "coat"), "material")
+    Check(fresh <> skin ANDALSO coat <> cloth ANDALSO fresh <> coat, "with TRUE the copy has materials of its own")
+    IntCheck(SCENE.GET(SCENE.FIND(own, "hand"), "material"), fresh, "two meshes that share a material share its copy")
+    IntCheck(SCENE.GET(SCENE.FIND(own, "bare"), "material"), 0, "a mesh without a material has none")
+    IntCheck(SCENE.GET(SCENE.FIND(own, "head"), "geometry"), shape, "the geometry is shared")
+    Check(SCENE.GET(fresh, "kind") = "lambert" ANDALSO Near(SCENE.GET(fresh, "color"), [200, 100, 50]) ANDALSO SCENE.GET(fresh, "transparent") = TRUE ANDALSO SCENE.GET(fresh, "emissivemap") = dot, "the copy has the properties of its original")
+    SCENE.SET(fresh, "opacity", 0.25)
+    SCENE.SET(fresh, "emissive", green)
+    Check(SCENE.GET(skin, "opacity") = 1 ANDALSO Near(SCENE.GET(skin, "emissive"), black), "a change of the copy leaves the original")
+    DIM kid AS INTEGER
+    FOR EACH kid IN SCENE.GET(own, "children")
+        SCENE.FREE(kid)
+    NEXT
+    SCENE.FREE(own)
+    SCENE.FREE(fresh)
+    DIM held AS BOOLEAN = FALSE
+    TRY
+        SCENE.FREE(dot)
+    CATCH
+        held = INSTR(ERRMSG$, "still used") >= 0
+    ENDTRY
+    Check(held, "the texture is still held by the original")
+    Check(CloneFails(doll, 1) ANDALSO CloneFails(doll, "TRUE"), "anything but TRUE or FALSE")
+
+    DIM world AS INTEGER = SCENE.CREATE("scene", {"background": white})
+    DIM card AS INTEGER = SCENE.CREATE("mesh", {"geometry": shape, "material": SCENE.CREATE("basic", {"color": red, "transparent": TRUE}), "position": [-1, 0, 0]})
+    DIM ghost AS INTEGER = SCENE.CLONE(card, TRUE)
+    SCENE.SET(ghost, "position", [1, 0, 0])
+    SCENE.SET(SCENE.GET(ghost, "material"), "opacity", 0.5)
+    SCENE.ADD(world, card)
+    SCENE.ADD(world, ghost)
+    Shot(world, SCENE.CREATE("orthographic", {"position": [0, 0, 5], "left": -2, "right": 2, "top": 2, "bottom": -2}), 64)
+    PixelCheck(16, 32, red, "the original covers")
+    PixelCheck(48, 32, [255, 128, 128], "its copy is half seen through")
+ENDSUB
+
+IF OS.FEATURE("OPENGL") THEN
+    Bevels()
+    Copies()
+    Discs()
+    Lamps()
+ELSE
+    PRINT "SCENE.* needs the OPENGL build flag, nothing to check"
+ENDIF
+RMDIR folder$
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

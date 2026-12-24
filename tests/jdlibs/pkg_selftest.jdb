@@ -92,7 +92,8 @@ TESTKIT.EQ(hello_req{"GREETPKG"}, "~1.1", "the range the requires comment gives"
 DIM llm = PKG.MANIFEST(TXTREADER$(libdir$ + "/llmapi.jdb"))
 DIM llm_req = llm{"requires"}
 TESTKIT.ISTRUE(MAP.EXISTS(llm_req, "REQ") ANDALSO MAP.EXISTS(llm_req, "SCHEMA"), "LLMAPI requires what it imports")
-TESTKIT.EQ(llm{"version"}, "1.0.0", "a module without a version comment is 1.0.0")
+DIM bare = PKG.MANIFEST("EXPORT MODULE BAREPKG" + LF$ + "EXPORT FUNC ONE() AS INTEGER" + LF$ + "    RETURN 1" + LF$ + "ENDFUNC" + LF$)
+TESTKIT.EQ(bare{"version"}, "1.0.0", "a module without a version comment is 1.0.0")
 DIM lib_index = PKG.INDEX(libdir$)
 DIM lib_mods = lib_index{"modules"}
 TESTKIT.ISTRUE(MAP.EXISTS(lib_mods, "TESTKIT") ANDALSO MAP.EXISTS(lib_mods, "LLMAPI"), "lib/ indexes as a source")
@@ -126,7 +127,7 @@ FOR i = 0 TO LEN(wanted_files) - 1
 NEXT i
 DIM listed = PKG.INSTALLED(user_lib$)
 TESTKIT.EQ(LEN(MAP.KEYS(listed)), 5, "INSTALLED lists them")
-TESTKIT.EQ(listed{"LLMAPI"}, "1.0.0", "with their versions")
+TESTKIT.EQ(listed{"LLMAPI"}, llm{"version"}, "with their versions")
 DIM app_dir$ = folder$ + "/app"
 MKDIR app_dir$
 PKG.INSTALL(libdir$, "TESTKIT, LLMAPI", app_dir$ + "/modules")

@@ -1,0 +1,115 @@
+' A member AS ARRAY or AS MAP counts the container it holds: an instance
+' that goes lets go of it, and a container read out of a member outlives
+' the instance, a later write into the member and the frame it was made in.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+' A check that runs on one backend only counts when it fails, so both
+' backends print the same RESULTS line.
+SUB CheckOnly(ok AS BOOLEAN, label AS STRING)
+    IF NOT ok THEN
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+TYPE Bag
+    n AS INTEGER
+    items AS ARRAY
+    tags AS MAP
+ENDTYPE
+
+FUNC MakeBag(k AS INTEGER) AS Bag
+    DIM q AS Bag
+    q.n = k
+    q.items = [k, k + 1, k + 2]
+    q.tags = {"k": k}
+    RETURN q
+ENDFUNC
+
+FUNC CountOf(k AS INTEGER) AS INTEGER
+    DIM q AS Bag
+    q.n = k
+    q.items = [k, k + 1, k + 2]
+    RETURN q.n
+ENDFUNC
+
+FUNC ItemsOf(k AS INTEGER) AS ARRAY
+    DIM q AS Bag
+    q.items = [k, k * 2, k * 3]
+    RETURN q.items
+ENDFUNC
+
+FUNC FromVar(k AS INTEGER) AS ARRAY
+    DIM src AS ARRAY = [k, k]
+    DIM q AS Bag
+    q.items = src
+    RETURN src
+ENDFUNC
+
+DIM g AS Bag
+g.items = ["a", "b"]
+
+FUNC Swap(old AS ARRAY) AS STRING
+    g.items = ["x" + STR$(1)]
+    DIM pad AS ARRAY = [1, 2, 3, 4, 5, 6, 7, 8]
+    RETURN old[0] + old[1]
+ENDFUNC
+
+DIM kept AS ARRAY = g.items
+g.items = ["c"]
+Check(kept[0] = "a" AND kept[1] = "b", "a container read into a variable outlives a write into the member")
+Check(g.items[0] = "c", "the member holds its new container")
+
+g.items = ["a", "b"]
+Check(Swap(g.items) = "ab", "an argument read from a member outlives a write into the member in the call")
+Check(g.items[0] = "x1", "the call's write into the member stays")
+
+DIM got AS ARRAY = ItemsOf(4)
+Check(got[0] = 4 AND got[1] = 8 AND got[2] = 12, "a container returned from a local instance's member")
+DIM fv AS ARRAY = FromVar(6)
+Check(fv[0] = 6 AND fv[1] = 6, "a variable's container stored in a member of a local instance stays the variable's")
+
+DIM b AS Bag = MakeBag(3)
+Check(b.items[2] = 5 AND b.tags{"k"} = 3, "an answered instance keeps its members")
+DIM b2 AS Bag = MakeBag(7)
+Check(b2.items[0] = 7 AND b.items[0] = 3, "two answered instances keep their own members")
+
+DIM i AS INTEGER
+DIM t AS INTEGER = 0
+FOR i = 1 TO 200
+    t = t + CountOf(i)
+NEXT i
+Check(t = 20100, "a FUNC with a local instance and an array member answers its member")
+
+IF NOT OS.FEATURE("INTERPRETER") AND GETENV$("JDB_RC_POISON") = "" THEN
+    DIM h0 AS INTEGER = SYS.HEAP()
+    FOR i = 1 TO 10000
+        t = t + CountOf(i)
+    NEXT i
+    CheckOnly(SYS.HEAP() - h0 < 262144, "a local instance lets go of its array member")
+    h0 = SYS.HEAP()
+    FOR i = 1 TO 10000
+        b = MakeBag(i)
+    NEXT i
+    CheckOnly(SYS.HEAP() - h0 < 262144, "an answered instance replaced in a loop lets go of its members")
+    h0 = SYS.HEAP()
+    FOR i = 1 TO 10000
+        g.items = [i, i]
+    NEXT i
+    CheckOnly(SYS.HEAP() - h0 < 262144, "a member written in a loop lets go of the container it held")
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

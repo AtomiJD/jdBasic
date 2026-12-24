@@ -2,6 +2,7 @@
 #include "scene_core.h"
 #include "scene_font.h"
 #include "errors.h"
+#include "jdb_crypto.h"
 
 #include <algorithm>
 #include <atomic>
@@ -38,6 +39,7 @@ size_t shape_vertices(const Object& o) {
         case Kind::Plane:
         case Kind::Torus:    return grid;
         case Kind::Cylinder: return grid + 2 * (2 * (size_t)o.segments_a + 1);
+        case Kind::Disc:     return (size_t)o.segments_a + 2;
         default:             return 0;
     }
 }
@@ -100,14 +102,21 @@ Access access_of(Kind k, const std::string& p) {
             if (lit_extra(p)) return Access::ReadWrite;
             break;
         case Kind::Texture:
-            if (one_of(p, {"file", "files", "wraps", "wrapt", "filter", "mipmaps", "repeat", "offset"}))
+            if (one_of(p, {"file", "files", "wraps", "wrapt", "filter", "mipmaps", "repeat", "offset",
+                           "camera", "mirror", "scene", "width", "height", "live"}))
                 return Access::ReadWrite;
+            if (p == "embedded") return Access::ReadOnly;
             break;
         case Kind::Emitter:
             if (one_of(p, {"rate", "burst", "start", "duration", "life", "lifespread", "radius",
                            "velocity", "spread", "speedspread", "gravity", "size", "sizeend", "color",
                            "colorend", "intensity", "opacity", "opacityend", "map", "blending", "seed",
                            "drag", "wander", "wanderspeed", "spin", "spinspread", "flutter", "landing", "floor"}))
+                return Access::ReadWrite;
+            break;
+        case Kind::Sprite:
+            if (one_of(p, {"map", "size", "aspect", "worldsize", "anchor", "color", "intensity", "opacity", "blending", "depthtest",
+                           "frustumculled"}))
                 return Access::ReadWrite;
             break;
         case Kind::Label:
@@ -139,12 +148,12 @@ Access access_of(Kind k, const std::string& p) {
                 return Access::ReadWrite;
             break;
         case Kind::Point:
-            if (one_of(p, {"color", "intensity", "distance", "decay", "castshadow", "shadowsize", "shadowbias", "shadowsoft",
+            if (one_of(p, {"color", "intensity", "distance", "decay", "mindistance", "castshadow", "shadowsize", "shadowbias", "shadowsoft",
                            "shadowfar", "lightsize"}))
                 return Access::ReadWrite;
             break;
         case Kind::Spot:
-            if (one_of(p, {"color", "intensity", "distance", "decay", "target", "angle", "penumbra",
+            if (one_of(p, {"color", "intensity", "distance", "decay", "mindistance", "target", "angle", "penumbra",
                            "castshadow", "shadowsize", "shadowbias", "shadowsoft", "shadowfar", "lightsize"}))
                 return Access::ReadWrite;
             break;
@@ -156,6 +165,9 @@ Access access_of(Kind k, const std::string& p) {
             if (one_of(p, {"color", "map", "emissive", "specular", "shininess"})) return Access::ReadWrite;
             if (lit_extra(p)) return Access::ReadWrite;
             break;
+        case Kind::Shader:
+            if (p == "surface" || p == "values") return Access::ReadWrite;
+            [[fallthrough]];
         case Kind::Standard:
             if (one_of(p, {"color", "map", "emissive", "metalness", "roughness", "roughnessmap", "metalnessmap"}))
                 return Access::ReadWrite;
@@ -173,6 +185,9 @@ Access access_of(Kind k, const std::string& p) {
             break;
         case Kind::Torus:
             if (one_of(p, {"radius", "tube", "radialsegments", "tubularsegments"})) return Access::ReadWrite;
+            break;
+        case Kind::Disc:
+            if (one_of(p, {"radius", "radialsegments"})) return Access::ReadWrite;
             break;
         case Kind::Geometry:
             if (one_of(p, {"positions", "normals", "uvs", "colors", "indices"})) return Access::ReadWrite;
@@ -416,20 +431,20 @@ void detach(int64_t handle, Object& o) {
 
 bool is_node(Kind k) {
     return k == Kind::Scene || k == Kind::Group || k == Kind::Mesh || k == Kind::Emitter || k == Kind::Label || k == Kind::Lines ||
-           k == Kind::Points || is_camera(k) ||
+           k == Kind::Points || k == Kind::Sprite || is_camera(k) ||
            is_light(k);
 }
 bool is_camera(Kind k) { return k == Kind::Perspective || k == Kind::Orthographic; }
 bool is_geometry(Kind k) {
     return k == Kind::Box || k == Kind::Sphere || k == Kind::Plane || k == Kind::Cylinder ||
-           k == Kind::Torus || k == Kind::Geometry;
+           k == Kind::Torus || k == Kind::Disc || k == Kind::Geometry;
 }
 bool is_light(Kind k) {
     return k == Kind::Ambient || k == Kind::Hemisphere || k == Kind::Directional || k == Kind::Point ||
            k == Kind::Spot;
 }
 bool is_texture(Kind k) { return k == Kind::Texture; }
-bool is_lit(Kind k) { return k == Kind::Lambert || k == Kind::Phong || k == Kind::Standard || k == Kind::Toon; }
+bool is_lit(Kind k) { return k == Kind::Lambert || k == Kind::Phong || k == Kind::Standard || k == Kind::Toon || k == Kind::Shader; }
 bool is_material(Kind k) { return k == Kind::Basic || k == Kind::Normal || is_lit(k); }
 
 const char* kind_name(Kind k) {
@@ -444,6 +459,7 @@ const char* kind_name(Kind k) {
         case Kind::Plane:        return "plane";
         case Kind::Cylinder:     return "cylinder";
         case Kind::Torus:        return "torus";
+        case Kind::Disc:         return "disc";
         case Kind::Geometry:     return "geometry";
         case Kind::Texture:      return "texture";
         case Kind::Emitter:      return "emitter";
@@ -459,6 +475,8 @@ const char* kind_name(Kind k) {
         case Kind::Basic:        return "basic";
         case Kind::Normal:       return "normal";
         case Kind::Toon:         return "toon";
+        case Kind::Shader:       return "shader";
+        case Kind::Sprite:       return "sprite";
         case Kind::Lines:        return "lines";
         case Kind::Points:       return "points";
         case Kind::Clip:         return "clip";
@@ -483,7 +501,7 @@ int64_t create(const std::string& kind, const char* fn) {
                                  Kind::Torus, Kind::Geometry, Kind::Basic, Kind::Normal, Kind::Ambient,
                                  Kind::Hemisphere, Kind::Directional, Kind::Point, Kind::Spot, Kind::Lambert,
                                  Kind::Phong, Kind::Standard, Kind::Texture, Kind::Emitter, Kind::Label,
-                                 Kind::Toon, Kind::Lines, Kind::Points, Kind::Clip};
+                                 Kind::Toon, Kind::Lines, Kind::Points, Kind::Clip, Kind::Shader, Kind::Sprite, Kind::Disc};
     for (Kind k : kinds) {
         if (kind == kind_name(k)) {
             auto o = std::make_unique<Object>();
@@ -492,8 +510,10 @@ int64_t create(const std::string& kind, const char* fn) {
                 case Kind::Sphere:   o->segments_a = 32; o->segments_b = 16; break;
                 case Kind::Cylinder: o->segments_a = 32; o->segments_b = 1; break;
                 case Kind::Torus:    o->radius2 = 0.4; o->segments_a = 12; o->segments_b = 48; break;
+                case Kind::Disc:     o->segments_a = 32; break;
                 case Kind::Label:    o->size = 1; break;
                 case Kind::Points:   o->size = 4; break;
+                case Kind::Sprite:   o->size = 1; o->world_units = true; o->aspect = 0; break;
                 default: break;
             }
             const size_t vertices = shape_vertices(*o);
@@ -798,6 +818,7 @@ bool ranged_of(const std::string& p, Ranged& out) {
     if (p == "intensity") { out = {&Object::intensity, 0, none, false}; return true; }
     if (p == "distance")  { out = {&Object::distance, 0, none, false}; return true; }
     if (p == "decay")     { out = {&Object::decay, 0, none, false}; return true; }
+    if (p == "mindistance") { out = {&Object::mindistance, 0, none, true}; return true; }
     if (p == "angle")     { out = {&Object::angle, 0, 90, true}; return true; }
     if (p == "penumbra")  { out = {&Object::penumbra, 0, 1, false}; return true; }
     if (p == "shininess") { out = {&Object::shininess, 0, none, false}; return true; }
@@ -937,6 +958,68 @@ void set_map(Object& o, int slot, const std::string& p, const Prop& v, const cha
     m.path.clear();
 }
 
+// What a "sprite" has besides the properties read by name for every kind.
+bool set_sprite(Object& o, const std::string& p, const Prop& v, const char* fn) {
+    if (p == "anchor") {
+        if (v.type != Prop::Vector || v.vector.size() != 2 || !std::isfinite(v.vector[0]) || !std::isfinite(v.vector[1]))
+            fail(fn, quoted(p) + " needs 2 finite numbers");
+        o.anchor[0] = v.vector[0];
+        o.anchor[1] = v.vector[1];
+    } else if (p == "aspect") {
+        const double n = number_in(v, p, fn);
+        if (!(n >= 0) || !std::isfinite(n)) fail(fn, quoted(p) + " needs a number of 0 or more");
+        o.aspect = n;
+    } else if (p == "blending") {
+        if (v.type != Prop::Text || (v.text != "normal" && v.text != "additive"))
+            fail(fn, quoted(p) + " needs \"normal\" or \"additive\"");
+        o.additive = v.text == "additive";
+    } else if (p == "depthtest") {
+        o.depthtest = bool_in(v, p, fn);
+    } else if (p == "worldsize") {
+        o.world_units = bool_in(v, p, fn);
+    } else {
+        return false;
+    }
+    return true;
+}
+
+// "values" of a "shader": names and one to four numbers for each.
+void set_values(Object& o, const Prop& v, const char* fn) {
+    if (v.type != Prop::Values) fail(fn, "\"values\" needs a map of names and numbers");
+    const std::vector<std::pair<std::string, Prop>> none;
+    const auto& fields = v.records.empty() ? none : v.records[0].fields;
+    if (fields.size() > kMostShaderValues)
+        fail(fn, "\"values\" has at most " + std::to_string(kMostShaderValues) + " entries");
+    std::vector<ShaderValue> values;
+    for (const auto& field : fields) {
+        const std::string& name = field.first;
+        bool good = !name.empty() && name.size() <= 64 && std::isalpha((unsigned char)name[0]) &&
+                    name.find("__") == std::string::npos && name.compare(0, 3, "gl_") != 0;
+        for (char c : name) good = good && (std::isalnum((unsigned char)c) || c == '_');
+        if (!good) fail(fn, "\"values\": " + quoted(name) + " is no name for a value (letters, digits and _, a letter first)");
+        ShaderValue value;
+        value.name = name;
+        if (field.second.type == Prop::Number) value.numbers = {field.second.number};
+        else if (field.second.type == Prop::Vector) value.numbers = field.second.vector;
+        if (value.numbers.empty() || value.numbers.size() > 4 || (field.second.type == Prop::Vector && value.numbers.size() < 2))
+            fail(fn, "\"values\": " + quoted(name) + " needs a number or an array of 2 to 4 numbers");
+        for (double d : value.numbers)
+            if (!std::isfinite(d) || std::fabs(d) > 3.4e38) fail(fn, "\"values\": " + quoted(name) + " has a number that is not finite");
+        values.push_back(std::move(value));
+    }
+    o.values = std::move(values);
+}
+
+Prop values_out(const Object& o) {
+    Prop r;
+    r.type = Prop::Values;
+    r.records.emplace_back();
+    for (const ShaderValue& v : o.values)
+        r.records[0].fields.emplace_back(v.name, v.numbers.size() == 1 ? number_out(v.numbers[0])
+                                                                       : vector_out(v.numbers.data(), v.numbers.size()));
+    return r;
+}
+
 // The picture of the surroundings of a scene: a path, or a "texture" with
 // its "file" or its six "files".
 void set_environment(Object& o, const std::string& p, const Prop& v, const char* fn) {
@@ -947,28 +1030,68 @@ void set_environment(Object& o, const std::string& p, const Prop& v, const char*
         return;
     }
     if (v.type != Prop::Number) fail(fn, quoted(p) + " needs the path of a picture or the handle of a \"texture\"");
-    use(m.texture, handle_in(v, p, is_texture, "\"texture\"", fn));
+    const int64_t texture = handle_in(v, p, is_texture, "\"texture\"", fn);
+    if (const Object* t = find(texture))
+        if (t->picture_camera != 0 || t->picture_mirror != 0)
+            fail(fn, quoted(p) + " needs a picture file, texture " + std::to_string(texture) + " is drawn by a camera or a mirror");
+    use(m.texture, texture);
     m.path.clear();
+
+}
+
+// The properties of a texture whose picture the engine draws; false for any other.
+bool set_drawn_picture(Object& o, const std::string& p, const Prop& v, const char* fn) {
+    if (p == "camera" || p == "mirror") {
+        const bool mirror = p == "mirror";
+        const int64_t h = mirror ? handle_in(v, p, [](Kind k) { return k == Kind::Mesh; }, "\"mesh\" with a \"plane\"", fn)
+                                 : handle_in(v, p, is_camera, "camera", fn);
+        if (h != 0) {
+            if (o.users > 0)
+                for (const std::unique_ptr<Object>& user : g_objects)
+                    if (user && user->environment.texture != 0 && find(user->environment.texture) == &o)
+                        fail(fn, "the \"environment\" of a scene uses this texture and needs a picture file");
+            o.file.clear();
+            o.held.reset();
+            o.files.clear();
+            (mirror ? o.picture_camera : o.picture_mirror) = 0;
+        }
+        (mirror ? o.picture_mirror : o.picture_camera) = h;
+    } else if (p == "scene") {
+        o.picture_scene = handle_in(v, p, [](Kind k) { return k == Kind::Scene; }, "\"scene\"", fn);
+    } else if (p == "width" || p == "height") {
+        const double n = number_in(v, p, fn);
+        if (!(n >= 1 && n <= 4096) || n != std::floor(n)) fail(fn, quoted(p) + " needs a whole number from 1 to 4096");
+        (p == "width" ? o.picture_width : o.picture_height) = (int)n;
+    } else if (p == "live") {
+        o.picture_live = bool_in(v, p, fn);
+    } else {
+        return false;
+    }
+    o.picture_edit++;
+    return true;
 }
 
 void set_texture(Object& o, const std::string& p, const Prop& v, const char* fn) {
+    if (set_drawn_picture(o, p, v, fn)) return;
     if (p == "file") {
         if (v.type != Prop::Text) fail(fn, quoted(p) + " needs a string");
         o.file = v.text;
-        if (!o.file.empty()) o.files.clear();
+        o.held.reset();
+        if (!o.file.empty()) { o.files.clear(); o.picture_camera = o.picture_mirror = 0; }
     } else if (p == "files") {
         const bool none = v.type == Prop::Vector && v.vector.empty();
         if (!none && (v.type != Prop::Texts || (v.texts.size() != 6 && !v.texts.empty())))
             fail(fn, quoted(p) + " needs an array of the six paths of a cube map (+x, -x, +y, -y, +z, -z), or an empty array");
         if (!none && !v.texts.empty() && o.users > 0)
             for (const std::unique_ptr<Object>& user : g_objects) {
-                if (!user || !is_material(user->kind)) continue;
+                if (!user || (!is_material(user->kind) && user->kind != Kind::Sprite)) continue;
                 for (const MapSlot& m : user->maps)
                     if (m.texture != 0 && find(m.texture) == &o)
-                        fail(fn, quoted(p) + " makes a cube map, which the material that uses this texture cannot show");
+                        fail(fn, quoted(p) + " makes a cube map, which the " +
+                                 (user->kind == Kind::Sprite ? "sprite" : "material") + " that uses this texture cannot show");
             }
         o.files = none ? std::vector<std::string>() : v.texts;
-        if (!o.files.empty()) o.file.clear();
+        if (!o.files.empty()) { o.file.clear(); o.held.reset(); o.picture_camera = o.picture_mirror = 0; }
     } else if (p == "wraps" || p == "wrapt") {
         int found = -1;
         for (int i = 0; i < 3; i++) if (v.type == Prop::Text && v.text == kWrapNames[i]) found = i;
@@ -987,11 +1110,19 @@ void set_texture(Object& o, const std::string& p, const Prop& v, const char* fn)
 
 Prop get_texture(const Object& o, const std::string& p) {
     if (p == "file")    return text_out(o.file);
+    if (p == "embedded") return number_out(o.held ? (double)o.held->bytes.size() : 0);
     if (p == "files")   { Prop r; r.type = Prop::Texts; r.texts = o.files; return r; }
     if (p == "wraps")   return text_out(kWrapNames[o.wraps]);
     if (p == "wrapt")   return text_out(kWrapNames[o.wrapt]);
     if (p == "filter")  return text_out(o.nearest ? "nearest" : "linear");
     if (p == "mipmaps") return bool_out(o.mipmaps);
+    if (p == "camera") return handle_out(o.picture_camera);
+    if (p == "mirror") return handle_out(o.picture_mirror);
+    if (p == "scene")  return handle_out(o.picture_scene);
+    if (p == "width")  return number_out(o.picture_width);
+    if (p == "height") return number_out(o.picture_height);
+    if (p == "live")   return bool_out(o.picture_live);
+
     return vector_out(p == "repeat" ? o.repeat : o.offset, 2);
 }
 
@@ -1476,6 +1607,7 @@ void set(int64_t handle, const std::string& p, const Prop& v, const char* fn) {
         return;
     }
     if ((o.kind == Kind::Lines || o.kind == Kind::Points) && set_marks(o, p, v, fn)) return;
+    if (o.kind == Kind::Sprite && set_sprite(o, p, v, fn)) return;
     if (p == "color")      { vector_in(v, 3, o.color, p, fn); return; }
     if (o.kind == Kind::Label) {
         if (p == "text") {
@@ -1633,6 +1765,15 @@ void set(int64_t handle, const std::string& p, const Prop& v, const char* fn) {
     if (p == "morph")   { set_morph(o, v, fn); return; }
     if (p == "morphs")  { keep_morphs(o, v, fn); return; }
     if (p == "weights") { set_weights(o, v, fn); return; }
+    if (p == "surface") {
+        if (v.type != Prop::Text) fail(fn, quoted(p) + " needs a string");
+        if (v.text.size() > kMostSurfaceBytes) fail(fn, quoted(p) + " has at most " + std::to_string(kMostSurfaceBytes) + " characters");
+        if (v.text.find('\0') != std::string::npos) fail(fn, quoted(p) + " has a character 0");
+        o.surface = v.text;
+        return;
+    }
+    if (p == "values") { set_values(o, v, fn); return; }
+
     if (p == "geometry")   { use(o.geometry, handle_in(v, p, is_geometry, "geometry", fn)); return; }
     if (p == "material")   { use(o.material, handle_in(v, p, is_material, "material", fn)); return; }
 
@@ -1695,6 +1836,12 @@ Prop get(int64_t handle, const std::string& p, const char* fn) {
         Prop marks;
         if (get_marks(o, p, marks)) return marks;
     }
+    if (o.kind == Kind::Sprite) {
+        if (p == "anchor") return vector_out(o.anchor, 2);
+        if (p == "blending") return text_out(o.additive ? "additive" : "normal");
+        if (p == "depthtest") return bool_out(o.depthtest);
+        if (p == "worldsize") return bool_out(o.world_units);
+    }
     if (p == "color")      return vector_out(o.color, 3);
     if (o.kind == Kind::Label) {
         if (p == "text") return text_out(o.text);
@@ -1749,6 +1896,8 @@ Prop get(int64_t handle, const std::string& p, const char* fn) {
         return r;
     }
     if (p == "weights") { Prop r; r.type = Prop::Weights; r.weights = o.weights; return r; }
+    if (p == "surface") return text_out(o.surface);
+    if (p == "values") return values_out(o);
     if (is_geometry(o.kind)) return get_geometry(o, p);
     if (double* triple = triple_of(o, p)) return vector_out(triple, 3);
     Ranged ranged;
@@ -1806,7 +1955,8 @@ void free_object(int64_t handle, const char* fn) {
             if (o.kind == Kind::Texture) {
                 for (const MapSlot& m : user->maps)
                     if (m.texture == handle)
-                        fail(fn, "texture " + std::to_string(handle) + " is still used by material " + std::to_string(i + 1));
+                        fail(fn, "texture " + std::to_string(handle) + " is still used by " +
+                                 (user->kind == Kind::Sprite ? "sprite " : "material ") + std::to_string(i + 1));
                 if (user->environment.texture == handle)
                     fail(fn, "texture " + std::to_string(handle) + " is still used by scene " + std::to_string(i + 1));
                 continue;
@@ -1823,7 +1973,7 @@ void free_object(int64_t handle, const char* fn) {
     note_edit();
 }
 
-int64_t clone_tree(int64_t root, const char* fn) {
+int64_t clone_tree(int64_t root, bool own_materials, const char* fn) {
     const Object& top = object_at(root, fn);
     if (!is_node(top.kind))
         fail(fn, "the argument must be a node, " + std::to_string(root) + " is a \"" + kind_name(top.kind) + "\"");
@@ -1831,6 +1981,7 @@ int64_t clone_tree(int64_t root, const char* fn) {
     std::vector<Pair> todo{{root, 0}};
     int64_t result = 0;
     std::vector<std::pair<int64_t, int64_t>> copies;  // source and copy
+    std::unordered_map<int64_t, int64_t> paints;      // material and its copy
     for (size_t i = 0; i < todo.size(); i++) {
         const Pair now = todo[i];
         const Object* source = find(now.source);
@@ -1845,9 +1996,23 @@ int64_t clone_tree(int64_t root, const char* fn) {
         copy->skinned.reset();
         copy->skinned_base.reset();
         copy->pick_boxes.reset();
+        if (own_materials && find(copy->material)) {
+            int64_t& own = paints[copy->material];
+            if (own == 0) {
+                auto paint = std::make_unique<Object>(*find(copy->material));
+                paint->users = 0;
+                for (const MapSlot& m : paint->maps)
+                    if (Object* shared = find(m.texture)) shared->users++;
+                g_objects.push_back(std::move(paint));
+                own = (int64_t)g_objects.size();
+            }
+            copy->material = own;
+        }
         if (Object* shared = find(copy->geometry)) shared->users++;
         if (Object* shared = find(copy->material)) shared->users++;
         if (Object* shared = find(copy->environment.texture)) shared->users++;
+        for (const MapSlot& m : copy->maps)
+            if (Object* shared = find(m.texture)) shared->users++;
         const std::vector<int64_t> kids = source->children;
         g_objects.push_back(std::move(copy));
         const int64_t made = (int64_t)g_objects.size();
@@ -2485,6 +2650,13 @@ bool world_bounds(int64_t handle, double lo[3], double hi[3]) {
             }
         }
         double marks_lo[3], marks_hi[3], factor;
+        if (node->kind == Kind::Sprite && std::isfinite(at.world[12]) && std::isfinite(at.world[13]) && std::isfinite(at.world[14])) {
+            for (int row = 0; row < 3; row++) {
+                lo[row] = any ? std::min(lo[row], at.world[12 + row]) : at.world[12 + row];
+                hi[row] = any ? std::max(hi[row], at.world[12 + row]) : at.world[12 + row];
+            }
+            any = true;
+        }
         if ((node->kind == Kind::Lines || node->kind == Kind::Points) && marks_bounds(*node, marks_lo, marks_hi, factor)) {
             for (int corner = 0; corner < 8; corner++) {
                 double p[3], w[3];
@@ -2819,11 +2991,35 @@ std::shared_ptr<const Shape> mesh_shape(const Object& mesh, const Object& geomet
     return made;
 }
 
+std::shared_ptr<const HeldPicture> hold_picture(std::string bytes, const std::string& name,
+                                                const std::string& declared, const std::string& label) {
+    auto p = std::make_shared<HeldPicture>();
+    auto begins = [&](const std::string& mark) { return bytes.compare(0, mark.size(), mark) == 0; };
+    p->mime = begins("\x89PNG\r\n\x1a\n") ? "image/png"
+              : begins("\xFF\xD8\xFF")    ? "image/jpeg"
+              : begins("\xABKTX 20\xBB")  ? "image/ktx2"
+              : !declared.empty()         ? declared
+                                          : "application/octet-stream";
+    p->bytes = std::move(bytes);
+    p->name = name;
+    p->label = label;
+    jdb_crypto::Sha256 sum;
+    uint8_t digest[32];
+    jdb_crypto::sha256_init(sum);
+    jdb_crypto::sha256_update(sum, (const uint8_t*)p->bytes.data(), p->bytes.size());
+    jdb_crypto::sha256_final(sum, digest);
+    // No path begins with a zero byte.
+    p->key = std::string(1, '\0') + std::string((const char*)digest, sizeof digest);
+    return p;
+}
+
 Lookup lookup_of(const Object& material, int slot) {
     Lookup l;
     const MapSlot& m = material.maps[slot];
     if (const Object* t = m.texture != 0 ? find(m.texture) : nullptr) {
         l.file = t->file;
+        l.held = t->held;
+        if (t->picture_camera != 0 || t->picture_mirror != 0) l.drawn = m.texture;
         l.wraps = t->wraps; l.wrapt = t->wrapt;
         l.nearest = t->nearest; l.mipmaps = t->mipmaps;
         for (int i = 0; i < 2; i++) { l.repeat[i] = t->repeat[i]; l.offset[i] = t->offset[i]; }
@@ -2837,6 +3033,7 @@ Surroundings surroundings_of(const Object& scene) {
     Surroundings s;
     if (const Object* t = scene.environment.texture != 0 ? find(scene.environment.texture) : nullptr) {
         s.file = t->file;
+        s.held = t->held;
         s.files = t->files;
     } else {
         s.file = scene.environment.path;
@@ -2865,6 +3062,7 @@ std::vector<std::string> own_properties(Kind k) {
         case Kind::Cylinder:     return {"radiustop", "radiusbottom", "height", "radialsegments", "heightsegments", "open",
                                          "vertices", "triangles", "bounds"};
         case Kind::Torus:        return {"radius", "tube", "radialsegments", "tubularsegments", "vertices", "triangles", "bounds"};
+        case Kind::Disc:         return {"radius", "radialsegments", "vertices", "triangles", "bounds"};
         case Kind::Geometry:     return {"vertices", "triangles", "bounds"};
         case Kind::Clip:         return {"name", "duration"};
         case Kind::Ambient:      return {"color", "intensity"};
@@ -2873,6 +3071,8 @@ std::vector<std::string> own_properties(Kind k) {
                            "velocity", "spread", "speedspread", "gravity", "size", "sizeend", "color",
                            "colorend", "intensity", "opacity", "opacityend", "map", "blending", "seed",
                            "drag", "wander", "wanderspeed", "spin", "spinspread", "flutter", "landing", "floor"};
+        case Kind::Sprite:       return {"map", "size", "aspect", "worldsize", "anchor", "color", "intensity", "opacity", "blending",
+                                         "depthtest", "frustumculled"};
         case Kind::Label:        return {"text", "font", "size", "color", "opacity", "align", "billboard", "resolution"};
         case Kind::Lines:        return {"mode", "width", "worldwidth", "color", "intensity", "opacity", "blending", "cap",
                                          "dash", "gap", "dashoffset", "worlddash", "depthtest", "frustumculled", "vertices"};
@@ -2880,9 +3080,9 @@ std::vector<std::string> own_properties(Kind k) {
                                          "depthtest", "frustumculled", "vertices"};
         case Kind::Directional:  return {"color", "intensity", "target", "castshadow", "shadowsize", "shadowbias", "shadowsoft", "shadowbox",
                                          "shadowfar", "cascades", "cascadesplit", "lightangle"};
-        case Kind::Point:        return {"color", "intensity", "distance", "decay", "castshadow", "shadowsize", "shadowbias", "shadowsoft",
+        case Kind::Point:        return {"color", "intensity", "distance", "decay", "mindistance", "castshadow", "shadowsize", "shadowbias", "shadowsoft",
                                          "shadowfar", "lightsize"};
-        case Kind::Spot:         return {"color", "intensity", "distance", "decay", "target", "angle", "penumbra",
+        case Kind::Spot:         return {"color", "intensity", "distance", "decay", "mindistance", "target", "angle", "penumbra",
                                          "castshadow", "shadowsize", "shadowbias", "shadowsoft", "shadowfar", "lightsize"};
         case Kind::Lambert:      return {"color", "map", "emissive", "emissiveintensity", "emissivemap", "normalmap", "normalscale", "opacity", "transparent", "blending", "alphatest", "side",
                                          "translucency", "translucentcolor"};
@@ -2896,6 +3096,11 @@ std::vector<std::string> own_properties(Kind k) {
                                          "rimcolor", "highlight", "highlightcolor", "highlightsize", "highlightband",
                                          "emissivemap", "normalmap", "normalscale", "opacity", "transparent", "blending",
                                          "alphatest", "side", "translucency", "translucentcolor"};
+        case Kind::Shader: {
+            std::vector<std::string> names = own_properties(Kind::Standard);
+            names.insert(names.begin(), {"surface", "values"});
+            return names;
+        }
         case Kind::Normal:       return {"side"};
         default:                 return {};
     }

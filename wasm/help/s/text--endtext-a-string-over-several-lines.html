@@ -1,0 +1,27 @@
+<h2 id="text--endtext-a-string-over-several-lines"><code>TEXT ... ENDTEXT</code>: a string over several lines</h2>
+<pre><code class="language-basic">TEXT letter$
+    Dear {{name}},
+      &quot;quotes&quot;, 'apostrophes and \ need no escape.
+    Bye
+    ENDTEXT
+PRINT letter$
+' Dear {{name}},
+'   &quot;quotes&quot;, 'apostrophes and \ need no escape.
+' Bye
+PRINT LEN(SPLIT(letter$, CHR$(10)))    ' 3
+</code></pre>
+<p><code>TEXT name$</code> on a line of its own declares <code>name$</code> as <code>DIM name$ AS STRING</code>
+does, with the lines up to <code>ENDTEXT</code> as its value. The lines are taken as
+they stand: nothing in them is a comment, a quote, a keyword or an
+expression. They are joined with <code>CHR$(10)</code>, whatever line ends the file has,
+and there is none after the last line; a block without lines is <code>&quot;&quot;</code>.</p>
+<p>The spaces and tabs before <code>ENDTEXT</code> are taken off the front of every line,
+as many of them as the line has, so a block can be indented with the code
+around it. <code>ENDTEXT</code> stands alone on its line; behind it and behind
+<code>TEXT name$</code> only a comment may follow. Upper and lower case do not matter.</p>
+<p>The name may do without <code>$</code>. The block is a statement like <code>DIM</code>: it can
+stand in a <code>SUB</code>, a <code>FUNC</code>, an <code>IF</code> or a loop, and declares the name there.
+A block without <code>ENDTEXT</code> is a parse error that names the line of <code>TEXT</code>,
+and so is an <code>ENDTEXT</code> without its <code>TEXT</code>. <code>text$</code> stays free as a name of
+your own, and <code>TEXT x, y, content$</code> still draws: only a line that holds the
+word <code>TEXT</code> and one name opens a block.</p>

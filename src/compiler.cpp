@@ -206,6 +206,7 @@ void Compiler::emit_type_trace(const std::string& kind, const std::string& scope
 
 void Compiler::emit_var_store(const std::string& name, int line, bool prefer_local) {
     emit_none_to_text(name, line);
+    emit_int_store(name, line);
     if (type_trace && !is_static_name(name)) {
         bool global = !prefer_local && should_use_global(name);
         current_chunk().emit(OpCode::DUP, line);
@@ -336,6 +337,7 @@ void Compiler::collect_globals_stmt(const Stmt& stmt) {
                 other_typed_globals.insert(stmt.var_name);
             if (stmt.var_type == VarType::OBJECT && stmt.label.empty())
                 map_typed_globals.insert(stmt.var_name);
+            if (stmt.var_type == VarType::INT64) int_typed_globals.insert(stmt.var_name);
             break;
         case StmtKind::LET:
         case StmtKind::ASSIGN:
@@ -766,9 +768,7 @@ void Compiler::compile_stmt(const Stmt& stmt) {
             break;
         case StmtKind::EXIT_LOOP: {
             if (stmt.is_while) {
-                // EXITFUNC → RETURN NONE
-                ExitTarget ex; ex.kind = ExitTarget::RETURN_NONE;
-                emit_exit(ex, stmt.line);
+                emit_bare_return(stmt.line);
             } else if (!loop_stack.empty()) {
                 ExitTarget ex; ex.kind = ExitTarget::BREAK;
                 ex.index = (size_t)(&loop_target(stmt) - loop_stack.data());
@@ -1158,6 +1158,8 @@ void Compiler::compile_dim(const Stmt& stmt) {
         }
         if (stmt.var_type == VarType::OBJECT && stmt.label.empty()) map_typed_vars.insert(stmt.var_name);
         else map_typed_vars.erase(stmt.var_name);
+        if (stmt.var_type == VarType::INT64) int_typed_vars.insert(stmt.var_name);
+        else int_typed_vars.erase(stmt.var_name);
         bool text_dim = (stmt.var_type == VarType::STRING && !date_typed) ||
             (stmt.var_type == VarType::NONE && !stmt.declares_variant &&
              !stmt.var_name.empty() && stmt.var_name.back() == '$');
@@ -1256,6 +1258,8 @@ void Compiler::compile_dim(const Stmt& stmt) {
     }
     if (stmt.var_type == VarType::OBJECT && stmt.label.empty()) map_typed_vars.insert(stmt.var_name);
     else map_typed_vars.erase(stmt.var_name);
+    if (stmt.var_type == VarType::INT64) int_typed_vars.insert(stmt.var_name);
+    else int_typed_vars.erase(stmt.var_name);
     bool text_dim = (stmt.var_type == VarType::STRING && !date_typed) ||
         (stmt.var_type == VarType::NONE && !stmt.declares_variant &&
          !stmt.var_name.empty() && stmt.var_name.back() == '$');
@@ -1355,6 +1359,31 @@ void Compiler::emit_kind_guard(const std::string& name, int line) {
     if (!flags) return;
     current_chunk().emit(OpCode::CAST, line);
     current_chunk().emit_u8(static_cast<uint8_t>(CAST_KEEP | flags), line);
+}
+
+bool Compiler::is_int_name(const std::string& name) const {
+    if (int_typed_vars.count(name)) return true;
+    return scopes.size() > 1 && int_typed_globals.count(name) && should_use_global(name);
+}
+
+void Compiler::emit_int_store(const std::string& name, int line) {
+    if (!is_int_name(name)) return;
+    current_chunk().emit(OpCode::CAST, line);
+    current_chunk().emit_u8(CAST_TRUNC_INT, line);
+}
+
+void Compiler::emit_int_params(const std::vector<Param>& params, int line) {
+    for (auto& p : params) {
+        if (p.type != VarType::INT64) continue;
+        int_typed_vars.insert(p.name);
+        uint16_t slot = resolve_local(p.name);
+        current_chunk().emit(OpCode::LOAD_VAR, line);
+        current_chunk().emit_u16(slot, line);
+        current_chunk().emit(OpCode::CAST, line);
+        current_chunk().emit_u8(CAST_TRUNC_INT, line);
+        current_chunk().emit(OpCode::STORE_VAR, line);
+        current_chunk().emit_u16(slot, line);
+    }
 }
 
 void Compiler::compile_assign(const Stmt& stmt) {
@@ -1610,6 +1639,9 @@ void Compiler::compile_for(const Stmt& stmt) {
         return e.kind == ExprKind::UNARY && e.op == TokenType::MINUS && e.right &&
                (e.right->kind == ExprKind::LITERAL_INT || e.right->kind == ExprKind::LITERAL_FLOAT);
     };
+    if (stmt.step_expr && is_int_name(stmt.var_name) && step_is_fraction(*stmt.step_expr))
+        throw std::runtime_error("Line " + std::to_string(stmt.line) + ": FOR " + stmt.var_name +
+                                 ": the STEP is not a whole number, but the counter is declared AS INTEGER");
     std::string tmp_suffix = std::to_string(stmt.line) + "_" + std::to_string(loop_stack.size());
     std::string end_tmp  = is_literal(*stmt.end_expr) ? "" : "__FOR_END_" + tmp_suffix;
     std::string step_tmp = (stmt.step_expr && !is_literal(*stmt.step_expr)) ? "__FOR_STEP_" + tmp_suffix : "";
@@ -1621,6 +1653,22 @@ void Compiler::compile_for(const Stmt& stmt) {
     if (!step_tmp.empty()) {
         compile_expr(*stmt.step_expr);
         emit_hidden_store(step_tmp, stmt.line);
+        if (is_int_name(stmt.var_name)) {
+            // A counter declared AS INTEGER drops a fraction at every step,
+            // so a STEP with one would never move it.
+            emit_hidden_load(step_tmp, stmt.line);
+            current_chunk().emit(OpCode::CAST, stmt.line);
+            current_chunk().emit_u8(CAST_TRUNC_INT, stmt.line);
+            emit_hidden_load(step_tmp, stmt.line);
+            current_chunk().emit(OpCode::CMP_EQ, stmt.line);
+            size_t whole = emit_jump(OpCode::JUMP_IF_FALSE, stmt.line);
+            size_t past = emit_jump(OpCode::JUMP, stmt.line);
+            patch_jump(whole);
+            emit_constant(Value::make_string("FOR " + stmt.var_name +
+                ": the STEP is not a whole number, but the counter is declared AS INTEGER"), stmt.line);
+            current_chunk().emit(OpCode::THROW_OP, stmt.line);
+            patch_jump(past);
+        }
     }
     // Inside a function the counter is its local (register_loop_locals) or
     // the STATIC it declares.
@@ -1629,6 +1677,7 @@ void Compiler::compile_for(const Stmt& stmt) {
     OpCode load_op = is_static ? OpCode::LOAD_STATIC : is_global ? OpCode::LOAD_GLOBAL : OpCode::LOAD_VAR;
     OpCode store_op = is_static ? OpCode::STORE_STATIC : is_global ? OpCode::STORE_GLOBAL : OpCode::STORE_VAR;
     uint16_t slot = is_static ? lookup_static_slot(scopes, stmt.var_name) : resolve_var(stmt.var_name);
+    emit_int_store(stmt.var_name, stmt.line);
     current_chunk().emit(store_op, stmt.line);
     current_chunk().emit_u16(slot, stmt.line);
 
@@ -1682,6 +1731,7 @@ void Compiler::compile_for(const Stmt& stmt) {
         emit_constant(Value::make_i64(1), stmt.line);
     }
     current_chunk().emit(OpCode::ADD, stmt.line);
+    emit_int_store(stmt.var_name, stmt.line);
     current_chunk().emit(store_op, stmt.line);
     current_chunk().emit_u16(slot, stmt.line);
 
@@ -1819,19 +1869,6 @@ void Compiler::compile_return(const Stmt& stmt) {
         emit_exit(ex, stmt.line);
         return;
     }
-    if (!stmt.expr && current_scope().returns_text && exit_meets_finally(0)) {
-        emit_constant(Value::make_string(""), stmt.line);
-        emit_hidden_store("__FINALLY_RET", stmt.line);
-        ExitTarget ex; ex.kind = ExitTarget::RETURN_VALUE;
-        ex.value_slot = "__FINALLY_RET";
-        emit_exit(ex, stmt.line);
-        return;
-    }
-    if (!stmt.expr && exit_meets_finally(0)) {
-        ExitTarget ex; ex.kind = ExitTarget::RETURN_NONE;
-        emit_exit(ex, stmt.line);
-        return;
-    }
     if (stmt.expr) {
         compile_expr(*stmt.expr);
         if (current_scope().returns_text) current_chunk().emit(OpCode::NONE_TO_TEXT, stmt.line);
@@ -1849,12 +1886,28 @@ void Compiler::compile_return(const Stmt& stmt) {
             default: break;
         }
         current_chunk().emit(OpCode::RETURN_VAL, stmt.line);
-    } else if (current_scope().returns_text) {
-        emit_constant(Value::make_string(""), stmt.line);
-        current_chunk().emit(OpCode::RETURN_VAL, stmt.line);
     } else {
-        current_chunk().emit(OpCode::RETURN_VOID, stmt.line);
+        emit_bare_return(stmt.line);
     }
+}
+
+void Compiler::emit_bare_return(int line) {
+    const Stmt* fn = current_scope().func;
+    if (!fn) {
+        ExitTarget ex; ex.kind = ExitTarget::RETURN_NONE;
+        emit_exit(ex, line);
+        return;
+    }
+    emit_declared_zero(*fn, line);
+    if (!exit_meets_finally(0)) {
+        current_chunk().emit(OpCode::RETURN_VAL, line);
+        return;
+    }
+    // The zero waits for FINALLY as a value RETURN does.
+    emit_hidden_store("__FINALLY_RET", line);
+    ExitTarget ex; ex.kind = ExitTarget::RETURN_VALUE;
+    ex.value_slot = "__FINALLY_RET";
+    emit_exit(ex, line);
 }
 
 // A default has to be a literal. Anything else would need a scope to be
@@ -1910,6 +1963,7 @@ void Compiler::compile_sub(const Stmt& stmt) {
     std::vector<NestEntry> outer_nest;
     outer_nest.swap(nest);
     OwnTextNames own_map_names(map_typed_vars);
+    OwnTextNames own_int_names(int_typed_vars);
     scopes.push_back(CompilerScope{});
     current_scope().is_function = true;
     // Propagate source file for debugger (module file, or inherit from main chunk)
@@ -1929,6 +1983,7 @@ void Compiler::compile_sub(const Stmt& stmt) {
     register_loop_locals(stmt.body);
 
     emit_text_params(stmt.params(), stmt.line);
+    emit_int_params(stmt.params(), stmt.line);
 
     std::string saved_trace_scope = trace_scope;
     if (type_trace) {
@@ -1981,9 +2036,11 @@ void Compiler::compile_function(const Stmt& stmt) {
     std::vector<NestEntry> outer_nest;
     outer_nest.swap(nest);
     OwnTextNames own_map_names(map_typed_vars);
+    OwnTextNames own_int_names(int_typed_vars);
     scopes.push_back(CompilerScope{});
     current_scope().is_function = true;
     current_scope().return_type = stmt.return_type;
+    current_scope().func = &stmt;
     current_scope().returns_text = (stmt.return_type == VarType::STRING && !stmt.returns_date) ||
         (stmt.return_type == VarType::NONE && !stmt.declares_variant &&
          !stmt.func_name.empty() && stmt.func_name.back() == '$');
@@ -2004,6 +2061,7 @@ void Compiler::compile_function(const Stmt& stmt) {
     register_loop_locals(stmt.body);
 
     emit_text_params(stmt.params(), stmt.line);
+    emit_int_params(stmt.params(), stmt.line);
 
     std::string saved_trace_scope = trace_scope;
     if (type_trace) {
@@ -2019,7 +2077,7 @@ void Compiler::compile_function(const Stmt& stmt) {
     for (auto& s : stmt.body) compile_stmt(*s);
     trace_scope = saved_trace_scope;
 
-    emit_declared_zero(stmt);
+    emit_declared_zero(stmt, stmt.line);
     current_chunk().emit(OpCode::RETURN_VAL, stmt.line);
 
     // Resolve GOTO labels for THIS chunk before moving it out
@@ -2035,8 +2093,7 @@ void Compiler::compile_function(const Stmt& stmt) {
 // The zero of the declared kind: the empty text, the empty date, an empty
 // array or map, a new instance of a TYPE as DIM makes one, 0 or FALSE. A
 // FUNC declared AS VARIANT or without a type answers NONE.
-void Compiler::emit_declared_zero(const Stmt& fn) {
-    const int line = fn.line;
+void Compiler::emit_declared_zero(const Stmt& fn, int line) {
     if (current_scope().returns_text) { emit_constant(Value::make_string(""), line); return; }
     if (fn.declares_variant) { emit_constant(Value::make_none(), line); return; }
     if (fn.returns_date) {

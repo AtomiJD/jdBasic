@@ -1,12 +1,13 @@
-' JSON.PARSE string escapes: a \u without four hex digits stays in the text
-' as written (no NUL, nothing swallowed), a surrogate pair becomes one 4-byte
-' UTF-8 character, and a document cut short raises an error with its place.
+' JSON.PARSE string escapes: every escape JSON has reads, a surrogate pair
+' becomes one 4-byte UTF-8 character, and a \u without four hex digits, an
+' escape JSON does not have and a document cut short raise with their place.
+OPTION "EXPLICIT"
 
 DIM failed AS INTEGER = 0
 DIM q$ AS STRING = CHR$(34)
 DIM bs$ AS STRING = CHR$(92)
 
-SUB Check(ok AS BOOLEAN, what$)
+SUB Check(ok AS BOOLEAN, what$ AS STRING)
     IF NOT ok THEN
         PRINT "FAIL "; what$
         failed = failed + 1
@@ -14,30 +15,37 @@ SUB Check(ok AS BOOLEAN, what$)
 ENDSUB
 
 FUNC Bytes$(s$ AS STRING) AS STRING
-    DIM out$ AS STRING = ""
+    DIM acc$ AS STRING = ""
     DIM i AS INTEGER
     FOR i = 0 TO LEN(s$) - 1
-        IF i > 0 THEN out$ = out$ + " "
-        out$ = out$ + STR$(BYTEAT(s$, i))
+        IF i > 0 THEN acc$ = acc$ + " "
+        acc$ = acc$ + STR$(BYTEAT(s$, i))
     NEXT i
-    RETURN out$
+    RETURN acc$
 ENDFUNC
 
+' The text of field "a", or the error the document raises.
 FUNC Field$(body$ AS STRING) AS STRING
-    DIM doc AS MAP = JSON.PARSE("{" + CHR$(34) + "a" + CHR$(34) + ":" + CHR$(34) + body$ + CHR$(34) + "}")
-    RETURN doc{"a"}
+    DIM answer$ AS STRING = ""
+    TRY
+        DIM doc AS MAP = JSON.PARSE("{" + CHR$(34) + "a" + CHR$(34) + ":" + CHR$(34) + body$ + CHR$(34) + "}")
+        answer$ = doc{"a"}
+    CATCH
+        answer$ = "raised: " + ERRMSG$
+    ENDTRY
+    RETURN answer$
 ENDFUNC
 
 DIM got$ AS STRING
 
 got$ = Field$("x D:" + bs$ + "usr y")
-Check(got$ = "x D:" + bs$ + "usr y", "invalid \u stays as written: [" + got$ + "] " + Bytes$(got$))
+Check(got$ = "raised: JSON.PARSE: four hex digits expected after " + bs$ + "u at offset 10 (line 1, column 11)", "invalid \u raises: [" + got$ + "]")
 
 got$ = Field$("ab" + bs$ + "u")
-Check(got$ = "ab" + bs$ + "u", "\u at the end of the string: [" + got$ + "]")
+Check(got$ = "raised: JSON.PARSE: four hex digits expected after " + bs$ + "u at offset 8 (line 1, column 9)", "\u at the end of the string: [" + got$ + "]")
 
 got$ = Field$(bs$ + "u12")
-Check(got$ = bs$ + "u12", "\u with two hex digits: [" + got$ + "]")
+Check(got$ = "raised: JSON.PARSE: four hex digits expected after " + bs$ + "u at offset 6 (line 1, column 7)", "\u with two hex digits: [" + got$ + "]")
 
 got$ = Field$(bs$ + "u0041" + bs$ + "u00e4")
 Check(Bytes$(got$) = "65 195 164", "A and ä: " + Bytes$(got$))
@@ -46,10 +54,13 @@ got$ = Field$(bs$ + "ud83d" + bs$ + "ude00!")
 Check(Bytes$(got$) = "240 159 152 128 33", "surrogate pair to one 4-byte character: " + Bytes$(got$))
 
 got$ = Field$("it" + bs$ + "'s")
-Check(got$ = "it's", "unknown escape keeps the character: [" + got$ + "]")
+Check(got$ = "raised: JSON.PARSE: an unknown escape in a string at offset 8 (line 1, column 9)", "unknown escape raises: [" + got$ + "]")
 
 got$ = Field$("tab" + bs$ + "tend")
 Check(Bytes$(MID$(got$, 3, 1)) = "9", "\t is a tab")
+
+got$ = Field$("tab" + CHR$(9) + "end")
+Check(got$ = "raised: JSON.PARSE: a control character inside a string at offset 9 (line 1, column 10)", "a raw tab raises: [" + got$ + "]")
 
 DIM cutSaid$ AS STRING = ""
 TRY

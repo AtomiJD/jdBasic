@@ -3,6 +3,7 @@
 #include "scene_core.h"
 #include "scene_font.h"
 #include "errors.h"
+#include "jdb_crypto.h"
 
 #include <algorithm>
 #include <clocale>
@@ -404,10 +405,14 @@ std::vector<std::string> saved_properties(const Object& o) {
         out.erase(std::remove_if(out.begin(), out.end(),
                                  [](const std::string& p) { return p.compare(0, 10, "translucen") == 0; }),
                   out.end());
+    if ((o.kind == Kind::Point || o.kind == Kind::Spot) && o.mindistance == 0.01)
+        out.erase(std::remove(out.begin(), out.end(), "mindistance"), out.end());
     // The glow of each instance and the sorted faces are written only when a mesh has them.
     if (o.kind == Kind::Mesh && !o.instanceemissive.empty()) out.push_back("instanceemissive");
     if (o.kind == Kind::Mesh && o.sortfaces) out.push_back("sortfaces");
     if (o.kind == Kind::Texture && !o.files.empty()) out.push_back("files");
+    if (o.kind == Kind::Texture && (o.picture_camera != 0 || o.picture_mirror != 0))
+        for (const char* p : {"width", "height", "live"}) out.push_back(p);
     if (!o.morphs.empty()) out.push_back("morph");
     if (!o.weights.empty()) out.push_back("weights");
     if (o.kind == Kind::Geometry && !o.joints.empty()) out.push_back("joints");
@@ -520,6 +525,24 @@ void property_out(std::string& out, int64_t handle, const std::string& p, const 
             out += ']';
             break;
         }
+        case Prop::Values: {
+            out += '{';
+            const auto& fields = v.records[0].fields;
+            for (size_t i = 0; i < fields.size(); i++) {
+                if (i) out += ", ";
+                out += json_text(fields[i].first) + ": ";
+                const Prop& held = fields[i].second;
+                if (held.type == Prop::Number) { number_out(out, held.number, handle, p, fn); continue; }
+                out += '[';
+                for (size_t k = 0; k < held.vector.size(); k++) {
+                    if (k) out += ", ";
+                    number_out(out, held.vector[k], handle, p, fn);
+                }
+                out += ']';
+            }
+            out += '}';
+            break;
+        }
         case Prop::Records: {
             out += '[';
             bool first_record = true;
@@ -598,6 +621,7 @@ void part_out(std::string& out, int64_t handle, const Parts& parts, const char* 
         first = false;
         property_out(out, handle, p, parts.place, fn);
     }
+    if (o.held) out += ", \"data\": \"" + jdb_crypto::base64_encode(o.held->bytes.data(), o.held->bytes.size()) + "\"";
     out += '}';
 }
 
@@ -625,6 +649,7 @@ std::string prefab_text(int64_t root, const char* fn) {
             if (clip && clip->kind == Kind::Clip) parts.take(parts.clips, a.clip);
         }
         if (o.kind == Kind::Scene) parts.take(parts.textures, o.environment.texture);
+        if (o.kind == Kind::Sprite) parts.take(parts.textures, o.maps[0].texture);
         if (o.kind != Kind::Mesh) continue;
         parts.take(parts.geometries, o.geometry);
         if (const Object* m = find(o.material)) {
@@ -784,6 +809,12 @@ void place_clips(Prop& animations, const std::vector<int64_t>& clips, const char
         }
 }
 
+// What a drawn picture shows is a handle of the running program, which no file knows.
+void check_texture_member(const std::string& name, const char* fn) {
+    if (name == "camera" || name == "mirror" || name == "scene")
+        fail(fn, "a file cannot name the \"" + name + "\" of a texture, set it after SCENE.LOAD");
+}
+
 Prop prop_of(const Json& v, const std::string& name, const char* fn) {
     Prop p;
     if (name == "morph") return morphs_of(v, fn);
@@ -794,6 +825,17 @@ Prop prop_of(const Json& v, const std::string& name, const char* fn) {
             if (item.type != Json::Text) fail(fn, "\"files\" must be a list of paths");
             check_picture(name, item, fn);
             p.texts.push_back(item.text);
+        }
+        return p;
+    }
+    if (name == "values" && v.type == Json::Object) {
+        p.type = Prop::Values;
+        p.records.emplace_back();
+        for (const auto& member : v.members) {
+            Prop held;
+            if (member.second.type == Json::Number) { held.type = Prop::Number; held.number = member.second.number; }
+            else if (member.second.type == Json::Numbers) { held.type = Prop::Vector; held.vector = member.second.numbers; }
+            p.records[0].fields.emplace_back(member.first, std::move(held));
         }
         return p;
     }
@@ -841,7 +883,7 @@ std::string kind_in(const Json& entry, const char* where, const char* fn) {
     return kind->text;
 }
 
-int64_t load_prefab(const Json& file, Made& made, const char* fn) {
+int64_t load_prefab(const Json& file, const std::string& path, Made& made, const char* fn) {
     if (file.type != Json::Object) fail(fn, "a prefab must be an object");
     for (const auto& m : file.members)
         if (m.first != "prefab" && m.first != "textures" && m.first != "geometries" && m.first != "materials" &&
@@ -857,9 +899,22 @@ int64_t load_prefab(const Json& file, Made& made, const char* fn) {
         if (entry.type != Json::Object) fail(fn, "an entry of \"textures\" must be an object");
         const int64_t h = create("texture", fn);
         made.textures.push_back(h);
+        const Json* data = nullptr;
         for (const auto& m : entry.members) {
+            if (m.first == "data") { data = &m.second; continue; }
+            check_texture_member(m.first, fn);
             if (m.first == "file") check_picture(m.first, m.second, fn);
             set(h, m.first, prop_of(m.second, m.first, fn), fn);
+        }
+        if (data) {
+            if (data->type != Json::Text) fail(fn, "\"data\" of a texture must be base64 text");
+            bool valid = false;
+            std::string bytes = jdb_crypto::base64_decode(data->text.data(), data->text.size(), &valid);
+            if (!valid || bytes.empty()) fail(fn, "the \"data\" of a texture is not base64 text");
+            Object& o = *find(h);
+            if (!o.file.empty() || !o.files.empty()) fail(fn, "a texture has a picture file or \"data\", not both");
+            o.held = hold_picture(std::move(bytes), "", "",
+                                  "the \"data\" of texture " + std::to_string(made.textures.size() - 1) + " in " + path);
         }
     }
 
@@ -947,7 +1002,7 @@ int64_t load_prefab(const Json& file, Made& made, const char* fn) {
                 set(h, m.first, animations, fn);
                 continue;
             }
-            if (m.first == "environment") {
+            if (m.first == "environment" || (k == Kind::Sprite && m.first == "map")) {
                 check_picture(m.first, m.second, fn);
                 if (m.second.type == Json::Object) {
                     const Json* n = m.second.member("texture");
@@ -1079,6 +1134,7 @@ void apply_entry(int64_t handle, const Json& entry, const std::function<int64_t(
         if (!skipped("positions")) set(handle, "positions", prop_of(*positions, "positions", fn), fn);
     for (const auto& m : entry.members) {
         if (skipped(m.first) || m.first == "positions") continue;
+        if (find(handle)->kind == Kind::Texture) check_texture_member(m.first, fn);
         if (is_map_name(m.first) || m.first == "file" || m.first == "font" || m.first == "environment")
             check_picture(m.first, m.second, fn);
         if (is_map_name(m.first) && m.second.type == Json::Object) {
@@ -1125,7 +1181,7 @@ int64_t load(const std::string& path, const char* fn) {
         int64_t top = 0;
         if (ending == ".json") {
             const Json file = json_parse(read_file(path, kMostFileBytes, fn), fn);
-            top = load_prefab(file, made, fn);
+            top = load_prefab(file, path, made, fn);
         } else {
             top = load_gltf(path, made, fn);
         }

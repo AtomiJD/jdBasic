@@ -1,0 +1,169 @@
+' Inside a JSON string, JSON.PARSE and MAP.FROM raise with the place on an
+' escape JSON does not have (\x), a \u without four hex digits and a control
+' character below U+0020 written raw. A document that ends right after a
+' backslash or inside a \u escape raises too. Every valid escape still reads,
+' and a surrogate without its partner is kept as its own code point.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM q AS STRING = CHR$(34)
+DIM bs AS STRING = CHR$(92)
+DIM nl AS STRING = CHR$(10)
+DIM tb AS STRING = CHR$(9)
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+FUNC Bytes(s AS STRING) AS STRING
+    DIM out AS STRING = ""
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(s) - 1
+        IF i > 0 THEN out = out + " "
+        out = out + STR$(BYTEAT(s, i))
+    NEXT i
+    RETURN out
+ENDFUNC
+
+' The error JSON.PARSE raises for a text, or "" when it parses.
+FUNC Raised(source AS STRING) AS STRING
+    DIM said AS STRING = ""
+    TRY
+        DIM v AS VARIANT = JSON.PARSE(source)
+    CATCH
+        said = ERRMSG$
+    ENDTRY
+    RETURN said
+ENDFUNC
+
+' The text of the one string in a JSON array, or the error it raises.
+FUNC Cell(body AS STRING) AS STRING
+    DIM answer AS STRING = ""
+    TRY
+        DIM v AS VARIANT = JSON.PARSE("[" + q + body + q + "]")
+        answer = v[0]
+    CATCH
+        answer = "raised: " + ERRMSG$
+    ENDTRY
+    RETURN answer
+ENDFUNC
+
+SUB CheckRefused(source AS STRING, want AS STRING, label AS STRING)
+    DIM got AS STRING = Raised(source)
+    Check(got = "JSON.PARSE: " + want, label + ": got [" + got + "]")
+ENDSUB
+
+' --- an escape JSON does not have
+CheckRefused("[" + q + "a" + bs + "xb" + q + "]", "an unknown escape in a string at offset 3 (line 1, column 4)", "backslash x")
+CheckRefused("[" + q + "it" + bs + "'s" + q + "]", "an unknown escape in a string at offset 4 (line 1, column 5)", "backslash apostrophe")
+CheckRefused("[" + q + bs + "U0041" + q + "]", "an unknown escape in a string at offset 2 (line 1, column 3)", "capital U")
+CheckRefused("[" + q + "D:" + bs + "usr" + q + "]", "four hex digits expected after " + bs + "u at offset 4 (line 1, column 5)", "a Windows path with a bare backslash")
+CheckRefused("[" + q + "ä" + bs + "x" + q + "]", "an unknown escape in a string at offset 4 (line 1, column 4)", "the column counts characters, the offset bytes")
+CheckRefused("{" + nl + q + "a" + q + ":" + q + bs + "x" + q + "}", "an unknown escape in a string at offset 7 (line 2, column 6)", "on the second line")
+
+' --- a \u without four hex digits
+CheckRefused("[" + q + bs + "u12" + q + "]", "four hex digits expected after " + bs + "u at offset 2 (line 1, column 3)", "two hex digits")
+CheckRefused("[" + q + bs + "u12zz" + q + "]", "four hex digits expected after " + bs + "u at offset 2 (line 1, column 3)", "two hex digits and two letters")
+CheckRefused("[" + q + "ab" + bs + "u" + q + "]", "four hex digits expected after " + bs + "u at offset 4 (line 1, column 5)", "a bare u before the closing quote")
+CheckRefused("[" + q + bs + "ud83d" + bs + "u12" + q + "]", "four hex digits expected after " + bs + "u at offset 8 (line 1, column 9)", "a high surrogate, then a short escape")
+
+' --- a raw control character
+CheckRefused("[" + q + "a" + tb + "b" + q + "]", "a control character inside a string at offset 3 (line 1, column 4)", "a raw tab")
+CheckRefused("[" + q + "a" + nl + "b" + q + "]", "a control character inside a string at offset 3 (line 1, column 4)", "a raw line feed")
+CheckRefused("[" + q + "a" + CHR$(13) + q + "]", "a control character inside a string at offset 3 (line 1, column 4)", "a raw carriage return")
+CheckRefused("[" + q + CHR$(1) + q + "]", "a control character inside a string at offset 2 (line 1, column 3)", "U+0001")
+CheckRefused("[" + q + "x" + CHR$(31) + q + "]", "a control character inside a string at offset 3 (line 1, column 4)", "U+001F")
+CheckRefused("{" + q + "k" + tb + q + ":1}", "a control character inside a string at offset 3 (line 1, column 4)", "a raw tab in a key")
+
+' --- the document ends inside an escape
+CheckRefused("[" + q + bs, "a string without its closing quote at offset 3 (line 1, column 4)", "ends right after a backslash")
+CheckRefused(q + bs, "a string without its closing quote at offset 2 (line 1, column 3)", "a top-level string ends after a backslash")
+CheckRefused("[" + q + bs + "u", "four hex digits expected after " + bs + "u at offset 2 (line 1, column 3)", "ends after backslash u")
+CheckRefused("[" + q + bs + "u12", "four hex digits expected after " + bs + "u at offset 2 (line 1, column 3)", "ends after backslash u12")
+CheckRefused("[" + q + bs + "u123", "four hex digits expected after " + bs + "u at offset 2 (line 1, column 3)", "ends after backslash u123")
+CheckRefused("[" + q + bs + "u0041", "a string without its closing quote at offset 8 (line 1, column 9)", "ends after a whole escape")
+CheckRefused("[" + q + bs + "ud83d" + bs, "a string without its closing quote at offset 9 (line 1, column 10)", "ends after a high surrogate and a backslash")
+CheckRefused("[" + q + bs + "ud83d" + bs + "u", "four hex digits expected after " + bs + "u at offset 8 (line 1, column 9)", "ends after a high surrogate and backslash u")
+CheckRefused("[" + q + bs + "ud83d" + bs + "ude0", "four hex digits expected after " + bs + "u at offset 8 (line 1, column 9)", "ends inside the low surrogate")
+
+' --- valid escapes keep working
+Check(Cell(bs + q + bs + bs + bs + "/") = q + bs + "/", "quote, backslash, slash")
+Check(Bytes(Cell(bs + "b" + bs + "f" + bs + "n" + bs + "r" + bs + "t")) = "8 12 10 13 9", "b f n r t: " + Bytes(Cell(bs + "b" + bs + "f" + bs + "n" + bs + "r" + bs + "t")))
+Check(Bytes(Cell(bs + "u0041" + bs + "u00e4" + bs + "u20AC")) = "65 195 164 226 130 172", "u escapes to UTF-8: " + Bytes(Cell(bs + "u0041" + bs + "u00e4" + bs + "u20AC")))
+Check(Bytes(Cell(bs + "ud83d" + bs + "ude00!")) = "240 159 152 128 33", "a surrogate pair is one 4-byte character")
+Check(Bytes(Cell(bs + "u001f" + bs + "u0001")) = "31 1", "an escaped control character")
+Check(Bytes(Cell("a" + CHR$(127) + "b")) = "97 127 98", "U+007F raw is allowed")
+Check(Bytes(Cell("ö€")) = "195 182 226 130 172", "raw UTF-8 is kept")
+Check(Bytes(Cell(bs + "ud83d")) = "237 160 189", "a lone high surrogate is kept as its code point")
+Check(Bytes(Cell(bs + "ude00")) = "237 184 128", "a lone low surrogate is kept as its code point")
+Check(Bytes(Cell(bs + "ud83d" + bs + "u0041")) = "237 160 189 65", "a high surrogate before another escape")
+Check(Raised("[" + tb + "1," + nl + " " + q + "a" + q + CHR$(13) + nl + "]") = "", "tab, line feed and carriage return outside a string are white space")
+
+' --- JSON.PARSE$ is the same function
+DIM aliasSaid AS STRING = ""
+TRY
+    DIM av AS VARIANT = JSON.PARSE$("[" + q + bs + "x" + q + "]")
+CATCH
+    aliasSaid = ERRMSG$
+ENDTRY
+Check(aliasSaid = "JSON.PARSE: an unknown escape in a string at offset 2 (line 1, column 3)", "JSON.PARSE$: got [" + aliasSaid + "]")
+
+' --- MAP.FROM reads with the same parser and keeps its own message
+FUNC MapRaised(source AS STRING) AS STRING
+    DIM said AS STRING = ""
+    TRY
+        DIM mm AS MAP = MAP.FROM(source)
+    CATCH
+        said = ERRMSG$
+    ENDTRY
+    RETURN said
+ENDFUNC
+
+DIM src AS STRING = "{" + q + "a" + q + ":" + q + "x" + bs + "qy" + q + "}"
+Check(MapRaised(src) = "MAP.FROM: " + q + src + q + " is not a JSON object: an unknown escape in a string at offset 7", "MAP.FROM, unknown escape: got [" + MapRaised(src) + "]")
+src = "{" + q + "a" + q + ":" + q + bs + "u12" + q + "}"
+Check(MapRaised(src) = "MAP.FROM: " + q + src + q + " is not a JSON object: four hex digits expected after " + bs + "u at offset 6", "MAP.FROM, short u: got [" + MapRaised(src) + "]")
+src = "{" + q + "a" + q + ":" + q + "x" + tb + q + "}"
+Check(MapRaised(src) = "MAP.FROM: " + q + src + q + " is not a JSON object: a control character inside a string at offset 7", "MAP.FROM, raw tab: got [" + MapRaised(src) + "]")
+src = "{" + q + "a" + q + ":" + q + bs
+Check(MapRaised(src) = "MAP.FROM: " + q + src + q + " is not a JSON object: a string without its closing quote at offset 7", "MAP.FROM, ends after a backslash: got [" + MapRaised(src) + "]")
+DIM okMap AS MAP = MAP.FROM("{" + q + "a" + q + ":" + q + bs + "t" + bs + "u00e4" + q + "}")
+Check(Bytes(okMap{"a"}) = "9 195 164", "MAP.FROM reads valid escapes")
+
+' --- inside a SUB, through a parameter
+DIM fromSub AS STRING = ""
+SUB LoadInto(source AS STRING)
+    TRY
+        DIM m AS MAP = JSON.PARSE(source)
+        fromSub = "ok"
+    CATCH
+        fromSub = ERRMSG$
+    ENDTRY
+ENDSUB
+LoadInto("{" + q + "k" + q + ":" + q + "a" + nl + q + "}")
+Check(fromSub = "JSON.PARSE: a control character inside a string at offset 7 (line 1, column 8)", "inside a SUB: got [" + fromSub + "]")
+LoadInto("{" + q + "k" + q + ":" + q + "a" + bs + "n" + q + "}")
+Check(fromSub = "ok", "inside a SUB, a valid object")
+
+' --- raised inside a FUNC and caught by the caller
+FUNC Field(source AS STRING) AS VARIANT
+    DIM m AS MAP = JSON.PARSE(source)
+    RETURN m{"k"}
+ENDFUNC
+DIM fromFunc AS STRING = ""
+TRY
+    DIM fv AS VARIANT = Field("{" + q + "k" + q + ":" + q + bs + "u00" + q + "}")
+CATCH
+    fromFunc = ERRMSG$
+ENDTRY
+Check(fromFunc = "JSON.PARSE: four hex digits expected after " + bs + "u at offset 6 (line 1, column 7)", "raised in a FUNC: got [" + fromFunc + "]")
+Check(Field("{" + q + "k" + q + ":" + q + bs + "u0041" + q + "}") = "A", "a FUNC reads a valid escape")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

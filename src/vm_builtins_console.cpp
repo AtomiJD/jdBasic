@@ -69,6 +69,9 @@ void VM::register_console_builtins() {
     });
     --thread_bound_depth;
 
+    // The cursor position, the colours and the cursor of the console belong
+    // to the program's thread; an ASYNC FUNC refuses LOCATE, COLOR and CURSOR.
+    ++thread_bound_depth;
     register_native("LOCATE", 2, 2, [this](const std::vector<Value>& args) -> Value {
         int row = (int)args[0].to_int();
         int col = (int)args[1].to_int();
@@ -107,6 +110,7 @@ void VM::register_console_builtins() {
             emit("\033[?25l");
         return Value::make_none();
     });
+    --thread_bound_depth;
 
     register_native("SLEEP", [this](const std::vector<Value>& args) -> Value {
         int ms = (int)args[0].to_int();
@@ -178,6 +182,10 @@ void VM::register_console_builtins() {
         return Value::make_none();
     });
 
+    // The console's cursor and its input belong to the program's thread: a
+    // line a task read from stdin would be lost to the program. An ASYNC FUNC
+    // refuses GETX, GETY and INPUT_HIDDEN$, as the INPUT statement refuses.
+    ++thread_bound_depth;
     register_native("GETX", 0, -1, [](const std::vector<Value>& args) -> Value {
         (void)args;
 #if defined(_WIN32)
@@ -247,6 +255,7 @@ void VM::register_console_builtins() {
         std::fflush(stdout);
         return Value::make_string(line);
     });
+    --thread_bound_depth;
 
     // The keyboard of the window or the console belongs to the program's
     // thread: SDL events are pumped there, and a key a task took would be
@@ -351,9 +360,9 @@ void VM::register_console_builtins() {
             GlobalUnlock(h);
             if (!SetClipboardData(fmt, h)) GlobalFree(h);
         };
-        std::string text = args[0].to_string();
-        std::string rtf = args.size() > 1 ? args[1].to_string() : "";
-        std::string html = args.size() > 2 ? args[2].to_string() : "";
+        std::string text = TextArg(args[0]).get();
+        std::string rtf = args.size() > 1 ? TextArg(args[1]).get() : "";
+        std::string html = args.size() > 2 ? TextArg(args[2]).get() : "";
         if (OpenClipboard(NULL)) {
             EmptyClipboard();
             if (!html.empty()) {
@@ -455,7 +464,7 @@ void VM::register_console_builtins() {
 #ifndef JDB_LEAN
     register_native("DEBUG.ASSERT", 1, 2, [](const std::vector<Value>& args) -> Value {
         if (args[0].to_bool()) return Value::make_none();
-        std::string msg = args.size() >= 2 ? args[1].to_string() : std::string();
+        std::string msg = args.size() >= 2 ? TextArg(args[1]).get() : std::string();
         throw std::runtime_error(msg.empty() ? "assertion failed"
                                              : "assertion failed: " + msg);
     });

@@ -1635,11 +1635,12 @@ SUB ForeignPictures()
     BINWRITER docPath$, Js$(PictureDoc$())
     DIM top AS INTEGER = LoadTop(docPath$)
     NoError(lastLoadMsg$, "a file whose pictures are named in five ways loads: a picture that is left out is no error")
+    Check(GetInt(PictureHandle(MatOf(top, "inline"), "map"), "embedded") = 8 ANDALSO GetInt(PictureHandle(MatOf(top, "packed"), "map"), "embedded") = 6, "the two pictures inside the file are held by their textures, 8 and 6 bytes")
     TextCheck(ChildNames$(top), "inline,upward,below,rooted,packed", "all five meshes of that file are there")
-    TextCheck(PictureFile$(MatOf(top, "inline"), "map"), "", "a picture inside the file as data: text is left out: the map reads the empty text")
+    TextCheck(PictureFile$(MatOf(top, "inline"), "map"), "", "a picture inside the file as data: text has no file: it reads the empty text")
     TextCheck(PictureFile$(MatOf(top, "upward"), "map"), "", "a picture named with .. is left out: the map reads the empty text")
     TextCheck(PictureFile$(MatOf(top, "rooted"), "map"), "", "a picture named with a leading / is left out: the map reads the empty text")
-    TextCheck(PictureFile$(MatOf(top, "packed"), "map"), "", "a picture in the binary part is left out: the map reads the empty text")
+    TextCheck(PictureFile$(MatOf(top, "packed"), "map"), "", "a picture in the binary part has no file: it reads the empty text")
     DIM kept$ AS STRING = Slashed$(PictureFile$(MatOf(top, "below"), "map"))
     IF NOT ENDSWITH(kept$, "/sub/pics/wall.png") THEN PRINT "  got: "; kept$
     Check(ENDSWITH(kept$, "/sub/pics/wall.png"), "a picture named by a relative path is the map, as a path below the folder of the glTF file")
@@ -1868,6 +1869,16 @@ SUB ExtrasByHand()
     Check(lastLoadMsg$ = "(no error)" ANDALSO PictureFile$(GetInt(upward, "material"), "map") = "", "a picture the extras name by a path with .. that leads out of the folder is left out: the file loads and the map reads the empty text")
     RefusedDoc("x_network.gltf", ExtraMapDoc$("'//server/share/x.png'"), "a picture named in the extras by a path that begins with two slashes")
     RefusedDoc("x_number.gltf", ExtraMapDoc$("5"), "a picture named in the extras by a number")
+
+    ' the extras of a texture name no camera, mirror or scene of the program
+    DIM otherEye AS INTEGER = SCENE.CREATE("perspective")
+    DIM pictured$ AS STRING = Swap$(Swap$(TriDoc$(), "'emissiveFactor'", "'emissiveTexture': {'index': 0}, 'emissiveFactor'"), "'materials'", "'images': [{'uri': 'pics/in.png'}], 'textures': [{'source': 0, 'extras': {'scene': {@EXTRA@}}}], 'materials'")
+    DIM plainLook AS INTEGER = LoadDoc("x_texture.gltf", Swap$(pictured$, "@EXTRA@", "'width': 64"))
+    Check(lastLoadMsg$ = "(no error)" ANDALSO GetInt(GetInt(GetInt(plainLook, "material"), "emissivemap"), "width") = 64, "the extras of a texture are read")
+    RefusedDoc("x_texture_camera.gltf", Swap$(pictured$, "@EXTRA@", "'camera': " + STR$(otherEye)), "a texture whose extras name a camera of the program")
+    Check(INSTR(LoadError$(tmpDir$ + "/x_texture_camera.gltf"), "camera") >= 0, "and the error names the camera")
+    SCENE.FREE(otherEye)
+
 
     ' the extras of a node
     DIM hidden AS INTEGER = LoadDoc("x_hidden.gltf", Swap$(TriDoc$(), "'translation': [1, 2, 3]}", "'translation': [1, 2, 3], 'extras': {'scene': {'kind': 'mesh', 'visible': false}}}"))

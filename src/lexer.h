@@ -18,6 +18,9 @@ public:
     // Every old name the source used, rewritten to its new one (jdb_aliases.h).
     const std::vector<AliasUse>& alias_uses() const { return uses; }
 
+    // Whether `word` can be the name behind TEXT.
+    static bool names_text_block(const std::string& word);
+
 private:
     const std::string& src;
     size_t pos = 0;
@@ -41,4 +44,5 @@ private:
     Token read_identifier();
     Token scan();
     bool read_alias(Token& out);
+    bool read_text_block(Token& out);
 };

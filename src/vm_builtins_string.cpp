@@ -9,20 +9,6 @@
 #endif
 using jdb_text::View;
 
-// The text of an argument: a string value is read where it lies, anything
-// else is converted once and kept for the call.
-namespace {
-struct TextArg {
-    std::string own;
-    const std::string* text;
-    explicit TextArg(const Value& v) {
-        if (v.type == ValueType::STRING) text = &v.as_string()->data;
-        else { own = v.to_string(); text = &own; }
-    }
-    const std::string& get() const { return *text; }
-};
-}
-
 void VM::register_string_builtins() {
     // String functions
     register_native("LEN", 1, 1, [](const std::vector<Value>& args) -> Value {
@@ -179,27 +165,27 @@ void VM::register_string_builtins() {
 
     // The twins that count UTF-8 characters instead of bytes.
     register_native("LENW", 1, 1, [](const std::vector<Value>& args) -> Value {
-        return Value::make_i64(jdb_text::char_count(args[0].to_string()));
+        return Value::make_i64(jdb_text::char_count(TextArg(args[0]).get()));
     });
     register_native("MIDW$", 2, 3, [](const std::vector<Value>& args) -> Value {
         int64_t len = args.size() > 2 ? args[2].to_int() : -1;
-        return Value::make_string(jdb_text::midw(args[0].to_string(), args[1].to_int(), len));
+        return Value::make_string(jdb_text::midw(TextArg(args[0]).get(), args[1].to_int(), len));
     });
     register_native("LEFTW$", 2, 2, [](const std::vector<Value>& args) -> Value {
-        return Value::make_string(jdb_text::leftw(args[0].to_string(), args[1].to_int()));
+        return Value::make_string(jdb_text::leftw(TextArg(args[0]).get(), args[1].to_int()));
     });
     register_native("RIGHTW$", 2, 2, [](const std::vector<Value>& args) -> Value {
-        return Value::make_string(jdb_text::rightw(args[0].to_string(), args[1].to_int()));
+        return Value::make_string(jdb_text::rightw(TextArg(args[0]).get(), args[1].to_int()));
     });
     register_native("INSTRW", 2, 3, [](const std::vector<Value>& args) -> Value {
         if (args.size() >= 3) {
             if (args[0].type == ValueType::STRING)
                 throw jdError(ErrCode::WRONG_ARG_TYPE,
                     "INSTRW: the position comes first - INSTRW(start, haystack, needle)");
-            return Value::make_i64(jdb_text::findw(args[1].to_string(), args[2].to_string(),
+            return Value::make_i64(jdb_text::findw(TextArg(args[1]).get(), TextArg(args[2]).get(),
                                                    args[0].to_int()));
         }
-        return Value::make_i64(jdb_text::findw(args[0].to_string(), args[1].to_string()));
+        return Value::make_i64(jdb_text::findw(TextArg(args[0]).get(), TextArg(args[1]).get()));
     });
 
     // INSERT$: insert text into string or element into array at position
@@ -207,8 +193,9 @@ void VM::register_string_builtins() {
         if (args[2].type == ValueType::STRING || args[2].type == ValueType::ARRAY)
             throw jdError(ErrCode::TYPE_MISMATCH, std::string("INSERT$: argument 3 is ") +
                 (args[2].type == ValueType::ARRAY ? "an array" : "a string") + ", a number is expected");
-        if (args[0].type == ValueType::STRING) {
-            if (args[1].type != ValueType::STRING)
+        bool text_in = args[1].type == ValueType::STRING || args[1].type == ValueType::NONE;
+        if (args[0].type == ValueType::STRING || (args[0].type == ValueType::NONE && text_in)) {
+            if (!text_in)
                 throw jdError(ErrCode::TYPE_MISMATCH, "INSERT$: argument 2 is not a string");
             return Value::make_string(jdb_text::insert(args[0].as_string()->data,
                                                        args[1].as_string()->data, args[2].to_int()));
@@ -249,7 +236,7 @@ void VM::register_string_builtins() {
             }
             return r;
         }
-        if (args[0].type == ValueType::STRING || is_numeric(args[0].type))
+        if (args[0].type == ValueType::STRING || args[0].type == ValueType::NONE || is_numeric(args[0].type))
             return Value::make_string(jdb_text::replace_all(TextArg(args[0]).get(), find_text, rep));
         return args[0];
     });
@@ -257,7 +244,7 @@ void VM::register_string_builtins() {
     // REVERSE$: a text with its characters in the opposite order, or an
     // array with its elements reversed.
     register_native("REVERSE$", [](const std::vector<Value>& args) -> Value {
-        if (args[0].type == ValueType::STRING)
+        if (args[0].type == ValueType::STRING || args[0].type == ValueType::NONE)
             return Value::make_string(jdb_text::reverse(args[0].as_string()->data));
         if (args[0].type == ValueType::ARRAY) {
             Value r = Value::make_array();

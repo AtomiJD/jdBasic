@@ -254,11 +254,16 @@ void VM::register_data_builtins() {
         // A JSON string from the opening quote through the closing one. Object
         // keys read through this too: they are strings and carry the same
         // escapes, and a key holding a quote ends where the escape says, not
-        // at the first quote byte.
+        // at the first quote byte. A control character (below U+0020) written
+        // raw, an escape JSON does not have and a \u without four hex digits
+        // are errors at the byte where they start.
         auto parse_string = [&]() -> std::string {
             p++; std::string r;
             while (p < s.size() && s[p] != '"') {
-                if (s[p] == '\\' && p+1 < s.size()) {
+                if ((unsigned char)s[p] < 0x20)
+                    fail("a control character inside a string", p);
+                if (s[p] == '\\') {
+                    if (p + 1 >= s.size()) fail("a string without its closing quote", s.size());
                     p++;
                     switch(s[p]) {
                         case 'n': r += '\n'; break;
@@ -271,9 +276,9 @@ void VM::register_data_builtins() {
                         case '"': r += '"'; break;
                         case 'u': {
                             // \uXXXX to UTF-8. A high surrogate followed by a
-                            // \u low surrogate joins into one code point. An
-                            // escape without four hex digits stays in the text
-                            // as written and parsing goes on after the 'u'.
+                            // \u low surrogate joins into one code point; a
+                            // surrogate without its partner is written as the
+                            // three bytes of its own code point.
                             auto hex4 = [&](size_t at, unsigned int& out) -> bool {
                                 if (at + 4 > s.size()) return false;
                                 unsigned int v = 0;
@@ -289,7 +294,7 @@ void VM::register_data_builtins() {
                                 return true;
                             };
                             unsigned int cp = 0;
-                            if (!hex4(p + 1, cp)) { r += "\\u"; break; }
+                            if (!hex4(p + 1, cp)) fail("four hex digits expected after \\u", p - 1);
                             p += 4;
                             if (cp >= 0xD800 && cp <= 0xDBFF) {
                                 unsigned int lo = 0;
@@ -305,7 +310,7 @@ void VM::register_data_builtins() {
                             else { r += (char)(0xF0 | (cp >> 18)); r += (char)(0x80 | ((cp >> 12) & 0x3F)); r += (char)(0x80 | ((cp >> 6) & 0x3F)); r += (char)(0x80 | (cp & 0x3F)); }
                             break;
                         }
-                        default: r += s[p];
+                        default: fail("an unknown escape in a string", p - 1);
                     }
                 }
                 else r += s[p];

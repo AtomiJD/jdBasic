@@ -430,6 +430,16 @@ JDRT_API void jdrt_exec_yield_end(int depth) {
     if (g_primary_rt) g_primary_rt->vm.exec_lock.yield_end(depth);
 }
 
+// On a thread of an ASYNC FUNC, the error a statement of the program's
+// thread raises there (the one its refused builtins raise); NULL on any
+// other thread. The text lives until the next call on the same thread.
+JDRT_API const char* jdrt_task_refusal(const char* name) {
+    if (!tls_runs_task) return nullptr;
+    static thread_local std::string msg;
+    msg = VM::thread_bound_refusal(name ? name : "");
+    return msg.c_str();
+}
+
 // The program's end, as in the interpreter: the windows, the GL contexts and
 // the audio device close while the process is whole. Left to the DLL's atexit
 // handler they close after the graphics driver has gone.

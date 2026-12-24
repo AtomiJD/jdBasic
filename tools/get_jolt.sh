@@ -4,6 +4,11 @@
 # repository. Run from the repository root; needs git and cmake.
 set -euo pipefail
 
+# emsdk_env.sh clears DIR, so it is read before that is set.
+if [ "${1:-}" = "web" ] && ! command -v emcmake > /dev/null; then
+    source ~/cc_wasm/emsdk/emsdk_env.sh > /dev/null 2>&1
+fi
+
 TAG=v5.7.0
 COMMIT=cf16769bb0ede9c45d57d06068ff0689e9702f5c
 DIR=libs/jolt
@@ -23,6 +28,14 @@ OPTS="-DCROSS_PLATFORM_DETERMINISTIC=ON -DINTERPROCEDURAL_OPTIMIZATION=OFF
       -DUSE_F16C=OFF -DUSE_FMADD=OFF -DENABLE_OBJECT_STREAM=OFF
       -DFLOATING_POINT_EXCEPTIONS_ENABLED=OFF -DENABLE_INSTALL=OFF
       -DGENERATE_DEBUG_SYMBOLS=OFF -DJPH_USE_DX12=OFF -DJPH_USE_VK=OFF -DJPH_USE_CPU_COMPUTE=OFF"
+
+# "web" builds the library for build_wasm.sh with Emscripten.
+if [ "${1:-}" = "web" ]; then
+    emcmake cmake -S "$DIR/Build" -B "$DIR/out-web" -DCMAKE_BUILD_TYPE=Distribution $OPTS
+    cmake --build "$DIR/out-web" --target Jolt --parallel
+    ls -la "$DIR/out-web/libJolt.a"
+    exit 0
+fi
 
 case "$(uname -s)" in
     MINGW*|MSYS*|CYGWIN*)

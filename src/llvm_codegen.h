@@ -276,6 +276,8 @@ private:
         std::vector<VarType> declared_types;
         // Parameters declared AS DATE, which declared_types records as STRING.
         std::vector<bool> date_params;
+        // Declared AS DATE, whichever kind the body answers its date in.
+        bool returns_date = false;
         // Method parameters declared AS ARRAY; a TYPE parameter shares their tag.
         std::vector<bool> array_params;
         bool takes_array(size_t i) const { return i < array_params.size() && array_params[i]; }
@@ -617,10 +619,18 @@ private:
     LLVMTypeRef void_type;
 
     // Runtime function declarations (looked up by name)
+    // What a pointer parameter of a runtime binding takes, as its C
+    // declaration says: a text, an array it reads, an array it writes in
+    // place and answers, or a pointer of another kind.
+    enum class PtrParam : uint8_t { Other, Text, Array, ArrayWritten };
     struct RuntimeFunc {
         LLVMValueRef fn;
         LLVMTypeRef fn_type;
         int return_tag;  // 0=i64, 1=f64, 2=str, -1=void
+        std::vector<PtrParam> ptr_params = {};  // one per parameter
+        PtrParam ptr_param(size_t i) const {
+            return i < ptr_params.size() ? ptr_params[i] : PtrParam::Other;
+        }
     };
     std::unordered_map<std::string, RuntimeFunc> runtime_funcs;
 
@@ -801,6 +811,20 @@ private:
     bool takes_receive(const std::string& var_name) const;
     std::unordered_map<std::string, LLVMValueRef> owned_local_shadow;
     void scan_owned_str_locals(const std::vector<StmtPtr>& program);
+    // Slots of variables the program declares as text (their VarInfo tag is
+    // STR when their scope closes), for the text counts of JDB_TEXT_RC: every
+    // store into one counts the new text and lets go of the old one.
+    std::vector<LLVMValueRef> text_slot_list;
+    std::unordered_set<LLVMValueRef> text_slots;
+    // Runtime-tagged slots: the value slot with its tag slot, both ways.
+    std::unordered_map<LLVMValueRef, std::pair<LLVMValueRef, LLVMValueRef>> tagged_text_pairs;
+    enum { TEXT_SLOT_OTHER, TEXT_SLOT_STR, TEXT_SLOT_TAGGED, TEXT_SLOT_TAG, TEXT_SLOT_MIXED };
+    std::unordered_map<LLVMValueRef, int> text_slot_kind;
+    std::unordered_map<LLVMValueRef, LLVMValueRef> tag_slot_of;
+    bool text_rc_compile = std::getenv("JDB_TEXT_RC") != nullptr;
+    void collect_text_slots(const Scope& scope);
+    void collect_all_text_slots();
+    void instrument_text_slots();
     bool owns_local_string(const std::string& var_name) const;
     // Whether a store to this name writes an owned local of the current
     // function: the function owns a local of that name and the name already
@@ -983,6 +1007,10 @@ private:
     bool is_date_name(const std::string& name) { return named_in(date_vars, name); }
     void note_date_name(const std::string& name, bool declaring) { note_named(date_vars, name, declaring); }
     bool adopts_value(const std::string& var, const Expr* value);
+    // Whether a member AS ARRAY or AS MAP counts the container written into
+    // it: one the write made (a literal, a call, an operator) or one a
+    // variable slot counts. Any other value is held as it escapes.
+    bool member_adopts(const Expr* value);
     bool literal_cell_counts(const Expr& e);
     // cell_idx: adopt only if that cell of the array parent holds the child.
     void rc_adopt(LLVMValueRef parent, const TypedValue& child, LLVMValueRef cell_idx = nullptr);
@@ -1191,7 +1219,8 @@ private:
     std::unordered_set<std::string> lambda_own_params;
     bool calls_through_param(const std::string& name);
     LLVMValueRef runtime_ptr_arg(TypedValue tv, LLVMValueRef* fresh_arr = nullptr,
-                                 LLVMValueRef* fresh_str = nullptr);
+                                 LLVMValueRef* fresh_str = nullptr,
+                                 PtrParam kind = PtrParam::Text);
     // A VM value read where only a scalar fits becomes the native value it
     // holds: a VM text a bridge text (fresh_ptr set, give it back with
     // drop_read_temp), any other VM value its number. Native values pass.
@@ -1246,6 +1275,8 @@ private:
     // reads at its end.
     std::unordered_map<std::string, LLVMValueRef> udt_borrow_flags;
     const std::vector<StmtPtr>* current_fn_body = nullptr;
+    // The FUNC or SUB whose body is being compiled.
+    const Stmt* current_fn_stmt = nullptr;
     const std::vector<StmtPtr>* program_body = nullptr;
     LLVMValueRef udt_borrow_flag(const std::string& var, bool global);
     LLVMValueRef udt_borrow_flag_if_any(const std::string& var, bool global);
@@ -1268,11 +1299,53 @@ private:
     std::unordered_set<std::string> udt_free_locals;
     std::unordered_set<std::string> udt_types_leaking_this;
     void scan_udt_this(const std::vector<StmtPtr>& program);
+    // owners[b], when given, is the FUNC, SUB or method bodies[b] belongs to.
     std::unordered_set<std::string> udt_free_candidates(
-        const std::vector<const std::vector<StmtPtr>*>& bodies);
+        const std::vector<const std::vector<StmtPtr>*>& bodies,
+        const std::vector<const Stmt*>* owners = nullptr);
     void emit_udt_free(LLVMValueRef slot_ptr, const std::string& type_name);
     void emit_udt_free_locals();
+    // The locals a FUNC of fresh_udt_answers names in a RETURN: the frame
+    // owns what such a slot holds until a RETURN hands it to the caller.
+    std::unordered_set<std::string> udt_answer_locals;
+    // Whether a write or a DIM here lets go of the instance the answer
+    // local held: not inside FINALLY, where it may be the waiting answer.
+    bool owns_udt_answer_local(const std::string& var) const;
+    // FUNCs AS a TYPE (in capitals, with that TYPE) whose every answer is an
+    // instance made for the caller alone, so the receiver owns it.
+    std::unordered_map<std::string, std::string> fresh_udt_answers;
+    // The FUNCs and SUBs of the program by their name in capitals.
+    std::unordered_map<std::string, const Stmt*> udt_fn_stmts;
+    // The main program's udt_free_locals: globals a FUNC or SUB writes.
+    std::unordered_set<std::string> main_udt_free_locals;
+    std::unordered_set<std::string> udt_method_receivers;
+    void scan_udt_method_receivers(const std::vector<StmtPtr>& program);
+    // While a user call's arguments are generated: the argument calls whose
+    // fresh answer the callee only reads, and the slot each answer goes to.
+    std::unordered_map<const Expr*, LLVMValueRef>* udt_temp_args = nullptr;
+    void scan_fresh_udt_answers(const std::vector<StmtPtr>& program);
+    bool answers_fresh_udt(const Stmt& fn);
+    // The TYPE of the instance a call of such a FUNC answers; empty otherwise.
+    std::string fresh_udt_answer(const Expr& e) const;
+    bool udt_param_kept(const std::string& fn, size_t i, const std::string& type_name);
+    bool udt_field_is_number(const std::string& type_name, const std::string& field) const;
+    LLVMValueRef udt_answer_ptr(const TypedValue& v);
+    // An instance nobody else holds: SUB DISPOSE runs on it and it is freed
+    // at the next drain outside every FUNC. A null pointer is left alone.
+    void emit_udt_release(LLVMValueRef obj, const std::string& type_name);
+    // A variable whose instance the current frame (or, for a global written
+    // in a FUNC or SUB, the main program) owns and frees.
+    bool owns_udt_slot(const std::string& var);
     LLVMValueRef fresh_udt_instance(const std::string& type_name);
+    // The zero of its declared kind a FUNC answers without a value, in the
+    // FUNC's return type: at its end, at a bare RETURN and at EXITFUNC. Not
+    // for AS MAP, whose empty map is made by a RETURN {}.
+    LLVMValueRef declared_zero_answer(const Stmt& fn, LLVMTypeRef ret_ty);
+    // A bare RETURN or EXITFUNC of a FUNC declared with a kind answers that
+    // zero; false, with nothing emitted, for any other FUNC and a SUB.
+    bool emit_declared_zero_return(int line);
+    // RETURN {} in a FUNC AS MAP.
+    void return_empty_map(int line);
     // obj.field = text: the field keeps a copy, so a temporary goes back.
     void udt_set_text(LLVMValueRef obj, LLVMValueRef field, const TypedValue& val, const Expr& src);
 
@@ -1332,7 +1405,8 @@ private:
     LLVMValueRef text_into_date(LLVMValueRef text);
     LLVMValueRef runtime_into_date(TypedValue tv);
     // Coerce a TypedValue to the expected LLVM type (prevents type mismatches)
-    LLVMValueRef coerce_to(TypedValue tv, LLVMTypeRef target);
+    // A pointer target takes NONE as the empty value of the kind given.
+    LLVMValueRef coerce_to(TypedValue tv, LLVMTypeRef target, PtrParam kind = PtrParam::Text);
     LLVMValueRef codegen_array_size(const Expr& e);
     LLVMValueRef codegen_filled(const Expr& shape, double fill, const std::string& name);
     // The text STR$ gives a number, truth value or date, as a fresh owned
@@ -1369,6 +1443,11 @@ private:
     // Turn a runtime-tagged value into a string pointer, so a slot declared
     // AS STRING keeps its type instead of being retagged by the assignment.
     LLVMValueRef runtime_to_str(LLVMValueRef bits, LLVMValueRef rtag, const char* none_text = "NONE");
+    // NONE where a pointer of the given kind is expected: the literal empty
+    // text, never freed; for an array a zeroed array header in this call's
+    // frame, which the call only reads and nobody frees; a null pointer for
+    // any other kind.
+    LLVMValueRef none_pointer_arg(PtrParam kind);
     LLVMValueRef runtime_slot_text(const TypedValue& v);
     LLVMValueRef slot_text_is_made(LLVMValueRef rtag);
     // A value of any kind as the bits and the tag of a runtime-tagged slot.

@@ -1,0 +1,13 @@
+' Expected to be refused on both backends with the line of the FOR: the
+' counter is declared AS INTEGER and the STEP is not a whole number, so the
+' counter could never move.
+OPTION "EXPLICIT"
+
+DIM i AS INTEGER
+FOR i = 0 TO 2 STEP 0.5
+    PRINT i
+NEXT i
+DIM k AS INTEGER
+FOR k = 3 TO 0 STEP -0.25
+    PRINT k
+NEXT k

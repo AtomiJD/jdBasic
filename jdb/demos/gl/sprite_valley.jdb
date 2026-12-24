@@ -1,0 +1,233 @@
+' Sprites and a fly camera - a valley with a few hundred trees that are
+' pictures, a pond with reeds, glowing fireflies, and pins over three places
+' that keep their size however far away they are.
+' W A S D fly ahead, back and to the sides, Q and E down and up, Shift is
+' faster; the mouse looks around with the left button held, the arrow keys do
+' too. ESC ends it.
+' With SPRITE_STILLS set to a folder it draws three pictures into it and
+' opens no window.
+' Needs a build with GFX OPENGL.
+
+OPTION "EXPLICIT"
+IMPORT SVG
+
+DIM folder$ AS STRING = MKTEMP$("sprites")
+MKDIR folder$
+DIM world AS INTEGER = SCENE.CREATE("scene", {"background": [168, 198, 222], "fog": "linear", "fogcolor": [168, 198, 222], "fognear": 14, "fogfar": 70})
+DIM eye AS INTEGER = SCENE.CREATE("perspective", {"fov": 55, "far": 200, "antialias": "msaa", "bloom": 0.5})
+DIM flies AS ARRAY = []
+DIM running AS BOOLEAN = TRUE
+DIM last_x AS INTEGER = 0
+DIM last_y AS INTEGER = 0
+
+FUNC Ground(x AS DOUBLE, z AS DOUBLE) AS DOUBLE
+    DIM away AS DOUBLE = SQR(x * x + z * z)
+    RETURN 0.012 * MAX([0, away - 9]) ^ 2 * (0.6 + 0.4 * SIN(x * 0.13 + 1)) + 0.25 * SIN(x * 0.5) * COS(z * 0.4) * MIN([1, away / 9])
+ENDFUNC
+
+FUNC Painted$(name$, doc AS DOUBLE) AS STRING
+    DIM path$ AS STRING = PATH.JOIN$(folder$, name$ + ".png")
+    SVG.WRITEPNG(doc, path$, {"background": "none"})
+    RETURN path$
+ENDFUNC
+
+FUNC Fir$(name$, dark$, light$) AS STRING
+    DIM doc AS DOUBLE = SVG.NEW(192, 288)
+    SVG.ADDRECT(doc, 88, 236, 16, 52, {"fill": "#5a4030"})
+    DIM i AS INTEGER
+    FOR i = 0 TO 4
+        DIM half AS DOUBLE = 90 - i * 16
+        DIM foot AS DOUBLE = 250 - i * 47
+        SVG.ADDPOLYGON(doc, [96 - half, 96 + half, 96], [foot, foot, foot - 92], {"fill": dark$})
+        SVG.ADDPOLYGON(doc, [96 - half, 96 - half * 0.1, 96], [foot, foot - 6, foot - 92], {"fill": light$})
+    NEXT i
+    RETURN Painted$(name$, doc)
+ENDFUNC
+
+FUNC Oak$() AS STRING
+    DIM doc AS DOUBLE = SVG.NEW(256, 256)
+    SVG.ADDPOLYGON(doc, [116, 140, 146, 110], [120, 120, 256, 256], {"fill": "#6b4c34"})
+    DIM i AS INTEGER
+    FOR i = 0 TO 11
+        DIM turn AS DOUBLE = i * 2.4
+        SVG.ADDCIRCLE(doc, 128 + 62 * COS(turn) * SQR(i / 11), 96 + 46 * SIN(turn) * SQR(i / 11), 46, {"fill": IIF(i MOD 3 = 0, "#7d9a3c", IIF(i MOD 3 = 1, "#5f8233", "#6f8f38"))})
+    NEXT i
+    RETURN Painted$("oak", doc)
+ENDFUNC
+
+FUNC Reeds$() AS STRING
+    DIM doc AS DOUBLE = SVG.NEW(128, 128)
+    DIM i AS INTEGER
+    FOR i = 0 TO 8
+        DIM foot AS DOUBLE = 40 + i * 6
+        DIM tip AS DOUBLE = 8 + i * 14
+        SVG.ADDPOLYGON(doc, [foot - 3, foot + 3, tip], [128, 128, 14 + 9 * ABS(i - 4)], {"fill": IIF(i MOD 2 = 0, "#6d8a3a", "#8ba24a")})
+    NEXT i
+    RETURN Painted$("reeds", doc)
+ENDFUNC
+
+FUNC Pin$(name$, tint$) AS STRING
+    DIM doc AS DOUBLE = SVG.NEW(96, 128)
+    SVG.ADDPOLYGON(doc, [14, 82, 48], [62, 62, 126], {"fill": tint$})
+    SVG.ADDCIRCLE(doc, 48, 46, 40, {"fill": tint$})
+    SVG.ADDCIRCLE(doc, 48, 46, 18, {"fill": "#ffffff"})
+    RETURN Painted$(name$, doc)
+ENDFUNC
+
+FUNC Stand(map$, high AS DOUBLE, x AS DOUBLE, z AS DOUBLE) AS INTEGER
+    DIM node AS INTEGER = SCENE.CREATE("sprite", {"map": map$, "size": high, "anchor": [0.5, 0.02], "position": [x, Ground(x, z), z]})
+    SCENE.ADD(world, node)
+    RETURN node
+ENDFUNC
+
+SUB Build()
+    DIM land AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("plane", {"width": 120, "height": 120, "widthsegments": 96, "heightsegments": 96})})
+    DIM grid AS INTEGER = SCENE.CREATE("geometry")
+    DIM places AS ARRAY = [], faces AS ARRAY = []
+    DIM row AS INTEGER, col AS INTEGER
+    places = ZEROS(97 * 97 * 3)
+    faces = ZEROS(96 * 96 * 6)
+    FOR row = 0 TO 96
+        FOR col = 0 TO 96
+            DIM at AS INTEGER = (row * 97 + col) * 3
+            DIM x AS DOUBLE = -60 + col * 1.25
+            DIM z AS DOUBLE = -60 + row * 1.25
+            places[at] = x
+            places[at + 1] = Ground(x, z)
+            places[at + 2] = z
+            IF row < 96 ANDALSO col < 96 THEN
+                DIM f AS INTEGER = (row * 96 + col) * 6
+                DIM v AS INTEGER = row * 97 + col
+                faces[f] = v
+                faces[f + 1] = v + 97
+                faces[f + 2] = v + 1
+                faces[f + 3] = v + 1
+                faces[f + 4] = v + 97
+                faces[f + 5] = v + 98
+            ENDIF
+        NEXT col
+    NEXT row
+    SCENE.SET(grid, "positions", places)
+    SCENE.SET(grid, "indices", faces)
+    SCENE.SET(land, "geometry", grid)
+    SCENE.SET(land, "material", SCENE.CREATE("lambert", {"color": [128, 156, 84]}))
+    SCENE.ADD(world, land)
+    DIM pond AS INTEGER = SCENE.CREATE("mesh", {"geometry": SCENE.CREATE("cylinder", {"radiustop": 4, "radiusbottom": 4, "height": 0.1, "radialsegments": 64}), _
+        "material": SCENE.CREATE("standard", {"color": [70, 120, 150], "roughness": 0.25}), "position": [0, 0.22, 0]})
+    SCENE.ADD(world, pond)
+    SCENE.ADD(world, SCENE.CREATE("directional", {"position": [-6, 8, 5], "intensity": 0.9, "color": [255, 240, 214]}))
+    SCENE.ADD(world, SCENE.CREATE("hemisphere", {"color": [200, 220, 255], "groundcolor": [110, 110, 80], "intensity": 0.6}))
+
+    DIM trees AS ARRAY = [Fir$("fir", "#2f5a3a", "#41734a"), Fir$("spruce", "#28504a", "#3a6a5e"), Oak$()]
+    DIM reeds$ AS STRING = Reeds$()
+    DIM rng AS INTEGER = RNG.NEW(7)
+    DIM i AS INTEGER, turn AS DOUBLE, away AS DOUBLE
+    FOR i = 1 TO 420
+        turn = RNG.NEXT(rng) * 2 * MATH.PI
+        away = 9 + 40 * RNG.NEXT(rng) ^ 0.7
+        Stand(trees[RNG.INT(rng, 0, 2)], 2.4 + 2.4 * RNG.NEXT(rng), away * COS(turn), away * SIN(turn))
+    NEXT i
+    FOR i = 1 TO 46
+        turn = RNG.NEXT(rng) * 2 * MATH.PI
+        away = 3.9 + 0.6 * RNG.NEXT(rng)
+        Stand(reeds$, 0.7 + 0.7 * RNG.NEXT(rng), away * COS(turn), away * SIN(turn))
+    NEXT i
+    RNG.FREE(rng)
+
+    DIM glow AS DOUBLE = SVG.NEW(64, 64)
+    DIM ring AS INTEGER
+    FOR ring = 1 TO 8
+        SVG.ADDCIRCLE(glow, 32, 32, 34 - ring * 4, {"fill": "#ffffff", "fill-opacity": 0.05 * ring})
+    NEXT ring
+    DIM spark$ AS STRING = Painted$("spark", glow)
+    FOR i = 0 TO 23
+        DIM fly AS INTEGER = SCENE.CREATE("sprite", {"map": spark$, "size": 0.28, "color": [255, 226, 110], "intensity": 2.5, "blending": "additive"})
+        SCENE.ADD(world, fly)
+        flies = APPEND(flies, fly)
+    NEXT i
+
+    DIM tints AS ARRAY = ["#d8412f", "#2f6fd8", "#e0a020"]
+    DIM spots AS ARRAY = [[0, 0.3, 0], [-14, 0, -12], [20, 0, -20]]
+    FOR i = 0 TO 2
+        DIM px AS DOUBLE = spots[i][0], pz AS DOUBLE = spots[i][2]
+        SCENE.ADD(world, SCENE.CREATE("sprite", {"map": Pin$("pin" + TRIM$(STR$(i)), tints[i]), "size": 44, "worldsize": FALSE, "anchor": [0.5, 0], _
+            "depthtest": FALSE, "position": [px, Ground(px, pz) + 0.4, pz]}))
+    NEXT i
+ENDSUB
+
+SUB Pose(seconds AS DOUBLE)
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(flies) - 1
+        DIM a AS DOUBLE = seconds * (0.25 + 0.02 * i) + i * 2.4
+        DIM r AS DOUBLE = 1.2 + 0.18 * i
+        SCENE.SET(flies[i], "position", [r * COS(a), 1.1 + 0.5 * SIN(seconds * 0.9 + i), r * SIN(a)])
+    NEXT i
+ENDSUB
+
+FUNC Held(plus$, minus$) AS INTEGER
+    RETURN IIF(GFX.KEYSTATE(plus$), 1, 0) - IIF(GFX.KEYSTATE(minus$), 1, 0)
+ENDFUNC
+
+SUB Fly(seconds AS DOUBLE)
+    DIM far AS DOUBLE = IIF(GFX.KEYSTATE("Left Shift"), 14, 5) * seconds
+    DIM spot AS ARRAY = SCENE.FLY(eye, Held("Right", "Left") * 70 * seconds, Held("Up", "Down") * 50 * seconds, Held("W", "S") * far, Held("D", "A") * far, Held("E", "Q") * far)
+    DIM lowest AS DOUBLE = Ground(spot[0], spot[2]) + 0.6
+    IF spot[1] < lowest THEN SCENE.SET(eye, "position", [spot[0], lowest, spot[2]])
+ENDSUB
+
+SUB OnMove(ev AS VARIANT)
+    DIM x AS INTEGER = CINT(ev[0]{"x"})
+    DIM y AS INTEGER = CINT(ev[0]{"y"})
+    IF GFX.MOUSEBUTTON(1) THEN SCENE.FLY(eye, (x - last_x) * 0.2, (last_y - y) * 0.2)
+    last_x = x
+    last_y = y
+ENDSUB
+
+SUB OnKey(ev AS VARIANT)
+    IF UCASE$(ev[0]{"key"}) = "ESCAPE" THEN running = FALSE
+ENDSUB
+
+SUB OnQuit(ev AS VARIANT)
+    running = FALSE
+ENDSUB
+
+SUB Tidy()
+    DIM name$ AS STRING
+    FOR EACH name$ IN ["fir", "spruce", "oak", "reeds", "spark", "pin0", "pin1", "pin2"]
+        KILL PATH.JOIN$(folder$, name$ + ".png")
+    NEXT
+    RMDIR folder$
+ENDSUB
+
+Build()
+SCENE.SET(eye, "position", [0, 2.2, 13])
+SCENE.FLY(eye, 0, -6)
+
+DIM stills$ AS STRING = GETENV$("SPRITE_STILLS")
+IF stills$ <> "" THEN
+    DIM i AS INTEGER
+    FOR i = 0 TO 2
+        Pose(i * 1.5)
+        SCENE.SNAPSHOT(world, eye, stills$ + "/sprite_" + TRIM$(STR$(i)) + ".png", 1280, 720)
+        SCENE.FLY(eye, 35, -10, 2, 0, 5)
+    NEXT i
+    DIM st AS MAP = SCENE.STATS()
+    PRINT "stills: 3, warnings: "; st{"warnings"}
+ELSE
+    GL.WINDOW(1280, 720, "SCENE - sprites and a fly camera")
+    ON "MOUSEMOVE" CALL OnMove@
+    ON "KEYDOWN" CALL OnKey@
+    ON "QUIT" CALL OnQuit@
+    DIM before AS DOUBLE = TICK()
+    DO
+        DIM now_ms AS DOUBLE = TICK()
+        Fly(MIN([0.1, (now_ms - before) / 1000]))
+        before = now_ms
+        Pose(SCENE.TIME())
+        SCENE.RENDER(world, eye)
+        GL.FLIP()
+        SLEEP 4
+    LOOP WHILE running
+    GL.CLOSE()
+ENDIF
+Tidy()

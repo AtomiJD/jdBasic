@@ -7,6 +7,46 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
 
 ## New
 
+- **SCENE: pictures inside a glTF file** (#1870): `SCENE.LOAD` reads the
+  pictures a `.glb` or `.gltf` holds itself, as Blender writes them: PNG, JPG
+  and KTX2, in the binary part or as `data:` text. The texture keeps the
+  bytes, so nothing is written to the disk; `"embedded"` tells how many they
+  are. `SCENE.SAVE` writes them into the new `.glb`, `.gltf` or prefab. Before,
+  such a model came out white. **Changed:** a glTF file whose picture lies
+  outside its binary part or is wrong base64 text is an error now.
+- **Demo: heroes from glTF files** (#1868): `jdb/demos/gl/gltf_heroes.jdb`
+  loads four figures and a hall, plays the clips of another file on them and
+  fades between movements.
+- **SCENE: soft edges, discs, lamps close by, copies with their own look**
+  (#1817): `SCENE.MODEL("extrude")` takes a `"bevel"` that rounds the edges of
+  any outline, with corners that turn inward and with holes. `"disc"` is a flat
+  round sheet. `"mindistance"` of a point or spot light keeps a wall beside the
+  lamp from burning out. `SCENE.CLONE(node, TRUE)` gives the copy materials of
+  its own, so one copy can fade or glow alone.
+- **PHYSICS in the browser** (#1865): `OPENGL=1 JOLT=1 ./build_wasm.sh` builds
+  the browser runtime with Jolt, `tools/get_jolt.sh web` makes the library for
+  it. Without `JOLT=1` the runtime is as before.
+- **SCENE: sprites and a fly camera** (#1864): the node `"sprite"` shows a
+  picture that always faces the camera, sized in units of the world or in
+  pixels, with an anchor point. `SCENE.FLY` turns a camera on its place and
+  moves it where it looks. Demo: `jdb/demos/gl/sprite_valley.jdb`.
+- **SCENE: own surfaces in GLSL** (#1863): the material `"shader"` takes a
+  `"surface"`, a text with `void surface(inout Surface s)`, and `"values"`, the
+  numbers it reads. The engine adds light, shadows and fog, and the same text
+  runs on the desktop and in the browser. A mistake is a warning with the line
+  of the text. Demo: `jdb/demos/gl/shader_garden.jdb`.
+- **TEXT ... ENDTEXT** (#1863): `TEXT name$` on a line of its own declares a
+  string with the lines up to `ENDTEXT` as its value, without escapes. The
+  indentation of `ENDTEXT` is taken off each line. `PRETTY` and `jdb-fix`
+  leave the lines as they are.
+- **SCENE: mirrors, monitors and maps** (#1862): a `"texture"` can hold a
+  picture the engine draws. `"camera"` shows what a camera sees, `"mirror"`
+  what the plane of a mesh mirrors, with `"width"`, `"height"`, `"scene"` and
+  `"live"`. The pictures are drawn before the drawing that shows them, a
+  picture that shows itself shows its last state, and `SCENE.STATS` counts
+  them as `"targets"` and `"target_calls"`. Demo:
+  `jdb/demos/gl/mirror_room.jdb`.
+
 - **GL.FULLSCREEN and a render size for GL windows** (#1779):
   `GL.FULLSCREEN(on, [width, height])` lays the GL window over the display
   without changing the display's mode; with a size everything is drawn in it
@@ -44,7 +84,7 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
 - **A typed FUNC that ends without RETURN answers the zero of its kind**
   (#1794), on both backends: 0, FALSE, the empty text, the empty date, an
   empty array or map, a new instance of a TYPE. A compiled `FUNC ... AS DATE`
-  without RETURN no longer ends the program with `CDATE: "" is not a date`.
+  without RETURN no longer ends the program with `CDATE: "" is not a date`. A bare `RETURN` and `EXITFUNC` answer the same zero.
 - **A .jdpb is checked for the depth of the value stack** (#1751) before it
   runs: an instruction that could take more values than the stack holds on
   some path is refused with `invalid p-code`, where a crafted file used to
@@ -58,6 +98,26 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
 - **Compiled, a missing key as the fallback of `??` stores the empty text**
   (#1787): `s$ = m{"a"} ?? m{"b"}` with both keys missing no longer stores
   the text `NONE`.
+- **NONE handed to a builtin as a text argument reads as the empty text**
+  (#1787), on both backends: `UCASE$(m{"missing"})` is `""`, where it was the
+  text `NONE` interpreted, and `PATH.JOIN$`, `INSERT$`, `REPLACE$`, `JOIN` and
+  the other text-taking builtins agree. `TYPEOF`, `ISNONE`, `STR$` and `PRINT`
+  still see NONE.
+- **Compiled, NONE handed to a builtin no longer leaks 64 bytes a call**
+  (#1872), as a text argument (`UCASE$`, `LEFT$`, ...) or as an array
+  argument (`SORT`, `JOIN`, `REVERSE`, ...). Compiled `FILLV` and `COPYV`
+  raise on NONE as the array to write into, as the interpreter does.
+- **Compiled, a FUNC AS a TYPE that answers an instance it made no longer
+  leaks it** (#1874, about 1.1 KB a call): the variable or DIM that takes the
+  answer owns it and lets go of it at its next write or at the end of its
+  frame; an answer read only for a number member, handed to a FUNC or SUB
+  that only reads it, or not taken at all goes after that use. SUB DISPOSE
+  runs once on each such instance, as interpreted.
+- **Compiled, a TYPE instance lets go of its array and map members**
+  (#1880): an instance that is freed (a local at the end of its frame, an
+  answer replaced in a loop) no longer leaves the containers of its members
+  AS ARRAY or AS MAP behind, and a member written in a loop lets go of the
+  container it held. A container read out of a member outlives the instance.
 - **Compiled, OUTPUT.CAPTURE also holds what EXECUTE and EVAL print** (#1227)
   while it is open, in order with the program's own `PRINT`.
 - **HTTP client calls on a url whose port does not parse raise an error**

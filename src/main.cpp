@@ -505,8 +505,12 @@ bool run_pcode_file(VM& vm, const std::string& path, std::string& err) {
 }
 
 // Runs a p-code file the command line names on a fresh VM, the way
-// run_source runs a source file: same OS.ARGS, same exit code.
+// run_source runs a source file: same OS.ARGS, same exit code. The VM
+// registers its builtins before the file is read: the file's builtin list
+// is resolved against them, and only then is the code verified.
 static int run_pcode_program(const std::string& path) {
+    VM vm;
+    setup_program_vm(vm);
     Chunk* chunk = nullptr;
     std::vector<FuncProto>* funcs = nullptr;
     std::string err;
@@ -514,8 +518,6 @@ static int run_pcode_program(const std::string& path) {
         std::cerr << "Error: " << err << std::endl;
         return 1;
     }
-    VM vm;
-    setup_program_vm(vm);
     vm.load(*chunk, *funcs);
     return run_loaded_program(vm);
 }
@@ -1602,7 +1604,24 @@ void console_execute(const std::string& cmd, VM& vm, std::string& program_buffer
         int indent = 0;
         std::string tab = "    ";
 
+        // The lines of a TEXT block stay as they are; ENDTEXT keeps its indentation, which belongs to the text.
+        bool in_text = false;
+        const auto first_words = [](const std::string& l) {
+            std::istringstream words(l.substr(0, l.find('\'')));
+            std::string first, second, third;
+            words >> first >> second >> third;
+            std::transform(first.begin(), first.end(), first.begin(), ::toupper);
+            if (first == "ENDTEXT" && second.empty()) return 2;
+            return first == "TEXT" && third.empty() && Lexer::names_text_block(second) ? 1 : 0;
+        };
         while (std::getline(ss, line)) {
+            const int words = first_words(line);
+            if (in_text) {
+                result += line + "\n";
+                if (words == 2) in_text = false;
+                continue;
+            }
+            in_text = words == 1;
             // Trim
             size_t s = line.find_first_not_of(" \t");
             std::string trimmed = (s != std::string::npos) ? line.substr(s) : "";

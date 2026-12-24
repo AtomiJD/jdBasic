@@ -192,6 +192,73 @@ bool Lexer::read_alias(Token& out) {
     return false;
 }
 
+bool Lexer::names_text_block(const std::string& word) {
+    if (word.empty() || (!std::isalpha((unsigned char)word[0]) && word[0] != '_')) return false;
+    for (size_t i = 1; i < word.size(); i++)
+        if (!std::isalnum((unsigned char)word[i]) && word[i] != '_' && !(word[i] == '$' && i + 1 == word.size())) return false;
+    return true;
+}
+
+// TEXT name$ on a line of its own, the lines of a text and ENDTEXT become the
+// tokens of DIM name$ AS STRING = "...". `out` is the first of them.
+bool Lexer::read_text_block(Token& out) {
+    const auto blank = [](char c) { return c == ' ' || c == '\t' || c == '\r'; };
+    // The words of the line at `from`, up to a comment.
+    const auto words_of = [&](size_t from, size_t& end) {
+        end = std::min(src.find('\n', from), src.size());
+        std::vector<std::string> words;
+        for (size_t at = from; at < end && src[at] != '\'';) {
+            if (blank(src[at])) { ++at; continue; }
+            size_t stop = at;
+            while (stop < end && !blank(src[stop]) && src[stop] != '\'') ++stop;
+            words.push_back(src.substr(at, stop - at));
+            std::transform(words.back().begin(), words.back().end(), words.back().begin(), ::toupper);
+            at = stop;
+        }
+        return words;
+    };
+    size_t end = 0;
+    const std::vector<std::string> head = words_of(pos, end);
+    if (head.size() == 1 && head[0] == "ENDTEXT")
+        throw std::runtime_error("Parse error at line " + std::to_string(line) + ": ENDTEXT without TEXT");
+    if (head.size() != 2 || head[0] != "TEXT") return false;
+    const std::string& name = head[1];
+    if (!names_text_block(name)) return false;
+
+    std::vector<std::string> lines;
+    size_t indent = 0, at = end;
+    for (;;) {
+        if (at >= src.size())
+            throw std::runtime_error("Parse error at line " + std::to_string(line) + ": TEXT " + name + " has no ENDTEXT");
+        const size_t from = at + 1;
+        const std::vector<std::string> words = words_of(from, at);
+        if (words.size() == 1 && words[0] == "ENDTEXT") {
+            while (src[from + indent] == ' ' || src[from + indent] == '\t') indent++;
+            break;
+        }
+        size_t stop = at;
+        if (stop > from && src[stop - 1] == '\r') stop--;
+        lines.push_back(src.substr(from, stop - from));
+    }
+    std::string text;
+    for (size_t i = 0; i < lines.size(); i++) {
+        size_t cut = 0;
+        while (cut < indent && cut < lines[i].size() && (lines[i][cut] == ' ' || lines[i][cut] == '\t')) cut++;
+        if (i) text += '\n';
+        text.append(lines[i], cut, std::string::npos);
+    }
+
+    TokenType kw;
+    out = make_token(TokenType::DIM, "DIM");
+    pending.push_back(make_token(keyword_lookup(name, kw) ? kw : TokenType::IDENTIFIER, name));
+    pending.push_back(make_token(TokenType::AS, "AS"));
+    pending.push_back(make_token(TokenType::TY_STRING, "STRING"));
+    pending.push_back(make_token(TokenType::ASSIGN, "="));
+    pending.push_back(make_token(TokenType::STRING_LIT, text));
+    while (pos < at) advance();
+    return true;
+}
+
 Token Lexer::scan() {
     if (done) return make_token(TokenType::EOF_TOKEN, "");
 
@@ -218,6 +285,7 @@ Token Lexer::scan() {
             continue;
         }
 
+        const bool starts_line = last_was_newline;
         last_was_newline = false;
 
         // Comment with '
@@ -262,6 +330,8 @@ Token Lexer::scan() {
 
         // Identifier / keyword
         if (std::isalpha(c) || c == '_') {
+            Token block;
+            if (starts_line && read_text_block(block)) return block;
 #ifndef JDB_MCU
             Token aliased;
             if (read_alias(aliased)) return aliased;

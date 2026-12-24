@@ -24,9 +24,7 @@ ASYNC FUNC DREHDING(DREHI)
     DO
         TRY
             DREHI = DREHI + 1
-            DREHY = GETY()
-            LOCATE DREHY, 1
-            PRINT MID$(DREH, DREHI MOD 5, 1); 
+            PRINT CHR$(13); MID$(DREH, DREHI MOD 5, 1);
         CATCH
             PRINT "Error: ", ERRMSG$
         ENDTRY

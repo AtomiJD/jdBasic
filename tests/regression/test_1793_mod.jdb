@@ -1,0 +1,29 @@
+' IMPORT helper of test_1793_method_fresh_text.jdb: a module TYPE whose
+' methods make their text, answer a member and answer through FINALLY.
+EXPORT MODULE TEST_1793_MOD
+
+EXPORT TYPE Tag
+    label AS STRING
+    FUNC Made() AS STRING
+        RETURN "#" + THIS.label
+    ENDFUNC
+    FUNC Member() AS STRING
+        RETURN THIS.label
+    ENDFUNC
+    FUNC Fin() AS VARIANT
+        TRY
+            RETURN THIS.label
+        FINALLY
+            THIS.label = THIS.label + ""
+        ENDTRY
+    ENDFUNC
+    FUNC Twice() AS STRING
+        RETURN THIS.Made()
+    ENDFUNC
+ENDTYPE
+
+EXPORT FUNC NewTag(s AS STRING) AS Tag
+    DIM t AS Tag
+    t.label = s
+    RETURN t
+ENDFUNC

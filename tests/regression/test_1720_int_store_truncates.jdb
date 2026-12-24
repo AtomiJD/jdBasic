@@ -1,0 +1,152 @@
+' Every store into a variable declared AS INTEGER drops the fraction of a
+' DOUBLE, toward zero, as the DIM initializer does: a plain assignment, a
+' FOR counter, a FOR EACH variable, a STATIC, a parameter, a global written
+' from a SUB and a module variable. The values arrive as VARIANT or map
+' fields, the forms both backends accept.
+OPTION "EXPLICIT"
+IMPORT TEST_1720_MOD
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+DIM shared AS INTEGER = 0
+
+FUNC Same(x AS VARIANT) AS VARIANT
+    RETURN x
+ENDFUNC
+
+FUNC LocalStore(v AS VARIANT) AS DOUBLE
+    DIM n AS INTEGER = 0
+    n = v
+    RETURN n
+ENDFUNC
+
+FUNC ParamHolds(n AS INTEGER) AS DOUBLE
+    RETURN n
+ENDFUNC
+
+FUNC ParamHalf(n AS INTEGER) AS DOUBLE
+    RETURN n / 2
+ENDFUNC
+
+FUNC ParamStore(n AS INTEGER, v AS VARIANT) AS DOUBLE
+    n = v
+    RETURN n
+ENDFUNC
+
+SUB StoreShared(v AS VARIANT)
+    shared = v
+ENDSUB
+
+FUNC Accumulate(v AS VARIANT) AS DOUBLE
+    STATIC DIM acc AS INTEGER = 0
+    acc = acc + v
+    RETURN acc
+ENDFUNC
+
+FUNC CountFrom(v AS VARIANT) AS INTEGER
+    DIM c AS INTEGER = 0
+    DIM steps AS INTEGER = 0
+    FOR c = v TO 4
+        steps = steps + 1
+    NEXT c
+    RETURN steps
+ENDFUNC
+
+FUNC FirstEach(a AS ARRAY) AS DOUBLE
+    DIM item AS INTEGER = 0
+    DIM total AS DOUBLE = 0
+    FOR EACH item IN a
+        total = total + item * 10
+    NEXT
+    RETURN total
+ENDFUNC
+
+DIM v AS VARIANT = 2.7
+DIM neg AS VARIANT = -2.7
+DIM m AS MAP = {"x": 5.9, "y": -5.9}
+DIM k AS INTEGER = 0
+
+k = v
+Check(k = 2, "plain assignment of 2.7 gives 2")
+Check(TYPEOF(k) = "INT64", "the variable holds an integer")
+k = neg
+Check(k = -2, "-2.7 truncates toward zero to -2")
+k = m{"x"}
+Check(k = 5, "a map field 5.9 gives 5")
+k = m{"y"}
+Check(k = -5, "a map field -5.9 gives -5")
+k = Same(0.999)
+Check(k = 0, "a FUNC answer 0.999 gives 0")
+k = v * 3
+Check(k = 8, "an expression 8.1 gives 8")
+k = 7
+Check(k = 7, "a whole number stays")
+
+Check(LocalStore(v) = 2, "a local AS INTEGER in a FUNC")
+Check(LocalStore(neg) = -2, "a local AS INTEGER in a FUNC, negative")
+Check(ParamHolds(v) = 2, "a parameter AS INTEGER drops the fraction it is handed")
+Check(ParamHalf(Same(5.9)) = 2.5, "the parameter is 5 before it is halved")
+Check(ParamStore(1, Same(3.9)) = 3, "a store into a parameter AS INTEGER")
+
+StoreShared(v)
+Check(shared = 2, "a global AS INTEGER written from a SUB")
+StoreShared(m{"y"})
+Check(shared = -5, "a global AS INTEGER written from a SUB, negative")
+
+Check(Accumulate(Same(1.5)) = 1, "a STATIC AS INTEGER, first store")
+Check(Accumulate(Same(1.5)) = 2, "a STATIC AS INTEGER, second store")
+
+Check(CountFrom(Same(2.5)) = 3, "a FOR counter AS INTEGER starts at 2")
+Check(FirstEach([1.9, -2.9]) = -10, "a FOR EACH variable AS INTEGER")
+
+DIM i AS INTEGER = 0
+DIM seen AS ARRAY = []
+FOR i = v TO 4
+    seen = APPEND(seen, [i])
+NEXT i
+Check(LEN(seen) = 3, "a FOR counter at the top level runs from 2 to 4")
+Check(seen[0] = 2, "a FOR counter at the top level starts at 2")
+
+TEST_1720_MOD.SETHELD(Same(6.6))
+Check(TEST_1720_MOD.GETHELD() = 6, "a module variable AS INTEGER")
+
+DIM d AS DOUBLE = 0
+d = v
+Check(d = 2.7, "a variable AS DOUBLE keeps the fraction")
+DIM u AS VARIANT = 0
+u = v
+Check(u = 2.7, "a VARIANT keeps the fraction")
+
+DIM half AS DOUBLE = 0.5
+DIM turns AS INTEGER = 0
+DIM refused AS BOOLEAN = FALSE
+DIM n AS INTEGER
+TRY
+    FOR n = 0 TO 3 STEP half
+        turns = turns + 1
+        IF turns > 10 THEN EXITFOR
+    NEXT n
+CATCH
+    refused = INSTR(ERRMSG$, "STEP is not a whole number") >= 0
+ENDTRY
+Check(refused ANDALSO turns = 0, "a STEP held in a variable with a fraction is refused for an INTEGER counter")
+
+DIM two AS DOUBLE = 2
+DIM total AS INTEGER = 0
+FOR n = 0 TO 6 STEP two
+    total = total + n
+NEXT n
+Check(total = 12, "a whole STEP held in a DOUBLE drives an INTEGER counter")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

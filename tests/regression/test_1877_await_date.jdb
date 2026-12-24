@@ -1,0 +1,197 @@
+' The answer of an ASYNC FUNC declared AS DATE is a date when it is awaited:
+' into a variable DIMmed AS DATE, by assignment, through THREAD.GETRESULT,
+' handed to an AS DATE parameter, read in an expression, inside a FUNC and a
+' SUB, and in a map a task answers, whatever form the FUNC's RETURN takes,
+' also from a module. A date handed to an AS DATE parameter of an ASYNC FUNC
+' arrives. Dates are built with DATE.UTC and compared in UTC, so the checks
+' hold in every time zone.
+OPTION "EXPLICIT"
+IMPORT AWAIT_DATE_MOD
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+DIM want AS DATE = DATE.UTC(2025, 3, 14, 12, 30, 0)
+DIM wantText AS STRING = FORMAT_DATE$(want, "%Y-%m-%d %H:%M:%S", 0)
+
+FUNC SameDate(got AS DATE) AS BOOLEAN
+    RETURN FORMAT_DATE$(got, "%Y-%m-%d %H:%M:%S", 0) = wantText AND DATEDIFF("s", want, got) = 0
+ENDFUNC
+
+ASYNC FUNC GiveDate() AS DATE
+    RETURN DATE.UTC(2025, 3, 14, 12, 30, 0)
+ENDFUNC
+
+ASYNC FUNC ShiftDate(base AS DATE, days AS INTEGER) AS DATE
+    RETURN DATEADD("d", days, base)
+ENDFUNC
+
+ASYNC FUNC GiveVariant() AS VARIANT
+    RETURN DATE.UTC(2025, 3, 14, 12, 30, 0)
+ENDFUNC
+
+ASYNC FUNC GiveMap() AS MAP
+    DIM m AS MAP = {}
+    m{"when"} = DATE.UTC(2025, 3, 14, 12, 30, 0)
+    RETURN m
+ENDFUNC
+
+FUNC SyncDate() AS DATE
+    RETURN DATE.UTC(2025, 3, 14, 12, 30, 0)
+ENDFUNC
+
+ASYNC FUNC ViaLocal() AS DATE
+    DIM r AS DATE = DATE.UTC(2025, 3, 14, 12, 30, 0)
+    RETURN r
+ENDFUNC
+
+ASYNC FUNC ViaParam(base AS DATE) AS DATE
+    RETURN base
+ENDFUNC
+
+ASYNC FUNC ViaSync() AS DATE
+    RETURN SyncDate()
+ENDFUNC
+
+ASYNC FUNC ViaAwait() AS DATE
+    DIM inner AS VARIANT = GiveDate()
+    RETURN AWAIT inner
+ENDFUNC
+
+ASYNC FUNC ViaMap() AS DATE
+    DIM m AS MAP = {}
+    m{"when"} = DATE.UTC(2025, 3, 14, 12, 30, 0)
+    RETURN m{"when"}
+ENDFUNC
+
+ASYNC FUNC ViaBranch(flag AS BOOLEAN) AS DATE
+    DIM r AS DATE = DATE.UTC(2025, 3, 14, 12, 30, 0)
+    IF flag THEN RETURN r
+    RETURN DATE.UTC(2025, 3, 14, 12, 30, 0)
+ENDFUNC
+
+ASYNC FUNC NoAnswer() AS DATE
+ENDFUNC
+
+FUNC TakeDate(p AS DATE) AS BOOLEAN
+    RETURN SameDate(p) AND TYPEOF(p) = "DATE"
+ENDFUNC
+
+FUNC AwaitInFunc() AS DATE
+    DIM job AS VARIANT = GiveDate()
+    DIM got AS DATE = AWAIT job
+    RETURN got
+ENDFUNC
+
+SUB AwaitInSub()
+    DIM job AS VARIANT = GiveDate()
+    DIM got AS DATE = AWAIT job
+    Check(SameDate(got), "DIM AS DATE = AWAIT in a SUB")
+    DIM later AS DATE
+    job = GiveDate()
+    later = AWAIT job
+    Check(SameDate(later), "assignment of AWAIT in a SUB")
+ENDSUB
+
+DIM t AS VARIANT = GiveDate()
+DIM d AS DATE = AWAIT t
+Check(SameDate(d), "DIM d AS DATE = AWAIT t")
+Check(TYPEOF(d) = "DATE", "TYPEOF of the awaited slot is DATE")
+Check(YEAR(d) = 2025, "YEAR of the awaited slot")
+
+DIM assigned AS DATE
+t = GiveDate()
+assigned = AWAIT t
+Check(SameDate(assigned), "assigned = AWAIT t")
+
+t = GiveDate()
+DIM g AS DATE = THREAD.GETRESULT(t)
+Check(SameDate(g), "DIM g AS DATE = THREAD.GETRESULT(t)")
+
+t = GiveDate()
+Check(TakeDate(AWAIT t), "AS DATE parameter fed by AWAIT")
+
+t = GiveDate()
+Check(TYPEOF(AWAIT t) = "DATE", "TYPEOF(AWAIT t) is DATE")
+
+t = GiveDate()
+Check(DATEDIFF("s", want, AWAIT t) = 0, "DATEDIFF on AWAIT t")
+
+t = GiveDate()
+DIM v AS VARIANT = AWAIT t
+Check(TYPEOF(v) = "DATE", "AWAIT into AS VARIANT keeps the date")
+Check(DATEDIFF("s", want, v) = 0, "AWAIT into AS VARIANT is the date")
+
+t = ShiftDate(want, 2)
+DIM s AS DATE = AWAIT t
+Check(DATEDIFF("d", want, s) = 2, "ASYNC FUNC AS DATE over an AS DATE parameter")
+
+t = GiveVariant()
+DIM w AS DATE = AWAIT t
+Check(SameDate(w), "ASYNC FUNC AS VARIANT answering a date into AS DATE")
+
+t = GiveMap()
+DIM m AS MAP = AWAIT t
+DIM fromMap AS DATE = m{"when"}
+Check(SameDate(fromMap), "a date in a map a task answers")
+
+Check(SameDate(AwaitInFunc()), "DIM AS DATE = AWAIT in a FUNC")
+AwaitInSub()
+
+t = ViaLocal()
+DIM fromLocal AS DATE = AWAIT t
+Check(SameDate(fromLocal), "ASYNC FUNC AS DATE answering a local AS DATE")
+
+t = ViaParam(want)
+DIM fromParam AS DATE = AWAIT t
+Check(SameDate(fromParam), "ASYNC FUNC AS DATE answering its AS DATE parameter")
+
+t = ViaSync()
+DIM fromSync AS DATE = AWAIT t
+Check(SameDate(fromSync), "ASYNC FUNC AS DATE answering a FUNC AS DATE")
+
+t = ViaAwait()
+DIM fromInner AS DATE = AWAIT t
+Check(SameDate(fromInner), "ASYNC FUNC AS DATE answering AWAIT of another task")
+
+t = ViaMap()
+DIM fromCell AS DATE = AWAIT t
+Check(SameDate(fromCell), "ASYNC FUNC AS DATE answering a map field")
+
+t = ViaBranch(TRUE)
+DIM fromBranch AS DATE = AWAIT t
+Check(SameDate(fromBranch), "ASYNC FUNC AS DATE with two RETURNs")
+
+t = NoAnswer()
+DIM empty AS DATE = AWAIT t
+Check(TYPEOF(empty) = "DATE" AND STR$(empty) = "", "ASYNC FUNC AS DATE without RETURN answers the empty date")
+
+DIM first AS VARIANT = GiveDate()
+t = ViaParam(AWAIT first)
+DIM fromAwaitArg AS DATE = AWAIT t
+Check(SameDate(fromAwaitArg), "AS DATE parameter of an ASYNC FUNC fed by AWAIT")
+
+DIM held AS VARIANT = want
+t = ViaParam(held)
+DIM fromVariantArg AS DATE = AWAIT t
+Check(SameDate(fromVariantArg), "AS DATE parameter of an ASYNC FUNC fed by a VARIANT")
+
+t = AWAIT_DATE_MOD.GIVE_DATE()
+DIM fromModule AS DATE = AWAIT t
+Check(SameDate(fromModule), "exported ASYNC FUNC AS DATE")
+
+t = AWAIT_DATE_MOD.SHIFT_DATE(want, 1)
+DIM movedInModule AS DATE = AWAIT t
+Check(DATEDIFF("d", want, movedInModule) = 1, "exported ASYNC FUNC AS DATE over an AS DATE parameter")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

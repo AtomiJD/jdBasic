@@ -24,6 +24,8 @@ struct CompilerScope {
     VarType return_type = VarType::NONE;
     // A FUNC whose name ends in $ or that is declared AS STRING.
     bool returns_text = false;
+    // The FUNC being compiled; null in a SUB, a LAMBDA and the main code.
+    const Stmt* func = nullptr;
 };
 
 class Compiler {
@@ -129,6 +131,14 @@ private:
     std::unordered_set<std::string> map_typed_globals;
     // A store into a variable declared AS STRING refuses a channel marker, one into AS MAP refuses NONE.
     void emit_kind_guard(const std::string& name, int line);
+    // Names last declared AS INTEGER (parameters included), and the globals among them.
+    std::unordered_set<std::string> int_typed_vars;
+    std::unordered_set<std::string> int_typed_globals;
+    bool is_int_name(const std::string& name) const;
+    // A floating-point number stored into a variable declared AS INTEGER drops its fraction.
+    void emit_int_store(const std::string& name, int line);
+    // At the start of a FUNC or SUB: a parameter AS INTEGER drops the fraction it was handed.
+    void emit_int_params(const std::vector<Param>& params, int line);
 
     // JDB_TYPE_TRACE=<file>: every store, parameter and RETURN also hands
     // its value to __TYPETRACE, which writes the kind it holds
@@ -217,8 +227,11 @@ private:
     void compile_return(const Stmt& stmt);
     void compile_sub(const Stmt& stmt);
     void compile_function(const Stmt& stmt);
-    // Pushes what a FUNC answers when it ends without RETURN.
-    void emit_declared_zero(const Stmt& fn);
+    // Pushes what a FUNC answers when it ends without a value: at its end,
+    // at a bare RETURN and at EXITFUNC.
+    void emit_declared_zero(const Stmt& fn, int line);
+    // A bare RETURN or EXITFUNC: a FUNC answers that zero, a SUB returns.
+    void emit_bare_return(int line);
     void compile_expr_stmt(const Stmt& stmt);
     void compile_destructure(const Stmt& stmt);
 

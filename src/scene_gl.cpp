@@ -310,6 +310,17 @@ struct GpuTexture {
     uint64_t last_frame = 0;
     bool mips = false;
     bool no_room = false;  // refused for the limit; tried again in a later drawing
+    int width = 0, height = 0;
+};
+
+// The picture of a "texture" the engine draws. There are two: one is shown
+// while the other is drawn, so a surface in the picture can show the picture.
+struct GpuTarget {
+    GpuTexture shown;
+    GLuint pictures[2] = {0, 0}, framebuffer = 0, depth = 0;
+    int width = 0, height = 0;
+    bool drawn = false;
+    uint64_t edit = 0;  // the state of the texture it was drawn for
 };
 
 // The picture of the surroundings as a cube map: level 0 mirrors it sharp,
@@ -381,6 +392,9 @@ struct LitProgram {
     GLint u_toon = -1, u_toon_shade = -1, u_toon_rim = -1, u_toon_spot = -1, u_toon_up = -1;
     GLint u_env = -1, u_env_map = -1, u_env_matt = -1;
     GLint u_through = -1;
+    GLint u_time = -1;
+    std::vector<GLint> u_values;  // of a "surface", in the order of its "values"
+    std::string why_not;          // why the "surface" is not drawn; id is 0 then
 };
 
 // The program that draws the line around a mesh: the plain program with the
@@ -508,6 +522,12 @@ struct GpuMarks {
     int64_t drawn = 0;         // segments or dots among them
 };
 
+struct SpriteProgram {
+    GLuint id = 0, vao = 0;
+    GLint u_proj = -1, u_at = -1, u_box = -1, u_pixel = -1, u_how = -1, u_uv = -1, u_part = -1, u_texels = -1, u_color = -1;
+    GLint u_fog = -1, u_fog_color = -1, u_map = -1;
+};
+
 struct MarksProgram {
     GLuint id = 0;
     GLint u_mvp = -1, u_port = -1, u_size = -1, u_depth_row = -1, u_dash = -1, u_color = -1, u_how = -1;
@@ -529,6 +549,9 @@ struct Context {
     GLint u_map = -1, u_has_map = -1, u_map_uv = -1, u_alpha = -1, u_fog = -1, u_fog_color = -1, u_depth_row = -1;
     GLint u_instanced = -1, u_blend = -1;
     std::unordered_map<uint64_t, LitProgram> lit;
+    // A number for each text of a "surface" with the kinds of its "values".
+    std::unordered_map<std::string, uint64_t> surfaces;
+    uint64_t surfaces_made = 0;
     TintProgram tint_program;
     // Whether see-through casters can colour the light: 0 not yet asked,
     // 1 yes, -1 no, with the reason in tint_why_not.
@@ -536,6 +559,7 @@ struct Context {
     std::string tint_why_not;
     std::unordered_map<int64_t, GpuGeometry> geometries;
     std::unordered_map<std::string, GpuTexture> textures;
+    std::unordered_map<int64_t, GpuTarget> targets;  // by "texture"
     // Why a picture file that is not in `textures` cannot be loaded, "" for one that looks sound.
     std::unordered_map<std::string, std::string> looked_at;
     std::unordered_map<std::string, GpuEnvironment> environments;  // by the file, or the six files
@@ -553,6 +577,7 @@ struct Context {
     LabelProgram label_program;
     std::unordered_map<int64_t, GpuMarks> marks;  // by node
     MarksProgram line_program, point_program;
+    SpriteProgram sprite_program;
     std::unordered_map<int64_t, GpuMorph> morphs;  // by geometry
     std::unordered_map<int64_t, GpuSkin> skins;    // by mesh
     GLuint skin_texture = 0;
@@ -888,6 +913,10 @@ std::string log_with_line(const std::string& log, const std::string& source) {
     return log + "\n  line " + std::to_string(wanted) + ": " + source.substr(start, end - start);
 }
 
+// The number of a "surface" as a source text, and what the last compiler or linker said.
+const int kSurfaceText = 7;
+std::string g_shader_log;
+
 GLuint compile_shader(GLenum type, const char* body, const char* fn) {
     GLuint shader = gl.CreateShader(type);
     const std::string source = std::string(kShaderHeader) + body;
@@ -902,6 +931,7 @@ GLuint compile_shader(GLenum type, const char* body, const char* fn) {
         std::vector<char> log((size_t)(len > 0 ? len : 0) + 1, '\0');
         gl.GetShaderInfoLog(shader, len, nullptr, log.data());
         gl.DeleteShader(shader);
+        g_shader_log = log.data();
         fail(fn, "shader compile failed: " + log_with_line(log.data(), source));
     }
     return shader;
@@ -930,6 +960,7 @@ GLuint link_program(const std::string& vertex, const std::string& fragment, cons
         std::vector<char> log((size_t)(len > 0 ? len : 0) + 1, '\0');
         gl.GetProgramInfoLog(program, len, nullptr, log.data());
         gl.DeleteProgram(program);
+        g_shader_log = log.data();
         fail(fn, std::string("shader link failed: ") + log.data());
     }
     return program;
@@ -1127,7 +1158,15 @@ GpuGeometry& gpu_geometry(int64_t handle, const Object& geometry) {
     return g;
 }
 
+void delete_target(GpuTarget& t);
+
 void drop_freed_geometries() {
+    for (auto it = g_context.targets.begin(); it != g_context.targets.end();) {
+        const Object* o = find(it->first);
+        if (o && o->kind == Kind::Texture && (o->picture_camera != 0 || o->picture_mirror != 0)) { ++it; continue; }
+        delete_target(it->second);
+        it = g_context.targets.erase(it);
+    }
     for (auto it = g_context.morphs.begin(); it != g_context.morphs.end();) {
         const Object* o = find(it->first);
         if (o && !o->morphs.empty()) { ++it; continue; }
@@ -1266,10 +1305,25 @@ bool header_size(SDL_IOStream* io, int64_t& w, int64_t& h) {
     return false;
 }
 
+// Where the bytes of a picture come from: a file, or a picture held in memory.
+struct PictureSource {
+    const std::string& path;
+    const scene::HeldPicture* held = nullptr;
+    PictureSource(const std::string& file) : path(file) {}
+    PictureSource(const std::string& file, const std::shared_ptr<const scene::HeldPicture>& in_memory)
+        : path(file), held(in_memory.get()) {}
+    SDL_IOStream* open() const {
+        return held ? SDL_IOFromConstMem(held->bytes.data(), held->bytes.size()) : SDL_IOFromFile(path.c_str(), "rb");
+    }
+    // What the picture is kept by, and what a warning calls it.
+    const std::string& key() const { return held ? held->key : path; }
+    const std::string& name() const { return held ? held->label : path; }
+};
+
 // Opens a PNG or JPG file and reads its size from the header, or answers
 // nullptr with the reason in `why`.
-SDL_IOStream* open_picture(const std::string& path, int64_t& w, int64_t& h, std::string& why) {
-    SDL_IOStream* io = SDL_IOFromFile(path.c_str(), "rb");
+SDL_IOStream* open_picture(const PictureSource& from, int64_t& w, int64_t& h, std::string& why) {
+    SDL_IOStream* io = from.open();
     if (!io) { why = SDL_GetError(); return nullptr; }
     if (!header_size(io, w, h)) {
         SDL_CloseIO(io);
@@ -1287,9 +1341,9 @@ SDL_IOStream* open_picture(const std::string& path, int64_t& w, int64_t& h, std:
 
 // A PNG or JPG file as RGBA rows, or nullptr with the reason in `why`. The
 // size is checked before the picture is decoded.
-SDL_Surface* load_picture(const std::string& path, std::string& why, bool (*has_room)(int64_t) = nullptr) {
+SDL_Surface* load_picture(const PictureSource& from, std::string& why, bool (*has_room)(int64_t) = nullptr) {
     int64_t w = 0, h = 0;
-    SDL_IOStream* io = open_picture(path, w, h, why);
+    SDL_IOStream* io = open_picture(from, w, h, why);
     if (!io) return nullptr;
     if (has_room && !has_room(w * h * 4)) {
         SDL_CloseIO(io);
@@ -1319,6 +1373,7 @@ bool room_for_picture(int64_t bytes) {
     int64_t held = 0;
     for (const auto& entry : g_context.textures) held += entry.second.bytes;
     for (const auto& entry : g_context.environments) held += entry.second.bytes;
+    for (const auto& entry : g_context.targets) held += entry.second.shown.bytes;
     while (held + bytes > g_texture_limit) {
         auto oldest = g_context.textures.end();
         for (auto it = g_context.textures.begin(); it != g_context.textures.end(); ++it)
@@ -1355,8 +1410,8 @@ const int64_t kMostKtx2Bytes = kMostPixels * 4 * 2;
 // Reads a KTX2 file: 0 when the file is not one (or cannot be opened, which
 // the PNG reader then reports), 1 with the file and its header read, -1 with
 // the reason in `why`.
-int read_ktx2(const std::string& path, std::vector<unsigned char>& file, scene::Ktx2& k, std::string& why) {
-    SDL_IOStream* io = SDL_IOFromFile(path.c_str(), "rb");
+int read_ktx2(const PictureSource& from, std::vector<unsigned char>& file, scene::Ktx2& k, std::string& why) {
+    SDL_IOStream* io = from.open();
     if (!io) return 0;
     unsigned char head[12];
     if (SDL_ReadIO(io, head, 12) != 12 || !scene::is_ktx2(head, 12)) {
@@ -1473,39 +1528,120 @@ void upload_ktx2(const scene::Ktx2& k, std::vector<unsigned char>& file, GpuText
 
 // Loads the file once per context. The first row of the texture is the
 // bottom row of the picture, so v grows upwards.
+void delete_target(GpuTarget& t) {
+    for (GLuint& id : t.pictures) if (id) glDeleteTextures(1, &id);
+    if (t.framebuffer) gl.DeleteFramebuffers(1, &t.framebuffer);
+    if (t.depth) gl.DeleteRenderbuffers(1, &t.depth);
+    t = GpuTarget();
+}
+
+// The pictures of a "texture" the engine draws, black until the first
+// drawing. shown.id is 0, with the reason, when there is no room for them.
+GpuTarget& gpu_target(int64_t handle) {
+    const Object& o = *find(handle);
+    GpuTarget& t = g_context.targets[handle];
+    if (t.width == o.picture_width && t.height == o.picture_height &&
+        (t.shown.id || !t.shown.no_room || t.shown.last_frame == g_frame))
+        return t;
+    delete_target(t);
+    t.width = o.picture_width;
+    t.height = o.picture_height;
+    t.shown.last_frame = g_frame;
+    GLint limit = 0, side = 0;
+    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &limit);
+    glGetIntegerv(GL_MAX_RENDERBUFFER_SIZE, &side);
+    limit = std::min(limit, side);
+    if (t.width > limit || t.height > limit) {
+        t.shown.why_not = "this GL context draws pictures up to " + std::to_string(limit) + " pixels a side";
+        return t;
+    }
+    const int64_t bytes = (int64_t)t.width * t.height * 8;
+    g_no_room = false;
+    if (!room_for_picture(bytes)) {
+        t.shown.no_room = true;
+        t.shown.why_not = "the pictures of this drawing need more than the " + std::to_string(g_texture_limit) +
+                          " bytes of SCENE.LIMIT(\"texture_bytes\")";
+        return t;
+    }
+    GLint texture_before = 0, renderbuffer_before = 0, framebuffer_before = 0;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &texture_before);
+    glGetIntegerv(GL_RENDERBUFFER_BINDING, &renderbuffer_before);
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &framebuffer_before);
+    gl.GenRenderbuffers(1, &t.depth);
+    gl.BindRenderbuffer(GL_RENDERBUFFER, t.depth);
+    gl.RenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, t.width, t.height);
+    gl.BindRenderbuffer(GL_RENDERBUFFER, (GLuint)renderbuffer_before);
+    gl.GenFramebuffers(1, &t.framebuffer);
+    gl.BindFramebuffer(GL_FRAMEBUFFER, t.framebuffer);
+    gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, t.depth);
+    glGenTextures(2, t.pictures);
+    bool complete = true;
+    glClearColor(0, 0, 0, 1);
+    for (GLuint id : t.pictures) {
+        glBindTexture(GL_TEXTURE_2D, id);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, t.width, t.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, id, 0);
+        complete = complete && gl.CheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+        glClear(GL_COLOR_BUFFER_BIT);
+    }
+    glBindTexture(GL_TEXTURE_2D, (GLuint)texture_before);
+    gl.BindFramebuffer(GL_FRAMEBUFFER, (GLuint)framebuffer_before);
+    if (!complete) {
+        const int w = t.width, h = t.height;
+        delete_target(t);
+        t.width = w;
+        t.height = h;
+        t.shown.why_not = "the GL context cannot draw into a texture of " + std::to_string(w) + " x " + std::to_string(h);
+        return t;
+    }
+    t.shown.id = t.pictures[0];
+    t.shown.bytes = bytes;
+    t.shown.width = t.width;
+    t.shown.height = t.height;
+    return t;
+}
+
 GpuTexture& gpu_texture(const Lookup& look) {
-    const std::string& path = look.file;
-    auto found = g_context.textures.find(path);
+    if (look.drawn != 0) return gpu_target(look.drawn).shown;
+    const PictureSource from(look.file, look.held);
+    const std::string& key = from.key();
+    auto found = g_context.textures.find(key);
     if (found != g_context.textures.end()) {
         if (!found->second.no_room || found->second.last_frame == g_frame) return found->second;
         g_context.textures.erase(found);
     }
-    g_context.looked_at.erase(path);
+    g_context.looked_at.erase(key);
     {
         std::vector<unsigned char> file;
         scene::Ktx2 k;
         std::string why;
-        const int ktx2 = read_ktx2(path, file, k, why);
+        const int ktx2 = read_ktx2(from, file, k, why);
         if (ktx2 != 0) {
             g_no_room = false;
             const bool room = ktx2 > 0 && room_for_picture((int64_t)k.bytes);
             // The reference is taken after room_for_picture, which erases entries.
-            GpuTexture& t = g_context.textures[path];
+            GpuTexture& t = g_context.textures[key];
             t.last_frame = g_frame;
             if (ktx2 < 0) t.why_not = why;
             else if (!room) {
                 t.no_room = g_no_room;
                 t.why_not = "the pictures of this drawing need more than the " + std::to_string(g_texture_limit) +
                             " bytes of SCENE.LIMIT(\"texture_bytes\")";
-            } else upload_ktx2(k, file, t);
+            } else {
+                t.width = k.w;
+                t.height = k.h;
+                upload_ktx2(k, file, t);
+            }
             return t;
         }
     }
     // The reference is taken after room_for_picture, which erases entries.
     std::string why;
     g_no_room = false;
-    SDL_Surface* rgba = load_picture(path, why, room_for_picture);
-    GpuTexture& t = g_context.textures[path];
+    SDL_Surface* rgba = load_picture(from, why, room_for_picture);
+    GpuTexture& t = g_context.textures[key];
     t.last_frame = g_frame;
     if (!rgba) {
         t.no_room = g_no_room;
@@ -1542,6 +1678,8 @@ GpuTexture& gpu_texture(const Lookup& look) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     t.bytes = (int64_t)w * (int64_t)h * 4;
+    t.width = w;
+    t.height = h;
     return t;
 }
 
@@ -1845,9 +1983,9 @@ enum class EnvShape { AllDirections, Side };
 // Reads a PNG, JPG or Radiance file as light. FALSE with the reason in
 // `why`, which is empty when the picture found no room. `side` is the side of
 // the cube map: taken from the picture, or given (not 0) for a further side.
-bool load_light(const std::string& path, EnvShape shape, int& side, int64_t& source_side, LightPicture& into,
+bool load_light(const PictureSource& from_where, EnvShape shape, int& side, int64_t& source_side, LightPicture& into,
                 std::string& why) {
-    SDL_IOStream* io = SDL_IOFromFile(path.c_str(), "rb");
+    SDL_IOStream* io = from_where.open();
     if (!io) { why = SDL_GetError(); return false; }
     unsigned char mark[2] = {0, 0};
     const bool radiance = SDL_ReadIO(io, mark, 2) == 2 && mark[0] == '#' && mark[1] == '?';
@@ -1896,7 +2034,7 @@ bool load_light(const std::string& path, EnvShape shape, int& side, int64_t& sou
         return ok;
     }
     SDL_CloseIO(io);
-    SDL_Surface* rgba = load_picture(path, why);
+    SDL_Surface* rgba = load_picture(from_where, why);
     if (!rgba) {
         if (why == "it is not a PNG or JPG picture") why = "it is not a PNG, JPG or Radiance picture";
         return false;
@@ -2122,7 +2260,7 @@ void build_environment(const std::vector<LightPicture>& pictures, int side, Buil
 
 // The name an environment is kept and told by.
 std::string environment_name(const Surroundings& from) {
-    if (from.files.empty()) return from.file;
+    if (from.files.empty()) return PictureSource(from.file, from.held).name();
     std::string name;
     for (const std::string& file : from.files) name += (name.empty() ? "" : ", ") + file;
     return name;
@@ -2133,7 +2271,7 @@ std::string environment_name(const Surroundings& from) {
 GpuEnvironment& gpu_environment(const Surroundings& from) {
     std::string key = from.files.empty() ? "1" : "6";
     for (const std::string& file : from.files) key += "\n" + file;
-    if (from.files.empty()) key += "\n" + from.file;
+    if (from.files.empty()) key += "\n" + PictureSource(from.file, from.held).key();
     auto found = g_context.environments.find(key);
     if (found != g_context.environments.end()) {
         if (!found->second.no_room || found->second.last_frame == g_frame) return found->second;
@@ -2147,7 +2285,8 @@ GpuEnvironment& gpu_environment(const Surroundings& from) {
     g_no_room = false;
     for (size_t i = 0; i < pictures.size() && ok; i++) {
         const std::string& path = from.files.empty() ? from.file : from.files[i];
-        ok = load_light(path, from.files.empty() ? EnvShape::AllDirections : EnvShape::Side, side, source_side, pictures[i], why);
+        ok = load_light(PictureSource(path, from.files.empty() ? from.held : nullptr),
+                        from.files.empty() ? EnvShape::AllDirections : EnvShape::Side, side, source_side, pictures[i], why);
         if (!ok && !from.files.empty() && !why.empty()) why = path + ": " + why;
     }
     BuiltEnvironment built;
@@ -2218,6 +2357,7 @@ void close_textures() {
         g_stats.texture_bytes += it->second.bytes;
         ++it;
     }
+    for (const auto& entry : g_context.targets) g_stats.texture_bytes += entry.second.shown.bytes;
     const size_t kKeptEnvironments = 4;
     for (auto it = g_context.environments.begin(); it != g_context.environments.end();) {
         if (g_context.environments.size() > kKeptEnvironments && it->second.last_frame != g_frame) {
@@ -2360,7 +2500,7 @@ struct Lights {
     GLfloat ambient[3] = {0, 0, 0};
     std::vector<GLfloat> hemi_sky, hemi_ground;
     std::vector<GLfloat> dir_to_light, dir_color;
-    std::vector<GLfloat> point_place, point_color, point_range;                        // range: distance, decay
+    std::vector<GLfloat> point_place, point_color, point_range;                        // range: distance, decay, mindistance
     std::vector<GLfloat> spot_place, spot_along, spot_color, spot_range, spot_cone;    // cone: cos outer, cos inner
     std::vector<GLfloat> dir_shadow, spot_shadow, point_shadow;  // the depth picture of each light, -1 for none
     uint64_t serial = 0;
@@ -2456,7 +2596,7 @@ EnvironmentUse g_env;
 void use_environment(int64_t handle, const Object& scene) {
     g_env = EnvironmentUse();
     const Surroundings from = surroundings_of(scene);
-    if (from.file.empty() && from.files.empty()) return;
+    if (from.file.empty() && !from.held && from.files.empty()) return;
     GpuEnvironment& e = gpu_environment(from);
     e.last_frame = g_frame;
     if (!e.id) {
@@ -2574,6 +2714,9 @@ const char* kLitVertexShader =
     "layout(location = 7) in vec3 aColor;\n"
     "uniform vec4 uInstanced;\n"
     "out vec3 vTint;\n"
+    "#ifdef HAS_SURFACE\n"
+    "out vec3 vLocalPlace;\n"
+    "#endif\n"
     // The glow of the material, times the glow of the instance when uInstanced.w is 1.
     "layout(location = 10) in vec3 aGlow;\n"
     "uniform vec3 uEmissive;\n"
@@ -2588,6 +2731,9 @@ const char* kLitVertexShader =
     "    vec3 place = basePlace;\n"
     "    vec3 normal = baseNormal;\n"
     "    // object-space position final\n"
+    "#ifdef HAS_SURFACE\n"
+    "    vLocalPlace = aPosition;\n"
+    "#endif\n"
     "    vTint = vec3(1.0);\n"
     "    vGlow = uEmissive;\n"
     "    if (uInstanced.x > 0.5) {\n"
@@ -2666,13 +2812,13 @@ const char* kLitFragmentShader =
     "#if N_POINT > 0\n"
     "uniform vec3 uPointPlace[N_POINT];\n"
     "uniform vec3 uPointColor[N_POINT];\n"
-    "uniform vec2 uPointRange[N_POINT];\n"
+    "uniform vec3 uPointRange[N_POINT];\n"
     "#endif\n"
     "#if N_SPOT > 0\n"
     "uniform vec3 uSpotPlace[N_SPOT];\n"
     "uniform vec3 uSpotAlong[N_SPOT];\n"
     "uniform vec3 uSpotColor[N_SPOT];\n"
-    "uniform vec2 uSpotRange[N_SPOT];\n"
+    "uniform vec3 uSpotRange[N_SPOT];\n"
     "uniform vec2 uSpotCone[N_SPOT];\n"
     "#endif\n"
     "#if N_SHADOW > 0\n"
@@ -3134,8 +3280,8 @@ const char* kLitFragmentShader =
     "    gMirrored += light * (ndl * 3.14159265 * spread * seen) * fresnel;\n"
     "#endif\n"
     "}\n"
-    "float reach(float far, vec2 range) {\n"
-    "    float fade = pow(far, -range.y);\n"
+    "float reach(float far, vec3 range) {\n"
+    "    float fade = pow(max(far, range.z), -range.y);\n"
     "    if (range.x > 0.0) {\n"
     "        float part = far / range.x;\n"
     "        float window = 1.0 - part * part * part * part;\n"
@@ -3192,6 +3338,29 @@ const char* kLitFragmentShader =
     "#if HAS_METAL_MAP\n"
     "    metal *= texture(uMetalMap, vUv * uMetalUv.xy + uMetalUv.zw).b;\n"
     "#endif\n"
+    "#ifdef HAS_SURFACE\n"
+    "    Surface own;\n"
+    "    own.color = base;\n"
+    "    own.alpha = cover;\n"
+    "    own.emissive = vGlow;\n"
+    "#if HAS_EMISSIVE_MAP\n"
+    "    own.emissive *= texture(uEmissiveMap, vUv * uEmissiveUv.xy + uEmissiveUv.zw).rgb;\n"
+    "#endif\n"
+    "    own.roughness = rough;\n"
+    "    own.metalness = metal;\n"
+    "    own.normal = gNormal;\n"
+    "    own.uv = vUv;\n"
+    "    own.place = vWorldPlace;\n"
+    "    own.local = vLocalPlace;\n"
+    "    own.toCamera = gToCamera;\n"
+    "    surface(own);\n"
+    "    base = max(own.color, vec3(0.0));\n"
+    "    cover = clamp(own.alpha, 0.0, 1.0);\n"
+    "    alpha = mix(1.0, cover, uAlpha.y);\n"
+    "    rough = clamp(own.roughness, 0.0, 1.0);\n"
+    "    metal = clamp(own.metalness, 0.0, 1.0);\n"
+    "    if (dot(own.normal, own.normal) > 0.0) gNormal = normalize(own.normal);\n"
+    "#endif\n"
     "    gAlpha = max(rough * rough, 0.002);\n"
     "    gMirror0 = mix(vec3(0.04), base, metal);\n"
     // The tones: a hemisphere gives the mean of its two colours, a directional
@@ -3227,12 +3396,12 @@ const char* kLitFragmentShader =
     "#if HAS_CUBE\n"
     "#ifdef HAS_TINT\n"
     "        float share = arrivesAround(uPointShadow[i], -way);\n"
-    "        toon(way / far, uPointColor[i] * reach(max(far, 0.01), uPointRange[i]) * shadowTint(), share);\n"
+    "        toon(way / far, uPointColor[i] * reach(far, uPointRange[i]) * shadowTint(), share);\n"
     "#else\n"
-    "        toon(way / far, uPointColor[i] * reach(max(far, 0.01), uPointRange[i]), arrivesAround(uPointShadow[i], -way));\n"
+    "        toon(way / far, uPointColor[i] * reach(far, uPointRange[i]), arrivesAround(uPointShadow[i], -way));\n"
     "#endif\n"
     "#else\n"
-    "        toon(way / far, uPointColor[i] * reach(max(far, 0.01), uPointRange[i]), 1.0);\n"
+    "        toon(way / far, uPointColor[i] * reach(far, uPointRange[i]), 1.0);\n"
     "#endif\n"
     "    }\n"
     "#endif\n"
@@ -3249,9 +3418,9 @@ const char* kLitFragmentShader =
     "        share = arrives(uSpotShadow[i]);\n"
     "#endif\n"
     "#ifdef HAS_TINT\n"
-    "        toon(way / far, uSpotColor[i] * (cone * reach(max(far, 0.01), uSpotRange[i])) * shadowTint(), share);\n"
+    "        toon(way / far, uSpotColor[i] * (cone * reach(far, uSpotRange[i])) * shadowTint(), share);\n"
     "#else\n"
-    "        toon(way / far, uSpotColor[i] * (cone * reach(max(far, 0.01), uSpotRange[i])), share);\n"
+    "        toon(way / far, uSpotColor[i] * (cone * reach(far, uSpotRange[i])), share);\n"
     "#endif\n"
     "    }\n"
     "#endif\n"
@@ -3296,12 +3465,12 @@ const char* kLitFragmentShader =
     "        if (far < 1e-6) continue;\n"
     "#if HAS_CUBE\n"
     "#ifdef HAS_TINT\n"
-    "        shade(way / far, uPointColor[i] * (reach(max(far, 0.01), uPointRange[i]) * aroundTinted(uPointShadow[i], -way)));\n"
+    "        shade(way / far, uPointColor[i] * (reach(far, uPointRange[i]) * aroundTinted(uPointShadow[i], -way)));\n"
     "#else\n"
-    "        shade(way / far, uPointColor[i] * (reach(max(far, 0.01), uPointRange[i]) * arrivesAround(uPointShadow[i], -way)));\n"
+    "        shade(way / far, uPointColor[i] * (reach(far, uPointRange[i]) * arrivesAround(uPointShadow[i], -way)));\n"
     "#endif\n"
     "#else\n"
-    "        shade(way / far, uPointColor[i] * reach(max(far, 0.01), uPointRange[i]));\n"
+    "        shade(way / far, uPointColor[i] * reach(far, uPointRange[i]));\n"
     "#endif\n"
     "    }\n"
     "#endif\n"
@@ -3314,12 +3483,12 @@ const char* kLitFragmentShader =
     "        float cone = uSpotCone[i].y > uSpotCone[i].x ? smoothstep(uSpotCone[i].x, uSpotCone[i].y, off)\n"
     "                                                     : step(uSpotCone[i].x, off);\n"
     "#ifdef HAS_TINT\n"
-    "        shade(way / far, uSpotColor[i] * arrivesTinted(uSpotShadow[i]) * (cone * reach(max(far, 0.01), uSpotRange[i])));\n"
+    "        shade(way / far, uSpotColor[i] * arrivesTinted(uSpotShadow[i]) * (cone * reach(far, uSpotRange[i])));\n"
     "#else\n"
     "#if N_SHADOW > 0\n"
     "        cone *= arrives(uSpotShadow[i]);\n"
     "#endif\n"
-    "        shade(way / far, uSpotColor[i] * (cone * reach(max(far, 0.01), uSpotRange[i])));\n"
+    "        shade(way / far, uSpotColor[i] * (cone * reach(far, uSpotRange[i])));\n"
     "#endif\n"
     "    }\n"
     "#endif\n"
@@ -3333,8 +3502,12 @@ const char* kLitFragmentShader =
     "#if TRANSLUCENT\n"
     "    gMatt += gThrough * uThrough;\n"
     "#endif\n"
+    "#ifdef HAS_SURFACE\n"
+    "    vec3 glow = max(own.emissive, vec3(0.0));\n"
+    "#else\n"
     "    vec3 glow = vGlow;\n"
-    "#if HAS_EMISSIVE_MAP\n"
+    "#endif\n"
+    "#if HAS_EMISSIVE_MAP && !defined(HAS_SURFACE)\n"
     "    glow *= texture(uEmissiveMap, vUv * uEmissiveUv.xy + uEmissiveUv.zw).rgb;\n"
     "#endif\n"
     "#if MATERIAL == 4\n"
@@ -3356,11 +3529,106 @@ const char* kLitFragmentShader =
     "}\n";
 
 // The program for one material kind, a map or none, and the numbers of lights.
-LitProgram& lit_program(Kind material, const GLuint bound[kMapSlots], const char* fn, bool flips = false,
+// A "surface" of the program. Its functions stand behind those of the engine;
+// the names the engine uses for itself are given other ones there.
+const char* const kSurfaceHead =
+    "#define HAS_SURFACE\n"
+    "struct Surface {\n"
+    "    vec3 color;\n"
+    "    float alpha;\n"
+    "    vec3 emissive;\n"
+    "    float roughness;\n"
+    "    float metalness;\n"
+    "    vec3 normal;\n"
+    "    vec2 uv;\n"
+    "    vec3 place;\n"
+    "    vec3 local;\n"
+    "    vec3 toCamera;\n"
+    "};\n"
+    "void surface(inout Surface s);\n"
+    "in vec3 vLocalPlace;\n"
+    "uniform float uTime;\n";
+const char* const kSurfacePicture =
+    "vec4 picture(vec2 uv) {\n"
+    "#if HAS_MAP\n"
+    "    return texture(uMap, uv * uMapUv.xy + uMapUv.zw);\n"
+    "#else\n"
+    "    return vec4(1.0);\n"
+    "#endif\n"
+    "}\n"
+    "#define time uTime\n";
+
+// The text behind the engine's: the values, other names for the engine's own functions, the text itself.
+std::string surface_source(const Object& material) {
+    std::string source = kSurfacePicture;
+    static const std::vector<std::string> own = [] {
+        std::vector<std::string> names;
+        const std::string text = kLitFragmentShader;
+        const auto word = [](char c) { return std::isalnum((unsigned char)c) || c == '_'; };
+        for (const char* kind : {"float ", "vec2 ", "vec3 ", "vec4 ", "void ", "mat3 "})
+            for (size_t at = text.find(kind); at != std::string::npos; at = text.find(kind, at + 1)) {
+                if (at > 0 && text[at - 1] != '\n') continue;
+                size_t from = at + std::strlen(kind), to = from;
+                while (to < text.size() && word(text[to])) to++;
+                const std::string name = text.substr(from, to - from);
+                if (to < text.size() && text[to] == '(' && name != "main" && std::find(names.begin(), names.end(), name) == names.end())
+                    names.push_back(name);
+            }
+        return names;
+    }();
+    static const char* const types[4] = {"float", "vec2", "vec3", "vec4"};
+    for (const std::string& name : own) source += "#undef " + name + "\n#define " + name + " own_" + name + "\n";
+    for (const ShaderValue& v : material.values) {
+        source += "#undef " + v.name + "\n#define " + v.name + " value_" + v.name + "\nuniform " +
+                  types[v.numbers.size() - 1] + " value_" + v.name + ";\n";
+    }
+    return source + "#line 1 " + std::to_string(kSurfaceText) + "\n" + material.surface + "\n";
+}
+
+// What the compiler says about the text of a "surface": the first message that
+// names a place in it, with the line, or the first line of the log.
+std::string surface_complaint(const std::string& log, const std::string& text) {
+    const std::string mark = std::to_string(kSurfaceText);
+    for (size_t at = log.find(mark); at != std::string::npos; at = log.find(mark, at + 1)) {
+        const size_t digits = at + mark.size() + 1;
+        if ((at > 0 && std::isalnum((unsigned char)log[at - 1])) || digits >= log.size() ||
+            (log[digits - 1] != ':' && log[digits - 1] != '(') || !std::isdigit((unsigned char)log[digits])) continue;
+        long line = 0;
+        size_t rest = digits;
+        while (rest < log.size() && std::isdigit((unsigned char)log[rest]) && line < 1000000) line = line * 10 + (log[rest++] - '0');
+        size_t end = std::min(log.find('\n', rest), log.size());
+        while (rest < end && (log[rest] == ')' || log[rest] == ':' || log[rest] == ' ')) rest++;
+        if (rest < end && log[rest] == '(') {  // the column
+            const size_t close = log.find(')', rest);
+            if (close != std::string::npos && close < end) rest = close + 1;
+            while (rest < end && (log[rest] == ':' || log[rest] == ' ')) rest++;
+        }
+        std::string says = log.substr(rest, end - rest);
+        while (!says.empty() && (says.back() == '\r' || says.back() == '\0' || says.back() == ' ')) says.pop_back();
+        size_t from = 0;
+        for (long k = 1; k < line && from != std::string::npos; k++) {
+            from = text.find('\n', from);
+            if (from != std::string::npos) from++;
+        }
+        std::string shown;
+        if (from != std::string::npos && from < text.size()) {
+            shown = text.substr(from, std::min(text.find('\n', from), text.size()) - from);
+            shown.erase(0, std::min(shown.find_first_not_of(" \t"), shown.size()));
+        }
+        return "line " + std::to_string(line) + ": " + says + (shown.empty() ? "" : " - " + shown);
+    }
+    const std::string first = log.substr(0, log.find('\n'));
+    if (text.find("surface") == std::string::npos) return "the text has no void surface(inout Surface s)";
+    return first;
+}
+
+LitProgram& lit_program(const Object& surface, const GLuint bound[kMapSlots], const char* fn, bool flips = false,
                         bool through = false) {
     const bool has_map = bound[ColorMap] != 0;
     const int n_hemi = (int)g_lights.hemi_sky.size() / 3, n_dir = (int)g_lights.dir_color.size() / 3;
     const int n_point = (int)g_lights.point_color.size() / 3, n_spot = (int)g_lights.spot_color.size() / 3;
+    const Kind material = surface.kind;
+    const bool own = material == Kind::Shader && !surface.surface.empty();
     const int kind = material == Kind::Lambert ? 1 : material == Kind::Phong ? 2 : material == Kind::Toon ? 4 : 3;
     // The two lowest bits hold the kind, 0 for toon; bit 26 a program that turns the normals of back faces,
     // bit 27 one that takes the light of an environment, bit 28 one that reads the six faces of a point light,
@@ -3375,9 +3643,19 @@ LitProgram& lit_program(Kind material, const GLuint bound[kMapSlots], const char
                                         (g_asks_cascades ? 1u << 29 : 0u) | (g_asks_sized ? 1u << 30 : 0u) |
                                         (through ? 1u << 31 : 0u)) |
                    (tinted ? 1ull << 32 : 0ull);
+    if (own) {
+        // Bits 33 up hold the number of the "surface".
+        std::string text;
+        for (const ShaderValue& v : surface.values) text += v.name + ' ' + std::to_string(v.numbers.size()) + ' ';
+        text += '\n' + surface.surface;
+        if (g_context.surfaces.size() > 1000) g_context.surfaces.clear();
+        uint64_t& number = g_context.surfaces[text];
+        if (number == 0) number = ++g_context.surfaces_made;
+        key |= number << 33;
+    }
     for (int slot = 0; slot < kMapSlots; slot++) if (bound[slot]) key |= 4ull << slot;
     LitProgram& p = g_context.lit[key];
-    if (p.id != 0) return p;
+    if (p.id != 0 || !p.why_not.empty()) return p;
     const std::string defines =
         "#define MATERIAL " + std::to_string(kind) + "\n#define HAS_MAP " + (has_map ? "1" : "0") +
         "\n#define HAS_EMISSIVE_MAP " + (bound[EmissiveMap] ? "1" : "0") +
@@ -3392,8 +3670,14 @@ LitProgram& lit_program(Kind material, const GLuint bound[kMapSlots], const char
         "\n" + (g_asks_sized ? "#define HAS_SIZE\n" : "") + (tinted ? "#define HAS_TINT\n" : "");
     GLuint id = 0;
     try {
-        id = link_program(kLitVertexShader, defines + kLitFragmentShader, fn);
+        id = own ? link_program(std::string("#define HAS_SURFACE\n") + kLitVertexShader,
+                                defines + kSurfaceHead + kLitFragmentShader + surface_source(surface), fn)
+                 : link_program(kLitVertexShader, defines + kLitFragmentShader, fn);
     } catch (...) {
+        if (own) {
+            p.why_not = surface_complaint(g_shader_log, surface.surface);
+            return p;
+        }
         g_context.lit.erase(key);
         throw;
     }
@@ -3430,6 +3714,11 @@ LitProgram& lit_program(Kind material, const GLuint bound[kMapSlots], const char
     AT(u_toon_up, "uToonUp")
     AT(u_env, "uEnv") AT(u_env_map, "uEnvMap") AT(u_env_matt, "uEnvMatt")
     AT(u_through, "uThrough")
+    if (own) {
+        AT(u_time, "uTime")
+        for (const ShaderValue& v : surface.values)
+            p.u_values.push_back(gl.GetUniformLocation(id, ("value_" + v.name).c_str()));
+    }
     #undef AT
     return p;
 }
@@ -3449,9 +3738,9 @@ void light_program(LitProgram& p) {
     };
     threes(p.u_hemi_sky, l.hemi_sky); threes(p.u_hemi_ground, l.hemi_ground);
     threes(p.u_dir_to_light, l.dir_to_light); threes(p.u_dir_color, l.dir_color);
-    threes(p.u_point_place, l.point_place); threes(p.u_point_color, l.point_color); twos(p.u_point_range, l.point_range);
+    threes(p.u_point_place, l.point_place); threes(p.u_point_color, l.point_color); threes(p.u_point_range, l.point_range);
     threes(p.u_spot_place, l.spot_place); threes(p.u_spot_along, l.spot_along); threes(p.u_spot_color, l.spot_color);
-    twos(p.u_spot_range, l.spot_range); twos(p.u_spot_cone, l.spot_cone);
+    threes(p.u_spot_range, l.spot_range); twos(p.u_spot_cone, l.spot_cone);
     if (g_shadows.count > 0) {
         if (!l.dir_shadow.empty()) gl.Uniform1fv(p.u_dir_shadow, (GLsizei)l.dir_shadow.size(), l.dir_shadow.data());
         if (!l.spot_shadow.empty()) gl.Uniform1fv(p.u_spot_shadow, (GLsizei)l.spot_shadow.size(), l.spot_shadow.data());
@@ -3785,7 +4074,8 @@ void use_morph(MorphSlots& slots, int64_t handle, const Object& mesh, const Obje
 bool reads_slot(const Object& material, int slot) {
     if (material.kind == Kind::Normal) return false;
     if (slot != ColorMap && !is_lit(material.kind)) return false;
-    return (slot != RoughnessMap && slot != MetalnessMap) || material.kind == Kind::Standard;
+    return (slot != RoughnessMap && slot != MetalnessMap) || material.kind == Kind::Standard ||
+           material.kind == Kind::Shader;
 }
 
 void warn_no_picture(int64_t material, int slot, const std::string& file, const std::string& why) {
@@ -3794,25 +4084,29 @@ void warn_no_picture(int64_t material, int slot, const std::string& file, const 
          (slot == ColorMap ? "), drawn as a checker" : "), left out"));
 }
 
+std::string name_of(const Lookup& look) {
+    return look.drawn != 0 ? label_of(look.drawn) : PictureSource(look.file, look.held).name();
+}
+
 // Why the picture file cannot be loaded, as far as its first bytes tell, or
 // "". A file is looked at once; nothing is decoded or sent to the GL context.
-const std::string& why_no_picture(const std::string& path) {
+const std::string& why_no_picture(const PictureSource& from) {
     static const std::string sound;
-    const auto loaded = g_context.textures.find(path);
+    const auto loaded = g_context.textures.find(from.key());
     if (loaded != g_context.textures.end())
         return loaded->second.id || loaded->second.no_room ? sound : loaded->second.why_not;
-    const auto known = g_context.looked_at.find(path);
+    const auto known = g_context.looked_at.find(from.key());
     if (known != g_context.looked_at.end()) return known->second;
     std::string why;
     int64_t w = 0, h = 0;
-    if (SDL_IOStream* io = open_picture(path, w, h, why)) {
+    if (SDL_IOStream* io = open_picture(from, w, h, why)) {
         SDL_CloseIO(io);
-    } else if (SDL_IOStream* other = SDL_IOFromFile(path.c_str(), "rb")) {
+    } else if (SDL_IOStream* other = from.open()) {
         unsigned char head[12];
         if (SDL_ReadIO(other, head, 12) == 12 && scene::is_ktx2(head, 12)) why.clear();
         SDL_CloseIO(other);
     }
-    return g_context.looked_at[path] = why;
+    return g_context.looked_at[from.key()] = why;
 }
 
 // Warns about the pictures of a material whose mesh is not drawn.
@@ -3823,12 +4117,18 @@ void check_pictures(int64_t handle) {
         const MapSlot& m = material->maps[slot];
         if ((m.texture == 0 && m.path.empty()) || !reads_slot(*material, slot)) continue;
         const Object* texture = m.texture != 0 ? find(m.texture) : nullptr;
-        const std::string& file = texture ? texture->file : m.path;
-        if (file.empty()) continue;
-        const std::string& why = why_no_picture(file);
-        if (!why.empty()) warn_no_picture(handle, slot, file, why);
+        const PictureSource from = texture ? PictureSource(texture->file, texture->held) : PictureSource(m.path);
+        if (from.path.empty() && !from.held) continue;
+        const std::string& why = why_no_picture(from);
+        if (!why.empty()) warn_no_picture(handle, slot, from.name(), why);
     }
 }
+
+// The mesh whose mirror picture is being drawn, or 0. Its picture has left and
+// right exchanged, which turns every triangle the other way round.
+int64_t g_mirror_mesh = 0;
+
+void front_face(bool turned) { glFrontFace(turned != (g_mirror_mesh != 0) ? GL_CW : GL_CCW); }
 
 void draw_mesh(int64_t handle, const Object& mesh, const double world[16], const double view[16],
                const double projection[16], View mode) {
@@ -3866,7 +4166,7 @@ void draw_mesh(int64_t handle, const Object& mesh, const double world[16], const
     double det = world[0] * (world[5]*world[10] - world[9]*world[6])
                - world[4] * (world[1]*world[10] - world[9]*world[2])
                + world[8] * (world[1]*world[6]  - world[5]*world[2]);
-    glFrontFace(det < 0 ? GL_CW : GL_CCW);
+    front_face(det < 0);
 
     int shader_mode = material->kind == Kind::Normal ? 1 : 0;
     switch (mode) {
@@ -3886,7 +4186,7 @@ void draw_mesh(int64_t handle, const Object& mesh, const double world[16], const
     for (int slot = 0; slot < kMapSlots; slot++) {
         if (!as_material || !reads_slot(*material, slot)) continue;
         const Lookup look = lookup_of(*material, slot);
-        if (look.file.empty()) continue;
+        if (look.nothing()) continue;
         gl.ActiveTexture((GLenum)(GL_TEXTURE0 + slot));
         GpuTexture& texture = gpu_texture(look);
         texture.last_frame = g_frame;
@@ -3896,7 +4196,7 @@ void draw_mesh(int64_t handle, const Object& mesh, const double world[16], const
             bound[slot] = checker_texture();
             color[0] = color[1] = color[2] = 1.0f;
         }
-        if (!texture.id) warn_no_picture(mesh.material, slot, look.file, texture.why_not);
+        if (!texture.id) warn_no_picture(mesh.material, slot, name_of(look), texture.why_not);
         if (bound[slot]) glBindTexture(GL_TEXTURE_2D, bound[slot]);
         gl.BindSampler((GLuint)slot, texture.id ? sampler_of(look, texture) : 0);
         uv[slot][0] = (GLfloat)look.repeat[0]; uv[slot][1] = (GLfloat)look.repeat[1];
@@ -3913,7 +4213,18 @@ void draw_mesh(int64_t handle, const Object& mesh, const double world[16], const
     // The faces the material draws; the wireframe and the overdraw view draw both anyway.
     const int side = mode == View::Wireframe || mode == View::Overdraw ? 0 : material->side;
     const bool through = lit_kind && material->translucency > 0;
-    LitProgram* lit = lit_kind ? &lit_program(material->kind, bound, g_drawing_fn, side != 0, through) : nullptr;
+    LitProgram* lit = lit_kind ? &lit_program(*material, bound, g_drawing_fn, side != 0, through) : nullptr;
+    if (lit && lit->id == 0) {
+        lit->last_frame = g_frame;
+        warn(label_of(mesh.material) + ": its \"surface\" is not drawn, " + lit->why_not);
+        lit = nullptr;
+        bound[ColorMap] = checker_texture();
+        glBindTexture(GL_TEXTURE_2D, bound[ColorMap]);
+        gl.BindSampler(0, 0);
+        color[0] = color[1] = color[2] = 1.0f;
+        uv[0][0] = uv[0][1] = 1.0f;
+        uv[0][2] = uv[0][3] = 0.0f;
+    }
     use_program(lit ? lit->id : g_context.program);
     GLint u_map = g_context.u_map, u_map_uv = g_context.u_map_uv, u_alpha = g_context.u_alpha;
     GLint u_instanced = g_context.u_instanced, u_blend = g_context.u_blend;
@@ -3942,6 +4253,21 @@ void draw_mesh(int64_t handle, const Object& mesh, const double world[16], const
             const double share = material->translucency / 255.0;
             gl.Uniform3f(lit->u_through, (GLfloat)(material->translucentcolor[0] * share),
                          (GLfloat)(material->translucentcolor[1] * share), (GLfloat)(material->translucentcolor[2] * share));
+        }
+        if (!lit->u_values.empty() || lit->u_time >= 0) {
+            const GLfloat seconds = (GLfloat)clock_now();
+            gl.Uniform1fv(lit->u_time, 1, &seconds);
+            for (size_t i = 0; i < lit->u_values.size(); i++) {
+                const std::vector<double>& numbers = material->values[i].numbers;
+                GLfloat f[4] = {0, 0, 0, 0};
+                for (size_t k = 0; k < numbers.size(); k++) f[k] = (GLfloat)numbers[k];
+                switch (numbers.size()) {
+                    case 1: gl.Uniform1fv(lit->u_values[i], 1, f); break;
+                    case 2: gl.Uniform2fv(lit->u_values[i], 1, f); break;
+                    case 3: gl.Uniform3fv(lit->u_values[i], 1, f); break;
+                    default: gl.Uniform4fv(lit->u_values[i], 1, f);
+                }
+            }
         }
         if (material->kind == Kind::Toon) {
             const bool own_shade = material->shadecolor.size() == 3;
@@ -4128,7 +4454,7 @@ void draw_outline(int64_t handle, const Object& mesh, const double world[16], co
     const double det = world[0] * (world[5]*world[10] - world[9]*world[6])
                      - world[4] * (world[1]*world[10] - world[9]*world[2])
                      + world[8] * (world[1]*world[6]  - world[5]*world[2]);
-    glFrontFace(det < 0 ? GL_CW : GL_CCW);
+    front_face(det < 0);
 
     OutlineProgram& p = outline_program(g_drawing_fn);
     use_program(p.id);
@@ -4143,7 +4469,7 @@ void draw_outline(int64_t handle, const Object& mesh, const double world[16], co
     bool cut = false;
     if (material->alphatest > 0 && material->kind != Kind::Normal) {
         const Lookup look = lookup_of(*material, ColorMap);
-        if (!look.file.empty()) {
+        if (!look.nothing()) {
             gl.ActiveTexture(GL_TEXTURE0);
             GpuTexture& texture = gpu_texture(look);
             texture.last_frame = g_frame;
@@ -4253,7 +4579,7 @@ void take_light(int64_t handle, const Object& o, const double world[16]) {
         warn(label_of(handle) + ": more than " + std::to_string(most) + " " + what + " lights, left out");
         return true;
     };
-    const double range[2] = {o.distance, o.decay};
+    const double range[3] = {o.distance, o.decay, o.mindistance};
     switch (o.kind) {
         case Kind::Ambient:
             for (int i = 0; i < 3; i++) l.ambient[i] += (GLfloat)(o.color[i] * shine);
@@ -4780,7 +5106,7 @@ void make_shadows(int64_t root) {
                 if (cover && cover->alphatest > 0 && cover->kind != Kind::Normal) {
                     const Lookup look = lookup_of(*cover, ColorMap);
                     GLfloat seen = 1.0f;
-                    if (!look.file.empty()) {
+                    if (!look.nothing()) {
                         gl.ActiveTexture(GL_TEXTURE0);
                         GpuTexture& texture = gpu_texture(look);
                         texture.last_frame = g_frame;
@@ -4839,7 +5165,7 @@ void make_shadows(int64_t root) {
                 const Object* paint = find(c.mesh->material);
                 bool mapped = false;
                 const Lookup look = lookup_of(*paint, ColorMap);
-                if (!look.file.empty()) {
+                if (!look.nothing()) {
                     gl.ActiveTexture(GL_TEXTURE0);
                     GpuTexture& texture = gpu_texture(look);
                     texture.last_frame = g_frame;
@@ -5970,9 +6296,9 @@ void draw_label(int64_t handle, const Object& o, const double world[16], const d
     if (o.billboard) {
         sx *= std::sqrt(world[0] * world[0] + world[1] * world[1] + world[2] * world[2]);
         sy *= std::sqrt(world[4] * world[4] + world[5] * world[5] + world[6] * world[6]);
-        glFrontFace(GL_CCW);
+        front_face(false);
     } else {
-        glFrontFace(det < 0 ? GL_CW : GL_CCW);
+        front_face(det < 0);
     }
     glEnable(GL_CULL_FACE);
 
@@ -6388,6 +6714,27 @@ GpuMarks& gpu_marks(int64_t handle, bool lines) {
     return g;
 }
 
+// true when a sphere, widened by `reach` in the units of the world or in
+// pixels, lies wholly outside one of the planes.
+bool sphere_outside(const double centre[3], double radius, double reach, bool world_units, const double view[16],
+                    const double projection[16], const double planes[6][4], double port_height) {
+    if (world_units) {
+        radius += reach;
+    } else {
+        // What the pixels, and two more for a smoothed edge, span in the world at the far side of the sphere.
+        const double depth = -(view[2] * centre[0] + view[6] * centre[1] + view[10] * centre[2] + view[14]);
+        const double far_side = projection[15] == 0 ? std::max(0.0, depth + radius) : 1.0;
+        radius += (reach + 2.0) * 2.0 / (std::max(port_height, 1.0) * std::fabs(projection[5])) * far_side;
+    }
+    if (!std::isfinite(radius) || !std::isfinite(centre[0]) || !std::isfinite(centre[1]) || !std::isfinite(centre[2]))
+        return false;
+    for (int side = 0; side < 6; side++) {
+        const double* p = planes[side];
+        if (p[0]*centre[0] + p[1]*centre[1] + p[2]*centre[2] + p[3] < -radius) return true;
+    }
+    return false;
+}
+
 // true when a sphere around the vertices of a "lines" or "points" node,
 // widened by its width or size, lies wholly outside one of the planes.
 bool marks_outside(const Object& o, const double world[16], const double view[16], const double projection[16],
@@ -6406,23 +6753,182 @@ bool marks_outside(const Object& o, const double world[16], const double view[16
         const double* axis = &world[col * 4];
         largest = std::max(largest, std::sqrt(axis[0]*axis[0] + axis[1]*axis[1] + axis[2]*axis[2]));
     }
-    double radius = std::sqrt(across) * 0.5 * largest;
     const double half = 0.5 * (o.kind == Kind::Lines ? o.width : o.size) * factor;
+    return sphere_outside(centre, std::sqrt(across) * 0.5 * largest, half * 1.5, o.world_units, view, projection, planes, port_height);
+}
+
+// ── sprites ──────────────────────────────────────────────────────────
+
+// uAt: the place in the space of the camera; uBox: the corners around it, in
+// the units of the world or, with uHow.z, in pixels; uPixel: the size of one
+// pixel in clip space, below 0 where the picture is reversed.
+const char* kSpriteVertex =
+    "uniform mat4 uProj;\n"
+    "uniform vec4 uAt;\n"
+    "uniform vec4 uBox;\n"
+    "uniform vec4 uPixel;\n"
+    "uniform vec4 uHow;\n"
+    "uniform vec4 uUv;\n"
+    "out vec2 vUv;\n"
+    "void main() {\n"
+    "    int id = gl_VertexID;\n"
+    "    vec2 corner = vec2((id == 1 || id == 2 || id == 4) ? 1.0 : 0.0, (id == 2 || id == 4 || id == 5) ? 1.0 : 0.0);\n"
+    "    vec2 p = mix(uBox.xy, uBox.zw, corner);\n"
+    "    vUv = corner * uUv.xy + uUv.zw;\n"
+    "    if (uHow.z > 0.5) {\n"
+    "        gl_Position = uProj * vec4(uAt.xyz, 1.0);\n"
+    "        gl_Position.xy += p * uPixel.xy * gl_Position.w;\n"
+    "    } else {\n"
+    "        gl_Position = uProj * vec4(uAt.xy + p, uAt.z, 1.0);\n"
+    "    }\n"
+    "}\n";
+
+// uHow: the most a channel shows, 1 for additive, 1 for pixels, 1 for a picture.
+// uPart: the part that is shown; uTexels: the size of the picture, 1 with mipmaps.
+// A place is held half a pixel inside the part, a pixel of the mipmap it is read from.
+const char* kSpriteFragment =
+    "in vec2 vUv;\n"
+    "uniform sampler2D uMap;\n"
+    "uniform vec4 uPart;\n"
+    "uniform vec4 uTexels;\n"
+    "uniform vec4 uColor;\n"
+    "uniform vec4 uHow;\n"
+    "uniform vec4 uAt;\n"
+    "uniform vec4 uFog;\n"
+    "uniform vec4 uFogColor;\n"
+    "out vec4 fragColor;\n"
+    "float fogShare(float d) {\n"
+    "    if (uFog.x < 0.5) return 0.0;\n"
+    "    if (uFog.x < 1.5) return clamp((d - uFog.y) / (uFog.z - uFog.y), 0.0, 1.0);\n"
+    "    float e = uFog.w * d;\n"
+    "    return 1.0 - exp(-e * e);\n"
+    "}\n"
+    "void main() {\n"
+    "    vec4 texel = vec4(1.0);\n"
+    "    if (uHow.w > 0.5) {\n"
+    "        vec2 dx = dFdx(vUv), dy = dFdy(vUv);\n"
+    "        float across = max(length(dx * uTexels.xy), length(dy * uTexels.xy));\n"
+    "        float level = uTexels.z > 0.5 ? max(ceil(log2(max(across, 1.0))), 0.0) : 0.0;\n"
+    "        vec2 edge = min(0.5 * exp2(level) / uTexels.xy, 0.5 * (uPart.zw - uPart.xy));\n"
+    "        texel = textureGrad(uMap, clamp(vUv, uPart.xy + edge, uPart.zw - edge), dx, dy);\n"
+    "    }\n"
+    "    float a = texel.a * uColor.a;\n"
+    "    if (a <= 0.0) discard;\n"
+    "    vec3 shown = min(texel.rgb * uColor.rgb, vec3(uHow.x));\n"
+    "    float fog = fogShare(-uAt.z);\n"
+    "    if (uHow.y > 0.5) fragColor = vec4(shown * (1.0 - fog), a);\n"
+    "    else fragColor = vec4(mix(shown, uFogColor.rgb, fog), a);\n"
+    "}\n";
+
+void sprite_program(const char* fn) {
+    SpriteProgram& p = g_context.sprite_program;
+    if (p.id) return;
+    p.id = link_program(kSpriteVertex, kSpriteFragment, fn);
+    p.u_proj = gl.GetUniformLocation(p.id, "uProj");
+    p.u_at = gl.GetUniformLocation(p.id, "uAt");
+    p.u_box = gl.GetUniformLocation(p.id, "uBox");
+    p.u_pixel = gl.GetUniformLocation(p.id, "uPixel");
+    p.u_how = gl.GetUniformLocation(p.id, "uHow");
+    p.u_uv = gl.GetUniformLocation(p.id, "uUv");
+    p.u_part = gl.GetUniformLocation(p.id, "uPart");
+    p.u_texels = gl.GetUniformLocation(p.id, "uTexels");
+    p.u_color = gl.GetUniformLocation(p.id, "uColor");
+    p.u_fog = gl.GetUniformLocation(p.id, "uFog");
+    p.u_fog_color = gl.GetUniformLocation(p.id, "uFogColor");
+    p.u_map = gl.GetUniformLocation(p.id, "uMap");
+    gl.GenVertexArrays(1, &p.vao);
+}
+
+void draw_sprite(int64_t handle, const Object& o, const double world[16], const double view[16],
+                 const double projection[16], const double planes[6][4], const GLint port[4]) {
+    if (!(o.size > 0)) return;
+    for (int i = 0; i < 16; i++)
+        if (!std::isfinite(world[i])) {
+            warn(label_of(handle) + ": the transform is not finite, not drawn");
+            return;
+        }
+    double at[3];
+    for (int row = 0; row < 3; row++)
+        at[row] = view[row] * world[12] + view[4 + row] * world[13] + view[8 + row] * world[14] + view[12 + row];
+
+    const Lookup look = lookup_of(o, ColorMap);
+    GLuint picture = 0, sampler = 0;
+    double repeat[2] = {1, 1}, offset[2] = {0, 0}, texels[2] = {1, 1};
+    double color[3] = {o.color[0], o.color[1], o.color[2]};
+    gl.ActiveTexture(GL_TEXTURE0);
+    if (!look.nothing()) {
+        GpuTexture& texture = gpu_texture(look);
+        texture.last_frame = g_frame;
+        if (texture.id) {
+            picture = texture.id;
+            glBindTexture(GL_TEXTURE_2D, picture);
+            sampler = sampler_of(look, texture);
+            texels[0] = std::max(texture.width, 1);
+            texels[1] = std::max(texture.height, 1);
+            for (int i = 0; i < 2; i++) { repeat[i] = look.repeat[i]; offset[i] = look.offset[i]; }
+        } else {
+            warn_no_picture(handle, ColorMap, name_of(look), texture.why_not);
+            picture = checker_texture();
+            color[0] = color[1] = color[2] = 255;
+        }
+    }
+    double aspect = o.aspect;
+    if (!(aspect > 0)) aspect = std::fabs(repeat[0]) * texels[0] / (std::fabs(repeat[1]) * texels[1]);
+    if (!(aspect > 0) || !std::isfinite(aspect)) aspect = 1;
+    double high = o.size, wide = o.size * aspect;
     if (o.world_units) {
-        radius += half * 1.5;
-    } else {
-        // What the half width in pixels, and one more for the smoothed edge, spans in the world at the far side of the sphere.
-        const double depth = -(view[2] * centre[0] + view[6] * centre[1] + view[10] * centre[2] + view[14]);
-        const double reach = projection[15] == 0 ? std::max(0.0, depth + radius) : 1.0;
-        radius += (half * 1.5 + 2.0) * 2.0 / (std::max(port_height, 1.0) * std::fabs(projection[5])) * reach;
+        wide *= std::sqrt(world[0] * world[0] + world[1] * world[1] + world[2] * world[2]);
+        high *= std::sqrt(world[4] * world[4] + world[5] * world[5] + world[6] * world[6]);
     }
-    if (!std::isfinite(radius) || !std::isfinite(centre[0]) || !std::isfinite(centre[1]) || !std::isfinite(centre[2]))
-        return false;
-    for (int side = 0; side < 6; side++) {
-        const double* p = planes[side];
-        if (p[0]*centre[0] + p[1]*centre[1] + p[2]*centre[2] + p[3] < -radius) return true;
+    const double box[4] = {-o.anchor[0] * wide, -o.anchor[1] * high, (1 - o.anchor[0]) * wide, (1 - o.anchor[1]) * high};
+    if (!g_preload && o.frustumculled) {
+        const double reach = std::hypot(std::max(std::fabs(box[0]), std::fabs(box[2])), std::max(std::fabs(box[1]), std::fabs(box[3])));
+        const double centre[3] = {world[12], world[13], world[14]};
+        if (sphere_outside(centre, 0, reach, o.world_units, view, projection, planes, port[3])) {
+            g_stats.culled++;
+            return;
+        }
     }
-    return false;
+
+    sprite_program(g_drawing_fn);
+    const SpriteProgram& p = g_context.sprite_program;
+    gl.UseProgram(p.id);
+    g_program_in_use = 0;
+    GLfloat projection_f[16];
+    for (int i = 0; i < 16; i++) projection_f[i] = (GLfloat)projection[i];
+    gl.UniformMatrix4fv(p.u_proj, 1, GL_FALSE, projection_f);
+    gl.Uniform4f(p.u_at, (GLfloat)at[0], (GLfloat)at[1], (GLfloat)at[2], 0);
+    gl.Uniform4f(p.u_box, (GLfloat)box[0], (GLfloat)box[1], (GLfloat)box[2], (GLfloat)box[3]);
+    gl.Uniform4f(p.u_pixel, (GLfloat)((projection[0] < 0 ? -2.0 : 2.0) / std::max(port[2], 1)),
+                 (GLfloat)((projection[5] < 0 ? -2.0 : 2.0) / std::max(port[3], 1)), 0, 0);
+    gl.Uniform4f(p.u_how, g_most, o.additive ? 1.0f : 0.0f, o.world_units ? 0.0f : 1.0f, picture ? 1.0f : 0.0f);
+    gl.Uniform4f(p.u_uv, (GLfloat)repeat[0], (GLfloat)repeat[1], (GLfloat)offset[0], (GLfloat)offset[1]);
+    double part[4];
+    for (int i = 0; i < 2; i++) {
+        part[i] = std::min(offset[i], offset[i] + repeat[i]);
+        part[2 + i] = std::max(offset[i], offset[i] + repeat[i]);
+    }
+    gl.Uniform4f(p.u_part, (GLfloat)part[0], (GLfloat)part[1], (GLfloat)part[2], (GLfloat)part[3]);
+    gl.Uniform4f(p.u_texels, (GLfloat)texels[0], (GLfloat)texels[1], look.mipmaps ? 1.0f : 0.0f, 0);
+    const double bright = o.intensity / 255.0;
+    gl.Uniform4f(p.u_color, (GLfloat)(color[0] * bright), (GLfloat)(color[1] * bright), (GLfloat)(color[2] * bright),
+                 (GLfloat)o.opacity);
+    gl.Uniform4f(p.u_fog, (GLfloat)g_fog.mode, g_fog.from, g_fog.to, g_fog.density);
+    gl.Uniform4f(p.u_fog_color, g_fog.color[0], g_fog.color[1], g_fog.color[2], 0);
+    if (picture) glBindTexture(GL_TEXTURE_2D, picture);
+    gl.BindSampler(0, sampler);
+    gl.Uniform1i(p.u_map, 0);
+    if (o.additive) gl.BlendFuncSeparate(GL_SRC_ALPHA, GL_ONE, GL_ZERO, GL_ONE);
+    else glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glDisable(GL_CULL_FACE);
+    if (!o.depthtest) glDisable(GL_DEPTH_TEST);
+    gl.BindVertexArray(p.vao);
+    glDrawArrays(GL_TRIANGLES, 0, 6);
+    if (!o.depthtest) glEnable(GL_DEPTH_TEST);
+    glEnable(GL_CULL_FACE);
+    gl.BindSampler(0, 0);
+    g_stats.draw_calls++;
+    g_stats.triangles += 2;
 }
 
 // Draws a "lines" or a "points" node in one call and leaves the depth test on.
@@ -6582,7 +7088,9 @@ void draw_tree(int64_t root, const double root_world[16], const double view[16],
             pending.pop_back();
             const Object* node = find(at.handle);
             if (!node || (!node->visible && !g_preload)) continue;
-            if (node->kind == Kind::Mesh) {
+            if (node->kind == Kind::Mesh && at.handle == g_mirror_mesh) {
+                // The mirror does not see itself.
+            } else if (node->kind == Kind::Mesh) {
                 if (outside_view(at.handle, *node, at.world, planes)) {
                     g_stats.culled++;
                     if (mode == View::Materials) check_pictures(node->material);
@@ -6601,7 +7109,7 @@ void draw_tree(int64_t root, const double root_world[16], const double view[16],
                 item.handle = at.handle;
                 std::memcpy(item.world, at.world, sizeof(item.world));
                 emitters.push_back(item);
-            } else if (node->kind == Kind::Label && mode == View::Materials) {
+            } else if ((node->kind == Kind::Label || node->kind == Kind::Sprite) && mode == View::Materials) {
                 Item item;
                 item.handle = at.handle;
                 std::memcpy(item.world, at.world, sizeof(item.world));
@@ -6656,6 +7164,10 @@ void draw_tree(int64_t root, const double root_world[16], const double view[16],
                 if (mesh && mesh->kind == Kind::Label) {
                     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
                     draw_label(item.handle, *mesh, item.world, view, projection);
+                    continue;
+                }
+                if (mesh && mesh->kind == Kind::Sprite) {
+                    draw_sprite(item.handle, *mesh, item.world, view, projection, planes, port);
                     continue;
                 }
                 if (mesh && (mesh->kind == Kind::Lines || mesh->kind == Kind::Points)) {
@@ -6944,6 +7456,190 @@ void look_from(double view[16], const double eye[3], const double from[3], const
         view[row*4 + 3] = 0;
     }
     view[15] = 1;
+}
+
+// The view in the mirror that the plane of `mesh` is, for an eye with `view` and
+// `projection`: the eye is reflected and looks through the rectangle of the
+// plane, whose texture coordinates then fit the picture. The near plane is the
+// mirror. False when the eye sees only its back or there is nothing to see.
+bool mirror_matrices(const Object& mesh, const double world[16], const double view[16], const double projection[16],
+                     double out_projection[16], double out_view[16]) {
+    const Object& plane = *find(mesh.geometry);
+    double eye_world[16], right[3], up[3], normal[3];
+    if (!mat4_invert(eye_world, view)) return false;
+    double wide = 0, high = 0;
+    for (int i = 0; i < 3; i++) { wide += world[i] * world[i]; high += world[4 + i] * world[4 + i]; }
+    wide = std::sqrt(wide);
+    high = std::sqrt(high);
+    if (!(wide > 0) || !(high > 0)) return false;
+    for (int i = 0; i < 3; i++) { right[i] = world[i] / wide; up[i] = world[4 + i] / high; }
+    for (int i = 0; i < 3; i++) normal[i] = right[(i + 1) % 3] * up[(i + 2) % 3] - right[(i + 2) % 3] * up[(i + 1) % 3];
+    if (normal[0] * world[8] + normal[1] * world[9] + normal[2] * world[10] < 0) for (double& n : normal) n = -n;
+    const double half_w = plane.width * 0.5 * wide, half_h = plane.height * 0.5 * high;
+
+    // The picture's own axes: x against the plane's, as seen from behind it.
+    const double axes[3][3] = {{-right[0], -right[1], -right[2]}, {up[0], up[1], up[2]}, {-normal[0], -normal[1], -normal[2]}};
+    const bool flat = projection[15] != 0;
+    double place[3], distance = 0, far_plane = 0;
+    if (!flat) {
+        for (int i = 0; i < 3; i++) distance += (eye_world[12 + i] - world[12 + i]) * normal[i];
+        if (!(distance > 0) || !std::isfinite(distance)) return false;
+        for (int i = 0; i < 3; i++) place[i] = eye_world[12 + i] - 2 * distance * normal[i];
+        far_plane = projection[14] / (projection[10] + 1);
+    } else {
+        for (int i = 0; i < 3; i++) place[i] = world[12 + i];
+        far_plane = (projection[14] - 1) / projection[10];
+    }
+    for (int row = 0; row < 3; row++) {
+        for (int col = 0; col < 3; col++) out_view[col * 4 + row] = axes[row][col];
+        out_view[12 + row] = -(axes[row][0] * place[0] + axes[row][1] * place[1] + axes[row][2] * place[2]);
+        out_view[row * 4 + 3] = 0;
+    }
+    out_view[15] = 1;
+    for (int i = 0; i < 16; i++) out_projection[i] = 0;
+    if (!flat) {
+        double mid[2] = {out_view[12], out_view[13]};
+        for (int i = 0; i < 3; i++) { mid[0] += axes[0][i] * world[12 + i]; mid[1] += axes[1][i] * world[12 + i]; }
+        const double front = std::max(distance, 1e-5), back = front + std::fabs(far_plane);
+        out_projection[0] = -front / half_w;
+        out_projection[5] = front / half_h;
+        out_projection[8] = -mid[0] / half_w;
+        out_projection[9] = mid[1] / half_h;
+        out_projection[10] = -(back + front) / (back - front);
+        out_projection[11] = -1;
+        out_projection[14] = -2 * back * front / (back - front);
+    } else {
+        // All rays are parallel: a point goes back along them to the plane.
+        double ray[3], along[3], dot = 0;
+        for (int i = 0; i < 3; i++) { ray[i] = -eye_world[8 + i]; dot += ray[i] * normal[i]; }
+        if (!(dot < 0)) return false;
+        for (int i = 0; i < 3; i++) ray[i] -= 2 * dot * normal[i];
+        for (int row = 0; row < 3; row++) along[row] = axes[row][0] * ray[0] + axes[row][1] * ray[1] + axes[row][2] * ray[2];
+        const double back = std::max(std::fabs(far_plane), 1e-5);
+        out_projection[0] = -1 / half_w;
+        out_projection[8] = along[0] / along[2] / half_w;
+        out_projection[5] = 1 / half_h;
+        out_projection[9] = -along[1] / along[2] / half_h;
+        out_projection[10] = -2 / back;
+        out_projection[14] = -1;
+        out_projection[15] = 1;
+    }
+    for (int i = 0; i < 16; i++) if (!std::isfinite(out_projection[i]) || !std::isfinite(out_view[i])) return false;
+    return true;
+}
+
+// The textures below `root` whose pictures the engine draws, those of cameras
+// first, so that a mirror shows them as they are now.
+std::vector<int64_t> drawn_textures(int64_t root) {
+    std::vector<int64_t> found, pending = {root};
+    while (!pending.empty()) {
+        const Object* node = find(pending.back());
+        pending.pop_back();
+        if (!node || (!node->visible && !g_preload)) continue;
+        pending.insert(pending.end(), node->children.begin(), node->children.end());
+        const Object* material = node->kind == Kind::Mesh ? find(node->material) : node->kind == Kind::Sprite ? node : nullptr;
+        if (!material) continue;
+        for (int slot = 0; slot < kMapSlots; slot++) {
+            if (material->maps[slot].texture == 0 || !reads_slot(*material, slot)) continue;
+            const int64_t t = lookup_of(*material, slot).drawn;
+            if (t != 0 && std::find(found.begin(), found.end(), t) == found.end()) found.push_back(t);
+        }
+    }
+    std::stable_partition(found.begin(), found.end(), [](int64_t t) { return find(t)->picture_camera != 0; });
+    return found;
+}
+
+// Draws the pictures of the textures below `root`, each once, those a picture
+// itself shows before it. `view` and `projection` are what the mirrors are seen
+// with, or null.
+void draw_targets_below(int64_t root, const double* view, const double* projection, std::vector<int64_t>& seen) {
+    std::vector<int64_t> now;
+    for (int64_t t : drawn_textures(root))
+        if (std::find(seen.begin(), seen.end(), t) == seen.end()) { now.push_back(t); seen.push_back(t); }
+    for (int64_t handle : now) {
+        const Object& texture = *find(handle);
+        {
+            const GpuTarget& kept = gpu_target(handle);
+            if (!kept.shown.id || (kept.drawn && !texture.picture_live && kept.edit == texture.picture_edit)) continue;
+        }
+        const int64_t scene_handle = texture.picture_scene != 0 ? texture.picture_scene : root;
+        const Object* scene = find(scene_handle);
+        const Object* from = find(texture.picture_mirror != 0 ? texture.picture_mirror : texture.picture_camera);
+        if (!scene || !from) {
+            warn(label_of(handle) + ": its " + (!scene ? "scene" : texture.picture_mirror != 0 ? "mirror" : "camera") +
+                 " is freed, its picture stays as it was");
+            continue;
+        }
+        double own_projection[16], own_view[16], root_world[16];
+        if (texture.picture_mirror != 0) {
+            const Object* geometry = find(from->geometry);
+            if (!geometry || geometry->kind != Kind::Plane) {
+                warn(label_of(handle) + ": the mirror " + label_of(texture.picture_mirror) + " has no \"plane\", its picture stays as it was");
+                continue;
+            }
+            if (!view) continue;
+            double world[16], planes[6][4];
+            world_matrix(texture.picture_mirror, world);
+            view_planes(view, projection, planes);
+            if (outside_view(texture.picture_mirror, *from, world, planes) ||
+                !mirror_matrices(*from, world, view, projection, own_projection, own_view)) continue;
+        } else {
+            camera_matrices(*from, texture.picture_camera, (double)texture.picture_width / texture.picture_height,
+                            own_projection, own_view, g_drawing_fn);
+        }
+        draw_targets_below(scene_handle, own_view, own_projection, seen);
+        world_matrix(scene_handle, root_world);
+
+        GpuTarget& t = gpu_target(handle);
+        const GLuint into = t.shown.id == t.pictures[0] ? t.pictures[1] : t.pictures[0];
+        gl.BindFramebuffer(GL_FRAMEBUFFER, t.framebuffer);
+        gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, into, 0);
+        glViewport(0, 0, t.width, t.height);
+        glDepthMask(GL_TRUE);
+        clear_to(scene->background, View::Materials);
+        struct Mirrored {
+            int64_t before = g_mirror_mesh;
+            explicit Mirrored(int64_t mesh) { g_mirror_mesh = mesh; }
+            ~Mirrored() { g_mirror_mesh = before; }
+        };
+        {
+            const Mirrored mirrored(texture.picture_mirror);
+            if (scene->kind == Kind::Scene) draw_backdrop(scene_handle, *scene, View::Materials, own_view, own_projection);
+            draw_tree(scene_handle, root_world, own_view, own_projection, View::Materials);
+        }
+        // See-through surfaces leave their share in the alpha, the picture is opaque.
+        glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_TRUE);
+        glClearColor(0, 0, 0, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        t.shown.id = into;
+        t.shown.mips = false;
+        t.drawn = true;
+        t.edit = texture.picture_edit;
+        g_stats.targets++;
+    }
+}
+
+// Draws the pictures the drawing of `root` shows, before it. They count in
+// "targets", "target_calls", the shadows and the warnings, in nothing else.
+void draw_targets(int64_t root, const double* view, const double* projection, View mode) {
+    if (mode != View::Materials) return;
+    GLint framebuffer = 0, viewport[4] = {0, 0, 0, 0};
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &framebuffer);
+    glGetIntegerv(GL_VIEWPORT, viewport);
+    std::vector<int64_t> seen;
+    draw_targets_below(root, view, projection, seen);
+    gl.BindFramebuffer(GL_FRAMEBUFFER, (GLuint)framebuffer);
+    glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+    if (g_stats.targets == 0) return;
+    Stats rest;
+    rest.targets = g_stats.targets;
+    rest.target_calls = g_stats.draw_calls;
+    rest.shadow_maps = g_stats.shadow_maps;
+    rest.shadow_calls = g_stats.shadow_calls;
+    rest.warnings = g_stats.warnings;
+    rest.warning_count = g_stats.warning_count;
+    g_stats = rest;
 }
 
 // What the camera's lens does to a finished picture.
@@ -7943,6 +8639,7 @@ void render(int64_t scene_handle, int64_t camera_handle, const char* fn) {
 
     {
         Drawing drawing(fn);
+        draw_targets(scene_handle, view, projection, root.view);
         LensPass lens(lens_of(camera, root.view), width, height, fn);
         clear_to(root.background, root.view);
         draw_backdrop(scene_handle, root, root.view, view, projection);
@@ -7970,6 +8667,7 @@ void snapshot(int64_t scene_handle, int64_t camera_handle, const std::string& pa
         glViewport(0, 0, width, height);
         {
             Drawing drawing(fn);
+            draw_targets(scene_handle, view, projection, mode);
             LensPass lens(lens_of(camera, mode), width, height, fn);
             clear_to(root.background, mode);
             draw_backdrop(scene_handle, root, mode, view, projection);
@@ -8042,6 +8740,7 @@ void preload(int64_t scene_handle, int64_t camera_handle, const PreloadOptions& 
             glViewport(0, 0, width, height);
             {
                 Drawing drawing(fn);
+                draw_targets(scene_handle, view, projection, mode);
                 LensPass pass(lens, width, height, fn);
                 clear_to(root.background, mode);
                 draw_backdrop(scene_handle, root, mode, view, projection);
@@ -8116,6 +8815,7 @@ void sheet(int64_t node_handle, const std::string& path, int cell, View mode, co
         glViewport(0, 0, cell * 4, cell * 2);
         {
             Drawing drawing(fn);
+            draw_targets(node_handle, nullptr, nullptr, mode);
             clear_to(background, mode);
             for (int i = 0; i < 8; i++) {
                 double eye[3], view[16];

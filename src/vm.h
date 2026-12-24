@@ -158,6 +158,11 @@ public:
     // "<NAME>: cannot be called in an ASYNC FUNC, ...". The VM of a task
     // calls it after its builtins are set up.
     void refuse_thread_bound();
+    // The error a builtin or statement of the program's thread raises in an
+    // ASYNC FUNC: "<NAME>: cannot be called in an ASYNC FUNC, as it belongs
+    // to the program's thread". The INPUT statement is no builtin and raises
+    // it when runs_task is set.
+    static std::string thread_bound_refusal(const std::string& name);
 
     // Output callback - if set, all VM output goes here instead of std::cout.
     // The host (Console) sets this to route output to the workspace buffer.

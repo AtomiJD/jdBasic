@@ -602,6 +602,58 @@ std::vector<Hit> all_hits(int64_t root, const Ray& ray, size_t limit, const char
     return out;
 }
 
+namespace {
+
+// Puts a camera at a place of the world and turns it to look at `target`.
+void put_camera(Object& cam, int64_t camera, const double place[3], const double target[3], const char* fn) {
+    if (!all_finite(target, 3) || !all_finite(place, 3)) fail(fn, "the new place of the camera is not finite");
+    double local[3] = {place[0], place[1], place[2]};
+    if (cam.parent != 0) {
+        double parent[16], inverse[16];
+        world_matrix(cam.parent, parent);
+        if (!mat4_invert(inverse, parent) || !all_finite(inverse, 16))
+            fail(fn, "the transform of the camera's parent cannot be inverted");
+        point_times(inverse, place, local);
+        if (!all_finite(local, 3)) fail(fn, "the new place of the camera is not finite");
+    }
+    for (int axis = 0; axis < 3; axis++) cam.position[axis] = local[axis];
+    Prop look;
+    look.type = Prop::Vector;
+    look.vector.assign(target, target + 3);
+    set(camera, "lookat", look, fn);
+}
+
+}  // namespace
+
+void fly(int64_t camera, double turnx, double turny, const double move[3], double place[3], const char* fn) {
+    Object& cam = object_at(camera, fn);
+    if (!is_camera(cam.kind))
+        fail(fn, "the first argument must be a camera, " + std::to_string(camera) + " is a \"" + kind_name(cam.kind) + "\"");
+    if (!std::isfinite(turnx) || !std::isfinite(turny)) fail(fn, "the turns must be finite numbers");
+    if (!all_finite(move, 3)) fail(fn, "forward, right and up must be finite numbers");
+    double world[16];
+    world_matrix(camera, world);
+    if (!all_finite(world, 16)) fail(fn, "the camera's place is not finite");
+    // The camera looks against its z axis; straight up or down its x axis tells where it heads.
+    double back[3] = {world[8], world[9], world[10]};
+    const double length = length3(back);
+    if (!(length > 0)) fail(fn, "the camera has a scale of 0");
+    for (double& c : back) c /= length;
+    double around = std::hypot(back[0], back[2]) > 1e-6 ? std::atan2(back[0], back[2]) : std::atan2(-world[2], world[0]);
+    double height = -std::asin(std::max(-1.0, std::min(1.0, back[1]))) * kRadToDeg;
+    around -= turnx * kDegToRad;
+    height = std::max(-89.0, std::min(89.0, height + turny)) * kDegToRad;
+    const double ahead[3] = {-std::cos(height) * std::sin(around), std::sin(height), -std::cos(height) * std::cos(around)};
+    const double right[3] = {std::cos(around), 0, -std::sin(around)};
+    for (int axis = 0; axis < 3; axis++)
+        place[axis] = world[12 + axis] + move[0] * ahead[axis] + move[1] * right[axis] + (axis == 1 ? move[2] : 0.0);
+    // Far enough ahead that the direction keeps its digits far away from the origin.
+    const double reach = std::max(1.0, length3(place));
+    double target[3];
+    for (int axis = 0; axis < 3; axis++) target[axis] = place[axis] + ahead[axis] * reach;
+    put_camera(cam, camera, place, target, fn);
+}
+
 void orbit(int64_t camera, const double target[3], double turnx, double turny, double zoom,
            double panx, double pany, double new_target[3], const char* fn) {
     Object& cam = object_at(camera, fn);
@@ -655,26 +707,13 @@ void orbit(int64_t camera, const double target[3], double turnx, double turny, d
     }
     if (!all_finite(new_target, 3) || !all_finite(place, 3) || !all_finite(sides, 4))
         fail(fn, "the new place of the camera is not finite");
-    double local[3] = {place[0], place[1], place[2]};
-    if (cam.parent != 0) {
-        double parent[16], inverse[16];
-        world_matrix(cam.parent, parent);
-        if (!mat4_invert(inverse, parent) || !all_finite(inverse, 16))
-            fail(fn, "the transform of the camera's parent cannot be inverted");
-        point_times(inverse, place, local);
-        if (!all_finite(local, 3)) fail(fn, "the new place of the camera is not finite");
-    }
-    for (int axis = 0; axis < 3; axis++) cam.position[axis] = local[axis];
+    put_camera(cam, camera, place, new_target, fn);
     if (!perspective) {
         cam.left = sides[0];
         cam.right = sides[1];
         cam.bottom = sides[2];
         cam.top = sides[3];
     }
-    Prop look;
-    look.type = Prop::Vector;
-    look.vector.assign(new_target, new_target + 3);
-    set(camera, "lookat", look, fn);
 }
 
 }  // namespace scene
