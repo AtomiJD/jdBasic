@@ -3262,10 +3262,11 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
     for (auto& [name, decl] : decls) {
         if (!decl.stmt) continue;
         // AS DATE parses as STRING, so such a FUNC starts out typed as text.
-        // AWAIT and a function reference hand on no date kind, so there the
-        // text stays.
+        // A function reference hands on no date kind, so there the text
+        // stays. An ASYNC FUNC hands its declared kind to the task, which
+        // keeps the answer as a date.
         bool declared_date = decl.stmt->returns_date && decl.return_tag == JD_TAG_STR &&
-                             !decl.is_async && !funcref_named.count(name);
+                             !funcref_named.count(name);
         if (decl.return_tag != JD_TAG_F64 && !declared_date) continue;
         bool any = false, all = true;
         scan_date_returns(*decl.stmt, any, all);
@@ -5987,6 +5988,7 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
                 user_functions[name].declared_types.push_back(p.as_variant ? VarType::NONE : p.type);
             for (auto& p : decl.stmt->params())
                 user_functions[name].date_params.push_back(p.as_date);
+            user_functions[name].returns_date = decl.stmt->returns_date;
             for (auto& p : decl.stmt->params())
                 user_functions[name].join_params.push_back(
                     p.as_variant || (p.type == VarType::ARRAY && p.type_name.empty()));
@@ -23075,6 +23077,16 @@ LLVMValueRef LLVMCodegen::build_funcref_wrapper(const std::string& fn_name, int 
         ret_val = to_bridge ? pun_i64_to_f64(call) : LLVMBuildSIToFP(builder, call, f64_type, "itof");
         LLVMBuildStore(builder, LLVMConstInt(i32_type, fi.return_tag, 0), funcref_ret_channel());
         if (fi.return_tag == JD_TAG_BOOL) hof_kind = LLVMConstInt(i32_type, JD_TAG_BOOL, 0);
+    } else if (to_bridge && fi.return_tag == JD_TAG_STR && fi.returns_date) {
+        // A FUNC declared AS DATE that answers its date as text hands the
+        // task the date the text names.
+        ret_val = text_into_date(call);
+        if (fresh_string_funcs.count(fn_name)) {
+            auto& drop = runtime_funcs["__str_drop"];
+            LLVMValueRef dargs[] = { call };
+            LLVMBuildCall2(builder, drop.fn_type, drop.fn, dargs, 1, "");
+        }
+        LLVMBuildStore(builder, LLVMConstInt(i32_type, JD_TAG_DATE, 0), funcref_ret_channel());
     } else if (fi.return_tag == JD_TAG_STR || fi.return_tag == JD_TAG_ARR ||
                fi.return_tag == JD_TAG_NATIVE_MAP || fi.return_tag == JD_TAG_FUNCREF) {
         // A text the caller of a function reference may drop: one the FUNC
@@ -24350,6 +24362,16 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
                         }
                         as_f64 = pun_i64_to_f64(iv);
                         wire_tag = LLVMConstInt(i32_type, JD_TAG_I64, 0);
+                    } else if ((av.tag == JD_TAG_DATE || av.tag == JD_TAG_VM_HANDLE ||
+                                (av.tag == JD_TAG_RUNTIME && av.runtime_tag)) &&
+                               ptag == JD_TAG_STR &&
+                               (size_t)i < fi.date_params.size() && fi.date_params[i]) {
+                        // An AS DATE parameter holds its date as text, as a
+                        // direct call hands a date, a VM value or a VARIANT
+                        // over.
+                        LLVMValueRef txt = coerce_to(av, i8_ptr_type);
+                        as_f64 = pun_i64_to_f64(LLVMBuildPtrToInt(builder, txt, i64_type, "dt2s_i"));
+                        wire_tag = LLVMConstInt(i32_type, JD_TAG_STR, 0);
                     } else if (jd_is_f64_tag(av.tag)) {
                         as_f64 = av.val;
                         wire_tag = LLVMConstInt(i32_type, av.tag, 0);
@@ -24409,7 +24431,10 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
                 LLVMValueRef call_args[] = {
                     rt, fn_ptr, args_ptr,
                     LLVMConstInt(i32_type, arity, 0),
-                    LLVMConstInt(i32_type, fi.return_tag, 0),
+                    // The bridge wrapper answers a FUNC declared AS DATE
+                    // as a date, also when the body answers text.
+                    LLVMConstInt(i32_type, (fi.return_tag == JD_TAG_STR && fi.returns_date)
+                                               ? JD_TAG_DATE : fi.return_tag, 0),
                     tags_ptr, setter,
                     LLVMBuildBitCast(builder, getter, i8_ptr_type, "rtag_get_p"),
                     take_err ? LLVMBuildBitCast(builder, take_err->fn, i8_ptr_type, "err_take_p")

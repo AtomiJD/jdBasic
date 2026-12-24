@@ -276,6 +276,8 @@ private:
         std::vector<VarType> declared_types;
         // Parameters declared AS DATE, which declared_types records as STRING.
         std::vector<bool> date_params;
+        // Declared AS DATE, whichever kind the body answers its date in.
+        bool returns_date = false;
         // Method parameters declared AS ARRAY; a TYPE parameter shares their tag.
         std::vector<bool> array_params;
         bool takes_array(size_t i) const { return i < array_params.size() && array_params[i]; }
