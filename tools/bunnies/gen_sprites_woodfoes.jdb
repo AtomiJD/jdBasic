@@ -1,0 +1,658 @@
+' Draws the foes of Whisper Wood, 64 x 64 and facing right.
+'   jdBasic tools/bunnies/gen_sprites_woodfoes.jdb look <ids> <clip or all> [zoom] [per row] [picture] [ramp] [tone]
+'   jdBasic tools/bunnies/gen_sprites_woodfoes.jdb make <id> [folder]
+' Run from the root of the worktree. A blow lands in the third frame of
+' attack. After the six clips of every foe comes the one that only it has.
+OPTION "EXPLICIT"
+IMPORT SPRITE_KIT
+IMPORT SPR
+
+CONST GROUND = 59
+CONST BODY = 0
+CONST CLOTHES = 1
+CONST FACE = 2
+CONST GEAR = 3
+
+DIM counts AS MAP = {"idle": 4, "move": 4, "attack": 5, "special": 6, "hurt": 2, "down": 5, "dim": 4, "sleep": 4, "hold": 4}
+DIM speeds AS MAP = {"idle": 5, "move": 8, "attack": 9, "special": 9, "hurt": 8, "down": 9, "dim": 4, "sleep": 3, "hold": 5}
+DIM extra AS MAP = {"wisp": "dim", "morel": "sleep", "owlet": "sleep", "bramble": "hold"}
+
+' ---- parts they share ----
+
+FUNC Puff(cx, cy, rx, ry, n, r, turn) AS ARRAY
+    DIM balls AS ARRAY = [SPR.OV(cx, cy, rx, ry)]
+    DIM k AS INTEGER
+    FOR k = 0 TO n - 1
+        DIM a AS DOUBLE = 6.28318 * k / n + turn
+        DIM r1 AS DOUBLE = r * (1 + 0.22 * SIN(k * 2.4))
+        PUSH(balls, SPR.OV(cx + COS(a) * rx, cy + SIN(a) * ry, r1, r1))
+    NEXT k
+    RETURN SPR.ANYOF(balls)
+ENDFUNC
+
+' A thin line, one pixel wide.
+FUNC Hair(x0, y0, x1, y1) AS ARRAY
+    DIM n AS INTEGER = MAX([CEIL(ABS(x1 - x0)), CEIL(ABS(y1 - y0)), 1])
+    DIM dots AS ARRAY = []
+    DIM k AS INTEGER
+    FOR k = 0 TO n
+        DIM x AS INTEGER = ROUND(x0 + (x1 - x0) * k / n)
+        DIM y AS INTEGER = ROUND(y0 + (y1 - y0) * k / n)
+        PUSH(dots, SPR.BX(x, y, x, y))
+    NEXT k
+    RETURN SPR.ANYOF(dots)
+ENDFUNC
+
+SUB Star(x, y, ramp$, tone, big AS BOOLEAN)
+    SPR.FLAT(GEAR, SPR.ANYOF([SPR.BX(ROUND(x), ROUND(y) - IIF(big, 2, 1), ROUND(x), ROUND(y) + IIF(big, 2, 1)), SPR.BX(ROUND(x) - IIF(big, 2, 1), ROUND(y), ROUND(x) + IIF(big, 2, 1), ROUND(y))]), ramp$, tone)
+ENDSUB
+
+' A z of somebody who sleeps.
+SUB Snore(x, y, big AS BOOLEAN)
+    SPR.ART(GEAR, CLAMP(ROUND(x), 1, 57), CLAMP(ROUND(y), 1, 57), IIF(big, ["ccccc", "...c.", "..c..", ".c...", "ccccc"], ["ccc", ".c.", "ccc"]))
+ENDSUB
+
+' ---- wisp: a cold flame behind a friendly mask ----
+
+SUB Wisp(clip$, f)
+    ' forward, up, wide, high, how far the mask is lowered
+    DIM q AS ARRAY = [0, 0, 10, 14, 0]
+    DIM bare AS BOOLEAN = FALSE
+    DIM glow AS INTEGER = 1
+    SWITCH clip$
+        CASE "idle"
+            q = [[0, 0, 10, 14, 0], [0, 1.4, 10.4, 14.4, 0], [0, 2, 10, 15, 0], [0, 1, 9.6, 14.4, 0]][f]
+        CASE "move"
+            q = [[2, 0, 9.6, 13.6, 0], [3, 2, 9, 14.4, 0], [2, 3, 9.6, 14, 0], [1, 1.4, 10, 13.4, 0]][f]
+        CASE "attack"
+            q = [[-6, 2, 11, 13, 0], [-3, 5, 10, 16, 7], [9, 1, 12, 13.6, 11], [6, 0, 11, 14, 9], [1, 0, 10, 14, 2]][f]
+        CASE "special"
+            q = [[0, 1, 9, 13, 0], [0, 3, 9, 15, 5], [0, 5, 11, 17, 11], [0, 5, 12, 17.6, 12], [0, 3, 11, 16, 8], [0, 1, 10, 14, 1]][f]
+        CASE "hurt"
+            q = [[-6, 3, 8, 15, 9], [-3, 1, 11, 12, 6]][f]
+        CASE "down"
+            q = [[-2, 1, 9, 12, 10], [0, -4, 8, 9, 13], [0, -9, 6, 6, 14], [0, -13, 4, 3.4, 14], [0, -14, 3, 2.4, 14]][f]
+        CASE "dim"
+            q = [[0, 0, 7.6, 10, 0], [0, 1, 7.4, 10.4, 0], [0, 1.4, 7.2, 10.6, 0], [0, 0.6, 7.4, 10.2, 0]][f]
+            glow = 0
+    ENDSWITCH
+    DIM cx AS DOUBLE = 31.5 + q[0]
+    DIM cy AS DOUBLE = 36 - q[1]
+    DIM w AS DOUBLE = q[2]
+    DIM h AS DOUBLE = q[3]
+    DIM k AS INTEGER
+    DIM j AS INTEGER
+    DIM wave AS DOUBLE = [0, 1.6, 0, -1.6][f MOD 4]
+    DIM outer$ AS STRING = IIF(glow = 1, "blue", "violet")
+    DIM t AS INTEGER = IIF(glow = 1, 3, 1)
+    bare = q[4] > 3
+    IF clip$ = "down" ANDALSO f >= 3 THEN
+        ' nothing but smoke, and the mask with a crack
+        FOR k = 0 TO 2
+            SPR.FLAT(BODY, SPR.OV(cx + (k - 1) * 3 + wave, 48 - k * 6 - f, 2.4 - k * 0.5, 2.4 - k * 0.4), "violet", 2 - (k MOD 2))
+        NEXT k
+        Mask(cx - 1, GROUND - 5, TRUE, FALSE)
+        SPR.FLAT(GEAR, SPR.OV(cx + 12, GROUND - 1, 1.6, 1), "blue", IIF(f = 3, 5, 2))
+        EXITSUB
+    ENDIF
+    ' the tail, torn like a scarf
+    SPR.ADD(BODY, SPR.LI([[cx, cy + h * 0.5, w * 0.6], [cx - 4 + wave, cy + h * 0.95, w * 0.4], [cx - 9 - wave - q[0] * 0.4, cy + h * 1.3, 1.5]]), outer$, t - IIF(glow = 1, 1, 0), 2)
+    SPR.ADD(BODY, SPR.LI([[cx + 3, cy + h * 0.5, w * 0.4], [cx + 5 - wave, cy + h * 0.95, w * 0.22], [cx + 3 + wave, cy + h * 1.2, 1]]), outer$, t, 1)
+    ' the flame with three tongues
+    DIM flame AS ARRAY = SPR.ANYOF([SPR.OV(cx, cy, w, h * 0.72), SPR.LI([[cx, cy - h * 0.3, w * 0.62], [cx - 1 + wave, cy - h * 0.9, w * 0.36], [cx + 2 + wave * 1.6, cy - h * 1.36, 1.2]]), SPR.LI([[cx - w * 0.5, cy - h * 0.2, w * 0.42], [cx - w * 0.9 + wave * 0.6, cy - h * 0.72, w * 0.22], [cx - w * 0.8 + wave, cy - h * 1.04, 0.9]]), SPR.LI([[cx + w * 0.5, cy - h * 0.2, w * 0.42], [cx + w * 0.92 - wave * 0.6, cy - h * 0.6, w * 0.2], [cx + w * 0.96, cy - h * 0.9, 0.9]])])
+    SPR.ADD(BODY, flame, outer$, t, 3)
+    DIM hide AS ARRAY = SPR.INNER()
+    IF glow = 1 THEN
+        SPR.OVER(BODY, hide * SPR.ANYOF([SPR.OV(cx, cy + 1, w * 0.72, h * 0.54), SPR.LI([[cx, cy - h * 0.3, w * 0.36], [cx + wave, cy - h * 0.86, 1.3]])]), "blue", 4)
+        SPR.OVER(BODY, hide * SPR.OV(cx + 1, cy + 2, w * 0.5, h * 0.4), "blue", 5)
+        SPR.OVER(BODY, hide * SPR.DARK(hide, 2) * SPR.BX(0, INT(cy), 63, 63), "violet", 3)
+    ELSE
+        SPR.OVER(BODY, hide * SPR.OV(cx, cy + 2, w * 0.5, h * 0.36), "violet", 2)
+    ENDIF
+    ' what is behind the mask
+    IF bare THEN
+        SPR.FLAT(FACE, SPR.ANYOF([SPR.SH([[cx - 5, cy - 6], [cx + 1, cy - 2.4], [cx - 3, cy]]), SPR.SH([[cx + 9, cy - 6], [cx + 3, cy - 2.4], [cx + 7, cy]])]), "night", 0)
+        SPR.DOT(FACE, ROUND(cx - 2), ROUND(cy - 3), "snow", 5)
+        SPR.DOT(FACE, ROUND(cx + 6), ROUND(cy - 3), "snow", 5)
+        DIM gape AS DOUBLE = IIF(clip$ = "special" ORELSE f = 2, 4.6, 2.6)
+        SPR.FLAT(FACE, SPR.OV(cx + 2, cy + 4 + gape * 0.3, 5.4, gape), "night", 0)
+        FOR k = 0 TO 3
+            SPR.FLAT(FACE, SPR.BX(ROUND(cx - 2 + k * 2.6), ROUND(cy + 4.4 - gape * 0.6), ROUND(cx - 2 + k * 2.6), ROUND(cy + 5.4 - gape * 0.6)), "snow", 4)
+        NEXT k
+    ENDIF
+    ' two hands of smoke; one holds the mask on its stick
+    DIM hx AS DOUBLE = cx + 5 + q[4] * 0.5
+    DIM hy AS DOUBLE = cy + 8 + q[4] * 0.7
+    IF NOT (clip$ = "down" ANDALSO f > 0) THEN
+        Mask(cx + 2 + q[4] * 0.8, cy - 1 + q[4] * 1.1, FALSE, glow = 0)
+        SPR.FLAT(GEAR, Hair(cx + 4 + q[4] * 0.8, cy + 5 + q[4] * 1.1, cx + 6 + q[4] * 0.8, cy + 13 + q[4] * 0.8), "wood", 2)
+        SPR.ADD(GEAR, SPR.OV(cx + 6 + q[4] * 0.8, cy + 10 + q[4] * 0.9, 2.2, 2), outer$, t + 1, 1)
+    ENDIF
+    IF bare ANDALSO clip$ <> "down" THEN
+        DIM reach AS DOUBLE = IIF(clip$ = "attack" ANDALSO f = 2, 8, 0)
+        SPR.ADD(GEAR, SPR.LI([[cx - w * 0.7, cy + 3, 2.4], [cx - w - 4, cy - 2, 1.9], [cx - w - 5 + reach, cy - 8, 1.4]]), outer$, t, 1)
+        FOR k = -1 TO 1
+            SPR.FLAT(GEAR, Hair(cx - w - 5 + reach, cy - 9, cx - w - 5 + reach + k * 3, cy - 13 + ABS(k)), "blue", 5)
+        NEXT k
+    ENDIF
+    ' a collar of dead leaves
+    FOR k = -2 TO 2
+        SPR.FLAT(CLOTHES, SPR.SH([[cx + k * w * 0.36 - 2, cy + h * 0.52], [cx + k * w * 0.36 + 2, cy + h * 0.52], [cx + k * w * 0.42, cy + h * 0.52 + 5 - ABS(k)]]), "bark", IIF(k MOD 2 = 0, 3, 2))
+    NEXT k
+    ' stolen magic goes round it; when it is dim only one spark is left
+    IF clip$ <> "down" THEN
+        FOR k = 0 TO IIF(glow = 1, 3, 0)
+            DIM a AS DOUBLE = (f / counts{clip$} + k / 4) * 6.28318
+            DIM far AS DOUBLE = IIF(clip$ = "special", [24, 21, 17, 13, 10, 18][f], 18)
+            IF NOT (SIN(a) < 0.5 ANDALSO ABS(COS(a) * far) < w + 2) THEN Star(CLAMP(cx + COS(a) * far, 3, 60), CLAMP(cy + SIN(a) * far * 0.7, 3, 56), IIF(k MOD 2 = 0, "blossom", "violet"), 4 + (k MOD 2), k = 0 ANDALSO glow = 1)
+        NEXT k
+    ENDIF
+    ' frost falls where it was
+    FOR k = 0 TO 2
+        SPR.FLAT(GEAR, SPR.BX(ROUND(cx - 8 + k * 7), 52 + ((f * 2 + k * 3) MOD 6), ROUND(cx - 8 + k * 7), 52 + ((f * 2 + k * 3) MOD 6)), IIF(glow = 1, "snow", "violet"), IIF(glow = 1, 5, 2))
+    NEXT k
+    IF clip$ = "hurt" THEN
+        FOR k = 0 TO 4
+            SPR.FLAT(GEAR, SPR.OV(cx + COS(k * 1.3) * (15 + f * 3), cy - 4 + SIN(k * 1.3) * (13 + f * 2), 1.4, 1.8), "blue", 5)
+        NEXT k
+    ENDIF
+ENDSUB
+
+' The mask of plaster: big friendly eyes, a painted smile, a mended crack.
+SUB Mask(x, y, cracked AS BOOLEAN, shut AS BOOLEAN)
+    SPR.ADD(CLOTHES, SPR.RO([[x - 6, y - 5], [x, y - 6.6], [x + 6, y - 5], [x + 6, y + 1], [x, y + 6], [x - 6, y + 1]]), "snow", IIF(shut, 2, 4), 1)
+    DIM ix AS INTEGER = ROUND(x)
+    DIM iy AS INTEGER = ROUND(y)
+    IF shut THEN
+        SPR.ART(CLOTHES, ix - 5, iy - 2, ["k..k...k..k", ".kk.....kk."])
+        EXITSUB
+    ENDIF
+    SPR.ART(CLOTHES, ix - 4, iy - 4, [".kk...kk.", "kwkk.kwkk", "kkkk.kkkk", ".kk...kk."])
+    SPR.ART(CLOTHES, ix - 4, iy + 1, ["q.k...k.q", "...kkk..."])
+    SPR.FLAT(CLOTHES, IIF(cracked, SPR.ANYOF([Hair(x - 1, y - 6, x + 1, y - 2), Hair(x + 1, y - 2, x - 1, y + 1), Hair(x - 1, y + 1, x + 1, y + 5)]), Hair(x + 4, y - 5, x + 5, y - 3)), "snow", 1)
+ENDSUB
+
+' ---- morel: a mushroom that wants to sleep ----
+
+SUB Morel(clip$, f)
+    ' forward, up, squash, lean of the cap, arm
+    DIM q AS ARRAY = [0, 0, 0, 0, 0]
+    DIM mood$ AS STRING = "drowsy"
+    DIM jaw AS INTEGER = 0
+    DIM step_x AS ARRAY = [0, 0]
+    DIM lift AS ARRAY = [0, 0]
+    SWITCH clip$
+        CASE "idle"
+            q = [[0, 0, 0, 0, 0], [0, 0, 0.8, 0.6, 0.6], [0, 0, 1.4, 1, 1], [0, 0, 0.8, 0.4, 0.4]][f]
+            IF f = 2 THEN mood$ = "shut"
+        CASE "move"
+            q = [[0, 0, 0, 1.4, 2], [0, 1, 0, 0, 0], [0, 0, 0, -1.4, -2], [0, 1, 0, 0, 0]][f]
+            step_x = [[3, -3], [1, 0], [-3, 3], [0, 1]][f]
+            lift = [[0, 0], [0, 3], [0, 0], [3, 0]][f]
+        CASE "attack"
+            q = [[-6, 0, 2, -4, -3], [-2, 4, -2, -2, -6], [7, 1, 1, 9, 3], [6, 0, 2, 7, 3], [2, 0, 0, 1, 0]][f]
+            mood$ = "mad"
+            jaw = [0, 1, 2, 1, 0][f]
+        CASE "special"
+            q = [[0, 0, 1, 0, 0], [0, 0, 3.4, 0, 3], [0, 0, 5, 0, 5], [0, 2, -3, 0, -9], [0, 1, -2, 0, -7], [0, 0, 0, 0, -1]][f]
+            mood$ = IIF(f < 3, "shut", "mad")
+            jaw = [0, 0, 0, 2, 2, 1][f]
+        CASE "hurt"
+            q = [[-5, 1, -1, -6, -7], [-3, 0, 2, -3, -3]][f]
+            mood$ = "hurt"
+            jaw = 1
+        CASE "down"
+            q = [[-2, 0, 1, -4, -5], [0, 0, 5, -2, 0], [0, 0, 9, 0, 2], [0, 0, 12, 1, 3], [0, 0, 12.6, 1, 3]][f]
+            mood$ = IIF(f < 2, "hurt", "shut")
+        CASE "sleep"
+            q = [[0, 0, 5, 2, 3], [0, 0, 5.8, 2.4, 3.4], [0, 0, 6.4, 2.8, 3.8], [0, 0, 5.8, 2.4, 3.4]][f]
+            mood$ = "shut"
+            jaw = [0, 1, 2, 1][f]
+    ENDSWITCH
+    DIM cx AS DOUBLE = 29.5 + q[0]
+    DIM fall AS DOUBLE = q[2]
+    DIM low AS DOUBLE = GROUND - 2 - q[1]
+    DIM sit AS BOOLEAN = clip$ = "sleep" ORELSE (clip$ = "down" ANDALSO f >= 2)
+    DIM brim AS DOUBLE = low - 18 + fall
+    DIM tx AS DOUBLE = cx + q[3]
+    DIM j AS INTEGER
+    DIM k AS INTEGER
+    ' the far arm, then the feet
+    SPR.ADD(BODY, SPR.LI([[cx + 8, MIN([brim + 8, low - 2.6]), 2.4], [cx + 13, MIN([brim + 12 + q[4] * 0.6, low - 2.6]), 2.2]]), "cream", 2, 1)
+    FOR j = 0 TO 1
+        DIM fx AS DOUBLE = cx - 5 + j * 10 + step_x[j]
+        SPR.ADD(BODY, IIF(sit, SPR.LI([[fx, low, 2.8], [fx + 6, low, 2.6]]), SPR.LI([[fx - 1, low - lift[j], 2.8], [fx + 3, low - lift[j], 2.4]])), "wood", IIF(j = 0, 2, 3), 1)
+    NEXT j
+    ' the stem, a small stout person
+    SPR.ADD(BODY, SPR.RO([[cx - 7, brim], [cx + 7, brim], [cx + 9.6 + fall * 0.3, low - 4], [cx + 8, low + 1], [cx - 8, low + 1], [cx - 9.6 - fall * 0.3, low - 4]]), "cream", 4, 3)
+    FOR k = 0 TO 4
+        SPR.OVER(BODY, Hair(cx - 7 + k * 3.4, low - 1, cx - 7 + k * 3.4, low - 3 - (k MOD 2) * 2), "cream", 2)
+    NEXT k
+    ' moss at the foot, a patch and a bed sock of its own
+    SPR.FLAT(CLOTHES, SPR.OV(cx - 7, low - 1, 2.6, 1.6), "moss", 4)
+    SPR.FLAT(CLOTHES, SPR.OV(cx + 6.6, low - 5, 1.8, 1.8), "fungus", 3)
+    SPR.ART(CLOTHES, ROUND(cx + 6), ROUND(low - 6), ["x.", ".x"])
+    ' the cap: honeycomb, higher than the body
+    DIM high AS DOUBLE = MAX([26 - fall * 0.7, 14])
+    DIM hood AS ARRAY = SPR.RO([[cx - 12 - fall * 0.3, brim + 3], [cx - 13 - fall * 0.3 + q[3] * 0.3, brim - high * 0.3], [cx - 7 + q[3] * 0.8, brim - high * 0.82], [tx + 1, brim - high * 1.02], [cx + 9 + q[3] * 0.8, brim - high * 0.76], [cx + 13 + fall * 0.3 + q[3] * 0.3, brim - high * 0.26], [cx + 12 + fall * 0.3, brim + 3], [cx, brim + 5]])
+    SPR.ADD(CLOTHES, hood, "wood", 4, 4)
+    DIM hide AS ARRAY = SPR.INNER()
+    FOR j = 0 TO 4
+        FOR k = 0 TO 4
+            DIM up AS DOUBLE = (j + 0.4) / 5.2
+            DIM px AS DOUBLE = cx + q[3] * up + (k - 2 + (j MOD 2) * 0.5) * (5.6 - j * 0.4)
+            DIM py AS DOUBLE = brim + 1 - up * high
+            DIM pit AS ARRAY = SPR.OV(px, py, 2.1 - j * 0.1, 1.9) * hide
+            SPR.OVER(CLOTHES, pit, "wood", 1)
+            SPR.OVER(CLOTHES, pit * SPR.MOVED(pit, 1, 1), "wood", 2)
+        NEXT k
+    NEXT j
+    ' who lives on it: two small mushrooms, a leaf, a snail
+    SPR.ADD(CLOTHES, SPR.BX(cx - 9 + q[3] * 0.6, brim - high * 0.9, cx - 8 + q[3] * 0.6, brim - high * 0.7), "cream", 4, 0)
+    SPR.ADD(CLOTHES, SPR.OV(cx - 8.6 + q[3] * 0.6, brim - high * 0.94, 3, 2), "violet", 4, 1)
+    SPR.ADD(CLOTHES, SPR.OV(cx - 12.6 + q[3] * 0.4, brim - high * 0.62, 2.2, 1.7), "violet", 3, 1)
+    SPR.ADD(CLOTHES, SPR.RO([[tx + 1, brim - high], [tx + 4, brim - high - 4], [tx + 9, brim - high - 3], [tx + 6, brim - high + 0.6]]), "leaf", 4, 0)
+    DIM sx AS DOUBLE = cx + 10 + q[3] * 0.6 - IIF(clip$ = "idle" ORELSE clip$ = "sleep", f * 0.5, 0)
+    SPR.ADD(CLOTHES, SPR.LI([[sx - 2, brim - high * 0.62 + 3, 1.5], [sx + 5, brim - high * 0.62 + 3, 1.4], [sx + 6, brim - high * 0.62 + 0.6, 1.1]]), "moss", 5, 0)
+    SPR.ADD(CLOTHES, SPR.OV(sx, brim - high * 0.62 - 0.6, 3.6, 3.5), "teal", 4, 1)
+    SPR.FLAT(CLOTHES, SPR.OV(sx + 0.4, brim - high * 0.62, 1.4, 1.4), "teal", 2)
+    SPR.FLAT(CLOTHES, Hair(sx + 6, brim - high * 0.62 - 1, sx + 7, brim - high * 0.62 - 3), "moss", 5)
+    ' face below the brim
+    DIM fy AS INTEGER = ROUND(MIN([brim + 6, low - 5]))
+    DIM fx1 AS INTEGER = ROUND(cx + q[3] * 0.2)
+    SWITCH mood$
+        CASE "shut"
+            SPR.ART(FACE, fx1 - 2, fy + 1, ["k...k..k...k", ".kkk....kkk."])
+        CASE "hurt"
+            SPR.ART(FACE, fx1 - 2, fy, ["k.k....k.k", ".k......k.", "k.k....k.k"])
+        CASE "mad"
+            SPR.ART(FACE, fx1 - 2, fy - 1, ["kk......kk", "kkkk..kkkk", "wkkw..wkkw", ".ww....ww."])
+        DEFAULT
+            SPR.ART(FACE, fx1 - 2, fy, ["kkkk..kkkk", "wkkw..wkkw", ".ww....ww."])
+    ENDSWITCH
+    ' bags under the eyes, cheeks
+    IF mood$ <> "hurt" THEN SPR.ART(FACE, fx1 - 1, fy + 3, ["vv....vv"])
+    SPR.FLAT(FACE, SPR.OV(fx1 - 4, fy + 4, 1.4, 1), "blossom", 4)
+    IF jaw = 0 ANDALSO brim + 6 < low - 5 THEN SPR.ART(FACE, fx1 + 2, fy + 5, [".kk.", "k..k"])
+    IF jaw = 1 THEN SPR.ART(FACE, fx1 + 1, fy + 4, [".kkk.", "kNNNk", ".kkk."])
+    IF jaw = 2 THEN SPR.ART(FACE, fx1, fy + 4, [".kkkkk.", "kwNNNwk", "kNNNNNk", "kNrrrNk", ".kkkkk."])
+    ' the near arm
+    SPR.ADD(BODY, SPR.LI([[cx - 8, MIN([brim + 8, low - 2.6]), 2.5], [cx - 13, MIN([brim + 13 + q[4], low - 2.6]), 2.3]]), "cream", 4, 1)
+    IF clip$ = "special" ANDALSO f >= 2 THEN
+        ' spores out of every pit
+        FOR k = 0 TO 13
+            DIM a AS DOUBLE = 3.5 + k * 0.224 + (k MOD 3) * 0.1
+            DIM far AS DOUBLE = 10 + (f - 2) * 5 + (k * 7) MOD 6
+            DIM r AS DOUBLE = 1.1 + ((k + f) MOD 3) * 0.6
+            SPR.FLAT(GEAR, SPR.OV(CLAMP(cx + COS(a) * far * 1.2, 3, 60), CLAMP(brim - high * 0.5 + SIN(a) * far, 3, 58), r, r), IIF(k MOD 3 = 0, "leaf", "violet"), 5 - (k MOD 2))
+        NEXT k
+    ENDIF
+    IF clip$ = "sleep" THEN
+        ' it snores, with a bubble that grows and shrinks
+        DIM blow AS DOUBLE = [1.4, 2.4, 3.4, 2.4][f]
+        SPR.ADD(GEAR, SPR.OV(fx1 + 8 + blow, fy + 5, blow, blow), "snow", 4, 1)
+        SPR.FLAT(GEAR, SPR.OV(fx1 + 7.4 + blow, fy + 4.4, 0.7, 0.7), "snow", 5)
+        Snore(48 + f, 24 - f * 3, f >= 2)
+        IF f > 0 THEN Snore(43 + f * 2, 30 - f * 2, FALSE)
+    ENDIF
+    IF clip$ = "hurt" ORELSE (clip$ = "attack" ANDALSO f = 2) THEN
+        FOR k = 0 TO 4
+            SPR.FLAT(GEAR, SPR.OV(CLAMP(tx - 14 + k * 8, 3, 60), CLAMP(brim - high - 2 + (k MOD 2) * 5 - f, 3, 58), 1.4, 1.3), "wood", 5)
+        NEXT k
+    ENDIF
+ENDSUB
+
+' ---- owlet: a chick from the Grey Owl's nest ----
+
+SUB Owlet(clip$, f)
+    ' forward, up, squash, wing, tilt of the head
+    DIM q AS ARRAY = [0, 0, 0, 0, 0]
+    DIM mood$ AS STRING = "open"
+    DIM beak AS INTEGER = 0
+    DIM feet AS INTEGER = 0
+    SWITCH clip$
+        CASE "idle"
+            q = [[0, 0, 0, 0, 0], [0, 0, 0.6, 0, 1.4], [0, 0, 1, 0.6, 2], [0, 0, 0.6, 0, 0.6]][f]
+            IF f = 3 THEN mood$ = "shut"
+        CASE "move"
+            q = [[0, 0, 1.6, 0, 0], [0, 5, -0.6, 6, 1], [0, 8, -0.8, 9, 1], [0, 3, 0, 4, 0]][f]
+            feet = [0, 1, 1, 1][f]
+        CASE "attack"
+            q = [[-6, 0, 2.4, 3, -2], [-1, 8, -1, 10, 0], [8, 5, 0, 3, 4], [6, 1, 1.6, 1, 3], [2, 0, 0, 0, 0]][f]
+            mood$ = "mad"
+            beak = [0, 1, 2, 1, 0][f]
+            feet = [0, 1, 1, 0, 0][f]
+        CASE "special"
+            ' it calls the others
+            q = [[0, 0, 1, 0, 0], [0, 0, 3, 2, 0], [0, 1, -2, 10, -2], [0, 1, -2.4, 12, -2], [0, 0, -1, 9, -1], [0, 0, 0, 2, 0]][f]
+            mood$ = IIF(f < 2, "open", "mad")
+            beak = [0, 0, 2, 2, 2, 0][f]
+        CASE "hurt"
+            q = [[-6, 3, -1, 9, -3], [-3, 0, 2.6, 5, -1]][f]
+            mood$ = "hurt"
+            beak = 1
+        CASE "down"
+            q = [[-2, 1, 0, 8, -3], [0, 0, 3, 6, 3], [0, 0, 5, 3, 5], [0, 0, 7, 0, 5], [0, 0, 7.4, 0, 5]][f]
+            mood$ = IIF(f < 2, "hurt", "shut")
+        CASE "sleep"
+            q = [[0, 0, 4, 0, 3], [0, 0, 4.6, 0, 3.6], [0, 0, 5.2, 0, 4], [0, 0, 4.6, 0, 3.6]][f]
+            mood$ = "shut"
+    ENDSWITCH
+    DIM cx AS DOUBLE = 30.5 + q[0]
+    DIM low AS DOUBLE = GROUND - 2 - q[1]
+    DIM c AS DOUBLE = q[2]
+    DIM j AS INTEGER
+    DIM k AS INTEGER
+    DIM hx AS DOUBLE = cx + 1 + q[4] * 0.5
+    DIM hy AS DOUBLE = low - 27 + c * 1.5
+    ' tail, far wing
+    SPR.ADD(BODY, SPR.LI([[cx - 8, low - 7, 3.4], [cx - 16, low - 4 + c * 0.2, 2.2]]), "ash", 1, 1)
+    SPR.ADD(BODY, SPR.LI([[cx + 9, low - 14 + c, 3], [cx + 14, low - 10 + c - q[3], 2.6], [cx + 15, low - 7 + c - q[3] * 1.6, 1.4]]), "ash", 2, 1)
+    ' claws, much too large still
+    FOR j = 0 TO 1
+        DIM fx AS DOUBLE = cx - 5 + j * 9 + feet
+        SPR.ADD(BODY, SPR.LI([[fx, low - 2, 1.6], [fx, low, 1.8], [fx + 4, low + 1, 1.6]]), "stone", IIF(j = 0, 3, 4), 1)
+        SPR.FLAT(BODY, SPR.BX(ROUND(fx + 5), ROUND(low + 1.4), ROUND(fx + 5), ROUND(low + 1.4)), "night", 0)
+    NEXT j
+    ' the body, a ball of down
+    DIM trunk AS ARRAY = Puff(cx, low - 11 + c * 0.7, 9.4 + c * 0.6, 8 - c * 0.6, 10, 3, 0.3 + f * 0.05)
+    SPR.ADD(BODY, trunk, "ash", 3, 3)
+    SPR.OVER(BODY, SPR.OV(cx + 3, low - 9 + c * 0.7, 7.6, 7 - c * 0.4), "ash", 4)
+    FOR k = 0 TO 8
+        DIM px AS INTEGER = ROUND(cx - 2 + (k MOD 3) * 4 + INT(k / 3) * 1.4)
+        DIM py AS INTEGER = ROUND(low - 13 + c * 0.7 + INT(k / 3) * 3.4)
+        SPR.OVER(BODY, SPR.ANYOF([SPR.BX(px - 1, py, px - 1, py), SPR.BX(px, py + 1, px, py + 1), SPR.BX(px + 1, py, px + 1, py)]), "ash", 2)
+    NEXT k
+    ' a knitted scarf, one end undone, and a mouse of felt that it takes to bed
+    IF clip$ = "sleep" ORELSE clip$ = "idle" THEN
+        SPR.ADD(CLOTHES, SPR.OV(cx - 11, low - 5 + c * 0.2, 3.4, 2.8), "violet", 3, 1)
+        SPR.FLAT(CLOTHES, SPR.OV(cx - 13, low - 8 + c * 0.2, 1.3, 1.3), "violet", 4)
+        SPR.FLAT(CLOTHES, Hair(cx - 9, low - 3, cx - 6, low + 1), "violet", 4)
+        SPR.DOT(CLOTHES, ROUND(cx - 13), ROUND(low - 5 + c * 0.2), "night", 0)
+    ENDIF
+    ' the head
+    SPR.ADD(BODY, SPR.LI([[hx - 8, hy - 5, 3], [hx - 13, hy - 12 + q[4] * 0.4, 1.3]]), "ash", 2, 1)
+    SPR.ADD(BODY, SPR.LI([[hx + 7, hy - 6, 3], [hx + 11, hy - 13 + q[4] * 0.6, 1.3]]), "ash", 3, 1)
+    SPR.ADD(BODY, Puff(hx, hy, 10, 7, 12, 2.8, 0.1), "ash", 3, 3)
+    SPR.OVER(BODY, SPR.ANYOF([SPR.OV(hx - 2, hy + 1, 5.4, 5.6), SPR.OV(hx + 7, hy + 1, 5, 5.6)]), "ash", 5)
+    ' a piece of egg it still wears
+    SPR.ADD(CLOTHES, SPR.SH([[hx - 9, hy - 6], [hx - 6, hy - 11], [hx - 1, hy - 13], [hx + 4, hy - 11.6], [hx + 7, hy - 6], [hx + 4, hy - 8], [hx + 1, hy - 5.4], [hx - 2, hy - 8], [hx - 5, hy - 5.4]]), "stone", 5, 1)
+    SPR.FLAT(CLOTHES, SPR.OV(hx - 3, hy - 10, 0.8, 0.8) + SPR.OV(hx + 2, hy - 9.4, 0.8, 0.8) > 0, "stone", 3)
+    SPR.ADD(CLOTHES, SPR.LI([[hx - 8, hy + 8, 1.9], [hx + 1, hy + 9.4, 2.2], [hx + 9, hy + 7.6, 1.8]]), "violet", 2, 1)
+    SPR.OVER(CLOTHES, SPRITE_KIT.EVERYX(3) * SPR.BX(0, INT(hy + 6), 63, 63), "violet", 4)
+    SPR.ADD(CLOTHES, SPR.LI([[hx - 6, hy + 9, 1.8], [hx - 9 - q[3] * 0.3, hy + 15 - q[3] * 0.4, 1.6]]), "violet", 2, 1)
+    ' eyes: grey rings, and in them the only colour, her orange
+    FOR j = 0 TO 1
+        DIM ex AS INTEGER = ROUND(hx - 5 + j * 8)
+        DIM ey AS INTEGER = ROUND(hy - 2)
+        SWITCH mood$
+            CASE "shut"
+                SPR.ART(FACE, ex, ey + 2, ["k....k", ".kkkk."])
+            CASE "hurt"
+                SPR.ART(FACE, ex, ey, ["k...k", ".k.k.", "..k..", ".k.k.", "k...k"])
+            DEFAULT
+                SPR.ART(FACE, ex, ey - 1, [".4444.", "44kk44", "4kwkk4", "4kkkk4", "44kk44", ".4444."], "pumpkin")
+                IF mood$ = "mad" THEN SPR.ART(FACE, ex, ey - 2, IIF(j = 0, ["kk....", "kkkk..", "..kkkk"], ["....kk", "..kkkk", "kkkk.."]))
+        ENDSWITCH
+    NEXT j
+    DIM bx AS INTEGER = ROUND(hx + 1)
+    DIM by AS INTEGER = ROUND(hy + 3)
+    IF beak = 0 THEN SPR.ART(FACE, bx, by, ["122", "012", ".0."], "stone")
+    IF beak = 1 THEN SPR.ART(FACE, bx - 1, by - 1, [".122.", "01122", "NNNNN", ".000."], "stone")
+    IF beak = 2 THEN SPR.ART(FACE, bx - 1, by - 2, [".1222.", "011222", "NNrrNN", "NNrrNN", ".0110.", "..00.."], "stone")
+    ' near wing with two rows of tips
+    SPR.ADD(BODY, SPR.LI([[cx - 8, low - 16 + c, 3.2], [cx - 13 - q[3] * 0.3, low - 10 + c - q[3], 3.4], [cx - 13 - q[3] * 0.6, MIN([low - 5 + c - q[3] * 1.8, low]), 1.7]]) * SPR.BX(0, 0, 63, GROUND - 1), "ash", 2, 1)
+    SPR.OVER(BODY, SPRITE_KIT.EVERYX(3) * SPR.BX(0, 0, INT(cx - 9), 63), "ash", 1)
+    IF clip$ = "special" ANDALSO f >= 2 ANDALSO f <= 4 THEN
+        ' rings of the call
+        FOR k = 0 TO f - 2
+            DIM r AS DOUBLE = 5 + k * 5
+            DIM ring AS ARRAY = SPR.OV(hx + 12, hy + 3, r, r) * (1 - SPR.OV(hx + 12, hy + 3, r - 1.4, r - 1.4)) * SPR.BX(ROUND(hx + 13 + k * 2), 0, 62, 63)
+            SPR.FLAT(GEAR, ring, "ash", 5 - k)
+        NEXT k
+    ENDIF
+    IF clip$ = "hurt" ORELSE (clip$ = "attack" ANDALSO f = 2) ORELSE (clip$ = "down" ANDALSO f < 3) THEN
+        ' feathers
+        FOR k = 0 TO 3
+            DIM sx AS DOUBLE = CLAMP(cx - 20 + k * 13, 4, 58)
+            DIM sy AS DOUBLE = CLAMP(low - 30 + (k * 9 + f * 5) MOD 22, 3, 56)
+            SPR.FLAT(GEAR, SPR.LI([[sx - 1.6, sy, 1], [sx + 1.6, sy - 1.4, 1.1]]), "ash", 5 - (k MOD 2))
+        NEXT k
+    ENDIF
+    IF clip$ = "down" ANDALSO f >= 2 THEN
+        FOR k = 0 TO 2
+            DIM a AS DOUBLE = k * 2.0944 + f * 0.8
+            Star(hx + COS(a) * 11, hy - 15 + SIN(a) * 2.4, "snow", 5, FALSE)
+        NEXT k
+    ENDIF
+    IF clip$ = "sleep" THEN Snore(47 + f, 22 - f * 3, f >= 2)
+ENDSUB
+
+' ---- bramble: a knot of thorns that lets nobody go ----
+
+' A vine through points, with thorns on both sides and light along it.
+SUB Vine(layer, points, tone, thorns AS BOOLEAN)
+    DIM k AS INTEGER
+    DIM a AS ARRAY
+    DIM b AS ARRAY
+    IF thorns THEN
+        DIM spikes AS ARRAY = []
+        FOR k = 0 TO LEN(points) - 2
+            a = points[k]
+            b = points[k + 1]
+            DIM stretch AS DOUBLE = MAX([SQR((b[0] - a[0]) ^ 2 + (b[1] - a[1]) ^ 2), 1])
+            DIM nx AS DOUBLE = -(b[1] - a[1]) / stretch
+            DIM ny AS DOUBLE = (b[0] - a[0]) / stretch
+            DIM side AS DOUBLE = IIF(k MOD 2 = 0, 1, -1)
+            DIM mx AS DOUBLE = (a[0] + b[0]) / 2
+            DIM my AS DOUBLE = (a[1] + b[1]) / 2
+            PUSH(spikes, SPR.LI([[mx, my, 1.4], [mx + nx * side * (a[2] + 3.4), my + ny * side * (a[2] + 3.4), 0.7]]))
+        NEXT k
+        SPR.ADD(layer, SPR.ANYOF(spikes), "red", tone, 0)
+    ENDIF
+    SPR.ADD(layer, SPR.LI(points), "bark", MIN([tone + 1, 5]), 1)
+    DIM hide AS ARRAY = SPR.INNER()
+    SPR.OVER(layer, hide * SPRITE_KIT.DITHER(0.14), "leaf", 3)
+ENDSUB
+
+SUB Leaf(x, y, dx, dy, ramp$, tone)
+    SPR.ADD(CLOTHES, SPR.RO([[x, y], [x + dx * 0.5 - dy * 0.4, y + dy * 0.5 + dx * 0.4], [x + dx, y + dy], [x + dx * 0.5 + dy * 0.4, y + dy * 0.5 - dx * 0.4]]), ramp$, tone, 0)
+    SPR.FLAT(CLOTHES, Hair(x + dx * 0.2, y + dy * 0.2, x + dx * 0.7, y + dy * 0.7), ramp$, tone + 1)
+ENDSUB
+
+SUB Bramble(clip$, f)
+    ' forward, squash, reach of the arm, its height, swell
+    DIM q AS ARRAY = [0, 0, 0, 0, 0]
+    DIM mood$ AS STRING = "open"
+    DIM jaw AS INTEGER = 0
+    DIM crawl AS DOUBLE = 0
+    SWITCH clip$
+        CASE "idle"
+            q = [[0, 0, 0, 0, 0], [0, 0.6, 0.6, 1, 0.4], [0, 1, 1, 2, 0.6], [0, 0.6, 0.4, 1, 0.4]][f]
+            IF f = 3 THEN mood$ = "shut"
+        CASE "move"
+            q = [[1, 1, 2, 2, 0.6], [2, 0, 1, 0, 0], [1, 1, -1, 2, 0.6], [0, 0, 0, 0, 0]][f]
+            crawl = [3, 1, -3, -1][f]
+        CASE "attack"
+            q = [[-4, 1, -6, -10, 0.6], [-2, -1, -4, -18, 0], [4, 1, 13, 6, 0.6], [4, 1, 11, 9, 0.4], [1, 0, 3, 3, 0]][f]
+            mood$ = "mad"
+            jaw = [0, 1, 2, 1, 0][f]
+        CASE "special"
+            q = [[0, 1, -2, 6, 0], [0, 3, -4, 12, 1], [0, 1, 6, 4, 0.4], [0, 0, 10, -6, 0], [0, 0, 11, -8, 0], [0, 0, 3, 0, 0]][f]
+            mood$ = "mad"
+            jaw = [0, 0, 1, 2, 2, 0][f]
+        CASE "hurt"
+            q = [[-5, -1, -6, -10, 1.4], [-3, 1, -3, -2, 0.6]][f]
+            mood$ = "hurt"
+            jaw = 1
+        CASE "down"
+            q = [[-2, 1, -4, 4, 0], [0, 5, -4, 10, 0], [0, 9, -2, 12, 0], [0, 12, 0, 12, 0], [0, 12.6, 0, 12, 0]][f]
+            mood$ = IIF(f < 2, "hurt", "shut")
+        CASE "hold"
+            q = [[1, 0, 0, 0, 0.6], [1, 0.6, 0, 0, 1], [1, 1, 0, 0, 1.4], [1, 0.6, 0, 0, 1]][f]
+            mood$ = "mad"
+            jaw = [0, 0, 1, 0][f]
+    ENDSWITCH
+    DIM cx AS DOUBLE = 26.5 + q[0]
+    DIM c AS DOUBLE = q[1]
+    DIM r AS DOUBLE = 12.5 + q[4]
+    DIM ry AS DOUBLE = MAX([12.5 - c * 0.75, 3])
+    DIM cy AS DOUBLE = GROUND - 5 - ry
+    DIM k AS INTEGER
+    DIM j AS INTEGER
+    DIM tone AS INTEGER = IIF(clip$ = "down" ANDALSO f >= 2, 2, 3)
+    ' roots it goes on
+    FOR k = 0 TO 3
+        DIM rx AS DOUBLE = cx - 12 + k * 8 + crawl * IIF(k MOD 2 = 0, 1, -1)
+        SPR.ADD(BODY, SPR.LI([[cx - 7 + k * 5, GROUND - 7, 2.2], [rx, GROUND - 2.4 - IIF((k MOD 2 = 0) = (crawl > 1), 1, 0), 1.7], [rx + IIF(k < 2, -3, 4), GROUND, 1.2]]), "bark", 2, 1)
+    NEXT k
+    ' a whip behind it
+    Vine(BODY, [[cx - 8, cy + 4, 2.6], [cx - 17, cy - 3 + c * 0.6, 2.3], [cx - 19 + crawl * 0.4, MIN([cy - 13 + c * 1.6, GROUND - 5]), 2], [cx - 13 + crawl * 0.6, MIN([cy - 18 + c * 2, GROUND - 5]), 1.4], [cx - 9, MIN([cy - 14 + c * 2, GROUND - 5]), 1]], tone - 1, TRUE)
+    ' the dark inside, then the knot: three rings of vine round it
+    SPR.FLAT(BODY, SPR.OV(cx, cy, r - 1, ry), "night", 0)
+    FOR j = 0 TO 2
+        DIM loop_ AS ARRAY = []
+        FOR k = 0 TO 10
+            DIM a AS DOUBLE = k * 0.62832 + j * 1.05 + 0.4
+            DIM squeeze AS DOUBLE = [1, 0.86, 0.94][j]
+            DIM tilt AS DOUBLE = [0.3, -0.5, 1.2][j]
+            DIM ux AS DOUBLE = COS(a) * r * squeeze
+            DIM uy AS DOUBLE = SIN(a) * ry * [0.98, 0.9, 0.96][j]
+            PUSH(loop_, [cx + ux + SIN(a * 2 + tilt) * 2, cy + uy + COS(a * 2 + tilt) * 1.6, 2.3 - j * 0.1])
+        NEXT k
+        Vine(BODY, loop_, tone + IIF(j = 1, 1, 0) - IIF(j = 0, 1, 0), j <> 1 ORELSE c < 8)
+    NEXT j
+    IF c < 8 THEN
+        SPR.FLAT(BODY, SPR.OV(cx + 4, cy - 0.6, 8.4, 5.4), "night", 0)
+        SPR.FLAT(BODY, SPR.OV(cx + 4, cy + 0.4, 7, 3.6), "night", 1)
+    ENDIF
+    ' leaves, berries, a flower, and what it has torn off others
+    Leaf(cx - 9, cy - ry + 1, -5, -5, "leaf", 3)
+    Leaf(cx + 1, cy - ry - 1, 3, -7, "leaf", 4)
+    Leaf(cx + 9, cy - ry + 3, 7, -3, "leaf", 3)
+    Leaf(cx - 11, cy + ry * 0.4, -5, 3, "red", 2)
+    FOR k = 0 TO 2
+        DIM bx AS DOUBLE = cx - 5 + k * 3.6
+        DIM by AS DOUBLE = cy - ry - 1 + (k MOD 2) * 3
+        SPR.ADD(CLOTHES, SPR.OV(bx, by, 2.3, 2.4), "violet", 1, 0)
+        SPR.FLAT(CLOTHES, SPR.BX(ROUND(bx - 1), ROUND(by - 1), ROUND(bx - 1), ROUND(by - 1)), "violet", 4)
+    NEXT k
+    SPR.FLAT(CLOTHES, SPR.ANYOF(SELECT(LAMBDA USE(cx, cy, ry) i -> SPR.OV(cx + 7 + COS(i * 1.2566) * 2.3, cy - ry - 1 + SIN(i * 1.2566) * 2.3, 1.5, 1.5), [0, 1, 2, 3, 4])), "blossom", IIF(tone = 3, 5, 3))
+    SPR.FLAT(CLOTHES, SPR.OV(cx + 7, cy - ry - 1, 1.1, 1.1), "fungus", 3)
+    ' a sock and a ribbon
+    SPR.ADD(CLOTHES, SPR.LI([[cx - 10, cy - 2, 1.9], [cx - 10.6, cy + 3, 1.9], [cx - 7.6, cy + 4.6, 1.7]]), "snow", 4, 0)
+    SPR.FLAT(CLOTHES, SPR.BX(ROUND(cx - 12), ROUND(cy - 1), ROUND(cx - 8), ROUND(cy - 1)), "red", 3)
+    SPR.FLAT(CLOTHES, SPR.ANYOF([Hair(cx - 1, cy + ry - 1, cx - 4, cy + ry + 3), Hair(cx, cy + ry - 1, cx + 2, cy + ry + 3), SPR.OV(cx - 0.4, cy + ry - 1, 1.6, 1.2)]), "blue", 4)
+    ' eyes in the dark
+    DIM ex AS INTEGER = ROUND(cx - 1)
+    DIM ey AS INTEGER = ROUND(cy - 3)
+    IF c < 8 THEN
+        SWITCH mood$
+            CASE "shut"
+                SPR.ART(FACE, ex, ey + 2, ["ttt...ttt"])
+            CASE "hurt"
+                SPR.ART(FACE, ex, ey, ["t.t...t.t", ".t.....t.", "t.t...t.t"])
+            CASE "mad"
+                SPR.ART(FACE, ex, ey, ["t.......t", "ttt...ttt", "tktt.ttkt", ".tt...tt."])
+            DEFAULT
+                SPR.ART(FACE, ex, ey, [".tt...tt.", "tktt.tktt", "tktt.tktt", ".tt...tt."])
+        ENDSWITCH
+        IF jaw = 1 THEN SPR.ART(FACE, ex + 1, ey + 5, ["w.w.w.w", ".w.w.w."])
+        IF jaw = 2 THEN SPR.ART(FACE, ex, ey + 5, ["w.w.w.w.w", "NNNNNNNNN", ".w.w.w.w."])
+    ENDIF
+    IF clip$ = "hold" THEN
+        ' two arms closed round whoever stands before it
+        DIM tight AS DOUBLE = [0, 0.8, 1.6, 0.8][f]
+        Vine(GEAR, [[cx + 8, cy + 6, 2.6], [cx + 18, cy + 9, 2.4], [cx + 31 - tight, cy + 6, 2.2], [cx + 33 - tight, cy - 2, 2], [cx + 24, cy - 1 + tight, 1.6], [cx + 18, cy + 1, 1.2]], 3, TRUE)
+        Vine(GEAR, [[cx + 6, cy - 7, 2.6], [cx + 17, cy - 15 + tight, 2.4], [cx + 30 - tight, cy - 13, 2.1], [cx + 32 - tight, cy - 8, 1.8], [cx + 22, cy - 7 + tight, 1.3]], 4, TRUE)
+        Leaf(cx + 24, cy - 15 + tight, 5, -5, "leaf", 4)
+    ELSEIF c < 10 THEN
+        ' the arm with a claw of thorns
+        DIM ax AS DOUBLE = CLAMP(cx + 20 + q[2], 0, 57)
+        DIM ay AS DOUBLE = CLAMP(cy - 8 + q[3], 5, GROUND - 4)
+        Vine(GEAR, [[cx + 7, cy + 5, 2.7], [cx + 15 + q[2] * 0.4, cy + 6, 2.4], [(cx + 18 + ax) / 2 + 1, (cy + ay) / 2 + 2, 2.2], [ax, ay, 1.8]], 3, TRUE)
+        FOR k = -1 TO 1
+            SPR.ADD(GEAR, SPR.LI([[ax, ay, 1.3], [ax + 4, ay + k * 4 - 1, 0.8]]), "red", 3, 0)
+        NEXT k
+        Leaf(cx + 14 + q[2] * 0.4, cy + 4, 2, -6, "leaf", 4)
+    ENDIF
+    IF clip$ = "special" ANDALSO f >= 2 ANDALSO f <= 4 THEN
+        ' vines come up in front of it
+        FOR k = 0 TO 2
+            DIM up AS DOUBLE = [0, 10, 14][f - 2] - k * 2
+            IF up > 2 THEN Vine(GEAR, [[cx + 17 + k * 7, GROUND - 1, 2], [cx + 15 + k * 7, GROUND - up * 0.6, 1.8], [cx + 19 + k * 7, GROUND - up, 1.1]], 4, TRUE)
+            SPR.FLAT(GEAR, SPR.OV(cx + 17 + k * 7, GROUND - 0.6, 3, 1.3), "dirt", 2 + (k MOD 2))
+        NEXT k
+    ENDIF
+    IF clip$ = "hurt" ORELSE (clip$ = "down" ANDALSO f < 3) THEN
+        FOR k = 0 TO 4
+            DIM lx AS DOUBLE = CLAMP(cx - 18 + k * 10, 3, 60)
+            DIM ly AS DOUBLE = CLAMP(cy - 16 + ((k * 11 + f * 7) MOD 24), 3, 56)
+            SPR.FLAT(GEAR, SPR.LI([[lx - 1.4, ly, 1], [lx + 1.4, ly - 1, 1]]), IIF(k MOD 2 = 0, "leaf", "red"), 4)
+        NEXT k
+    ENDIF
+ENDSUB
+
+' ---- the frames of a file ----
+
+SUB Draw(id$, clip$, f)
+    SWITCH id$
+        CASE "wisp"
+            Wisp(clip$, f)
+        CASE "morel"
+            Morel(clip$, f)
+        CASE "owlet"
+            Owlet(clip$, f)
+        CASE "bramble"
+            Bramble(clip$, f)
+    ENDSWITCH
+ENDSUB
+
+FUNC Clips(id$) AS ARRAY
+    RETURN ["idle", "move", "attack", "special", "hurt", "down", extra{id$}]
+ENDFUNC
+
+FUNC Frames(id$, clip$) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM f AS INTEGER
+    FOR f = 0 TO counts{clip$} - 1
+        Draw(id$, clip$, f)
+        PUSH(out, SPR.TAKEN())
+    NEXT f
+    RETURN out
+ENDFUNC
+
+SUB Make(id$, folder$)
+    DIM pictures AS ARRAY = []
+    DIM clips AS ARRAY = []
+    DIM clip$ AS STRING
+    DIM one AS ARRAY
+    FOR EACH clip$ IN Clips(id$)
+        FOR EACH one IN Frames(id$, clip$)
+            PUSH(pictures, one)
+        NEXT one
+        PUSH(clips, SPR.CLIP(clip$, counts{clip$}, speeds{clip$}, FIND_IN_ARRAY(["attack", "special", "hurt", "down"], clip$) < 0))
+    NEXT clip$
+    SPR.SAVE(folder$ + "/foe_" + id$ + ".png", 64, ["body", "clothes", "face", "tool"], pictures, clips)
+ENDSUB
+
+SPR.OPEN(64, 64)
+SPR.FRESH()
+IF SPR.WORD$(1, "") = "look" THEN
+    DIM id$ AS STRING
+    DIM clip$ AS STRING
+    DIM shown AS ARRAY = []
+    DIM one AS ARRAY
+    FOR EACH id$ IN SPLIT(SPR.WORD$(2, "wisp"), ",")
+        FOR EACH clip$ IN IIF(SPR.WORD$(3, "all") = "all", Clips(id$), SPLIT(SPR.WORD$(3, "all"), ","))
+            FOR EACH one IN Frames(id$, clip$)
+                PUSH(shown, one)
+            NEXT one
+        NEXT clip$
+    NEXT id$
+    SPR.LOOK(SPR.WORD$(6, "tmp/bunnies/look_foe.png"), shown, 64, 64, VAL(SPR.WORD$(4, "4")), VAL(SPR.WORD$(5, "4")), SPR.WORD$(7, "moss"), VAL(SPR.WORD$(8, "2")))
+ELSEIF SPR.WORD$(1, "") = "make" THEN
+    Make(SPR.WORD$(2, "wisp"), SPR.WORD$(3, "wasm/programs/bunnies"))
+ELSE
+    PRINT "look <ids> <clips> [zoom] [per row] [picture] [ramp] [tone]  or  make <id> [folder]"
+ENDIF
