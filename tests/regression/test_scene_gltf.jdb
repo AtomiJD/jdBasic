@@ -1870,6 +1870,16 @@ SUB ExtrasByHand()
     RefusedDoc("x_network.gltf", ExtraMapDoc$("'//server/share/x.png'"), "a picture named in the extras by a path that begins with two slashes")
     RefusedDoc("x_number.gltf", ExtraMapDoc$("5"), "a picture named in the extras by a number")
 
+    ' the extras of a texture name no camera, mirror or scene of the program
+    DIM otherEye AS INTEGER = SCENE.CREATE("perspective")
+    DIM pictured$ AS STRING = Swap$(Swap$(TriDoc$(), "'emissiveFactor'", "'emissiveTexture': {'index': 0}, 'emissiveFactor'"), "'materials'", "'images': [{'uri': 'pics/in.png'}], 'textures': [{'source': 0, 'extras': {'scene': {@EXTRA@}}}], 'materials'")
+    DIM plainLook AS INTEGER = LoadDoc("x_texture.gltf", Swap$(pictured$, "@EXTRA@", "'width': 64"))
+    Check(lastLoadMsg$ = "(no error)" ANDALSO GetInt(GetInt(GetInt(plainLook, "material"), "emissivemap"), "width") = 64, "the extras of a texture are read")
+    RefusedDoc("x_texture_camera.gltf", Swap$(pictured$, "@EXTRA@", "'camera': " + STR$(otherEye)), "a texture whose extras name a camera of the program")
+    Check(INSTR(LoadError$(tmpDir$ + "/x_texture_camera.gltf"), "camera") >= 0, "and the error names the camera")
+    SCENE.FREE(otherEye)
+
+
     ' the extras of a node
     DIM hidden AS INTEGER = LoadDoc("x_hidden.gltf", Swap$(TriDoc$(), "'translation': [1, 2, 3]}", "'translation': [1, 2, 3], 'extras': {'scene': {'kind': 'mesh', 'visible': false}}}"))
     Check(lastLoadMsg$ = "(no error)" ANDALSO GetFlag$(hidden, "visible") = "FALSE" ANDALSO GetNum(GetInt(hidden, "geometry"), "triangles") = 1, "the extras of a node may leave properties out: a mesh with visible false there loads invisible, with the triangle of its glTF mesh")

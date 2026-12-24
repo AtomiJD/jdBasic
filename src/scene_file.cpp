@@ -809,6 +809,12 @@ void place_clips(Prop& animations, const std::vector<int64_t>& clips, const char
         }
 }
 
+// What a drawn picture shows is a handle of the running program, which no file knows.
+void check_texture_member(const std::string& name, const char* fn) {
+    if (name == "camera" || name == "mirror" || name == "scene")
+        fail(fn, "a file cannot name the \"" + name + "\" of a texture, set it after SCENE.LOAD");
+}
+
 Prop prop_of(const Json& v, const std::string& name, const char* fn) {
     Prop p;
     if (name == "morph") return morphs_of(v, fn);
@@ -896,6 +902,7 @@ int64_t load_prefab(const Json& file, const std::string& path, Made& made, const
         const Json* data = nullptr;
         for (const auto& m : entry.members) {
             if (m.first == "data") { data = &m.second; continue; }
+            check_texture_member(m.first, fn);
             if (m.first == "file") check_picture(m.first, m.second, fn);
             set(h, m.first, prop_of(m.second, m.first, fn), fn);
         }
@@ -1127,6 +1134,7 @@ void apply_entry(int64_t handle, const Json& entry, const std::function<int64_t(
         if (!skipped("positions")) set(handle, "positions", prop_of(*positions, "positions", fn), fn);
     for (const auto& m : entry.members) {
         if (skipped(m.first) || m.first == "positions") continue;
+        if (find(handle)->kind == Kind::Texture) check_texture_member(m.first, fn);
         if (is_map_name(m.first) || m.first == "file" || m.first == "font" || m.first == "environment")
             check_picture(m.first, m.second, fn);
         if (is_map_name(m.first) && m.second.type == Json::Object) {
