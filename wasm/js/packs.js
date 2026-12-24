@@ -3,7 +3,6 @@
 // loaded when a program needs it: gzip over a line of JSON, [[name, size], ...],
 // and the bytes of the files one after the other.
 const packs = (function(){
-  if (layout.fs) return null;
   const PACKS = {
     bunnies: { title:'Three Bunnies', wantedBy:['/tools'] }   // folders whose programs can use it too
   };

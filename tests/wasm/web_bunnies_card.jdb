@@ -119,6 +119,9 @@ TRY
 
     Check("a link names the game", Ready("?prog=bunnies/bunnies&mode=run") ANDALSO Playing())
 
+    CDP.NAVIGATE(page, base$ + "?fs=1&prog=bunnies/bunnies", 60000)
+    Check("a link starts it in the view without panels", CDP.WAIT_JS(page, "typeof ide==='object'", 10000) ANDALSO Playing())
+
     Check("the page is ready for the editor", Ready("?plain=1"))
     CDP.JS(page, "ide.setProgram(ide.fs.readFile('/tools/sprite.jdb',{encoding:'utf8'}),'/tools/sprite.jdb'), layout.run(), 1")
     Check("an editor starts", Playing())
