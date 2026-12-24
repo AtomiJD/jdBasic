@@ -104,8 +104,8 @@ done
 # local models, http needs the network, tui needs a TTY and a TUI-enabled
 # build (without the flag there are no TUI.* symbols at all), forms needs a
 # Windows FORMS build and opens real windows, and gfx needs a GFX build and a
-# display for the same reason.
-EXCLUDE_DIRS='^tests/(rag|ai|http|tui|forms|gfx)/'
+# display for the same reason. wasm drives a browser against the page server.
+EXCLUDE_DIRS='^tests/(rag|ai|http|tui|forms|gfx|wasm)/'
 # A test opens the network when its source calls one of these, or when it
 # lives under tests/net. A Node Bus node in the "lan" scope listens on every
 # interface (the "local" scope stays on loopback and a local socket).
@@ -406,7 +406,7 @@ echo "=== SCOPE ==="
 printf '%-34s %d\n' "run" "$TOTAL"
 printf '%-34s %d\n' "skipped: IMPORT helpers" "$N_HELPERS"
 if [ "$ALL" -eq 0 ]; then
-    printf '%-34s %d   (rag/ai/http/tui/forms/gfx - rerun with --all)\n' \
+    printf '%-34s %d   (rag/ai/http/tui/forms/gfx/wasm - rerun with --all)\n' \
         "skipped: needs environment" "$N_ENV"
 fi
 if [ "$NET" -eq 1 ]; then
