@@ -1,0 +1,202 @@
+' A port in a client url is a run of digits from 1 to 65535. A port with a
+' letter in it (8o80, 80a), an empty port after the colon, 0 and a number
+' over 65535 make every client call raise "HTTP: invalid host or port in
+' url", blocking and through AWAIT or THREAD.GETRESULT of the async calls.
+' A good port reaches a local HTTP.SERVER, and HTTP.REQUEST sends the
+' headers set with HTTP.SETHEADER.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+DIM wanted AS STRING = "HTTP: invalid host or port in url"
+
+SUB ExpectInvalid(msg AS STRING, hostPort AS STRING, label AS STRING)
+    Check(INSTR(msg, wanted) >= 0, label + " raises the invalid url error [" + msg + "]")
+    Check(INSTR(msg, hostPort) >= 0, label + " names the host and port [" + msg + "]")
+    Check(HTTP.STATUSCODE() = 0, label + " leaves no status")
+ENDSUB
+
+FUNC GetError$(url AS STRING) AS STRING
+    TRY
+        RETURN "answered " + HTTP.GET$(url)
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+ENDFUNC
+
+HTTP.SETTIMEOUT(3)
+
+' every refused port through GET$, the url built in a FUNC from a parameter
+DIM badPorts AS STRING[] = ["8o80", "80a", "", "0", "65536", "99999999999"]
+DIM i AS INTEGER
+FOR i = 0 TO LEN(badPorts) - 1
+    ExpectInvalid(GetError$("http://127.0.0.1:" + badPorts[i] + "/x"), "127.0.0.1:" + badPorts[i], "GET$ with port [" + badPorts[i] + "]")
+NEXT i
+
+DIM letter AS STRING = "http://127.0.0.1:8o80/x"
+DIM msg AS STRING
+
+msg = ""
+TRY
+    DIM body_a AS STRING = HTTP.GET$("http://127.0.0.1:8o80/")
+CATCH
+    msg = ERRMSG$
+ENDTRY
+ExpectInvalid(msg, "127.0.0.1:8o80", "GET$ of a literal")
+
+msg = ""
+TRY
+    DIM body_b AS STRING = HTTP.POST$(letter, "body", "text/plain")
+CATCH
+    msg = ERRMSG$
+ENDTRY
+ExpectInvalid(msg, "127.0.0.1:8o80", "POST$")
+
+msg = ""
+TRY
+    DIM body_c AS STRING = HTTP.PUT$("http://127.0.0.1:80a/x", "body", "text/plain")
+CATCH
+    msg = ERRMSG$
+ENDTRY
+ExpectInvalid(msg, "127.0.0.1:80a", "PUT$")
+
+msg = ""
+TRY
+    DIM body_d AS STRING = HTTP.DELETE$(letter)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+ExpectInvalid(msg, "127.0.0.1:8o80", "DELETE$")
+
+msg = ""
+TRY
+    DIM body_e AS MAP = HTTP.REQUEST("GET", letter)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+ExpectInvalid(msg, "127.0.0.1:8o80", "REQUEST GET")
+
+msg = ""
+TRY
+    DIM body_f AS MAP = HTTP.REQUEST("POST", "http://127.0.0.1:/x", "body", "text/plain")
+CATCH
+    msg = ERRMSG$
+ENDTRY
+ExpectInvalid(msg, "127.0.0.1:", "REQUEST POST with an empty port")
+
+msg = ""
+TRY
+    DIM body_g AS STRING = HTTP.GET$("http://[::1]:8o80/x")
+CATCH
+    msg = ERRMSG$
+ENDTRY
+ExpectInvalid(msg, "[::1]:8o80", "GET$ of an IPv6 literal")
+
+' the blocking call in a SUB, the url passed as a parameter
+DIM subMsg AS STRING = ""
+SUB DeleteIn(url AS STRING)
+    TRY
+        DIM gone AS STRING = HTTP.DELETE$(url)
+    CATCH
+        subMsg = ERRMSG$
+    ENDTRY
+ENDSUB
+
+DeleteIn("http://127.0.0.1:80a/x")
+ExpectInvalid(subMsg, "127.0.0.1:80a", "DELETE$ in a SUB")
+
+' async calls, the error raised again at AWAIT or THREAD.GETRESULT
+DIM task AS INTEGER
+msg = ""
+task = HTTP.GET_ASYNC(letter)
+TRY
+    DIM body_h AS STRING = AWAIT task
+CATCH
+    msg = ERRMSG$
+ENDTRY
+ExpectInvalid(msg, "127.0.0.1:8o80", "AWAIT of GET_ASYNC")
+
+msg = ""
+task = HTTP.POST_ASYNC("http://127.0.0.1:80a/x", "body", "text/plain")
+TRY
+    DIM body_i AS STRING = "answer: " + AWAIT task
+CATCH
+    msg = ERRMSG$
+ENDTRY
+ExpectInvalid(msg, "127.0.0.1:80a", "AWAIT of POST_ASYNC in an expression")
+
+msg = ""
+task = HTTP.PUT_ASYNC(letter, "body", "text/plain")
+TRY
+    DIM body_j AS STRING = THREAD.GETRESULT(task)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+ExpectInvalid(msg, "127.0.0.1:8o80", "THREAD.GETRESULT of PUT_ASYNC")
+
+' a good port answers
+FUNC Pong(req AS MAP) AS STRING
+    RETURN "pong " + (req{"headers"}{"x-probe"} ?? "")
+ENDFUNC
+
+HTTP.SERVER.ON_GET("/ping", Pong@)
+DIM port AS INTEGER = 18780
+DIM up AS BOOLEAN = FALSE
+WHILE NOT up ANDALSO port < 18880
+    up = HTTP.SERVER.START(port)
+    IF NOT up THEN port = port + 1
+WEND
+Check(up, "the server starts on a free port")
+
+IF up THEN
+    DIM base AS STRING = "http://127.0.0.1:" + TRIM$(STR$(port))
+    Check(HTTP.GET$(base + "/ping") = "pong ", "GET$ on a good port answers")
+    Check(HTTP.STATUSCODE() = 200, "GET$ on a good port leaves status 200")
+
+    task = HTTP.GET_ASYNC(base + "/ping")
+    DIM body_k AS STRING = AWAIT task
+    Check(body_k = "pong ", "AWAIT of GET_ASYNC on a good port answers [" + body_k + "]")
+
+    HTTP.SETHEADER("X-Probe", "seen")
+    DIM resp AS MAP = HTTP.REQUEST("GET", base + "/ping")
+    Check(resp{"status"} = 200, "REQUEST on a good port answers 200")
+    Check(resp{"body"} = "pong seen", "REQUEST sends the header set with SETHEADER [" + resp{"body"} + "]")
+    HTTP.CLEARHEADERS()
+
+    HTTP.SERVER.STOP
+ELSE
+    Check(FALSE, "GET$ on a good port answers (no server)")
+    Check(FALSE, "GET$ on a good port leaves status 200 (no server)")
+    Check(FALSE, "AWAIT of GET_ASYNC on a good port answers (no server)")
+    Check(FALSE, "REQUEST on a good port answers 200 (no server)")
+    Check(FALSE, "REQUEST sends the header set with SETHEADER (no server)")
+ENDIF
+
+' an IPv6 literal with a good port reaches a server on ::1; without IPv6 on
+' the machine it is at least not refused as an invalid port
+port = 18880
+up = FALSE
+WHILE NOT up ANDALSO port < 18980
+    up = HTTP.SERVER.START(port, "::1")
+    IF NOT up THEN port = port + 1
+WEND
+DIM v6 AS STRING = GetError$("http://[::1]:" + TRIM$(STR$(port)) + "/ping")
+IF up THEN
+    Check(v6 = "answered pong ", "GET$ of an IPv6 literal with a good port answers [" + v6 + "]")
+    HTTP.SERVER.STOP
+ELSE
+    Check(INSTR(v6, wanted) < 0, "an IPv6 literal with a good port is not refused [" + v6 + "]")
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

@@ -147,6 +147,33 @@ static void clear_last_status() {
     g_http_last_status = 0;
 }
 
+// A port after the host, "[v6]:port" or "name:port", is a run of digits
+// from 1 to 65535; any other text after the colon raises. A host without a
+// colon keeps the port of its scheme.
+static void check_port(const std::string& host) {
+    size_t colon;
+    if (!host.empty() && host[0] == '[') {
+        size_t close = host.find(']');
+        if (close == std::string::npos || close + 1 >= host.size() || host[close + 1] != ':') return;
+        colon = close + 1;
+    } else {
+        colon = host.find(':');
+        if (colon == std::string::npos) return;
+    }
+    long value = 0;
+    bool ok = colon + 1 < host.size();
+    for (size_t i = colon + 1; ok && i < host.size(); i++) {
+        const char c = host[i];
+        ok = c >= '0' && c <= '9';
+        if (ok) value = value * 10 + (c - '0');
+        if (value > 65535) ok = false;
+    }
+    if (!ok || value < 1) {
+        clear_last_status();
+        throw std::runtime_error("HTTP: invalid host or port in url: " + host);
+    }
+}
+
 // Parse a URL into (use_ssl, host, path). Throws on malformed input.
 static void parse_url(const std::string& url, bool& use_ssl,
                       std::string& host, std::string& path) {
@@ -171,6 +198,7 @@ static void parse_url(const std::string& url, bool& use_ssl,
     if (host.find('@') != std::string::npos)
         throw std::runtime_error("HTTP: a url with user:password@ before the host is not supported; "
                                  "send the credentials with HTTP.SETHEADER(\"Authorization\", ...)");
+    check_port(host);
     if (path_start == std::string::npos) return;
     if (path[0] == '?') path.insert(0, "/");
 }
