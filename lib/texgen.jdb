@@ -25,7 +25,7 @@ CONST NAME_CHARS$ = "abcdefghijklmnopqrstuvwxyz0123456789_-"
 CONST OPENAI_BASE$ = "https://api.openai.com/v1"
 CONST SIZES$ = ",1024x1024,1536x1024,1024x1536,"
 CONST QUALITIES$ = ",low,medium,high,xhigh,max,"
-CONST NEW_KEYS$ = ",style,model,quality,size,cache,budget,daybudget,price,timeout,base,"
+CONST NEW_KEYS$ = ",style,model,quality,size,cache,ledger,budget,daybudget,price,timeout,base,"
 CONST PICTURE_KEYS$ = ",tags,licence,quality,size,"
 CONST SURFACE_KEYS$ = ",pixels,blend,strength,low,high,"
 CONST MAX_PROMPT = 32000
@@ -138,7 +138,7 @@ ENDFUNC
 ' ── the ledger ───────────────────────────────────────────
 
 FUNC LedgerPath$(gen AS MAP)
-    RETURN gen{"cache"} + "/ledger.jsonl"
+    RETURN gen{"ledger"}
 ENDFUNC
 
 SUB Book(gen AS MAP, hash$, what$, usd AS DOUBLE)
@@ -446,6 +446,7 @@ EXPORT FUNC NEW(folder$, options AS VARIANT = 0) AS MAP
     DIM gen AS MAP
     gen{"folder"} = folder$
     gen{"cache"} = TextOf$("NEW", given, "cache", folder$ + "/cache")
+    gen{"ledger"} = TextOf$("NEW", given, "ledger", gen{"cache"} + "/ledger.jsonl")
     gen{"style"} = TRIM$(TextOf$("NEW", given, "style", ""))
     gen{"model"} = TextOf$("NEW", given, "model", "gpt-image-2.6-flare")
     gen{"size"} = TextOf$("NEW", given, "size", "1024x1024")

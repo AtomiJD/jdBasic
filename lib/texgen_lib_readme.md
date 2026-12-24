@@ -35,7 +35,7 @@ request is made. It is no option, and it is in no answer, error or file.
 | `TEXGEN.SPRITE(gen, name$, prompt$, [options])` | a result: `<name>.png` with a transparent background |
 | `TEXGEN.PICTURE(gen, name$, prompt$, [options])` | a result: `<name>.png` as it was made |
 | `TEXGEN.PLAN(gen, kind$, prompt$, [options])` | what a call would do, without a request: `"prompt"` (the whole text), `"key"` (the hash), `"file"` (its place in the cache), `"cached"`, `"usd"` (the most it is expected to cost) and `"request"`. `kind$` is `"surface"`, `"sprite"` or `"picture"` |
-| `TEXGEN.SPENT(gen)` | `"total"`, `"today"` and `"left"` in US dollars, from the ledger of the cache |
+| `TEXGEN.SPENT(gen)` | `"total"`, `"today"` and `"left"` in US dollars, from the ledger |
 
 A result is a map: `"file"`, `"material"` (options for `SCENE.CREATE`,
 with `"map"` and what else there is), `"cached"`, `"usd"` (what this call
@@ -49,10 +49,11 @@ cost), `"prompt"` and `"entry"` (the ASSETLIB entry).
 | `"model"` | default `"gpt-image-2.6-flare"` |
 | `"quality"` | `"low"`, `"medium"` (default), `"high"`, `"xhigh"` or `"max"` |
 | `"size"` | `"1024x1024"` (default), `"1536x1024"` or `"1024x1536"` |
-| `"budget"` | dollars this cache may cost in all, default 5 |
-| `"daybudget"` | dollars it may cost on one day, default 2 |
+| `"budget"` | dollars the ledger may hold in all, default 5 |
+| `"daybudget"` | dollars for one day, default 2 |
 | `"price"` | dollars for one picture; needed for a model TEXGEN does not know |
 | `"cache"` | the folder of the cache, default `<folder>/cache` |
+| `"ledger"` | the file of the ledger, default `ledger.jsonl` in the cache; the budgets count what is in it. Projects that share a cache can each have their own |
 | `"timeout"` | seconds to wait for a picture, default 180 |
 | `"base"` | the address of the API, `https://` or `http://127.0.0.1:` |
 
@@ -68,7 +69,7 @@ An unknown option is an error, before anything is paid.
 
 ## Money
 
-- The ledger is `ledger.jsonl` in the cache, one line for each booking.
+- The ledger is a text file, `ledger.jsonl` in the cache, one line for each booking.
   The estimate is booked before the request, and the difference to the
   tokens the API reports after it.
 - A picture that would go over a budget is an error and no request.

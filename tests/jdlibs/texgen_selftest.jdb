@@ -240,6 +240,10 @@ IF OS.FEATURE("HTTP") THEN
     TESTKIT.ISTRUE(Holds(PictureErr$(wide, "third", "a third one", 0), "the budget is spent"), "the whole")
     TESTKIT.EQ(hits, before, "both before a request")
     TESTKIT.NEAR(TEXGEN.SPENT(wide){"total"}, 0.061, 0.0000001, "and without an entry")
+    DIM apart AS MAP = TEXGEN.NEW(shop$, {"base": base$, "daybudget": 0.05, "ledger": work$ + "/apart.jsonl"})
+    DIM third AS MAP = TEXGEN.PICTURE(apart, "third", "a third one")
+    TESTKIT.NEAR(TEXGEN.SPENT(apart){"total"}, 0.0305, 0.0000001, "a ledger of its own counts alone")
+    TESTKIT.NEAR(TEXGEN.SPENT(wide){"total"}, 0.061, 0.0000001, "and leaves the other as it is")
 
     TESTKIT.SUITE("refusals")
     DIM bad AS MAP = TEXGEN.NEW(work$ + "/bad", {"base": base$, "timeout": 1})
