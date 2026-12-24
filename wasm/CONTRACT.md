@@ -10,6 +10,7 @@ wraps itself in a function and adds at most one name to `window`.
 |---|---|
 | `ide.on(name, fn)`, `ide.emit(name, data)` | events, see below |
 | `ide.beforeStart` | list of functions run once when the runtime is ready and before `?prog=` starts; each may be async; one that answers `false` keeps the program from starting |
+| `ide.beforeRun` | list of functions called with `{code, dir}` before a program starts (not before a line of the prompt); each may be async; one that answers `false` keeps the program from starting |
 | `ide.fs` | the runtime's file system (Emscripten `FS`), `null` before `ready` |
 | `ide.module`, `ide.term`, `ide.editor` | runtime, xterm, Monaco editor |
 | `ide.program`, `ide.setProgram(src, path)` | the program that Run starts; `path` sets the folder it runs in |
@@ -36,6 +37,9 @@ wraps itself in a function and adds at most one name to `window`.
 
 - `/home/user`: the files of the visitor, kept in IndexedDB. Nothing else is kept.
 - `/lessons`, `/music`, `/tools` and the programs at `/`: part of the build.
+- `/bunnies`: the game Three Bunnies, a pack (`js/packs.js`). It is not part of
+  the build: `packs/bunnies.pack` is loaded when the game starts, and in the
+  background when an editor starts, whose Open lists the files of the game.
 - `/guest`: a program from a link runs here. In guest mode the visitor's files
   are never loaded, so no shared program can read, change or send them.
   Its network calls carry no cookies (`jdbGuest` tells the runtime).

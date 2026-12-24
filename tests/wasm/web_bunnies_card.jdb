@@ -1,5 +1,6 @@
-' Starts the bunny game from its card in the examples, as a visitor does, and
-' looks whether the editors find its files. The game comes from the build.
+' Starts the bunny game from its card in the examples, as a visitor does. The
+' game is a pack: it is loaded when it is wanted, also for a link and for the
+' editors, and not with the page. Needs wasm/packs, see tools/web_pack.jdb.
 '   jdBasic tests/wasm/web_bunnies_card.jdb [address] [folder for pictures] [picture for the card]
 ' With a third argument the title is also written as the picture of the card.
 ' Start tools/web_serve.jdb first. Run from the repository root with JDBASIC_PATH
@@ -61,19 +62,48 @@ SUB TakePicture(file$)
     PRINT "picture "; LEN(bytes$); " bytes, width "; INT(wide / 0.85)
 ENDSUB
 
+FUNC Ready(query$) AS BOOLEAN
+    CDP.NAVIGATE(page, base$ + query$, 60000)
+    IF NOT CDP.WAIT_JS(page, "document.getElementById('status').textContent==='runtime ready' && !!ide.editor && !!ide.fs", 60000) THEN RETURN FALSE
+    CDP.JS(page, "(b=>{if(b)b.click()})(document.getElementById('welcome-close')), 1")
+    RETURN TRUE
+ENDFUNC
+
+FUNC There(path$) AS BOOLEAN
+    RETURN CDP.JS(page, "(()=>{try{return ide.fs.stat('" + path$ + "').size>0}catch(e){return false}})()")
+ENDFUNC
+
+FUNC Playing() AS BOOLEAN
+    RETURN CDP.WAIT_JS(page, "ide.running && document.getElementById('gfx-overlay').classList.contains('open')", 30000)
+ENDFUNC
+
+' How often the pack was asked for since the page was opened.
+FUNC Fetched() AS INTEGER
+    RETURN CDP.JS(page, "performance.getEntriesByType('resource').filter(e=>e.name.includes('packs/bunnies.pack')).length")
+ENDFUNC
+
+FUNC Terminal$()
+    RETURN "" + CDP.JS(page, "[...Array(ide.term.buffer.active.length).keys()].map(i=>ide.term.buffer.active.getLine(i).translateToString(true)).join('\n')")
+ENDFUNC
+
+CONST CARD$ = "[...document.querySelectorAll('#gallery .card')].find(c=>c.querySelector('h3').textContent==='Three Bunnies')"
+
 page = OpenMuted()
 TRY
-    DIM t0 = TICK()
-    CDP.NAVIGATE(page, base$, 60000)
-    Check("the page is ready", CDP.WAIT_JS(page, "document.getElementById('status').textContent==='runtime ready' && !!ide.editor", 60000))
-    PRINT "ready after "; TICK() - t0; " ms"
-    CDP.JS(page, "(b=>{if(b)b.click()})(document.getElementById('welcome-close')), gallery.open(), 1")
-    DIM card$ AS STRING = "[...document.querySelectorAll('#gallery .card')].find(c=>c.querySelector('h3').textContent==='Three Bunnies')"
-    Check("the examples have its card", CDP.WAIT_JS(page, "!!" + card$, 5000))
+    Check("the page is ready", Ready(""))
+    SLEEP 500
+    Check("the game is not loaded with the page", NOT There("/bunnies/bunnies.jdb") ANDALSO Fetched() = 0)
+    CDP.JS(page, "gallery.open(), 1")
+    Check("the examples have its card", CDP.WAIT_JS(page, "!!" + CARD$, 5000))
     SLEEP 800
     Shot("card_gallery")
-    CDP.JS(page, card$ + ".querySelector('.run').click(), 1")
-    Check("Run starts the game", CDP.WAIT_JS(page, "ide.running && document.getElementById('gfx-overlay').classList.contains('open')", 30000))
+
+    ' Without a way to the pack the page says so and can be used on.
+    CDP.JS(page, "window.fetch_was=window.fetch, window.fetch=(u,...a)=>String(u).includes('.pack')?Promise.reject(new Error('offline')):fetch_was(u,...a), " + CARD$ + ".querySelector('.run').click(), 1")
+    Check("without a connection it says so", CDP.WAIT_JS(page, "document.querySelector('#gallery .note').textContent.includes('could not be loaded')", 5000))
+    Check("and nothing starts", NOT CDP.JS(page, "ide.running"))
+    CDP.JS(page, "window.fetch=window.fetch_was, " + CARD$ + ".querySelector('.run').click(), 1")
+    Check("the next try starts the game", Playing())
     SLEEP 5000
     Check("it is still running", CDP.JS(page, "ide.running"))
     Shot("card_title")
@@ -82,7 +112,31 @@ TRY
     SLEEP 3000
     Shot("card_begin")
     Check("a new game runs", CDP.JS(page, "ide.running"))
-    Check("figures, maps and songs lie where the editors look", CDP.JS(page, "['hero_hasi_walk.png','map_vale.json','song_title.json'].every(n=>ide.fs.stat('/bunnies/'+n).size>100)"))
+    CDP.JS(page, "ide.stop(), 1")
+    Check("it can be stopped", CDP.WAIT_JS(page, "!ide.running", 5000))
+    CDP.JS(page, "layout.run(), 1")
+    Check("Run starts it again without loading it again", Playing() ANDALSO Fetched() = 1)
+
+    Check("a link names the game", Ready("?prog=bunnies/bunnies&mode=run") ANDALSO Playing())
+
+    Check("the page is ready for the editor", Ready("?plain=1"))
+    CDP.JS(page, "ide.setProgram(ide.fs.readFile('/tools/sprite.jdb',{encoding:'utf8'}),'/tools/sprite.jdb'), layout.run(), 1")
+    Check("an editor starts", Playing())
+    Check("the files of the game come meanwhile", CDP.WAIT_JS(page, "['hero_hasi_walk.png','map_vale.json','song_title.json'].every(n=>{try{return ide.fs.stat('/bunnies/'+n).size>100}catch(e){return false}})", 20000))
+    Check("and the editor runs on", CDP.JS(page, "ide.running"))
+    Check("the terminal shows no error", INSTR(LCASE$(Terminal$()), "error") < 0)
+
+    ' Another program needs no pack.
+    Check("the page is ready once more", Ready("?plain=2"))
+    CDP.JS(page, "ide.setProgram('PRINT 6*7','/x.jdb'), layout.run(), 1")
+    Check("other programs load nothing", CDP.WAIT_JS(page, "[...Array(ide.term.buffer.active.length).keys()].some(i=>ide.term.buffer.active.getLine(i).translateToString(true).trim()==='42')", 8000) ANDALSO Fetched() = 0)
+
+    Check("the page is ready for Open", Ready("?plain=3"))
+    CDP.JS(page, "gallery.open(), 1")
+    Check("the card is there again", CDP.WAIT_JS(page, "!!" + CARD$, 5000))
+    CDP.JS(page, CARD$ + ".querySelectorAll('button')[1].click(), 1")
+    Check("Open shows the program of the game", CDP.WAIT_JS(page, "ide.program.includes('IMPORT BUNNY_CORE') && ide.editor.getValue().includes('IMPORT BUNNY_CORE')", 20000))
+    Check("and does not start it", NOT CDP.JS(page, "ide.running"))
 CATCH
     Check("stopped: " + ERRMSG$ + " at " + STR$(ERL), FALSE)
 FINALLY

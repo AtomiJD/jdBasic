@@ -26,6 +26,7 @@ Tracked in git (source):
 
 Generated / vendored, NOT in git (see `.gitignore`); assemble these before deploying:
 
+- `packs/bunnies.pack`: the game in `programs/bunnies`, loaded only when it is wanted; written by `tools/web_pack.jdb`, or alone by `tools/web_pack.jdb --packs`
 - `jdbasic.js`, `jdbasic.wasm`: the runtime (core + GFX + ImGui + SQLite + FX + the SCENE 3D engine on WebGL2), demos + default font embedded
 - `vendor/xterm/`: `xterm.js`, `xterm.css`, `addon-fit.js`
 - `vendor/monaco/vs/`: Monaco editor 0.45.0 (`min/vs` tree, includes the worker)
