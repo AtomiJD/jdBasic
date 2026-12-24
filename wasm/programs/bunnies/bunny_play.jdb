@@ -158,7 +158,7 @@ EXPORT SUB SAYTEXT(who$, mood$, text$)
     DIM page = NONE
     IF AUTO THEN
         BEGINFRAME
-        DrawBox(who$, mood$, TAKE(4, BUNNY_CORE.WRAPPED(text$, wide)), 999, TRUE)
+        DrawBox(who$, mood$, TAKE(4 / LARGE, BUNNY_CORE.WRAPPED(text$, INT(wide / LARGE))), 999, TRUE)
         FINISHFRAME
         EXITSUB
     ENDIF

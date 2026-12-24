@@ -239,6 +239,20 @@ engine and as data, so that Carrot Vale gets them too:
    the counter, receipts, places on the map, pages that turn, large text, key
    hints for the device used, a hint after a while without progress.
 
+Built on 2026-12-24, for the vale and for the wood:
+
+| Group | built | still open |
+|---|---|---|
+| Weather and air | drizzle, rain, storm, splashes, puddles that dry, rings in them, mist banks, morning mist, one wind for rain, petals, leaves, mist and clouds, gusts, lightning, rainbow, umbrellas, animals that hide | weather in the battle scene, plants that bend |
+| Water | mirrored figures, moon, stars, glitter, rings from steps, leaves on the current, a fish that jumps | mirrored trees and houses |
+| Light | beams through crowns, long shadows, stars and moon in the water, flashes, glow that answers steps | warm light on faces near fire |
+| Figures | footprints, wet prints, dust by ground, birds that fly up, a cat with four places, persons who look round | the worn weapon seen, children who copy |
+| Foes and battle | bosses of parts, sweat at low health, weak points that are remembered, book of beasts, afterimages, spell light on all, onlookers, pictures of great skills | colour kinds |
+| Shop, menus, quests | keeper who bends to the goods, coins that fly, cat on the counter, receipts, places on the map, large text, hints for the device used, a reminder after four minutes | pages that turn |
+
+Weather, places, animals and texts of these are data: `data_weather.json`,
+`data_world.json`, `data_battle.json`, `text_*.json`.
+
 ## 13. What the engine needs first
 
 - **Moving lights** that can be followed; today all lights stand still.
