@@ -1,0 +1,282 @@
+' A visitor's way through the three editors, in a browser without a window and
+' without sound: open a piece of the bunny game with the mouse, change it, save
+' it, and the game takes it in the place of its own.
+'   jdBasic tests/wasm/web_bunnies_editors.jdb [address] [folder for pictures] [part]
+' part is sprite, music or tiles; without it all of them run, one after the
+' other. Each part starts its own browser, so parts may run side by side.
+' Game and editors are taken from wasm/programs, not from the build. Start
+' tools/web_serve.jdb first. Run from the repository root with JDBASIC_PATH
+' naming lib.
+OPTION "EXPLICIT"
+IMPORT CDP
+
+DIM cli = OS.ARGS()
+DIM base$ AS STRING = "http://127.0.0.1:8190/"
+DIM shots$ AS STRING = ""
+DIM part$ AS STRING = ""
+IF LEN(cli) > 1 THEN base$ = cli[1]
+IF LEN(cli) > 2 THEN shots$ = cli[2]
+IF LEN(cli) > 3 THEN part$ = cli[3]
+DIM failed AS INTEGER = 0
+DIM total AS INTEGER = 0
+DIM page AS MAP
+DIM box AS ARRAY = [0, 0, 1]
+CONST GAME$ = "wasm/programs/bunnies/"
+
+SUB Check(what$, okay AS BOOLEAN)
+    total = total + 1
+    IF NOT okay THEN failed = failed + 1
+    PRINT IIF(okay, "PASS ", "FAIL "); what$
+ENDSUB
+
+FUNC Screen$()
+    RETURN "" + CDP.JS(page, "[...Array(ide.term.buffer.active.length).keys()].map(i=>ide.term.buffer.active.getLine(i).translateToString(true)).join('\n').trim()")
+ENDFUNC
+
+SUB Shot(name$)
+    IF shots$ <> "" THEN CDP.SHOT(page, shots$ + "/" + name$ + ".png")
+ENDSUB
+
+FUNC FileText$(path$)
+    RETURN "" + CDP.JS(page, "(()=>{try{return ide.fs.readFile('" + path$ + "',{encoding:'utf8'})}catch(e){return ''}})()")
+ENDFUNC
+
+FUNC Written(path$) AS BOOLEAN
+    RETURN CDP.WAIT_JS(page, "(()=>{try{return ide.fs.stat('" + path$ + "').size>0}catch(e){return false}})()", 6000)
+ENDFUNC
+
+' A picture as "rrggbbaa" of each pixel, read by the browser.
+FUNC Pixels(path$) AS ARRAY
+    RETURN JSON.PARSE("" + CDP.JS(page, "(async()=>{const m=await createImageBitmap(new Blob([ide.fs.readFile('" + path$ + "')]));const c=new OffscreenCanvas(m.width,m.height);const g=c.getContext('2d');g.drawImage(m,0,0);const d=g.getImageData(0,0,m.width,m.height).data;const px=[];for(let i=0;i<d.length;i+=4)px.push(d[i+3]?[d[i],d[i+1],d[i+2],d[i+3]].map(v=>v.toString(16).padStart(2,'0')).join(''):'');return JSON.stringify(px)})()"))
+ENDFUNC
+
+FUNC Same(a AS VARIANT, b AS VARIANT) AS BOOLEAN
+    RETURN JSON.STRINGIFY$({"v": a}) = JSON.STRINGIFY$({"v": b})
+ENDFUNC
+
+' ---- the browser ----
+
+FUNC OpenMuted() AS MAP
+    DIM profile$ AS STRING = MKTEMP$("cdp") + "_profile"
+    MKDIR profile$
+    TXTWRITER profile$ + "/cdp_profile.mark", "made by CDP.LAUNCH"
+    DIM options AS MAP = {"hidden": TRUE, "output": profile$ + "/browser.log"}
+    DIM pid = OS.SPAWN(CDP.BROWSER$(), ["--remote-debugging-port=0", "--user-data-dir=" + profile$, "--no-first-run", "--no-default-browser-check", "--mute-audio", _
+        "--window-size=1320,860", "--headless=new", "about:blank"], options)
+    DIM port AS INTEGER = 0
+    DIM t0 = TICK()
+    DO WHILE port = 0 ANDALSO TICK() - t0 < 20000
+        SLEEP 50
+        IF FILE.EXISTS(profile$ + "/DevToolsActivePort") THEN port = VAL(SPLIT(TXTREADER$(profile$ + "/DevToolsActivePort"), CHR$(10))[0])
+    LOOP
+    DIM conn AS MAP = CDP.ATTACH(port)
+    conn{"pid"} = pid
+    conn{"profile"} = profile$
+    RETURN conn
+ENDFUNC
+
+SUB LoadPage()
+    page = OpenMuted()
+    CDP.NAVIGATE(page, base$ + "?fs=1", 30000)
+    IF NOT CDP.WAIT_JS(page, "typeof ide!=='undefined' && !!ide.fs && !!ide.term", 30000) THEN THROW "the page does not start"
+    SLEEP 1200
+ENDSUB
+
+' Copies files of the working copy into a folder of the page.
+SUB Bring(from$, goal$, names AS ARRAY)
+    CDP.JS(page, "window.copied=0, (async()=>{try{ide.fs.mkdir('" + goal$ + "')}catch(e){} for(const n of " + JSON.STRINGIFY$(names) + "){const b=await (await fetch('" + from$ + "'+n)).arrayBuffer(); ide.fs.writeFile('" + goal$ + "/'+n,new Uint8Array(b))} window.copied=1})(), 1")
+    IF NOT CDP.WAIT_JS(page, "window.copied===1", 60000) THEN THROW "the files were not copied"
+ENDSUB
+
+FUNC Start(path$, screen_w AS INTEGER) AS BOOLEAN
+    CDP.JS(page, "void ide.runCode(ide.fs.readFile('" + path$ + "',{encoding:'utf8'}), '" + PATH.DIRNAME$(path$) + "')")
+    IF NOT CDP.WAIT_JS(page, "document.getElementById('gfx-overlay').classList.contains('open')", 30000) THEN
+        PRINT Screen$()
+        RETURN FALSE
+    ENDIF
+    SLEEP 1200
+    DIM r AS ARRAY = CDP.JS(page, "(()=>{const c=document.getElementById('canvas').getBoundingClientRect();return [c.x,c.y,c.width]})()")
+    box = [r[0], r[1], r[2] / screen_w]
+    RETURN TRUE
+ENDFUNC
+
+SUB Mouse(kind$, x, y, held AS BOOLEAN)
+    DIM done AS MAP = CDP.CMD(page, "Input.dispatchMouseEvent", {"type": "mouse" + kind$, "x": box[0] + x * box[2], "y": box[1] + y * box[2], "button": IIF(held, "left", "none"), "buttons": IIF(held, 1, 0), "clickCount": IIF(kind$ = "Moved", 0, 1)})
+    SLEEP 45
+ENDSUB
+
+SUB Click(x, y, wait_ms AS INTEGER = 200)
+    Mouse("Moved", x, y, FALSE)
+    Mouse("Pressed", x, y, TRUE)
+    Mouse("Released", x, y, TRUE)
+    SLEEP wait_ms
+ENDSUB
+
+SUB LeaveEditor()
+    CDP.KEY(page, "Escape")
+    Check("the editor ends, with the work saved", CDP.WAIT_JS(page, "!ide.running && !document.getElementById('gfx-overlay').classList.contains('open')", 5000))
+ENDSUB
+
+' ---- the game with the visitor's file ----
+
+' All of the game; the world tells where the player is and whose figure it
+' wears, the sound which song plays.
+SUB PlayGame()
+    DIM f$ AS STRING = ""
+    DIM names AS ARRAY = []
+    DIM lf$ AS STRING = CHR$(10)
+    FOR EACH f$ IN FILE.LIST(GAME$ + "*")
+        IF FIND_IN_ARRAY([".jdb", ".json", ".png"], PATH.EXT$(f$)) >= 0 THEN PUSH(names, PATH.BASENAME$(f$))
+    NEXT f$
+    Bring("programs/bunnies/", "/bunnies", names)
+    AddLine("bunny_world.jdb", "EXPORT SUB DRAW()", "    IF NOT ISNONE(PLAYER) THEN TXTWRITER ""/where.json"", JSON.STRINGIFY$({""map"": map_name$, ""own_figure"": BUNNY_CORE.ISMINE(""hero_vally_walk.png""), ""own_map"": BUNNY_CORE.ISMINE(""map_rooms.json""), ""name"": MAPDATA(){""name""} ?? """"})")
+    AddLine("bunny_sound.jdb", "    song_bpm = piece{""data""}{""bpm""}", "    TXTWRITER ""/song.json"", JSON.STRINGIFY$({""song"": playing$, ""bpm"": song_bpm})")
+    Check("the game starts with the visitor's file", Start("/bunnies/bunnies.jdb", 1280))
+    SLEEP 2500
+ENDSUB
+
+SUB AddLine(name$, after$, new$)
+    DIM text$ AS STRING = REPLACE$(FileText$("/bunnies/" + name$), CHR$(13), "")
+    IF LEN(SPLIT(text$, after$ + CHR$(10))) <> 2 THEN THROW name$ + " has changed"
+    CDP.JS(page, "ide.fs.writeFile('/bunnies/" + name$ + "', " + JSON.STRINGIFY$(REPLACE$(text$, after$ + CHR$(10), after$ + CHR$(10) + new$ + CHR$(10))) + "), 1")
+ENDSUB
+
+' ---- the sprite editor: a dot on the pirate ----
+
+SUB TestSprite()
+    LoadPage
+    Bring("programs/tools/", "/tools", ["sprite.jdb"])
+    Bring("programs/bunnies/", "/bunnies", ["hero_vally_walk.png", "hero_vally_walk.json"])
+    Check("the sprite editor opens", Start("/tools/sprite.jdb", 960))
+    Click(39, 15)
+    Click(79, 82)
+    Shot("ed_sprite_open")
+    Click(314, 355, 1500)
+    Shot("ed_sprite_opened")
+    ' The pen paints the first pixel of the first frame.
+    Click(52, 50)
+    Click(212, 38)
+    Shot("ed_sprite_drawn")
+    Click(554, 15)
+    Check("the figure is saved under its name", Written("/home/user/hero_vally_walk.png") ANDALSO Written("/home/user/hero_vally_walk.json"))
+    SLEEP 300
+    DIM old_px AS ARRAY = Pixels("/bunnies/hero_vally_walk.png")
+    DIM new_px AS ARRAY = Pixels("/home/user/hero_vally_walk.png")
+    Check("the sheet keeps its size", LEN(old_px) = LEN(new_px))
+    DIM changed AS INTEGER = 0
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO MIN([LEN(old_px), LEN(new_px)]) - 1
+        IF old_px[k] <> new_px[k] THEN changed = changed + 1
+    NEXT k
+    PRINT "changed pixels: "; changed
+    Check("only the drawn pixel is another one", changed = 1 ANDALSO old_px[0] <> new_px[0])
+    DIM a AS MAP = JSON.PARSE(TXTREADER$(GAME$ + "hero_vally_walk.json"))
+    DIM b AS MAP = JSON.PARSE(FileText$("/home/user/hero_vally_walk.json"))
+    Check("frames and clips are as before", Same([a{"frame_w"}, a{"frame_h"}, a{"clips"}], [b{"frame_w"}, b{"frame_h"}, b{"clips"}]))
+    LeaveEditor
+    PlayGame
+    CDP.KEY(page, "Enter")
+    SLEEP 2500
+    Shot("ed_sprite_game")
+    Check("the pirate is the visitor's", JSON.PARSE(FileText$("/where.json")){"own_figure"})
+ENDSUB
+
+' ---- the music editor: the title song in another speed ----
+
+SUB TestMusic()
+    LoadPage
+    Bring("programs/tools/", "/tools", ["music.jdb"])
+    Bring("programs/bunnies/", "/bunnies", ["song_title.json"])
+    Check("the music editor opens", Start("/tools/music.jdb", 960))
+    Click(27, 11)
+    Shot("ed_music_menu")
+    Click(40, 47)
+    Shot("ed_music_open")
+    Click(355, 377, 1200)
+    Shot("ed_music_opened")
+    Click(490, 40)
+    Shot("ed_music_changed")
+    Click(817, 38)
+    Check("the song is saved under its name", Written("/home/user/song_title.json"))
+    SLEEP 300
+    DIM a AS MAP = JSON.PARSE(TXTREADER$(GAME$ + "song_title.json"))
+    DIM b AS MAP = JSON.PARSE(FileText$("/home/user/song_title.json"))
+    PRINT "speed "; a{"bpm"}; " -> "; b{"bpm"}
+    Check("its speed is another one", a{"bpm"} <> b{"bpm"})
+    DIM key$ AS STRING = ""
+    DIM lost AS ARRAY = []
+    FOR EACH key$ IN MAP.KEYS(a)
+        IF key$ <> "bpm" ANDALSO NOT Same(a{key$}, b{key$}) THEN PUSH(lost, key$)
+    NEXT key$
+    PRINT "other differences: "; lost
+    Check("everything else is as before", LEN(lost) = 0)
+    LeaveEditor
+    PlayGame
+    Check("the title plays it", CDP.WAIT_JS(page, "(()=>{try{const s=JSON.parse(ide.fs.readFile('/song.json',{encoding:'utf8'})); return s.song==='title' && s.bpm===" + STR$(b{"bpm"}) + "}catch(e){return false}})()", 10000))
+ENDSUB
+
+' ---- the tile editor: another tile in the rooms ----
+
+SUB TestTiles()
+    LoadPage
+    Bring("programs/tools/", "/tools", ["tiles.jdb", "outdoor.png", "outdoor.json", "indoor.png", "indoor.json"])
+    Bring("programs/bunnies/", "/bunnies", ["map_rooms.json", "set_rooms.png", "set_rooms.json"])
+    Check("the tile editor opens", Start("/tools/tiles.jdb", 960))
+    Click(30, 16)
+    Click(64, 83)
+    Shot("ed_tiles_open")
+    Click(360, 280, 1500)
+    Shot("ed_tiles_opened")
+    ' The pen alone, without the edges that follow it.
+    Click(190, 538)
+    Click(36, 49)
+    Click(400, 300)
+    Shot("ed_tiles_drawn")
+    Click(67, 536, 600)
+    Check("the map is saved under its name", Written("/home/user/map_rooms.json"))
+    DIM a AS MAP = JSON.PARSE(TXTREADER$(GAME$ + "map_rooms.json"))
+    DIM b AS MAP = JSON.PARSE(FileText$("/home/user/map_rooms.json"))
+    DIM key$ AS STRING = ""
+    DIM lost AS ARRAY = []
+    FOR EACH key$ IN MAP.KEYS(a)
+        IF key$ <> "layers" ANDALSO NOT Same(a{key$}, b{key$}) THEN PUSH(lost, key$)
+    NEXT key$
+    PRINT "other differences: "; lost
+    Check("objects, solid tiles and all else are as before", LEN(lost) = 0)
+    DIM changed AS INTEGER = 0
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(a{"layers"}) - 1
+        changed = changed + SUM(FLATTEN(a{"layers"}[k]{"data"}) <> FLATTEN(b{"layers"}[k]{"data"}))
+    NEXT k
+    PRINT "changed cells: "; changed
+    Check("one cell is another one", changed = 1)
+    LeaveEditor
+    PlayGame
+    CDP.KEY(page, "Enter")
+    SLEEP 2500
+    Shot("ed_tiles_game")
+    Check("the rooms are the visitor's", JSON.PARSE(FileText$("/where.json")){"own_map"})
+ENDSUB
+
+DIM one$ AS STRING = ""
+FOR EACH one$ IN ["sprite", "music", "tiles"]
+    IF part$ = "" ORELSE part$ = one$ THEN
+        TRY
+            SWITCH one$
+                CASE "sprite"
+                    TestSprite
+                CASE "music"
+                    TestMusic
+                CASE "tiles"
+                    TestTiles
+            ENDSWITCH
+        CATCH
+            Check(one$ + ", stopped: " + ERRMSG$ + " at " + STR$(ERL), FALSE)
+            PRINT Screen$()
+        FINALLY
+            CDP.QUIT(page)
+        ENDTRY
+    ENDIF
+NEXT one$
+PRINT "RESULTS: "; total - failed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
