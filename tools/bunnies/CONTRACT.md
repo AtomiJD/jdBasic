@@ -30,7 +30,7 @@ rely on. A change here goes through the main session.
   many colours, no blur, no half-transparent pixels except `SHADE`.
 - Colours only from the ramps in `colors.jdb`: six tones each, dark to light,
   hue shifted. A new ramp is a request to the main session.
-- Text is never part of a picture, except the lettering on Moehrchen's pullover.
+- Text is never part of a picture. The jumpers of the heroines are plain.
 
 ## Files must survive their editor
 

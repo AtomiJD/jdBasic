@@ -47,7 +47,7 @@ CONST GEAR = 3
 ' ---- what each of them wears ----
 
 DIM look AS MAP = { _
-    "hasi": {"fur": "cream", "tone": 4, "cap": "mustard", "cap_tone": 3, "wool": "pink", "wool_tone": 2, "scarf": "pumpkin", "scarf_tone": 3, "nose": "pink"}, _
+    "hasi": {"fur": "cream", "tone": 4, "cap": "pumpkin", "cap_tone": 3, "wool": "pink", "wool_tone": 2, "scarf": "pumpkin", "scarf_tone": 3, "nose": "pink"}, _
     "moehrchen": {"fur": "ash", "tone": 3, "cap": "pink", "cap_tone": 3, "wool": "violet", "wool_tone": 2, "scarf": "pink", "scarf_tone": 3, "nose": "pink"}, _
     "vally": {"fur": "cream", "tone": 4, "cap": "pumpkin", "cap_tone": 3, "wool": "red", "wool_tone": 2, "scarf": "red", "scarf_tone": 2, "nose": "red"}}
 
@@ -270,8 +270,6 @@ ENDSUB
 
 SUB Emblem(who$, b, back AS BOOLEAN)
     DIM tree AS ARRAY = ["..tl..", ".tllL.", "..lL..", ".tlLL.", "tllLLL"]
-    IF who$ = "hasi" ANDALSO NOT back THEN Letters(CLOTHES, 17, 29 + b, ["Q..Q", "Q..Q", "QQQQ", "Q..Q", "Q..Q"])
-    IF who$ = "moehrchen" ANDALSO NOT back THEN Letters(CLOTHES, 15, 30 + b, [".vv.vvv.vv", ".v..vvv.vv", "vv..v.v.vv", "..........", "VVV.V.VV.V"])
     IF who$ = "vally" THEN
         Letters(CLOTHES, 21, 28 + b, tree)
         Belt(14, 33, 33 + b)
@@ -401,8 +399,6 @@ SUB DrawSide(who$, p, right AS BOOLEAN)
     DIM trunk AS ARRAY = SPRITE_KIT.SHAPE([[17, 24.6 + b], [28, 24.6 + b], [30.5, 30 + b], [30.6, 34.5 + b], [15, 34.5 + b], [15, 30 + b]], TRUE) * Box(0, 0, 47, 34 + b)
     r = Paint(CLOTHES, trunk, w{"wool"}, w{"wool_tone"}, 2)
     IF who$ <> "vally" THEN Tint(CLOTHES, r * Box(0, 33 + b, 47, 33 + b) * SPRITE_KIT.EVERYX(2), w{"wool"}, 1)
-    IF who$ = "hasi" THEN Letters(CLOTHES, 27, 29 + b, ["Q.", "Q.", "QQ", "Q.", "Q."])
-    IF who$ = "moehrchen" THEN Letters(CLOTHES, 24, 29 + b, IIF(right, [".vv.v", ".v..v", "vv..v", ".....", "VVV.V"], [".vv", ".vv", ".vv", "...", ".VV"]), TRUE)
     IF who$ = "vally" THEN
         Letters(CLOTHES, 26, 28 + b, ["..tl", ".tll", "..lL", ".tlL", "tllL"])
         SPRITE_KIT.TINT(CLOTHES, trunk * Box(0, 33 + b, 47, 34 + b), Ink("wood", 1))
@@ -696,8 +692,6 @@ SUB DrawBattle(who$, p)
         Letters(CLOTHES, 26, 44 + b, [".ooooo.", "oyyggGo", "oyUUUGo", "ogGGGGo", ".ooooo."])
     ELSE
         Tint(CLOTHES, r * Box(0, 46 + b, 63, 47 + b) * SPRITE_KIT.EVERYX(2), w{"wool"}, 1)
-        IF who$ = "hasi" THEN Letters(CLOTHES, 25, 40 + b, ["QQ..QQ", "QQ..QQ", "QQQQQQ", "QQQQQQ", "QQ..QQ", "QQ..QQ"])
-        IF who$ = "moehrchen" THEN Letters(CLOTHES, 24, 40 + b, [".vv.v.v..v.", ".v..vvv.v.v", "vv..v.v..v.", "...........", "VV.VVV.VV.V"])
     ENDIF
     IF who$ = "vally" THEN
         r = Paint(CLOTHES, Limb([[24, 34 + b, 3], [32, 37.6 + b, 3], [41, 34 + b, 3]]), "red", 2, 2)
@@ -817,8 +811,6 @@ SUB DrawPortrait(who$, mood$)
     r = Paint(CLOTHES, SPRITE_KIT.SHAPE([[12, 58], [20, 50], [43, 50], [51, 58], [54, 80], [9, 80]], TRUE), w{"wool"}, w{"wool_tone"}, 4)
     SPRITE_KIT.STROKE(CLOTHES, 16, 60, 17, 71, Ink(w{"wool"}, 0))
     SPRITE_KIT.STROKE(CLOTHES, 47, 60, 46, 71, Ink(w{"wool"}, 0))
-    IF who$ = "hasi" THEN Letters(CLOTHES, 21, 59, [".......", "QQ..QQ.", "QQ..QQ.", "QQQQQQ.", "QQ..QQ."])
-    IF who$ = "moehrchen" THEN Letters(CLOTHES, 19, 60, [".vvv.v...v.vv", "v....vv.vv.v.", ".vv..v.v.v.v.", "...v.v...v.vv"])
     IF who$ = "vally" THEN
         Letters(CLOTHES, 27, 58, ["....tl....", "...tllL...", "..tlllLL..", "...tlLL...", "..tlllLL..", ".tllllLLL."])
         r = Paint(CLOTHES, Limb([[17, 51, 4.6], [31.5, 58, 4.6], [46, 51, 4.6]]), "red", 2, 3)

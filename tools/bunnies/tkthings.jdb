@@ -963,10 +963,10 @@ SUB SignsAndMore()
     TK.START(4, 5)
     FOR EACH k IN [6, 53]
         TK.BLOCK(k, 18, 5, 58, wood, 3)
-        TK.BEAM(k + IIF(k < 20, 5, -1), 36, k + IIF(k < 20, 15, -11), 24, 3, wood, 2)
+        TK.BEAM(k + IIF(k < 20, 5, -1), 40, k + IIF(k < 20, 16, -12), 28, 3, wood, 2)
         TK.BLOCK(k - 3, 70, 11, 7, ash, 3)
     NEXT
-    TK.BLOCK(4, 18, 56, 5, wood, 3)
+    TK.BLOCK(4, 20, 56, 8, wood, 3)
     TKHOUSE.ROOF("shingle", 0, 6, 64, 13, red, 0.9, 3)
     TK.OUTLINE(0)
     TK.SHADOW(12, 77, 9, 2)

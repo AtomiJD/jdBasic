@@ -255,15 +255,15 @@ SUB BellOf(f)
     DIM k AS INTEGER
     ' iron strap on the beam
     SPR.ADD(BACK, SPR.BX(28, 19, 36, 25), "stone", 2, 1)
-    ' clapper lags behind
-    DIM late AS DOUBLE = 1.5708 + SIN((f - 1.4) / 8 * PI2) * 0.26
-    DIM ball AS ARRAY = Off(ox, oy, late, 25, 0)
+    ' the clapper stays in the middle of the mouth
+    DIM ball AS ARRAY = Off(ox, oy, down_a, 26, 0)
     SPR.FLAT(BACK, SPR.LI([[ox, oy + 6, 1], Thick(ball, 1)]), "stone", 1)
     SPR.ADD(BACK, SPR.OV(ball[0], ball[1], 2.9, 2.9), "stone", 3, 1)
-    ' the rope
-    DIM tail AS DOUBLE = 32 + SIN((f - 2) / 8 * PI2) * 4
-    Line_(BACK, ball, [tail, 56], "cream", 1)
-    Line_(BACK, [ball[0] + 1, ball[1]], [tail + 1, 56], "cream", 3)
+    ' the rope hangs straight down from it
+    DIM tail AS DOUBLE = ball[0]
+    Line_(BACK, [ball[0] - 1, ball[1] + 3], [tail - 1, 56], "cream", 1)
+    Line_(BACK, [ball[0] + 1, ball[1] + 3], [tail + 1, 56], "cream", 1)
+    Line_(BACK, [ball[0], ball[1] + 3], [tail, 56], "cream", 3)
     SPR.ADD(BACK, SPR.OV(tail, 57, 2, 1.9), "red", 3, 0)
     ' body of the bell
     SPR.ADD(MIDDLE, SPR.RO([Off(ox, oy, down_a, 2, 4), Off(ox, oy, down_a, 2, -4), Off(ox, oy, down_a, 8, -7.4), Off(ox, oy, down_a, 16, -9), Off(ox, oy, down_a, 22, -13), Off(ox, oy, down_a, 24, -13), Off(ox, oy, down_a, 24, 13), Off(ox, oy, down_a, 22, 13), Off(ox, oy, down_a, 16, 9), Off(ox, oy, down_a, 8, 7.4)]), "gold", 3, 3)

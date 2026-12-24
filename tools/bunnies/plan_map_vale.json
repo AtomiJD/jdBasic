@@ -225,7 +225,7 @@
 "object prop scarecrow: 20,60 id=scarecrow talk=scarecrow",
 "object prop millwheel: 89,26 id=millwheel",
 "object prop windsail: 17,4.625 id=windsail front=1",
-"object prop bell: 39.5,23 id=bell",
+"object prop bell: 39.5,23.4375 id=bell",
 "object prop well_bucket: 42,40.25 id=well_bucket",
 
 "object foe -: 40,8 id=blobb level=1 roam=40",
