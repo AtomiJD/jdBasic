@@ -273,6 +273,8 @@ struct Object {
     // which faces a material draws: 0 front, 1 back, 2 both
     int side = 0;
     // a lit material: the share of the light behind the surface it shows, and its tint
+    // a lit material: how often its pictures repeat in one unit of the mesh when they are laid along its axes, 0 for texture coordinates
+    double triplanar = 0;
     double translucency = 0, translucentcolor[3] = {255, 255, 255};
     // a "toon" material: the number of tones, the softness of their borders,
     // the light on the silhouette and the highlight

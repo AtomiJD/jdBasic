@@ -7,6 +7,10 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
 
 ## New
 
+- **SCENE: pictures without texture coordinates** (#1282): `"triplanar"` of a
+  lit material lays its pictures along the three axes of the mesh, for rocks,
+  terrain and the shapes of `SCENE.MODEL`. It moves, turns and bends with the
+  mesh.
 - **SCENE: pictures inside a glTF file** (#1870): `SCENE.LOAD` reads the
   pictures a `.glb` or `.gltf` holds itself, as Blender writes them: PNG, JPG
   and KTX2, in the binary part or as `data:` text. The texture keeps the

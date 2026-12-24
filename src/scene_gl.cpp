@@ -378,7 +378,7 @@ struct LitProgram {
     GLint u_mvp = -1, u_world = -1, u_world_normal_matrix = -1, u_color = -1, u_emissive = -1, u_specular = -1;
     GLint u_params = -1, u_camera = -1, u_ambient = -1, u_hemi_sky = -1, u_hemi_ground = -1;
     GLint u_sampler[kMapSlots] = {-1, -1, -1, -1, -1}, u_uv[kMapSlots] = {-1, -1, -1, -1, -1};
-    GLint u_alpha = -1, u_fog = -1, u_fog_color = -1, u_depth_row = -1, u_normal_scale = -1, u_instanced = -1, u_blend = -1;
+    GLint u_alpha = -1, u_fog = -1, u_fog_color = -1, u_depth_row = -1, u_normal_scale = -1, u_triplanar = -1, u_instanced = -1, u_blend = -1;
     uint64_t last_frame = 0;  // the drawing that last used it
     GLint u_dir_to_light = -1, u_dir_color = -1, u_point_place = -1, u_point_color = -1, u_point_range = -1;
     GLint u_spot_place = -1, u_spot_along = -1, u_spot_color = -1, u_spot_range = -1, u_spot_cone = -1;
@@ -2717,6 +2717,10 @@ const char* kLitVertexShader =
     "#ifdef HAS_SURFACE\n"
     "out vec3 vLocalPlace;\n"
     "#endif\n"
+    "#ifdef TRIPLANAR\n"
+    "out vec3 vRestPlace;\n"
+    "out vec3 vRestNormal;\n"
+    "#endif\n"
     // The glow of the material, times the glow of the instance when uInstanced.w is 1.
     "layout(location = 10) in vec3 aGlow;\n"
     "uniform vec3 uEmissive;\n"
@@ -2733,6 +2737,10 @@ const char* kLitVertexShader =
     "    // object-space position final\n"
     "#ifdef HAS_SURFACE\n"
     "    vLocalPlace = aPosition;\n"
+    "#endif\n"
+    "#ifdef TRIPLANAR\n"
+    "    vRestPlace = aPosition;\n"
+    "    vRestNormal = aNormal;\n"
     "#endif\n"
     "    vTint = vec3(1.0);\n"
     "    vGlow = uEmissive;\n"
@@ -3289,12 +3297,59 @@ const char* kLitFragmentShader =
     "    }\n"
     "    return fade;\n"
     "}\n"
+    "#ifdef TRIPLANAR\n"
+    "uniform float uTriplanar;\n"
+    "in vec3 vRestPlace;\n"
+    "in vec3 vRestNormal;\n"
+    "vec3 gShare;\n"
+    "vec2 gAlongX;\n"
+    "vec2 gAlongY;\n"
+    "vec2 gAlongZ;\n"
+    "void planes() {\n"
+    "    vec3 n = vRestNormal * vRestNormal;\n"
+    "    n *= n;\n"
+    "    float all = n.x + n.y + n.z;\n"
+    "    gShare = all > 0.0 ? n / all : vec3(0.0, 0.0, 1.0);\n"
+    "    vec3 at = vRestPlace * uTriplanar;\n"
+    "    gAlongX = vec2(vRestNormal.x < 0.0 ? at.z : -at.z, at.y);\n"
+    "    gAlongY = vec2(at.x, vRestNormal.y < 0.0 ? at.z : -at.z);\n"
+    "    gAlongZ = vec2(vRestNormal.z < 0.0 ? -at.x : at.x, at.y);\n"
+    "}\n"
+    "vec4 laid(sampler2D picture, vec4 how) {\n"
+    "    return texture(picture, gAlongX * how.xy + how.zw) * gShare.x + texture(picture, gAlongY * how.xy + how.zw) * gShare.y +\n"
+    "           texture(picture, gAlongZ * how.xy + how.zw) * gShare.z;\n"
+    "}\n"
+    "#else\n"
+    "vec4 laid(sampler2D picture, vec4 how) {\n"
+    "    return texture(picture, vUv * how.xy + how.zw);\n"
+    "}\n"
+    "#endif\n"
+    "#if HAS_NORMAL_MAP\n"
+    "vec3 bentBy(vec3 n, vec2 at) {\n"
+    "    vec3 q0 = dFdx(vWorldPlace);\n"
+    "    vec3 q1 = dFdy(vWorldPlace);\n"
+    "    vec2 st0 = dFdx(at);\n"
+    "    vec2 st1 = dFdy(at);\n"
+    "    vec3 q1perp = cross(q1, n);\n"
+    "    vec3 q0perp = cross(n, q0);\n"
+    "    vec3 alongU = q1perp * st0.x + q0perp * st1.x;\n"
+    "    vec3 alongV = q1perp * st0.y + q0perp * st1.y;\n"
+    "    float longest = max(dot(alongU, alongU), dot(alongV, alongV));\n"
+    "    float unit = longest == 0.0 ? 0.0 : inversesqrt(longest);\n"
+    "    vec3 bend = texture(uNormalMap, at).xyz * 2.0 - 1.0;\n"
+    "    bend.xy *= uNormalScale.x;\n"
+    "    return normalize(alongU * (bend.x * unit) + alongV * (bend.y * unit) + n * bend.z);\n"
+    "}\n"
+    "#endif\n"
     "void main() {\n"
+    "#ifdef TRIPLANAR\n"
+    "    planes();\n"
+    "#endif\n"
     "    vec3 base = uColor * vTint;\n"
     "    float alpha = uAlpha.x;\n"
     "    float cover = uAlpha.w;\n"
     "#if HAS_MAP\n"
-    "    vec4 texel = texture(uMap, vUv * uMapUv.xy + uMapUv.zw);\n"
+    "    vec4 texel = laid(uMap, uMapUv);\n"
     "    base *= texel.rgb;\n"
     "    cover *= texel.a;\n"
     "    alpha *= mix(1.0, texel.a, uAlpha.y);\n"
@@ -3312,20 +3367,16 @@ const char* kLitFragmentShader =
     "    gThrough = vec3(0.0);\n"
     "#endif\n"
     "#if HAS_NORMAL_MAP\n"
-    "    vec2 bendUv = vUv * uNormalUv.xy + uNormalUv.zw;\n"
-    "    vec3 q0 = dFdx(vWorldPlace);\n"
-    "    vec3 q1 = dFdy(vWorldPlace);\n"
-    "    vec2 st0 = dFdx(bendUv);\n"
-    "    vec2 st1 = dFdy(bendUv);\n"
-    "    vec3 q1perp = cross(q1, gNormal);\n"
-    "    vec3 q0perp = cross(gNormal, q0);\n"
-    "    vec3 alongU = q1perp * st0.x + q0perp * st1.x;\n"
-    "    vec3 alongV = q1perp * st0.y + q0perp * st1.y;\n"
-    "    float longest = max(dot(alongU, alongU), dot(alongV, alongV));\n"
-    "    float unit = longest == 0.0 ? 0.0 : inversesqrt(longest);\n"
-    "    vec3 bend = texture(uNormalMap, bendUv).xyz * 2.0 - 1.0;\n"
-    "    bend.xy *= uNormalScale.x;\n"
-    "    gNormal = normalize(alongU * (bend.x * unit) + alongV * (bend.y * unit) + gNormal * bend.z);\n"
+    "#ifdef TRIPLANAR\n"
+    "    vec3 flatNormal = gNormal;\n"
+    "    gNormal = vec3(0.0);\n"
+    "    if (gShare.x > 0.0) gNormal += bentBy(flatNormal, gAlongX * uNormalUv.xy + uNormalUv.zw) * gShare.x;\n"
+    "    if (gShare.y > 0.0) gNormal += bentBy(flatNormal, gAlongY * uNormalUv.xy + uNormalUv.zw) * gShare.y;\n"
+    "    if (gShare.z > 0.0) gNormal += bentBy(flatNormal, gAlongZ * uNormalUv.xy + uNormalUv.zw) * gShare.z;\n"
+    "    gNormal = dot(gNormal, gNormal) > 0.0 ? normalize(gNormal) : flatNormal;\n"
+    "#else\n"
+    "    gNormal = bentBy(gNormal, vUv * uNormalUv.xy + uNormalUv.zw);\n"
+    "#endif\n"
     "#endif\n"
     "    gToCamera = uCamera.w > 0.5 ? normalize(uCamera.xyz - vWorldPlace) : normalize(uCamera.xyz);\n"
     "    gMatt = uAmbient;\n"
@@ -3333,10 +3384,10 @@ const char* kLitFragmentShader =
     "    float rough = uParams.z;\n"
     "    float metal = uParams.y;\n"
     "#if HAS_ROUGH_MAP\n"
-    "    rough *= texture(uRoughMap, vUv * uRoughUv.xy + uRoughUv.zw).g;\n"
+    "    rough *= laid(uRoughMap, uRoughUv).g;\n"
     "#endif\n"
     "#if HAS_METAL_MAP\n"
-    "    metal *= texture(uMetalMap, vUv * uMetalUv.xy + uMetalUv.zw).b;\n"
+    "    metal *= laid(uMetalMap, uMetalUv).b;\n"
     "#endif\n"
     "#ifdef HAS_SURFACE\n"
     "    Surface own;\n"
@@ -3344,7 +3395,7 @@ const char* kLitFragmentShader =
     "    own.alpha = cover;\n"
     "    own.emissive = vGlow;\n"
     "#if HAS_EMISSIVE_MAP\n"
-    "    own.emissive *= texture(uEmissiveMap, vUv * uEmissiveUv.xy + uEmissiveUv.zw).rgb;\n"
+    "    own.emissive *= laid(uEmissiveMap, uEmissiveUv).rgb;\n"
     "#endif\n"
     "    own.roughness = rough;\n"
     "    own.metalness = metal;\n"
@@ -3508,7 +3559,7 @@ const char* kLitFragmentShader =
     "    vec3 glow = vGlow;\n"
     "#endif\n"
     "#if HAS_EMISSIVE_MAP && !defined(HAS_SURFACE)\n"
-    "    glow *= texture(uEmissiveMap, vUv * uEmissiveUv.xy + uEmissiveUv.zw).rgb;\n"
+    "    glow *= laid(uEmissiveMap, uEmissiveUv).rgb;\n"
     "#endif\n"
     "#if MATERIAL == 4\n"
     "    vec3 shadeBase = uToonShade * vTint;\n"
@@ -3634,7 +3685,8 @@ LitProgram& lit_program(const Object& surface, const GLuint bound[kMapSlots], co
     // bit 27 one that takes the light of an environment, bit 28 one that reads the six faces of a point light,
     // bit 29 one that reads cascades, bit 30 one that searches for the casters of a light with a size,
     // bit 31 one that adds the light through the surface, bit 32 one that reads the colour pictures of
-    // see-through casters.
+    // see-through casters, bit 33 one that lays the pictures along the three axes.
+    const bool triplanar = surface.triplanar > 0;
     const bool tinted = g_shadows.count > 0 && g_shadows.tinted;
     uint64_t key = (uint64_t)(uint32_t)((uint32_t)(kind & 3) | (uint32_t)n_dir << 7 | (uint32_t)n_point << 11 |
                                         (uint32_t)n_spot << 15 | (uint32_t)n_hemi << 19 |
@@ -3642,22 +3694,23 @@ LitProgram& lit_program(const Object& surface, const GLuint bound[kMapSlots], co
                                         (g_env.map ? 1u << 27 : 0u) | (g_asks_around ? 1u << 28 : 0u) |
                                         (g_asks_cascades ? 1u << 29 : 0u) | (g_asks_sized ? 1u << 30 : 0u) |
                                         (through ? 1u << 31 : 0u)) |
-                   (tinted ? 1ull << 32 : 0ull);
+                   (tinted ? 1ull << 32 : 0ull) | (triplanar ? 1ull << 33 : 0ull);
     if (own) {
-        // Bits 33 up hold the number of the "surface".
+        // Bits 34 up hold the number of the "surface".
         std::string text;
         for (const ShaderValue& v : surface.values) text += v.name + ' ' + std::to_string(v.numbers.size()) + ' ';
         text += '\n' + surface.surface;
         if (g_context.surfaces.size() > 1000) g_context.surfaces.clear();
         uint64_t& number = g_context.surfaces[text];
         if (number == 0) number = ++g_context.surfaces_made;
-        key |= number << 33;
+        key |= number << 34;
     }
     for (int slot = 0; slot < kMapSlots; slot++) if (bound[slot]) key |= 4ull << slot;
     LitProgram& p = g_context.lit[key];
     if (p.id != 0 || !p.why_not.empty()) return p;
+    const std::string planes = triplanar ? "#define TRIPLANAR\n" : "";
     const std::string defines =
-        "#define MATERIAL " + std::to_string(kind) + "\n#define HAS_MAP " + (has_map ? "1" : "0") +
+        planes + "#define MATERIAL " + std::to_string(kind) + "\n#define HAS_MAP " + (has_map ? "1" : "0") +
         "\n#define HAS_EMISSIVE_MAP " + (bound[EmissiveMap] ? "1" : "0") +
         "\n#define HAS_NORMAL_MAP " + (bound[NormalMap] ? "1" : "0") +
         "\n#define HAS_ROUGH_MAP " + (bound[RoughnessMap] ? "1" : "0") +
@@ -3670,9 +3723,9 @@ LitProgram& lit_program(const Object& surface, const GLuint bound[kMapSlots], co
         "\n" + (g_asks_sized ? "#define HAS_SIZE\n" : "") + (tinted ? "#define HAS_TINT\n" : "");
     GLuint id = 0;
     try {
-        id = own ? link_program(std::string("#define HAS_SURFACE\n") + kLitVertexShader,
+        id = own ? link_program(planes + "#define HAS_SURFACE\n" + kLitVertexShader,
                                 defines + kSurfaceHead + kLitFragmentShader + surface_source(surface), fn)
-                 : link_program(kLitVertexShader, defines + kLitFragmentShader, fn);
+                 : link_program(planes + kLitVertexShader, defines + kLitFragmentShader, fn);
     } catch (...) {
         if (own) {
             p.why_not = surface_complaint(g_shader_log, surface.surface);
@@ -3692,7 +3745,7 @@ LitProgram& lit_program(const Object& surface, const GLuint bound[kMapSlots], co
     AT(u_uv[ColorMap], "uMapUv") AT(u_uv[EmissiveMap], "uEmissiveUv") AT(u_uv[NormalMap], "uNormalUv")
     AT(u_uv[RoughnessMap], "uRoughUv") AT(u_uv[MetalnessMap], "uMetalUv")
     AT(u_alpha, "uAlpha") AT(u_fog, "uFog") AT(u_fog_color, "uFogColor") AT(u_depth_row, "uDepthRow")
-    AT(u_normal_scale, "uNormalScale")
+    AT(u_normal_scale, "uNormalScale") AT(u_triplanar, "uTriplanar")
     AT(u_hemi_sky, "uHemiSky") AT(u_hemi_ground, "uHemiGround")
     AT(u_dir_to_light, "uDirToLight") AT(u_dir_color, "uDirColor")
     AT(u_point_place, "uPointPlace") AT(u_point_color, "uPointColor") AT(u_point_range, "uPointRange")
@@ -4246,6 +4299,7 @@ void draw_mesh(int64_t handle, const Object& mesh, const double world[16], const
         gl.Uniform3f(lit->u_params, (GLfloat)material->shininess, (GLfloat)material->metalness,
                      (GLfloat)material->roughness);
         gl.Uniform4f(lit->u_normal_scale, (GLfloat)material->normalscale, 0, 0, 0);
+        gl.Uniform1f(lit->u_triplanar, (GLfloat)material->triplanar);
         const GLfloat receives = mesh.receiveshadow ? 1.0f : 0.0f;
         gl.Uniform1fv(lit->u_receive, 1, &receives);
         gl.Uniform1fv(lit->u_most, 1, &g_most);
@@ -4469,7 +4523,7 @@ void draw_outline(int64_t handle, const Object& mesh, const double world[16], co
     bool cut = false;
     if (material->alphatest > 0 && material->kind != Kind::Normal) {
         const Lookup look = lookup_of(*material, ColorMap);
-        if (!look.nothing()) {
+        if (!look.nothing() && material->triplanar == 0) {
             gl.ActiveTexture(GL_TEXTURE0);
             GpuTexture& texture = gpu_texture(look);
             texture.last_frame = g_frame;
@@ -5106,7 +5160,7 @@ void make_shadows(int64_t root) {
                 if (cover && cover->alphatest > 0 && cover->kind != Kind::Normal) {
                     const Lookup look = lookup_of(*cover, ColorMap);
                     GLfloat seen = 1.0f;
-                    if (!look.nothing()) {
+                    if (!look.nothing() && cover->triplanar == 0) {
                         gl.ActiveTexture(GL_TEXTURE0);
                         GpuTexture& texture = gpu_texture(look);
                         texture.last_frame = g_frame;
@@ -5165,7 +5219,7 @@ void make_shadows(int64_t root) {
                 const Object* paint = find(c.mesh->material);
                 bool mapped = false;
                 const Lookup look = lookup_of(*paint, ColorMap);
-                if (!look.nothing()) {
+                if (!look.nothing() && paint->triplanar == 0) {
                     gl.ActiveTexture(GL_TEXTURE0);
                     GpuTexture& texture = gpu_texture(look);
                     texture.last_frame = g_frame;
