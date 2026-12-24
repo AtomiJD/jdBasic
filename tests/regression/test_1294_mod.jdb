@@ -1,0 +1,13 @@
+' IMPORT helper of test_1294_vm_array_cellwise.jdb: module FUNCs that apply
+' element-wise number builtins to a parsed JSON value.
+OPTION "EXPLICIT"
+EXPORT MODULE TEST_1294_MOD
+
+EXPORT FUNC Doubles(x AS VARIANT) AS VARIANT
+    RETURN CDBL(x)
+ENDFUNC
+
+EXPORT FUNC LocalInts() AS VARIANT
+    DIM h AS VARIANT = JSON.PARSE("[1.5, -2.5]")
+    RETURN INT(h)
+ENDFUNC

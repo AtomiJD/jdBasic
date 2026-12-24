@@ -26711,9 +26711,48 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
         else drop_read_temp(src);
     }
 
+    // A builtin that works cell by cell, handed a value whose kind only the
+    // running program knows (a VM value, a map field), maps an array of it in
+    // the VM, as the interpreter does; the code after the branch goes on with
+    // the one value. `skip_array_tag` leaves a program array to a native path
+    // that maps it itself. Answers false when there is nothing to branch on.
+    auto open_vm_cells_arm = [&](const std::vector<TypedValue>& args, size_t probe_count,
+                                 bool skip_array_tag) -> bool {
+        if (m_cells_arm.end || !LLVMGetNamedGlobal(module, "__jdrt_handle") ||
+            !builtin_sig(upper) || builtin_has(upper, BF_NO_VEC) ||
+            !(builtin_is(upper, BuiltinRet::F64) || builtin_is(upper, BuiltinRet::I64)))
+            return false;
+        LLVMValueRef maybe = nullptr;
+        for (size_t i = 0; i < args.size() && i < probe_count; i++) {
+            const TypedValue& a = args[i];
+            LLVMValueRef is = nullptr;
+            if (a.tag == JD_TAG_VM_HANDLE) {
+                is = holds_array(TypedValue{ a.val, JD_TAG_RUNTIME,
+                                             LLVMConstInt(i32_type, JD_TAG_VM_HANDLE, 0) });
+            } else if (a.tag == JD_TAG_RUNTIME && a.runtime_tag &&
+                       LLVMGetTypeKind(LLVMTypeOf(a.val)) == LLVMIntegerTypeKind) {
+                is = holds_array(a);
+                if (skip_array_tag && i == 0)
+                    is = LLVMBuildAnd(builder, is, LLVMBuildICmp(builder, LLVMIntNE, a.runtime_tag,
+                        LLVMConstInt(i32_type, JD_TAG_ARR, 0), "vcells_notarr"), "vcells_vm");
+            }
+            if (is) maybe = maybe ? LLVMBuildOr(builder, maybe, is, "vcells_any") : is;
+        }
+        if (!maybe) return false;
+        LLVMBasicBlockRef bb_arr = LLVMAppendBasicBlock(current_fn, "vcells.arr");
+        LLVMBasicBlockRef bb_one = LLVMAppendBasicBlock(current_fn, "vcells.one");
+        LLVMBuildCondBr(builder, maybe, bb_arr, bb_one);
+        LLVMPositionBuilderAtEnd(builder, bb_arr);
+        m_cells_arm.answer = call_vm_tagged(expr, upper, args);
+        m_cells_arm.end = LLVMGetInsertBlock(builder);
+        LLVMPositionBuilderAtEnd(builder, bb_one);
+        return true;
+    };
+
     if (upper == "ROUND" && expr.args.size() == 2) {
         TypedValue x = codegen_expr(*expr.args[0]);
         TypedValue p = codegen_expr(*expr.args[1]);
+        open_vm_cells_arm({ x, p }, 1, true);
         if (x.tag == JD_TAG_ARR) {
             auto& afn = runtime_funcs["__arr_round_p"];
             LLVMValueRef aargs[] = { x.val, coerce_to(p, f64_type) };
@@ -27682,17 +27721,19 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
             VarInfo* v = lookup_var(x.str_val);
             is_string = v && v->tag == JD_TAG_STR;
         }
-        // A map entry carries its kind at run time.
+        // A map entry, or a cell or field of a VM value, carries its kind at
+        // run time.
         bool map_entry = false;
         if (!is_string && x.kind == ExprKind::INDEX && x.left) {
             if (x.right && x.right->kind == ExprKind::LITERAL_STRING) map_entry = true;
             else if (x.left->kind == ExprKind::VARIABLE) {
                 VarInfo* bv = lookup_var(x.left->str_val);
-                map_entry = bv && bv->tag == JD_TAG_NATIVE_MAP;
+                map_entry = bv && (bv->tag == JD_TAG_NATIVE_MAP || bv->tag == JD_TAG_VM_HANDLE);
             }
         }
         if (is_string || map_entry) {
             TypedValue a = codegen_expr(x);
+            if (map_entry) open_vm_cells_arm({ a }, 1, false);
             auto& cs = runtime_funcs["__CONV_STR"];
             auto& conv = runtime_funcs[upper];
             LLVMValueRef fn_name = LLVMBuildGlobalStringPtr(builder, upper.c_str(), "convfn");
@@ -27989,6 +28030,16 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
             if (text_pos(i))
                 arg_cache[i] = scalar_text(arg_cache[i],
                     (i < text_cell.size() && text_cell[i]) || arg_cache[i].cells_answer);
+        // The same for a number argument. The element-wise path below maps a
+        // program array in its first argument natively.
+        if (rit_h != runtime_funcs.end() && pc_h > 0 && !arg_cache.empty()) {
+            bool numeric_params = true;
+            for (size_t i = 0; i < arg_cache.size() && i < pc_h; i++)
+                if (pts_h[i] != f64_type && pts_h[i] != i64_type) numeric_params = false;
+            bool native_cells = native_vec.count(upper) || upper == "INT" ||
+                                upper == "SGN" || upper == "CLAMP";
+            if (numeric_params) open_vm_cells_arm(arg_cache, pc_h, native_cells);
+        }
     }
 
     // A string array built for this call alone, which the call only reads
@@ -29526,11 +29577,14 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
 
             // LERP over a value that names its kind only now (a map field)
             // answers an array when that value is one, so the kind comes back.
+            // So does an element-wise number builtin handed a value of the VM.
             bool lerp_runtime = false;
-            if (upper == "LERP")
-                for (int i = 0; i < nargs; i++)
-                    if (arg_cache[i].tag == JD_TAG_RUNTIME && arg_cache[i].runtime_tag)
-                        lerp_runtime = true;
+            const bool cellwise_number = builtin_sig(upper) && !builtin_has(upper, BF_NO_VEC) &&
+                (builtin_is(upper, BuiltinRet::F64) || builtin_is(upper, BuiltinRet::I64));
+            for (int i = 0; i < nargs; i++)
+                if ((upper == "LERP" && arg_cache[i].tag == JD_TAG_RUNTIME && arg_cache[i].runtime_tag) ||
+                    (cellwise_number && arg_cache[i].tag == JD_TAG_VM_HANDLE))
+                    lerp_runtime = true;
             // REVERSE$ answers an array for an array, a text for a text.
             if (upper == "REVERSE$" && nargs == 1 && arg_cache[0].tag != JD_TAG_STR)
                 lerp_runtime = true;
