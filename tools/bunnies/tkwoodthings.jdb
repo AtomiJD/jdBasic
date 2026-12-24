@@ -70,36 +70,65 @@ SUB Ferns()
     Small("Rolled ferns", [[2, 3, [".dd.", "d.cd", "dd.c", "...c", "..cb", "..c."]], [9, 6, [".dd", "d.d", ".cd", "..c", ".cb", ".c."]], [6, 11, ["d.", "dc", ".c"]]])
 ENDSUB
 
-' Thorny canes in arcs, with berries.
+' A cane that springs from its root and bends over, two pixels thick, with
+' thorns on its back and leaves in threes.
+SUB Cane(x0, foot, x1, tall, ramp_no)
+    DIM i AS INTEGER
+    DIM n AS INTEGER = ROUND(ABS(x1 - x0) + tall * 1.8)
+    DIM tones AS ARRAY = [[bark[2], bark[4], bark[5]], [bark[1], bark[3], bark[4]]][ramp_no]
+    FOR i = 0 TO n
+        DIM s AS DOUBLE = i / n
+        DIM x AS INTEGER = ROUND(x0 + (x1 - x0) * s ^ 1.5)
+        DIM y AS INTEGER = ROUND(foot - tall * (1 - (1 - s / 0.62) ^ 2))
+        TK.DOT(x, y, tones[1])
+        TK.DOT(x, y + 1, tones[0])
+        IF s < 0.55 THEN TK.DOT(x + 1, y + 1, tones[0])
+        IF i MOD 5 = 2 ANDALSO s < 0.9 THEN TK.DOT(x + IIF(x1 > x0, 1, -1), y - 1, tones[2])
+        IF i MOD 9 = 6 ANDALSO ramp_no = 0 THEN TK.LETTERS(x - 1, y + 1, IIF(x1 > x0, ["ed.", "dcb", ".b."], [".de", "bcd", ".b."]), inks)
+    NEXT i
+ENDSUB
+
+SUB Berries(x, y)
+    TK.LETTERS(x, y, [".Pp.", "Pppf", "ppff", ".ff."], inks)
+ENDSUB
+
+' A thorn bush: canes that spring from one root to both sides.
 SUB Brambles()
-    DIM k AS INTEGER
-    DIM n AS INTEGER
-    FOR n = 0 TO 1
-        DIM wide AS INTEGER = [32, 48][n]
-        TK.START(n + 2, 2)
-        TK.OVAL(wide / 2, 25, wide / 2 - 3, 5, moss[0])
-        FOR k = 0 TO 5 + n * 3
-            DIM x0 AS DOUBLE = 3 + TK.GRAIN(k, n, 41) * (wide - 6)
-            DIM x1 AS DOUBLE = 3 + TK.GRAIN(k, n, 42) * (wide - 6)
-            DIM tall AS DOUBLE = 11 + TK.GRAIN(k, n, 43) * 12
-            DIM i AS INTEGER
-            FOR i = 0 TO 40
-                DIM s AS DOUBLE = i / 40
-                DIM x AS INTEGER = ROUND(x0 + (x1 - x0) * s)
-                DIM y AS INTEGER = ROUND(28 - tall * SIN(s * 3.14159))
-                TK.DOT(x, y, bark[IIF(k MOD 2 = 0, 4, 3)])
-                TK.DOT(x, y + 1, bark[1])
-                IF i MOD 7 = 3 THEN TK.DOT(x + IIF(k MOD 2 = 0, 1, -1), y - 1, bark[5])
-                IF i MOD 11 = 5 THEN TK.LETTERS(x - 1, y + 1, [".d", "dc", "b."], inks)
-            NEXT i
-        NEXT k
-        FOR k = 0 TO 3 + n * 2
-            TK.LETTERS(4 + INT(TK.GRAIN(k, n, 44) * (wide - 9)), 9 + INT(TK.GRAIN(k, n, 45) * 14), ["Pp", "pf"], inks)
-        NEXT k
-        TK.OUTLINE(0)
-        TK.SHADOW(wide / 2 + 1, 28, wide / 2 - 1, 3)
-        TK.STAMP(["Brambles", "Wide brambles"][n], ["xx", "xxx"][n])
-    NEXT n
+    TK.START(2, 2)
+    Cane(15, 28, 27, 16, 1)
+    Cane(17, 28, 5, 14, 1)
+    Cane(16, 29, 2, 20, 0)
+    Cane(16, 29, 29, 22, 0)
+    Cane(17, 30, 25, 11, 0)
+    Cane(14, 30, 8, 9, 0)
+    Berries(3, 12)
+    Berries(24, 15)
+    Berries(13, 21)
+    TK.LETTERS(11, 5, [".y.", "yjy", ".y."], inks)
+    TK.RIM()
+    TK.LETTERS(12, 28, ["4.3.4", ".343."], TK.LEGEND(moss))
+    TK.SHADOW(17, 29, 13, 2.4)
+    TK.STAMP("Brambles", "xx")
+    TK.START(3, 2)
+    Cane(33, 28, 44, 15, 1)
+    Cane(14, 28, 3, 14, 1)
+    Cane(15, 29, 29, 23, 0)
+    Cane(32, 29, 19, 19, 0)
+    Cane(33, 29, 46, 21, 0)
+    Cane(14, 29, 1, 19, 0)
+    Cane(24, 30, 33, 11, 0)
+    Cane(23, 30, 14, 9, 0)
+    Berries(4, 11)
+    Berries(24, 8)
+    Berries(39, 13)
+    Berries(20, 21)
+    TK.LETTERS(9, 7, [".y.", "yjy", ".y."], inks)
+    TK.LETTERS(33, 9, [".y.", "yjy", ".y."], inks)
+    TK.RIM()
+    TK.LETTERS(12, 28, ["4.3.4", ".343."], TK.LEGEND(moss))
+    TK.LETTERS(31, 28, ["4.3.4", ".343."], TK.LEGEND(moss))
+    TK.SHADOW(25, 29, 21, 2.4)
+    TK.STAMP("Wide brambles", "xxx")
 ENDSUB
 
 ' Bells of light on thin stems that turn in one direction and swing.

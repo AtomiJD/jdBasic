@@ -19,7 +19,7 @@ FUNC Dome(u) AS DOUBLE
 ENDFUNC
 
 ' The underside: ribs that run to the stalk, brightest beside it.
-SUB Gills(cx, cy, rx, ry, ramp)
+EXPORT SUB GILLS(cx, cy, rx, ry, ramp)
     DIM x AS INTEGER
     DIM y AS INTEGER
     FOR y = FLOOR(cy - ry) TO CEIL(cy + ry)
@@ -38,7 +38,7 @@ SUB Gills(cx, cy, rx, ry, ramp)
 ENDSUB
 
 ' A stalk, lit from above by the gills; hung is the length of the light.
-SUB Stalk(cx, top, foot, w0, w1, lean, hung)
+EXPORT SUB STALK(cx, top, foot, w0, w1, lean, hung)
     DIM x AS INTEGER
     DIM y AS INTEGER
     FOR y = top TO foot
@@ -56,7 +56,7 @@ SUB Stalk(cx, top, foot, w0, w1, lean, hung)
 ENDSUB
 
 ' A torn skirt round the stalk.
-SUB Skirt(cx, y0, rx, drop)
+EXPORT SUB SKIRT(cx, y0, rx, drop)
     DIM x AS INTEGER
     DIM y AS INTEGER
     FOR x = ROUND(cx - rx) TO ROUND(cx + rx) - 1
@@ -70,7 +70,7 @@ ENDSUB
 
 ' The cap: up rows above its rim at cy, bulge below it in front. spots is a
 ' list of [across -1 to 1, up 0 to 1, size].
-SUB Cap(cx, cy, rx, up, bulge, ramp, spots, spot_ramp)
+EXPORT SUB CAP(cx, cy, rx, up, bulge, ramp, spots, spot_ramp)
     DIM x AS INTEGER
     DIM y AS INTEGER
     FOR x = ROUND(cx - rx) TO ROUND(cx + rx) - 1
@@ -116,7 +116,7 @@ SUB Cap(cx, cy, rx, up, bulge, ramp, spots, spot_ramp)
 ENDSUB
 
 ' Drops of light that hang and fall under a cap.
-SUB Drips(cx, y0, rx, depth_px, ramp, salt)
+EXPORT SUB DRIPS(cx, y0, rx, depth_px, ramp, salt)
     DIM k AS INTEGER
     FOR k = 0 TO INT(rx / 3)
         DIM x AS INTEGER = ROUND(cx + (TK.GRAIN(k, salt, 1) * 2 - 1) * rx)
@@ -125,7 +125,7 @@ SUB Drips(cx, y0, rx, depth_px, ramp, salt)
     NEXT k
 ENDSUB
 
-SUB SmallCap(x, y, size, ramp)
+EXPORT SUB SMALLCAP(x, y, size, ramp)
     DIM looks AS MAP = TK.LEGEND(ramp)
     looks{"s"} = pale[4]
     looks{"S"} = pale[2]

@@ -1,0 +1,142 @@
+' The distance of the battle with the owl, 40 x 10 tiles: shelves full of
+' sounds that run up to a round window with the moon in it.
+OPTION "EXPLICIT"
+IMPORT TK
+EXPORT MODULE TKHOLLOWFAR
+
+DIM bark AS ARRAY = TK.TONES("bark")
+DIM night AS ARRAY = TK.TONES("night")
+DIM violet AS ARRAY = TK.TONES("violet")
+DIM glow AS ARRAY = TK.TONES("glow")
+DIM fungus AS ARRAY = TK.TONES("fungus")
+DIM blue AS ARRAY = TK.TONES("blue")
+DIM moss AS ARRAY = TK.TONES("moss")
+DIM red AS ARRAY = TK.TONES("red")
+DIM stone AS ARRAY = TK.TONES("stone")
+DIM cream AS ARRAY = TK.TONES("cream")
+CONST PANO_W = 640
+CONST PANO_H = 160
+
+' A case of w pixels from its top to the floor. dim lowers all its colours;
+' each board holds books and jars.
+SUB Bookstand(x0, top, w, dim_by, salt)
+    DIM y AS INTEGER = top + 8
+    DIM r AS INTEGER = 0
+    TK.BAR(x0, top, w, PANO_H - top, bark[MAX([0, 2 - dim_by])])
+    TK.BAR(x0 - 2, top, w + 4, 5, bark[4 - dim_by])
+    TK.BAR(x0 - 2, top, w + 4, 1, bark[5 - dim_by])
+    DO WHILE y < PANO_H - 6
+        ' behind the owl the lower boards lie in the shade
+        DIM low AS INTEGER = MIN([2, dim_by + IIF(y > 92 ANDALSO x0 < 290, 2, 0)])
+        TK.BAR(x0 + 4, y, w - 8, 15, night[0])
+        DIM x AS INTEGER = x0 + 5
+        DIM k AS INTEGER = 0
+        DO WHILE x < x0 + w - 11
+            DIM g AS DOUBLE = TK.GRAIN(k + r * 31, salt, 6)
+            IF g > 0.8 THEN
+                DIM ramp AS ARRAY = [glow, fungus, violet][(k + r) MOD 3]
+                TK.BAR(x, y + 5, 7, 10, stone[MAX([1, 3 - low])])
+                TK.BAR(x + 1, y + 6, 5, 8, ramp[MAX([0, 2 - low])])
+                TK.BAR(x + 2, y + 8, 3, 3, ramp[4 - low])
+                TK.DOT(x + 3, y + 9, ramp[5 - low])
+                TK.BAR(x + 1, y + 4, 5, 1, bark[4])
+                x = x + 8
+            ELSEIF g > 0.05 THEN
+                DIM wide AS INTEGER = 2 + INT(TK.GRAIN(k, salt + r, 4) * 3)
+                DIM tall AS INTEGER = 9 + INT(TK.GRAIN(k, salt + r, 5) * 5)
+                DIM hue AS ARRAY = [red, blue, moss, violet, bark, blue, violet][INT(g * 8.7)]
+                TK.BAR(x, y + 15 - tall, wide, tall, hue[MAX([0, 2 - low])])
+                TK.BAR(x, y + 15 - tall, 1, tall, hue[MAX([1, 3 - low])])
+                TK.BAR(x, y + 17 - tall, wide, 1, violet[MAX([1, 3 - low])])
+                x = x + wide
+            ELSE
+                x = x + 6
+            ENDIF
+            k = k + 1
+        LOOP
+        TK.BAR(x0 + 3, y + 15, w - 6, 3, bark[3 - low])
+        TK.BAR(x0 + 3, y + 15, w - 6, 1, bark[4 - low])
+        y = y + 19
+        r = r + 1
+    LOOP
+    TK.BAR(x0, top + 5, 4, PANO_H - top, bark[3 - dim_by])
+    TK.BAR(x0, top + 5, 1, PANO_H - top, bark[5 - dim_by])
+    TK.BAR(x0 + w - 4, top + 5, 4, PANO_H - top, bark[MAX([0, 2 - dim_by])])
+ENDSUB
+
+EXPORT SUB SHELVES()
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    DIM k AS INTEGER
+    TK.START(40, 10)
+    TK.BAR(0, 0, PANO_W, PANO_H, night[1])
+    ' the far wall in the haze of the moon
+    FOR k = 0 TO 11
+        Bookstand(k * 56 - 14, 10 + (k * 13) MOD 22, 54, 2, k + 40)
+    NEXT k
+    ' the window and its light
+    TK.OVAL(372, 66, 66, 62, bark[1])
+    TK.OVAL(371, 65, 63, 59, bark[4])
+    TK.OVAL(372, 66, 59, 55, bark[0])
+    TK.OVAL(372, 66, 57, 53, blue[1])
+    TK.OVAL(372, 66, 48, 45, blue[2])
+    TK.OVAL(378, 60, 32, 32, violet[3])
+    TK.OVAL(378, 60, 29, 29, violet[5])
+    TK.OVAL(368, 50, 6, 5, violet[4])
+    TK.OVAL(388, 66, 8, 6.4, violet[4])
+    TK.OVAL(370, 72, 4, 3.4, violet[4])
+    TK.OVAL(390, 47, 3, 2.4, violet[4])
+    FOR k = 0 TO 13
+        TK.DOT(322 + INT(TK.GRAIN(k, 1, 9) * 100), 20 + INT(TK.GRAIN(k, 2, 9) * 60), violet[5])
+    NEXT k
+    ' crowns of the wood in the lower part of the window
+    FOR x = 316 TO 428
+        DIM crown AS DOUBLE = 98 + 4 * SIN(x * 0.19) + 3 * SIN(x * 0.43)
+        FOR y = crown TO 118
+            IF ((x - 372) / 57) ^ 2 + ((y - 66) / 53) ^ 2 < 1 THEN TK.DOT(x, y, moss[IIF(y < crown + 2, 3, 1)])
+        NEXT y
+    NEXT x
+    TK.BAR(370, 11, 4, 110, bark[3])
+    TK.BAR(315, 64, 114, 4, bark[3])
+    TK.BAR(370, 11, 1, 110, bark[5])
+    TK.BAR(315, 64, 114, 1, bark[5])
+    ' the near cases, in steps up to the window
+    Bookstand(-8, -6, 76, 0, 3)
+    Bookstand(74, 20, 66, 0, 5)
+    Bookstand(146, 44, 60, 0, 7)
+    Bookstand(212, 70, 56, 0, 11)
+    Bookstand(472, 58, 58, 0, 13)
+    Bookstand(536, 28, 62, 0, 17)
+    Bookstand(604, -4, 60, 0, 19)
+    ' the banister between them
+    TK.BAR(268, 118, 206, 4, bark[4])
+    TK.BAR(268, 118, 206, 1, bark[5])
+    TK.BAR(268, 122, 206, 38, bark[1])
+    FOR k = 0 TO 16
+        TK.BLOCK(272 + k * 12, 123, 5, 34, bark, 3)
+    NEXT k
+    ' ladders that lean on the shelves
+    FOR EACH k IN [136, 530]
+        TK.BEAM(k, 34, k + 12, 159, 3, bark, 5)
+        TK.BEAM(k + 14, 34, k + 26, 159, 3, bark, 4)
+        FOR y = 40 TO 154 STEP 9
+            TK.BAR(k + 2 + INT((y - 34) * 0.096), y, 13, 2, bark[5])
+        NEXT y
+    NEXT
+    ' jars on threads from the ceiling
+    FOR k = 0 TO 8
+        x = [96, 170, 232, 288, 306, 440, 456, 500, 580][k]
+        y = [8, 26, 40, 60, 24, 40, 74, 34, 12][k]
+        TK.BAR(x + 3, 0, 1, y, bark[4])
+        DIM ramp AS ARRAY = [glow, fungus, violet][k MOD 3]
+        TK.BAR(x, y, 8, 2, bark[5])
+        TK.BAR(x - 1, y + 2, 10, 10, stone[3])
+        TK.BAR(x, y + 3, 8, 8, ramp[2])
+        TK.BAR(x + 2, y + 5, 4, 4, ramp[4])
+        TK.BAR(x + 3, y + 6, 2, 2, ramp[5])
+    NEXT k
+    ' the foot of the shelves: a step in the shade
+    TK.BAR(0, 154, PANO_W, 6, bark[2])
+    TK.BAR(0, 154, PANO_W, 1, bark[5])
+    TK.BAR(0, 158, PANO_W, 2, bark[0])
+ENDSUB

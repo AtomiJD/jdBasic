@@ -39,9 +39,14 @@ DIM layer_names AS ARRAY = Words("ground detail things shade solid above roof")
 DIM wanted AS MAP = {"map_vale": {"person": Words("mayor keeper_out baker miller granny kid farmer cat_lady"), "door": Words("door_loft door_office door_shop door_bakery door_mill"), _
     "area": Words("area_square area_mill area_wood area_pond area_field area_scarecrow area_nest"), "grey": Words("grey_meadow grey_mill"), "animal": Words("chick1 chick2 chick3 chick4 chick5 cat"), "prop": Words("scarecrow millwheel")}, _
     "map_rooms": {"spot": Words("in_loft in_office in_shop in_bakery in_mill in_cellar1 in_cellar2 in_cellar3 slot1 slot2 slot3 slot4 slot5 slot6 slot7 slot8"), "door": Words("out_loft out_office out_shop out_bakery out_mill"), "start": ["start"], _
-    "person": Words("moehrchen keeper hasi"), "push": Words("push1 push2 push3"), "plate": Words("plate1 plate2 plate3"), "area": ["area_king"]}}
-DIM kinds AS MAP = {"person": Words("mayor keeper baker miller granny kid farmer cat_lady vally moehrchen hasi"), "animal": Words("chick cat butterfly bird frog"), "foe": Words("blobb dustbunny greycarrot papermoth king"), _
-    "prop": Words("chest millwheel windsail scarecrow bell tile_first well_bucket sign_shop smoke_chimney scale"), "sound": Words("wind brook birds crickets mill clock fire")}
+    "person": Words("moehrchen keeper hasi"), "push": Words("push1 push2 push3"), "plate": Words("plate1 plate2 plate3"), "area": ["area_king"]}, _
+    "map_wood": {"start": ["start"], "spot": Words("edge fork pool glade brook frogs hollow market maze owl_tree stones lamp shark"), "door": Words("door_post door_unke door_shop door_library out_vale"), "person": Words("flunker glimmer quabbel prickle frog_a frog_b"), _
+    "area": Words("area_edge area_fork area_owl area_shark"), "search": Words("letter1 letter2 letter3 letter4 letter5 soup1 soup2 soup3 stone_a stone_b"), "foe": ["fogshark"], "swap": Words("lamp_cloth lamp_picture")}, _
+    "map_hollow": {"start": ["start"], "spot": Words("in_post in_unke in_shop in_library1 in_library2 in_library3 back_library1 back_library2 desk nest goods1 goods2 goods3 goods4 goods5 goods6 goods7 goods8"), "door": Words("out_post out_unke out_shop out_library up_library2 down_library1 up_library3 down_library2"), _
+    "person": Words("puschel unke badger owl"), "search": ["pot"], "area": ["area_nest"]}}
+DIM kinds AS MAP = {"person": Words("mayor keeper baker miller granny kid farmer cat_lady vally moehrchen hasi glimmer flunker unke puschel quabbel prickle badger owl frog_a frog_b"), "animal": Words("chick cat butterfly bird frog moth snail bat dormouse deer"), _
+    "foe": Words("blobb dustbunny greycarrot papermoth king wisp morel owlet bramble fogshark"), _
+    "prop": Words("chest millwheel windsail scarecrow bell tile_first well_bucket sign_shop smoke_chimney scale glowcap bouncecap lantern"), "sound": Words("wind brook birds crickets mill clock fire")}
 DIM needs AS MAP = {"person": ["id"], "animal": ["id", "roam"], "foe": ["id", "level", "roam"], "chest": ["item", "count", "coins"], "door": ["map", "to", "face"], "sign": ["text"], "search": ["text"], "light": ["color", "size", "flicker", "night"], "sound": ["id", "size"], _
     "area": ["id"], "grey": ["id"], "prop": ["id"], "push": ["id", "tile"], "plate": ["id"], "swap": ["layer", "cols", "tiles"]}
 DIM items AS MAP = ReadJson("data_items")
@@ -50,7 +55,8 @@ DIM texts AS MAP = ReadJson("text_en")
 
 ' ---- the sets ----
 
-DIM set_names AS ARRAY = ["set_vale", "set_rooms", "set_menu", "set_wood"]
+DIM story_maps AS ARRAY = ["map_vale", "map_rooms", "map_wood", "map_hollow"]
+DIM set_names AS ARRAY = ["set_vale", "set_rooms", "set_menu", "set_wood", "set_hollow"]
 DIM set$ AS STRING
 FOR EACH set$ IN set_names
     DIM size AS ARRAY = IMAGE.SIZE(HOME_DIR$ + set$ + ".png")
@@ -84,7 +90,8 @@ Tell("the frames of the menu", FILTER(LAMBDA USE(menu_groups) g$ -> FIND_IN_ARRA
 DIM maps AS MAP = {}
 DIM walls_of AS MAP = {}
 DIM form$ AS STRING
-DIM map_sizes AS MAP = {"map_vale": [96, 72], "map_rooms": [80, 48], "map_fight_vale": [40, 23], "map_fight_cellar": [40, 23], "map_wood_sample": [48, 32]}
+DIM map_sizes AS MAP = {"map_vale": [96, 72], "map_rooms": [80, 48], "map_fight_vale": [40, 23], "map_fight_cellar": [40, 23], "map_wood_sample": [48, 32], _
+    "map_wood": [112, 80], "map_hollow": [80, 48], "map_fight_wood": [40, 23], "map_fight_owl": [40, 23]}
 FOR EACH form$ IN MAP.KEYS(map_sizes)
     DIM m AS MAP = ReadJson(form$)
     maps{form$} = m
@@ -158,7 +165,7 @@ FOR EACH form$ IN MAP.KEYS(maps)
     NEXT
     Tell(form$ + ": objects with a name of their own inside the map", bad)
 NEXT
-FOR EACH form$ IN ["map_vale", "map_rooms"]
+FOR EACH form$ IN story_maps
     DIM missing AS ARRAY = []
     DIM kind$ AS STRING
     DIM name$ AS STRING
@@ -312,7 +319,7 @@ Tell("every floor of the rooms has a step sound", silent)
 
 ' ---- the battle grounds ----
 
-FOR EACH form$ IN ["map_fight_vale", "map_fight_cellar"]
+FOR EACH form$ IN ["map_fight_vale", "map_fight_cellar", "map_fight_wood", "map_fight_owl"]
     DIM stands AS ARRAY = []
     DIM r AS INTEGER
     FOR EACH layer IN maps{form$}{"layers"}
@@ -384,28 +391,38 @@ SUB Arrive(form$, o)
 ENDSUB
 
 Arrive("map_rooms", by_name{"map_rooms"}{"start"})
+Arrive("map_wood", by_name{"map_wood"}{"start"})
 DIM used AS MAP = {}
 DIM more AS BOOLEAN = TRUE
 DO WHILE more
     more = FALSE
-    FOR EACH form$ IN ["map_rooms", "map_vale"]
+    FOR EACH form$ IN story_maps
         FOR EACH o IN maps{form$}{"objects"}
-            IF o{"props"}{"type"} = "door" ANDALSO NOT MAP.EXISTS(used, o{"name"}) THEN
+            DIM own_key$ AS STRING = form$ + "/" + o{"name"}
+            IF o{"props"}{"type"} = "door" ANDALSO NOT MAP.EXISTS(used, own_key$) THEN
                 IF NearestTo(form$, o) <= 20 THEN
-                    used{o{"name"}} = 1
+                    used{own_key$} = 1
                     more = TRUE
                     Arrive(o{"props"}{"map"}, by_name{o{"props"}{"map"}}{o{"props"}{"to"}})
+                ENDIF
+            ENDIF
+            ' a cap that bounces leads to the place it names
+            IF (o{"props"}{"id"} ?? "") = "bouncecap" ANDALSO NOT MAP.EXISTS(used, own_key$) THEN
+                IF NearestTo(form$, o) <= 8 ANDALSO MAP.EXISTS(by_name{form$}, o{"props"}{"to"} ?? "") THEN
+                    used{own_key$} = 1
+                    more = TRUE
+                    Arrive(form$, by_name{form$}{o{"props"}{"to"}})
                 ENDIF
             ENDIF
         NEXT
     NEXT
 LOOP
 DIM limits AS MAP = {"person": 34, "door": 20, "chest": 28, "sign": 20, "search": 20, "dig": 20, "animal": 30, "foe": 12, "spot": 12, "push": 20, "plate": 12, "area": 12, "grey": 12, "start": 12}
-FOR EACH form$ IN ["map_vale", "map_rooms"]
+FOR EACH form$ IN story_maps
     DIM away AS ARRAY = []
     DIM closed_in AS ARRAY = []
     FOR EACH o IN maps{form$}{"objects"}
-        IF MAP.EXISTS(limits, o{"props"}{"type"}) ANDALSO LEFT$(o{"name"}, 4) <> "slot" ANDALSO (o{"props"}{"flies"} ?? 0) = 0 THEN
+        IF MAP.EXISTS(limits, o{"props"}{"type"}) ANDALSO LEFT$(o{"name"}, 4) <> "slot" ANDALSO LEFT$(o{"name"}, 5) <> "goods" ANDALSO (o{"props"}{"flies"} ?? 0) = 0 ANDALSO (o{"props"}{"far"} ?? 0) = 0 THEN
             DIM far AS DOUBLE = NearestTo(form$, o)
             IF far > limits{o{"props"}{"type"}} THEN PUSH(away, o{"name"} + " " + STR$(INT(MIN([far, 999]))))
             IF FIND_IN_ARRAY(["person", "foe", "animal", "chest"], o{"props"}{"type"}) >= 0 ANDALSO (o{"props"}{"flies"} ?? 0) = 0 THEN
@@ -417,7 +434,7 @@ FOR EACH form$ IN ["map_vale", "map_rooms"]
     Tell(form$ + ": nobody stands in a wall", closed_in)
 NEXT
 DIM on_door AS ARRAY = []
-FOR EACH form$ IN ["map_vale", "map_rooms"]
+FOR EACH form$ IN story_maps
     FOR EACH o IN maps{form$}{"objects"}
         IF o{"props"}{"type"} = "door" THEN
             DIM goal AS MAP = by_name{o{"props"}{"map"}}{o{"props"}{"to"}}
@@ -471,7 +488,155 @@ NEXT n
 Tell("every crate can be pushed to its plate", stay)
 ' ---- the wood ----
 
-DIM wood_maps AS ARRAY = ["map_wood_sample"]
+' Places where somebody arrives or leaves: no foe may reach them by roaming.
+DIM ways_in AS MAP = {}
+FOR EACH form$ IN story_maps
+    ways_in{form$} = []
+NEXT
+SUB WayIn(form$, name$)
+    DIM q AS MAP = by_name{form$}{name$}
+    PUSH(ways_in{form$}, [q{"x"} + q{"w"} / 2, q{"y"} + q{"h"} / 2, name$])
+ENDSUB
+FOR EACH form$ IN ["map_wood", "map_hollow"]
+    FOR EACH o IN maps{form$}{"objects"}
+        IF o{"props"}{"type"} = "start" ORELSE o{"props"}{"type"} = "door" THEN WayIn(form$, o{"name"})
+        IF o{"props"}{"type"} = "door" THEN WayIn(o{"props"}{"map"}, o{"props"}{"to"})
+        IF (o{"props"}{"id"} ?? "") = "bouncecap" THEN
+            WayIn(form$, o{"name"})
+            WayIn(form$, o{"props"}{"to"})
+        ENDIF
+    NEXT
+NEXT
+FOR EACH form$ IN ["map_wood", "map_hollow"]
+    DIM waits AS ARRAY = []
+    FOR EACH o IN OfKind(form$, "foe")
+        ' one who sleeps only wakes for those who run past
+        DIM apart_px AS INTEGER = IIF((o{"props"}{"sleep"} ?? 0) = 1, 48, o{"props"}{"roam"} + 60)
+        DIM place AS ARRAY
+        FOR EACH place IN ways_in{form$}
+            IF SQR((o{"x"} - place[0]) ^ 2 + (o{"y"} - place[1]) ^ 2) < apart_px THEN PUSH(waits, o{"name"} + " at " + place[2])
+        NEXT
+    NEXT
+    Tell(form$ + ": no foe on a way in", waits)
+    DIM caps AS ARRAY = FILTER(LAMBDA q -> (q{"props"}{"id"} ?? "") = "bouncecap", maps{form$}{"objects"})
+    Tell(form$ + ": every bounce cap names a landing place on free ground", SELECT(LAMBDA q -> q{"name"}, FILTER(LAMBDA USE(form$, by_name, walls_of) q -> NOT MAP.EXISTS(by_name{form$}, q{"props"}{"to"} ?? "") ORELSE walls_of{form$}[INT((q{"y"} - 1) / 16)][INT(q{"x"} / 16)] > 0, caps)))
+NEXT
+Tell("map_wood: every picture that a rule shows fits its place", SELECT(LAMBDA q -> q{"name"}, FILTER(LAMBDA q -> LEN(SPLIT(q{"props"}{"tiles"}, " ")) <> q{"w"} / 16 * q{"h"} / 16 ORELSE q{"props"}{"cols"} <> q{"w"} / 16, OfKind("map_wood", "swap"))))
+' A find that is its own picture vanishes when it is taken: a swap at its place
+' shows it, and no tile below shows it as well.
+DIM lost_finds AS ARRAY = []
+DIM find_name$ AS STRING
+FOR EACH find_name$ IN Words("letter1 letter2 letter3 letter4 letter5 soup1 soup2 soup3")
+    DIM find_at AS MAP = by_name{"map_wood"}{find_name$}
+    DIM shown AS ARRAY = FILTER(LAMBDA USE(find_name$, find_at) q -> q{"props"}{"when"} = "!taken.map_wood/" + find_name$ ANDALSO q{"x"} = find_at{"x"} ANDALSO q{"y"} = find_at{"y"}, OfKind("map_wood", "swap"))
+    IF LEN(shown) <> 1 THEN
+        PUSH(lost_finds, find_name$)
+    ELSE
+        DIM its_tile AS INTEGER = VAL(shown[0]{"props"}{"tiles"})
+        DIM below AS MAP
+        FOR EACH below IN maps{"map_wood"}{"layers"}
+            IF below{"data"}[INT(find_at{"y"} / 16)][INT(find_at{"x"} / 16)] = its_tile THEN PUSH(lost_finds, find_name$ + " also in " + below{"name"})
+        NEXT
+    ENDIF
+NEXT
+Tell("map_wood: letters and soup mushrooms vanish when they are taken", lost_finds)
+DIM no_find AS ARRAY = FILTER(LAMBDA USE(by_name) q -> LEFT$(q{"props"}{"when"}, 16) = "!taken.map_wood/" ANDALSO NOT MAP.EXISTS(by_name{"map_wood"}, MID$(q{"props"}{"when"}, 16)), OfKind("map_wood", "swap"))
+no_find = APPEND(no_find, FILTER(LAMBDA USE(by_name) q -> LEFT$(q{"props"}{"when"}, 16) = "!taken.map_wood/" ANDALSO (by_name{"map_wood"}{MID$(q{"props"}{"when"}, 16)} ?? q){"x"} <> q{"x"}, OfKind("map_wood", "swap")))
+Tell("map_wood: every picture of a find lies at its find", SELECT(LAMBDA q -> q{"name"}, no_find))
+Tell("two pairs of bounce caps and the way home", IIF(LEN(FILTER(LAMBDA q -> (q{"props"}{"id"} ?? "") = "bouncecap", maps{"map_wood"}{"objects"})) = 5, [], ["map_wood"]))
+
+' ---- each place for itself ----
+
+' The cells reached on foot from one object and, with caps, over the bounce
+' caps, but through no door. The cap named skip$ is left out.
+FUNC Alone(form$, from$, caps AS BOOLEAN, skip$) AS ARRAY
+    DIM kept AS ARRAY = reached{form$}
+    reached{form$} = ZEROS([LEN(walls_of{form$}), LEN(walls_of{form$}[0])])
+    Arrive(form$, by_name{form$}{from$})
+    DIM jumped AS MAP = {}
+    DIM again AS BOOLEAN = caps
+    DIM q AS MAP
+    DO WHILE again
+        again = FALSE
+        FOR EACH q IN maps{form$}{"objects"}
+            IF (q{"props"}{"id"} ?? "") = "bouncecap" ANDALSO q{"name"} <> skip$ ANDALSO NOT MAP.EXISTS(jumped, q{"name"}) THEN
+                IF NearestTo(form$, q) <= 8 THEN
+                    jumped{q{"name"}} = 1
+                    again = TRUE
+                    Arrive(form$, by_name{form$}{q{"props"}{"to"}})
+                ENDIF
+            ENDIF
+        NEXT
+    LOOP
+    DIM answer AS ARRAY = reached{form$}
+    reached{form$} = kept
+    RETURN answer
+ENDFUNC
+
+' Whether an object is touched by the cells of such a walk.
+FUNC Touched(form$, cells, name$) AS BOOLEAN
+    DIM kept AS ARRAY = reached{form$}
+    reached{form$} = cells
+    DIM near AS BOOLEAN = NearestTo(form$, by_name{form$}{name$}) <= 20
+    reached{form$} = kept
+    RETURN near
+ENDFUNC
+
+DIM rooms_of AS MAP = {"in_post": Words("out_post"), "in_unke": Words("out_unke"), "in_shop": Words("out_shop"), "in_library1": Words("out_library up_library2"), "in_library2": Words("down_library1 up_library3"), "in_library3": Words("down_library2")}
+DIM leaks AS ARRAY = []
+DIM room$ AS STRING
+DIM a_door AS MAP
+FOR EACH room$ IN MAP.KEYS(rooms_of)
+    DIM room_cells AS ARRAY = Alone("map_hollow", room$, FALSE, "")
+    FOR EACH a_door IN OfKind("map_hollow", "door")
+        DIM is_own AS BOOLEAN = FIND_IN_ARRAY(rooms_of{room$}, a_door{"name"}) >= 0
+        IF Touched("map_hollow", room_cells, a_door{"name"}) <> is_own THEN PUSH(leaks, room$ + IIF(is_own, " misses ", " reaches ") + a_door{"name"})
+    NEXT
+NEXT
+Tell("map_hollow: a walk from a room reaches its own doors only", leaks)
+
+DIM owl_ways AS ARRAY = []
+IF NOT Touched("map_wood", Alone("map_wood", "start", TRUE, ""), "owl_tree") THEN PUSH(owl_ways, "not reached from start")
+IF NOT Touched("map_wood", Alone("map_wood", "land_brook_n", FALSE, ""), "cap_owl_w") THEN PUSH(owl_ways, "cap_owl_w not reached from the north bank")
+IF Touched("map_wood", Alone("map_wood", "start", TRUE, "cap_owl_w"), "owl_tree") THEN PUSH(owl_ways, "reached without cap_owl_w")
+Tell("map_wood: the owl's tree is reached by cap_owl_w and no other way", owl_ways)
+
+' Finds of the maze lie off the way: the way to the cap stays open when their
+' passage of 2 x 2 cells is shut.
+DIM on_way AS ARRAY = []
+DIM in_maze$ AS STRING
+FOR EACH in_maze$ IN Words("letter3 chest4 chest5")
+    DIM hidden AS MAP = by_name{"map_wood"}{in_maze$}
+    DIM whole AS ARRAY = walls_of{"map_wood"}
+    DIM shut AS ARRAY = whole + 0
+    DIM shut_c AS INTEGER = 4 + INT((INT(hidden{"x"} / 16) - 4) / 2) * 2
+    DIM shut_r AS INTEGER = 3 + INT((INT(hidden{"y"} / 16) - 3) / 2) * 2
+    shut[shut_r][shut_c] = 1
+    shut[shut_r][shut_c + 1] = 1
+    shut[shut_r + 1][shut_c] = 1
+    shut[shut_r + 1][shut_c + 1] = 1
+    IF NOT Touched("map_wood", Alone("map_wood", "maze", FALSE, ""), in_maze$) THEN PUSH(on_way, in_maze$ + " not reached")
+    walls_of{"map_wood"} = shut
+    IF NOT Touched("map_wood", Alone("map_wood", "maze", FALSE, ""), "cap_owl_w") THEN PUSH(on_way, in_maze$ + " is on the way")
+    walls_of{"map_wood"} = whole
+NEXT
+Tell("map_wood: letter and chests of the maze lie in dead ends", on_way)
+
+' Passages of the maze are two cells wide: each free pair of columns and rows
+' of its grid is free as a whole.
+DIM narrow AS ARRAY = []
+DIM unit_r AS INTEGER
+DIM unit_c AS INTEGER
+FOR unit_r = 0 TO 8
+    FOR unit_c = 0 TO 16
+        DIM w4 AS ARRAY = walls_of{"map_wood"}
+        DIM shut_n AS INTEGER = SUM(IIF([w4[3 + unit_r * 2][4 + unit_c * 2], w4[3 + unit_r * 2][5 + unit_c * 2], w4[4 + unit_r * 2][4 + unit_c * 2], w4[4 + unit_r * 2][5 + unit_c * 2]] > 0, 1, 0))
+        IF shut_n > 0 ANDALSO shut_n < 4 THEN PUSH(narrow, STR$(4 + unit_c * 2) + "," + STR$(3 + unit_r * 2))
+    NEXT unit_c
+NEXT unit_r
+Tell("map_wood: passages of the maze are two cells wide", narrow)
+
+DIM wood_maps AS ARRAY = ["map_wood_sample", "map_wood"]
 DIM light_colors AS ARRAY = MAP.KEYS(ReadJson("data_world"){"lights"})
 FOR EACH form$ IN wood_maps
     DIM wood AS MAP = maps{form$}
@@ -512,7 +677,7 @@ FOR EACH form$ IN wood_maps
         NEXT cc
     NEXT rr
     Tell(form$ + ": no crown over a way that cannot fade", stuck)
-    Arrive(form$, by_name{form$}{"start"})
+    IF form$ = "map_wood_sample" THEN Arrive(form$, by_name{form$}{"start"})
     DIM apart AS ARRAY = []
     DIM poor AS ARRAY = []
     DIM lamps AS ARRAY = []
@@ -521,7 +686,7 @@ FOR EACH form$ IN wood_maps
         FOR EACH name$ IN needs{about{"type"}} ?? []
             IF NOT MAP.EXISTS(about, name$) THEN PUSH(poor, o{"name"} + " has no " + name$)
         NEXT
-        IF MAP.EXISTS(limits, about{"type"}) THEN
+        IF MAP.EXISTS(limits, about{"type"}) ANDALSO (about{"flies"} ?? 0) = 0 ANDALSO (about{"far"} ?? 0) = 0 THEN
             IF NearestTo(form$, o) > limits{about{"type"}} THEN PUSH(apart, o{"name"})
         ENDIF
         IF about{"type"} = "light" THEN

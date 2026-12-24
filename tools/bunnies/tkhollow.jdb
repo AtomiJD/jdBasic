@@ -1,0 +1,443 @@
+' The inside of the homes of Whisper Wood: floors, walls with their fronts,
+' carpets, windows to the night, stairs and lamps.
+OPTION "EXPLICIT"
+IMPORT TK
+EXPORT MODULE TKHOLLOW
+
+DIM moss AS ARRAY = TK.TONES("moss")
+DIM bark AS ARRAY = TK.TONES("bark")
+DIM night AS ARRAY = TK.TONES("night")
+DIM violet AS ARRAY = TK.TONES("violet")
+DIM glow AS ARRAY = TK.TONES("glow")
+DIM fungus AS ARRAY = TK.TONES("fungus")
+DIM blue AS ARRAY = TK.TONES("blue")
+DIM gold AS ARRAY = TK.TONES("gold")
+DIM stone AS ARRAY = TK.TONES("stone")
+DIM wood AS ARRAY = TK.TONES("wood")
+DIM cream AS ARRAY = TK.TONES("cream")
+DIM plaster AS ARRAY = TK.TONES("plaster")
+DIM ash AS ARRAY = TK.TONES("ash")
+DIM red AS ARRAY = TK.TONES("red")
+DIM dirt AS ARRAY = TK.TONES("dirt")
+DIM mustard AS ARRAY = TK.TONES("mustard")
+DIM slate AS ARRAY = [night[0], night[3], night[4], night[5], bark[5], violet[5]]
+DIM old_wood AS ARRAY = [night[0], bark[1], wood[0], wood[1], wood[2], wood[3]]
+' the flesh of a mushroom, shadow to light
+DIM flesh AS ARRAY = [bark[2], bark[4], plaster[1], plaster[2], plaster[3], plaster[4]]
+
+' a to e moss, r to x bark, v y Y violet, h i j glow, p P fungus, n night, c C
+' cream, o O gold, k K stone, l L blue, z R red, m M mustard, b B wood.
+EXPORT FUNC INKS() AS MAP
+    RETURN {"a": moss[1], "d": moss[4], "e": moss[5], "g": glow[2], "r": bark[1], "s": bark[2], "t": bark[3], "u": bark[4], "x": bark[5], "v": violet[1], "w": violet[2], "y": violet[3], "Y": violet[4], "h": glow[3], "i": glow[4], "j": glow[5], _
+        "f": fungus[2], "p": fungus[3], "P": fungus[4], "n": night[0], "N": night[3], "c": cream[4], "C": cream[2], "o": gold[3], "O": gold[2], "k": stone[3], "K": stone[1], "q": stone[4], "l": blue[3], "L": blue[1], "z": red[3], "R": red[2], "m": mustard[3], "M": mustard[1], "b": wood[3], "B": wood[1], "E": moss[3], "A": ash[3]}
+ENDFUNC
+DIM ink AS MAP = INKS()
+
+SUB Moving(name$, block$, frames, fps)
+    TK.GIVE(frames[0])
+    TK.STAMP(name$, block$, DROP(1, frames), fps)
+ENDSUB
+
+' ---- floors ----
+
+' Boards that have grown instead of being cut: their joints run in waves.
+SUB GrownBoards(ramp, level, kind)
+    TK.START(1, 1)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    FOR y = 0 TO 15
+        FOR x = 0 TO 15
+            DIM line_y AS INTEGER = (y + ROUND(1.2 * SIN(x * 0.3927))) MOD 8
+            IF line_y < 0 THEN line_y = line_y + 8
+            DIM t AS INTEGER = level
+            IF line_y = 0 THEN t = level + 1
+            IF line_y = 7 THEN t = level - 2
+            IF line_y = 3 ANDALSO TK.GRAIN(INT(x / 5), INT(y / 8) + kind * 2, 3) > 0.45 THEN t = level - 1
+            IF line_y = 5 ANDALSO TK.GRAIN(INT((x + 2) / 4), INT(y / 8) + kind * 2, 4) > 0.6 THEN t = level - 1
+            TK.DOT(x, y, ramp[CLAMP(t, 0, 5)])
+        NEXT x
+    NEXT y
+    IF kind = 1 THEN TK.LETTERS(5, 2, [".ss.", "snns", ".ss."], {"s": ramp[MAX([0, level - 1])], "n": ramp[MAX([0, level - 2])]})
+    IF kind = 2 THEN TK.LETTERS(9, 10, ["ss..", "s.ss", ".ss."], {"s": ramp[MAX([0, level - 1])]})
+    IF kind = 3 THEN TK.LETTERS(3, 9, ["..d", "d.d", ".dc"], {"d": moss[3], "c": moss[2]})
+ENDSUB
+
+' The flesh of the great mushroom: soft ribs that run to the back.
+SUB CapFloor(kind)
+    TK.START(1, 1)
+    TK.BAR(0, 0, 16, 16, flesh[3])
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    FOR x = 1 TO 15 STEP 4
+        FOR y = 0 TO 15
+            IF TK.GRAIN(x, INT(y / 4), kind + 3) > 0.2 THEN TK.DOT(x, y, flesh[2])
+            IF TK.GRAIN(x, INT(y / 5), kind + 7) > 0.55 THEN TK.DOT(x + 1, y, flesh[4])
+        NEXT y
+    NEXT x
+    IF kind = 1 THEN TK.LETTERS(6, 6, [".aa.", "abba", ".aa."], {"a": flesh[2], "b": flesh[1]})
+    IF kind = 2 THEN TK.LETTERS(3, 9, ["b..", ".b.", ".bb"], {"b": flesh[4]})
+ENDSUB
+
+' Trodden earth with flat stones in it.
+SUB BurrowFloor(kind)
+    TK.START(1, 1)
+    TK.BAR(0, 0, 16, 16, bark[1])
+    DIM k AS INTEGER
+    DIM places AS ARRAY = [[[0, 0, 9, 7], [10, 1, 6, 6], [1, 8, 6, 7], [8, 8, 8, 7]], [[0, 0, 7, 7], [8, 0, 8, 8], [0, 8, 10, 7], [11, 9, 5, 6]], [[1, 0, 14, 7], [0, 8, 7, 7], [8, 9, 7, 6]]][kind MOD 3]
+    FOR k = 0 TO LEN(places) - 1
+        TK.BLOCK(places[k][0], places[k][1], places[k][2] - 1, places[k][3], slate, 2)
+        TK.DOT(places[k][0], places[k][1], bark[1])
+        TK.DOT(places[k][0] + places[k][2] - 2, places[k][1] + places[k][3] - 1, bark[1])
+        IF TK.GRAIN(k, kind, 5) > 0.5 THEN TK.BAR(places[k][0] + 2, places[k][1] + 3, 3, 1, slate[1])
+    NEXT k
+    IF kind = 3 THEN TK.LETTERS(6, 6, [".d.", "dEd", ".E."], ink)
+ENDSUB
+
+SUB Floors()
+    DIM k AS INTEGER
+    DIM j AS INTEGER
+    DIM n AS INTEGER
+    DIM first AS INTEGER = TK.NEXTTILE()
+    DIM names AS ARRAY = ["Grown boards", "Dark boards", "Grey boards"]
+    DIM ramps AS ARRAY = [old_wood, bark, night]
+    FOR j = 0 TO 2
+        DIM at_tile AS INTEGER = TK.NEXTTILE()
+        FOR k = 0 TO 3
+            GrownBoards(ramps[j], [3, 3, 4][j], k)
+            n = TK.ADD(TK.PIXELS())
+        NEXT k
+        TK.MIX(names[j], at_tile + IOTA(4, 0), [8, 3, 3, 1])
+    NEXT j
+    TK.GROUP("Wood floors", first)
+    first = TK.NEXTTILE()
+    FOR k = 0 TO 2
+        CapFloor(k)
+        n = TK.ADD(TK.PIXELS())
+    NEXT k
+    TK.MIX("Cap floor", first + IOTA(3, 0), [6, 2, 2])
+    at_tile = TK.NEXTTILE()
+    FOR k = 0 TO 3
+        BurrowFloor(k)
+        n = TK.ADD(TK.PIXELS())
+    NEXT k
+    TK.MIX("Burrow slabs", at_tile + IOTA(4, 0), [4, 4, 3, 1])
+    TK.GROUP("Stone floors", first)
+ENDSUB
+
+' ---- terrains ----
+
+FUNC Plain(c) AS ARRAY
+    TK.START(1, 1)
+    TK.BAR(0, 0, 16, 16, c)
+    RETURN TK.PIXELS()
+ENDFUNC
+
+FUNC Woven(ramp, motif, looks) AS ARRAY
+    TK.START(1, 1)
+    DIM y AS INTEGER
+    FOR y = 0 TO 15
+        TK.BAR(0, y, 16, 1, ramp[IIF(y MOD 2 = 0, 2, 1)])
+    NEXT y
+    TK.WRAPPED(4, 4, motif, looks)
+    TK.WRAPPED(15, 14, [".a.", "aca", ".a."], {"a": ramp[3], "c": ramp[4]})
+    RETURN TK.PIXELS()
+ENDFUNC
+
+FUNC Grains(ground_c, spots, looks) AS ARRAY
+    TK.START(1, 1)
+    TK.BAR(0, 0, 16, 16, ground_c)
+    DIM one AS ARRAY
+    FOR EACH one IN spots
+        TK.WRAPPED(one[0], one[1], one[2], looks)
+    NEXT
+    RETURN TK.PIXELS()
+ENDFUNC
+
+SUB Terrains()
+    DIM first AS INTEGER = TK.NEXTTILE()
+    DIM n AS INTEGER
+    DIM one AS ARRAY
+    FOR EACH one IN [["Bark wall top", bark[0], bark[4], bark[1]], ["Cap wall top", violet[0], violet[3], violet[1]], ["Earth wall top", night[1], slate[3], bark[1]], ["Night wall top", night[0], night[5], night[2]]]
+        n = TK.FLAT(one[0], Plain(one[1]), {"round": 5, "wave": 0.5, "inset": 0, "edges": [night[0], one[2], one[3]], "solid": TRUE})
+    NEXT
+    n = TK.FLAT("Moss carpet", Grains(moss[3], [[2, 3, ["d.d", ".da"]], [10, 9, [".dd.", "dEEd", ".aa."]], [6, 13, ["aa"]], [12, 2, ["e.d", ".d."]]], ink), {"wave": 0.8, "inset": 1.4, "edges": [moss[1], moss[4]], "crumbs": moss[3]})
+    n = TK.FLAT("Violet runner", Woven(violet, ["..yy..", ".yYYy.", "yYpPYy", "yYPpYy", ".yYYy.", "..yy.."], ink), {"round": 3, "wave": 0, "inset": 1, "edges": [violet[0], fungus[3], fungus[1], violet[1]]})
+    n = TK.FLAT("Blue runner", Woven(blue, ["...hh.", "..hi..", ".hi...", ".hi...", "..hi..", "...hh."], ink), {"round": 3, "wave": 0, "inset": 1, "edges": [blue[0], glow[2], blue[3], blue[1]]})
+    n = TK.FLAT("Hush", Grains(night[4], [[2, 3, ["aa...a", ".aaa.."]], [9, 9, ["..aaa.", "aa...."]], [4, 12, ["dd.d"]]], {"a": night[5], "d": night[3]}), {"wave": 1, "inset": 1.6, "edges": [night[3], night[5]], "crumbs": night[5]})
+    n = TK.FLAT("Spilled soup", Grains(moss[4], [[3, 4, ["eee..", "..ee."]], [10, 11, ["EE", ".E"]], [12, 4, ["pP", ".p"]]], ink), {"wave": 0.8, "inset": 2.4, "edges": [moss[2], moss[5]], "crumbs": moss[4]})
+    n = TK.FLAT("Paper drift", Grains(cream[4], [[1, 2, ["CCCCC.", ".wCCw."]], [8, 7, ["CCCC", "..C."]], [3, 12, [".CCCC", "CC..."]], [12, 13, ["RR", "RR"]]], {"C": cream[2], "w": cream[5], "R": red[3]}), {"wave": 1.4, "inset": 2, "edges": [cream[1], cream[5]], "crumbs": cream[3]})
+    n = TK.FLAT("Shadow", Plain(night[1]), {"round": 3, "wave": 0, "inset": 0})
+    TK.GROUP("Terrain pieces", first)
+ENDSUB
+
+' ---- walls ----
+' A front is three tiles high and joins itself after four.
+
+' The shadow under the ceiling and a foot of the wall.
+SUB CeilingAndFoot(foot)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    FOR y = 0 TO 7
+        FOR x = 0 TO 63
+            IF y < 3 ORELSE (y < 6 ANDALSO (x + y) MOD 2 = 0) ORELSE (x + y * 2) MOD 4 = 0 THEN TK.DOT(x, y, TK.MOVED(TK.AT(x, y), -1))
+        NEXT x
+    NEXT y
+    TK.BAR(0, 44, 64, 4, foot[1])
+    TK.BAR(0, 44, 64, 1, foot[3])
+    TK.BAR(0, 47, 64, 1, foot[0])
+ENDSUB
+
+SUB BarkWall()
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    DIM k AS INTEGER
+    TK.START(4, 3)
+    FOR y = 0 TO 47
+        FOR x = 0 TO 63
+            DIM bend AS DOUBLE = x + 1.6 * SIN(y * 0.13) + 1.2 * SIN(x * 0.19635 + y * 0.09)
+            DIM ridge AS INTEGER = INT(bend + 640) MOD 8
+            DIM t AS DOUBLE = [3, 4, 3, 3, 2, 3, 2, 1][ridge]
+            IF TK.GRAIN(INT((bend + 640) / 8) MOD 8, INT(y / 9), 4) > 0.7 THEN t = t - 1
+            TK.DOT(x, y, old_wood[CLAMP(ROUND(t), 0, 5)])
+        NEXT x
+    NEXT y
+    FOR k = 0 TO 1
+        TK.OVAL(14 + k * 33, 20 + k * 8, 6, 4.6, old_wood[1])
+        TK.OVAL(14 + k * 33, 20 + k * 8, 4.6, 3.4, old_wood[4])
+        TK.OVAL(14 + k * 33, 20 + k * 8, 2.8, 2, old_wood[2])
+    NEXT k
+    TK.LETTERS(28, 30, [".hh.", "hijh", "gggg"], ink)
+    TK.LETTERS(33, 35, [".hh.", "ghhg"], ink)
+    TK.LETTERS(55, 12, [".pp.", "pPPp", "ffff"], ink)
+    CeilingAndFoot(bark)
+    TK.STAMP("Wall, hollow tree", REPEAT$("x", 12))
+ENDSUB
+
+SUB GillWall()
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    TK.START(4, 3)
+    FOR y = 0 TO 47
+        FOR x = 0 TO 63
+            DIM rib AS INTEGER = x MOD 8
+            DIM t AS DOUBLE = 3.4 - y * 0.012
+            IF y < 20 THEN
+                ' the gills hang down in folds
+                t = [4.6, 4, 3, 2, 1.4, 2, 3, 4][rib]
+                IF y > 15 + 3 * SIN(rib / 8 * 3.14159) THEN t = 1
+            ELSE
+                IF rib = 3 ANDALSO TK.GRAIN(INT(x / 8), INT(y / 6), 5) > 0.35 THEN t = 2.4
+                IF rib = 6 ANDALSO TK.GRAIN(INT(x / 8), INT(y / 5), 8) > 0.6 THEN t = 4.4
+            ENDIF
+            TK.DOT(x, y, flesh[CLAMP(ROUND(t), 0, 5)])
+        NEXT x
+    NEXT y
+    ' a shelf of flesh with moss that grows on it
+    TK.BAR(0, 34, 64, 2, flesh[1])
+    TK.BAR(0, 33, 64, 1, flesh[5])
+    TK.LETTERS(8, 30, ["..d.e.d", "dEdEdEd", "EaEaEaE"], ink)
+    TK.LETTERS(42, 31, [".e.d..", "dEdEdE"], ink)
+    CeilingAndFoot(violet)
+    TK.STAMP("Wall, gills", REPEAT$("x", 12))
+ENDSUB
+
+SUB BurrowWall()
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    DIM k AS INTEGER
+    TK.START(4, 3)
+    FOR y = 0 TO 47
+        FOR x = 0 TO 63
+            DIM layer_y AS DOUBLE = y + 2 * SIN(x * 0.19635) + 1.2 * SIN(x * 0.0982 + 1)
+            DIM t AS INTEGER = IIF(layer_y < 14, 3, IIF(layer_y < 29, 2, 1))
+            IF TK.GRAIN(INT(x / 2), INT(y / 2), 4) > 0.82 THEN t = t + 1
+            IF ABS(layer_y - 14) < 0.7 ORELSE ABS(layer_y - 29) < 0.7 THEN t = 0
+            TK.DOT(x, y, [bark[1], dirt[0], bark[2], dirt[1], dirt[2], dirt[3]][CLAMP(t + 1, 0, 5)])
+        NEXT x
+    NEXT y
+    FOR EACH k IN [0, 1, 2, 3, 4]
+        TK.BALL([9, 25, 40, 55, 32][k], [22, 38, 20, 36, 9][k], [5, 6, 4, 5.4, 3.4][k], [4, 4.6, 3.4, 4, 2.8][k], slate, 1, 4, 0.1)
+    NEXT
+    ' roots that come in from above
+    FOR k = 0 TO 3
+        TK.BEAM(6 + k * 17, 0, 3 + k * 17 + (k MOD 2) * 7, 13 + (k * 5) MOD 9, 2, bark, 4)
+        TK.STROKE(5 + k * 17, 7, 11 + k * 15, 15, bark[4])
+    NEXT k
+    ' an old shell in the earth
+    TK.OVAL(48, 27, 4, 3.6, cream[2])
+    TK.OVAL(48, 27, 2.6, 2.2, dirt[1])
+    TK.OVAL(48, 27, 1.4, 1.1, cream[3])
+    CeilingAndFoot(slate)
+    TK.STAMP("Wall, burrow", REPEAT$("x", 12))
+ENDSUB
+
+' One board with books and jars of sound between them, 64 wide.
+SUB Board(y, high, salt, asleep AS BOOLEAN)
+    DIM x AS INTEGER = 0
+    DIM k AS INTEGER = 0
+    TK.BAR(0, y, 64, high, night[0])
+    DO WHILE x < 63
+        DIM g AS DOUBLE = TK.GRAIN(k, salt, 6)
+        IF g > 0.78 ANDALSO x < 57 THEN
+            DIM lit AS STRING = IIF(asleep, "N", IIF(k MOD 2 = 0, "h", "p"))
+            DIM hot AS STRING = IIF(asleep, "k", IIF(k MOD 2 = 0, "i", "P"))
+            TK.LETTERS(x, y + high - 7, [".uuuu.", "KkkkkK", "k" + lit + lit + hot + lit + "k", "k" + lit + hot + hot + lit + "k", "k" + lit + lit + lit + lit + "k", "KkkkkK", ".KKKK."], ink)
+            x = x + 6
+        ELSE
+            DIM wide AS INTEGER = 2 + INT(TK.GRAIN(k, salt, 4) * 2.4)
+            DIM tall AS INTEGER = high - 1 - INT(TK.GRAIN(k, salt, 5) * 4)
+            DIM ramp AS ARRAY = IIF(asleep, [night, slate, ash, stone][INT(g * 5) MOD 4], [red, blue, moss, violet, bark, blue, fungus][INT(g * 8.9) MOD 7])
+            IF x + wide > 64 THEN wide = 64 - x
+            IF TK.GRAIN(k, salt, 7) > 0.08 THEN
+                TK.BAR(x, y + high - tall, wide, tall, ramp[2])
+                TK.BAR(x, y + high - tall, 1, tall, ramp[3])
+                TK.BAR(x, y + high - tall + 2, wide, 1, IIF(asleep, ramp[3], violet[4]))
+            ENDIF
+            x = x + wide
+        ENDIF
+        k = k + 1
+    LOOP
+    TK.BAR(0, y + high, 64, 2, IIF(asleep, night[3], bark[3]))
+    TK.BAR(0, y + high, 64, 1, IIF(asleep, night[5], bark[5]))
+ENDSUB
+
+SUB BookWall(name$, asleep AS BOOLEAN, salt)
+    TK.START(4, 3)
+    Board(2, 11, salt, asleep)
+    Board(15, 12, salt + 1, asleep)
+    Board(29, 13, salt + 2, asleep)
+    DIM x AS INTEGER
+    FOR x = 0 TO 63 STEP 32
+        TK.BLOCK(x, 0, 3, 48, IIF(asleep, night, bark), 3)
+    NEXT x
+    CeilingAndFoot(IIF(asleep, night, bark))
+    TK.STAMP(name$, REPEAT$("x", 12))
+ENDSUB
+
+' ---- openings ----
+
+' A round window to the wood: the moon, crowns, a pair of eyes.
+SUB NightWindow(name$, cols, r)
+    TK.START(cols, 2 + INT(r / 14))
+    DIM cx AS DOUBLE = cols * 8
+    DIM cy AS DOUBLE = TK.PICH() / 2
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    TK.OVAL(cx, cy, r + 3, r + 3, bark[1])
+    TK.OVAL(cx - 0.5, cy - 0.5, r + 2.4, r + 2.4, bark[4])
+    TK.OVAL(cx, cy, r + 0.6, r + 0.6, bark[0])
+    FOR y = -r TO r
+        FOR x = -r TO r
+            IF (x + 0.5) ^ 2 + (y + 0.5) ^ 2 < r * r THEN
+                DIM hill AS DOUBLE = r * 0.25 + 2.4 * SIN(x * 0.6) + 1.4 * SIN(x * 1.3)
+                DIM c AS INTEGER = blue[IIF(y < -r * 0.3, 1, 2)]
+                IF (x + r * 0.25) ^ 2 + (y + r * 0.35) ^ 2 < (r * 0.36) ^ 2 THEN c = violet[5]
+                IF y > hill THEN c = moss[IIF(y < hill + 1.5, 3, 1)]
+                TK.DOT(cx + x, cy + y, c)
+            ENDIF
+        NEXT x
+    NEXT y
+    TK.LETTERS(cx + r * 0.2, cy + r * 0.55, ["Y.Y"], ink)
+    TK.BAR(cx, cy - r, 1, r * 2, bark[3])
+    TK.BAR(cx - r, cy, r * 2, 1, bark[3])
+    TK.STAMP(name$, ".")
+ENDSUB
+
+' The field that the moon throws on the floor, for the layer shade.
+SUB MoonField(name$, cols)
+    TK.START(cols, 3)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    FOR y = 0 TO 41
+        FOR x = 0 TO cols * 16 - 1
+            DIM px AS DOUBLE = x - cols * 8 - (y - 20) * 0.3
+            IF (px / (cols * 6)) ^ 2 + ((y - 20) / 19) ^ 2 < 1 ANDALSO ABS(px) > 1 ANDALSO ABS(y - 20) > 1 ANDALSO (y < 32 ORELSE (x + y) MOD 2 = 0) THEN TK.DOT(x, y, violet[5])
+        NEXT x
+    NEXT y
+    TK.STAMP(name$, ".")
+ENDSUB
+
+SUB Openings()
+    DIM j AS INTEGER
+    DIM k AS INTEGER
+    TK.START(2, 1)
+    TK.BAR(0, 0, 32, 16, moss[2])
+    TK.BLOCK(1, 1, 30, 13, moss, 3)
+    TK.LETTERS(4, 3, ["d.d..e..d.d..e.d..d", ".d.d.d.e.d.d.d.e.d.", "d..e..d.d..e..d.d.d", ".d.d.e..d.d.d.e..d.", "d.d..d.e..d..d.d.e."], ink)
+    TK.STAMP("Door mat", "..")
+    TK.START(2, 1)
+    TK.BAR(0, 0, 32, 16, blue[2])
+    FOR k = 0 TO 7
+        TK.BAR(0, k * 2 + 1, 32, 1, IIF(k > 4, blue[3], glow[1]))
+    NEXT k
+    TK.STAMP("Daylight", "..")
+    FOR k = 0 TO 1
+        TK.START(2, 3)
+        TK.BAR(0, 0, 32, 48, night[0])
+        FOR j = 0 TO 7
+            DIM t AS INTEGER = CLAMP(4 - INT(j / 2) * k - INT((7 - j) / 2) * (1 - k), 0, 4)
+            TK.BAR(3, j * 6, 26, 5, bark[t])
+            TK.BAR(3, j * 6, 26, 1, bark[MIN([5, t + 1])])
+            TK.BAR(3, j * 6 + 4, 26, 2, bark[MAX([0, t - 2])])
+            TK.BAR(11, j * 6 + 1, 10, 3, violet[CLAMP(t, 0, 3)])
+        NEXT j
+        TK.BLOCK(0, 0, 3, 48, bark, 4)
+        TK.BLOCK(29, 0, 3, 48, bark, 3)
+        TK.LETTERS(0, 2, ["hih", "iji", "hih"], ink)
+        TK.LETTERS(29, 2, ["hih", "iji", "hih"], ink)
+        TK.STAMP(["Stairs up", "Stairs down"][k], "......")
+    NEXT k
+ENDSUB
+
+FUNC JarLamp(phase, ramp) AS ARRAY
+    DIM looks AS MAP = TK.LEGEND(ramp)
+    looks{"k"} = stone[3]
+    looks{"u"} = bark[4]
+    TK.START(1, 2)
+    TK.BAR(7, 0, 1, 11, bark[4])
+    TK.LETTERS(3, 11, ["..uuuu...", ".kkkkkk..", "k334433k.", "k345543k.", "k345543k.", "k334433k.", ".kkkkkk.."], looks)
+    TK.DOT(5 + phase * 2, 14 + (phase * 3) MOD 4, ramp[5])
+    TK.DOT(9 - phase, 13 + (phase * 2) MOD 4, ramp[5])
+    RETURN TK.TAKEN()
+ENDFUNC
+
+SUB Lamps()
+    TK.GIVE(JarLamp(0, glow))
+    TK.STAMP("Hanging jar", ".")
+    TK.GIVE(JarLamp(1, fungus))
+    TK.STAMP("Hanging jar, pink", ".")
+    TK.START(1, 2)
+    TK.BAR(7, 0, 1, 9, bark[4])
+    TK.LETTERS(3, 8, ["...uu....", "..uuuu...", ".uOooOu..", ".uooyou..", ".uoyyou..", ".uoyyou..", ".uooyou..", ".uOooOu..", "..uuuu..."], {"u": bark[3], "O": gold[2], "o": gold[3], "y": gold[4]})
+    TK.STAMP("Hanging lantern", ".")
+    DIM frames AS ARRAY = []
+    DIM p AS INTEGER
+    FOR p = 0 TO 2
+        TK.START(1, 1)
+        TK.OVAL(8, 13, 5, 2, stone[1])
+        TK.OVAL(8, 12.4, 4.6, 1.6, stone[3])
+        TK.BAR(6, 7, 4, 6, cream[4])
+        TK.BAR(9, 7, 1, 6, cream[2])
+        TK.LETTERS(5 + p MOD 2, 2, [["..y..", ".yo..", ".oOo.", "..O.."], [".y...", ".oy..", ".oOo.", "..O.."], ["..y..", "..oy.", ".oOo.", "..O.."]][p], {"y": gold[4], "o": gold[3], "O": gold[2]})
+        PUSH(frames, TK.TAKEN())
+    NEXT p
+    Moving("Candle", ".", frames, 5)
+ENDSUB
+
+EXPORT SUB STRUCTURE()
+    Floors
+    Terrains
+    BarkWall
+    GillWall
+    BurrowWall
+    BookWall("Wall, library", FALSE, 3)
+    BookWall("Wall, silent library", TRUE, 9)
+    TK.PLACESTAMPS("Walls")
+    NightWindow("Round window", 2, 11)
+    NightWindow("Great round window", 4, 25)
+    MoonField("Moonlight", 2)
+    MoonField("Wide moonlight", 4)
+    Openings
+    Lamps
+    TK.PLACESTAMPS("Windows and doors")
+ENDSUB

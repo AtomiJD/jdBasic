@@ -20,7 +20,7 @@ DIM deep_pad AS ARRAY = [night[0], moss[0], moss[0], moss[1], moss[2], moss[3]]
 
 ' A trunk along a bent line. bend and turn give the line, face the look of the
 ' hollows: 0 none, 1 asleep, 2 awake, 3 yawning.
-SUB OldTrunk(cx, top, foot, w, bend, turn, face)
+EXPORT SUB OLDTRUNK(cx, top, foot, w, bend, turn, face)
     DIM y AS INTEGER
     DIM x AS INTEGER
     FOR y = top TO foot
@@ -49,14 +49,14 @@ SUB OldTrunk(cx, top, foot, w, bend, turn, face)
 ENDSUB
 
 ' A root that runs out over the ground from the foot of a trunk.
-SUB Root(points)
+EXPORT SUB ROOT(points)
     DIM k AS INTEGER
     FOR k = 0 TO LEN(points) - 2
         TK.BEAM(points[k][0], points[k][1], points[k + 1][0], points[k + 1][1], MAX([1, 4 - k]), bark, 2)
     NEXT k
 ENDSUB
 
-SUB Bough(points, w)
+EXPORT SUB BOUGH(points, w)
     DIM k AS INTEGER
     FOR k = 0 TO LEN(points) - 2
         TK.BEAM(points[k][0], points[k][1], points[k + 1][0], points[k + 1][1], MAX([2, w - k * 2]), bark, 1)
@@ -64,7 +64,7 @@ SUB Bough(points, w)
 ENDSUB
 
 ' Beards of lichen that hang from the lower edge of the leaves between x0 and x1.
-SUB Beards(x0, x1, ramp, salt, longest)
+EXPORT SUB BEARDS(x0, x1, ramp, salt, longest)
     DIM x AS INTEGER
     DIM y AS INTEGER
     FOR x = x0 TO x1
@@ -106,7 +106,7 @@ SUB Sparkle(cx, cy, rx, ry, ramp, many, salt)
 ENDSUB
 
 ' pads: list of [cx, cy, rx, ry, lift, behind the trunk]
-SUB Pads(pads, ramp, seed, behind)
+EXPORT SUB PADS(pads, ramp, seed, behind)
     DIM one AS ARRAY
     DIM n AS INTEGER = 0
     FOR EACH one IN pads
