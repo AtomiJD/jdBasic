@@ -139,7 +139,7 @@ SUB DrawBox(who$, mood$, rows, letters_shown, done)
     FOR k = 0 TO LEN(rows) - 1
         IF count > 0 THEN
             DIM part$ = LEFTW$(REPLACE$(rows[k], "*", ""), count)
-            BUNNY_CORE.SAYPART(text_x, BOX_Y + 14 + k * 14, rows[k], Ink(), BUNNY_CORE.WIDTHOF(part$) + 1)
+            BUNNY_CORE.SAYPART(text_x, BOX_Y + 14 + k * 14 * LARGE, rows[k], Ink(), BUNNY_CORE.WIDTHOF(part$) + 1, LARGE)
             count = count - LENW(rows[k])
         ENDIF
     NEXT k
@@ -149,6 +149,8 @@ ENDSUB
 FUNC GoesOn() AS BOOLEAN
     RETURN BUNNY_CORE.HIT("ok") ORELSE BUNNY_CORE.HIT("back") ORELSE NOT ISNONE(BUNNY_CORE.CLICKED)
 ENDFUNC
+
+EXPORT DIM LARGE = 1             ' how large the letters of a talk are, 1 or 2
 
 ' Shows a text letter by letter, page by page, and waits for the key.
 EXPORT SUB SAYTEXT(who$, mood$, text$)
@@ -161,7 +163,7 @@ EXPORT SUB SAYTEXT(who$, mood$, text$)
         EXITSUB
     ENDIF
     BUNNY_SOUND.DUCK(TRUE)
-    FOR EACH page IN CHUNK(BUNNY_CORE.WRAPPED(text$, wide), 4)
+    FOR EACH page IN CHUNK(BUNNY_CORE.WRAPPED(text$, INT(wide / LARGE)), 4 / LARGE)
         DIM all_letters = LENW(JOIN(page, ""))
         DIM letters = []
         DIM shown = 0

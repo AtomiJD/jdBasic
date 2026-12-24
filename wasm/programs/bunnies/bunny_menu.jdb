@@ -9,7 +9,7 @@ IMPORT BUNNY_PLAY
 EXPORT MODULE BUNNY_MENU
 
 EXPORT DIM LEAVE = ""            ' what the main program is asked to do: title, load
-EXPORT DIM SETTINGS = {"language": "", "music": 0.7, "effects": 0.8, "calm": 0, "full": 1}
+EXPORT DIM SETTINGS = {"language": "", "music": 0.7, "effects": 0.8, "calm": 0, "large": 0, "full": 1}
 
 FUNC T$(id$, a = "", b = "")
     RETURN BUNNY_CORE.T$(id$, a, b)
@@ -644,6 +644,7 @@ ENDSUB
 ' ---- options ----
 
 EXPORT SUB USESETTINGS()
+    BUNNY_PLAY.LARGE = 1 + SETTINGS{"large"}
     DIM table = BUNNY_RULES.D{"game"}{"text_files"}
     IF NOT MAP.EXISTS(table, SETTINGS{"language"}) THEN SETTINGS{"language"} = MAP.KEYS(table)[0]
     BUNNY_CORE.SETTEXTS(BUNNY_CORE.READ(table{SETTINGS{"language"}}))
@@ -663,7 +664,7 @@ ENDSUB
 
 ' The browser has a button of its own for the full screen.
 FUNC OptionKeys()
-    RETURN IIF(OS.GETOS$() = "WEB", ["language", "music", "effects", "calm"], ["language", "music", "effects", "calm", "full"])
+    RETURN IIF(OS.GETOS$() = "WEB", ["language", "music", "effects", "large", "calm"], ["language", "music", "effects", "large", "calm", "full"])
 ENDFUNC
 
 ' Shows the game on the whole screen or in its window, as the options say.
@@ -703,7 +704,7 @@ SUB OptionPage(st)
                     names{one[0]} = one[1]
                 NEXT one
                 BUNNY_CORE.SAYRIGHT(590, y + 11, names{SETTINGS{"language"}}, BUNNY_CORE.COLOR_OF("mark"))
-            CASE "calm", "full"
+            CASE "calm", "full", "large"
                 BUNNY_CORE.SAYRIGHT(590, y + 11, T$(IIF(SETTINGS{keys[k]} = 1, "opt.on", "opt.off")), BUNNY_CORE.COLOR_OF("mark"))
             DEFAULT
                 BUNNY_CORE.BAR(440, y + 12, 150, 10, SETTINGS{keys[k]}, BUNNY_CORE.COLOR_OF("gold"))
@@ -714,8 +715,8 @@ SUB OptionPage(st)
             CASE "language"
                 DIM ids = SELECT(LAMBDA q -> q[0], BUNNY_RULES.D{"game"}{"languages"})
                 SETTINGS{"language"} = ids[(FIND_IN_ARRAY(ids, SETTINGS{"language"}) + turn + LEN(ids)) MOD LEN(ids)]
-            CASE "calm"
-                SETTINGS{"calm"} = 1 - SETTINGS{"calm"}
+            CASE "calm", "large"
+                SETTINGS{keys[st{"at"}]} = 1 - SETTINGS{keys[st{"at"}]}
             CASE "full"
                 TURNSCREEN
             DEFAULT

@@ -601,6 +601,14 @@ SUB MakeOne(o)
             a{"solid"} = TRUE
             IF (p{"path"} ?? "") <> "" THEN a{"path"} = SPLIT(p{"path"}, " ")
         CASE "animal"
+            ' An animal may have places of its own for the hours of the day.
+            DIM spot = NONE
+            FOR EACH spot IN here{"haunts"}{o{"name"}} ?? []
+                IF BUNNY_RULES.HOURNOW() >= spot[0] THEN
+                    mid_x = spot[1]
+                    foot_y = spot[2]
+                ENDIF
+            NEXT spot
             a = NewActor(o{"name"}, "animal", id$, "animal_" + id$, mid_x, foot_y)
         CASE "foe"
             IF (BUNNY_RULES.S{"taken"}{map_name$ + "/" + o{"name"}} ?? -1) = BUNNY_RULES.S{"day"} THEN EXITSUB
@@ -925,6 +933,16 @@ SUB MoveOthers()
                     DIM next_spot = MAPOBJECT(a{"path"}[a{"at"} MOD LEN(a{"path"})])
                     a{"at"} = a{"at"} + 1
                     IF NOT ISNONE(next_spot) THEN a{"goal"} = [next_spot{"x"}, next_spot{"y"}]
+                ELSEIF NOT FROZEN ANDALSO NOT INGREY(a{"x"}, a{"y"}) THEN
+                    ' Who is idle looks round at the player, and back again later.
+                    DIM near_by = ABS(a{"x"} - p{"x"}) + ABS(a{"y"} - p{"y"}) < W{"walk"}{"notice"}
+                    IF near_by THEN
+                        TURNTO(a, p{"x"}, p{"y"})
+                        a{"turned"} = TRUE
+                    ELSEIF a{"turned"} ?? FALSE THEN
+                        a{"face"} = a{"props"}{"face"} ?? "down"
+                        a{"turned"} = FALSE
+                    ENDIF
                 ENDIF
             CASE "animal"
                 Roam(a)

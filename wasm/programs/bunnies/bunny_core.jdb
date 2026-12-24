@@ -265,9 +265,12 @@ EXPORT SUB PRESS(action$)
     pressed{action$} = TRUE
 ENDSUB
 
+DIM by_pad = FALSE
+
 SUB GatherKeys()
     DIM name$ = ""
     DIM action$ = ""
+    IF LEN(coming) > 0 THEN by_pad = FALSE
     FOR EACH name$ IN coming
         FOR EACH action$ IN MAP.KEYS(keys)
             IF FIND_IN_ARRAY(keys{action$}, name$) >= 0 THEN pressed{action$} = TRUE
@@ -277,6 +280,7 @@ SUB GatherKeys()
     IF NOT FAST ANDALSO JOY.COUNT() > 0 THEN
         FOR EACH action$ IN MAP.KEYS(keys)
             DIM down = PadDown(action$)
+            IF down THEN by_pad = TRUE
             IF down ANDALSO NOT (pad_was{action$} ?? FALSE) THEN pressed{action$} = TRUE
             pad_was{action$} = down
         NEXT action$
@@ -315,8 +319,10 @@ EXPORT FUNC HELD(action$) AS BOOLEAN
     RETURN PadDown(action$)
 ENDFUNC
 
-' The name of the first key of an action, for hints.
+' The name of the first key of an action, for hints; the button of the pad when
+' that was used last.
 EXPORT FUNC KEYNAME$(action$)
+    IF by_pad ANDALSO MAP.EXISTS(pads, action$) THEN RETURN T$("pad." + STR$(pads{action$}))
     RETURN T$("key." + LCASE$(keys{action$}[0]))
 ENDFUNC
 
@@ -454,10 +460,10 @@ EXPORT SUB SAY(x, y, text$, c)
 ENDSUB
 
 ' The first pixels of a line, for text that appears letter by letter.
-EXPORT SUB SAYPART(x, y, text$, c, wide)
+EXPORT SUB SAYPART(x, y, text$, c, wide, times = 1)
     IF text$ = "" ORELSE wide < 1 THEN EXITSUB
     DIM one = LineImage(text$, c)
-    GFX.DRAWIMAGE_REGION(one[0], 0, 0, MIN([wide, one[1]]), LETTER_H, INT(x), INT(y))
+    GFX.DRAWIMAGE_REGION(one[0], 0, 0, MIN([wide, one[1]]), LETTER_H, INT(x), INT(y), MIN([wide, one[1]]) * times, LETTER_H * times)
 ENDSUB
 
 EXPORT SUB SAYBIG(x, y, text$, c, times)
