@@ -207,7 +207,7 @@ TRY
     SLEEP 600
     Shot("4_book")
     Check("it runs with the book open", Running())
-    Press("ArrowDown", 5)
+    Press("ArrowDown", 6)
     Press("Enter", 2)
     SLEEP 500
     Check("the game is saved", CDP.WAIT_JS(page, "(()=>{try{return ide.fs.stat('/home/user/bunnies_save1.json').size>200}catch(e){return false}})()", 5000))

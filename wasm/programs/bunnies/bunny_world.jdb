@@ -42,6 +42,12 @@ DIM pic_grey_above = -1
 DIM moving_layers = []
 DIM shown = []
 DIM anim_ms = -1000
+DIM anim_ids = []
+DIM anim_base = []
+DIM anim_pos = []
+DIM anim_len = []
+DIM anim_fps = []
+DIM layer_at = []                ' of each moving layer: [column, row, ms it was laid, seen]
 DIM roof_cells = []
 DIM roofs = []                   ' [image, x, y, w, h, alpha]
 DIM ground_name = []             ' step sound of a tile
@@ -126,7 +132,7 @@ SUB FreePictures()
     NEXT one
     greys = []
     shelf_spots = {}
-    live_view$ = ""
+    layer_at = []
     IF map_pic >= 0 THEN GFX.FREEIMAGE(map_pic)
     map_pic = -1
     swaps = []
@@ -158,6 +164,23 @@ SUB Bake()
     FOR EACH a IN m{"anims"} ?? []
         FOR EACH t IN a{"tiles"}
             moves[t] = 1
+        NEXT t
+    NEXT a
+    ' Every moving tile with its place in its own row of pictures, as columns.
+    anim_ids = []
+    anim_base = []
+    anim_pos = []
+    anim_len = []
+    anim_fps = []
+    FOR EACH a IN m{"anims"} ?? []
+        DIM row_len = LEN(a{"tiles"})
+        DIM row_at = LEN(anim_ids)
+        FOR t = 0 TO row_len - 1
+            PUSH(anim_ids, a{"tiles"}[t])
+            PUSH(anim_base, row_at)
+            PUSH(anim_pos, t)
+            PUSH(anim_len, row_len)
+            PUSH(anim_fps, a{"fps"})
         NEXT t
     NEXT a
     tiles_img = GFX.LOADIMAGE(BUNNY_CORE.FIND$(m{"tileset"}))
@@ -283,8 +306,6 @@ DIM swaps = []
 DIM map_pic = -1
 DIM map_pic_sign$ = ""
 DIM shelf_spots = {}
-DIM live_view$ = ""            ' the cells and the moment the moving tiles were laid for
-DIM live_shown = []
 
 SUB MakeSwaps()
     DIM o = NONE
@@ -1391,6 +1412,7 @@ ENDSUB
 ' ---- water ----
 
 DIM mirror_img = -1
+DIM mirror_at = [0, 0, -9999, FALSE]
 DIM upside = {}
 DIM next_fish = 0
 DIM fish = NONE
@@ -1423,16 +1445,27 @@ FUNC Mirrored(a, cam_x, cam_y) AS BOOLEAN
     DIM k = cl{"steps"}[INT((BUNNY_CORE.NOW_MS - a{"since"}) * cl{"fps"} / 1000) MOD LEN(cl{"steps"})]
     DIM wide = sh{"w"}
     DIM x0 = INT(a{"x"} - wide / 2)
+    DIM img = UpsideDown(a{"sheet"})
+    DIM row = -1
+    DIM x1 = 0
+    DIM x2 = 0
     FOR dy = 0 TO MIN([44, sh{"h"} - 8]) STEP 4
-        DIM sway = INT(SIN(BUNNY_CORE.NOW_MS / 260 + dy * 0.5) * (1 + dy / 22))
-        FOR c = INT(x0 / TILE) TO INT((x0 + wide - 1) / TILE)
-            IF GroundAt(c * TILE + 1, foot + dy) = WATERY THEN
-                DIM x1 = MAX([x0, c * TILE])
-                DIM x2 = MIN([x0 + wide, c * TILE + TILE])
-                GFX.DRAWIMAGE_REGION(UpsideDown(a{"sheet"}), k * wide + x1 - x0, dy + 4, x2 - x1, 4, x1 - cam_x + sway, foot + dy - cam_y)
-                any_drawn = TRUE
-            ENDIF
-        NEXT c
+        ' The water of one row of cells is looked up once for all its strips.
+        IF INT((foot + dy) / TILE) <> row THEN
+            row = INT((foot + dy) / TILE)
+            x1 = x0 + wide
+            x2 = x0
+            FOR c = INT(x0 / TILE) TO INT((x0 + wide - 1) / TILE)
+                IF GroundAt(c * TILE + 1, foot + dy) = WATERY THEN
+                    x1 = MIN([x1, MAX([x0, c * TILE])])
+                    x2 = MIN([x0 + wide, c * TILE + TILE])
+                ENDIF
+            NEXT c
+        ENDIF
+        IF x2 > x1 THEN
+            GFX.DRAWIMAGE_REGION(img, k * wide + x1 - x0, dy + 4, x2 - x1, 4, x1 - cam_x + INT(SIN(BUNNY_CORE.NOW_MS / 260 + dy * 0.5) * (1 + dy / 22)), foot + dy - cam_y)
+            any_drawn = TRUE
+        ENDIF
     NEXT dy
     RETURN any_drawn
 ENDFUNC
@@ -1511,14 +1544,22 @@ SUB DrawWater(near, cam_x, cam_y)
     IF seen_water ANDALSO BUNNY_CORE.EASE > 0.4 THEN
         DIM night = BUNNY_RULES.ISNIGHT()
         IF mirror_img < 0 THEN mirror_img = GFX.NEWTARGET(VIEW_W, VIEW_H, FALSE)
-        GFX.TARGET mirror_img, TRUE
-        DIM any_drawn = FALSE
-        IF night ANDALSO BUNNY_WEATHER.LEVEL("dark") < 0.3 THEN any_drawn = MoonInWater(cam_x, cam_y)
-        FOR EACH a IN near
-            IF a{"kind"} <> "push" ANDALSO Mirrored(a, cam_x, cam_y) THEN any_drawn = TRUE
-        NEXT a
-        GFX.TARGET BUNNY_CORE.VIEWIMAGE()
-        IF any_drawn THEN GFX.DRAWQUAD(mirror_img, [0, VIEW_W, VIEW_W, 0], [0, 0, VIEW_H, VIEW_H], z{"mirror"}, "BLEND", 1)
+        ' The mirror picture lasts for some frames and moves with the camera.
+        IF now - mirror_at[2] > z{"mirror_ms"} ORELSE ABS(cam_x - mirror_at[0]) + ABS(cam_y - mirror_at[1]) > 24 THEN
+            GFX.TARGET mirror_img, TRUE
+            DIM any_drawn = FALSE
+            IF night ANDALSO BUNNY_WEATHER.LEVEL("dark") < 0.3 THEN any_drawn = MoonInWater(cam_x, cam_y)
+            FOR EACH a IN near
+                IF a{"kind"} <> "push" ANDALSO Mirrored(a, cam_x, cam_y) THEN any_drawn = TRUE
+            NEXT a
+            GFX.TARGET BUNNY_CORE.VIEWIMAGE()
+            mirror_at = [cam_x, cam_y, now, any_drawn]
+        ENDIF
+        IF mirror_at[3] THEN
+            DIM ox = mirror_at[0] - cam_x
+            DIM oy = mirror_at[1] - cam_y
+            GFX.DRAWQUAD(mirror_img, [ox, ox + VIEW_W, ox + VIEW_W, ox], [oy, oy, oy + VIEW_H, oy + VIEW_H], z{"mirror"}, "BLEND", 1)
+        ENDIF
         ' Glitter by day, stars by night: each point shines for a moment.
         DIM c = IIF(night, z{"stars"}, z{"glitter"})
         DIM turn = INT(now / z{"glitter_ms"})
@@ -1662,38 +1703,33 @@ ENDSUB
 
 SUB DrawMoving(cam_x, cam_y)
     DIM k = 0
-    DIM a = NONE
-    DIM t = 0
+    DIM laid = FALSE
+    DIM now = BUNNY_CORE.NOW_MS
     IF LEN(moving_layers) = 0 THEN EXITSUB
-    IF BUNNY_CORE.NOW_MS - anim_ms > 60 THEN
-        anim_ms = BUNNY_CORE.NOW_MS
-        FOR EACH a IN m{"anims"}
-            DIM n = LEN(a{"tiles"})
-            DIM step_now = INT(BUNNY_CORE.NOW_MS * a{"fps"} / 1000)
-            FOR t = 0 TO n - 1
-                shown[a{"tiles"}[t]] = a{"tiles"}[(t + step_now) MOD n]
-            NEXT t
-        NEXT a
-    ENDIF
-    DIM c0 = CLAMP(INT(MAX([cam_x, view_box[0]]) / TILE), 0, cols_n - 1)
-    DIM r0 = CLAMP(INT(MAX([cam_y, view_box[1]]) / TILE), 0, rows_n - 1)
-    DIM cn = MIN([42, INT((view_box[0] + view_box[2]) / TILE) - c0])
-    DIM rn = MIN([24, INT((view_box[1] + view_box[3]) / TILE) - r0])
-    IF cn < 1 ORELSE rn < 1 THEN EXITSUB
-    DIM view_now$ = JOIN([c0, r0, cn, rn, anim_ms], " ")
-    IF view_now$ <> live_view$ THEN
-        live_view$ = view_now$
-        live_shown = []
-        FOR k = 0 TO LEN(moving_layers) - 1
-            DIM part = SLICE(SLICE(moving_layers[k], 0, r0, rn), 1, c0, cn)
-            IF MAX(part) > 0 THEN
-                TILEMAP.CREATE("live" + STR$(k), tiles_img, shown[part], TILE, TILE)
-                PUSH(live_shown, k)
+    ' A layer is laid a little wider than the view, so it lasts for some steps
+    ' of the camera; in one frame only one is laid anew, unless it is missing.
+    DIM c0 = CLAMP(INT(cam_x / TILE), 0, cols_n - 1)
+    DIM r0 = CLAMP(INT(cam_y / TILE), 0, rows_n - 1)
+    DIM c_end = MIN([cols_n, c0 + 41])
+    DIM r_end = MIN([rows_n, r0 + 24])
+    FOR k = 0 TO LEN(moving_layers) - 1
+        IF k >= LEN(layer_at) THEN PUSH(layer_at, [-99, -99, -9999, FALSE])
+        DIM at = layer_at[k]
+        DIM covers = at[0] <= c0 ANDALSO at[1] <= r0 ANDALSO at[0] + 46 >= c_end ANDALSO at[1] + 28 >= r_end
+        IF NOT covers ORELSE (NOT laid ANDALSO now - at[2] > 125) THEN
+            IF now - anim_ms > 60 THEN
+                anim_ms = now
+                shown[anim_ids] = anim_ids[anim_base + (anim_pos + INT(now * anim_fps / 1000)) MOD anim_len]
             ENDIF
-        NEXT k
-    ENDIF
-    FOR EACH k IN live_shown
-        TILEMAP.DRAW("live" + STR$(k), cam_x - c0 * TILE, cam_y - r0 * TILE)
+            DIM cl = MAX([0, c0 - 2])
+            DIM rl = MAX([0, r0 - 2])
+            DIM part = SLICE(SLICE(moving_layers[k], 0, rl, MIN([28, rows_n - rl])), 1, cl, MIN([46, cols_n - cl]))
+            DIM has_some = MAX(part) > 0
+            IF has_some THEN TILEMAP.CREATE("live" + STR$(k), tiles_img, shown[part], TILE, TILE)
+            layer_at[k] = [cl, rl, now, has_some]
+            laid = TRUE
+        ENDIF
+        IF layer_at[k][3] THEN TILEMAP.DRAW("live" + STR$(k), cam_x - layer_at[k][0] * TILE, cam_y - layer_at[k][1] * TILE)
     NEXT k
 ENDSUB
 
