@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <new>
 #include <unordered_map>
 
 namespace scene {
@@ -1191,6 +1192,8 @@ int64_t load(const std::string& path, const char* fn) {
         const std::string said = e.what();
         if (said.find(path) != std::string::npos) throw;
         throw jdError(e.code, said + ", in \"" + path + "\"");
+    } catch (const std::bad_alloc&) {
+        fail(fn, "not enough memory to load \"" + path + "\"");
     }
 }
 
