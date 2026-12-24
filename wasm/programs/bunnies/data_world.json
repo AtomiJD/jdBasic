@@ -8,6 +8,7 @@
 "looks":{"mayor":[["flag.vale_saved","mayor_blue"]]},
 "maps":{
 "map_vale":{"marks":[["door_loft","place.loft","saw_square"],["door_office","place.office","met_moehrchen"],["door_shop","place.shop","saw_shop"],["door_bakery","place.bakery","saw_bakery"],["door_mill","place.mill","saw_mill"]],"sky":true,"grey":"set_vale_grey.png","song":"vale_day","song_night":"vale_night","climate":"vale","rays":{"color":"warm","from":6,"to":9,"count":4,"strength":26},"weather":["petals","clouds","fireflies","leaves"],"ambient":[["wind",0.25,"day"],["birds",0.4,"day"],["crickets",0.4,"night"]],"steps":"step_grass","fight":"map_fight_vale","text":"place.vale"},
+"map_wood_sample":{"sky":false,"hour":23,"tint":[18,16,58,34],"climate":"wood","rays":{"color":"moon","from":0,"to":24,"count":5,"strength":30},"grey":"set_wood_grey.png","song":"wood","weather":["spores","leaves"],"ambient":[["wind",0.2,"all"],["whisper",0.25,"all"]],"steps":"step_grass","fight":"map_fight_vale","text":"place.wood"},
 "map_rooms":{"shelves":[{"shop":"keeper","spots":"slot","count":8}],"sky":false,"song":"rooms","weather":["motes"],"ambient":[],"steps":"step_wood","fight":"map_fight_cellar","text":"place.rooms"}},
 "places":{
 "start":{"text":"place.loft","tint":[255,180,90,18]},"in_loft":{"text":"place.loft","tint":[255,180,90,18]},
@@ -23,6 +24,7 @@
 "lamp":{"size":150,"color":"warm","strength":120},
 "weather":{
 "leaves":{"when":"all","by":"leaves","count":34,"color":"D98A34","vx":0,"vy":30,"sway":14,"size":2,"carry":1},
+"spores":{"when":"all","count":34,"color":"7CF0DC","vx":2,"vy":-4,"sway":14,"size":1,"blink":true,"carry":0.5},
 "petals":{"when":"day","carry":0.8,"dry":true,"count":26,"color":"F2B8C6","vx":-14,"vy":12,"sway":10,"size":2},
 "fireflies":{"when":"night","dry":true,"count":22,"color":"E6F27A","vx":3,"vy":-2,"sway":16,"size":1,"blink":true},
 "motes":{"when":"all","count":18,"color":"FFE8B0","vx":2,"vy":3,"sway":6,"size":1,"blink":true},

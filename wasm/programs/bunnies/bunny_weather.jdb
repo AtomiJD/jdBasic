@@ -22,6 +22,8 @@ DIM thunder_ms = 0
 DIM puddle_img = []
 DIM bow_img = -1
 DIM mist_img = -1
+DIM mist_color$ = ""             ' a climate can have mist of its own colour
+DIM mist_made$ = ""
 DIM drops = NONE
 DIM banks = NONE
 
@@ -88,6 +90,8 @@ ENDFUNC
 ' A new map: which climate it has and where puddles can lie.
 EXPORT SUB OPENWEATHER(name$, spots)
     climate$ = name$
+    mist_color$ = A{"mist"}{"color"}
+    IF climate$ <> "" THEN mist_color$ = A{"climates"}{climate$}{"mist_color"} ?? mist_color$
     puddles = []
     DIM one = NONE
     FOR EACH one IN spots
@@ -238,7 +242,9 @@ ENDFUNC
 ' A soft bank of mist: clear at the rim, a little thicker towards the middle.
 SUB MakeMist()
     DIM k = 0
-    DIM c = BUNNY_CORE.RGB(A{"mist"}{"color"})
+    DIM c = BUNNY_CORE.RGB(mist_color$)
+    IF mist_img >= 0 THEN GFX.FREEIMAGE(mist_img)
+    mist_made$ = mist_color$
     mist_img = GFX.NEWTARGET(256, 96, TRUE)
     GFX.TARGET mist_img, TRUE
     GFX.BLEND "NONE"
@@ -261,8 +267,8 @@ EXPORT SUB DRAWWEATHER(cam_x, cam_y)
     DIM mist = levels{"mist"}
     IF mist > 0.02 THEN
         DIM z = A{"mist"}
-        IF mist_img < 0 THEN MakeMist
-        BUNNY_CORE.GLASS(0, 0, 640, 360, BUNNY_CORE.RGB(z{"color"}), z{"veil"} * mist)
+        IF mist_made$ <> mist_color$ THEN MakeMist
+        BUNNY_CORE.GLASS(0, 0, 640, 360, BUNNY_CORE.RGB(mist_color$), z{"veil"} * mist)
         FOR k = 0 TO INT(z{"banks"} * BUNNY_CORE.EASE) - 1
             DIM near = 0.8 + 0.4 * (k MOD 3)
             DIM bx = Wrapped(banks[0][k] * 1070 + now / 1000 * z{"speed"} * near + DRIFT * 0.4 - cam_x, 640 + z{"wide"}) - z{"wide"}

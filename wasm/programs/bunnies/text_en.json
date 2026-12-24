@@ -55,7 +55,7 @@
 "work.title":"Workshop","work.about":"Everything in this game can be changed. Open a file in its editor, save it under its name, and the game uses yours.","work.mine":"your version","work.orig":"original","work.back":"Back to the original","work.play":"Show","work.sprites":"Figures (sprite editor)","work.tiles":"Tiles and maps (tile editor)","work.songs":"Music (music editor)",
 "shop.buy":"Buy","shop.sell":"Sell","shop.back":"Buy back","shop.haggle":"Haggle","shop.leave":"Leave","shop.gone":"sold out","shop.coins":"That is not enough.","shop.bought":"Thank you! Coming right up.","shop.sold":"I'll take it.","shop.offer":"Cheaper today: {1}","shop.scale":"Press {1} when the scales are level!","shop.off":"All right: {1} % off everything, today only.","shop.nooff":"That was nothing. Try again tomorrow.","shop.once":"Once a day is enough, or I'll be poor.","shop.stock":"{1} left","shop.nobody":"fits nobody","shop.hello":"Looking is free. Touching is not.","shop.receipt":"Receipt: {1}, {2} coins","menu.beasts":"Beasts",
 "sign.wood_fork":"Left: to the owl. Right: also to the owl. Straight on: if you believe that.",
-"el.blade":"Blade","el.stamp":"Stamp","el.light":"Light","fight.weakto":"{1} fears: {2}",
+"place.wood":"Whisper Wood","el.blade":"Blade","el.stamp":"Stamp","el.light":"Light","fight.weakto":"{1} fears: {2}",
 "beast.unknown":"Never met.","beast.count":"Beaten: {1}   Spared: {2}","beast.weak":"Weak to: {1}",
 "beast.blobb":"Used to be a spoonful of apple sauce. Bounces because it is the only thing it can do, and is very proud of it.",
 "beast.dustbunny":"Lives under beds and is related to nobody here. Hasi insists on that. Its sneeze makes others sleepy.",

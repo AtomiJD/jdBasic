@@ -1318,7 +1318,7 @@ EXPORT FUNC SKYNOW()
     DIM hour_now = BUNNY_RULES.HOURNOW()
     DIM sky = W{"sky"}
     DIM k = 0
-    IF NOT (here{"sky"} ?? FALSE) THEN RETURN spot_info{"tint"} ?? [0, 0, 0, 0]
+    IF NOT (here{"sky"} ?? FALSE) THEN RETURN spot_info{"tint"} ?? here{"tint"} ?? [0, 0, 0, 0]
     FOR k = 1 TO LEN(sky) - 1
         IF hour_now <= sky[k][0] THEN
             DIM share = (hour_now - sky[k - 1][0]) / (sky[k][0] - sky[k - 1][0])
@@ -1568,6 +1568,8 @@ SUB DrawLight(cam_x, cam_y)
             DIM strength = IIF(night, 150, 60)
             IF l{"flicker"} = 1 THEN strength = strength * (0.88 + 0.12 * SIN(BUNNY_CORE.NOW_MS / 90 + l{"x"}) * SIN(BUNNY_CORE.NOW_MS / 37))
             IF l{"breathe"} = 1 THEN strength = strength * (0.78 + 0.22 * SIN(BUNNY_CORE.NOW_MS / 1100 + l{"x"} * 0.7))
+            ' What glows by itself brightens when somebody comes near.
+            IF l{"breathe"} = 1 THEN strength = strength * (1 + 0.6 * MAX([0, 1 - (ABS(l{"x"} - PLAYER{"x"}) + ABS(l{"y"} - PLAYER{"y"})) / 90]))
             GLOW(l{"color"}, l{"x"} - cam_x, l{"y"} - cam_y, l{"size"} * 1.6, strength)
         ENDIF
     NEXT l
