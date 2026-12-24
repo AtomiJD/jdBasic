@@ -1,0 +1,450 @@
+' A FUNC AS a TYPE that answers a local it made hands that instance to its
+' caller; every other instance the local held in the frame is the frame's:
+' the one a write replaced, the one FINALLY put into it after the RETURN,
+' and the one left in it when another local, the zero instance or another
+' RETURN is the answer. Each such instance gets its SUB DISPOSE once and is
+' freed, so a loop of calls does not grow the heap, with and without SUB
+' INIT and DISPOSE, with and without TRY ... FINALLY, also for a module FUNC.
+OPTION "EXPLICIT"
+IMPORT TEST_1759_MOD
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+DIM made AS INTEGER = 0
+DIM gone AS INTEGER = 0
+
+TYPE Tracked
+    x AS DOUBLE
+    SUB INIT()
+        made = made + 1
+    ENDSUB
+    SUB DISPOSE()
+        gone = gone + 1
+    ENDSUB
+ENDTYPE
+
+TYPE Plainbox
+    x AS DOUBLE
+ENDTYPE
+
+FUNC MakeTracked(v AS INTEGER) AS Tracked
+    DIM q AS Tracked
+    q.x = v
+    RETURN q
+ENDFUNC
+
+FUNC MakePlain(v AS INTEGER) AS Plainbox
+    DIM q AS Plainbox
+    q.x = v
+    RETURN q
+ENDFUNC
+
+FUNC TrackedTry(v AS INTEGER) AS Tracked
+    DIM p AS Tracked
+    p.x = v
+    TRY
+        RETURN p
+    FINALLY
+        p.x = p.x + 1000
+    ENDTRY
+    RETURN p
+ENDFUNC
+
+FUNC PlainTry(v AS INTEGER) AS Plainbox
+    DIM p AS Plainbox
+    p.x = v
+    TRY
+        RETURN p
+    FINALLY
+        p.x = p.x + 1000
+    ENDTRY
+    RETURN p
+ENDFUNC
+
+FUNC SwappedTracked(v AS INTEGER) AS Tracked
+    DIM p AS Tracked
+    p.x = v
+    TRY
+        RETURN p
+    FINALLY
+        p = MakeTracked(v + 1)
+    ENDTRY
+    RETURN p
+ENDFUNC
+
+FUNC SwappedPlain(v AS INTEGER) AS Plainbox
+    DIM p AS Plainbox
+    p.x = v
+    TRY
+        RETURN p
+    FINALLY
+        p = MakePlain(v + 1)
+    ENDTRY
+    RETURN p
+ENDFUNC
+
+FUNC OverwrittenTracked(v AS INTEGER) AS Tracked
+    DIM p AS Tracked
+    p = MakeTracked(v)
+    RETURN p
+ENDFUNC
+
+FUNC OverwrittenPlain(v AS INTEGER) AS Plainbox
+    DIM p AS Plainbox
+    p = MakePlain(v)
+    RETURN p
+ENDFUNC
+
+FUNC FinallyAnswers(v AS INTEGER) AS Tracked
+    DIM p AS Tracked
+    p.x = v
+    TRY
+        RETURN p
+    FINALLY
+        RETURN MakeTracked(v + 1)
+    ENDTRY
+    RETURN p
+ENDFUNC
+
+FUNC OneOfTwo(v AS INTEGER) AS Tracked
+    DIM a AS Tracked
+    DIM b AS Tracked
+    a.x = v
+    b.x = -v
+    IF v MOD 2 = 0 THEN RETURN a
+    RETURN b
+ENDFUNC
+
+FUNC SometimesZero(v AS INTEGER) AS Tracked
+    DIM p AS Tracked
+    p.x = v
+    IF v MOD 2 = 0 THEN RETURN p
+ENDFUNC
+
+FUNC FirstOver(v AS INTEGER) AS Tracked
+    DIM j AS INTEGER
+    FOR j = 1 TO 3
+        DIM p AS Tracked
+        p.x = j * 10 + v
+        IF j = 3 THEN RETURN p
+    NEXT j
+ENDFUNC
+
+FUNC ThrownInFinally(v AS INTEGER) AS Tracked
+    DIM p AS Tracked
+    p.x = v
+    TRY
+        RETURN p
+    FINALLY
+        THROW "thrown in FINALLY"
+    ENDTRY
+    RETURN p
+ENDFUNC
+
+DIM total AS DOUBLE = 0
+DIM caught AS INTEGER = 0
+
+SUB TakeThrown(v AS INTEGER)
+    TRY
+        DIM t AS Tracked = ThrownInFinally(v)
+        total = total + t.x
+    CATCH
+        caught = caught + 1
+    ENDTRY
+ENDSUB
+
+SUB TakeTracked(v AS INTEGER)
+    DIM t AS Tracked = MakeTracked(v)
+    total = total + t.x
+ENDSUB
+
+SUB LoopTracked(n AS INTEGER)
+    DIM i AS INTEGER
+    DIM r AS Tracked
+    FOR i = 1 TO n
+        r = MakeTracked(i)
+        total = total + r.x
+    NEXT i
+ENDSUB
+
+SUB TakeTrackedTry(v AS INTEGER)
+    DIM t AS Tracked = TrackedTry(v)
+    total = total + t.x
+ENDSUB
+
+SUB TakePlainTry(v AS INTEGER)
+    DIM t AS Plainbox = PlainTry(v)
+    total = total + t.x
+ENDSUB
+
+SUB TakePlain(v AS INTEGER)
+    DIM t AS Plainbox = MakePlain(v)
+    total = total + t.x
+ENDSUB
+
+SUB TakeSwappedTracked(v AS INTEGER)
+    DIM t AS Tracked = SwappedTracked(v)
+    total = total + t.x
+ENDSUB
+
+SUB LoopSwapped(n AS INTEGER)
+    DIM i AS INTEGER
+    DIM r AS Tracked
+    FOR i = 1 TO n
+        r = SwappedTracked(i)
+        total = total + r.x
+    NEXT i
+ENDSUB
+
+SUB TakeModule(v AS INTEGER)
+    DIM t AS TEST_1759_MOD.MTracked = TEST_1759_MOD.SwappedM(v)
+    DIM u AS TEST_1759_MOD.MTracked = TEST_1759_MOD.OverwrittenM(v)
+    total = total + t.x + u.x
+ENDSUB
+
+SUB TakeSwappedPlain(v AS INTEGER)
+    DIM t AS Plainbox = SwappedPlain(v)
+    total = total + t.x
+ENDSUB
+
+SUB TakeOverwritten(v AS INTEGER)
+    DIM t AS Tracked = OverwrittenTracked(v)
+    DIM u AS Plainbox = OverwrittenPlain(v)
+    total = total + t.x + u.x
+ENDSUB
+
+SUB TakeFinallyAnswers(v AS INTEGER)
+    DIM t AS Tracked = FinallyAnswers(v)
+    total = total + t.x
+ENDSUB
+
+SUB TakeOneOfTwo(v AS INTEGER)
+    DIM t AS Tracked = OneOfTwo(v)
+    total = total + t.x
+ENDSUB
+
+SUB TakeSometimesZero(v AS INTEGER)
+    DIM t AS Tracked = SometimesZero(v)
+    total = total + t.x
+ENDSUB
+
+SUB TakeFirstOver(v AS INTEGER)
+    DIM t AS Tracked = FirstOver(v)
+    total = total + t.x
+ENDSUB
+
+' A compiled program run with JDB_RC_POISON=1 overwrites what it frees
+' instead of handing it back, so the heap grows by design there; the counts
+' and the values are what such a run checks.
+DIM poisoned AS BOOLEAN = GETENV$("JDB_RC_POISON") <> ""
+DIM i AS INTEGER
+DIM h0 AS INTEGER
+DIM rounds AS INTEGER = 10000
+DIM limit AS INTEGER = 65536
+
+FUNC HeapKept(h AS INTEGER) AS BOOLEAN
+    RETURN poisoned ORELSE SYS.HEAP() - h < limit
+ENDFUNC
+
+' Each form runs before it is measured.
+FOR i = 1 TO 50
+    TakeTracked(i)
+    LoopTracked(2)
+    TakeTrackedTry(i)
+    TakePlainTry(i)
+    TakePlain(i)
+    TakeSwappedTracked(i)
+    TakeSwappedPlain(i)
+    TakeOverwritten(i)
+    TakeFinallyAnswers(i)
+    TakeOneOfTwo(i)
+    TakeSometimesZero(i)
+    TakeFirstOver(i)
+NEXT i
+
+made = 0
+gone = 0
+total = 0
+h0 = SYS.HEAP()
+FOR i = 1 TO rounds
+    TakeTracked(i)
+NEXT i
+Check(HeapKept(h0), "a local with INIT and DISPOSE answered to a SUB does not grow")
+Check(made = rounds ANDALSO gone = rounds, "one INIT and one DISPOSE per answer: " + STR$(made) + " " + STR$(gone))
+Check(total = rounds * (rounds + 1) / 2, "the SUB read each answer")
+
+made = 0
+gone = 0
+h0 = SYS.HEAP()
+LoopTracked(rounds)
+Check(HeapKept(h0), "a SUB that takes the answers in its own loop does not grow")
+Check(made = rounds + 1 ANDALSO gone = rounds + 1, "one INIT and one DISPOSE per answer of the SUB's loop and for its DIM: " + STR$(made) + " " + STR$(gone))
+
+made = 0
+gone = 0
+total = 0
+h0 = SYS.HEAP()
+FOR i = 1 TO rounds
+    TakeTrackedTry(i)
+NEXT i
+Check(HeapKept(h0), "a local with INIT and DISPOSE answered through FINALLY does not grow")
+Check(made = rounds ANDALSO gone = rounds, "one INIT and one DISPOSE per answer through FINALLY: " + STR$(made) + " " + STR$(gone))
+Check(total = rounds * (rounds + 1) / 2 + 1000 * rounds, "FINALLY changed each answer")
+
+total = 0
+h0 = SYS.HEAP()
+FOR i = 1 TO rounds
+    TakePlain(i)
+    TakePlainTry(i)
+NEXT i
+Check(HeapKept(h0), "a local without INIT or DISPOSE answered, also through FINALLY, does not grow")
+Check(total = rounds * (rounds + 1) + 1000 * rounds, "the plain answers")
+
+made = 0
+gone = 0
+total = 0
+h0 = SYS.HEAP()
+FOR i = 1 TO rounds
+    TakeSwappedTracked(i)
+NEXT i
+Check(HeapKept(h0), "an instance FINALLY puts into the returned local does not grow")
+Check(made = 2 * rounds ANDALSO gone = 2 * rounds, "both instances of a swap in FINALLY are disposed once: " + STR$(made) + " " + STR$(gone))
+Check(total = rounds * (rounds + 1) / 2, "the caller gets the instance the RETURN named")
+
+total = 0
+h0 = SYS.HEAP()
+FOR i = 1 TO rounds
+    TakeSwappedPlain(i)
+NEXT i
+Check(HeapKept(h0), "a plain instance FINALLY puts into the returned local does not grow")
+Check(total = rounds * (rounds + 1) / 2, "the caller gets the plain instance the RETURN named")
+
+made = 0
+gone = 0
+total = 0
+h0 = SYS.HEAP()
+FOR i = 1 TO rounds
+    TakeOverwritten(i)
+NEXT i
+Check(HeapKept(h0), "the instance a write to the returned local replaced does not grow")
+Check(made = 2 * rounds ANDALSO gone = 2 * rounds, "the instance a write replaced is disposed once: " + STR$(made) + " " + STR$(gone))
+Check(total = rounds * (rounds + 1), "the answers of the writes")
+
+made = 0
+gone = 0
+total = 0
+h0 = SYS.HEAP()
+FOR i = 1 TO rounds
+    TakeFinallyAnswers(i)
+NEXT i
+Check(HeapKept(h0), "the answer a RETURN in FINALLY cancels does not grow")
+Check(made = 2 * rounds ANDALSO gone = 2 * rounds, "the cancelled answer is disposed once: " + STR$(made) + " " + STR$(gone))
+Check(total = rounds * (rounds + 1) / 2 + rounds, "the caller gets the answer of FINALLY")
+
+made = 0
+gone = 0
+total = 0
+h0 = SYS.HEAP()
+FOR i = 1 TO rounds
+    TakeOneOfTwo(i)
+NEXT i
+Check(HeapKept(h0), "the local a RETURN of another local leaves does not grow")
+Check(made = 2 * rounds ANDALSO gone = 2 * rounds, "both locals are disposed once: " + STR$(made) + " " + STR$(gone))
+Check(total = rounds / 2, "the caller gets the local each RETURN named")
+
+made = 0
+gone = 0
+total = 0
+h0 = SYS.HEAP()
+FOR i = 1 TO rounds
+    TakeSometimesZero(i)
+NEXT i
+Check(HeapKept(h0), "the local the zero instance of the end leaves does not grow")
+Check(made = 3 * rounds / 2 ANDALSO gone = 3 * rounds / 2, "the local and the zero instance are disposed once: " + STR$(made) + " " + STR$(gone))
+Check(total = rounds * (rounds + 2) / 4, "the caller gets the local or the zero instance")
+
+made = 0
+gone = 0
+total = 0
+h0 = SYS.HEAP()
+FOR i = 1 TO rounds
+    TakeFirstOver(i)
+NEXT i
+Check(HeapKept(h0), "the instances an earlier pass of a DIM in a loop made do not grow")
+Check(made = 3 * rounds ANDALSO gone = 3 * rounds, "every pass of the DIM is disposed once: " + STR$(made) + " " + STR$(gone))
+Check(total = rounds * (rounds + 1) / 2 + 30 * rounds, "the caller gets the last pass")
+
+FOR i = 1 TO 50
+    TakeThrown(i)
+NEXT i
+made = 0
+gone = 0
+caught = 0
+h0 = SYS.HEAP()
+FOR i = 1 TO rounds
+    TakeThrown(i)
+NEXT i
+Check(HeapKept(h0), "the answer a THROW in FINALLY cancels does not grow")
+Check(made = rounds ANDALSO gone = rounds, "the answer a THROW cancels is disposed once: " + STR$(made) + " " + STR$(gone))
+Check(caught = rounds, "the caller catches each THROW")
+
+LoopSwapped(50)
+made = 0
+gone = 0
+total = 0
+h0 = SYS.HEAP()
+LoopSwapped(rounds)
+Check(HeapKept(h0), "a SUB that takes the answers of a swap in FINALLY in its own loop does not grow")
+Check(made = 2 * rounds + 1 ANDALSO gone = 2 * rounds + 1, "both instances of each swap and the SUB's DIM are disposed once: " + STR$(made) + " " + STR$(gone))
+Check(total = rounds * (rounds + 1) / 2, "the SUB's loop read each answer")
+
+DIM m0 AS INTEGER
+DIM d0 AS INTEGER
+FOR i = 1 TO 50
+    TakeModule(i)
+NEXT i
+m0 = TEST_1759_MOD.Made()
+d0 = TEST_1759_MOD.Gone()
+total = 0
+h0 = SYS.HEAP()
+FOR i = 1 TO rounds
+    TakeModule(i)
+NEXT i
+Check(HeapKept(h0), "the returned local of a module FUNC that takes another instance does not grow")
+Check(TEST_1759_MOD.Made() - m0 = 4 * rounds ANDALSO TEST_1759_MOD.Gone() - d0 = 4 * rounds, "the module's instances are disposed once: " + STR$(TEST_1759_MOD.Made() - m0) + " " + STR$(TEST_1759_MOD.Gone() - d0))
+Check(total = rounds * (rounds + 1), "the module answers")
+
+' Globals that take these answers keep them while other answers come and go.
+DIM g1 AS Tracked
+DIM g2 AS Plainbox
+DIM g3 AS Tracked
+DIM g4 AS Tracked
+g1 = SwappedTracked(7)
+g2 = SwappedPlain(8)
+g3 = OverwrittenTracked(9)
+g4 = FinallyAnswers(10)
+FOR i = 1 TO 200
+    TakeSwappedTracked(i)
+    TakeSwappedPlain(i)
+    TakeOverwritten(i)
+    TakeFinallyAnswers(i)
+NEXT i
+Check(g1.x = 7, "a global keeps the instance a swap in FINALLY answered: " + STR$(g1.x))
+Check(g2.x = 8, "a global keeps the plain instance a swap in FINALLY answered: " + STR$(g2.x))
+Check(g3.x = 9, "a global keeps the instance a written local answered: " + STR$(g3.x))
+Check(g4.x = 11, "a global keeps the answer of FINALLY: " + STR$(g4.x))
+Check(SwappedTracked(3).x = 3, "a member read of the answer of a swap in FINALLY")
+Check(OneOfTwo(5).x = -5, "a member read of the other local")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

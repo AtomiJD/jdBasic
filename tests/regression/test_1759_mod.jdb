@@ -1,0 +1,48 @@
+' IMPORT helper of test_1759_init_dispose_return_leak.jdb: module FUNCs AS
+' a TYPE with SUB INIT and SUB DISPOSE whose returned local takes another
+' instance, by a write before the RETURN and in FINALLY after it.
+EXPORT MODULE TEST_1759_MOD
+
+DIM mmade AS INTEGER = 0
+DIM mgone AS INTEGER = 0
+
+EXPORT TYPE MTracked
+    x AS DOUBLE
+    SUB INIT()
+        mmade = mmade + 1
+    ENDSUB
+    SUB DISPOSE()
+        mgone = mgone + 1
+    ENDSUB
+ENDTYPE
+
+EXPORT FUNC Made() AS INTEGER
+    RETURN mmade
+ENDFUNC
+
+EXPORT FUNC Gone() AS INTEGER
+    RETURN mgone
+ENDFUNC
+
+EXPORT FUNC MakeM(v AS INTEGER) AS MTracked
+    DIM q AS MTracked
+    q.x = v
+    RETURN q
+ENDFUNC
+
+EXPORT FUNC SwappedM(v AS INTEGER) AS MTracked
+    DIM p AS MTracked
+    p.x = v
+    TRY
+        RETURN p
+    FINALLY
+        p = MakeM(v + 1)
+    ENDTRY
+    RETURN p
+ENDFUNC
+
+EXPORT FUNC OverwrittenM(v AS INTEGER) AS MTracked
+    DIM p AS MTracked
+    p = MakeM(v)
+    RETURN p
+ENDFUNC

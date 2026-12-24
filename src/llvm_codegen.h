@@ -1305,6 +1305,12 @@ private:
         const std::vector<const Stmt*>* owners = nullptr);
     void emit_udt_free(LLVMValueRef slot_ptr, const std::string& type_name);
     void emit_udt_free_locals();
+    // The locals a FUNC of fresh_udt_answers names in a RETURN: the frame
+    // owns what such a slot holds until a RETURN hands it to the caller.
+    std::unordered_set<std::string> udt_answer_locals;
+    // Whether a write or a DIM here lets go of the instance the answer
+    // local held: not inside FINALLY, where it may be the waiting answer.
+    bool owns_udt_answer_local(const std::string& var) const;
     // FUNCs AS a TYPE (in capitals, with that TYPE) whose every answer is an
     // instance made for the caller alone, so the receiver owns it.
     std::unordered_map<std::string, std::string> fresh_udt_answers;

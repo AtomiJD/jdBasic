@@ -9599,7 +9599,7 @@ bool LLVMCodegen::owns_udt_slot(const std::string& var) {
         auto g0 = scopes[0].vars.find(var);
         global = g0 != scopes[0].vars.end() && &g0->second == vi;
     }
-    if (scopes.size() <= 1 || !global) return udt_free_locals.count(var) > 0;
+    if (scopes.size() <= 1 || !global) return udt_free_locals.count(var) > 0 || owns_udt_answer_local(var);
     // A method of the global's instance may be running below this write.
     return main_udt_free_locals.count(var) > 0 && !udt_method_receivers.count(upper_name(var));
 }
@@ -9751,6 +9751,20 @@ void LLVMCodegen::emit_udt_free_locals() {
         if (!vi || !vi->alloca_val) continue;
         emit_udt_free(vi->alloca_val, "");
     }
+    // A RETURN emptied the slot it handed back; what is left was disposed
+    // by emit_dispose_cleanup and is freed here.
+    for (auto& name : udt_answer_locals) {
+        VarInfo* vi = lookup_var(name);
+        if (!vi || !vi->alloca_val || !LLVMIsAAllocaInst(vi->alloca_val)) continue;
+        emit_udt_free(vi->alloca_val, "");
+    }
+}
+
+bool LLVMCodegen::owns_udt_answer_local(const std::string& var) const {
+    if (!udt_answer_locals.count(var)) return false;
+    for (auto& e : nest)
+        if (e.kind == NestEntry::TRY_FINALLY) return false;
+    return true;
 }
 
 void LLVMCodegen::codegen_function(const Stmt& stmt) {
@@ -9799,6 +9813,29 @@ void LLVMCodegen::codegen_function(const Stmt& stmt) {
     dispose_locals.clear();
     auto saved_udt_free = std::move(udt_free_locals);
     udt_free_locals = udt_free_candidates({ &stmt.body });
+    auto saved_udt_answer = std::move(udt_answer_locals);
+    udt_answer_locals.clear();
+    {
+        // A FUNC whose every answer is made for its caller hands back only
+        // locals it owns, so what is left in them is the frame's.
+        std::string key = upper_name(stmt.func_name);
+        auto own = udt_fn_stmts.find(key);
+        if (stmt.kind == StmtKind::FUNCTION && fresh_udt_answers.count(key) &&
+            own != udt_fn_stmts.end() && own->second == &stmt) {
+            std::function<void(const Stmt&)> walk = [&](const Stmt& s) {
+                if (s.kind == StmtKind::FUNCTION || s.kind == StmtKind::SUB ||
+                    s.kind == StmtKind::TYPE_DECL) return;
+                if (s.kind == StmtKind::RETURN && s.expr && s.expr->kind == ExprKind::VARIABLE &&
+                    !udt_free_locals.count(s.expr->str_val))
+                    udt_answer_locals.insert(s.expr->str_val);
+                for (auto& br : s.branches) for (auto& b : br.body) if (b) walk(*b);
+                for (auto& b : s.body)           if (b) walk(*b);
+                for (auto& c : s.catch_body())   if (c) walk(*c);
+                for (auto& f : s.finally_body()) if (f) walk(*f);
+            };
+            for (auto& s : stmt.body) if (s) walk(*s);
+        }
+    }
     auto saved_labels = std::move(label_blocks);
     label_blocks.clear();
     auto saved_owned_locals = std::move(owned_str_locals);
@@ -10261,6 +10298,7 @@ void LLVMCodegen::codegen_function(const Stmt& stmt) {
     foreach_holds = std::move(saved_foreach_holds);
     nest = std::move(saved_nest);
     udt_free_locals = std::move(saved_udt_free);
+    udt_answer_locals = std::move(saved_udt_answer);
     label_blocks = std::move(saved_labels);
     owned_str_locals = std::move(saved_owned_locals);
     received_text_locals = std::move(saved_received_texts);
@@ -10404,6 +10442,18 @@ void LLVMCodegen::codegen_return(const Stmt& stmt) {
         for (auto& d : dispose_locals) {
             if (!handed_back.count(d.var_name)) continue;
             VarInfo* dv = lookup_var(d.var_name);
+            if (dv && dv->alloca_val && LLVMIsAAllocaInst(dv->alloca_val)) {
+                if (finally_ahead) hand_back_after_finally.push_back(dv->alloca_val);
+                else LLVMBuildStore(builder, LLVMConstNull(i8_ptr_type), dv->alloca_val);
+            }
+        }
+        // The same for a local the exit block frees, whatever its TYPE.
+        for (auto& name : udt_answer_locals) {
+            if (!handed_back.count(name)) continue;
+            bool tracked = false;
+            for (auto& d : dispose_locals) if (d.var_name == name) tracked = true;
+            if (tracked) continue;
+            VarInfo* dv = lookup_var(name);
             if (dv && dv->alloca_val && LLVMIsAAllocaInst(dv->alloca_val)) {
                 if (finally_ahead) hand_back_after_finally.push_back(dv->alloca_val);
                 else LLVMBuildStore(builder, LLVMConstNull(i8_ptr_type), dv->alloca_val);
@@ -12936,7 +12986,7 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
             if (!vi) vi = &create_var(stmt.var_name, JD_TAG_ARR);
             // A slot that owns its instance lets go of the one an earlier
             // pass of this DIM gave it.
-            if (udt_free_locals.count(stmt.var_name)) emit_udt_free(vi->alloca_val, stmt.label);
+            if (udt_free_locals.count(stmt.var_name) || owns_udt_answer_local(stmt.var_name)) emit_udt_free(vi->alloca_val, stmt.label);
             LLVMBuildStore(builder, LLVMConstNull(i8_ptr_type), vi->alloca_val);
             vi->tag = JD_TAG_ARR;
             var_udt_type[stmt.var_name] = stmt.label;
@@ -12988,7 +13038,7 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
             }
             VarInfo* vi = dim_slot();
             if (!vi) vi = &create_var(stmt.var_name, JD_TAG_ARR);
-            if (udt_free_locals.count(stmt.var_name)) emit_udt_free(vi->alloca_val, stmt.label);
+            if (udt_free_locals.count(stmt.var_name) || owns_udt_answer_local(stmt.var_name)) emit_udt_free(vi->alloca_val, stmt.label);
             LLVMBuildStore(builder, obj, vi->alloca_val);
             vi->tag = JD_TAG_ARR;
             var_udt_type[stmt.var_name] = stmt.label;
