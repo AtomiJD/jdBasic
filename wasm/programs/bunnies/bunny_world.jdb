@@ -577,6 +577,7 @@ SUB MakeActors(at$)
     DIM k = 0
     ACTORS = []
     looked_at = [-9999, -9999, -9999]
+    near_actors = NONE
     lights = []
     caps = []
     sounds = []
@@ -1149,7 +1150,7 @@ ENDFUNC
 SUB MoveOthers()
     DIM a = NONE
     DIM p = PLAYER
-    FOR EACH a IN ACTORS
+    FOR EACH a IN Around()
         SWITCH a{"kind"}
             CASE "hero"
                 IF a{"rank"} > 0 THEN Follow(a, a{"rank"} * W{"walk"}{"follow"})
@@ -1385,7 +1386,7 @@ EXPORT FUNC NEARBY()
     DIM px = p{"x"} + ahead[0]
     DIM py = p{"y"} + ahead[1]
     DIM far = 0
-    FOR EACH a IN FILTER(LAMBDA USE(px, py) q -> ABS(q{"x"} - px) < 28 ANDALSO ABS(q{"y"} - py) < 28, ACTORS)
+    FOR EACH a IN FILTER(LAMBDA USE(px, py) q -> ABS(q{"x"} - px) < 28 ANDALSO ABS(q{"y"} - py) < 28, Around())
         IF NOT a{"hidden"} ANDALSO a{"kind"} <> "hero" ANDALSO a{"kind"} <> "foe" ANDALSO a{"kind"} <> "push" ANDALSO NOT (a{"follows"} ?? FALSE) THEN
             far = SQR((a{"x"} - px) ^ 2 + (a{"y"} - py) ^ 2)
             IF a{"kind"} = "prop" ANDALSO NOT MAP.EXISTS(a{"props"}, "talk") THEN far = 999
@@ -1938,6 +1939,13 @@ DIM looked_at = [-9999, -9999, -9999]
 DIM near_lights = []
 DIM near_roofs = []
 DIM near_water = FALSE
+DIM near_actors = NONE
+
+' The figures that count now. In a scene anybody may be called from far away.
+FUNC Around()
+    IF FROZEN ORELSE ISNONE(near_actors) THEN RETURN ACTORS
+    RETURN near_actors
+ENDFUNC
 
 SUB LookAround(cam_x, cam_y)
     DIM k = 0
@@ -1947,6 +1955,7 @@ SUB LookAround(cam_x, cam_y)
     FOR EACH k IN near_roofs
         roofs[k][5] = IIF(roofs[k][1] < cam_x + VIEW_W ANDALSO roofs[k][1] + roofs[k][3] > cam_x ANDALSO roofs[k][2] < cam_y + VIEW_H ANDALSO roofs[k][2] + roofs[k][4] > cam_y, roofs[k][5], 255)
     NEXT k
+    near_actors = FILTER(LAMBDA USE(cam_x, cam_y) q -> q{"kind"} = "hero" ORELSE (q{"follows"} ?? FALSE) ORELSE (ABS(q{"x"} - cam_x - 320) < 560 ANDALSO ABS(q{"y"} - cam_y - 180) < 420), ACTORS)
     near_roofs = []
     FOR k = 0 TO LEN(roofs) - 1
         DIM r = roofs[k]
@@ -2148,7 +2157,7 @@ EXPORT SUB DRAW()
     DrawPic(pic_over, cam_x, cam_y)
     DrawSwaps("under", cam_x, cam_y)
     DrawShelves(cam_x, cam_y)
-    DIM near = FILTER(LAMBDA USE(cam_x, cam_y) q -> NOT q{"hidden"} ANDALSO q{"x"} > cam_x - 40 ANDALSO q{"x"} < cam_x + 680 ANDALSO q{"y"} > cam_y - 20 ANDALSO q{"y"} < cam_y + 430 ANDALSO InView(q{"x"}, q{"y"} - 4) ANDALSO NOT Sheltered(q), ACTORS)
+    DIM near = FILTER(LAMBDA USE(cam_x, cam_y) q -> NOT q{"hidden"} ANDALSO q{"x"} > cam_x - 40 ANDALSO q{"x"} < cam_x + 680 ANDALSO q{"y"} > cam_y - 20 ANDALSO q{"y"} < cam_y + 430 ANDALSO InView(q{"x"}, q{"y"} - 4) ANDALSO NOT Sheltered(q), Around())
     DrawWater(near, cam_x, cam_y)
     BUNNY_WEATHER.DRAWWET(cam_x, cam_y)
     DrawPrints(cam_x, cam_y)

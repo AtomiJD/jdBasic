@@ -201,13 +201,22 @@ EXPORT SUB UseDoor(o)
     BUNNY_WORLD.FROZEN = FALSE
 ENDSUB
 
+DIM triggers_of$ = ""            ' the map the list belongs to
+DIM triggers_here = []
+DIM triggers_ms = -9999
+
 SUB Triggers()
     DIM t = NONE
-    IF BUNNY_WORLD.HOPPING() THEN EXITSUB
+    IF BUNNY_WORLD.HOPPING() ORELSE ABS(BUNNY_CORE.NOW_MS - triggers_ms) < 60 THEN EXITSUB
+    triggers_ms = BUNNY_CORE.NOW_MS
+    IF triggers_of$ <> BUNNY_WORLD.MAPNAME$() THEN
+        triggers_of$ = BUNNY_WORLD.MAPNAME$()
+        triggers_here = FILTER(LAMBDA q -> q{"map"} = triggers_of$, BUNNY_RULES.D{"world"}{"triggers"})
+    ENDIF
     DIM plates = BUNNY_WORLD.PLATES()
     BUNNY_RULES.S{"flags"}{"plates"} = IIF(plates[1] > 0 ANDALSO plates[0] = plates[1], 1, 0)
-    FOR EACH t IN BUNNY_RULES.D{"world"}{"triggers"}
-        IF t{"map"} = BUNNY_WORLD.MAPNAME$() ANDALSO (t{"place"} ?? BUNNY_RULES.S{"at"}) = BUNNY_RULES.S{"at"} THEN
+    FOR EACH t IN triggers_here
+        IF (t{"place"} ?? BUNNY_RULES.S{"at"}) = BUNNY_RULES.S{"at"} THEN
             IF (NOT MAP.EXISTS(t, "area") ORELSE BUNNY_WORLD.INAREA(t{"area"} ?? "")) ANDALSO (NOT MAP.EXISTS(t, "near") ORELSE BUNNY_WORLD.NEARTO(t{"near"} ?? ["", 0])) THEN
                 IF BUNNY_RULES.HOLDS(t{"when"}) THEN
                     BUNNY_PLAY.SCENENOW(t{"scene"})

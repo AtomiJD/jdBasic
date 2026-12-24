@@ -229,9 +229,12 @@ SUB PlayWood()
     Check("a lantern is bought", Holds("item.lantern"))
     Shot("night_shop")
     ThroughTo("door_shop")
-    did = StandAt("shark", 60)
-    Frames(3)
-    Check("the shark was seen", Holds("flag.saw_shark | beaten.fogshark"))
+    ' The edge of the mist, far enough from the shark to look at it first.
+    DIM edge_o = BUNNY_WORLD.MAPOBJECT("area_shark")
+    DIM edge_at = WayTo(edge_o{"x"} + 24, edge_o{"y"} + 24)
+    BUNNY_WORLD.PUTPARTY(edge_at[0], edge_at[1], "right")
+    Frames(4)
+    Check("the shark was seen", Holds("flag.saw_shark"))
     n = 0
     DO WHILE NOT Holds("beaten.fogshark") ANDALSO n < 4
         n = n + 1

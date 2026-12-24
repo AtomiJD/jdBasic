@@ -189,7 +189,7 @@ SUB BeginIn(map$, scene$)
 ENDSUB
 
 SUB GoToWood()
-    BeginIn("map_wood", "['wait 200']")
+    BeginIn("map_wood", "['fade in']")
     DIM at AS MAP = Where()
     Check("the wood opens", at{"map"} = "map_wood")
     SLEEP 3000
@@ -202,7 +202,7 @@ SUB GoToWood()
     Check("the page is ready again", CDP.WAIT_JS(page, "typeof ide!=='undefined' && !!ide.fs && !!ide.term", 30000))
     SLEEP 1500
     CopyGame
-    BeginIn("map_hollow", "['battle owl:6']")
+    BeginIn("map_hollow", "['fade in','battle owl:6']")
     Check("the owl's battle begins", CDP.WAIT_JS(page, "(()=>{try{return ide.fs.stat('/fight.json').size>0}catch(e){return false}})()", 20000))
     SLEEP 3000
     Cost("owl")
