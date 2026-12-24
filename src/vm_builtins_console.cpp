@@ -351,9 +351,9 @@ void VM::register_console_builtins() {
             GlobalUnlock(h);
             if (!SetClipboardData(fmt, h)) GlobalFree(h);
         };
-        std::string text = args[0].to_string();
-        std::string rtf = args.size() > 1 ? args[1].to_string() : "";
-        std::string html = args.size() > 2 ? args[2].to_string() : "";
+        std::string text = TextArg(args[0]).get();
+        std::string rtf = args.size() > 1 ? TextArg(args[1]).get() : "";
+        std::string html = args.size() > 2 ? TextArg(args[2]).get() : "";
         if (OpenClipboard(NULL)) {
             EmptyClipboard();
             if (!html.empty()) {
@@ -455,7 +455,7 @@ void VM::register_console_builtins() {
 #ifndef JDB_LEAN
     register_native("DEBUG.ASSERT", 1, 2, [](const std::vector<Value>& args) -> Value {
         if (args[0].to_bool()) return Value::make_none();
-        std::string msg = args.size() >= 2 ? args[1].to_string() : std::string();
+        std::string msg = args.size() >= 2 ? TextArg(args[1]).get() : std::string();
         throw std::runtime_error(msg.empty() ? "assertion failed"
                                              : "assertion failed: " + msg);
     });

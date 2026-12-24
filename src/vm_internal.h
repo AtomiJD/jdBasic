@@ -171,3 +171,19 @@ inline void require_rectangle(const Value& v, const char* fn) {
     std::string why = jdb_shape::not_rectangle<VmShape>(v, fn);
     if (!why.empty()) throw jdError(ErrCode::TYPE_MISMATCH, why);
 }
+
+// The text a builtin reads from an argument that takes a text: a string
+// value is read where it lies, NONE is the empty text, and any other value
+// is converted once and kept for the call. A text slot never holds NONE.
+struct TextArg {
+    std::string own;
+    const std::string* text;
+    explicit TextArg(const Value& v) {
+        if (v.type == ValueType::STRING) text = &v.as_string()->data;
+        else {
+            if (v.type != ValueType::NONE) own = v.to_string();
+            text = &own;
+        }
+    }
+    const std::string& get() const { return *text; }
+};

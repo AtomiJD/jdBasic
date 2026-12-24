@@ -18,7 +18,10 @@ PRINT Greet$(&quot;Welt&quot;)
 Shout(&quot;leise&quot;)
 </code></pre>
 <p><code>RETURN</code> leaves a <code>FUNC</code> with a value. A <code>FUNC</code> that reaches <code>ENDFUNC</code> without
-one answers <code>NONE</code>, which <code>TYPEOF</code> reports as <code>&quot;NONE&quot;</code> and <code>= NONE</code> tests
-(see the note under <em>Comparisons</em>).</p>
-<p><code>EXITSUB</code> leaves a <code>SUB</code> early, <code>EXITFUNC</code> a <code>FUNC</code>; neither carries a value.
+one, or leaves at a <code>RETURN</code> without a value, answers the zero of its declared
+kind (see <em>A typed FUNC that ends without RETURN</em>); declared <code>AS VARIANT</code> or
+without a type it answers <code>NONE</code>, which <code>TYPEOF</code> reports as <code>&quot;NONE&quot;</code> and
+<code>= NONE</code> tests (see the note under <em>Comparisons</em>).</p>
+<p><code>EXITSUB</code> leaves a <code>SUB</code> early, <code>EXITFUNC</code> a <code>FUNC</code>; neither carries a value,
+and a <code>FUNC</code> left by <code>EXITFUNC</code> answers what it answers at <code>ENDFUNC</code>.
 The two are the same statement, so either one works in either kind.</p>

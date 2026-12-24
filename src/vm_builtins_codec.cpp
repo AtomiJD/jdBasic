@@ -475,7 +475,7 @@ void VM::register_codec_builtins() {
         std::string format = "zlib";
         size_t next = 1;
         if (args.size() > next && args[next].type != ValueType::STRING) level = args[next++].to_int();
-        if (args.size() > next) format = ascii_lower(args[next++].to_string());
+        if (args.size() > next) format = ascii_lower(TextArg(args[next++]).get());
         if (args.size() > next) throw std::runtime_error("CODEC.DEFLATE$: expects data$, [level], [format$]");
         if (level < 0 || level > 9) throw std::runtime_error("CODEC.DEFLATE$: level must be between 0 and 9");
         const uint8_t* p = (const uint8_t*)s.data();
@@ -487,7 +487,7 @@ void VM::register_codec_builtins() {
 
     // CODEC.INFLATE$(data$, [format$]): raw, zlib or gzip; detected when omitted.
     register_native("CODEC.INFLATE$", 1, 2, [](const std::vector<Value>& args) -> Value {
-        std::string format = args.size() >= 2 ? ascii_lower(args[1].to_string()) : "";
+        std::string format = args.size() >= 2 ? ascii_lower(TextArg(args[1]).get()) : "";
         return Value::make_string(codec_inflate(args[0].as_string()->data, format));
     });
 

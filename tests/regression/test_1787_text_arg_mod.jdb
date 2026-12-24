@@ -1,0 +1,12 @@
+' IMPORT helper of test_1787_none_into_builtin_text.jdb: module FUNCs that
+' hand a parameter or a missing key to a text builtin.
+OPTION "EXPLICIT"
+EXPORT MODULE TEST_1787_TEXT_ARG_MOD
+
+EXPORT FUNC Shout$(v AS VARIANT)
+    RETURN UCASE$(v) + "!"
+ENDFUNC
+
+EXPORT FUNC KeyStart(src AS MAP) AS BOOLEAN
+    RETURN STARTSWITH(src{"missing"}, "N")
+ENDFUNC

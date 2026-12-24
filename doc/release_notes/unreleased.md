@@ -84,7 +84,7 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
 - **A typed FUNC that ends without RETURN answers the zero of its kind**
   (#1794), on both backends: 0, FALSE, the empty text, the empty date, an
   empty array or map, a new instance of a TYPE. A compiled `FUNC ... AS DATE`
-  without RETURN no longer ends the program with `CDATE: "" is not a date`.
+  without RETURN no longer ends the program with `CDATE: "" is not a date`. A bare `RETURN` and `EXITFUNC` answer the same zero.
 - **A .jdpb is checked for the depth of the value stack** (#1751) before it
   runs: an instruction that could take more values than the stack holds on
   some path is refused with `invalid p-code`, where a crafted file used to
@@ -98,6 +98,26 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
 - **Compiled, a missing key as the fallback of `??` stores the empty text**
   (#1787): `s$ = m{"a"} ?? m{"b"}` with both keys missing no longer stores
   the text `NONE`.
+- **NONE handed to a builtin as a text argument reads as the empty text**
+  (#1787), on both backends: `UCASE$(m{"missing"})` is `""`, where it was the
+  text `NONE` interpreted, and `PATH.JOIN$`, `INSERT$`, `REPLACE$`, `JOIN` and
+  the other text-taking builtins agree. `TYPEOF`, `ISNONE`, `STR$` and `PRINT`
+  still see NONE.
+- **Compiled, NONE handed to a builtin no longer leaks 64 bytes a call**
+  (#1872), as a text argument (`UCASE$`, `LEFT$`, ...) or as an array
+  argument (`SORT`, `JOIN`, `REVERSE`, ...). Compiled `FILLV` and `COPYV`
+  raise on NONE as the array to write into, as the interpreter does.
+- **Compiled, a FUNC AS a TYPE that answers an instance it made no longer
+  leaks it** (#1874, about 1.1 KB a call): the variable or DIM that takes the
+  answer owns it and lets go of it at its next write or at the end of its
+  frame; an answer read only for a number member, handed to a FUNC or SUB
+  that only reads it, or not taken at all goes after that use. SUB DISPOSE
+  runs once on each such instance, as interpreted.
+- **Compiled, a TYPE instance lets go of its array and map members**
+  (#1880): an instance that is freed (a local at the end of its frame, an
+  answer replaced in a loop) no longer leaves the containers of its members
+  AS ARRAY or AS MAP behind, and a member written in a loop lets go of the
+  container it held. A container read out of a member outlives the instance.
 - **Compiled, OUTPUT.CAPTURE also holds what EXECUTE and EVAL print** (#1227)
   while it is open, in order with the program's own `PRINT`.
 - **HTTP client calls on a url whose port does not parse raise an error**

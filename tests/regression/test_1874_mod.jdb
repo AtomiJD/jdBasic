@@ -1,0 +1,25 @@
+' IMPORT helper of test_1874_type_answer_leak.jdb: a module FUNC AS a TYPE
+' that answers an instance it made, and a module FUNC that takes such
+' answers in a loop of its own.
+EXPORT MODULE TEST_1874_MOD
+
+EXPORT TYPE MCell
+    x AS INTEGER
+ENDTYPE
+
+EXPORT FUNC MakeM(k AS INTEGER) AS MCell
+    DIM q AS MCell
+    q.x = k
+    RETURN q
+ENDFUNC
+
+EXPORT FUNC SumM(n AS INTEGER) AS INTEGER
+    DIM j AS INTEGER
+    DIM t AS INTEGER = 0
+    DIM mc AS MCell
+    FOR j = 1 TO n
+        mc = MakeM(j)
+        t = t + mc.x + MakeM(1).x
+    NEXT j
+    RETURN t
+ENDFUNC
