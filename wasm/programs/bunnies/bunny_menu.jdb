@@ -9,7 +9,7 @@ IMPORT BUNNY_PLAY
 EXPORT MODULE BUNNY_MENU
 
 EXPORT DIM LEAVE = ""            ' what the main program is asked to do: title, load
-EXPORT DIM SETTINGS = {"language": "", "music": 0.7, "effects": 0.8, "calm": 0, "full": 1}
+EXPORT DIM SETTINGS = {"language": "", "music": 0.7, "effects": 0.8, "calm": 0, "large": 0, "full": 1}
 
 FUNC T$(id$, a = "", b = "")
     RETURN BUNNY_CORE.T$(id$, a, b)
@@ -42,7 +42,7 @@ ENDSUB
 
 ' ---- the book: one page for each part of the menu ----
 
-DIM pages = ["party", "bag", "skills", "quests", "map", "save", "options", "title"]
+DIM pages = ["party", "bag", "skills", "quests", "map", "beasts", "save", "options", "title"]
 
 EXPORT SUB OPENBOOK(first$)
     DIM page_n = MAX([0, FIND_IN_ARRAY(pages, first$)])
@@ -159,11 +159,64 @@ SUB DrawPage(page$, st)
             QuestPage(st)
         CASE "map"
             MapPage()
+        CASE "beasts"
+            BeastPage(st)
         CASE "save"
             SavePage(st)
         CASE "options"
             OptionPage(st)
     ENDSWITCH
+ENDSUB
+
+' The book of beasts: who was met in a battle, what they carry and, once it was
+' hit, their weak point.
+SUB BeastPage(st)
+    ' Foes of a later chapter are not in the book before it begins.
+    DIM ids = FILTER(LAMBDA q$ -> BUNNY_RULES.HOLDS(BUNNY_RULES.D{"foes"}{q$}{"from"} ?? ""), MAP.KEYS(BUNNY_RULES.D{"foes"}))
+    DIM k = 0
+    DIM known = BUNNY_RULES.S{"beaten"}
+    DIM spared = BUNNY_RULES.S{"spared"}
+    IF st{"inside"} THEN st{"at"} = BUNNY_PLAY.MOVEDCHOICE(st{"at"}, LEN(ids))
+    st{"at"} = CLAMP(st{"at"}, 0, LEN(ids) - 1)
+    DIM first = CLAMP(st{"at"} - 5, 0, MAX([0, LEN(ids) - 10]))
+    FOR k = first TO MIN([LEN(ids), first + 10]) - 1
+        DIM y = 40 + (k - first) * 26
+        DIM seen_n = (known{ids[k]} ?? 0) + (spared{ids[k]} ?? 0)
+        IF ClickedIn(162, y - 4, 170, 24) THEN
+            st{"at"} = k
+            st{"inside"} = TRUE
+        ENDIF
+        IF k = st{"at"} THEN BUNNY_CORE.GLASS(164, y - 4, 166, 22, BUNNY_CORE.COLOR_OF("gold"), IIF(st{"inside"}, 120, 50))
+        BUNNY_CORE.SAY(172, y, STR$(k + 1) + ". " + IIF(seen_n > 0, T$("name." + ids[k]), "???"), IIF(seen_n > 0, Ink(), Pale()))
+    NEXT k
+    DIM id$ = ids[st{"at"}]
+    DIM won_n = known{id$} ?? 0
+    DIM let_go = spared{id$} ?? 0
+    BUNNY_CORE.PANEL("paper", 342, 32, 266, 292)
+    IF won_n + let_go = 0 THEN
+        BUNNY_CORE.SAYMID(475, 160, T$("beast.unknown"), Pale())
+        EXITSUB
+    ENDIF
+    DIM f = BUNNY_RULES.D{"foes"}{id$}
+    BUNNY_CORE.PANEL("slot", 405, 42, 140, 132)
+    IF f{"boss"} ?? FALSE THEN
+        DIM p = NONE
+        FOR EACH p IN BUNNY_RULES.D{"battle"}{"bosses"}{id$}{"parts"}
+            BUNNY_CORE.DRAWCLIP("foe_" + id$ + "_" + p[0], "idle", BUNNY_CORE.NOW_MS, 475 + p[1], 170 + p[2])
+        NEXT p
+    ELSE
+        BUNNY_CORE.DRAWFEET("foe_" + id$, IIF((BUNNY_CORE.NOW_MS MOD 4000) < 900, "special", "idle"), BUNNY_CORE.NOW_MS, 475, 140)
+    ENDIF
+    BUNNY_CORE.SAYMID(475, 180, T$("name." + id$), Ink())
+    BUNNY_CORE.SAY(356, 198, T$("beast.count", won_n, let_go), Pale())
+    BUNNY_CORE.SAY(356, 214, T$("beast.weak", IIF((BUNNY_RULES.S{"flags"}{"weak_" + id$} ?? 0) = 1, T$("el." + f{"weak"}), "?")), Ink())
+    DIM d = NONE
+    DIM n = 0
+    FOR EACH d IN f{"drop"}
+        BUNNY_CORE.ICON("icon_items", d[0], 556, 48 + n * 30)
+        n = n + 1
+    NEXT d
+    Rows(356, 236, BUNNY_CORE.WRAPPED(T$("beast." + id$), 240), Ink())
 ENDSUB
 
 FUNC Party()
@@ -478,11 +531,31 @@ SUB MapPage()
     DIM y = 180 - ph * times / 2
     BUNNY_CORE.PANEL("paper", x - 10, y - 10, pw * times + 20, ph * times + 20)
     GFX.DRAWIMAGE_REGION(pic[0], box[0], box[1], pw, ph, INT(x), INT(y), INT(pw * times), INT(ph * times))
+    ' Places are named once the player has been near them. Where the story goes
+    ' on is named at once, with a sign that hops.
+    DIM mark = NONE
+    FOR EACH mark IN BUNNY_WORLD.MAPDATA(){"marks"} ?? []
+        DIM o = BUNNY_WORLD.MAPOBJECT(mark[0])
+        IF NOT ISNONE(o) THEN
+            IF ABS(o{"x"} - BUNNY_WORLD.PLAYER{"x"}) + ABS(o{"y"} - BUNNY_WORLD.PLAYER{"y"}) < 220 THEN BUNNY_RULES.S{"flags"}{"near_" + mark[0]} = 1
+            DIM is_goal = LEN(mark) > 3 ANDALSO BUNNY_RULES.HOLDS(mark[3])
+            IF is_goal ORELSE (BUNNY_RULES.S{"flags"}{"near_" + mark[0]} ?? 0) = 1 ORELSE (BUNNY_RULES.S{"flags"}{mark[2]} ?? 0) >= 1 THEN
+                DIM mx = x + (o{"x"} - box[0]) * times
+                DIM my = y + (o{"y"} - box[1]) * times
+                DIM wide = BUNNY_CORE.WIDTHOF(T$(mark[1]))
+                BUNNY_CORE.GLASS(INT(mx - wide / 2) - 3, INT(my) + 3, wide + 6, 12, [30, 22, 46], 170)
+                BUNNY_CORE.SAYMID(mx, my + 5, T$(mark[1]), BUNNY_CORE.COLOR_OF(IIF(is_goal, "gold", "text")))
+                IF is_goal THEN BUNNY_CORE.ICON("icon_ui", "quest", mx - 8, IIF(my - 20 < y, my + 17, my - 19) + ABS(SIN(BUNNY_CORE.NOW_MS / 260)) * 4)
+            ENDIF
+        ENDIF
+    NEXT mark
     IF INT(BUNNY_CORE.NOW_MS / 300) MOD 3 < 2 THEN BUNNY_CORE.ICON("icon_ui", "heart", x + (BUNNY_WORLD.PLAYER{"x"} - box[0]) * times - 8, y + (BUNNY_WORLD.PLAYER{"y"} - box[1]) * times - 14)
     BUNNY_CORE.SAYMID(385, 322, T$(BUNNY_WORLD.PLACEINFO(){"text"} ?? BUNNY_WORLD.MAPDATA(){"text"}), Ink())
 ENDSUB
 
 ' ---- saving ----
+
+EXPORT DIM SLOT_NOW = 0          ' the place this game was saved to or loaded from, 0 for none
 
 EXPORT SUB SAVEGAME(slot)
     BUNNY_RULES.S{"x"} = BUNNY_WORLD.PLAYER{"x"}
@@ -490,7 +563,21 @@ EXPORT SUB SAVEGAME(slot)
     BUNNY_RULES.S{"face"} = BUNNY_WORLD.PLAYER{"face"}
     BUNNY_CORE.KEEP("bunnies_save" + STR$(slot) + ".json", BUNNY_RULES.S)
     BUNNY_RULES.MARKSAVED()
+    SLOT_NOW = slot
 ENDSUB
+
+' Saves without asking: to the place of this game, else to the first free one.
+' With no place free nothing is saved, and the way to the title asks.
+EXPORT FUNC SAVEOWN() AS BOOLEAN
+    DIM slot = SLOT_NOW
+    DIM k = 0
+    FOR k = BUNNY_RULES.D{"game"}{"slots"} TO 1 STEP -1
+        IF SLOT_NOW = 0 ANDALSO NOT BUNNY_CORE.ISMINE("bunnies_save" + STR$(k) + ".json") THEN slot = k
+    NEXT k
+    IF slot = 0 THEN RETURN FALSE
+    SAVEGAME(slot)
+    RETURN TRUE
+ENDFUNC
 
 EXPORT FUNC SAVED(slot)
     DIM name$ = "bunnies_save" + STR$(slot) + ".json"
@@ -523,7 +610,7 @@ SUB DrawSlots(x, y, at, inside)
         BUNNY_CORE.PANEL(IIF(k = at ANDALSO inside, "button on", "button"), x, y + k * 72, 440, 64)
         BUNNY_CORE.SAY(x + 16, y + 12 + k * 72, SlotText$(k + 1, slot_cache[k]), BUNNY_CORE.COLOR_OF("text"))
         IF NOT ISNONE(slot_cache[k]) THEN
-            BUNNY_CORE.SAY(x + 16, y + 32 + k * 72, T$("quest.main") + "  " + STR$(slot_cache[k]{"coins"}) + " " + T$("ui.coins"), [240, 214, 170])
+            BUNNY_CORE.SAY(x + 16, y + 32 + k * 72, T$(BUNNY_RULES.CHAPTEROF(slot_cache[k]){"quest"}) + "  " + STR$(slot_cache[k]{"coins"}) + " " + T$("ui.coins"), [240, 214, 170])
             FOR j = 0 TO LEN(slot_cache[k]{"party"}) - 1
                 BUNNY_CORE.DRAWCLIP("hero_" + slot_cache[k]{"party"}[j]{"id"} + "_walk", "idle_down", BUNNY_CORE.NOW_MS, x + 290 + j * 44, y + 6 + k * 72)
             NEXT j
@@ -561,6 +648,7 @@ ENDSUB
 ' ---- options ----
 
 EXPORT SUB USESETTINGS()
+    BUNNY_PLAY.LARGE = 1 + SETTINGS{"large"}
     DIM table = BUNNY_RULES.D{"game"}{"text_files"}
     IF NOT MAP.EXISTS(table, SETTINGS{"language"}) THEN SETTINGS{"language"} = MAP.KEYS(table)[0]
     BUNNY_CORE.SETTEXTS(BUNNY_CORE.READ(table{SETTINGS{"language"}}))
@@ -580,7 +668,7 @@ ENDSUB
 
 ' The browser has a button of its own for the full screen.
 FUNC OptionKeys()
-    RETURN IIF(OS.GETOS$() = "WEB", ["language", "music", "effects", "calm"], ["language", "music", "effects", "calm", "full"])
+    RETURN IIF(OS.GETOS$() = "WEB", ["language", "music", "effects", "large", "calm"], ["language", "music", "effects", "large", "calm", "full"])
 ENDFUNC
 
 ' Shows the game on the whole screen or in its window, as the options say.
@@ -620,7 +708,7 @@ SUB OptionPage(st)
                     names{one[0]} = one[1]
                 NEXT one
                 BUNNY_CORE.SAYRIGHT(590, y + 11, names{SETTINGS{"language"}}, BUNNY_CORE.COLOR_OF("mark"))
-            CASE "calm", "full"
+            CASE "calm", "full", "large"
                 BUNNY_CORE.SAYRIGHT(590, y + 11, T$(IIF(SETTINGS{keys[k]} = 1, "opt.on", "opt.off")), BUNNY_CORE.COLOR_OF("mark"))
             DEFAULT
                 BUNNY_CORE.BAR(440, y + 12, 150, 10, SETTINGS{keys[k]}, BUNNY_CORE.COLOR_OF("gold"))
@@ -631,8 +719,8 @@ SUB OptionPage(st)
             CASE "language"
                 DIM ids = SELECT(LAMBDA q -> q[0], BUNNY_RULES.D{"game"}{"languages"})
                 SETTINGS{"language"} = ids[(FIND_IN_ARRAY(ids, SETTINGS{"language"}) + turn + LEN(ids)) MOD LEN(ids)]
-            CASE "calm"
-                SETTINGS{"calm"} = 1 - SETTINGS{"calm"}
+            CASE "calm", "large"
+                SETTINGS{keys[st{"at"}]} = 1 - SETTINGS{keys[st{"at"}]}
             CASE "full"
                 TURNSCREEN
             DEFAULT
@@ -668,7 +756,11 @@ EXPORT SUB OPENSHOP(shop_id$)
         IF NOT st{"inside"} THEN kind_n = BUNNY_PLAY.MOVEDCHOICE(kind_n, LEN(kinds))
         BUNNY_CORE.PANEL("window", 20, 20, 122, 320)
         BUNNY_CORE.PANEL("slot", 44, 34, 72, 72)
-        BUNNY_CORE.DRAWCLIP("face_" + shop_id$, IIF(st{"note"} = T$("shop.coins"), "angry", "happy"), 0, 48, 38)
+        ' The keeper bends towards the thing that is looked at.
+        lean = lean + (IIF(st{"inside"}, CLAMP(st{"at"} - 3, -3, 5), 0) - lean) * MIN([1, BUNNY_CORE.SPENT * 6])
+        BUNNY_CORE.DRAWCLIP("face_" + (plan{"face"} ?? shop_id$), IIF(st{"note"} = T$("shop.coins"), "angry", "happy"), 0, 48 + IIF(st{"inside"}, 2, 0), 38 + INT(lean))
+        ' The cat of the shop lies on the counter and looks up when coins ring.
+        BUNNY_CORE.DRAWFEET("animal_cat", IIF(BUNNY_CORE.NOW_MS - paid_ms < 1000, "special", "idle"), BUNNY_CORE.NOW_MS, 104, 300)
         FOR k = 0 TO LEN(kinds) - 1
             IF ClickedIn(24, 120 + k * 24, 114, 24) THEN
                 kind_n = k
@@ -703,8 +795,35 @@ EXPORT SUB OPENSHOP(shop_id$)
                 open_now = FALSE
             ENDIF
         ENDIF
+        DrawCoins
         BUNNY_PLAY.FINISHFRAME()
     LOOP
+ENDSUB
+
+DIM paid_ms = -9999
+DIM paid_way = 1
+DIM lean = 0
+
+' Coins fly from the purse to the keeper, or back.
+SUB PayCoins(way)
+    paid_ms = BUNNY_CORE.NOW_MS
+    paid_way = way
+ENDSUB
+
+SUB DrawCoins()
+    DIM k = 0
+    FOR k = 0 TO 4
+        DIM share = (BUNNY_CORE.NOW_MS - paid_ms - k * 70) / 460
+        IF share >= 0 ANDALSO share < 1 THEN
+            IF paid_way < 0 THEN share = 1 - share
+            BUNNY_CORE.ICON("icon_ui", "coin", INT(36 + 36 * share + SIN(share * MATH.PI) * (k * 9 - 18)), INT(304 - 226 * share - SIN(share * MATH.PI) * 12))
+        ENDIF
+    NEXT k
+ENDSUB
+
+' The accountant wants a receipt for everything.
+SUB Receipt(id$, p)
+    IF NOT ISNONE(BUNNY_RULES.MEMBER("moehrchen")) THEN BUNNY_PLAY.TOAST("icon_ui", "book", T$("shop.receipt", T$("item." + id$), p))
 ENDSUB
 
 SUB ShopPage(shop_id$, plan, kind$, st)
@@ -758,18 +877,25 @@ SUB ShopPage(shop_id$, plan, kind$, st)
         SWITCH kind$
             CASE "sell"
                 IF BUNNY_RULES.SELL(shop_id$, ids[st{"at"}]) THEN
+                    PayCoins(-1)
                     st{"note"} = T$("shop.sold")
                     Sfx("sell")
                 ENDIF
             CASE "back"
                 IF BUNNY_RULES.BUYBACK(shop_id$, st{"at"}) THEN
+                    PayCoins(1)
                     Sfx("buy")
                 ELSE
                     st{"note"} = T$("shop.coins")
                     Sfx("locked")
                 ENDIF
             CASE "buy"
+                DIM cost = BUNNY_RULES.BUYPRICE(shop_id$, ids[st{"at"}])
                 DIM why$ = BUNNY_RULES.BUY$(shop_id$, ids[st{"at"}])
+                IF why$ = "" THEN
+                    PayCoins(1)
+                    Receipt(ids[st{"at"}], cost)
+                ENDIF
                 st{"note"} = IIF(why$ = "", T$("shop.bought"), T$("shop." + IIF(why$ = "", "gone", why$)))
                 Sfx(IIF(why$ = "", "buy", "locked"))
         ENDSWITCH
@@ -857,6 +983,80 @@ ENDSUB
 
 DIM title_at = 0
 
+' ---- the pot ----
+
+' Two things go in, one comes out. What has worked once stands in the list.
+EXPORT SUB OPENPOT()
+    DIM st = {"at": 0, "inside": TRUE, "note": T$("cook.hello")}
+    DIM chosen = []
+    DIM k = 0
+    DIM made$ = ""
+    DIM made_ms = -9999
+    IF BUNNY_PLAY.AUTO THEN EXITSUB
+    DO WHILE NOT BUNNY_CORE.QUIT_ASKED
+        BUNNY_PLAY.BEGINFRAME()
+        BUNNY_CORE.GLASS(0, 0, 640, 360, [18, 14, 34], 110)
+        BUNNY_CORE.PANEL("window", 40, 40, 270, 280)
+        BUNNY_CORE.PANEL("window", 318, 40, 282, 280)
+        BUNNY_CORE.SAY(56, 54, T$("cook.title"), Ink())
+        ' A thing that lies in the pot is no longer in the bag.
+        DIM ids = FILTER(LAMBDA USE(chosen) q$ -> BUNNY_RULES.AMOUNT(q$) > COUNT(chosen, q$), BUNNY_RULES.FORPOT())
+        st{"at"} = CLAMP(st{"at"}, 0, MAX([0, LEN(ids) - 1]))
+        IF LEN(ids) > 0 THEN Grid(ids, st, 56, 76, 6, 4)
+        FOR k = 0 TO 1
+            BUNNY_CORE.PANEL("slot", 96 + k * 60, 236, 34, 34)
+            IF k < LEN(chosen) THEN BUNNY_CORE.ICON("icon_items", chosen[k], 101 + k * 60, 241)
+        NEXT k
+        BUNNY_CORE.SAY(138, 246, "+", Ink())
+        IF BUNNY_CORE.NOW_MS - made_ms < 2400 ANDALSO made$ <> "" THEN BUNNY_CORE.ICON("icon_items", made$, 226, 232 - MIN([8, (BUNNY_CORE.NOW_MS - made_ms) / 40]), 2)
+        IF LEN(ids) > 0 THEN BUNNY_CORE.SAY(56, 282, T$("item." + ids[st{"at"}]), Ink())
+        BUNNY_CORE.SAY(56, 298, st{"note"}, Pale())
+        RecipeList
+        IF BUNNY_CORE.HIT("ok") ANDALSO LEN(ids) > 0 THEN
+            PUSH(chosen, ids[st{"at"}])
+            Sfx("ok")
+        ENDIF
+        DIM leave = FALSE
+        IF BUNNY_CORE.HIT("back") THEN
+            Sfx("cancel")
+            leave = LEN(chosen) = 0
+            chosen = []
+        ENDIF
+        BUNNY_PLAY.FINISHFRAME()
+        IF LEN(chosen) = 2 THEN
+            Sfx("cook")
+            BUNNY_PLAY.WAITFOR(700)
+            DIM known = MAP.EXISTS(BUNNY_RULES.S{"flags"}, "recipe_" + BUNNY_RULES.DISHOF$(chosen[0], chosen[1]))
+            made$ = BUNNY_RULES.COOK$(chosen[0], chosen[1])
+            made_ms = BUNNY_CORE.NOW_MS
+            DIM failed = made$ = BUNNY_RULES.D{"rules"}{"cook_fail"}
+            Sfx(IIF(failed, "miss", "cook_done"))
+            st{"note"} = IIF(failed, T$("cook.failed"), T$(IIF(known, "cook.made", "cook.new"), T$("item." + made$)))
+            chosen = []
+        ENDIF
+        IF leave THEN EXITDO
+    LOOP
+ENDSUB
+
+SUB RecipeList()
+    DIM id$ = ""
+    DIM k = 0
+    DIM all_dishes = BUNNY_RULES.D{"rules"}{"recipes"}
+    BUNNY_CORE.SAY(334, 54, T$("cook.list"), Ink())
+    FOR EACH id$ IN MAP.KEYS(all_dishes)
+        DIM y = 76 + k * 28
+        k = k + 1
+        IF MAP.EXISTS(BUNNY_RULES.S{"flags"}, "recipe_" + id$) THEN
+            BUNNY_CORE.ICON("icon_items", all_dishes{id$}[0], 334, y)
+            BUNNY_CORE.ICON("icon_items", all_dishes{id$}[1], 360, y)
+            BUNNY_CORE.SAY(392, y + 2, T$("item." + id$), Ink())
+            BUNNY_CORE.SAY(392, y + 14, REPLACE$(Effects$(id$), T$("bag.cure"), T$("cook.cure")), Pale())
+        ELSE
+            BUNNY_CORE.SAY(340, y + 6, "?  +  ?", Pale())
+        ENDIF
+    NEXT id$
+ENDSUB
+
 EXPORT SUB DRAWLOGO(y)
     DIM t = BUNNY_CORE.NOW_MS / 1000
     DIM name$ = T$("game.name")
@@ -924,6 +1124,7 @@ ENDSUB
 FUNC PickSlot()
     DIM n = AskSlot(FALSE)
     IF n < 0 THEN RETURN NONE
+    SLOT_NOW = n + 1
     RETURN slot_cache[n]
 ENDFUNC
 

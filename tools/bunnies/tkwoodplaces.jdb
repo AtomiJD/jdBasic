@@ -1,0 +1,646 @@
+' The places of Whisper Wood that somebody lives in or has made: the post
+' tree, the kitchen in a mushroom, the burrow of the night shop, the stalls of
+' the night market, the tree of the owl, the old lamp, and what lies about.
+OPTION "EXPLICIT"
+IMPORT TK, TKWOODTREES, TKWOODCAPS
+EXPORT MODULE TKWOODPLACES
+
+DIM moss AS ARRAY = TK.TONES("moss")
+DIM bark AS ARRAY = TK.TONES("bark")
+DIM night AS ARRAY = TK.TONES("night")
+DIM violet AS ARRAY = TK.TONES("violet")
+DIM glow AS ARRAY = TK.TONES("glow")
+DIM fungus AS ARRAY = TK.TONES("fungus")
+DIM blue AS ARRAY = TK.TONES("blue")
+DIM gold AS ARRAY = TK.TONES("gold")
+DIM stone AS ARRAY = TK.TONES("stone")
+DIM cream AS ARRAY = TK.TONES("cream")
+DIM red AS ARRAY = TK.TONES("red")
+DIM ash AS ARRAY = TK.TONES("ash")
+DIM slate AS ARRAY = [night[0], night[3], night[4], night[5], bark[5], violet[5]]
+
+DIM green_pad AS ARRAY = [moss[0], moss[0], moss[1], moss[2], moss[3], moss[4]]
+DIM violet_pad AS ARRAY = [violet[0], bark[0], violet[0], bark[2], violet[1], violet[2]]
+DIM grey_pad AS ARRAY = [night[0], night[1], night[2], night[3], night[4], night[5]]
+
+' a to e moss, q to x bark, v w y Y violet, g to j glow, f p P fungus, n N
+' night, c C cream, o O gold, k K stone, l L blue, R red.
+DIM inks AS MAP = {"a": moss[1], "b": moss[2], "m": moss[3], "d": moss[4], "e": moss[5], "q": bark[0], "r": bark[1], "s": bark[2], "t": bark[3], "u": bark[4], "x": bark[5], _
+    "v": violet[1], "w": violet[2], "y": violet[3], "Y": violet[4], "g": glow[2], "h": glow[3], "i": glow[4], "j": glow[5], "f": fungus[2], "p": fungus[3], "P": fungus[4], _
+    "n": night[0], "N": night[3], "c": cream[4], "C": cream[2], "o": gold[3], "O": gold[2], "k": stone[3], "K": stone[1], "l": blue[3], "L": blue[1], "R": red[2], "z": red[3]}
+
+SUB Moving(name$, block$, frames, fps)
+    TK.GIVE(frames[0])
+    TK.STAMP(name$, block$, DROP(1, frames), fps)
+ENDSUB
+
+' Tufts of moss at a foot that stands in the ground.
+SUB Tufts(x0, x1, y, salt)
+    DIM x AS INTEGER
+    FOR x = x0 TO x1 STEP 7
+        TK.LETTERS(x + INT(TK.GRAIN(x, salt, 3) * 3), y - INT(TK.GRAIN(x, salt, 4) * 2), [["d..m.", ".dmd.", "bmbmb"], ["..e..", "d.d.m", ".mbm."], ["m.d", "dmb"]][INT(TK.GRAIN(x, salt, 5) * 3)], inks)
+    NEXT x
+ENDSUB
+
+' A door with a round top in a frame; foot is its lowest row. leaf, frame are
+' ramps, knob a colour.
+SUB RoundDoor(cx, foot, half, high, leaf, frame, knob)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    FOR y = foot - high TO foot
+        FOR x = -half - 3 TO half + 2
+            DIM arc AS DOUBLE = MAX([0, (foot - high + half + 3) - y])
+            DIM far AS DOUBLE = SQR((x + 0.5) ^ 2 + arc ^ 2)
+            IF far < half + 3 THEN
+                IF far >= half + 1 THEN
+                    TK.DOT(cx + x, y, frame[IIF(x < 0, 4, 2)])
+                ELSEIF far >= half THEN
+                    TK.DOT(cx + x, y, frame[0])
+                ELSE
+                    DIM t AS INTEGER = IIF((x + 40) MOD 5 = 0, 1, IIF((x + 40) MOD 5 = 1, 3, 2))
+                    TK.DOT(cx + x, y, leaf[t])
+                ENDIF
+            ENDIF
+        NEXT x
+    NEXT y
+    TK.BAR(cx - half, foot - INT(high * 0.62), half * 2, 1, frame[1])
+    TK.BAR(cx - half, foot - 6, half * 2, 1, frame[1])
+    TK.BAR(cx - half - 4, foot, half * 2 + 8, 2, slate[2])
+    TK.BAR(cx - half - 4, foot, half * 2 + 8, 1, slate[3])
+    TK.BAR(cx + half - 4, foot - INT(high * 0.4), 2, 2, knob)
+ENDSUB
+
+' A round window; panes is the ramp of the light in it.
+SUB RoundPane(cx, cy, r, panes, frame)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    TK.OVAL(cx, cy, r + 2, r + 2, frame[1])
+    TK.OVAL(cx - 0.5, cy - 0.5, r + 1.4, r + 1.4, frame[4])
+    FOR y = -r TO r
+        FOR x = -r TO r
+            IF (x + 0.5) ^ 2 + (y + 0.5) ^ 2 < r * r THEN TK.DOT(cx + x, cy + y, panes[IIF(x + y < -r * 0.5, 4, IIF(x + y < r * 0.7, 3, 2))])
+        NEXT x
+    NEXT y
+    TK.BAR(cx, cy - r, 1, r * 2, frame[2])
+    TK.BAR(cx - r, cy, r * 2, 1, frame[2])
+ENDSUB
+
+' The boards of a hanging sign with a picture of letters on it.
+SUB HangingSign(x, y, w, h, picture)
+    TK.BAR(x - 2, y - 5, w + 4, 2, bark[3])
+    TK.BAR(x - 2, y - 5, w + 4, 1, bark[5])
+    TK.BAR(x + 2, y - 3, 1, 3, stone[2])
+    TK.BAR(x + w - 3, y - 3, 1, 3, stone[2])
+    TK.BLOCK(x, y, w, h, bark, 3)
+    TK.BAR(x + 1, y + 1, w - 2, h - 2, cream[1])
+    TK.LETTERS(x + INT((w - LEN(picture[0])) / 2), y + INT((h - LEN(picture)) / 2), picture, inks)
+ENDSUB
+
+' ---- the post in the hollow tree ----
+
+DIM envelope AS ARRAY = ["ccccccccc", "cCcccccCc", "ccCcccCcc", "cccCRCccc", "ccccRcccc", "ccccccccc"]
+
+SUB PostTree()
+    DIM k AS INTEGER
+    TK.START(10, 11)
+    TKWOODTREES.PADS([[82, 24, 50, 22, -0.03, 1]], green_pad, 3, 1)
+    TKWOODTREES.BOUGH([[58, 92], [38, 78], [22, 60]], 9)
+    TKWOODTREES.BOUGH([[104, 90], [126, 76], [140, 58]], 9)
+    TKWOODTREES.OLDTRUNK(80, 52, 166, 66, 2, 2, 0)
+    TKWOODTREES.ROOT([[50, 163], [34, 167], [20, 166], [10, 170]])
+    TKWOODTREES.ROOT([[110, 163], [128, 168], [146, 167]])
+    TKWOODTREES.PADS([[28, 54, 25, 17, -0.08, 0], [134, 52, 23, 16, -0.12, 0], [80, 42, 46, 21, -0.01, 0]], green_pad, 5, 0)
+    TKWOODTREES.BEARDS(12, 48, green_pad, 3, 12)
+    TKWOODTREES.BEARDS(114, 152, green_pad, 6, 12)
+    ' pigeonholes in the bark, letters look out of most
+    FOR k = 0 TO 5
+        DIM hx AS INTEGER = [60, 76, 92, 66, 86, 100][k]
+        DIM hy AS INTEGER = [80, 76, 82, 94, 92, 98][k]
+        TK.OVAL(hx, hy, 6, 5, bark[4])
+        TK.OVAL(hx + 0.4, hy + 0.5, 5, 4, night[0])
+        IF k <> 2 THEN TK.LETTERS(hx - 4, hy - 2 + k MOD 2, [["cccc...", "cCCc...", "cccc..."], ["..ccccc", "..cRRcc", "..ccccc"], [".YYYY..", ".YccY..", ".YYYY.."]][k MOD 3], inks)
+        IF k = 2 THEN TK.LETTERS(hx - 2, hy, ["Y.Y"], inks)
+    NEXT k
+    RoundDoor(80, 166, 11, 42, bark, slate, gold[3])
+    RoundPane(80, 137, 4, gold, bark)
+    TK.LETTERS(74, 150, ["qqqqqqqqqqqq", "quuuuuuuuuuq", "qnnnnnnnnnnq"], inks)
+    HangingSign(108, 126, 17, 13, ["cccccccccc", "cCccccccCc", "ccCccccCcc", "cccCRRCccc", "ccccRRcccc", "cccccccccc"])
+    ' a box for letters that is far too full
+    TK.BLOCK(38, 140, 14, 18, blue, 2)
+    TK.OVAL(45, 141, 7, 5, blue[3])
+    TK.BAR(40, 144, 10, 2, night[0])
+    TK.LETTERS(38, 136, ["..ccc..cc.", ".ccccccccc", "..cCcccCcc"], inks)
+    TK.BAR(43, 158, 4, 8, bark[2])
+    TK.LETTERS(41, 149, ["cccccc", "cCcCcc", "cccccc"], inks)
+    TK.OUTLINE(0)
+    Tufts(24, 60, 169, 2)
+    Tufts(98, 140, 169, 5)
+    TK.LETTERS(56, 171, ["ccccc", "cCRcc", "ccccc"], inks)
+    TK.SHADOW(82, 168, 66, 7)
+    TK.STAMP("Post tree", "..xxxxxx.. ..xxxxxx..")
+ENDSUB
+
+' ---- Aunt Unke's kitchen ----
+
+SUB KitchenCap()
+    DIM k AS INTEGER
+    TK.START(9, 9)
+    TKWOODCAPS.GILLS(70, 78, 56, 15, violet)
+    ' the pipe of the oven
+    TK.BLOCK(98, 4, 9, 34, stone, 2)
+    TK.BLOCK(95, 2, 15, 5, stone, 3)
+    TKWOODCAPS.STALK(70, 78, 137, 58, 74, 0, 26)
+    TKWOODCAPS.CAP(70, 70, 66, 52, 10, violet, [[-0.45, 0.6, 7.5], [0.02, 0.8, 7], [0.5, 0.5, 6], [-0.12, 0.36, 8], [-0.76, 0.22, 5.6], [0.74, 0.16, 5], [0.26, 0.14, 5], [-0.42, 0.1, 4], [0.24, 0.92, 2.6], [-0.62, 0.46, 2.2]], moss)
+    ' a patch sewn on the cap
+    TK.SHAPE([[98, 42], [110, 45], [107, 56], [95, 53]], fungus[2])
+    FOR k = 0 TO 3
+        TK.DOT(98 + k * 4, 41 + k, cream[4])
+        TK.DOT(95 + k * 4, 54 + k, cream[4])
+    NEXT k
+    RoundDoor(62, 137, 10, 38, moss, bark, gold[3])
+    RoundPane(62, 112, 3, gold, bark)
+    RoundPane(91, 114, 7, gold, bark)
+    TK.BLOCK(82, 124, 19, 3, bark, 4)
+    TK.LETTERS(84, 120, ["P..e..P", ".m.m.m.", "rrrrrrr", ".rrrrr."], inks)
+    ' ladle and pot on the sign, mushrooms on strings beside the door
+    HangingSign(24, 104, 18, 15, ["..x.....", "..x.nn..", ".xx.nnn.", "nnnnnnnn", ".nnnnnn.", ".nnnnnn.", "..nnnn.."])
+    FOR k = 0 TO 3
+        TK.LETTERS(46, 98 + k * 6, [".pp.", "pPPp", ".cc."], inks)
+        TK.BAR(47, 96 + k * 6, 1, 2, bark[4])
+    NEXT k
+    TK.OUTLINE(0)
+    TKWOODCAPS.SMALLCAP(18, 129, 1, fungus)
+    TKWOODCAPS.SMALLCAP(108, 128, 2, violet)
+    Tufts(28, 48, 138, 4)
+    Tufts(78, 108, 138, 7)
+    TKWOODCAPS.DRIPS(70, 90, 50, 24, violet, 4)
+    TK.SHADOW(72, 138, 52, 5)
+    TK.STAMP("Kitchen cap", "..xxxxx.. ..xxxxx..")
+ENDSUB
+
+' ---- the night shop ----
+
+SUB Burrow()
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    DIM k AS INTEGER
+    TK.START(9, 7)
+    ' a hill that somebody lives in
+    FOR x = 4 TO 139
+        DIM u AS DOUBLE = (x + 0.5 - 72) / 68
+        DIM top AS INTEGER = ROUND(104 - 82 * (1 - ABS(u) ^ 2.4) ^ 0.6 + 2 * SIN(x * 0.21))
+        FOR y = top TO 105
+            DIM g AS DOUBLE = TK.GRAIN(INT((x + (y BAND 1)) / 2), y, 5)
+            DIM t AS DOUBLE = 3.9 - u * 0.9 - (y - 22) / 34 + (g - 0.5) * 1.5
+            IF y - top < 2 THEN t = 5
+            TK.DOT(x, y, moss[CLAMP(ROUND(t), 0, 5)])
+        NEXT y
+    NEXT x
+    ' the front of stones and roots
+    TK.SHAPE([[38, 106], [40, 66], [52, 50], [92, 50], [106, 66], [108, 106]], bark[1])
+    FOR k = 0 TO 11
+        DIM a AS DOUBLE = 3.14159 * (k + 0.5) / 12
+        TK.BALL(73 - COS(a) * 35, 84 - SIN(a) * 36, 6.6, 5.4, slate, 1, 4, 0.1)
+    NEXT k
+    FOR k = 0 TO 3
+        TK.BALL(37 + (k MOD 2) * 3, 88 + k * 5, 6, 4.6, slate, 1, 4, 0.1)
+        TK.BALL(109 - (k MOD 2) * 3, 88 + k * 5, 6, 4.6, slate, 1, 4, 0.1)
+    NEXT k
+    RoundDoor(66, 105, 12, 42, violet, bark, gold[3])
+    ' the hatch that is open at night: a moon in it
+    RoundPane(92, 78, 6, blue, bark)
+    TK.LETTERS(89, 75, [".jj.", "jj..", "jj..", ".jj."], inks)
+    TK.LETTERS(60, 78, ["ccccccccccc", "cRcRRcRcRcc", "ccccccccccc"], inks)
+    HangingSign(112, 62, 16, 16, ["..ooo...", ".oo.....", "oo...o..", "oo..ooo.", "oo...o..", ".oo.....", "..ooo..."])
+    ' roots over the front, a chimney of a bottomless pot, eyebright on top
+    TK.BEAM(50, 44, 40, 70, 3, bark, 3)
+    TK.BEAM(80, 40, 88, 56, 2, bark, 3)
+    TK.BEAM(100, 46, 112, 60, 2, bark, 2)
+    TK.BLOCK(28, 26, 10, 14, stone, 2)
+    TK.BLOCK(26, 24, 14, 4, stone, 3)
+    TKWOODCAPS.SMALLCAP(54, 20, 1, glow)
+    TKWOODCAPS.SMALLCAP(62, 18, 0, glow)
+    TKWOODCAPS.SMALLCAP(94, 26, 1, fungus)
+    FOR k = 0 TO 5
+        TK.LETTERS(22 + k * 19 - (k MOD 2) * 6, 42 + ABS(k - 2) * 7, [".Y.", "YjY", ".Y."], inks)
+    NEXT k
+    TK.OUTLINE(0)
+    TK.BLOCK(82, 96, 13, 11, bark, 3)
+    TK.LETTERS(83, 91, [".PP..hh..", "PppPhiih.", ".cc..cc..", "tttttttttt"], inks)
+    Tufts(6, 34, 106, 3)
+    Tufts(112, 134, 106, 9)
+    TK.SHADOW(74, 107, 66, 5)
+    TK.STAMP("Burrow shop", ".xxxxxxx. xxxxxxxxx xxxxxxxxx xxxxxxxxx")
+ENDSUB
+
+' ---- the night market ----
+
+FUNC Goods(kind, k) AS ARRAY
+    IF kind = 0 THEN RETURN [["..x..", ".kkk.", "khihk", "kiihk", ".kkk."], ["..x..", ".kkk.", "kpPpk", "kPPpk", ".kkk."], [".xx.", "khhk", "kihk", "kkkk"]][k MOD 3]
+    IF kind = 1 THEN RETURN [[".pp.", "pPpp", ".cc.", ".cc."], [".hh.", "hihh", ".cc.", ".cc."], ["..yy..", ".yYyy.", "yyyyyy", "..cc.."]][k MOD 3]
+    IF kind = 2 THEN RETURN [["YYYYY", "ywywy", "YYYYY", "wvwvw"], ["lllll", "LlLlL", "lllll"], ["ppppp", "fpfpf", "ppppp", "fffff"]][k MOD 3]
+    RETURN [[".c.c.", "c.c..", "xxxxx", "ttttt", ".ttt."], [".ccc.", "cCcCc", "CCCCC"], ["..z..", ".uuu.", "uxxxu", ".uuu."]][k MOD 3]
+ENDFUNC
+
+' A stall with a striped cloth over it. ramp gives the cloth, kind the goods.
+SUB Stall(name$, ramp, kind)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    DIM k AS INTEGER
+    TK.START(5, 5)
+    TK.BAR(8, 16, 3, 56, bark[3])
+    TK.BAR(8, 16, 1, 56, bark[5])
+    TK.BAR(68, 16, 3, 56, bark[2])
+    TK.BAR(11, 24, 57, 26, night[1])
+    TK.BAR(11, 24, 57, 6, night[0])
+    ' what hangs at the back
+    FOR k = 0 TO 4
+        TK.BAR(17 + k * 11, 26, 1, 3 + k MOD 2 * 2, bark[4])
+        DIM hung AS ARRAY = Goods(kind, k + 1)
+        TK.LETTERS(15 + k * 11, 29 + k MOD 2 * 2, hung, inks)
+    NEXT k
+    ' the cloth: a slope with stripes and a scalloped hem
+    FOR y = 4 TO 27
+        DIM reach AS DOUBLE = 27 + (y - 4) * 0.55
+        FOR x = -reach TO reach
+            DIM stripe AS INTEGER = INT((x / reach + 1) * 4.5)
+            DIM hem AS DOUBLE = 24 + ABS(SIN((x / reach + 1) * 4.5 * 3.14159)) * 3.4
+            IF y <= hem THEN
+                DIM t AS DOUBLE = 4.2 - (y - 4) / 9 - x / reach * 0.7
+                IF stripe MOD 2 = 0 THEN TK.DOT(39.5 + x, y, ramp[CLAMP(ROUND(t), 1, 4)]) ELSE TK.DOT(39.5 + x, y, violet[CLAMP(ROUND(t + 1), 3, 5)])
+                IF y > hem - 1 THEN TK.DOT(39.5 + x, y, ramp[1])
+            ENDIF
+        NEXT x
+    NEXT y
+    ' the table and what lies on it
+    TK.BLOCK(5, 50, 70, 8, bark, 4)
+    TK.BLOCK(5, 58, 70, 15, bark, 2)
+    FOR k = 0 TO 5
+        TK.BAR(6 + k * 12, 59, 1, 13, bark[1])
+    NEXT k
+    TK.BAR(9, 58, 62, 6, ramp[3])
+    FOR k = 0 TO 7
+        TK.SHAPE([[9 + k * 8, 64], [16 + k * 8, 64], [12.5 + k * 8, 69]], ramp[IIF(k MOD 2 = 0, 3, 2)])
+    NEXT k
+    FOR k = 0 TO 6
+        DIM lies AS ARRAY = Goods(kind, k)
+        TK.LETTERS(9 + k * 9, 55 - LEN(lies) + k MOD 2, lies, inks)
+    NEXT k
+    TK.OUTLINE(0)
+    TK.SHADOW(41, 74, 37, 4)
+    TK.STAMP(name$, "xxxxx xxxxx")
+ENDSUB
+
+' Paper lanterns on a string between two trees.
+SUB Festoon()
+    DIM k AS INTEGER
+    DIM x AS INTEGER
+    TK.START(7, 2)
+    FOR x = 0 TO 111
+        TK.DOT(x, 3 + ROUND(9 * SIN((x + 0.5) / 112 * 3.14159)), bark[4])
+    NEXT x
+    FOR k = 0 TO 5
+        DIM lx AS INTEGER = 9 + k * 18
+        DIM ly AS INTEGER = 4 + ROUND(9 * SIN((lx + 0.5) / 112 * 3.14159))
+        DIM ramp AS ARRAY = [glow, fungus, violet][k MOD 3]
+        TK.BAR(lx + 1, ly, 2, 1, bark[5])
+        TK.LETTERS(lx - 2, ly + 1, [".33333.", "3445433", "4555443", "3445433", ".33333.", "...2..."], TK.LEGEND(ramp))
+    NEXT k
+    TK.STAMP("Festoon", "..")
+ENDSUB
+
+SUB MarketThings()
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    DIM k AS INTEGER
+    ' a rug on the ground
+    TK.START(4, 3)
+    FOR y = 5 TO 43
+        FOR x = 3 TO 60
+            DIM edge AS INTEGER = MIN([x - 3, 60 - x, y - 5, 43 - y])
+            DIM ring AS INTEGER = INT(ABS(x - 31.5) / 2 + ABS(y - 24))
+            DIM c AS INTEGER = violet[IIF(ring MOD 9 < 2, 3, IIF(ring MOD 9 < 5, 1, 0))]
+            IF edge < 4 THEN c = fungus[1]
+            IF edge = 1 THEN c = fungus[3]
+            IF edge = 4 THEN c = glow[2]
+            TK.DOT(x, y, c)
+        NEXT x
+        IF y MOD 2 = 0 THEN
+            TK.BAR(1, y, 2, 1, cream[2])
+            TK.BAR(61, y, 2, 1, cream[2])
+        ENDIF
+    NEXT y
+    TK.STAMP("Market rug", "....")
+    TK.START(2, 2)
+    TK.BLOCK(3, 14, 26, 15, bark, 3)
+    TK.BAR(4, 19, 24, 1, bark[1])
+    TK.BAR(4, 24, 24, 1, bark[1])
+    FOR k = 0 TO 4
+        TK.LETTERS(4 + k * 5, 8 + k MOD 2 * 2, IIF(k MOD 2 = 0, [".pp.", "pPpp", "ffff", ".cc."], [".hh.", "hihh", "gggg", ".cc."]), inks)
+    NEXT k
+    TK.OUTLINE(0)
+    TK.SHADOW(17, 29, 14, 2.4)
+    TK.STAMP("Crate of caps", "xx")
+    TK.START(1, 2)
+    TK.BALL(8, 21, 6.4, 8, bark, 2, 5, 0.1)
+    TK.BAR(2, 17, 12, 1, stone[2])
+    TK.BAR(2, 25, 12, 1, stone[2])
+    TK.OVAL(8, 14, 5, 2.2, bark[1])
+    TK.OVAL(8, 13.6, 4, 1.4, fungus[2])
+    TK.OUTLINE(0)
+    TK.SHADOW(9, 29, 7, 2)
+    TK.STAMP("Keg", "x")
+    ' a log to sit on
+    TK.START(3, 1)
+    TK.BLOCK(4, 4, 38, 9, bark, 3)
+    TK.BAR(6, 7, 14, 1, bark[1])
+    TK.BAR(24, 9, 12, 1, bark[1])
+    TK.OVAL(42, 8.5, 4, 5, bark[4])
+    TK.OVAL(42, 8.5, 2.4, 3, bark[2])
+    TK.LETTERS(12, 3, ["d.ded.", "mdmmdm"], inks)
+    TK.OUTLINE(0)
+    TK.SHADOW(24, 13, 22, 2.4)
+    TK.STAMP("Log to sit on", "xxx")
+    ' a jar with a light in it
+    TK.START(1, 2)
+    TK.BAR(7, 18, 3, 11, bark[3])
+    TK.LETTERS(3, 6, ["...xx....", "..x..x...", ".kkkkkk..", "kkhiihkk.", "khijjihk.", "khijjihk.", "kkhiihkk.", ".kkkkkk.."], inks)
+    TK.BAR(4, 14, 8, 3, bark[4])
+    TK.OUTLINE(0)
+    Tufts(4, 9, 29, 3)
+    TK.SHADOW(9, 29, 5, 1.8)
+    TK.STAMP("Jar of light", "x")
+ENDSUB
+
+' ---- the tree of the owl ----
+
+SUB OwlTree()
+    DIM k AS INTEGER
+    DIM one AS ARRAY
+    TK.START(12, 14)
+    ' boughs like fingers, most of them bare
+    FOR EACH one IN [[70, 92, 40, 66, 12], [40, 66, 14, 58, 8], [40, 68, 24, 36, 6], [24, 38, 12, 20, 3], [24, 38, 34, 18, 3], [122, 90, 152, 66, 12], [152, 66, 180, 62, 7], [152, 68, 168, 34, 6], [168, 36, 182, 18, 3], [168, 36, 158, 14, 3], [90, 76, 84, 34, 9], [84, 36, 70, 10, 4], [104, 74, 114, 30, 8], [114, 32, 128, 8, 4]]
+        TK.BEAM(one[0], one[1], one[2], one[3], one[4], bark, 2)
+    NEXT
+    TKWOODTREES.PADS([[96, 26, 48, 21, -0.05, 1], [22, 42, 21, 14, -0.1, 1], [168, 40, 21, 14, -0.12, 1]], grey_pad, 4, 1)
+    TKWOODTREES.OLDTRUNK(96, 62, 214, 88, 2, 3, 0)
+    TKWOODTREES.ROOT([[56, 210], [38, 215], [20, 213], [6, 218]])
+    TKWOODTREES.ROOT([[136, 210], [154, 216], [174, 214], [188, 218]])
+    TKWOODTREES.ROOT([[78, 214], [66, 219], [50, 221]])
+    TKWOODTREES.PADS([[56, 50, 30, 17, -0.06, 0], [138, 48, 29, 17, -0.1, 0], [97, 44, 38, 18, 0, 0]], grey_pad, 6, 0)
+    TKWOODTREES.BEARDS(28, 80, grey_pad, 4, 16)
+    TKWOODTREES.BEARDS(112, 164, grey_pad, 7, 16)
+    ' the great round window with the moon in it, and rows of small ones
+    TK.OVAL(96, 104, 20, 20, bark[0])
+    TK.OVAL(95.4, 103.4, 19, 19, slate[3])
+    TK.OVAL(96, 104, 16.6, 16.6, blue[1])
+    TK.OVAL(96, 104, 15, 15, blue[2])
+    TK.OVAL(98, 102, 9, 9, violet[5])
+    TK.OVAL(102, 99, 8, 8, blue[2])
+    TK.BAR(95, 88, 2, 32, bark[1])
+    TK.BAR(80, 103, 32, 2, bark[1])
+    FOR EACH one IN [[68, 88], [124, 90], [66, 134], [126, 132], [122, 156], [70, 160]]
+        RoundPane(one[0], one[1], 4, blue, bark)
+    NEXT
+    ' a bough to sit on, worn smooth, with a nest of torn paper
+    TK.BEAM(118, 128, 176, 118, 6, bark, 3)
+    TK.LETTERS(148, 117, ["..cC.ccC.c..", ".cCccCcccCc.", "ccCcCccCccCc", ".xtxuxtxuxt."], inks)
+    ' jars of sounds that hang on threads
+    FOR k = 0 TO 4
+        DIM jx AS INTEGER = [18, 32, 152, 166, 178][k]
+        DIM jy AS INTEGER = [84, 96, 84, 94, 78][k]
+        TK.BAR(jx + 2, jy - 22, 1, 22, bark[3])
+        TK.LETTERS(jx, jy, [".xxx.", "kkkkk", IIF(k MOD 2 = 0, "khijk", "kfPpk"), IIF(k MOD 2 = 0, "khihk", "kpPfk"), "kkkkk"], inks)
+    NEXT k
+    ' a tall door, and a sign that asks for silence
+    RoundDoor(96, 214, 13, 58, slate, bark, violet[4])
+    TK.LETTERS(89, 170, ["..Y.....Y..", ".YYYYYYYYY.", ".YnnYYYnnY.", ".YYYYuYYYY.", "..YYYuYYY..", "...YYYYY..."], inks)
+    HangingSign(120, 182, 17, 15, [".....k.....", ".....kk....", "..n..kk....", ".nnn.kk.nn.", "nnnnnkknnnn", ".nnn.kk.nn.", ".....kk...."])
+    TK.OUTLINE(0)
+    Tufts(30, 76, 217, 3)
+    Tufts(116, 170, 217, 8)
+    TK.LETTERS(60, 219, ["kk....", ".kkkk.", "..kKkk", "....kk"], inks)
+    TK.SHADOW(98, 216, 84, 7)
+    TK.STAMP("Owl's tree", "...xxxxxx... ...xxxxxx...")
+ENDSUB
+
+' ---- the old lamp ----
+
+SUB OldLamp()
+    DIM k AS INTEGER
+    TK.START(3, 6)
+    TK.BAR(22, 34, 4, 54, stone[1])
+    TK.BAR(22, 34, 1, 54, stone[3])
+    TK.BLOCK(19, 46, 10, 3, stone, 2)
+    TK.BLOCK(18, 78, 12, 4, stone, 2)
+    TK.BLOCK(15, 86, 18, 6, stone, 2)
+    TK.BEAM(26, 40, 36, 36, 2, stone, 2)
+    TK.BEAM(21, 40, 11, 36, 2, stone, 2)
+    TK.SHAPE([[12, 12], [36, 12], [32, 34], [16, 34]], gold[2])
+    TK.SHAPE([[14, 13], [34, 13], [31, 33], [17, 33]], gold[3])
+    TK.SHAPE([[18, 15], [30, 15], [28, 31], [20, 31]], gold[4])
+    TK.OVAL(24, 24, 3, 5, gold[5])
+    TK.BAR(23, 12, 2, 22, stone[1])
+    TK.STROKE(12, 12, 16, 34, stone[1])
+    TK.STROKE(35, 12, 31, 34, stone[1])
+    TK.SHAPE([[9, 12], [24, 3], [39, 12]], stone[2])
+    TK.STROKE(10, 11, 23, 4, stone[4])
+    TK.BAR(9, 11, 30, 2, stone[1])
+    TK.OVAL(24, 3, 2, 2.4, stone[3])
+    TK.BLOCK(14, 33, 20, 3, stone, 2)
+    FOR k = 0 TO 2
+        TK.LETTERS(20, 52 + k * 9, ["d.", "md", "bm"], inks)
+    NEXT k
+    TK.OUTLINE(0)
+    Tufts(13, 32, 91, 4)
+    TK.SHADOW(25, 92, 14, 3)
+    TK.STAMP("Old lamp", ".x.")
+    ' a cloth over its head, drawn over the lamp
+    TK.START(3, 3)
+    TK.SHAPE([[6, 14], [23, 0], [41, 14], [38, 37], [31, 33], [25, 39], [18, 33], [9, 38]], violet[2])
+    TK.SHAPE([[6, 14], [23, 0], [22, 20], [16, 34], [9, 38]], violet[3])
+    TK.STROKE(23, 1, 25, 37, violet[1])
+    TK.STROKE(32, 10, 33, 33, violet[1])
+    TK.STROKE(14, 10, 12, 34, violet[4])
+    TK.LETTERS(27, 18, [".Y.", "YYY", ".Y."], inks)
+    TK.LETTERS(14, 22, [".v.", "vvv", ".v."], inks)
+    TK.OUTLINE(0)
+    TK.STAMP("Cloth over the lamp", "...")
+ENDSUB
+
+' What only shows when the lamp is covered: two stones that lean together
+' under a moon, in lines of small lights.
+SUB HiddenPicture()
+    DIM k AS INTEGER
+    DIM a AS DOUBLE
+    TK.START(8, 6)
+    FOR k = 0 TO 95
+        a = k / 96 * 6.28318
+        IF k MOD 4 < 3 THEN TK.DOT(ROUND(64 + 60 * COS(a)), ROUND(47 + 43 * SIN(a)), glow[2 + k MOD 2])
+    NEXT k
+    FOR k = 0 TO 11
+        a = k / 12 * 6.28318
+        TK.LETTERS(ROUND(63 + 55 * COS(a)), ROUND(46 + 38 * SIN(a)), [".h.", "hjh", ".h."], inks)
+    NEXT k
+    DIM one AS ARRAY
+    FOR EACH one IN [[[40, 72], [46, 44], [54, 38], [60, 44], [57, 72]], [[70, 72], [68, 44], [74, 38], [82, 44], [88, 72]]]
+        FOR k = 0 TO LEN(one) - 2
+            TK.STROKE(one[k][0], one[k][1], one[k + 1][0], one[k + 1][1], glow[4])
+            TK.STROKE(one[k][0] + 1, one[k][1], one[k + 1][0] + 1, one[k + 1][1], glow[2])
+        NEXT k
+    NEXT
+    TK.LETTERS(48, 50, ["hhh", "h..", "h.h", "hhh"], inks)
+    TK.LETTERS(76, 50, ["hhh", "..h", "h.h", "hhh"], inks)
+    TK.LETTERS(58, 14, ["...iiii..", ".iijj....", ".ijj.....", "iijj.....", "iijj.....", ".ijj.....", ".iijjj...", "...iiii.."], inks)
+    FOR k = 0 TO 4
+        TK.DOT(62 + (k MOD 2) * 4, 52 + k * 3, glow[5])
+    NEXT k
+    FOR k = 0 TO 8
+        TK.BAR(34 + k * 7, 75 + k MOD 2, 4, 1, glow[3])
+    NEXT k
+    TK.STAMP("Hidden picture", "........")
+ENDSUB
+
+' ---- the choir ----
+
+SUB ChoirThings()
+    DIM k AS INTEGER
+    TK.START(4, 3)
+    TK.OVAL(32, 27, 30, 18, night[0])
+    TK.OVAL(32, 25, 30, 17.6, moss[1])
+    TK.OVAL(32, 24, 29, 17, moss[3])
+    TK.OVAL(30, 22, 24, 13, moss[4])
+    TK.OVAL(29, 21, 18, 9, moss[3])
+    FOR k = 0 TO 8
+        DIM a AS DOUBLE = k / 9 * 6.28318 + 0.3
+        TK.STROKE(32, 24, 32 + COS(a) * 26, 24 + SIN(a) * 15, moss[2])
+    NEXT k
+    TK.STROKE(32, 24, 61, 32, night[0])
+    TK.STROKE(32, 25, 60, 34, night[0])
+    TK.LETTERS(8, 27, ["..P..", "P.j.P", "pPjPp", ".fpf."], inks)
+    TK.STAMP("Great lily leaf", "....")
+    TK.START(1, 2)
+    TK.BAR(7, 14, 2, 14, bark[3])
+    TK.LETTERS(4, 26, ["..tt....", "tt..tt.."], inks)
+    TK.SHAPE([[1, 5], [14, 3], [14, 13], [2, 15]], bark[4])
+    TK.LETTERS(2, 4, ["......cccc..", ".ccccccCCc..", ".cCCccccccc.", ".ccnccnccnc.", ".cnccnccnnc.", ".cCCCcCCCcc.", ".ccccccccc.."], inks)
+    TK.OUTLINE(0)
+    TK.SHADOW(8, 28, 6, 1.6)
+    TK.STAMP("Music stand", "x")
+ENDSUB
+
+' ---- what lies about ----
+
+SUB SoupCap(name$, ramp, rows)
+    DIM looks AS MAP = TK.LEGEND(ramp)
+    looks{"s"} = cream[4]
+    looks{"S"} = cream[2]
+    looks{"w"} = cream[5]
+    TK.START(1, 1)
+    TK.LETTERS(2, 2, rows, looks)
+    TK.OUTLINE(0)
+    TK.LETTERS(3, 13, ["d.m.....d", ".mbm.mdmb"], inks)
+    TK.SHADOW(8, 14, 6, 1.4)
+    TK.STAMP(name$, ".")
+ENDSUB
+
+SUB Finds()
+    DIM k AS INTEGER
+    TK.START(1, 1)
+    TK.LETTERS(2, 4, ["ccccccccccc.", "cCcccccccCc.", "ccCcccccCcc.", "cccCcRcCccc.", "ccccRzRcccc.", "cccccRccccc.", "CCCCCCCCCCC."], inks)
+    TK.OUTLINE(0)
+    TK.SHADOW(8, 11, 7, 1.6)
+    TK.STAMP("Lost letter", ".")
+    SoupCap("Soup cap, blue", blue, ["...4444....", "..445544...", ".44454443..", ".3444w4433.", "3333333332.", "....sS.....", "....sS.....", "....ssS....", "...sssS...."])
+    SoupCap("Soup cap, red", red, [".....44....", "....4554...", "...44w443..", "..4444w433.", ".w444443332", ".3333333322", "....ssS....", "....ssS....", "....ssS...."])
+    SoupCap("Soup cap, poison", violet, ["....55.....", "...4544....", "..44n4n43..", "..44nnn33..", ".444n4n332.", ".3333333322", "....sS.....", "...sSs.....", "....ssS...."])
+    ' grey feathers
+    TK.START(1, 1)
+    TK.LETTERS(2, 2, ["......kk", "....kkk.", "..kKkk..", ".kkKk...", "kKk.....", "K......."], inks)
+    TK.LETTERS(8, 10, ["kk....", ".kKkk.", "..kkKk", "....K."], inks)
+    TK.STAMP("Grey feathers", ".")
+    ' the furrow that a fin leaves in the mist: a quarter of a ring
+    DIM q AS INTEGER
+    FOR q = 0 TO 1
+        TK.START(5, 3)
+        FOR k = 0 TO 78
+            DIM a AS DOUBLE = 3.14159 + k / 78 * 3.14159
+            DIM x AS INTEGER = ROUND(40 + 37 * COS(a))
+            DIM y AS INTEGER = ROUND(IIF(q = 0, 44 + 38 * SIN(a), 3 - 38 * SIN(a)))
+            IF TK.GRAIN(k, q, 4) > 0.22 THEN TK.BAR(x, y, 2, 1, blue[2])
+            IF TK.GRAIN(k, q, 5) > 0.45 THEN TK.BAR(x, y + 2, 2, 1, blue[3])
+            IF TK.GRAIN(k, q, 6) > 0.8 THEN TK.DOT(x + 1, y - 2, blue[4])
+        NEXT k
+        TK.STAMP(["Track of a fin, upper", "Track of a fin, lower"][q], ".")
+    NEXT q
+    ' a board with a fin on it, painted by somebody in a hurry
+    TK.START(2, 2)
+    TK.BAR(14, 16, 3, 14, bark[3])
+    TK.BLOCK(3, 3, 26, 15, bark, 4)
+    TK.LETTERS(7, 5, [".......RR.........", "......RRRR........", ".....RRRRR........", "....RRRRRRR.......", "...RRRRRRRRR......", "RRR.........RRR.RR", "...RRR...RRR...R.."], inks)
+    TK.BAR(5, 5, 1, 1, stone[4])
+    TK.BAR(26, 5, 1, 1, stone[4])
+    TK.OUTLINE(0)
+    Tufts(10, 17, 29, 5)
+    TK.SHADOW(17, 30, 8, 1.6)
+    TK.STAMP("Board with a fin", ".x")
+    ' a stone that counts the steps
+    TK.START(1, 2)
+    TK.SHAPE([[3, 29], [3, 13], [7, 8], [11, 9], [13, 14], [13, 29]], slate[3])
+    TK.SHAPE([[3, 29], [3, 13], [7, 8], [7, 29]], slate[4])
+    TK.LETTERS(6, 15, ["N.N", "N.N", ".N.", "N.N"], inks)
+    TK.OUTLINE(0)
+    Tufts(1, 9, 29, 8)
+    TK.SHADOW(9, 29, 6, 1.6)
+    TK.STAMP("Milestone", "x")
+    ' the empty house of a snail
+    TK.START(2, 2)
+    TK.BALL(15, 17, 12, 11, violet, 1, 5, 0.05)
+    TK.OVAL(15, 17, 8, 7.2, violet[2])
+    TK.OVAL(14.6, 16.6, 6.6, 5.8, violet[4])
+    TK.OVAL(15, 17, 4, 3.4, violet[2])
+    TK.OVAL(15, 17, 2.2, 1.8, violet[4])
+    TK.OVAL(25, 24, 5, 5, night[0])
+    TK.OVAL(25.4, 24.4, 4, 4, night[1])
+    TK.OUTLINE(0)
+    TK.LETTERS(24, 22, ["Y.Y"], inks)
+    Tufts(3, 18, 28, 2)
+    TK.SHADOW(16, 29, 14, 2)
+    TK.STAMP("House of a snail", "xx")
+    ' books somebody has read under a tree
+    TK.START(1, 1)
+    TK.BAR(3, 11, 11, 3, blue[2])
+    TK.BAR(3, 11, 11, 1, blue[3])
+    TK.BAR(2, 8, 11, 3, fungus[1])
+    TK.BAR(2, 8, 11, 1, fungus[2])
+    TK.LETTERS(3, 3, ["ccccc.ccccc", "cCCcccCCCcc", "ccccccccccc", ".sssssssss."], inks)
+    TK.OUTLINE(0)
+    TK.SHADOW(9, 14, 7, 1.4)
+    TK.STAMP("Forgotten books", "x")
+    ' a small jetty of flat stones, a scarf on a branch, a bottle
+    TK.START(1, 1)
+    TK.LETTERS(3, 4, ["..uu......", "..xx......", ".khhk.....", "khihhk.zz.", "khhhhkzzz.", "khhhhk.z..", ".kkkk....."], inks)
+    TK.OUTLINE(0)
+    TK.SHADOW(7, 12, 5, 1.4)
+    TK.STAMP("Bottle", ".")
+ENDSUB
+
+EXPORT SUB PLACES()
+    OwlTree
+    PostTree
+    KitchenCap
+    Burrow
+    TK.PLACESTAMPS("Homes of the wood")
+    Stall("Stall of lights", glow, 0)
+    Stall("Stall of caps", fungus, 1)
+    Stall("Stall of cloth", blue, 2)
+    Stall("Stall of pies", red, 3)
+    Festoon
+    MarketThings
+    TK.PLACESTAMPS("Night market")
+    OldLamp
+    HiddenPicture
+    ChoirThings
+    Finds
+    TK.PLACESTAMPS("Finds")
+ENDSUB

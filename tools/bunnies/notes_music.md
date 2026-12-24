@@ -9,6 +9,7 @@ Run the programs from the repository root with `lib` and
 | change a score | `gen_songs_<name>.jdb`, then `gen_songs.jdb [quick] <id>` |
 | change a sound | `data_sounds.json`, then `gen_samples.jdb` |
 | listen | `listen_music.jdb <id>`, also `grey <song>`, `sounds`, `loops`, `voices`, `songs` |
+| write a song or sounds into a WAV file without playing them | `gen_songs_wav.jdb <file> <song> <seconds> [track ...]`, `gen_songs_wav.jdb <file> sounds <id> ...` |
 | see a song (harmony, clashes, leaps, note roll) | `gen_songs_look.jdb <id> roll energy`, `gen_songs_bands.jdb <id>` |
 | check | `check_music.jdb [songs / levels / sounds]` |
 
@@ -34,6 +35,7 @@ A `song_*.json` opens in the music editor and can be saved there. Running
 | Moehrchen | 5 5 5 #4 5 1 3 | g g g f# g c e | a dry count with a chromatic neighbour |
 | Hasi | 3 1 7 6 5 | e c' b a g | a leap of a sixth that walks down |
 | Baron Zero | 1 5 b2 1 | c g db c | a fifth, then the wrong note |
+| The Grey Owl | 5 5 5 b6 5 b3 2 | g g g ab g eb d | a long call, three short ones, a fall that stops one step before the key note |
 
 The hidden melody of the scarecrow is 1 2 2 4 on the flutes `note1` to `note4`,
 which are degrees 5 1 2 3 of the song: over the day song it sings d g g b.
@@ -48,11 +50,18 @@ which are degrees 5 1 2 3 of the song: over the day song it sings d g g b.
 | rooms | C major, swing 0.22 | 108 | 89 s | intro 0, A 1 2 1 3, B 4 5 4 6, count 7, A with counterpoint 8 9 8 3, cellar 10, B 4 6, A 8 3, turn 11 |
 | battle | E minor, 12 steps a bar | 118 | 85 s | intro 0, A 1 2 1 3, B 4 5 4 6, A varied 10 2 10 3, bridge 7 8 9 7 8 9, stop 11, B 4 5 4 6, A varied 10 2 10 3 |
 | king | C harmonic minor | 104 | 102 s | fanfare 0, march 1 2 1 3, trio 4 5 4 5, stairs 6, motif 11, second phase 7 8 7 3, Vally 9, hush 10, 7 8 9, stairs 6, motif 11 |
+| wood | E minor, 12 steps a bar | 62 | 105 s | intro 0, A 1 2 3, Vally 4, A 5, glow 6 7, count 8 9, shadow 10, A 1 2 3 5, glow 6 7, link 11 |
+| wood_library | E minor | 60 | 88 s | clock 0, owl 1 2, shelves 3 4 5, heart 6, owl in the celesta 7 2, a glow 8, link 9 |
+| wood_fight | B minor, swing 0.2 | 122 | 91 s | intro 0, A 1 2 1 3, B 4 5 4 5, count 6 7, shadow 8, A varied 9 2 9 3, B 4 5 4 5, count 6 7, stop 10 |
+| owl | E minor | 126 | 46 s + 53 s | part one: call 0, stalk 1 2 1 2, heroines 3 4, stalk 1 2, heroines 3 4, the head turns 5; part two: storm 6 7 6 7, exchanged 8 9, together 10 7, storm 6 7, exchanged 8 9, together 10, stop 11 |
 | j_level | C major | 126 | 2.9 s | once |
 | j_find | C major | 112 | 2.1 s | once |
 | j_rest | C major | 76 | 6.3 s | once |
 | j_down | C minor | 80 | 6.0 s | once |
 | j_win | C major | 126 | 7.6 s | once |
+| j_wood_saved | C major | 124 | 7.7 s | once |
+| j_choir | C major | 124 | 6.8 s | once, the bass is missing |
+| j_choir_bass | C major | 124 | 6.8 s | once, the same with the bass |
 
 Motifs in letters:
 
@@ -67,6 +76,94 @@ Motifs in letters:
 - battle: Vally in minor e5 f#5 g5 e5 b5, in major g5 a5 b5 g5 d6; Hasi c5 a5 g5;
   Baron e4 b4 f4 e4.
 - king: Baron c g db c; Vally answers c5 d5 eb5 c5 g5.
+- wood: owl b3 b3 b3 c4 b3 g3 f#3; Vally g4 a4 b4 g4 d5; Hasi g#3 e4 d#4 c#4 b3;
+  Moehrchen b4 b4 b4 a#4 b4 e5 g5; Baron e3 b3 f3 e3.
+- wood_library: owl as in the wood; Moehrchen b4 b4 b4 a#4 b4 e5 g5; Hasi g4 e5 d5
+  c5 b4; Vally on tiptoe g4 a4 b4 g4 and the celesta's d5; Baron e3 b3 f3 e3.
+- wood_fight: Vally in minor b4 c#5 d5 b4 f#5, in major d5 e5 f#5 d5 a5; Hasi f#4 d5
+  c#5 b4 a4; Moehrchen f#5 f#5 f#5 f5 f#5 b4 d5; Baron b3 f#4 c4 b3.
+- owl: owl b3 b3 b3 c4 b3 g4 f#4; Vally e5 f#5 g5 e5 b5; Hasi b4 g5 f#5 e5 d5;
+  Moehrchen b5 b5 b5 a#5 b5.
+- j_wood_saved: g3 g3 g3 a3 g3 e3 d3 c3, the owl's motif to its end.
+
+## Whisper Wood
+
+In `wood` the first 35 seconds (places 0 to 5 of the order) are worked out most,
+the rest stands in a simpler form. Written in `gen_songs_wood.jdb`.
+
+The note b stays through all twelve patterns and is a tone of every chord. What
+moves is the bass and what lies between: Em9, Am, C, F with a sharp fourth, G,
+F# half diminished, B7. The glow turns to E major and keeps the b.
+
+**Track 7 is the choir of frogs.** It is written in the glow (6 7) and the count
+(8 9), first at 35 seconds. Until its quest is done the game asks for
+`TRACKS([0, 1, 2, 3, 4, 5, 6])`, afterwards for `TRACKS([])`. With `[]` from the
+start the frogs are heard at once. Three voices sing off the beat, the low note
+on the beat is the fourth voice, the morel that snores.
+
+| # | Touch |
+|---|---|
+| 1 | The owl cannot sleep: her motif stops on the second step and never reaches e. Only `j_wood_saved` takes the last step |
+| 2 | One note stays, and it is also the top of every plucked chord in A, so the grey form keeps it |
+| 3 | The plucked chord a e b does not change between F and F# half diminished; only the bass tells which it is |
+| 4 | F, the step of the Baron's wrong note, lies under the second line of the owl |
+| 5 | The mushrooms answer the owl's three short notes, after the second line with a tone that leads astray |
+| 6 | A twig snaps, everything stops, Vally's rise comes 4 LUFS louder than what was before, with a stamp and a clap |
+| 7 | Then the wood is 10 LUFS softer: the staying note, two blinks of the glass, and the owl's falling third, "uh-uh" |
+| 8 | After that the concertina tries to hum along very softly |
+| 9 | In the next line the glass follows the owl as a canon, half a bar later: a true echo |
+| 10 | Two soft kicks close together are the owl's heart; in the shadow it beats twice as often |
+| 11 | Hasi's leap opens the glow, and in E major it ends on the staying note |
+| 12 | Moehrchen's count is on the staying note as well; the wood repeats it with a wrong end, then with the right one, and she ticks it off |
+| 13 | In the shadow the clarinet plays the Baron's motif |
+| 14 | At the end the owl's call gets slower and nearly falls asleep, then the song begins again |
+
+The new sounds:
+
+- `rain` and `storm` are loops for `AMBIENT`. Drops (`drip`), gusts, creaks and
+  far thunder (`thunder_far`) come beside them by themselves.
+- `whistle_storm` whistles Vally's motif in the key of the song; the wind answers.
+- `glow_on` climbs the scale when caps light up within 2.5 seconds of each other.
+- `whisper` is dry, a false whisper; `whisper_true` has room and an echo of three.
+- `thunder` comes without a delay; the game waits after its flash.
+
+### The owl's two parts
+
+| Part | Places of the order | Cycles of the sequencer | Patterns |
+|---|---|---|---|
+| one, on the branch | 0 to 11 | 0 to 23 | 0 to 5 |
+| two, lights out and the storm of whispers | 12 to 25 | 24 to 51 | 6 to 11 |
+
+Each part begins and ends with a cycle and leads back into its own beginning.
+The game asks for a part by its number, `SONG("owl:1")` and `SONG("owl:2")`;
+`SONG("owl")` plays both one after the other. The bounds stand in the list `parts`
+of `data_sounds.json`. The change falls on the next cycle, at most 1.9 s later.
+
+### Touches in the other pieces
+
+| Piece | Touch |
+|---|---|
+| wood_library | the clock ticks once a second; b stays as in the wood |
+| wood_library | each shelf holds the motif of a heroine, Moehrchen's is answered correctly |
+| wood_library | Vally goes on tiptoe and leaves out her last note; a book falls, the clock stops, and the celesta puts the note in |
+| wood_library | in the middle the clock is silent and the owl's heart is heard, with the Baron's motif |
+| wood_fight | a walking bass and claps on two and four: a fight that sneaks |
+| wood_fight | Vally's rise creeps in the clarinet and is shouted by the concertina in part B, in D major |
+| wood_fight | Moehrchen's count is answered wrong, then the count comes again and the pencil ticks |
+| owl | the owl calls high, then stalks low with the same motif |
+| owl | her head turns: the celesta goes once round all twelve tones while the band holds its breath |
+| owl | part two has the owl's motif in the bass and twice as many drums |
+| owl | the motifs change their instruments, as the names in the menu change their places |
+| owl | at the end of part two Vally's rise lies over the owl's motif, and both fit |
+| j_wood_saved | the glass runs up faster and faster, sounds fly by as birds, and the owl's motif reaches the key note |
+| j_choir | the cantor taps where the bass is missing, the smallest frog ends on a question |
+| j_choir_bass | the same notes, now the snoring bass stands on the beat and leads to the last chord |
+
+Sounds of chapter 2 beside those of the weather: `flutter`, `cook`, `cook_done`,
+`owl_call` (the first notes of her motif, in the key of the song), `owl_roar`,
+`shark_fin` (two low notes a semitone apart, then the swish), `shark_bite`, `wake`,
+`giggle`, `shop_night` (three knocks, a creak, a dark bell), `snore`. The owl
+speaks on the steps of her own motif, Quabbel sings a chord.
 
 ## Plan, section 6: Music
 
@@ -83,7 +180,7 @@ Motifs in letters:
 | 9 | parts A, B, C and a bridge | done: day has A, B, C and a break, battle A, B and a bridge |
 | 10 | fills before each part | done in the four songs with drums throughout |
 | 11 | short pieces for level, find, rest, defeat | done, and one for the victory |
-| 12 | second part of a boss from phase two | half: the part is in the king's song, but follows its place in the loop, not his health |
+| 12 | second part of a boss from phase two | written for the owl; the module needs a call for it, see below |
 
 More details of the music:
 
@@ -115,7 +212,7 @@ More details of the music:
 | 6 | voices per person | done: four written ones, all others made from the name |
 | 7 | chest in three steps | done: latch, creaking lid, thud; the find follows as `chest_find` |
 | 8 | coins that climb in pitch | done: `ladder`, ten steps of the scale |
-| 9 | weather | half: wind with gusts; rain and storm come with their level |
+| 9 | weather | done as sounds: wind with gusts, `rain` with drops from leaves, `storm` with creaks and far thunder, `thunder` for a flash |
 | 10 | spell sounds by element | done for level 1: light, heal, stamp, note |
 | 11 | mill, forge, clock | mill and clock done, and a fire; the forge is open |
 | 12 | silence in the grey land | done by the game: it asks for no loops there |

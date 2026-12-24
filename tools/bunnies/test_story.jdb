@@ -1,6 +1,8 @@
-' Plays chapter 1 of Three Bunnies from the title to the end without a player.
+' Plays Three Bunnies from the title to the end of chapter 2 without a player.
 ' It goes only where a way on foot leads, so it checks the maps too.
-'   jdBasic tools/bunnies/test_story.jdb [folder with own files] [folder for pictures]
+'   jdBasic tools/bunnies/test_story.jdb [folder with own files] [folder for pictures | -] [vale | wood]
+' The last word plays only one chapter, so both can run at the same time, each
+' with a folder of its own.
 OPTION "EXPLICIT"
 IMPORT BUNNY_CORE
 IMPORT BUNNY_RULES
@@ -8,6 +10,7 @@ IMPORT BUNNY_WORLD
 IMPORT BUNNY_PLAY
 IMPORT BUNNY_GAME
 IMPORT BUNNY_MENU
+IMPORT BUNNY_BATTLE
 
 DIM args = OS.ARGS()
 DIM own$ AS STRING = "tmp/bunnies/none/"
@@ -16,7 +19,9 @@ DIM passed AS INTEGER = 0
 DIM failed AS INTEGER = 0
 DIM shot_n AS INTEGER = 0
 IF LEN(args) > 1 THEN own$ = args[1]
-IF LEN(args) > 2 THEN shots$ = args[2]
+IF LEN(args) > 2 THEN shots$ = IIF(args[2] = "-", "", args[2])
+DIM only$ AS STRING = ""
+IF LEN(args) > 3 THEN only$ = args[3]
 
 SUB Check(what$, ok)
     IF ok THEN
@@ -92,10 +97,19 @@ FUNC StandAt(name$, near) AS BOOLEAN
 ENDFUNC
 
 SUB Visit(name$)
-    IF NOT StandAt(name$, 34) THEN EXITSUB
-    BUNNY_WORLD.FROZEN = TRUE
-    DIM near = BUNNY_WORLD.NEARBY()
-    BUNNY_WORLD.FROZEN = FALSE
+    DIM near = NONE
+    DIM j = 0
+    ' Who walks about may just pass behind something.
+    FOR j = 1 TO 4
+        IF NOT StandAt(name$, 34) THEN EXITSUB
+        BUNNY_WORLD.FROZEN = TRUE
+        near = BUNNY_WORLD.NEARBY()
+        BUNNY_WORLD.FROZEN = FALSE
+        IF NOT ISNONE(near) THEN
+            IF near{"name"} = name$ THEN EXITFOR
+        ENDIF
+        Frames(40)
+    NEXT j
     Check(name$ + " can be spoken to", NOT ISNONE(near) ANDALSO (near ?? {"name": ""}){"name"} = name$)
     IF NOT ISNONE(near) THEN BUNNY_GAME.USETHIS(near)
     Frames(3)
@@ -129,13 +143,183 @@ SUB ThroughTo(goal$)
     Check("a door leads to " + goal$, FALSE)
 ENDSUB
 
+' Walks onto a thing that works by being stepped on: a door or a bounce cap.
+SUB StepOn(name$)
+    IF NOT StandAt(name$, 34) THEN EXITSUB
+    DIM a = BUNNY_WORLD.ACTOR(name$) ?? BUNNY_WORLD.MAPOBJECT(name$)
+    Frames(3)
+    BUNNY_WORLD.PUTPARTY(a{"x"} + (a{"w"} ?? 0) / 2, a{"y"} + (a{"h"} ?? 0) / 2, BUNNY_WORLD.PLAYER{"face"})
+    DIM j = 0
+    IF (a{"props"}{"type"} ?? "") = "door" THEN BUNNY_GAME.USEDOOR(a)
+    Frames(3)
+    DO WHILE BUNNY_WORLD.HOPPING() ANDALSO j < 400
+        Frames(1)
+        j = j + 1
+    LOOP
+    Frames(3)
+ENDSUB
+
+SUB PlayWood()
+    DIM h = NONE
+    DIM n = 0
+    Visit("way_square")
+    Check("the signpost tells the way to the wood", Holds("flag.read_way"))
+    ' An evening with wisps and morels on the way.
+    DIM did = BUNNY_RULES.EFFECT("xp 260")
+    did = BUNNY_RULES.EFFECT("coins 60")
+    Through("to_wood")
+    Check("chapter 2 begins", Holds("flag.chapter2 & quest.wood=active & quest.shark=active"))
+    Shot("wood")
+    did = StandAt("fork", 30)
+    Frames(3)
+    Check("the fork whispers", Holds("flag.saw_fork & step.wood=guide"))
+    Visit("letter1")
+    Check("a letter is found", Holds("item.letter=1 & taken.map_wood/letter1"))
+    did = StandAt("bog", 40)
+    Frames(3)
+    Check("the wood plays its joke", Holds("flag.saw_bog"))
+    Visit("prickle")
+    Visit("glimmer")
+    Check("somebody asks the little light", Holds("flag.asked_glimmer"))
+    Visit("soup1")
+    Visit("soup2")
+    Visit("flunker")
+    Check("the fox is found out", Holds("flag.flunker_caught & flag.trust_flunker=1"))
+    did = StandAt("glade", 40)
+    Frames(3)
+    Check("the glade sleeps", Holds("flag.saw_glade"))
+    StepOn("cap_brook_s")
+    Check("over the brook", Holds("flag.over_brook & step.wood=post"))
+    Shot("brook")
+    Visit("flunker")
+    Check("the fox was thanked", Holds("flag.trust_flunker>=2"))
+    Visit("letter5")
+    Visit("letter4")
+    Visit("stone_a")
+    Visit("stone_b")
+    Check("the stones have spoken", Holds("quest.stones=done"))
+    Visit("old_lamp")
+    Check("the lamp is covered", Holds("flag.lamp_covered & quest.lamp=done"))
+    Shot("lamp")
+    Visit("letter2")
+    Visit("letter3")
+    Visit("soup3")
+    Visit("quabbel")
+    Check("the choir lacks a bass", Holds("quest.choir=active & item.bass_horn"))
+    Through("door_post")
+    Visit("puschel")
+    Check("the princess has read her letter", Holds("flag.hasi_letter"))
+    Visit("puschel")
+    Check("the post is sorted", Holds("quest.post=done"))
+    Shot("post")
+    ThroughTo("door_post")
+    StepOn("cap_owl_w")
+    StepOn("door_library")
+    Check("the door asks for a word", Holds("flag.saw_door & !flag.library_open & map=map_wood"))
+    StepOn("cap_home")
+    Through("door_unke")
+    Visit("unke")
+    Visit("unke")
+    Check("the accountant finds the word", Holds("flag.library_word"))
+    Visit("unke")
+    Check("the soup is done", Holds("quest.soup=done & flag.trust_unke>=2 & item.soup"))
+    Shot("unke")
+    Visit("pot")
+    ThroughTo("door_unke")
+    Through("door_shop")
+    Visit("badger")
+    Check("a lantern is bought", Holds("item.lantern"))
+    Shot("night_shop")
+    ThroughTo("door_shop")
+    ' The edge of the mist, far enough from the shark to look at it first.
+    DIM edge_o = BUNNY_WORLD.MAPOBJECT("area_shark")
+    DIM edge_at = WayTo(edge_o{"x"} + 24, edge_o{"y"} + 24)
+    BUNNY_WORLD.PUTPARTY(edge_at[0], edge_at[1], "right")
+    Frames(4)
+    Check("the shark was seen", Holds("flag.saw_shark"))
+    n = 0
+    DO WHILE NOT Holds("beaten.fogshark") ANDALSO n < 4
+        n = n + 1
+        DIM hunt = BUNNY_BATTLE.FIGHTNOW$([["fogshark", 8]], "")
+        PRINT "shark hunt "; n; ": "; hunt
+        BUNNY_PLAY.LOST = FALSE
+        FOR EACH h IN BUNNY_RULES.S{"party"}
+            BUNNY_RULES.RESTORE(h)
+        NEXT h
+    LOOP
+    Frames(3)
+    Check("the shark is hunted down, tries: " + STR$(n), Holds("quest.shark=done & item.shark_tooth"))
+    StepOn("cap_brook_n")
+    did = StandAt("glade", 40)
+    Frames(3)
+    Check("the snore is caught", Holds("flag.bass_found"))
+    Visit("glimmer")
+    Check("the little light trusts them", Holds("flag.trust_glimmer>=2"))
+    Visit("prickle")
+    Check("the small one comes along", Holds("flag.prickle_out & flag.followers"))
+    did = StandAt("area_edge", 60)
+    Frames(6)
+    Check("the small one is home", Holds("quest.light=done"))
+    StepOn("cap_brook_s")
+    Visit("quabbel")
+    Check("the frogs sing", Holds("quest.choir=done"))
+    StepOn("cap_owl_w")
+    StepOn("door_library")
+    Check("the word opens the library", Holds("flag.library_open & map=map_hollow & flag.saw_library"))
+    Shot("library")
+    BUNNY_MENU.SAVEGAME(2)
+    ThroughTo("in_library2")
+    Check("the clocks are silent", Holds("flag.saw_library2"))
+    n = 0
+    DO WHILE NOT Holds("beaten.owl") ANDALSO n < 4
+        n = n + 1
+        IF n > 1 THEN
+            Check("they wake in the kitchen", BUNNY_RULES.S{"at"} = "in_unke")
+            ThroughTo("door_unke")
+            StepOn("cap_owl_w")
+            Through("door_library")
+            ThroughTo("in_library2")
+        ENDIF
+        FOR EACH h IN BUNNY_RULES.S{"party"}
+            BUNNY_RULES.RESTORE(h)
+            PRINT h{"id"}; " level "; h{"level"};
+        NEXT h
+        PRINT ""
+        ThroughTo("in_library3")
+        did = StandAt("area_nest", 90)
+        Frames(4)
+        BUNNY_PLAY.LOST = FALSE
+    LOOP
+    Check("the owl is beaten, tries: " + STR$(n), Holds("beaten.owl"))
+    Check("the wood is saved", Holds("flag.wood_saved & quest.wood=done & item.second_tile & step.tiles=bay"))
+    Check("the owl's grey is gone", Holds("flag.clear_grey_owl"))
+    Frames(20)
+    Shot("wood_saved")
+    Through("door_library")
+    ThroughTo("in_library2")
+    ThroughTo("in_library3")
+    Visit("owl")
+    Shot("owl_asleep")
+ENDSUB
+
 FUNC Holds(text$) AS BOOLEAN
     RETURN BUNNY_RULES.HOLDS(text$)
 ENDFUNC
 
+' The state in which chapter 1 ends.
+SUB AsAfterVale()
+    DIM e$ = ""
+    BUNNY_RULES.JOINPARTY("moehrchen")
+    BUNNY_RULES.JOINPARTY("hasi")
+    FOR EACH e$ IN ["flag vale_saved", "flag saw_wood", "flag clear_grey_mill", "flag clear_grey_meadow", "quest tiles", "xp 60", "give bread 4", "coins 60"]
+        DIM did = BUNNY_RULES.EFFECT(e$)
+    NEXT e$
+    BUNNY_GAME.HOOKDOOR(["map_vale", "area_mill"])
+ENDSUB
+
 BUNNY_CORE.FAST = TRUE
 BUNNY_PLAY.AUTO = TRUE
-BUNNY_PLAY.AUTO_PICKS = ["office.help", "hasi.kind", "miller.law", "field.lure", "baker.yes", "scare.play", "buy:flour", "buy:honey"]
+BUNNY_PLAY.AUTO_PICKS = ["office.help", "hasi.kind", "miller.law", "field.lure", "baker.yes", "scare.play", "buy:flour", "buy:honey", "buy:lantern", "flunker.follow", "flunker.check", "flunker.thank", "gl.ask", "unke.laugh", "unke.pot", "lamp.cover", "word.flap"]
 RANDOMSEED(11)
 TRY
 BUNNY_GAME.PREPARE("wasm/programs/bunnies/", own$, "test")
@@ -145,6 +329,11 @@ BUNNY_GAME.SHOWTITLE()
 Frames(2)
 BUNNY_GAME.BEGINNEW()
 Frames(5)
+IF only$ = "wood" THEN
+    AsAfterVale
+    PlayWood
+    THROW "done"
+ENDIF
 Shot("loft")
 Check("the main quest runs", Holds("quest.main=active"))
 ThroughTo("door_loft")
@@ -174,6 +363,7 @@ Shot("office")
 Visit("moehrchen")
 Check("the accountant joins", Holds("with.moehrchen & quest.paper=done"))
 ThroughTo("door_office")
+Check("the way to the wood is shut", NOT Holds(BUNNY_WORLD.MAPOBJECT("to_wood"){"props"}{"need"}))
 Through("door_shop")
 Shot("shop")
 Visit("hasi")
@@ -196,6 +386,14 @@ BUNNY_MENU.SAVEGAME(3)
 Check("a saved game can be read", NOT ISNONE(BUNNY_MENU.SAVED(3)))
 BUNNY_GAME.BEGINSAVED(BUNNY_MENU.SAVED(3))
 Check("three are in the party after loading", LEN(BUNNY_RULES.S{"party"}) = 3)
+' The end of a chapter saves without asking.
+met = BUNNY_RULES.EFFECT("coins 1")
+Check("a game saves itself to its own place", BUNNY_MENU.SAVEOWN() ANDALSO BUNNY_MENU.SLOT_NOW = 3 ANDALSO BUNNY_MENU.SAVED(3){"coins"} = BUNNY_RULES.S{"coins"})
+DIM coins_1 = BUNNY_RULES.S{"coins"}
+BUNNY_MENU.SAVEGAME(1)
+BUNNY_MENU.SLOT_NOW = 0
+met = BUNNY_RULES.EFFECT("coins 1")
+Check("a game without a place leaves the others alone", BUNNY_MENU.SAVEOWN() = (BUNNY_MENU.SLOT_NOW > 0) ANDALSO BUNNY_MENU.SLOT_NOW <> 1 ANDALSO BUNNY_MENU.SLOT_NOW <> 3 ANDALSO BUNNY_MENU.SAVED(1){"coins"} = coins_1 ANDALSO BUNNY_MENU.SAVED(3){"coins"} = coins_1)
 Through("door_mill")
 Shot("mill")
 ThroughTo("in_cellar1")
@@ -239,9 +437,12 @@ Check("the vale is saved", Holds("flag.vale_saved & quest.main=done"))
 Check("the colours are back", Holds("flag.clear_grey_mill & flag.clear_grey_meadow"))
 Frames(20)
 Shot("saved")
+IF only$ = "" THEN PlayWood
 CATCH
-    failed = failed + 1
-    PRINT "FAIL stopped: "; ERRMSG$; " at "; STACK$
+    IF only$ <> "wood" ORELSE INSTR(ERRMSG$, "done") < 0 THEN
+        failed = failed + 1
+        PRINT "FAIL stopped: "; ERRMSG$; " at "; STACK$
+    ENDIF
 ENDTRY
 GFX.CLOSE
 PRINT "RESULTS: "; passed; " passed, "; failed; " failed"

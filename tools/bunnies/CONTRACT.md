@@ -200,3 +200,57 @@ JSON files (`data_*.json`, `text_de.json`, `text_en.json`, maps). A new chapter
 is new files, no new code. No id of a person, thing, map or quest appears in a
 program. The sounds of `bunny_sound.jdb` are described in `data_sounds.json`
 (music lane), which the module reads through `finder@`.
+
+## Chapter 2: Whisper Wood
+
+Story and rules: `doc/design/bunny_rpg_chapter2.md`. All that stands above goes
+on. New ramps in `colors.jdb`: `moss` (leaves and ground at night), `bark`
+(trunks at night), `glow` (turquoise light), `fungus` (pink light). Warm yellow
+(`gold`, `mustard`) is kept for what can be trusted.
+
+**Bosses of parts that move on their own.** A boss is a list of sprites with a
+place, not four quarters. The owl: `foe_owl_body_t`, `foe_owl_body_b`,
+`foe_owl_wing_l`, `foe_owl_wing_r`, `foe_owl_head`, each 64 x 64, facing right,
+each with its own clips `idle attack special hurt down`; the head also `closed`
+(eyes shut), `turn` (all the way round) and `tired` (low health). Notes for the
+engine go into `tools/bunnies/notes_sprites.md`: the place of
+each part, seen from the middle of the feet, and the order of drawing.
+
+**Ids.** npc and face: `glimmer flunker unke puschel quabbel prickle badger owl`.
+Foe: `wisp morel owlet bramble fogshark` (`fogshark` also with the clip `fin`,
+the fin alone, for the map). Animal: `moth snail bat dormouse deer`. Prop:
+`glowcap` (`idle`, `on`), `bouncecap` (`idle`, `on`), `lantern`.
+
+**Tile sets and maps.** `set_wood` with `set_wood_grey.png`, `set_hollow`; maps
+`map_wood`, `map_hollow`, `map_fight_wood`, `map_fight_owl`. The crowns of thick
+woods must be able to fade over the player as single trees do: they go to `roof`,
+in pieces of at most 12 x 12 cells that belong together. Glow caps and pools
+have moving tiles. Mist, rain, rays, reflections and lights are the engine's.
+
+**Songs.** `wood wood_library owl`. `owl` has a second part that the game enters when the phase changes: the notes name the
+first and last place in the order of each part.
+
+**Weather sounds** (ambient): `rain storm`, sounds `thunder bounce glow_on
+whisper whisper_true` (the true one has an echo).
+
+**Fields that came with chapter 2.**
+
+| File | Field | Meaning |
+|---|---|---|
+| `data_game.json` | `chapters` | name, quest, end texts, `jingle`, `lost_scene`, and `wake`: a list of `[condition, map, place]`, the first that holds |
+| `data_world.json` | `maps.<map>.doors` | a door that plays a `scene` while its `need` does not hold |
+| | `maps.<map>.stands` | `[condition, place]` of a person that moves on with the story; the place `""` means that it left |
+| | `maps.<map>.shadow` | the shadow from above: where, how often, what wakes |
+| | `maps.<map>.glows` | from when on the glow caps are lit all the time |
+| | `clips`, `looks` | clip or sheet of a person once a condition holds |
+| | `places."<map>/<place>"` | name, song and sound of a single room |
+| | `triggers[].near` | `[name, pixels]` in place of an area |
+| `data_battle.json` | `bosses.<id>.phases`, `state_clips`, `onlookers`, `songs.<map>` | songs of a phase, the clip that shows a state, who watches, the song of a battlefield |
+| `data_foes.json` | `from`, `once` | condition for the book of beasts, a foe that comes only once |
+| | moves of kind `sip`, `call` with `count`, state `held`, `clip` | sips magic, calls relatives, holds until it is hit |
+| `data_talk.json` | the name of a thing | a sign or thing to search that has a talk of its own |
+| maps | door `need`, `shut` | the text that a closed door shows |
+
+Conditions know `taken.<map>/<name>`. Steps and effects of a scene: `glow`,
+`begin <chapter>`, `boon <state> <turns>` (help in the next battle). An answer of
+`ask` may end in `?condition`.

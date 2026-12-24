@@ -109,7 +109,7 @@ const touch = (function(){
   // Focus and the phone keyboard stay as they are; no menu on a long press.
   for (const t of ['touchstart', 'mousedown', 'contextmenu']) pad.addEventListener(t, e=> e.preventDefault(), { passive:false });
 
-  const toggles = [document.getElementById('btn-pad')];
+  const toggles = [document.getElementById('btn-pad'), document.getElementById('full-pad')];
   { const b = el('button', '', 'Pad'); b.title = 'Show or hide the touch pad'; document.querySelector('.term-bar .spacer').after(b); toggles.push(b); }
   // For this run: null leaves it to what the program reads.
   let choice = null;
@@ -148,7 +148,8 @@ const touch = (function(){
     }, 0);
   });
   ide.on('run-end', ()=>{ info = null; drawPad(); fitFont(); });
-  ide.on('gfx-open', ()=>{ releaseAll(); setTimeout(drawPad, 0); });
+  ide.on('gfx-open', ()=>{ releaseAll(); setTimeout(()=>{ drawPad(); drawRow(); }, 0); });
+  ide.on('gfx-close', ()=> setTimeout(drawRow, 0));
   window.addEventListener('blur', releaseAll);
   document.addEventListener('visibilitychange', releaseAll);
   drawPad();
@@ -178,7 +179,8 @@ const touch = (function(){
   function drawRow(){
     const a = document.activeElement;
     place = a && a.tagName === 'TEXTAREA' ? (a.closest('#editor') ? 'editor' : a.closest('#term') ? 'term' : null) : null;
-    row.hidden = !touched || !place;
+    // Under the picture on a phone there is no terminal to type into.
+    row.hidden = !touched || !place || (place === 'term' && !document.getElementById('term').clientHeight);
     document.body.classList.toggle('keys', !row.hidden);
   }
   document.addEventListener('focusin', drawRow); document.addEventListener('focusout', ()=> setTimeout(drawRow, 0));

@@ -40,6 +40,10 @@ DIM opaque AS ARRAY = []
 DIM moving AS ARRAY = ZEROS(5000)
 DIM piece_of AS ARRAY = ZEROS(256)
 DIM rolls AS INTEGER = 0
+DIM pieces_of_roof AS ARRAY = Grid()
+DIM crowns AS ARRAY = []
+DIM feet AS MAP = {}             ' the gathered crowns by the row of their feet
+DIM bundled AS BOOLEAN = FALSE
 
 FUNC Chance() AS DOUBLE
     rolls = rolls + 1
@@ -248,7 +252,7 @@ SUB WayOver(name$, c, foot)
     DIM ford AS INTEGER = StampOf("Still water"){"tiles"}[0]
     FOR y = foot - s{"rows"} + 1 TO foot
         FOR x = c TO c + s{"cols"} - 1
-            IF s{"solid"}[(y - foot + s{"rows"} - 1) * s{"cols"} + x - c] = 0 THEN
+            IF Inside(x, y) ANDALSO s{"solid"}[(y - foot + s{"rows"} - 1) * s{"cols"} + x - c] = 0 THEN
                 IF blocked[detail[y][x]] = 1 THEN detail[y][x] = ford
                 IF blocked[things[y][x]] = 1 THEN things[y][x] = 0
             ENDIF
@@ -338,7 +342,16 @@ SUB ObjectStep(kind$, name$, words)
     DIM k AS INTEGER
     FOR k = 1 TO LEN(words) - 1
         DIM eq AS INTEGER = INSTR(words[k], "=")
-        props{LEFT$(words[k], eq)} = IIF(LEFT$(words[k], eq) = "tiles", REPLACE$(MID$(words[k], eq + 1), "~", " "), Prop(MID$(words[k], eq + 1)))
+        DIM key$ AS STRING = LEFT$(words[k], eq)
+        DIM value$ AS STRING = MID$(words[k], eq + 1)
+        IF key$ = "tiles" ANDALSO LEFT$(value$, 1) = "@" THEN
+            ' all tiles of a stamp
+            props{key$} = JOIN(StampOf(REPLACE$(MID$(value$, 1), "_", " ")){"tiles"}, " ")
+        ELSEIF key$ = "tiles" ORELSE key$ = "when" THEN
+            props{key$} = REPLACE$(value$, "~", " ")
+        ELSE
+            props{key$} = Prop(value$)
+        ENDIF
     NEXT k
     DIM place AS ARRAY
     IF LEN(at_cell) = 4 THEN
@@ -487,6 +500,224 @@ SUB Climb(name$, c, r)
     Put(name$, c, r + s{"rows"} - 1, "")
 ENDSUB
 
+' ---- crowns that fade one by one ----
+
+' A stamp whose upper part goes to the roof as a piece with its own number.
+' They are gathered first and laid from the back to the front by "canopy".
+SUB Gather(name$, left_c, foot)
+    PUSH(crowns, [foot, name$, left_c])
+    IF NOT MAP.EXISTS(feet, STR$(foot)) THEN feet{STR$(foot)} = []
+    PUSH(feet{STR$(foot)}, left_c + StampOf(name$){"cols"} / 2)
+ENDSUB
+
+' Whether a crown stands near this one, in its row or the next ones.
+FUNC Beside(mid_c, foot) AS BOOLEAN
+    DIM r AS INTEGER
+    FOR r = foot - 1 TO foot + 1
+        IF MAP.EXISTS(feet, STR$(r)) THEN
+            IF MIN(ABS(feet{STR$(r)} - mid_c)) < 3 THEN RETURN TRUE
+        ENDIF
+    NEXT r
+    RETURN FALSE
+ENDFUNC
+
+FUNC RegionAt(region, c, r) AS INTEGER
+    RETURN region[CLAMP(r, 0, rows - 1)][CLAMP(c, 0, cols - 1)]
+ENDFUNC
+
+' Trees on a terrain, in rows that are out of step. A tree stands where the
+' terrain reaches far enough that its crown leaves it by one cell at most.
+SUB Grove(terrain$, kinds, c0, r0, w, h)
+    DIM region AS ARRAY = regions[TerrainNo(terrain$)]
+    DIM r AS INTEGER
+    DIM c AS INTEGER
+    DIM k AS INTEGER
+    DIM line_no AS INTEGER = 0
+    wooded = IIF(wooded + region > 0, 1, 0)
+    FOR r = r0 TO r0 + h - 1 STEP 2
+        line_no = line_no + 1
+        FOR c = c0 + (line_no MOD 2) * 2 TO c0 + w - 1 STEP 4
+            DIM at_c AS INTEGER = c + INT(Chance() * 2)
+            DIM at_r AS INTEGER = r + INT(Chance() * 1.5)
+            DIM start_no AS INTEGER = INT(Chance() * LEN(kinds))
+            FOR k = 0 TO LEN(kinds) - 1
+                DIM name$ AS STRING = kinds[(start_no + k) MOD LEN(kinds)]
+                DIM s AS MAP = StampOf(name$)
+                DIM left_c AS INTEGER = at_c - FIND_IN_ARRAY(s{"solid"}, 1) MOD s{"cols"}
+                DIM right_c AS INTEGER = left_c + s{"cols"} - 1
+                DIM fits AS BOOLEAN = RegionAt(region, at_c, at_r) = 1 ANDALSO RegionAt(region, left_c + 1, at_r) = 1 ANDALSO RegionAt(region, right_c - 1, at_r) = 1 ANDALSO RegionAt(region, at_c, at_r - s{"rows"} + 2) = 1 ANDALSO RegionAt(region, left_c + 1, at_r - s{"rows"} + 3) = 1 ANDALSO RegionAt(region, right_c - 1, at_r - s{"rows"} + 3) = 1
+                IF fits THEN fits = NOT Beside(left_c + s{"cols"} / 2, at_r)
+                IF fits THEN
+                    Gather(name$, left_c, at_r)
+                    EXITFOR
+                ENDIF
+            NEXT k
+        NEXT c
+    NEXT r
+ENDSUB
+
+SUB LayCanopy()
+    DIM k AS INTEGER
+    DIM i AS INTEGER
+    DIM no AS INTEGER = 0
+    FOR EACH k IN GRADE(SELECT(LAMBDA q -> q[0] * 1000 + q[2], crowns))
+        DIM s AS MAP = StampOf(crowns[k][1])
+        DIM w AS INTEGER = s{"cols"}
+        DIM up AS INTEGER = UpperRows(s)
+        no = no + 1
+        FOR i = 0 TO LEN(s{"tiles"}) - 1
+            DIM t AS INTEGER = s{"tiles"}[i]
+            DIM x AS INTEGER = crowns[k][2] + i MOD w
+            DIM y AS INTEGER = crowns[k][0] - s{"rows"} + 1 + INT(i / w)
+            IF t > 0 ANDALSO Inside(x, y) THEN
+                IF INT(i / w) < up THEN
+                    IF roof[y][x] > 0 ANDALSO opaque[t] = 0 ANDALSO wooded[y][x] = 1 THEN Over(x, y, roof[y][x])
+                    roof[y][x] = t
+                    pieces_of_roof[y][x] = no
+                ELSE
+                    IF things[y][x] > 0 ANDALSO opaque[t] = 0 ANDALSO (detail[y][x] = 0 ORELSE opaque[things[y][x]] = 1) THEN detail[y][x] = things[y][x]
+                    things[y][x] = t
+                ENDIF
+            ENDIF
+        NEXT i
+    NEXT
+    crowns = []
+ENDSUB
+
+' One light for each group of glowing stamps that no light of this colour
+' reaches yet.
+SUB Shine(color$, size, kinds)
+    DIM r AS INTEGER
+    DIM c AS INTEGER
+    DIM name$ AS STRING
+    DIM t AS INTEGER
+    DIM own AS ARRAY = ZEROS(5000)
+    FOR EACH name$ IN kinds
+        FOR EACH t IN StampOf(name$){"tiles"}
+            IF t > 0 THEN own[t] = 1
+        NEXT
+    NEXT
+    FOR r = 0 TO rows - 1
+        FOR c = 0 TO cols - 1
+            IF own[things[r][c]] = 1 ORELSE own[detail[r][c]] = 1 THEN
+                DIM x AS INTEGER = c * 16 + 8
+                DIM y AS INTEGER = r * 16 + 8
+                DIM lit AS ARRAY = FILTER(LAMBDA USE(x, y, color$) o -> o{"props"}{"type"} = "light" ANDALSO (o{"props"}{"color"} ?? "") = color$ ANDALSO SQR((o{"x"} - x) ^ 2 + (o{"y"} - y) ^ 2) < (o{"props"}{"size"} ?? 0) * 0.6, objects)
+                IF LEN(lit) = 0 THEN AddObject("light", "-", [x + 8, y, 0, 0], {"color": color$, "size": size, "flicker": 0, "night": 0, "breathe": 1})
+            ENDIF
+        NEXT c
+    NEXT r
+ENDSUB
+
+' Takes away stubs one cell wide and fills notches one cell wide.
+SUB Smooth(terrain$, turns)
+    DIM k AS INTEGER
+    DIM no AS INTEGER = TerrainNo(terrain$)
+    FOR k = 1 TO turns
+        DIM g AS ARRAY = regions[no]
+        DIM beside AS ARRAY = SHIFT(g, [0, 1], 1) + SHIFT(g, [0, -1], 1)
+        DIM over_it AS ARRAY = SHIFT(g, [1, 0], 1) + SHIFT(g, [-1, 0], 1)
+        g = IIF((beside = 0) + (over_it = 0) > 0, 0, g)
+        beside = SHIFT(g, [0, 1], 0) + SHIFT(g, [0, -1], 0)
+        over_it = SHIFT(g, [1, 0], 0) + SHIFT(g, [-1, 0], 0)
+        regions[no] = IIF((beside + over_it > 2) + (g > 0) > 0, 1, 0)
+    NEXT k
+ENDSUB
+
+' Letters as a picture of a terrain: x is terrain, a point is not. Each letter
+' stands for scale x scale cells.
+SUB Drawn(terrain$, words)
+    DIM p AS ARRAY = Numbers(words[0])
+    DIM r AS INTEGER
+    DIM c AS INTEGER
+    FOR r = 1 TO LEN(words) - 1
+        FOR c = 0 TO LEN(words[r]) - 1
+            Box(regions[TerrainNo(terrain$)], p[0] + c * p[2], p[1] + (r - 1) * p[2], p[2], p[2], IIF(MID$(words[r], c, 1) = "x", 1, 0))
+        NEXT c
+    NEXT r
+ENDSUB
+
+' Straight edges of a terrain take one of the pieces of the mix "<terrain>,
+' edge <side>", so that a long edge does not repeat itself.
+SUB Vary(terrain$)
+    DIM first AS INTEGER = kit{"terrains"}[TerrainNo(terrain$)]{"first"}
+    DIM masks AS ARRAY = TK.ALLMASKS()
+    DIM sides AS ARRAY = [["upper", 124], ["lower", 199], ["left", 31], ["right", 241]]
+    DIM side AS ARRAY
+    DIM r AS INTEGER
+    DIM c AS INTEGER
+    FOR EACH side IN sides
+        DIM own AS INTEGER = first + FIND_IN_ARRAY(masks, side[1])
+        FOR r = 0 TO rows - 1
+            FOR c = 0 TO cols - 1
+                IF detail[r][c] = own THEN detail[r][c] = MixTile(terrain$ + ", edge " + side[0])
+            NEXT c
+        NEXT r
+    NEXT
+ENDSUB
+
+' Crowns that nobody can stand behind become pieces along a grid of 12 x 12
+' cells. The numbers go up without a gap.
+SUB Bundle()
+    DIM walls AS ARRAY = IIF(solid + blocked[ground] + blocked[detail] + blocked[things] > 0, 1, 0)
+    DIM last_no AS INTEGER = MAX(FLATTEN(pieces_of_roof))
+    DIM needed AS ARRAY = ZEROS(last_no + 1)
+    DIM r AS INTEGER
+    DIM c AS INTEGER
+    DIM up AS INTEGER
+    FOR r = 0 TO rows - 1
+        FOR c = 0 TO cols - 1
+            IF walls[r][c] = 0 THEN
+                FOR up = 0 TO 2
+                    IF r >= up THEN needed[pieces_of_roof[r - up][c]] = 1
+                NEXT up
+            ENDIF
+        NEXT c
+    NEXT r
+    DIM new_no AS MAP = {}
+    FOR r = 0 TO rows - 1
+        FOR c = 0 TO cols - 1
+            DIM was AS INTEGER = pieces_of_roof[r][c]
+            IF was > 0 THEN
+                DIM key$ AS STRING = IIF(needed[was] = 1, STR$(was), "far " + STR$(INT(r / 12)) + "," + STR$(INT(c / 12)))
+                IF NOT MAP.EXISTS(new_no, key$) THEN new_no{key$} = MAP.SIZE(new_no) + 1
+                pieces_of_roof[r][c] = new_no{key$}
+            ENDIF
+        NEXT c
+    NEXT r
+    PRINT "pieces of roof: "; last_no; " crowns, "; MAP.SIZE(new_no); " numbers"
+ENDSUB
+
+' Undergrowth on a terrain that blocks, where no trunk stands.
+SUB Tuck(terrain$, kinds, box_at)
+    DIM own AS ARRAY = kit{"terrains"}[TerrainNo(terrain$)]{"first"} + IOTA(47, 0)
+    IF MAP.EXISTS(mix_no, terrain$) THEN own = APPEND(own, kit{"random"}[mix_no{terrain$}]{"tiles"})
+    DIM left_n AS INTEGER = box_at[4]
+    DIM tries AS INTEGER = 0
+    DO WHILE left_n > 0 ANDALSO tries < box_at[4] * 30
+        tries = tries + 1
+        DIM c AS INTEGER = box_at[0] + INT(Chance() * box_at[2])
+        DIM r AS INTEGER = box_at[1] + INT(Chance() * box_at[3])
+        DIM s AS MAP = StampOf(kinds[INT(Chance() * LEN(kinds))])
+        DIM fits AS BOOLEAN = TRUE
+        DIM x AS INTEGER
+        DIM y AS INTEGER
+        FOR y = r - s{"rows"} + 1 TO r
+            FOR x = c TO c + s{"cols"} - 1
+                IF NOT Inside(x, y) THEN
+                    fits = FALSE
+                ELSEIF FIND_IN_ARRAY(own, things[y][x]) < 0 ORELSE roof[y][x] > 0 ORELSE (opaque[things[y][x]] = 0 ANDALSO detail[y][x] > 0) THEN
+                    fits = FALSE
+                ENDIF
+            NEXT x
+        NEXT y
+        IF fits THEN
+            Put(s{"name"}, c, r, "")
+            left_n = left_n - 1
+        ENDIF
+    LOOP
+ENDSUB
+
 ' ---- the steps ----
 
 FUNC Numbers(word$) AS ARRAY
@@ -552,6 +783,7 @@ SUB LayRegions()
                         IF pieces[r][c] = 46 ANDALSO mix$ <> "" THEN ground[r][c] = MixTile(mix$)
                     ELSEIF INSTR(name$, "Deep") >= 0 ORELSE blocked[first + 46] = 1 ANDALSO INSTR(name$, "ater") < 0 THEN
                         things[r][c] = first + pieces[r][c]
+                        IF pieces[r][c] = 46 ANDALSO mix$ <> "" THEN things[r][c] = MixTile(mix$)
                     ELSE
                         IF detail[r][c] > 0 THEN
                             DIM below AS INTEGER
@@ -603,6 +835,9 @@ SUB DoStep(text$)
         CASE "way"
             DIM name$ AS STRING = LEFT$(what$, LEN(what$) - 2)
             Way(regions[terrain_no{name$}], SELECT(LAMBDA v$ -> Numbers(v$), words), VAL(RIGHT$(what$, 1)), 1)
+        CASE "clearway"
+            ' a way without the terrain: "clearway Thicket 5: 10,4 20,8"
+            Way(regions[TerrainNo(LEFT$(what$, LEN(what$) - 2))], SELECT(LAMBDA v$ -> Numbers(v$), words), VAL(RIGHT$(what$, 1)), 0)
         CASE "line"
             DIM ends AS ARRAY
             FOR EACH word$ IN words
@@ -653,6 +888,39 @@ SUB DoStep(text$)
             FOR EACH word$ IN words
                 p = Numbers(word$)
                 WayOver(kinds[INT(Chance() * LEN(kinds))], p[0], p[1])
+            NEXT
+        CASE "grove"
+            ' the terrain stands before the kinds: "grove Thicket=Elder/Spruce"
+            DIM parts AS ARRAY = SPLIT(what$, "=")
+            FOR EACH word$ IN words
+                p = Numbers(word$)
+                Grove(parts[0], SPLIT(parts[1], "/"), p[0], p[1], p[2], p[3])
+            NEXT
+        CASE "crown", "stand"
+            FOR EACH word$ IN words
+                p = Numbers(word$)
+                DIM kind$ AS STRING = kinds[INT(Chance() * LEN(kinds))]
+                Gather(kind$, p[0] - IIF(verb$ = "crown", FIND_IN_ARRAY(StampOf(kind$){"solid"}, 1) MOD StampOf(kind$){"cols"}, 0), p[1])
+            NEXT
+        CASE "shine"
+            Shine(kinds[0], VAL(words[0]), SELECT(LAMBDA v$ -> REPLACE$(v$, "_", " "), DROP(1, words)))
+        CASE "smooth"
+            Smooth(what$, VAL(words[0]))
+        CASE "canopy"
+            LayCanopy
+        CASE "draw"
+            Drawn(what$, words)
+        CASE "vary"
+            Vary(what$)
+        CASE "roll"
+            ' goes on with this number of chance, whatever the steps before have used
+            rolls = VAL(words[0])
+        CASE "bundle"
+            bundled = TRUE
+        CASE "tuck"
+            DIM on_what AS ARRAY = SPLIT(what$, "=")
+            FOR EACH word$ IN words
+                Tuck(on_what[0], SPLIT(on_what[1], "/"), Numbers(word$))
             NEXT
         CASE "clear"
             FOR EACH word$ IN words
@@ -719,6 +987,7 @@ FOR EACH step$ IN plan{"steps"}
     ENDTRY
 NEXT
 Finish
+IF bundled THEN Bundle
 ' An empty map of the editor carries no picture of its solid cells.
 DIM layers AS ARRAY = []
 DIM grids AS ARRAY = [ground, detail, things, shade, solid, above, roof]
@@ -726,6 +995,7 @@ DIM k AS INTEGER
 FOR k = 0 TO 6
     PUSH(layers, {"name": ["ground", "detail", "things", "shade", "solid", "above", "roof"][k], "data": grids[k], "alpha": [255, 255, 255, 110, 0, 255, 255][k], "above": k > 4})
 NEXT k
+IF MAX(FLATTEN(pieces_of_roof)) > 0 THEN PUSH(layers, {"name": "pieces", "data": pieces_of_roof, "alpha": 0, "above": TRUE})
 DIM doc AS MAP = {"format": "jdbasic-tilemap", "tileset": set$ + ".png", "tile_w": 16, "tile_h": 16, "cols": cols, "rows": rows, "layers": layers, "objects": objects, "solid": kit{"solid"}, "anims": kit{"anims"}, "mixes": [], "stamps": []}
 TXTWRITER "tmp/bunnies/new_" + cli[1] + ".json", JSON.STRINGIFY$(doc)
 DIM moved AS BOOLEAN = FILE.MOVE("tmp/bunnies/new_" + cli[1] + ".json", FOLDER$ + cli[1] + ".json", TRUE)

@@ -123,6 +123,18 @@ static bool name_ci_equal(const char* a, const std::string& b) {
     return a[n] == '\0';
 }
 
+// A store into a slot declared as a whole-number kind: a floating-point
+// number outside the 64-bit signed range (an INT64 result that spilled to
+// DOUBLE, an infinity, NaN) raises.
+static bool outside_int64(const Value& v) {
+    if (!is_float_type(v.type)) return false;
+    double d = v.to_double();
+    return !(d >= -9223372036854775808.0 && d < 9223372036854775808.0);
+}
+static void refuse_int_overflow(const Value& v) {
+    if (outside_int64(v)) throw std::runtime_error("Integer overflow");
+}
+
 // Defined beside register_native; every path that reaches a builtin
 // runs it before the call.
 static void check_native_arity(const std::string& name, const VM::NativeEntry& e, size_t argc);
@@ -150,6 +162,15 @@ bool VM::is_text_member(ObjectObj* obj, const std::string& member) const {
     Value* tv = obj->get("__TYPE__");
     if (!tv || tv->type != ValueType::STRING) return false;
     return function_exists(tv->as_string()->data + "." + member + ".__TEXT__");
+}
+
+// A whole-number member: the compiler leaves TYPE.MEMBER.__WHOLE__ for each.
+void VM::refuse_member_overflow(ObjectObj* obj, const std::string& member, const Value& v) const {
+    if (!outside_int64(v)) return;
+    Value* tv = obj->get("__TYPE__");
+    if (!tv || tv->type != ValueType::STRING) return;
+    if (function_exists(tv->as_string()->data + "." + member + ".__WHOLE__"))
+        throw std::runtime_error("Integer overflow");
 }
 
 static void vm_heap_dispose_hook(HeapObject* o) {
@@ -1478,6 +1499,7 @@ void VM::run() {
 #endif
                     if (new_val.type == ValueType::NONE && is_text_member(cur.as_object(), field))
                         new_val = Value::make_string("");
+                    refuse_member_overflow(cur.as_object(), field, new_val);
                     Value* old_val = cur.as_object()->get(field);
                     bool changed = !old_val || !values_equal(*old_val, new_val);
                     cur.as_object()->set(field, std::move(new_val));
@@ -1567,7 +1589,9 @@ void VM::run() {
                         }
                         case OpCode::IDIV:
                             if (y == 0) { int eln = cf.chunk->line_at(trace_ip); throw jdError(ErrCode::DIVISION_BY_ZERO, "Division by zero", eln); }
-                            r = jdb_num::int_div(x, y); break; // truncates toward zero
+                            // Truncates toward zero; the smallest integer by -1 has no 64-bit answer.
+                            overflow = (x == INT64_MIN && y == -1);
+                            r = jdb_num::int_div(x, y); break;
                         case OpCode::MOD_OP:
                             if (y == 0) { int eln = cf.chunk->line_at(trace_ip); throw jdError(ErrCode::DIVISION_BY_ZERO, "Division by zero", eln); }
                             r = jdb_num::int_mod(x, y); break;
@@ -1584,6 +1608,7 @@ void VM::run() {
                             case OpCode::ADD: dr = dx + dy; break;
                             case OpCode::SUB: dr = dx - dy; break;
                             case OpCode::MUL: dr = dx * dy; break;
+                            case OpCode::IDIV: dr = -dx; break;
                             default:          dr = 0; break;
                         }
                         fa.type = ValueType::FLOAT64;
@@ -1666,7 +1691,7 @@ void VM::run() {
                         return r;
                     }
                     // A cell answers 0 - cell, so a zero cell stays 0.
-                    if (is_integer_type(v.type))
+                    if (is_integer_type(v.type) && v.to_int() != INT64_MIN)
                         return Value::make_i64(-v.to_int());
                     return Value::make_f64(0.0 - v.to_double());
                 };
@@ -1678,7 +1703,9 @@ void VM::run() {
                 jdb_text::chars(a.as_string()->data,
                                 [&](std::string c) { out->elements.push_back(Value::make_string(std::move(c))); });
                 push(std::move(result));
-            } else if (is_integer_type(a.type)) {
+            } else if (is_integer_type(a.type) && a.to_int() != INT64_MIN) {
+                // The smallest whole number has no negative in 64 bits and
+                // answers a DOUBLE, as an overflowing + - * does.
                 push(Value::make_i64(-a.to_int()));
             } else {
                 push(Value::make_f64(-a.to_double()));
@@ -2780,6 +2807,7 @@ void VM::run() {
                     std::string key = idx.to_string();
                     if (val.type == ValueType::NONE && is_text_member(container.as_object(), key))
                         val = Value::make_string("");
+                    refuse_member_overflow(container.as_object(), key, val);
                     container.as_object()->set(key, std::move(val));
                 }
             } else {
@@ -2822,6 +2850,7 @@ void VM::run() {
 #endif
                 if (val.type == ValueType::NONE && is_text_member(obj_val.as_object(), field))
                     val = Value::make_string("");
+                refuse_member_overflow(obj_val.as_object(), field, val);
                 obj_val.as_object()->set(field, std::move(val));
             } else {
                 throw std::runtime_error("Cannot set field on non-object");
@@ -2834,6 +2863,21 @@ void VM::run() {
         case OpCode::CAST: {
             uint8_t target = read_byte();
             Value v = pop();
+            if ((target & CAST_REFUSE_NUMBER) == CAST_REFUSE_NUMBER && (target & 0x0F)) {
+                if (v.type == ValueType::NONE) {
+                    static const char* const kind_words[] = {
+                        "NONE", "BOOLEAN", "BYTE", "INT16", "INT32", "INTEGER",
+                        "FLOAT16", "FLOAT32", "DOUBLE" };
+                    uint8_t k = target & 0x0F;
+                    throw std::runtime_error(std::string("NONE cannot be kept in a variable or FUNC declared AS ") +
+                        (k < 9 ? kind_words[k] : "a number") + "; declare it AS VARIANT");
+                }
+                uint8_t k = target & 0x0F;
+                if (k >= static_cast<uint8_t>(ValueType::BYTE) && k <= static_cast<uint8_t>(ValueType::INT64))
+                    refuse_int_overflow(v);
+                push(v);
+                break;
+            }
             if (target & (CAST_REFUSE_NONE | CAST_REFUSE_MARKER)) {
                 if ((target & CAST_REFUSE_NONE) && v.type == ValueType::NONE)
                     throw std::runtime_error("NONE cannot be kept in a variable declared AS MAP; declare it AS VARIANT");
@@ -2845,11 +2889,9 @@ void VM::run() {
             }
             if (target == CAST_TRUNC_INT) {
                 if (is_float_type(v.type)) {
-                    double d = v.to_double();
-                    if (d >= -9223372036854775808.0 && d < 9223372036854775808.0) {
-                        push(cast_value(v, ValueType::INT64));
-                        break;
-                    }
+                    refuse_int_overflow(v);
+                    push(cast_value(v, ValueType::INT64));
+                    break;
                 }
                 push(v);
                 break;
@@ -3405,6 +3447,7 @@ Value VM::arithmetic(const Value& a, const Value& b, OpCode op) {
             }
             case OpCode::IDIV:
                 if (ib == 0) throw jdError(ErrCode::DIVISION_BY_ZERO, "Division by zero");
+                overflow = (ia == INT64_MIN && ib == -1);
                 result = jdb_num::int_div(ia, ib); break;
             case OpCode::MOD_OP:
                 if (ib == 0) throw jdError(ErrCode::DIVISION_BY_ZERO, "Division by zero");
@@ -3417,6 +3460,7 @@ Value VM::arithmetic(const Value& a, const Value& b, OpCode op) {
                 case OpCode::ADD: dr = da + db; break;
                 case OpCode::SUB: dr = da - db; break;
                 case OpCode::MUL: dr = da * db; break;
+                case OpCode::IDIV: dr = -da; break;
                 default:          dr = 0; break;
             }
             return Value::make_f64(dr);

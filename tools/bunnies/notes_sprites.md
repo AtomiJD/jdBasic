@@ -1,0 +1,215 @@
+# Notes on the figures of chapter 2
+
+## The Grey Owl: five parts
+
+The places of the parts, back to front, as the engine reads them (the same line
+stands in `owl_parts.json`, from which the presentation picture and the check
+read it):
+
+```json
+"owl":{"parts":[["body_b",-32,-59],["body_t",-32,-86],["wing_l",-74,-80],["wing_r",10,-80],["head",-32,-123]],"half":46,"high":120}
+```
+
+`dx, dy` is the upper left corner of the 64 x 64 frame, seen from the middle of
+the feet: x to the right, y down. The feet stand on row 59 of `body_b`. The
+sheet is `foe_owl_<part>`. `wing_l` is the wing on the left of the picture.
+Folded she is about 86 pixels wide, with open wings 141.
+
+| Clip | Pictures | Rate | Plays | Parts |
+|---|---|---|---|---|
+| `idle` | 4, held 4 2 4 1 steps | 4 | on and on | all |
+| `attack` | 5, the blow is picture 2 | 9 | once | all |
+| `special` | 6, the sounds fly from picture 3 on | 9 | once | all |
+| `hurt` | 2, held 1 2 steps | 8 | once | all |
+| `down` | 4, held 1 1 1 2 steps | 6 | once, stays on the last | all |
+| `closed` | 2, held 2 2 steps | 2 | on and on | head |
+| `turn` | 6 | 10 | once, then back to `idle` | head |
+| `tired` | 3, held 4 2 1 steps | 4 | on and on | head |
+
+- **Joints.** The breast ends in feathers that hang over the belly, the head in
+  a ruff that hangs over the shawl, the wings cover the shoulders. The part
+  below goes on behind. `check_sprites.jdb` tests, for every picture of a part
+  against every picture of the next and also one pixel off in any direction:
+  the upper edge of the belly never shows, no gap opens between breast and
+  belly (24 pixels to each side of the middle) or below the head (16 to each
+  side), and each wing always lies on the breast. The outer corners of the
+  shawl and the wings against the belly are not tested, only looked at.
+- **Eyes open or shut.** Shut eyes (`closed`) are large grey lids with a dark
+  line and lashes below, open ones show orange, in `tired` too. In `idle` she
+  blinks with one eye after the other and never shuts both. The last picture of
+  `attack` has heavy lids: play `closed` after it.
+- **Her head can turn** in `turn` while everything else plays `idle`. `idle`
+  itself is the picture before the first and after the last one.
+- **Colours.** Eyes are `pumpkin`, chain and frames are silver: no `gold` and no
+  `mustard`, which belong to what can be trusted.
+
+Small touches: one eye always blinks later than the other; violet shadows under
+the eyes; spectacles pushed up on the forehead, tied with a ribbon and a bow
+that is seen from behind; they slide down when she nods; a red pencil behind
+the plume; one feather that no comb has tamed; plumes over the eyes that rise
+in anger and droop when she is tired; the breast swells with her breath; the
+fringe of the shawl and the tile on the chain swing late; a darn in pink wool;
+the clasp with a stone of the wood; a key to the shelves; the tile glows when
+she breathes in, when she throws sounds and when she sleeps; a paper tag on a
+red thread at one wing, as if she had filed herself; ink on the feathers of the
+other; wing tips that lift; feathers that come loose; a ring on one leg; pupils
+that grow before she throws and shrink when she does; a yawn before she falls
+asleep; sitting, her feet look out in front.
+
+## Glimmer
+
+`npc_glimmer` has the clips of all persons, `face_glimmer` the moods `neutral
+happy angry surprised sad`. Glimmer floats: the tail ends a few rows above the
+feet row, and
+a soft shadow at the usual place shows the height. Glimmer is smaller than a
+heroine. In `work` Glimmer lights a spark.
+
+The heart is `gold`: the one warm yellow light that can be seen from the first
+meeting on. It is small, so that a player has to look.
+
+Small touches: the tip of the flame leans behind the way; two licks at the
+sides stand up like hair and hang down in sorrow; two sparks follow and are a
+little late; sparks from the tail go out before the ground; the heart beats;
+fidgeting hands; a look aside; blinking; blushing; a plaster on the brow,
+because somebody threw a pine cone; a scarf made of a leaf of last autumn whose
+end flies; the light grows dim before the spark in `work` succeeds; tears in the
+eyes when sad; a smile that asks whether it may stay.
+
+## The mist shark
+
+`foe_fogshark` has the clips of all foes and `fin`, four pictures that run on,
+for the map. The fog bank belongs to the picture and stands on row 59; `fin`
+brings only a small wake.
+
+Small touches: half shut eyes; blinking; a stalk of grass to chew on; the rear
+comes apart in ribbons of mist; streaks drift along the back; a small glow cap
+has grown on the back; one tooth is missing; a nick in the fin; the side fin
+lies on the fog like an arm on a counter; blushing; the fog rises where the
+body goes through; a blow leaves holes that close again; in `special` it dives,
+circles as a fin and jumps out laughing; when it is tired out the fin falls
+over and the tongue hangs out.
+
+## Persons of the wood
+
+`npc_` and `face_` for `flunker unke puschel quabbel prickle badger owl` and the
+choir `frog_a frog_b`. Clips as for all persons: `idle_down 4,
+walk_down 4, walk_up 4, walk_left 4, walk_right 4, work 5, talk 4, idle_up 1,
+idle_left 1, idle_right 1`. Portraits have `neutral happy angry sad`.
+
+- **flunker**: a hat with a feather that is not his, half shut eyes, a painted
+  beauty spot, waxed whiskers, silk at the neck, two silver watch chains, a price
+  tag he forgot, a patch on one elbow, silver on his fingers, spats, a cane with
+  a knob. From behind: two crossed fingers and a card in the pocket. He winks
+  when he is happy. `work`: he opens his coat, a watch, a spoon and a key are
+  inside. No warm yellow on him.
+- **unke**: warts, fire belly, a dotted kerchief with a knot, toadstools as
+  earrings, an apron with the stains of the week, a spoon and a sprig in the
+  pocket, garlic at the belt, a fly swatter in the bow behind, heavy lids, a
+  ladle she points with. `work`: she stirs a pot with bubbles, a fly comes by.
+- **puschel**: a tail larger than himself with a letter lost in it, a cap with an
+  acorn badge and a note, a pencil behind each ear, a nut in one cheek, a tooth,
+  a jacket buttoned one hole too low, a bag that does not shut, two different
+  socks, a thread round one finger. `work`: three letters fly round him.
+- **quabbel**: a wig of curls, spectacles in front of the wrong part of the face,
+  a ruff, a gown with facings, a tuning fork, a baton, a bow in the wig, a throat
+  that swells. `work`: he conducts with shut eyes, notes fly.
+- **frog_a, frog_b**: a bobble cap that slips over one eye, a song book whose page
+  turns; a water lily, a triangle that rings. Surplices with coloured hem and
+  bow. In `work` their throats swell in turn.
+- **prickle**: leaves, a twig, berries and a soap bubble in his spines, mud on
+  brow and cheek, a missing milk tooth, a towel as a cape, dungarees with one
+  strap, a toy boat in the pocket, bare feet. `work`: he hides behind a fern
+  leaf and looks through two holes.
+- **badger**: the stripes of his sister, brows, a moustache, a pencil behind the
+  ear, violet shadows, a nightcap and a gown with silver moons (stars on the small figure), a small lantern
+  at the belt, checked slippers, a mug that steams. `work`: he drinks.
+- **owl**: the Grey Owl in colour, small and sleepy: striped nightcap, the shawl
+  with its darn, spectacles on the beak at last, a pressed flower in the frame on
+  her chain, a pillow under one wing, felt slippers with pompons, lids that sink
+  while she stands. `work`: she reads and falls asleep over it.
+
+`npc_owl_sleep` has one clip, `sleep` (4 pictures, 2 a second, runs on): the owl
+as a person asleep, low on the ground row, her head on the pillow in her wings,
+rising and sinking by one row. The nest belongs to the map. It is a file of its
+own because `npc_owl` has the 32 pictures the sprite editor can hold.
+
+## Foes of the wood
+
+26 pictures as for all foes and 4 of the clip that only one foe has: `wisp dim`,
+`morel sleep`, `owlet sleep`, `bramble hold`; these run on. The blow of `attack`
+lies in its third picture. The same file serves map and battle.
+
+- **wisp**: a cold blue flame that floats and holds a friendly mask before its
+  face. It lowers the mask to strike. A mended crack in the mask, a collar of
+  dead leaves, a torn tail, stolen sparks that circle, frost that falls, violet
+  shade, fingers of frost. In `special` it draws the sparks in. `dim`: dark
+  violet, the mask has shut eyes and one spark is left. At the end only smoke
+  and the cracked mask remain. No teal and no yellow, so it is not Glimmer.
+- **morel**: a cap like a honeycomb that leans, small mushrooms and a leaf on it,
+  a snail that crawls while it stands, violet shadows, a patch, moss at the foot,
+  heavy lids. `special`: it holds its breath and spores come out. `sleep`: it
+  snores with a wide mouth and a bubble.
+- **owlet**: down, claws that are too large, a piece of egg on the head, a scarf,
+  a felt mouse it takes along, breast feathers, tail, loose feathers. Grey, but
+  with the orange eyes of the Grey Owl. `special`: it calls, rings fly.
+- **bramble**: eyes in the dark of a knot, thorns, roots it walks on, a whip,
+  berries, leaves, one red leaf, a flower that turns when it is beaten, a sock
+  and a ribbon it has torn off somebody. `special`: vines come out of the ground.
+  `hold`: two arms closed in front of it. Whoever is held stands about 16 pixels
+  to the right of the middle of its picture.
+
+## Animals of the wood
+
+`idle move special`, 6 pictures each. Moth and bat fly and do not touch row 27.
+
+- **moth**: eyes on the wings, comb antennae, a fur collar, dust of light;
+  `special` is a ring in the air.
+- **snail**: its house has a lit window, a door, a chimney with smoke and a leaf;
+  the trail shines; `special`: it goes in.
+- **bat**: scarf, a darn in one wing, blushing; `special`: it wraps itself up and
+  peeps out.
+- **dormouse**: a nutshell bed, pillow, a leaf as blanket, a bellflower as
+  nightcap; `move`: it walks in its sleep with the pillow; `special`: it wakes
+  for a moment.
+- **deer**: moss and a small light in the antlers, spots, an ear and a tail that
+  twitch; `special`: it eats.
+
+## Things and icons of the wood
+
+`prop_glowcap` (32) and `prop_bouncecap` (48) have `idle` 6 and `on` 8 pictures,
+both run on; `prop_lantern` (32) has `idle` 8. `on` of the bounce cap starts
+pressed down, so it is to be started with the hop; one round takes 0.67 s.
+
+Touches: a small red tenant under the largest glow cap who looks out, a drop that
+hangs at the brim and falls, two young caps, moss, grass, lights that rise and go
+out, a stem that swells with light; the bounce cap sleeps until it is trodden on,
+has a stem like a bellows, a ruff, a worn place on top, a young one and a snail
+beside it, spores that jump; the lantern stands on a mossy stone, has a bar mended
+with wire, a crack in the glass, a ribbon, a flame that moves, and a moth goes
+round it. On the icons: a fin on the label of the rum, a bead on the string of the
+tooth, the three caps in Unke's pot, a bitten corner and a seal with a heart on the
+letter, a bee at the honey carrot, a flag in the tart.
+
+`icon_wood` holds 20 pictures of 24 x 24 whose clips are named after the things
+in `data_items.json`. The dishes show what `text_en.json` calls them: 1 glow
+pancake, 2 honey carrot, 3 forest toast, 4 two-cap stew, 5 pirate's cough syrup
+with a skull that has a cold, 6 carrot cake, 7 jam tart, 8 bilge jelly.
+`second_tile` has the frame of `first_tile` and a night in it: moon, wood, a
+pool and one warm star.
+
+## Programs
+
+| Program | Makes |
+|---|---|
+| `gen_sprites_owl.jdb` | the five parts |
+| `gen_sprites_glimmer.jdb` | figure and portraits |
+| `gen_sprites_fogshark.jdb` | the shark |
+| `gen_sprites_figures.jdb` | `tmp/bunnies/samples/figures.png` from the finished files |
+| `gen_sprites_woodfolk.jdb` | the persons of the wood |
+| `gen_sprites_woodfoes.jdb` | wisp, morel, owlet, bramble |
+| `gen_sprites_woodanimals.jdb` | moth, snail, bat, dormouse, deer |
+| `gen_sprites_woodprops.jdb` | glow cap, bounce cap, lantern |
+| `gen_sprites_woodicons.jdb` | `icon_wood` |
+| `gen_sprites_figures_all.jdb` | `tmp/bunnies/samples/figures_all.png` from the finished files |
+| `sprite_plume.jdb` | module: rows of feathers, round shading, long feathers |
+| `sprite_stage.jdb` | module: puts finished sheets together on one picture |

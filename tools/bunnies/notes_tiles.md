@@ -139,3 +139,224 @@ Light and time of day
 10. [x] torches and cold green torches in the cellar
 11. [e] mist
 12. [e] colour returning; `set_vale_grey.png` has the same tiles in grey
+
+# Whisper Wood (chapter 2)
+
+State: a sample. `set_wood` with its grey twin and `map_wood_sample`, 48 x 32.
+
+## Files
+
+| File | What it does |
+|---|---|
+| `tkwood.jdb` | ground, path, thicket, water and their edges |
+| `tkwoodtrees.jdb` | old trees, spruces, hollow tree, fallen wood, bushes |
+| `tkwoodcaps.jdb` | mushrooms, from the house cap to the glow caps |
+| `tkwoodthings.jdb` | ferns, brambles, small lights, stones, water plants, signpost, lantern |
+| `gen_tiles_wood.jdb` | writes the set |
+| `plan_map_wood_sample.json` | the plan of the sample |
+| `gen_maps_glow.jdb` | a picture in true colours with the lights of the engine: `grey`, `dark`, `walls`, `under:c,r`, `size:w,h` |
+
+## New steps of a plan
+
+Plans without them give the same maps as before.
+
+| Step | Place |
+|---|---|
+| `grove Terrain=kinds` | c,r,w,h: trees in staggered rows, where the terrain holds their crowns |
+| `crown Stamp` | cell of the trunk: one tree |
+| `stand Stamp` | left column, lowest row: a large thing whose upper part fades |
+| `canopy` | lays all of these from the back to the front; comes after them |
+| `tuck Terrain=kinds` | c,r,w,h,number: small stamps on a terrain that blocks |
+| `shine color` | size and stamps, `_` for a blank: a light for each group of these stamps that none of this colour reaches; comes last |
+| `smooth Terrain` | turns: takes away stubs and fills notches one cell wide; before `lay` |
+
+A full piece of a terrain that blocks takes its mix from `variety` as well. Each
+crown gets a number of its own in the layer `pieces`; where two crowns share a
+cell it belongs to the one in front.
+
+## What the game needs to know
+
+- The thicket is the wall of the wood: dark leaves with a light rim. Lighter
+  moss, litter, roots and the path can be walked on. The path is the brightest
+  ground in the coloured and in the grey sheet.
+- Gold is only in the lantern post, and `warm` is only its light.
+- The picture is painted as night and needs no blue tint over it.
+- `wood_grey.png` is shown without lights. The engine adds the lights over grey
+  areas too; they would have to be left out there for the picture to be true.
+- Terrains named as water: `Dark water`, `Deep dark water`, `Shallow water`.
+- Lights in any view of 40 x 23 cells: 18 at most, 24 are allowed. The sample has
+  77 roof pieces, and the engine makes one picture of each: to be watched when the
+  map grows to 112 x 80.
+- Text still to be written: `sign.wood_fork`.
+- `Whispering stone, left` and `right` are a pair, for the hidden quest.
+
+## Small touches
+
+Ground
+1. eight kinds of moss by weight, with cushions, twigs and a root at the surface
+2. moonlit moss as a lighter ground with its own edge
+3. leaf litter of overlapping leaves, violet among the brown
+4. a floor of roots that joins from tile to tile
+5. the path is dark at its rim and worn light in the middle, in a loose mesh
+6. tongues of moss that grow over the rim of the path
+7. loose crumbs of earth beside the path
+8. footprints where people turn off
+9. roots that cross the path
+10. a snail track that shines
+11. seven kinds of thicket, two with a sprig or a twig
+12. a front of leaves and a light rim where the thicket ends
+
+Plants
+1. here and there knots in the bark that could be a face; most trees have none
+2. moss climbs the trunks on the side of the light
+3. beards of lichen hang from the crowns
+4. roots run out from the trunks over the ground
+5. shelf fungi on trunks, log and stump
+6. trees further in have darker leaves
+7. violet trees among the green ones
+8. the house cap has a round window with a sill, a skirt and feet
+9. drops of light fall from the gills
+10. the bounce cap has rings, sinks and swells
+11. night bells all hang to one side and swing
+12. ferns with a dark side below, young ones still rolled up
+13. somebody in the hollow tree, and eyes in the thicket that blink and look aside
+14. a fairy ring between two stones that lean together
+
+Water
+1. four phases of long slow lines
+2. a shore that shines turquoise
+3. a dark bank with depth on the upper side
+4. a deep middle with a loose edge
+5. glints that come and go
+6. small lights that drift under the surface
+7. lily pads that rock
+8. moon lilies with a shining flower
+9. two kinds of reeds that bend, with pale heads
+10. shallows with pebbles, for fords (in the set, not in the sample)
+11. a mossy stepping stone with a moving ring (in the set, not in the sample)
+12. an arm of the pool that runs on out of the picture
+
+Light
+1. glow caps breathe in six pictures, from the heart outwards
+2. the caps of a troop breathe one after the other
+3. spores rise from them
+4. gills are brightest beside the stalk
+5. the thin rim of a cap lets their light through
+6. stalks are lit from above and darker below
+7. spots on the caps have a light and a dark side and throw a shadow
+8. sparks in the moss go on and off in turn
+9. bells with a fringe that glows
+10. signs on the whispering stones shine
+11. one light object for each group, not for each plant, `breathe` for mushrooms
+12. a second light under the house cap, so that it reaches the ground
+13. the lantern stands where the path goes on beside the water
+
+# Whisper Wood, the whole chapter
+
+## Files of the chapter
+
+- `gen_tiles_hollow.jdb` with `tkhollow.jdb` (floors, walls, stairs, lamps),
+  `tkhollowthings.jdb` (furniture), `tkhollowfar.jdb` (shelves up to the moon):
+  `set_hollow` and `set_hollow_grey.png`.
+- `tkwoodplaces.jdb` (owl's tree, post tree, kitchen cap, burrow shop, market,
+  lamp, finds) and `tkwoodfar.jdb` (distance of the battle) belong to `set_wood`.
+- Plans: `plan_map_wood` 112 x 80, `plan_map_hollow` 80 x 48, `plan_map_fight_wood`
+  and `plan_map_fight_owl` 40 x 23.
+
+## More steps of a plan
+
+- `draw Terrain: c,r,scale row row ...` a terrain as a picture of letters: `x` is
+  terrain, `.` is not, each letter covers scale x scale cells (the maze).
+- `clearway Terrain w: c,r c,r ...` takes a terrain away along a way of width w.
+- `vary Path` after `lay`: straight edges take pieces of the mixes `Path, edge ...`.
+- `roll Chance: n` goes on with this number of chance, so that a change above it does
+  not move what is scattered below.
+- `bundle` numbers crowns nobody can stand behind together, along a grid of 12 x 12.
+- `object swap ... tiles=@Stamp_name` writes all tiles of a stamp.
+- `when=` of an object takes `~` for a blank.
+
+## What the game needs to know
+
+- **Bounce cap**: `prop` with `id=bouncecap` and `to` = name of a spot in the same
+  map. Five: a pair over the brook (`cap_brook_s`, `cap_brook_n`), a pair to the
+  owl (`cap_owl_w`, `cap_owl_e`), and `cap_home`, one way from the owl to the hub.
+- **Sleeping foes**: `sleep=1` with `roam=0`: morels, owlets.
+- **Lamp**: the flag `lamp_covered` shows the swaps `lamp_cloth` (layer roof) and
+  `lamp_picture` (layer detail), puts out `lamp_light` and lights `lamp_glow`.
+  `old_lamp` is the `search` where the choice belongs. Nothing sets the flag yet.
+- **Lights** `moths` = number of moths, `mirror` = pixels down to the reflection.
+  `false1` and `false3` flicker and have neither: they are the false ones.
+- **Letters** `letter1` to `letter5` are `search` with `item=letter`. The picture is a
+  `swap` at the same place with `when=!taken.map_wood/letter1` and so on; the soup
+  mushrooms and the two bottles (`search14`, `search15`) have the same.
+- **Soup** `soup1` blue, `soup2` red, `soup3` poison, `search` in the same way.
+- **Pot**: `search` with the name `pot` in `map_hollow`; it should open the menu
+  for cooking. `hasi_letter` lies in the post counter.
+- **Shop of the badger**: the goods stand on `goods1` to `goods8`. For that
+  `data_world.json` needs `shelves` with `spots` = `goods` and `count` = 8.
+- **Library**: `door_library` leads to the first floor, stairs `up_library2`,
+  `up_library3`, back `down_library1`, `down_library2`. `area_nest` lies before the
+  nest on the third floor, `area_owl` before the tree in the wood.
+- **Choir**: spots `choir_a`, `choir_b` on the island beside `quabbel`.
+- `out_vale` leads to `area_wood` in `map_vale`; `map_vale` has no door to the wood.
+- `dormouse`, `bat`, `moth`, `snail`, `deer` are animals; `far=1` at the deer says
+  that nobody has to be able to reach it.
+
+## Texts that the two maps ask for
+
+Signs: `wood_fork wood_edge wood_quiet wood_hollow wood_frogs wood_loop
+wood_loop_south wood_owl wood_shark wood_choir library_quiet`. Finds: `letter1` to
+`letter5`, `soup_blue soup_red soup_poison stone_a stone_b lamp trunk eyes stump caps
+keg books bottle snail_house pot hasi_letter letter_holes nuts letters scales rum
+basket cookbook rugs lanterns odd_goods catalogue sounds horn clock silent_jars
+owl_desk owl_nest`. `check_tiles.jdb` prints those that are still missing.
+
+## Small touches of the chapter
+
+Places in the wood: 1 eyes between the letters of the post tree, 2 a letter that
+fell short of the box, 3 a patch sewn on the kitchen cap, 4 moss on the cap, 5 smoke
+from two chimneys, 6 four stalls with goods of their own, 7 strings of lights,
+8 a rug laid out for nobody, 9 jars of light on sticks, 10 a board with a red fin,
+11 a ring of tracks in the grass, 12 a nest of books on the owl's bough, 13 small
+jars that hang from her crown.
+
+Ways: 1 lanterns stand on true ways only, 2 a ring in the south-east that ends where
+it began, with a stone that says so, 3 a ring through the hollow of the shark, 4 a
+ring round the kitchen, 5 stepping stones over the pond's arm and to the island,
+6 a letter in a dead end of the maze, 7 a chest in another, 8 one dark corner without
+a lamp, 9 a secret way to the stones, 10 roots over the path, 11 berries in the
+hedges, 12 path edges that differ.
+
+Post: 1 no two holes filled alike, 2 somebody looks out of one, 3 a letter stuck in
+the pipe, 4 ears behind the mountain of letters, 5 more nuts than letters, 6 nuts
+lost on the floor, 7 sacks that smile, 8 a letter on the scales, 9 a map with a red
+cross, 10 a horn on a red cord, 11 a drift of paper, 12 a lamp in each corner.
+
+Kitchen: 1 soup that boils in four pictures, 2 steam in curls, 3 spices with eyes,
+4 mushrooms and garlic on strings, 5 a skull on the rum, 6 a drop at the tap, 7 a
+chair as wide as she is, 8 a stained cookery book, 9 foam in the tub, 10 puddles of
+soup, 11 bowls on the floor, 12 moss on the wall, 13 the moon in both windows.
+
+Night shop: 1 a clock with a moon, 2 a board with hours nobody understands, 3 a moon
+in a pan of the scales, 4 lanterns that are all lit, 5 slippers in pairs, 6 roots
+through the wall, 7 a shell in the earth, 8 horns on hooks, 9 two empty shelves for
+the goods, 10 rolled rugs, 11 moons on the counter, 12 a candle on a crate.
+
+Library: 1 sounds that move in their jars, 2 grey jars where they lie still, 3 more
+of these on each floor, 4 clocks with a tied pendulum, 5 a board with a shut beak,
+6 horns that listen, 7 a catalogue with one drawer open, 8 a globe of the moon, 9 a
+bust with ears, 10 ladders on the shelves, 11 open jars and feathers higher up, 12 a
+nest nobody has slept in, 13 moonlight on the floor.
+
+Battles: 1 four depths of trees, 2 seventeen pairs of eyes, 3 two trunks with faces,
+4 a string of lights, 5 beards of lichen, 6 the moon in haze, 7 glowing caps in two
+depths, 8 shelves in steps up to the window, 9 jars on threads, 10 two ladders,
+11 the crowns of the wood in the window, 12 two candles, 13 moonlight on the runner.
+
+## Areas, animals, grey
+
+- `grey_owl` (type `grey`) covers the tree of the owl; ids as in the vale.
+  `map_hollow` has no grey area, `set_hollow_grey.png` waits for one.
+- Persons `frog_a`, `frog_b` stand on `choir_a`, `choir_b`, two cells apart.
+- `face` of a door is where somebody looks who steps out of it.
+- `map_wood`, `map_hollow` and both battles need entries in `data_world.json`.

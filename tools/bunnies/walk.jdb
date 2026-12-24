@@ -1,0 +1,46 @@
+' Opens Three Bunnies on any map with all three heroines, to walk about there.
+'   jdBasic tools/bunnies/walk.jdb <map> [spot] [kind of weather] [picture to take]
+' Run from the repository root with JDBASIC_PATH naming lib and
+' wasm/programs/bunnies. With a picture no window stays open.
+OPTION "EXPLICIT"
+IMPORT BUNNY_CORE
+IMPORT BUNNY_RULES
+IMPORT BUNNY_WEATHER
+IMPORT BUNNY_WORLD
+IMPORT BUNNY_PLAY
+IMPORT BUNNY_BATTLE
+IMPORT BUNNY_GAME
+IMPORT BUNNY_MENU
+
+DIM args = OS.ARGS()
+DIM k = 0
+DIM quiet = LEN(args) > 4
+DIM own$ = "tmp/bunnies/walk/"
+IF NOT FILE.ISDIR(own$) THEN MKDIR own$
+BUNNY_CORE.FAST = quiet
+BUNNY_PLAY.AUTO = TRUE
+BUNNY_GAME.PREPARE("wasm/programs/bunnies/", own$, "Three Bunnies: " + args[1])
+BUNNY_MENU.USESETTINGS()
+BUNNY_GAME.SHOWTITLE()
+BUNNY_GAME.BEGINNEW()
+BUNNY_RULES.JOINPARTY("moehrchen")
+BUNNY_RULES.JOINPARTY("hasi")
+DIM news = BUNNY_RULES.TAKENEWS()
+IF LEN(args) > 3 ANDALSO args[3] <> "" THEN BUNNY_WEATHER.CALLWEATHER(args[3], 99999)
+BUNNY_GAME.HOOKDOOR([args[1], IIF(LEN(args) > 2, args[2], "start")])
+BUNNY_WORLD.FROZEN = FALSE
+BUNNY_PLAY.AUTO = FALSE
+IF quiet THEN
+    FOR k = 1 TO 90
+        BUNNY_CORE.STARTFRAME()
+        BUNNY_WORLD.LIVE()
+        BUNNY_WORLD.DRAW()
+        BUNNY_CORE.SNAP(args[4])
+        BUNNY_CORE.ENDFRAME()
+    NEXT k
+ELSE
+    DO
+        BUNNY_GAME.GAMEFRAME()
+    LOOP UNTIL BUNNY_CORE.QUIT_ASKED
+ENDIF
+GFX.CLOSE

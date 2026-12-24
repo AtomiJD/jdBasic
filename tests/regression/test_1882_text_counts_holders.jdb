@@ -1,0 +1,142 @@
+' Texts held in array cells stay readable for every holder that took them:
+' an array a builtin made over the cells (REVERSE, TAKE, UNIQUE, SORT), an
+' array a text was pushed into, and a FUNC's answer or an operand that is
+' still on its way while a call writes over the cell it came from. The
+' checks mean most when the program is compiled and run with JDB_TEXT_RC
+' set, and with JDB_RC_POISON, which overwrites what is freed.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+DIM src AS ARRAY = ["", "", ""]
+
+SUB Put(t AS ARRAY, i AS INTEGER, v AS STRING)
+    t[i] = v
+ENDSUB
+
+SUB Pad()
+    DIM pad AS ARRAY = ["p1 " + STR$(1), "p2 " + STR$(2), "p3 " + STR$(3), "p4 " + STR$(4)]
+ENDSUB
+
+SUB Fill()
+    Put(src, 0, "alpha " + STR$(1))
+    Put(src, 1, "beta " + STR$(2))
+    Put(src, 2, "gamma " + STR$(3))
+ENDSUB
+
+FUNC Intact() AS BOOLEAN
+    RETURN src[0] = "alpha 1" AND src[1] = "beta 2" AND src[2] = "gamma 3"
+ENDFUNC
+
+' Answers over the cells of a parameter, replaced in a loop.
+SUB Answers(t AS ARRAY)
+    DIM j AS INTEGER
+    DIM r AS ARRAY = []
+    FOR j = 1 TO 3
+        r = REVERSE(t)
+        r = TAKE(2, t)
+        r = UNIQUE(t)
+        r = SORT(t)
+    NEXT j
+ENDSUB
+
+' The same answers read in place inside an expression.
+FUNC Lengths(t AS ARRAY) AS INTEGER
+    DIM n AS INTEGER = 0
+    DIM j AS INTEGER
+    FOR j = 1 TO 3
+        n = n + LEN(REVERSE(t)) + LEN(TAKE(2, t)) + LEN(UNIQUE(t)) + LEN(SORT(t))
+    NEXT j
+    RETURN n
+ENDFUNC
+
+' Arrays a cell's text is pushed into, replaced in a loop.
+SUB Pushes(t AS ARRAY)
+    DIM j AS INTEGER
+    DIM r AS ARRAY = []
+    FOR j = 1 TO 3
+        r = []
+        PUSH r, t[1]
+    NEXT j
+ENDSUB
+
+FUNC Get(i AS INTEGER) AS STRING
+    RETURN src[i]
+ENDFUNC
+
+FUNC GetV(i AS INTEGER) AS VARIANT
+    RETURN src[i]
+ENDFUNC
+
+FUNC Clobber(i AS INTEGER) AS STRING
+    Put(src, i, "over " + STR$(i))
+    Pad()
+    RETURN "!"
+ENDFUNC
+
+FUNC Keep(s AS STRING) AS STRING
+    Put(src, 1, "kept over " + STR$(1))
+    Pad()
+    RETURN s
+ENDFUNC
+
+Fill()
+Answers(src)
+Pad()
+Check(Intact(), "REVERSE, TAKE, UNIQUE and SORT answers let go of the cells they share")
+
+Fill()
+Check(Lengths(src) = 33, "answers read in place")
+Pad()
+Check(Intact(), "answers read in place let go of the cells they share")
+
+' Compiled without the text counts, an array that owns its texts does not
+' copy a pushed text but keeps the pointer it is handed, so this runs interpreted and
+' with JDB_TEXT_RC; either way it only counts when it fails.
+IF OS.FEATURE("INTERPRETER") OR GETENV$("JDB_TEXT_RC") <> "" THEN
+    Fill()
+    Pushes(src)
+    Pad()
+    IF NOT Intact() THEN Check(FALSE, "an array a cell's text was pushed into")
+ENDIF
+
+Fill()
+DIM c AS STRING = Get(0) + Clobber(0)
+Check(c = "alpha 1!", "a FUNC's answer while a call writes over its cell: " + c)
+Check(GetV(1) + Clobber(1) = "beta 2!", "a VARIANT FUNC's answer while a call writes over its cell")
+Check(src[2] + Clobber(2) = "gamma 3!", "a cell read as an operand before a call writes over it")
+
+Fill()
+DIM g AS ARRAY = SELECT(LAMBDA k -> src[2] + Clobber(2), [1])
+Check(g[0] = "gamma 3!", "a lambda's operand while a call writes over its cell")
+
+Fill()
+Check(Keep(src[1]) = "beta 2", "a STRING parameter while the FUNC writes over the cell it came from")
+
+Fill()
+Check(Intact(), "the cells hold their texts after all of it")
+
+' Only with the text counts, and without JDB_RC_POISON, under which nothing freed
+' goes back to the heap; it only counts when it fails.
+IF GETENV$("JDB_TEXT_RC") <> "" AND GETENV$("JDB_RC_POISON") = "" AND NOT OS.FEATURE("INTERPRETER") THEN
+    DIM h0 AS INTEGER = SYS.HEAP()
+    DIM j AS INTEGER
+    FOR j = 1 TO 20000
+        Put(src, 0, "loop " + STR$(j))
+    NEXT j
+    IF SYS.HEAP() - h0 >= 262144 THEN Check(FALSE, "texts written over in a loop are given back")
+    IF src[0] <> "loop 20000" THEN Check(FALSE, "the cell holds the last text")
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

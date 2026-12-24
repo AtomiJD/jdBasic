@@ -1,0 +1,135 @@
+' A picture of a map in true colours with the glow of its lights, added as the
+' engine adds it.
+'   jdBasic tools/bunnies/gen_maps_glow.jdb map_wood_sample 2 4 4 samples/wood [grey] [dark] [walls] [under:20,14] [size:16,10]
+' The numbers are the scale and the upper left cell of a view of 40 x 23 cells.
+' "grey" takes the grey sheet, "dark" leaves the lights out, "walls" marks what
+' blocks, "under:c,r" fades the piece of the roof over that cell.
+OPTION "EXPLICIT"
+IMPORT TK
+IMPORT TKPNG
+
+DIM cli AS ARRAY = OS.ARGS()
+DIM m AS MAP = JSON.PARSE(TXTREADER$("wasm/programs/bunnies/" + cli[1] + ".json"))
+DIM grey AS BOOLEAN = FIND_IN_ARRAY(cli, "grey") >= 0
+DIM dark AS BOOLEAN = FIND_IN_ARRAY(cli, "dark") >= 0
+DIM walls AS BOOLEAN = FIND_IN_ARRAY(cli, "walls") >= 0
+DIM sheet AS MAP = TKPNG.READ("wasm/programs/bunnies/" + REPLACE$(m{"tileset"}, ".png", IIF(grey, "_grey.png", ".png")))
+DIM colour_of AS MAP = JSON.PARSE(TXTREADER$("wasm/programs/bunnies/data_world.json")){"lights"}
+DIM scale AS INTEGER = VAL(cli[2])
+DIM view AS ARRAY = [40, 23]
+DIM word$ AS STRING
+FOR EACH word$ IN cli
+    IF LEFT$(word$, 5) = "size:" THEN view = SELECT(LAMBDA v$ -> VAL(v$), SPLIT(MID$(word$, 5), ","))
+NEXT
+DIM cw AS INTEGER = MIN([view[0], m{"cols"}])
+DIM rh AS INTEGER = MIN([view[1], m{"rows"}])
+DIM c0 AS INTEGER = CLAMP(VAL(cli[3]), 0, m{"cols"} - cw)
+DIM r0 AS INTEGER = CLAMP(VAL(cli[4]), 0, m{"rows"} - rh)
+DIM colours AS ARRAY = TK.PALETTE()
+DIM red_of AS ARRAY = SELECT(LAMBDA q -> q[0], colours)
+DIM green_of AS ARRAY = SELECT(LAMBDA q -> q[1], colours)
+DIM blue_of AS ARRAY = SELECT(LAMBDA q -> q[2], colours)
+DIM cover AS ARRAY = SELECT(LAMBDA q -> q[3] / 255, colours)
+DIM flat AS ARRAY = FLATTEN(sheet{"rows"})
+DIM tiles_n AS INTEGER = LEN(sheet{"rows"})
+DIM corner AS ARRAY = SELECT(LAMBDA t -> IIF(t = 0, 0, ((t - 1) MOD 16) * 16 + INT((t - 1) / 16) * 4096), IOTA(tiles_n + 1, 0))
+DIM cell_of AS ARRAY = INT(IOTA(cw * 16, 0) / 16)
+DIM in_cell AS ARRAY = IOTA(cw * 16, 0) MOD 16
+DIM layer AS MAP
+DIM o AS MAP
+DIM k AS INTEGER
+DIM faded AS INTEGER = 0
+DIM pieces AS ARRAY = ZEROS([m{"rows"}, m{"cols"}])
+FOR EACH layer IN m{"layers"}
+    IF layer{"name"} = "pieces" THEN pieces = layer{"data"}
+NEXT
+FOR EACH word$ IN cli
+    IF LEFT$(word$, 6) = "under:" THEN
+        DIM spot AS ARRAY = SELECT(LAMBDA v$ -> VAL(v$), SPLIT(MID$(word$, 6), ","))
+        faded = pieces[spot[1]][spot[0]]
+        PRINT "piece "; faded
+    ENDIF
+NEXT
+
+DIM blocks AS ARRAY = ZEROS(5000)
+FOR EACH k IN m{"solid"}
+    blocks[k] = 1
+NEXT
+
+' [x, y, half the width of the glow, r, g, b]; the strength is that of the night,
+' for lights that breathe the middle of a breath
+DIM lamps AS ARRAY = []
+FOR EACH o IN m{"objects"}
+    IF o{"props"}{"type"} = "light" ANDALSO NOT dark THEN
+        DIM tint AS ARRAY = colour_of{o{"props"}{"color"}}
+        DIM power AS DOUBLE = 150 / 255 * IIF((o{"props"}{"breathe"} ?? 0) = 1, 0.78, 1)
+        DIM half AS DOUBLE = o{"props"}{"size"} * 0.8
+        DIM lx AS DOUBLE = o{"x"} - c0 * 16
+        DIM ly AS DOUBLE = o{"y"} - r0 * 16
+        IF lx > -half ANDALSO ly > -half ANDALSO lx < cw * 16 + half ANDALSO ly < rh * 16 + half THEN PUSH(lamps, [lx, ly, half, tint[0] * power, tint[1] * power, tint[2] * power])
+    ENDIF
+NEXT
+PRINT LEN(lamps); " lights in view"
+
+FUNC Chunk$(kind$, body$) AS STRING
+    RETURN PACK$(">i", LEN(body$)) + kind$ + body$ + PACK$(">i", CODEC.CRC32(kind$ + body$))
+ENDFUNC
+DIM one_byte AS ARRAY = SELECT(LAMBDA v -> CHR$(v), IOTA(256, 0))
+DIM pick AS ARRAY = INT(IOTA(cw * 16 * scale, 0) / scale)
+DIM xs AS ARRAY = IOTA(cw * 16, 0) + 0.5
+DIM lines AS ARRAY = []
+DIM r AS INTEGER
+DIM y AS INTEGER
+FOR r = r0 TO r0 + rh - 1
+    DIM wall AS ARRAY = ZEROS(cw)
+    FOR y = 0 TO 15
+        DIM cr AS ARRAY = ZEROS(cw * 16) + 14
+        DIM cg AS ARRAY = ZEROS(cw * 16) + 12
+        DIM cb AS ARRAY = ZEROS(cw * 16) + 24
+        FOR EACH layer IN m{"layers"}
+            DIM tiles AS ARRAY = TAKE(cw, DROP(c0, layer{"data"}[r]))
+            IF y = 0 ANDALSO layer{"name"} = "solid" THEN wall = wall + tiles
+            IF y = 0 ANDALSO NOT layer{"above"} ANDALSO layer{"alpha"} > 0 THEN wall = wall + blocks[tiles]
+            IF layer{"alpha"} = 0 ORELSE MAX(tiles) = 0 THEN CONTINUEFOR
+            DIM wide AS ARRAY = tiles[cell_of]
+            DIM px AS ARRAY = IIF(wide > 0, flat[corner[wide] + in_cell + y * 256], 0)
+            DIM a AS ARRAY = cover[px] * layer{"alpha"} / 255
+            IF layer{"name"} = "roof" ANDALSO faded > 0 THEN
+                DIM thin AS ARRAY = TAKE(cw, DROP(c0, pieces[r]))
+                a = a * IIF(thin[cell_of] = faded, 96 / 255, 1)
+            ENDIF
+            cr = cr + (red_of[px] - cr) * a
+            cg = cg + (green_of[px] - cg) * a
+            cb = cb + (blue_of[px] - cb) * a
+        NEXT
+        DIM lamp AS ARRAY
+        FOR EACH lamp IN lamps
+            DIM dy AS DOUBLE = (r - r0) * 16 + y + 0.5 - lamp[1]
+            IF ABS(dy) < lamp[2] THEN
+                ' twenty rings, each a little weaker than the one inside
+                DIM ring AS ARRAY = CEIL(SQR((xs - lamp[0]) ^ 2 + dy * dy) / lamp[2] * 20)
+                DIM g AS ARRAY = IIF(ring < 20, (1 - IIF(ring < 20, ring, 20) / 20) ^ 1.7, 0)
+                cr = cr + g * lamp[3]
+                cg = cg + g * lamp[4]
+                cb = cb + g * lamp[5]
+            ENDIF
+        NEXT
+        IF walls THEN
+            DIM shut AS ARRAY = wall[cell_of]
+            cr = IIF(shut > 0, IIF((in_cell + y) MOD 4 = 0, 255, cr), cr)
+        ENDIF
+        cr = INT(CLAMP(cr, 0, 255))
+        cg = INT(CLAMP(cg, 0, 255))
+        cb = INT(CLAMP(cb, 0, 255))
+        DIM mixed AS ARRAY = one_byte[cr] + one_byte[cg] + one_byte[cb]
+        DIM line$ AS STRING = one_byte[0] + JOIN(mixed[pick], "")
+        FOR k = 1 TO scale
+            PUSH(lines, line$)
+        NEXT k
+    NEXT y
+NEXT r
+DIM path$ AS STRING = "tmp/bunnies/" + cli[5] + ".png"
+BINWRITER path$, CHR$(137) + "PNG" + CHR$(13) + CHR$(10) + CHR$(26) + CHR$(10) + _
+    Chunk$("IHDR", PACK$(">ii", cw * 16 * scale, rh * 16 * scale) + CHR$(8) + CHR$(2) + CHR$(0) + CHR$(0) + CHR$(0)) + _
+    Chunk$("IDAT", CODEC.DEFLATE$(JOIN(lines, ""), 9)) + Chunk$("IEND", "")
+PRINT path$; " "; cw * 16 * scale; " x "; rh * 16 * scale

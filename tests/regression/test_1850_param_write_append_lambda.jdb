@@ -1,0 +1,286 @@
+' A FUNC or method that writes its STRING parameter lets go of what it
+' wrote there when it returns, and the caller's text stays as it was;
+' APPEND with a literal of constants as its first argument lets go of the
+' literal; a lambda called through a variable lets go of a text made for
+' its parameter once its answer is made. A parameter kept somewhere after
+' the write (a global, a map, a cell, a member, a closure) keeps its text.
+' A parameter written before a THROW lets go of the text as well.
+' Each heap section runs 3 x 4000 times and the heap stays flat (not
+' checked under JDB_RC_POISON, which keeps what it frees).
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+DIM big AS STRING = REPEAT$("abcdefgh", 16)
+DIM g_kept AS STRING = ""
+DIM bag AS MAP = {}
+DIM cells AS ARRAY = ["", ""]
+DIM sink AS INTEGER = 0
+
+TYPE Holder
+    seen AS INTEGER
+    kept AS STRING
+    SUB Grow(t AS STRING)
+        t = t + "x"
+        THIS.seen = THIS.seen + LEN(t)
+    ENDSUB
+    SUB Hold(t AS STRING)
+        t = t + "k"
+        THIS.kept = t
+    ENDSUB
+    FUNC Twice(t AS STRING) AS STRING
+        t = t + t
+        RETURN t
+    ENDFUNC
+ENDTYPE
+
+FUNC SFresh() AS STRING
+    RETURN big + "!"
+ENDFUNC
+
+FUNC VFin() AS VARIANT
+    TRY
+        RETURN big + "?"
+    FINALLY
+        sink = sink + 1
+    ENDTRY
+ENDFUNC
+
+FUNC GrowF(t AS STRING) AS INTEGER
+    t = t + "y"
+    RETURN LEN(t)
+ENDFUNC
+
+FUNC GrowBack(t AS STRING) AS STRING
+    t = t + "y"
+    t = t + "z"
+    RETURN t
+ENDFUNC
+
+FUNC MaybeGrow(t AS STRING, k AS INTEGER) AS STRING
+    IF k > 0 THEN t = t + "+"
+    RETURN t
+ENDFUNC
+
+FUNC Rec(t AS STRING, k AS INTEGER) AS INTEGER
+    t = t + "r"
+    IF k = 0 THEN RETURN LEN(t)
+    RETURN Rec(t, k - 1)
+ENDFUNC
+
+FUNC KeepGlobal(t AS STRING) AS INTEGER
+    t = t + "g"
+    g_kept = t
+    RETURN LEN(t)
+ENDFUNC
+
+FUNC KeepMap(t AS STRING) AS INTEGER
+    t = t + "m"
+    bag{"x"} = t
+    RETURN LEN(t)
+ENDFUNC
+
+FUNC KeepCell(t AS STRING) AS INTEGER
+    t = t + "c"
+    cells[1] = t
+    RETURN LEN(t)
+ENDFUNC
+
+FUNC Closer(t AS STRING) AS VARIANT
+    t = t + "L"
+    RETURN LAMBDA USE(t) z -> t + z
+ENDFUNC
+
+FUNC Loopy(t AS STRING, n AS INTEGER) AS STRING
+    DIM j AS INTEGER
+    FOR j = 1 TO n
+        IF j MOD 2 = 0 THEN
+            t = t + "e"
+        ELSE
+            t = t + "o"
+        ENDIF
+    NEXT j
+    TRY
+        t = t + "T"
+    CATCH
+        t = "c"
+    ENDTRY
+    RETURN t
+ENDFUNC
+
+FUNC Thrower(t AS STRING) AS INTEGER
+    t = t + "x"
+    THROW "boom"
+    RETURN 1
+ENDFUNC
+
+FUNC KeepStr(t AS STRING) AS INTEGER
+    g_kept = t
+    RETURN LEN(t)
+ENDFUNC
+
+FUNC Adder(pre AS STRING) AS VARIANT
+    RETURN LAMBDA USE(pre) x -> pre + x
+ENDFUNC
+
+' ---- a FUNC that writes its STRING parameter ----
+
+DIM s AS STRING = "base"
+DIM r AS STRING = ""
+DIM h AS Holder
+DIM i AS INTEGER = 0
+DIM fg AS VARIANT = GrowF@
+DIM fb AS VARIANT = GrowBack@
+
+Check(GrowF(s) = 5 ANDALSO s = "base", "a FUNC writes its parameter, the caller's text stays")
+Check(GrowF(SFresh()) = 130, "a FUNC writes the parameter it was handed a made text for")
+Check(GrowBack(s) = "baseyz" ANDALSO s = "base", "a FUNC answers its written parameter")
+Check(GrowBack(SFresh()) = big + "!yz", "a FUNC answers its written parameter of a made text")
+Check(MaybeGrow(s, 1) = "base+" ANDALSO MaybeGrow(s, 0) = "base" ANDALSO s = "base", "a FUNC writes its parameter on one path only")
+Check(MaybeGrow(SFresh(), 0) = big + "!", "a FUNC answers its unwritten parameter of a made text")
+Check(Rec(s, 3) = 8 ANDALSO s = "base", "a recursive FUNC writes its parameter")
+Check(Loopy(s, 5) = "baseoeoeoT" ANDALSO s = "base", "a FUNC writes its parameter in a loop, an IF block and a TRY")
+Check(LEN(Loopy(SFresh(), 3)) = 133, "a FUNC writes its parameter of a made text in a loop")
+Check(KeepGlobal(s) = 5 ANDALSO g_kept = "baseg", "a written parameter kept in a global")
+Check(KeepMap(SFresh()) = 130 ANDALSO bag{"x"} = big + "!m", "a written parameter kept in a map")
+Check(KeepCell(s) = 5 ANDALSO cells[1] = "basec", "a written parameter kept in a cell")
+DIM cl AS VARIANT = Closer(s)
+Check(cl("z") = "baseLz", "a written parameter kept by a closure")
+h.seen = 0
+h.Grow(s)
+h.Grow(SFresh())
+Check(h.seen = 5 + 130 ANDALSO s = "base", "a method writes its parameter: " + STR$(h.seen))
+h.Hold(SFresh())
+Check(h.kept = big + "!k", "a method keeps its written parameter in a member")
+Check(h.Twice(s) = "basebase" ANDALSO s = "base", "a method answers its written parameter")
+Check(fg(s) = 5 ANDALSO fg(SFresh()) = 130, "a FUNC through a variable writes its parameter")
+Check(fb(s) = "baseyz" ANDALSO s = "base", "a FUNC through a variable answers its written parameter")
+FOR i = 1 TO 50
+    r = GrowBack(r)
+NEXT i
+Check(LEN(r) = 100, "a FUNC answer written into its parameter again and again: " + STR$(LEN(r)))
+Check(g_kept = "baseg" ANDALSO bag{"x"} = big + "!m" ANDALSO cells[1] = "basec", "the kept texts read back after the calls")
+
+' ---- APPEND with a literal as its first argument ----
+
+DIM sv AS STRING = big + "S"
+DIM grown AS ARRAY = []
+grown = APPEND(["q"], "lit")
+Check(LEN(grown) = 2 ANDALSO grown[0] = "q" ANDALSO grown[1] = "lit", "APPEND of a text to a literal")
+grown = APPEND(["q", 1], sv)
+Check(LEN(grown) = 3 ANDALSO grown[0] = "q" ANDALSO grown[1] = 1 ANDALSO grown[2] = sv, "APPEND of a variable's text to a literal")
+grown = APPEND([1, 2], SFresh())
+Check(grown[2] = big + "!", "APPEND of a made text to a literal")
+grown = APPEND(["a"], ["b", "c"])
+Check(JOIN(grown, ",") = "a,b,c", "APPEND of a literal to a literal")
+Check(LEN(APPEND([1, 2, 3], 4)) = 4, "APPEND to a literal read by LEN")
+
+' ---- a lambda called through a variable ----
+
+DIM lam AS VARIANT = LAMBDA x -> LEN(x)
+DIM same AS VARIANT = LAMBDA x -> x
+DIM keep AS VARIANT = LAMBDA x -> KeepStr(x)
+DIM bang AS VARIANT = LAMBDA x -> x + "!"
+DIM two AS VARIANT = LAMBDA a, b -> LEN(a) + LEN(b)
+DIM pick AS VARIANT = LAMBDA c, a -> IIF(c, a, "no")
+DIM ad AS VARIANT = Adder("pre-")
+DIM v AS VARIANT = 0
+
+Check(lam(SFresh()) = 129 ANDALSO lam(VFin()) = 129 ANDALSO lam("lit") = 3, "a lambda reads made texts")
+v = same(SFresh())
+Check(v = big + "!", "a lambda answers its parameter of a made text")
+sink = keep(SFresh())
+FOR i = 1 TO 20
+    sink = lam(SFresh())
+NEXT i
+Check(g_kept = big + "!", "a lambda hands its parameter to a FUNC that keeps it")
+Check(bang(SFresh()) = big + "!!", "a lambda answers from a made text")
+Check(two(SFresh(), VFin()) = 258, "a lambda of two parameters reads made texts")
+Check(pick(TRUE, SFresh()) = big + "!" ANDALSO pick(FALSE, SFresh()) = "no", "a lambda answers IIF of its parameter")
+Check(ad(SFresh()) = "pre-" + big + "!", "a closure reads a made text")
+Check(JOIN(SELECT(bang, ["a", "b"]), ",") = "a!,b!", "a lambda in a variable handed to SELECT")
+
+' ---- heap stays flat ----
+
+DIM heap_marks AS ARRAY = []
+DIM poison AS BOOLEAN = GETENV$("JDB_RC_POISON") <> ""
+
+SUB HeapCheck(label AS STRING)
+    DIM grew AS INTEGER = heap_marks[2] - heap_marks[0]
+    IF poison THEN grew = 0
+    Check(grew < 100000, label + ": heap grew " + STR$(grew))
+ENDSUB
+
+SUB ParamRounds(n AS INTEGER)
+    DIM j AS INTEGER
+    DIM t AS STRING = "lent"
+    DIM u AS STRING
+    DIM hh AS Holder
+    DIM f1 AS VARIANT = GrowF@
+    FOR j = 1 TO n
+        sink = sink + GrowF(SFresh()) + GrowF(t)
+        u = GrowBack(SFresh())
+        u = MaybeGrow(t, 1)
+        hh.Grow(SFresh())
+        hh.Grow(t)
+        u = hh.Twice(t)
+        sink = sink + f1(SFresh()) + f1(t)
+        u = Loopy(SFresh(), 3)
+        TRY
+            sink = sink + Thrower(t) + Thrower(SFresh())
+        CATCH
+            sink = sink + 1
+        ENDTRY
+    NEXT j
+ENDSUB
+
+SUB AppendRounds(n AS INTEGER)
+    DIM j AS INTEGER
+    DIM la AS ARRAY
+    DIM w AS STRING = "w"
+    FOR j = 1 TO n
+        la = APPEND(["q"], "lit")
+        la = APPEND([1, 2], w)
+        la = APPEND(["q"], SFresh())
+        sink = sink + LEN(APPEND([1, 2, 3], 4))
+    NEXT j
+ENDSUB
+
+SUB LambdaRounds(n AS INTEGER)
+    DIM j AS INTEGER
+    DIM x AS VARIANT
+    FOR j = 1 TO n
+        sink = sink + lam(SFresh()) + lam(VFin()) + two(SFresh(), SFresh())
+        x = bang(SFresh())
+        x = ad(SFresh())
+    NEXT j
+ENDSUB
+
+DIM which AS INTEGER = 0
+DIM names AS ARRAY = ["a FUNC or method that writes its parameter", "APPEND to a literal", "a lambda through a variable"]
+DIM round_no AS INTEGER = 0
+FOR which = 0 TO 2
+    heap_marks = []
+    FOR round_no = 1 TO 3
+        SWITCH which
+            CASE 0 : ParamRounds(4000)
+            CASE 1 : AppendRounds(4000)
+            CASE 2 : LambdaRounds(4000)
+        ENDSWITCH
+        heap_marks = APPEND(heap_marks, SYS.HEAP())
+    NEXT round_no
+    HeapCheck(names[which])
+NEXT which
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

@@ -1,0 +1,387 @@
+' Plants and things of Whisper Wood: ferns, brambles, small lights that grow,
+' stones, water plants, the signpost and the lantern.
+OPTION "EXPLICIT"
+IMPORT TK, TKWOOD
+EXPORT MODULE TKWOODTHINGS
+
+DIM moss AS ARRAY = TK.TONES("moss")
+DIM bark AS ARRAY = TK.TONES("bark")
+DIM night AS ARRAY = TK.TONES("night")
+DIM violet AS ARRAY = TK.TONES("violet")
+DIM glow AS ARRAY = TK.TONES("glow")
+DIM fungus AS ARRAY = TK.TONES("fungus")
+DIM blue AS ARRAY = TK.TONES("blue")
+DIM gold AS ARRAY = TK.TONES("gold")
+DIM stone AS ARRAY = TK.TONES("stone")
+' stone in the light of the night, dark to light
+DIM slate AS ARRAY = [night[0], night[3], night[4], night[5], bark[5], violet[5]]
+
+DIM inks AS MAP = {"z": moss[0], "a": moss[1], "b": moss[2], "c": moss[3], "d": moss[4], "e": moss[5], "q": bark[0], "r": bark[1], "s": bark[2], "t": bark[3], "u": bark[4], "x": bark[5], _
+    "v": violet[1], "w": violet[2], "y": violet[3], "Y": violet[4], "g": glow[2], "h": glow[3], "i": glow[4], "j": glow[5], "f": fungus[2], "p": fungus[3], "P": fungus[4]}
+
+SUB Moving(name$, block$, frames, fps)
+    TK.GIVE(frames[0])
+    TK.STAMP(name$, block$, DROP(1, frames), fps)
+ENDSUB
+
+SUB Small(name$, spots)
+    DIM one AS ARRAY
+    TK.START(1, 1)
+    FOR EACH one IN spots
+        TK.LETTERS(one[0], one[1], one[2], inks)
+    NEXT
+    TK.STAMP(name$, ".")
+ENDSUB
+
+' A fan of fronds that rise and bend over at the tip, its dark side below.
+SUB Fan(x0, y0, size, fronds)
+    DIM one AS ARRAY
+    DIM layer_no AS INTEGER
+    DIM k AS INTEGER
+    DIM n AS INTEGER = 8 * size
+    FOR layer_no = 0 TO 1
+        FOR EACH one IN fronds
+            FOR k = 0 TO n
+                DIM s AS DOUBLE = k / n
+                DIM x AS INTEGER = ROUND(x0 + one[0] * size * s)
+                DIM y AS INTEGER = ROUND(y0 + one[1] * size * s + 3.4 * size * s ^ 2.4)
+                DIM leaf_n AS INTEGER = MAX([1, ROUND((1 - s * 0.8) * (size * 2.4 - 1))])
+                IF layer_no = 0 THEN
+                    TK.BAR(x, y + 1, 1, leaf_n + 1, moss[0])
+                ELSE
+                    IF k MOD 2 = 0 THEN TK.BAR(x, y + 1, 1, leaf_n, moss[2 + INT(s + 0.4)])
+                    IF k MOD 2 = 1 ANDALSO s < 0.9 THEN TK.BAR(x, y - leaf_n + 1, 1, leaf_n, moss[IIF(s > 0.35, 5, 4)])
+                    TK.DOT(x, y, moss[4])
+                ENDIF
+            NEXT k
+        NEXT
+    NEXT layer_no
+ENDSUB
+
+SUB Ferns()
+    TK.START(1, 1)
+    Fan(8, 12, 1, [[0, -11], [-5, -9], [5, -9], [-7, -4], [7, -4], [-6.4, 0], [6.4, 0]])
+    TK.STAMP("Fern", ".")
+    TK.START(2, 2)
+    Fan(16, 25, 1.9, [[-1, -12], [-4.6, -10.4], [4, -11], [-7, -6.6], [7, -6.6], [-7.4, -2.4], [7.4, -2.4], [-5, 0.4], [5, 0.4]])
+    TK.SHADOW(17, 28, 12, 3)
+    TK.STAMP("Large fern", "....")
+    ' young fronds, still rolled up
+    Small("Rolled ferns", [[2, 3, [".dd.", "d.cd", "dd.c", "...c", "..cb", "..c."]], [9, 6, [".dd", "d.d", ".cd", "..c", ".cb", ".c."]], [6, 11, ["d.", "dc", ".c"]]])
+ENDSUB
+
+' A cane that springs from its root and bends over, two pixels thick, with
+' thorns on its back and leaves in threes.
+SUB Cane(x0, foot, x1, tall, ramp_no)
+    DIM i AS INTEGER
+    DIM n AS INTEGER = ROUND(ABS(x1 - x0) + tall * 1.8)
+    DIM tones AS ARRAY = [[bark[2], bark[4], bark[5]], [bark[1], bark[3], bark[4]]][ramp_no]
+    FOR i = 0 TO n
+        DIM s AS DOUBLE = i / n
+        DIM x AS INTEGER = ROUND(x0 + (x1 - x0) * s ^ 1.5)
+        DIM y AS INTEGER = ROUND(foot - tall * (1 - (1 - s / 0.62) ^ 2))
+        TK.DOT(x, y, tones[1])
+        TK.DOT(x, y + 1, tones[0])
+        IF s < 0.55 THEN TK.DOT(x + 1, y + 1, tones[0])
+        IF i MOD 5 = 2 ANDALSO s < 0.9 THEN TK.DOT(x + IIF(x1 > x0, 1, -1), y - 1, tones[2])
+        IF i MOD 9 = 6 ANDALSO ramp_no = 0 THEN TK.LETTERS(x - 1, y + 1, IIF(x1 > x0, ["ed.", "dcb", ".b."], [".de", "bcd", ".b."]), inks)
+    NEXT i
+ENDSUB
+
+SUB Berries(x, y)
+    TK.LETTERS(x, y, [".Pp.", "Pppf", "ppff", ".ff."], inks)
+ENDSUB
+
+' A thorn bush: canes that spring from one root to both sides.
+SUB Brambles()
+    TK.START(2, 2)
+    Cane(15, 28, 27, 16, 1)
+    Cane(17, 28, 5, 14, 1)
+    Cane(16, 29, 2, 20, 0)
+    Cane(16, 29, 29, 22, 0)
+    Cane(17, 30, 25, 11, 0)
+    Cane(14, 30, 8, 9, 0)
+    Berries(3, 12)
+    Berries(24, 15)
+    Berries(13, 21)
+    TK.LETTERS(11, 5, [".y.", "yjy", ".y."], inks)
+    TK.RIM()
+    TK.LETTERS(12, 28, ["4.3.4", ".343."], TK.LEGEND(moss))
+    TK.SHADOW(17, 29, 13, 2.4)
+    TK.STAMP("Brambles", "xx")
+    TK.START(3, 2)
+    Cane(33, 28, 44, 15, 1)
+    Cane(14, 28, 3, 14, 1)
+    Cane(15, 29, 29, 23, 0)
+    Cane(32, 29, 19, 19, 0)
+    Cane(33, 29, 46, 21, 0)
+    Cane(14, 29, 1, 19, 0)
+    Cane(24, 30, 33, 11, 0)
+    Cane(23, 30, 14, 9, 0)
+    Berries(4, 11)
+    Berries(24, 8)
+    Berries(39, 13)
+    Berries(20, 21)
+    TK.LETTERS(9, 7, [".y.", "yjy", ".y."], inks)
+    TK.LETTERS(33, 9, [".y.", "yjy", ".y."], inks)
+    TK.RIM()
+    TK.LETTERS(12, 28, ["4.3.4", ".343."], TK.LEGEND(moss))
+    TK.LETTERS(31, 28, ["4.3.4", ".343."], TK.LEGEND(moss))
+    TK.SHADOW(25, 29, 21, 2.4)
+    TK.STAMP("Wide brambles", "xxx")
+ENDSUB
+
+' Bells of light on thin stems that turn in one direction and swing.
+FUNC NightBells(phase) AS ARRAY
+    TK.START(1, 1)
+    DIM one AS ARRAY
+    DIM sway AS INTEGER = [0, 0, 1, 1][phase]
+    FOR EACH one IN [[2, 5], [8, 2], [11, 8]]
+        TK.STROKE(one[0] + 3, one[1] + 7, one[0] + 3, one[1] + 2, moss[4])
+        TK.STROKE(one[0] + 1 + sway, one[1], one[0] + 3, one[1] + 1, moss[4])
+        TK.LETTERS(one[0] - 1 + sway, one[1] + 1, [".h.", "hih", IIF(phase MOD 2 = 0, "g.g", ".j.")], inks)
+        TK.DOT(one[0] + 2, one[1] + 6, moss[3])
+    NEXT
+    RETURN TK.TAKEN()
+ENDFUNC
+
+' Sparks in the moss that go on and off one after the other.
+FUNC SparkMoss(phase, ramp) AS ARRAY
+    TK.START(1, 1)
+    DIM k AS INTEGER
+    FOR k = 0 TO 7
+        DIM x AS INTEGER = (k * 5 + 1) MOD 15
+        DIM y AS INTEGER = INT(TK.GRAIN(k, 3, 7) * 14)
+        DIM t AS INTEGER = [1, 2, 3, 4, 3, 2][(phase + k * 2) MOD 6]
+        TK.DOT(x, y, ramp[t])
+        IF t = 4 THEN
+            TK.DOT(x + 1, y, ramp[2])
+            TK.DOT(x - 1, y, ramp[2])
+            TK.DOT(x, y - 1, ramp[2])
+            TK.DOT(x, y + 1, ramp[2])
+        ENDIF
+    NEXT k
+    RETURN TK.TAKEN()
+ENDFUNC
+
+' Somebody in the thicket looks out, blinks and looks to the side.
+FUNC Eyes(phase, small) AS ARRAY
+    TK.START(1, 1)
+    TK.LETTERS(2, 5, ["...nn.n....", ".nnnnnnn.n.", "nnnnnnnnnnn", ".nnnnnnnnn.", "..n.nnn.n.."], {"n": night[0]})
+    IF phase = 3 THEN RETURN TK.TAKEN()
+    IF small = 1 THEN
+        TK.LETTERS(6 + IIF(phase > 5, 1, 0), 8, ["y.y"], inks)
+    ELSE
+        TK.LETTERS(4, 7, [IIF(phase = 2 ORELSE phase = 4, "......", "Yy.Yy."), IIF(phase > 5, "Yw.Yw.", "wY.wY.")], inks)
+    ENDIF
+    RETURN TK.TAKEN()
+ENDFUNC
+
+SUB SmallPlants()
+    DIM four AS ARRAY = IOTA(4, 0)
+    Moving("Eyes in the dark", "x", SELECT(LAMBDA p -> Eyes(p, 0), IOTA(8, 0)), 1.5)
+    Moving("Small eyes in the dark", "x", SELECT(LAMBDA p -> Eyes(p, 1), IOTA(8, 0)), 2)
+    Moving("Night bells", ".", SELECT(LAMBDA p -> NightBells(p), four), 2)
+    Moving("Spark moss", ".", SELECT(LAMBDA p -> SparkMoss(p, glow), IOTA(6, 0)), 3)
+    Moving("Pink spark moss", ".", SELECT(LAMBDA p -> SparkMoss(p, fungus), IOTA(6, 0)), 3)
+    Small("Star flowers", [[1, 2, [".Y.", "YjY", ".Y.", ".c."]], [9, 5, [".Y.", "YjY", ".Y.", "c.."]], [4, 10, [".y.", "yYy", ".y.", ".c."]]])
+    Small("Star flowers, few", [[4, 4, [".Y.", "YjY", ".Y.", ".c."]], [11, 11, ["y.", "c."]]])
+    Small("Violet umbels", [[2, 2, ["yYy", ".y.", ".c.", ".c."]], [9, 1, ["yYyY", ".yy.", ".c..", ".cd.", ".c.."]], [6, 9, ["wyw", ".w.", ".c."]]])
+    Small("Violet umbels, few", [[6, 5, ["yYy", ".y.", ".c.", ".c."]]])
+    Small("Moss cushions", [[1, 3, ["..ddd..", ".decdd.", "dcccccb", ".bbbba."]], [9, 9, [".dd..", "dccd.", ".bbba"]]])
+    Small("Clover of the wood", [[2, 3, [".d.d.", "dcdcd", ".dcd.", "..b.."]], [9, 8, ["d.d", "cdc", ".b."]], [3, 11, ["d.d", ".c."]]])
+    Small("Tall blades", [[1, 4, ["d...e", "c.d.d", ".cdc.", ".cbc.", "..b.."]], [8, 7, ["e..d.", "d.dc.", ".cdc.", ".bcb.", "..b.."]]])
+    Small("Fallen leaves", [[2, 3, leaf1], [10, 5, leaf2], [5, 11, leaf3], [12, 12, leaf1]])
+    Small("Fallen leaves, few", [[5, 4, leaf2], [10, 11, leaf1]])
+    Small("Twig", [[2, 5, ["u.......", ".tu...u.", "..stttu.", "....sst.", "......ts"]]])
+    Small("Acorns", [[4, 5, ["st", "ux", ".u"]], [9, 9, ["ts.", "xu.", "u.."]], [11, 4, ["st", "xu"]]])
+    Small("Pebbles", [[3, 4, [".xx.", "xuut", ".ss."]], [10, 10, ["xu", "ts"]], [8, 3, ["u"]]])
+    Small("Toadstools", [[2, 4, [".pP.", "pffP", "vffv", ".xu.", ".xu."]], [9, 8, [".Pp", "pff", ".x.", ".x."]]])
+    Small("Pale toadstools", [[3, 3, [".Yx.", "Yxxu", "tuut", ".Y..", ".Y.."]], [9, 7, [".Y.", "xxu", ".Y.", ".Y."]], [5, 11, ["Yu", "Y."]]])
+    Small("Crossing roots", [[0, 3, ["..........uut...", "uuu.....uutsst..", "ssstu.uutss..stt", "...sttttuu.....s", ".....sssstuu....", ".........sstu...", "...........stu..", "............ss.."]]])
+    Small("Snail track", [[1, 2, ["g.g.......", "...h.g....", "......g.g.", ".........h", ".........g", "......g.h.", "....g.g..."]]])
+    Small("Footprints", [[4, 1, ["ss", "ss", ".s"]], [9, 5, ["ss", "ss", "s."]], [5, 9, ["ss", "ss", ".s"]], [10, 13, ["ss", "ss"]]])
+    ' a ring of small caps, two rows and two columns wide
+    TK.START(3, 2)
+    DIM k AS INTEGER
+    FOR k = 0 TO 12
+        DIM a AS DOUBLE = k / 13 * 6.28318
+        TK.LETTERS(ROUND(22 + 20 * COS(a)), ROUND(14 + 11 * SIN(a)), IIF(k MOD 3 = 0, [".P.", "PpP", ".x."], [".p.", "pfp", ".x."]), inks)
+    NEXT k
+    TK.STAMP("Fairy ring", "......")
+ENDSUB
+DIM leaf1 AS ARRAY = [".t", "ts"]
+DIM leaf2 AS ARRAY = ["yw.", ".wv"]
+DIM leaf3 AS ARRAY = ["ut.", ".ts"]
+
+' ---- stones ----
+
+SUB Stones()
+    DIM g AS MAP = TK.LEGEND(moss)
+    TK.START(1, 1)
+    TK.BALL(8, 8.5, 6.8, 5.8, slate, 1, 4, 0.1)
+    TK.LETTERS(3, 3, [".454.", "44343", "3..3."], g)
+    TK.STROKE(9, 7, 11, 10, slate[1])
+    TK.OUTLINE(0)
+    TK.LETTERS(2, 11, ["4.3..", "343.4"], g)
+    TK.SHADOW(9, 13, 7, 2)
+    TK.STAMP("Stone", "x")
+    TK.START(2, 2)
+    TK.BALL(17, 17, 13, 11, slate, 1, 4, 0.08)
+    TK.BALL(10, 15, 8, 8, slate, 1, 4, 0.08)
+    TK.STROKE(19, 12, 22, 17, slate[1])
+    TK.STROKE(22, 17, 20, 22, slate[1])
+    TK.LETTERS(6, 7, ["..45544..5..", ".444344544..", "4433.443344.", ".3...33..3..", "......3....."], g)
+    TK.OUTLINE(0)
+    TK.LETTERS(1, 25, ["4..3..", ".4.3.4", ".34343"], g)
+    TK.LETTERS(24, 25, ["4.3.", "343.", ".23."], g)
+    TK.SHADOW(18, 27, 14, 3)
+    TK.STAMP("Boulder", "xx xx")
+    ' two stones that lean towards each other as if to whisper
+    DIM k AS INTEGER
+    FOR k = 0 TO 1
+        TK.START(2, 3)
+        DIM lean AS INTEGER = IIF(k = 0, 4, -4)
+        TK.SHAPE([[6, 44], [7 + lean, 12], [13 + lean, 5], [20 + lean, 6], [25 + lean, 14], [27, 44]], slate[2])
+        TK.SHAPE([[6, 44], [7 + lean, 12], [13 + lean, 5], [16 + lean, 6], [12, 44]], slate[3])
+        TK.SHAPE([[22, 44], [21 + lean, 16], [25 + lean, 14], [27, 44]], slate[1])
+        TK.STROKE(13 + lean, 6, 9 + lean, 11, slate[4])
+        TK.LETTERS(13 + INT(lean / 2), 18, IIF(k = 0, [".hhh.", "h...h", "h....", "h...h", ".hhh.", "..g..", ".g.g."], [".hhh.", "h...h", "....h", "h...h", ".hhh.", "..g..", ".g.g."]), inks)
+        TK.LETTERS(8 + lean, 9, ["45..", "344.", ".3.4"], g)
+        TK.STROKE(20 + lean, 32, 17 + lean, 38, slate[1])
+        TK.OUTLINE(0)
+        TK.LETTERS(4, 41, ["4..3..", ".4.3.4", ".34343"], g)
+        TK.LETTERS(20, 42, [".4.3.4", "343434"], g)
+        TK.SHADOW(18, 45, 13, 3)
+        TK.STAMP(["Whispering stone, left", "Whispering stone, right"][k], "xx")
+    NEXT k
+ENDSUB
+
+' ---- at the water ----
+
+FUNC Pads(phase, bloom AS BOOLEAN) AS ARRAY
+    TK.START(1, 1)
+    DIM dx AS INTEGER = [0, 1, 1, 0][phase]
+    TK.OVAL(6 + dx, 7, 5.5, 3.8, night[0])
+    TK.OVAL(6 + dx, 6, 5.4, 3.6, moss[3])
+    TK.OVAL(5 + dx, 5.2, 3.6, 1.9, moss[4])
+    TK.STROKE(6 + dx, 6, 10 + dx, 4, moss[1])
+    TK.OVAL(12 - dx, 12.6, 3.4, 2.2, night[0])
+    TK.OVAL(12 - dx, 12, 3.4, 2.1, moss[3])
+    IF bloom THEN TK.LETTERS(2 + dx, 1, ["..j..", "i.j.i", "hijih", ".ghg."], inks)
+    RETURN TK.TAKEN()
+ENDFUNC
+
+FUNC Reeds(phase, seed) AS ARRAY
+    TK.START(1, 2)
+    DIM k AS INTEGER
+    FOR k = 0 TO 7
+        DIM x AS INTEGER = 1 + k * 2
+        DIM tall AS INTEGER = 13 + INT(TK.GRAIN(k, seed, 3) * 13)
+        DIM lean AS DOUBLE = (TK.GRAIN(k, seed, 4) - 0.5) * 5 + [0, 0.8, 1.4, 0.8][phase]
+        TK.STROKE(x, 29, x + lean, 30 - tall, moss[3 + k MOD 2])
+        TK.STROKE(x + 1, 30, x + 1 + lean * 0.7, 33 - tall, moss[1 + k MOD 2])
+        IF k MOD 3 = seed MOD 3 THEN
+            TK.BAR(ROUND(x + lean), 28 - tall, 2, 6, bark[3])
+            TK.BAR(ROUND(x + lean), 28 - tall, 1, 6, bark[5])
+        ENDIF
+    NEXT k
+    TK.BAR(2, 30, 5, 1, glow[1])
+    TK.BAR(9, 31, 4, 1, glow[1])
+    RETURN TK.TAKEN()
+ENDFUNC
+
+' Small lights that drift under the surface.
+FUNC WaterSparks(phase) AS ARRAY
+    TK.START(1, 1)
+    DIM k AS INTEGER
+    FOR k = 0 TO 4
+        DIM t AS INTEGER = [1, 2, 3, 2][(phase + k) MOD 4]
+        TK.DOT(2 + (k * 7) MOD 13, 2 + (k * 5) MOD 12, glow[t])
+        IF t = 3 THEN TK.BAR(1 + (k * 7) MOD 13, 2 + (k * 5) MOD 12, 3, 1, glow[2])
+        IF t = 3 THEN TK.DOT(2 + (k * 7) MOD 13, 2 + (k * 5) MOD 12, glow[4])
+    NEXT k
+    RETURN TK.TAKEN()
+ENDFUNC
+
+FUNC SteppingStone(phase) AS ARRAY
+    TK.START(1, 1)
+    TK.OVAL(8, 9.5, 7.6, 6.2, night[0])
+    TK.OVAL(8, 9.5 + [0, 0.4, 0.8, 0.4][phase], 7.4, 5.6, glow[1])
+    TK.OVAL(8, 9, 6.6, 5.2, slate[0])
+    TK.BALL(8, 7.4, 6.6, 5, slate, 2, 4, 0.1)
+    TK.LETTERS(3, 7, [".44.", "4343"], TK.LEGEND(moss))
+    RETURN TK.TAKEN()
+ENDFUNC
+
+SUB AtTheWater()
+    DIM four AS ARRAY = IOTA(4, 0)
+    TK.GIVE([16, 16, TKWOOD.SURFACE(1, 0)])
+    TK.STAMP("Still water", ".", SELECT(LAMBDA p -> [16, 16, TKWOOD.SURFACE(1, p)], [1, 2, 3]), 2)
+    Moving("Lily pads", ".", SELECT(LAMBDA p -> Pads(p, FALSE), four), 1.5)
+    Moving("Moon lilies", ".", SELECT(LAMBDA p -> Pads(p, TRUE), four), 1.5)
+    Moving("Reeds", "..", SELECT(LAMBDA p -> Reeds(p, 1), four), 2)
+    Moving("Reeds, thin", "..", SELECT(LAMBDA p -> Reeds(p, 5), four), 2)
+    Moving("Lights in the water", ".", SELECT(LAMBDA p -> WaterSparks(p), four), 2)
+    Moving("Stepping stone", ".", SELECT(LAMBDA p -> SteppingStone(p), four), 2)
+ENDSUB
+
+' ---- made by hands ----
+
+SUB SignPost()
+    TK.START(3, 3)
+    TK.BEAM(23, 6, 24, 43, 4, bark, 3)
+    TK.SHAPE([[25, 8], [41, 7], [46, 11], [41, 16], [25, 16]], bark[4])
+    TK.STROKE(25, 8, 41, 7, bark[5])
+    TK.STROKE(25, 15, 41, 15, bark[2])
+    TK.SHAPE([[24, 18], [7, 19], [2, 23], [7, 28], [24, 27]], bark[4])
+    TK.STROKE(7, 19, 23, 18, bark[5])
+    TK.STROKE(7, 27, 23, 26, bark[2])
+    ' marks nobody can read any more
+    TK.LETTERS(28, 10, ["s.ss.s", ".s..s.", "s.s.s."], inks)
+    TK.LETTERS(9, 21, ["ss.s.s", "..s.s.", ".s.ss."], inks)
+    TK.LETTERS(21, 3, [".444.", "44345", "3.3.3"], TK.LEGEND(moss))
+    TK.LETTERS(34, 14, [".3.", "343", ".2."], TK.LEGEND(moss))
+    TK.OUTLINE(0)
+    TK.LETTERS(17, 41, ["4..3.4.3", ".43.43.4", ".2343432"], TK.LEGEND(moss))
+    TK.SHADOW(26, 44, 11, 2.6)
+    TK.STAMP("Signpost", ".x.")
+ENDSUB
+
+' The lantern: the only warm light, and so one to trust.
+SUB Lantern()
+    TK.START(2, 4)
+    TK.BEAM(10, 10, 10, 58, 3, bark, 3)
+    TK.BEAM(11, 9, 22, 7, 2, bark, 3)
+    TK.STROKE(12, 17, 18, 9, bark[2])
+    TK.BAR(20, 9, 1, 4, bark[4])
+    TK.BAR(17, 13, 8, 2, bark[4])
+    TK.BAR(16, 15, 10, 10, gold[1])
+    TK.BAR(17, 15, 8, 10, gold[2])
+    TK.BAR(18, 16, 6, 8, gold[3])
+    TK.BAR(19, 17, 3, 6, gold[4])
+    TK.BAR(20, 20, 2, 3, gold[5])
+    TK.BAR(16, 15, 1, 10, bark[3])
+    TK.BAR(25, 15, 1, 10, bark[1])
+    TK.BAR(16, 25, 10, 2, bark[3])
+    TK.BAR(18, 27, 6, 1, bark[2])
+    TK.LETTERS(10, 32, ["4.", "43", "34", "3.", "..", ".4", "43"], TK.LEGEND(moss))
+    TK.OUTLINE(0)
+    TK.LETTERS(4, 57, ["4..3..4.", ".43.43..", ".234342."], TK.LEGEND(moss))
+    TK.SHADOW(13, 59, 8, 2.4)
+ENDSUB
+
+EXPORT SUB THINGS()
+    Ferns
+    Brambles
+    SmallPlants
+    TK.PLACESTAMPS("Plants")
+    Stones
+    TK.PLACESTAMPS("Standing stones")
+    AtTheWater
+    TK.PLACESTAMPS("Dark water plants")
+    SignPost
+    Lantern
+    TK.STAMP("Lantern post", "x.")
+    TK.PLACESTAMPS("Signs and lanterns")
+ENDSUB

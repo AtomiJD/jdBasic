@@ -1,0 +1,7 @@
+' IMPORT helper of test_1786_return_map_read.jdb: a module FUNC AS STRING that
+' answers a map value.
+EXPORT MODULE TEST_1786_MOD
+
+EXPORT FUNC ModGive(src AS MAP) AS STRING
+    RETURN src{"k"}
+ENDFUNC

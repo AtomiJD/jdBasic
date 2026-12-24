@@ -142,8 +142,6 @@
   /* The box of the canvas is the scaled picture itself, computed in layout.js. */
   body:not(.fs) #canvas{width:var(--pic-w,auto) !important;height:var(--pic-h,auto) !important;
     max-width:none;max-height:none;flex:none;}
-  body:not(.fs) #gfx-overlay:fullscreen{width:100%;height:100%;}
-  #gfx-overlay:fullscreen .ebar{display:none;}
 
   body:not(.fs) .ebar button, .menubar button, #error-bar button{white-space:nowrap;}
   #error-bar{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;padding:6px 12px;background:#3a0f14;color:#ffd6d6;

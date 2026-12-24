@@ -1,0 +1,168 @@
+' The distance of a battle in Whisper Wood, 40 x 10 tiles: four depths of trees
+' in the haze, mushrooms that glow between them, and eyes that look on.
+OPTION "EXPLICIT"
+IMPORT TK
+EXPORT MODULE TKWOODFAR
+
+DIM moss AS ARRAY = TK.TONES("moss")
+DIM bark AS ARRAY = TK.TONES("bark")
+DIM night AS ARRAY = TK.TONES("night")
+DIM blue AS ARRAY = TK.TONES("blue")
+DIM violet AS ARRAY = TK.TONES("violet")
+DIM glow AS ARRAY = TK.TONES("glow")
+DIM fungus AS ARRAY = TK.TONES("fungus")
+DIM cream AS ARRAY = TK.TONES("cream")
+CONST PANO_W = 640
+CONST PANO_H = 160
+
+' Leaves as heaps of small balls, light from the upper left.
+SUB Leaves(cx, cy, rx, ry, dark, mid, light, salt)
+    DIM k AS INTEGER
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    DIM n AS INTEGER = INT(rx * ry / 26) + 8
+    TK.OVAL(cx, cy, rx * 0.86, ry * 0.8, dark)
+    FOR k = 0 TO n - 1
+        DIM a AS DOUBLE = TK.GRAIN(k, salt, 1) * 6.28318
+        DIM d AS DOUBLE = SQR(TK.GRAIN(k, salt, 2))
+        DIM bx AS DOUBLE = cx + COS(a) * rx * d * 0.84
+        DIM by AS DOUBLE = cy + SIN(a) * ry * d * 0.8
+        DIM r AS DOUBLE = 4 + TK.GRAIN(k, salt, 3) * 4
+        TK.OVAL(bx, by, r, r * 0.76, dark)
+        IF by < cy + ry * 0.35 THEN TK.OVAL(bx - 0.8, by - 1, r - 1.6, r * 0.76 - 1.6, mid)
+        IF by < cy - ry * 0.1 ANDALSO bx < cx + rx * 0.4 THEN
+            FOR x = 0 TO 2
+                TK.DOT(bx - r * 0.5 + x * 2, by - r * 0.4 + x MOD 2, light)
+            NEXT x
+        ENDIF
+    NEXT k
+ENDSUB
+
+SUB Trunk(x, top, foot, wide, dark, mid, light, salt)
+    DIM y AS INTEGER
+    FOR y = top TO foot
+        DIM spread AS DOUBLE = IIF(foot - y < 9, (9 - foot + y) * 0.5, 0)
+        DIM sway AS DOUBLE = 2.4 * SIN(y * 0.045 + salt)
+        TK.BAR(ROUND(x + sway - wide / 2 - spread), y, ROUND(wide + spread * 2), 1, mid)
+        TK.BAR(ROUND(x + sway + wide * 0.14), y, ROUND(wide * 0.36 + spread), 1, dark)
+        TK.BAR(ROUND(x + sway - wide / 2 - spread), y, 1, 1, light)
+        IF TK.GRAIN(INT(y / 7), salt, 4) > 0.55 THEN TK.DOT(x + sway - wide * 0.14, y, dark)
+    NEXT y
+ENDSUB
+
+SUB GlowingCap(x, foot, high, r, ramp)
+    TK.BAR(x - 1, foot - high, 3, high, cream[3])
+    TK.BAR(x + 1, foot - high, 1, high, violet[3])
+    DIM y AS INTEGER
+    FOR y = 0 TO r
+        DIM half AS INTEGER = ROUND(SQR(r * r - (r - y) ^ 2) * 1.5)
+        TK.BAR(x - half, foot - high - r + y, half * 2 + 1, 1, ramp[IIF(y < r * 0.4, 4, 3)])
+    NEXT y
+    TK.BAR(x - ROUND(r * 1.5), foot - high, ROUND(r * 3) + 1, 1, ramp[1])
+    TK.BAR(x - r, foot - high + 1, r * 2, 1, ramp[2])
+    TK.DOT(x - r * 0.6, foot - high - r * 0.5, ramp[5])
+    TK.DOT(x + r * 0.5, foot - high - r * 0.7, ramp[5])
+ENDSUB
+
+' Those who watch: a pair of eyes, each pair with a mood of its own.
+SUB Onlooker(x, y, kind)
+    DIM looks AS MAP = {"y": violet[5], "g": glow[4], "p": fungus[4], "n": night[0], "v": violet[3]}
+    TK.LETTERS(x, y, [["yy..yy", "yn..yn", "yy..yy"], ["g...g", "g...g"], ["yyy.yyy", "nyy.nyy"], ["p..p"], ["vv...vv", ".yn.yn.", ".yy.yy."], ["yy.yy.", "ny.ny."]][kind MOD 6], looks)
+ENDSUB
+
+EXPORT SUB CLEARING()
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    DIM k AS INTEGER
+    TK.START(40, 10)
+    ' the sky between the trees, lighter where the moon stands behind the haze
+    FOR y = 0 TO PANO_H - 1
+        FOR x = 0 TO PANO_W - 1
+            DIM d AS DOUBLE = SQR(((x - 352) / 2.2) ^ 2 + (y - 40) ^ 2) + (x * 7 + y * 5) MOD 9
+            TK.DOT(x, y, IIF(d < 34, blue[3], IIF(d < 66, blue[2], IIF(d < 112, blue[1], night[2]))))
+        NEXT x
+    NEXT y
+    TK.OVAL(352, 38, 21, 21, violet[4])
+    TK.OVAL(351, 37, 19, 19, violet[5])
+    TK.OVAL(345, 31, 4, 3, violet[4])
+    TK.OVAL(358, 42, 5, 4, violet[4])
+    TK.OVAL(347, 45, 3, 2, violet[4])
+    ' first depth: thin trunks in the haze
+    FOR k = 0 TO 26
+        x = k * 25 - 6 + INT(TK.GRAIN(k, 1, 1) * 14)
+        Trunk(x, 0, 134, 4 + k MOD 3, blue[1], blue[1], blue[2], k)
+    NEXT k
+    FOR k = 0 TO 17
+        Leaves(k * 38 + INT(TK.GRAIN(k, 2, 2) * 12), 6 + (k * 7) MOD 13, 27, 17, blue[1], blue[1], blue[2], k + 60)
+    NEXT k
+    TK.BAR(0, 128, PANO_W, 32, blue[1])
+    ' second depth
+    FOR k = 0 TO 12
+        x = [14, 66, 112, 168, 214, 262, 304, 404, 446, 498, 548, 590, 630][k]
+        Trunk(x, 0, 142, 9 + k MOD 4, night[1], night[2], blue[1], k + 5)
+    NEXT k
+    FOR k = 0 TO 15
+        x = k * 43 + INT(TK.GRAIN(k, 3, 3) * 14)
+        IF x < 306 ORELSE x > 398 THEN Leaves(x, 9 + (k * 5) MOD 11, 31, 21, moss[0], moss[1], blue[2], k + 90)
+    NEXT k
+    FOR x = 0 TO PANO_W - 1
+        y = 135 + ROUND(3 * SIN(x * 0.031) + 2 * SIN(x * 0.083))
+        TK.BAR(x, y, 1, PANO_H - y, moss[0])
+        IF x MOD 3 = 0 THEN TK.BAR(x, y - 2, 1, 3, moss[1])
+    NEXT x
+    GlowingCap(140, 139, 13, 7, glow)
+    GlowingCap(152, 141, 7, 4, glow)
+    GlowingCap(424, 140, 15, 8, fungus)
+    GlowingCap(437, 142, 8, 5, fungus)
+    GlowingCap(284, 139, 8, 5, fungus)
+    GlowingCap(522, 141, 11, 6, glow)
+    FOR k = 0 TO 10
+        Onlooker([32, 86, 186, 238, 282, 330, 380, 470, 518, 568, 612][k], [104, 88, 112, 96, 116, 118, 108, 98, 84, 110, 94][k], k)
+    NEXT k
+    ' third depth: elders with faces of knots
+    FOR k = 0 TO 6
+        x = [40, 122, 236, 418, 472, 562, 622][k]
+        Trunk(x, 0, 151, 17 + (k * 3) MOD 6, bark[0], bark[1], bark[3], k + 21)
+    NEXT k
+    TK.LETTERS(116, 66, ["nn....nn", ".nn..nn.", "........", "...nn...", ".nnnnnn.", ".n.nn.n."], {"n": night[0]})
+    TK.LETTERS(556, 72, [".nn..nn.", "nnn..nnn", "........", "..nnnn..", ".nnnnnn.", "..nnnn.."], {"n": night[0]})
+    TK.LETTERS(558, 73, ["y....y"], {"y": violet[5]})
+    FOR k = 0 TO 13
+        x = [0, 34, 70, 112, 150, 206, 246, 278, 424, 462, 502, 548, 590, 634][k]
+        Leaves(x, 6 + (k * 7) MOD 12, 30, 19, moss[1], moss[2], moss[3], k + 130)
+    NEXT k
+    ' beards of lichen that hang from the crowns
+    FOR k = 0 TO 30
+        x = INT(TK.GRAIN(k, 5, 5) * PANO_W)
+        IF x < 290 ORELSE x > 412 THEN TK.BAR(x, 20 + (k * 5) MOD 9, 1, 8 + (k * 7) MOD 11, moss[IIF(k MOD 2 = 0, 2, 3)])
+    NEXT k
+    ' strings of light between two elders
+    FOR k = 0 TO 27
+        TK.DOT(124 + k * 4, 46 + ROUND(11 * SIN(k / 27 * 3.14159)), bark[4])
+        IF k MOD 5 = 2 THEN TK.LETTERS(123 + k * 4, 47 + ROUND(11 * SIN(k / 27 * 3.14159)), [".u.", "ghg", ".g."], {"u": bark[5], "g": glow[2], "h": glow[5]})
+    NEXT k
+    ' fourth depth: bushes, ferns and stones at the edge of the clearing
+    FOR k = 0 TO 27
+        x = k * 24 + INT(TK.GRAIN(k, 7, 7) * 12)
+        Leaves(x, 151 - (k * 5) MOD 6, 17 + (k * 3) MOD 6, 10, moss[1], IIF(k MOD 6 = 4, violet[1], moss[2]), IIF(k MOD 6 = 4, violet[3], moss[4]), k + 170)
+    NEXT k
+    FOR k = 0 TO 5
+        Onlooker([54, 172, 300, 398, 498, 594][k], [148, 146, 149, 148, 145, 148][k], k + 2)
+    NEXT k
+    GlowingCap(92, 157, 9, 5, fungus)
+    GlowingCap(262, 157, 8, 5, glow)
+    GlowingCap(386, 157, 6, 4, glow)
+    GlowingCap(540, 157, 9, 5, fungus)
+    FOR k = 0 TO 11
+        DIM fx AS INTEGER = 20 + k * 54
+        TK.STROKE(fx, 158, fx - 8, 147, moss[4])
+        TK.STROKE(fx, 158, fx - 4, 143, moss[3])
+        TK.STROKE(fx, 158, fx + 1, 142, moss[4])
+        TK.STROKE(fx, 158, fx + 6, 145, moss[3])
+        TK.STROKE(fx, 158, fx + 10, 149, moss[4])
+    NEXT k
+    FOR x = 0 TO PANO_W - 1
+        y = 156 + (x * 5) MOD 3
+        TK.BAR(x, y, 1, PANO_H - y, moss[1])
+    NEXT x
+ENDSUB

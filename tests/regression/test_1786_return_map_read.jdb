@@ -1,0 +1,214 @@
+' A FUNC AS STRING that answers a value it reads out of a map or an array
+' cell hands the caller a text of its own, and the caller lets go of it: a
+' text, an absent key (the empty text), a number, a nested map, a key in a
+' parameter, a JSON map declared AS MAP or held in a VARIANT, a number and a
+' text cell of an array, a text cell of an array of texts, a map read in one
+' arm or through FINALLY, as a FUNC, a TYPE method and a module FUNC. The map
+' and the array keep their values. The caller stores the answer in a STRING,
+' a STRING local of a SUB or a map, passes it to a builtin or a FUNC,
+' compares it, joins it and calls the FUNC as a statement. Each shape runs
+' 3 x 20000 times and the heap stays flat (not checked under JDB_RC_POISON,
+' which keeps what it frees).
+OPTION "EXPLICIT"
+IMPORT TEST_1786_MOD
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+DIM g_finally AS INTEGER = 0
+
+TYPE Shelf
+    items AS MAP
+    FUNC Lookup(k AS STRING) AS STRING
+        RETURN THIS.items{k}
+    ENDFUNC
+ENDTYPE
+
+FUNC GiveText(src AS MAP) AS STRING
+    RETURN src{"t"}
+ENDFUNC
+
+FUNC GiveAbsent(src AS MAP) AS STRING
+    RETURN src{"nope"}
+ENDFUNC
+
+FUNC GiveNumber(src AS MAP) AS STRING
+    RETURN src{"n"}
+ENDFUNC
+
+FUNC GiveNested(src AS MAP) AS STRING
+    RETURN src{"in"}{"t"}
+ENDFUNC
+
+FUNC GiveKey(src AS MAP, k AS STRING) AS STRING
+    RETURN src{k}
+ENDFUNC
+
+FUNC GiveAny(src AS VARIANT, k AS STRING) AS STRING
+    RETURN src{k}
+ENDFUNC
+
+FUNC GiveCell(a AS ARRAY, i AS INTEGER) AS STRING
+    RETURN a[i]
+ENDFUNC
+
+FUNC GiveArm(src AS MAP, k AS INTEGER) AS STRING
+    IF k > 0 THEN
+        RETURN src{"t"}
+    ELSE
+        RETURN "arm" + STR$(k)
+    ENDIF
+ENDFUNC
+
+FUNC GiveFinally(src AS MAP) AS STRING
+    TRY
+        RETURN src{"t"}
+    FINALLY
+        g_finally = g_finally + 1
+    ENDTRY
+ENDFUNC
+
+FUNC Measure(s AS STRING) AS INTEGER
+    RETURN LEN(s)
+ENDFUNC
+
+DIM big AS STRING = SPACE$(2000)
+DIM bag AS MAP = {"t": big, "n": 42, "in": {"t": "deep"}}
+DIM parsed AS MAP = JSON.PARSE("{" + CHR$(34) + "t" + CHR$(34) + ": " + CHR$(34) + "json" + CHR$(34) + "}")
+DIM loose_json AS VARIANT = JSON.PARSE("{" + CHR$(34) + "t" + CHR$(34) + ": " + CHR$(34) + "free" + CHR$(34) + ", " + CHR$(34) + "n" + CHR$(34) + ": 7}")
+DIM mixed AS ARRAY = [1.5, "cell"]
+DIM texts AS ARRAY = ["t0", "t1"]
+DIM pantry AS Shelf
+pantry.items = {"a": "apple"}
+
+' ---- the answers read right ----
+
+Check(GiveText(bag) = big, "a text")
+Check(GiveAbsent(bag) = "", "an absent key")
+Check("" + GiveNumber(bag) = "42", "a number")
+Check(GiveNested(bag) = "deep", "a nested map")
+Check(GiveKey(bag, "t") = big ANDALSO GiveKey(bag, "x") = "", "a key in a parameter")
+Check(GiveKey(parsed, "t") = "json", "a JSON map")
+Check(GiveAny(loose_json, "t") = "free" ANDALSO "" + GiveAny(loose_json, "n") = "7" ANDALSO GiveAny(loose_json, "x") = "", "a JSON value not declared AS MAP")
+Check(GiveAny(bag, "t") = big, "a map in a VARIANT parameter")
+Check("" + GiveCell(mixed, 0) = "1.5" ANDALSO GiveCell(mixed, 1) = "cell", "a number and a text cell")
+Check(GiveCell(texts, 1) = "t1", "a cell of an array of texts")
+Check(GiveArm(bag, 1) = big ANDALSO GiveArm(bag, 0) = "arm0", "a map read in one arm")
+g_finally = 0
+Check(GiveFinally(bag) = big ANDALSO g_finally = 1, "a map read through FINALLY")
+Check(pantry.Lookup("a") = "apple" ANDALSO pantry.Lookup("b") = "", "a method")
+Check(TEST_1786_MOD.ModGive({"k": "mod"}) = "mod", "a module FUNC")
+Check(bag{"t"} = big ANDALSO bag{"n"} = 42 ANDALSO bag{"in"}{"t"} = "deep", "the map keeps its values")
+Check(mixed[1] = "cell" ANDALSO texts[0] = "t0" ANDALSO pantry.items{"a"} = "apple", "the arrays and the member keep theirs")
+
+' ---- heap stays flat ----
+
+DIM heap_marks AS ARRAY = []
+DIM round_no AS INTEGER = 0
+DIM i AS INTEGER = 0
+DIM seen AS INTEGER = 0
+DIM answer AS STRING = ""
+DIM kept AS MAP = {}
+DIM modbag AS MAP = {"k": "mod"}
+DIM poison AS BOOLEAN = GETENV$("JDB_RC_POISON") <> ""
+
+SUB HeapCheck(label AS STRING)
+    DIM grew AS INTEGER = heap_marks[2] - heap_marks[0]
+    IF poison THEN grew = 0
+    Check(grew < 20000, label + ": heap grew " + STR$(grew))
+ENDSUB
+
+heap_marks = []
+seen = 0
+FOR round_no = 1 TO 3
+    FOR i = 1 TO 20000
+        answer = GiveText(bag)
+        IF LEN(answer) = 2000 THEN seen = seen + 1
+        answer = GiveAbsent(bag)
+        answer = GiveNumber(bag)
+        answer = GiveNested(bag)
+        answer = GiveKey(bag, "t")
+        answer = GiveKey(parsed, "t")
+        answer = GiveCell(mixed, i MOD 2)
+        answer = GiveCell(texts, 0)
+        answer = GiveArm(bag, i MOD 2)
+        answer = GiveFinally(bag)
+        answer = GiveAny(loose_json, "t")
+        answer = GiveAny(loose_json, "n")
+        answer = GiveAny(bag, "t")
+    NEXT i
+    heap_marks = APPEND(heap_marks, SYS.HEAP())
+NEXT round_no
+Check(seen = 60000 ANDALSO LEN(answer) = 2000, "into a STRING read right: " + STR$(seen))
+HeapCheck("into a STRING")
+
+heap_marks = []
+seen = 0
+FOR round_no = 1 TO 3
+    FOR i = 1 TO 20000
+        seen = seen + LEN(GiveText(bag)) + Measure(GiveNested(bag)) + LEN(GiveCell(mixed, 1))
+        IF GiveNested(bag) = "deep" THEN seen = seen + 1
+        IF GiveAbsent(bag) <> "" THEN seen = seen - 1000
+        answer = "<" + GiveKey(parsed, "t") + ">"
+        answer = GiveCell(texts, 1) + GiveCell(mixed, 1)
+    NEXT i
+    heap_marks = APPEND(heap_marks, SYS.HEAP())
+NEXT round_no
+Check(seen = 60000 * 2009 ANDALSO answer = "t1cell", "passed on, compared and joined read right: " + STR$(seen))
+HeapCheck("passed on, compared and joined")
+
+heap_marks = []
+FOR round_no = 1 TO 3
+    FOR i = 1 TO 20000
+        kept{"a"} = GiveText(bag)
+        kept{"b"} = GiveNumber(bag)
+        GiveText(bag)
+        GiveCell(mixed, 0)
+    NEXT i
+    heap_marks = APPEND(heap_marks, SYS.HEAP())
+NEXT round_no
+Check(kept{"a"} = big ANDALSO "" + kept{"b"} = "42", "into a map read right")
+HeapCheck("into a map and called as statements")
+
+heap_marks = []
+FOR round_no = 1 TO 3
+    FOR i = 1 TO 20000
+        answer = pantry.Lookup("a")
+        answer = pantry.Lookup("b")
+        answer = TEST_1786_MOD.ModGive(modbag)
+    NEXT i
+    heap_marks = APPEND(heap_marks, SYS.HEAP())
+NEXT round_no
+Check(answer = "mod" ANDALSO pantry.items{"a"} = "apple", "a method and a module FUNC read right")
+HeapCheck("a method and a module FUNC")
+
+SUB LocalRound()
+    DIM inner AS STRING = ""
+    DIM j AS INTEGER = 0
+    FOR j = 1 TO 20000
+        inner = GiveText(bag)
+        inner = GiveNumber(bag)
+        inner = GiveCell(mixed, j MOD 2)
+        inner = GiveAny(loose_json, "t")
+    NEXT j
+    IF inner <> "free" THEN failed = failed + 1
+ENDSUB
+
+heap_marks = []
+FOR round_no = 1 TO 3
+    LocalRound()
+    heap_marks = APPEND(heap_marks, SYS.HEAP())
+NEXT round_no
+HeapCheck("into a STRING local of a SUB")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

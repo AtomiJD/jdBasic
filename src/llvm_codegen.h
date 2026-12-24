@@ -186,6 +186,9 @@ public:
     // The initializer of a DIM declared AS INTEGER, LONG or INT64 while it is
     // compiled: a map field read there keeps a whole number's 64 bits.
     const Expr* m_whole_dim_expr = nullptr;
+    // A key read whose NONE is refused, with the kind word of the slot it goes to.
+    const Expr* m_none_refused_expr = nullptr;
+    const char* m_none_refused_word = nullptr;
     // The leaf hint the expression around a call had: its arguments are read
     // without one, a method's owner with this.
     int m_call_leaf_tag = -1;
@@ -952,7 +955,10 @@ private:
     std::unordered_set<std::string> loop_global_warned;
     int each_global_counter = 0;
     int destruct_src_counter = 0;
-    bool body_lets_escape(const std::vector<StmtPtr>& body, const std::string& p);
+    // With answer set, only that expression is judged (a LAMBDA body), and a
+    // bare p as the whole answer escapes.
+    bool body_lets_escape(const std::vector<StmtPtr>& body, const std::string& p,
+                          const Expr* answer = nullptr);
     // FOR EACH loops after which the keys or characters walked can go.
     std::unordered_set<const Stmt*> foreach_release;
     void scan_foreach_release(const std::vector<StmtPtr>& program);
@@ -1061,6 +1067,23 @@ private:
     // Top-level names DIMmed AS a number, known before any FUNC or SUB that
     // writes them is compiled.
     std::unordered_set<std::string> declared_number_globals;
+    // Top-level names DIMmed AS a number kind or BOOLEAN, with that kind:
+    // NONE stored into one is refused.
+    std::unordered_map<std::string, VarType> number_slot_globals;
+    // The kind word of the variable an assignment writes when it is declared
+    // AS a number kind or BOOLEAN, else nullptr.
+    const char* declared_number_word(const std::string& name);
+    // An i1 that holds when the value's tag says NONE (its runtime tag, or
+    // the kind a VM value reports); nullptr when its static tag says another kind.
+    LLVMValueRef tag_says_none(const TypedValue& v);
+    // Raises before the store when the value is NONE by its tag, and for a
+    // whole-number kind when it is a floating-point number outside 64 bits.
+    void refuse_none_number(const TypedValue& v, const char* word);
+    // Raises "Integer overflow" when v is a floating-point number (by its
+    // static or runtime tag) outside the 64-bit signed range.
+    void refuse_int_overflow(const TypedValue& v);
+    // Raises when none (an i1 or a nonzero integer) holds.
+    void refuse_none_if(LLVMValueRef none, const char* word);
     // Variables declared AS ARRAY or AS MAP without a user type, with that
     // kind: a VM value stored into one becomes a native container. Globals
     // come from the pre-pass, locals of the body being compiled from their DIM.
@@ -1353,6 +1376,10 @@ private:
     // packed the way the bridge takes them.
     TypedValue emit_named_call(LLVMValueRef name_ptr, const Expr& expr);
     TypedValue codegen_expr(const Expr& expr);
+    // An expression whose value the caller has already generated: the next
+    // codegen_expr of it answers that value once instead of running it again.
+    const Expr* m_evaluated_expr = nullptr;
+    TypedValue m_evaluated_tv{};
     TypedValue codegen_binary(const Expr& expr);
     TypedValue codegen_unary(const Expr& expr);
     TypedValue codegen_call(const Expr& expr);
@@ -1367,6 +1394,12 @@ private:
     // and branch to the top-of-stack catch block (or abort if none).
     // Caller positions the builder in the normal-path block afterwards.
     void emit_div_zero_check(TypedValue rhs);
+    // When the i1 overflowed is set: record "Integer overflow" and raise
+    // like a division by zero. The raise block is weighted as never taken.
+    void emit_int_overflow_raise(LLVMValueRef overflowed);
+    // INTEGER + - * through llvm.s{add,sub,mul}.with.overflow, raising on
+    // a result outside 64 bits; two constants that fit fold to a constant.
+    LLVMValueRef emit_checked_int_arith(int op, LLVMValueRef lhs, LLVMValueRef rhs);
     // Reading into a runtime-tagged base that is absent: an optional step
     // yields absent, a plain one raises the interpreter's error. The getter
     // runs only when the base is there.
@@ -1497,6 +1530,21 @@ struct ScopedLeafTag {
     ~ScopedLeafTag() { gen->m_want_leaf_tag = saved; }
     ScopedLeafTag(const ScopedLeafTag&) = delete;
     ScopedLeafTag& operator=(const ScopedLeafTag&) = delete;
+};
+
+// The key read whose NONE is refused, set for one scope, restored when it ends.
+struct ScopedNoneRefused {
+    LLVMCodegen* gen;
+    const Expr* saved_expr;
+    const char* saved_word;
+    ScopedNoneRefused(LLVMCodegen* g, const Expr* e, const char* w)
+        : gen(g), saved_expr(g->m_none_refused_expr), saved_word(g->m_none_refused_word) {
+        gen->m_none_refused_expr = e;
+        gen->m_none_refused_word = w;
+    }
+    ~ScopedNoneRefused() { gen->m_none_refused_expr = saved_expr; gen->m_none_refused_word = saved_word; }
+    ScopedNoneRefused(const ScopedNoneRefused&) = delete;
+    ScopedNoneRefused& operator=(const ScopedNoneRefused&) = delete;
 };
 
 // A bool hint member set for one scope, restored when it ends.

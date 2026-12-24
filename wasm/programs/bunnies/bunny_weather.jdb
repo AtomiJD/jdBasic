@@ -1,0 +1,348 @@
+' The weather: rain with splashes and puddles, mist, one wind for everything,
+' lightning and the rainbow after rain. data_weather.json says what a kind of
+' weather is and which one a climate has at which hour.
+OPTION "EXPLICIT"
+IMPORT BUNNY_CORE
+IMPORT BUNNY_RULES
+IMPORT BUNNY_SOUND
+EXPORT MODULE BUNNY_WEATHER
+
+DIM A = {}                       ' data_weather.json
+DIM climate$ = ""
+DIM levels = {"wind": 0, "rain": 0, "mist": 0, "dark": 0, "leaves": 0}
+DIM called$ = ""                 ' weather that was called, and until when
+DIM called_ms = 0
+DIM wet = 0                      ' how wet the ground is, 0 to 1
+DIM gust_now = 0
+DIM puddles = []                 ' [x, y, form, turn]
+DIM bow_ms = -999999
+DIM flash_ms = -9999
+DIM next_flash = 0
+DIM thunder_ms = 0
+DIM puddle_img = []
+DIM bow_img = -1
+DIM mist_img = -1
+DIM mist_color$ = ""             ' a climate can have mist of its own colour
+DIM mist_made$ = ""
+DIM drops = NONE
+DIM banks = NONE
+
+EXPORT DIM DRIFT = 0             ' how far the wind has carried things, in pixels
+
+EXPORT SUB SETWEATHER(content)
+    A = content
+    DIM n = A{"rain"}{"drops"}
+    drops = [SELECT(LAMBDA q -> RND(), IOTA(n)), SELECT(LAMBDA q -> RND(), IOTA(n))]
+    n = A{"mist"}{"banks"}
+    banks = [SELECT(LAMBDA q -> RND(), IOTA(n)), SELECT(LAMBDA q -> RND(), IOTA(n))]
+ENDSUB
+
+EXPORT FUNC LEVEL(name$)
+    RETURN levels{name$} ?? 0
+ENDFUNC
+
+EXPORT FUNC WETNESS()
+    RETURN wet
+ENDFUNC
+
+' The wind of this moment in pixels a second.
+EXPORT FUNC WINDNOW()
+    DIM w = A{"wind"}
+    RETURN w{"calm"} + (w{"strong"} - w{"calm"}) * levels{"wind"} * (1 + gust_now * w{"gust"})
+ENDFUNC
+
+EXPORT FUNC KINDNOW$()
+    IF BUNNY_CORE.NOW_MS < called_ms THEN RETURN called$
+    IF climate$ = "" THEN RETURN "clear"
+    DIM plan = A{"climates"}{climate$}{"plan"}
+    DIM slot = INT((BUNNY_RULES.S{"day"} * 1440 + BUNNY_RULES.S{"clock"}) / A{"minutes"})
+    RETURN plan[slot MOD LEN(plan)]
+ENDFUNC
+
+' Calls a kind of weather for some seconds, whatever the plan says.
+EXPORT SUB CALLWEATHER(kind$, seconds)
+    called$ = kind$
+    called_ms = BUNNY_CORE.NOW_MS + seconds * 1000
+ENDSUB
+
+' Mist that comes with the hour: a list of [hour, level].
+FUNC MistOfHour(hour_now)
+    DIM list = A{"climates"}{climate$}{"mist"} ?? []
+    DIM k = 0
+    FOR k = 1 TO LEN(list) - 1
+        IF hour_now >= list[k - 1][0] ANDALSO hour_now <= list[k][0] THEN RETURN LERP(list[k - 1][1], list[k][1], (hour_now - list[k - 1][0]) / (list[k][0] - list[k - 1][0]))
+    NEXT k
+    RETURN 0
+ENDFUNC
+
+FUNC Goals()
+    DIM kind = A{"kinds"}{KINDNOW$()}
+    DIM out = {}
+    DIM id$ = ""
+    FOR EACH id$ IN MAP.KEYS(levels)
+        out{id$} = IIF(climate$ = "", 0, kind{id$} ?? 0)
+    NEXT id$
+    ' A called storm sweeps the mist away.
+    IF climate$ <> "" ANDALSO out{"wind"} < 0.8 THEN out{"mist"} = MAX([out{"mist"}, MistOfHour(BUNNY_RULES.HOURNOW())])
+    RETURN out
+ENDFUNC
+
+' A new map: which climate it has and where puddles can lie.
+EXPORT SUB OPENWEATHER(name$, spots)
+    climate$ = name$
+    mist_color$ = A{"mist"}{"color"}
+    IF climate$ <> "" THEN mist_color$ = A{"climates"}{climate$}{"mist_color"} ?? mist_color$
+    puddles = []
+    DIM one = NONE
+    FOR EACH one IN spots
+        DIM h = Hash(one[0], one[1])
+        IF h < A{"puddles"}{"share"} THEN PUSH(puddles, [one[0], one[1], INT(h * 3000) MOD 3, one[0] * 7 + one[1] * 13])
+    NEXT one
+    DIM id$ = ""
+    DIM goals_now = Goals()
+    FOR EACH id$ IN MAP.KEYS(levels)
+        levels{id$} = goals_now{id$}
+    NEXT id$
+    wet = MAX([IIF(name$ = "", 0, wet), MIN([1, levels{"rain"} * 1.5])])
+ENDSUB
+
+FUNC Hash(px, py)
+    DIM v = SIN(px * 12.9898 + py * 78.233) * 43758.5453
+    RETURN v - FLOOR(v)
+ENDFUNC
+
+EXPORT SUB PASSWEATHER()
+    DIM spent = BUNNY_CORE.SPENT
+    DIM now = BUNNY_CORE.NOW_MS
+    DIM goals_now = Goals()
+    DIM id$ = ""
+    DIM rain_before = levels{"rain"}
+    FOR EACH id$ IN MAP.KEYS(levels)
+        DIM way = goals_now{id$} - levels{id$}
+        levels{id$} = levels{id$} + SGN(way) * MIN([ABS(way), spent / A{"ease"}])
+    NEXT id$
+    gust_now = MAX([-0.4, SIN(now / 2300) * SIN(now / 3700) + 0.3 * SIN(now / 610)])
+    DRIFT = DRIFT + WINDNOW() * spent
+    IF levels{"rain"} > 0.05 THEN
+        wet = MIN([1, wet + spent * levels{"rain"} / 12])
+    ELSE
+        wet = MAX([0, wet - spent / A{"dry"}])
+    ENDIF
+    IF rain_before > 0.3 ANDALSO levels{"rain"} <= 0.3 ANDALSO NOT BUNNY_RULES.ISNIGHT() ANDALSO climate$ <> "" THEN
+        IF A{"climates"}{climate$}{"rainbow"} ?? FALSE THEN bow_ms = now
+    ENDIF
+    DIM flashes = A{"kinds"}{KINDNOW$()}{"flash"} ?? NONE
+    IF NOT ISNONE(flashes) ANDALSO climate$ <> "" ANDALSO levels{"dark"} > 0.6 THEN
+        IF now > next_flash THEN
+            IF next_flash > 0 THEN
+                flash_ms = now
+                thunder_ms = now + 300 + RND() * 1200
+            ENDIF
+            next_flash = now + LERP(flashes[0], flashes[1], RND()) * 1000
+        ENDIF
+    ENDIF
+    IF thunder_ms > 0 ANDALSO now > thunder_ms THEN
+        thunder_ms = 0
+        BUNNY_SOUND.SFX("thunder", 0.3 + RND() * 0.4, 0.9)
+    ENDIF
+ENDSUB
+
+' The sounds of the weather: [[id, loudness], ...].
+EXPORT FUNC HEARD()
+    DIM out = []
+    DIM one = NONE
+    IF climate$ = "" THEN RETURN out
+    FOR EACH one IN A{"kinds"}{KINDNOW$()}{"ambient"} ?? []
+        PUSH(out, [one[0], one[1] * CLAMP(levels{"dark"} * 1.4, 0, 1)])
+    NEXT one
+    RETURN out
+ENDFUNC
+
+FUNC Wrapped(v, size)
+    RETURN v - FLOOR(v / size) * size
+ENDFUNC
+
+SUB Ink(c, strength)
+    DRAWCOLOR c[0], c[1], c[2], CLAMP(INT(strength), 0, 255)
+ENDSUB
+
+SUB InkOff()
+    GFX.BLEND "NONE"
+    DRAWCOLOR 255, 255, 255, 255
+ENDSUB
+
+SUB MakePuddles()
+    DIM k = 0
+    DIM c = BUNNY_CORE.RGB(A{"puddles"}{"color"})
+    DIM rim = BUNNY_CORE.RGB(A{"puddles"}{"rim"})
+    FOR k = 0 TO 2
+        DIM img = GFX.NEWTARGET(32, 16, FALSE)
+        GFX.TARGET img, TRUE
+        ELLIPSE 15, 8, 12 - k, 5, TRUE, rim[0], rim[1], rim[2]
+        ELLIPSE 9 + k * 6, 6 + k, 7, 4, TRUE, rim[0], rim[1], rim[2]
+        ELLIPSE 15, 9, 12 - k, 5, TRUE, c[0], c[1], c[2]
+        ELLIPSE 9 + k * 6, 7 + k, 7, 4, TRUE, c[0], c[1], c[2]
+        LINE 10 + k, 7, 14 + k, 7, 226, 238, 255
+        LINE 17 + k, 10, 19 + k, 10, 200, 220, 250
+        PUSH(puddle_img, img)
+    NEXT k
+    GFX.TARGET BUNNY_CORE.VIEWIMAGE()
+ENDSUB
+
+' What lies on the ground, under the figures: puddles, rings and splashes.
+EXPORT SUB DRAWWET(cam_x, cam_y)
+    DIM p = NONE
+    DIM now = BUNNY_CORE.NOW_MS
+    IF climate$ = "" THEN EXITSUB
+    IF LEN(puddle_img) = 0 THEN MakePuddles
+    IF wet > 0.03 THEN
+        FOR EACH p IN puddles
+            DIM x = p[0] - cam_x
+            DIM y = p[1] - cam_y
+            IF x > -20 ANDALSO y > -10 ANDALSO x < 660 ANDALSO y < 370 THEN
+                DIM s = 0.45 + 0.55 * wet
+                GFX.DRAWQUAD(puddle_img[p[2]], [x - 16 * s, x + 16 * s, x + 16 * s, x - 16 * s], [y - 8 * s, y - 8 * s, y + 8 * s, y + 8 * s], INT(A{"puddles"}{"strength"} * MIN([1, wet * 2])), "BLEND", 1)
+                IF levels{"rain"} > 0.1 THEN
+                    DIM ring = ((now + p[3] * 37) MOD 900) / 900
+                    GFX.BLEND "BLEND"
+                    Ink([226, 238, 255], 150 * (1 - ring))
+                    ELLIPSE x + (p[3] MOD 9) - 4, y, 1 + ring * 6, 1 + ring * 3, FALSE
+                    InkOff
+                ENDIF
+            ENDIF
+        NEXT p
+    ENDIF
+    DIM n = INT(A{"rain"}{"splashes"} * levels{"rain"} * BUNNY_CORE.EASE)
+    IF n < 1 THEN EXITSUB
+    ' Every splash lives for a moment at a place of its own on the ground.
+    DIM ids = IOTA(n)
+    DIM age = now / 260 + ids * 0.37
+    DIM life = FLOOR(age)
+    DIM hx = SIN(ids * 12.9898 + life * 78.233) * 43758.5453
+    DIM hy = SIN(ids * 39.346 + life * 11.135) * 24634.6345
+    DIM xs = INT(Wrapped((hx - FLOOR(hx)) * 640 - cam_x, 640))
+    DIM ys = INT(Wrapped((hy - FLOOR(hy)) * 360 - cam_y, 360))
+    DIM part = INT((age - life) * 3)
+    GFX.BLEND "BLEND"
+    Ink(BUNNY_CORE.RGB(A{"rain"}{"color"}), 170)
+    PSET STACK(1, xs - part, ys - part)
+    PSET STACK(1, xs + part, ys - part)
+    PSET STACK(1, xs, ys)
+    InkOff
+ENDSUB
+
+' How bright a flash still is, 0 to 1.
+EXPORT FUNC FLASHNOW()
+    DIM t = BUNNY_CORE.NOW_MS - flash_ms
+    IF t > 420 ORELSE BUNNY_CORE.CALM THEN RETURN 0
+    IF t > 90 ANDALSO t < 150 THEN RETURN 0.15
+    RETURN 1 - t / 420
+ENDFUNC
+
+' A soft bank of mist: clear at the rim, a little thicker towards the middle.
+SUB MakeMist()
+    DIM k = 0
+    DIM c = BUNNY_CORE.RGB(mist_color$)
+    IF mist_img >= 0 THEN GFX.FREEIMAGE(mist_img)
+    mist_made$ = mist_color$
+    mist_img = GFX.NEWTARGET(256, 96, TRUE)
+    GFX.TARGET mist_img, TRUE
+    GFX.BLEND "NONE"
+    FOR k = 30 TO 1 STEP -1
+        DIM thick = (1 - k / 30) ^ 1.3
+        DRAWCOLOR c[0], c[1], c[2], INT(220 * thick)
+        ELLIPSE 100, 52, k * 3.3, k * 1.4, TRUE
+    NEXT k
+    DRAWCOLOR 255, 255, 255, 255
+    GFX.TARGET BUNNY_CORE.VIEWIMAGE()
+ENDSUB
+
+' What is in the air, over the figures and under the light of lamps.
+EXPORT SUB DRAWWEATHER(cam_x, cam_y)
+    DIM now = BUNNY_CORE.NOW_MS
+    DIM k = 0
+    IF climate$ = "" THEN EXITSUB
+    DIM dark = levels{"dark"} * A{"dark"}[3]
+    IF dark > 1 THEN BUNNY_CORE.GLASS(0, 0, 640, 360, A{"dark"}, dark)
+    DIM mist = levels{"mist"}
+    IF mist > 0.02 THEN
+        DIM z = A{"mist"}
+        IF mist_made$ <> mist_color$ THEN MakeMist
+        BUNNY_CORE.GLASS(0, 0, 640, 360, BUNNY_CORE.RGB(mist_color$), z{"veil"} * mist)
+        FOR k = 0 TO INT(z{"banks"} * BUNNY_CORE.EASE) - 1
+            DIM near = 0.8 + 0.4 * (k MOD 3)
+            DIM bx = Wrapped(banks[0][k] * 1070 + now / 1000 * z{"speed"} * near + DRIFT * 0.4 - cam_x, 640 + z{"wide"}) - z{"wide"}
+            DIM by = Wrapped(banks[1][k] * 510 + SIN(now / 4000 + k) * 8 - cam_y, 360 + z{"high"}) - z{"high"}
+            GFX.DRAWQUAD(mist_img, [bx, bx + z{"wide"}, bx + z{"wide"}, bx], [by, by, by + z{"high"}, by + z{"high"}], INT(z{"strength"} * mist * near), "BLEND", 1)
+        NEXT k
+    ENDIF
+    DIM wind = levels{"wind"}
+    DIM w = A{"streaks"}
+    IF wind > w{"from"} THEN
+        DIM ids = IOTA(w{"count"})
+        DIM sx = Wrapped(ids * 211 + DRIFT * 4 - cam_x, 640 + 2 * w{"long"}) - w{"long"}
+        DIM sy = Wrapped(ids * 97 + SIN(now / 900 + ids) * 14 - cam_y, 360)
+        GFX.BLEND "BLEND"
+        Ink(BUNNY_CORE.RGB(w{"color"}), w{"strength"} * (wind - w{"from"}) / (1 - w{"from"}) * (1 + gust_now))
+        LINE INT(STACK(1, sx, sy, sx + w{"long"}, sy + 3))
+        InkOff
+    ENDIF
+    DIM rain = A{"rain"}
+    DIM n = INT(rain{"drops"} * levels{"rain"} * BUNNY_CORE.EASE)
+    IF n > 0 THEN
+        DIM slant = WINDNOW() / rain{"speed"}
+        DIM ys = Wrapped(TAKE(n, drops[1]) * 380 + now / 1000 * rain{"speed"} - cam_y, 380) - 14
+        DIM xs = Wrapped(TAKE(n, drops[0]) * 660 + DRIFT - cam_x, 660) - 10
+        GFX.BLEND "BLEND"
+        Ink(BUNNY_CORE.RGB(rain{"color"}), rain{"strength"})
+        LINE INT(STACK(1, xs, ys, xs + slant * rain{"long"}, ys + rain{"long"}))
+        InkOff
+    ENDIF
+    DrawBow
+    DIM lit = FLASHNOW()
+    IF lit > 0 THEN BUNNY_CORE.GLASS(0, 0, 640, 360, [214, 224, 255], 150 * lit)
+ENDSUB
+
+SUB DrawBow()
+    DIM bow = A{"rainbow"}
+    DIM age = (BUNNY_CORE.NOW_MS - bow_ms) / 1000
+    DIM k = 0
+    IF age > bow{"seconds"} THEN EXITSUB
+    IF bow_img < 0 THEN
+        bow_img = GFX.NEWTARGET(320, 180, TRUE)
+        GFX.TARGET bow_img, TRUE
+        CLS 0, 0, 0
+        FOR k = 0 TO LEN(bow{"bands"}) - 1
+            DIM c = BUNNY_CORE.RGB(bow{"bands"}[k])
+            CIRCLE 160, 210, 176 - k * 4, TRUE, c[0], c[1], c[2]
+        NEXT k
+        CIRCLE 160, 210, 176 - LEN(bow{"bands"}) * 4, TRUE, 0, 0, 0
+        GFX.TARGET BUNNY_CORE.VIEWIMAGE()
+    ENDIF
+    DIM share = MIN([1, age / 4, (bow{"seconds"} - age) / 6])
+    GFX.DRAWQUAD(bow_img, [0, 640, 640, 0], [0, 0, 360, 360], INT(bow{"strength"} * MAX([0, share])), "ADD", 1)
+ENDSUB
+
+DIM umbrellas = {}
+
+' Persons hold an umbrella over themselves; each one has its own colour.
+EXPORT SUB DRAWUMBRELLA(name$, x, y, ms)
+    DIM u = A{"umbrella"}
+    IF levels{"rain"} < u{"from"} THEN EXITSUB
+    DIM n = (ASC(MID$(name$, 1, 1)) + LEN(name$) * 5) MOD LEN(u{"colors"})
+    DIM id$ = STR$(n)
+    IF NOT MAP.EXISTS(umbrellas, id$) THEN
+        DIM c = BUNNY_CORE.RGB(u{"colors"}[n])
+        DIM img = GFX.NEWTARGET(34, 24, FALSE)
+        GFX.TARGET img, TRUE
+        ELLIPSE 16, 13, 16, 12, TRUE, 36, 24, 48
+        ELLIPSE 16, 13, 15, 11, TRUE, c[0], c[1], c[2]
+        ELLIPSE 16, 13, 6, 11, TRUE, INT(c[0] * 0.8), INT(c[1] * 0.8), INT(c[2] * 0.8)
+        ELLIPSE 11, 7, 4, 2, TRUE, MIN([255, c[0] + 40]), MIN([255, c[1] + 40]), MIN([255, c[2] + 40])
+        GFX.TARGET BUNNY_CORE.VIEWIMAGE()
+        umbrellas{id$} = img
+    ENDIF
+    DIM lean = INT(SIN(BUNNY_CORE.NOW_MS / 700 + n) * (0.6 + levels{"wind"} * 1.6))
+    RECT x + 9, y - 44, 1, 26, TRUE, 74, 48, 40
+    GFX.DRAWIMAGE_REGION(umbrellas{id$}, 0, 0, 34, 14, x - 8 + lean, y - 57)
+ENDSUB

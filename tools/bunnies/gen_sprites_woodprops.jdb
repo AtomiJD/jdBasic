@@ -1,0 +1,205 @@
+' Draws the things of Whisper Wood that answer to steps, and the lantern. What
+' stands has its foot 5 rows above the lower edge.
+'   jdBasic tools/bunnies/gen_sprites_woodprops.jdb look <id|all> [zoom] [per row] [picture, @ is the id]
+'   jdBasic tools/bunnies/gen_sprites_woodprops.jdb make <ids|all> [folder]
+' Run from the root of the worktree.
+OPTION "EXPLICIT"
+IMPORT SPRITE_KIT
+IMPORT SPR
+
+CONST BACK = 0
+CONST MIDDLE = 1
+CONST FRONT = 2
+CONST GLOW = 3
+CONST PI2 = 6.28318
+
+DIM sides AS MAP = {"glowcap": 32, "bouncecap": 48, "lantern": 32}
+' Clips: name, frames, pictures a second, whether it goes round.
+DIM clips_of AS MAP = {}
+clips_of{"glowcap"} = [["idle", 6, 4, TRUE], ["on", 8, 8, TRUE]]
+clips_of{"bouncecap"} = [["idle", 6, 4, TRUE], ["on", 8, 12, TRUE]]
+clips_of{"lantern"} = [["idle", 8, 6, TRUE]]
+
+FUNC Hair(x0, y0, x1, y1) AS ARRAY
+    DIM n AS INTEGER = MAX([CEIL(ABS(x1 - x0)), CEIL(ABS(y1 - y0)), 1])
+    DIM dots AS ARRAY = []
+    DIM k AS INTEGER
+    FOR k = 0 TO n
+        DIM x AS INTEGER = ROUND(x0 + (x1 - x0) * k / n)
+        DIM y AS INTEGER = ROUND(y0 + (y1 - y0) * k / n)
+        PUSH(dots, SPR.BX(x, y, x, y))
+    NEXT k
+    RETURN SPR.ANYOF(dots)
+ENDFUNC
+
+' A mushroom with a bent stem: foot at x, y, height, half width of the cap.
+SUB Cap(x, y, high, w, lean, lit AS BOOLEAN, f)
+    DIM cy AS DOUBLE = y - high
+    DIM k AS INTEGER
+    DIM tone AS INTEGER = IIF(lit, 3, 1)
+    SPR.ADD(BACK, SPR.LI([[x, y - 0.6, w * 0.3 + 0.9], [x + lean * 0.4, y - high * 0.5, w * 0.24 + 0.6], [x + lean, cy, w * 0.24 + 0.6]]) * SPR.BX(0, 0, 47, 27), IIF(lit, "glow", "moss"), IIF(lit, 4, 4), 1)
+    ' the light gathers below the brim
+    SPR.ADD(MIDDLE, SPR.OV(x + lean, cy + 0.6, w * 0.84, w * 0.34), "glow", IIF(lit, 5, 2), 0)
+    FOR k = -2 TO 2
+        SPR.OVER(MIDDLE, Hair(x + lean + k * w * 0.3, cy, x + lean + k * w * 0.3, cy + w * 0.3), "glow", IIF(lit, 3, 1))
+    NEXT k
+    SPR.ADD(MIDDLE, SPR.OV(x + lean, cy - w * 0.1, w, w * 0.72) * SPR.BX(0, 0, 47, ROUND(cy)), "glow", tone, 1)
+    SPR.OVER(MIDDLE, SPR.OV(x + lean - w * 0.4, cy - w * 0.36, w * 0.2 + 0.4, w * 0.14 + 0.4) + SPR.OV(x + lean + w * 0.32, cy - w * 0.3, w * 0.15 + 0.4, w * 0.12 + 0.4) > 0, "glow", IIF(lit, 5, 3))
+ENDSUB
+
+SUB GlowCap(clip$, f)
+    DIM lit AS BOOLEAN = clip$ = "on"
+    DIM n AS INTEGER = IIF(lit, 8, 6)
+    DIM wave AS DOUBLE = SIN(f / n * PI2)
+    DIM k AS INTEGER
+    ' moss round the foot
+    SPR.ADD(BACK, SPR.OV(16, 26.6, 11, 2.2) * SPR.BX(0, 0, 31, 27), "moss", 3, 1)
+    Cap(8.4, 26, 8 + IIF(lit, 0.5, 0), 4.4, -0.8 + wave * 0.3, lit, f)
+    Cap(23.6, 26, 10 + IIF(lit, 0.5, 0), 4.8, 0.8 + wave * 0.4, lit, f)
+    Cap(16, 27, 16.4 + IIF(lit, 0.8 + wave * 0.4, 0), 8.4, wave * 0.5, lit, f)
+    ' somebody small lives under the largest
+    SPR.ART(FRONT, 19, 24, IIF(f = 3, ["....", "rrr.", "rkrk"], [".k.k", "rrr.", "rkrk"]))
+    SPR.ART(FRONT, 11, 25, ["t.t", "ltl"])
+    IF lit THEN
+        ' lights rise and go out
+        FOR k = 0 TO 5
+            DIM up AS INTEGER = (f * 2 + k * 5) MOD 16
+            DIM lx AS INTEGER = ROUND(4 + k * 4.8 + SIN(f / 8 * PI2 + k) * 1.4)
+            IF up < 13 THEN SPR.DOT(GLOW, lx, 22 - up - (k MOD 3) * 2, "glow", 5 - INT(up / 6), IIF(up < 5, 2, 1), IIF(up < 5, 2, 1))
+        NEXT k
+    ELSE
+        ' a drop that hangs at the brim
+        IF f < 4 THEN SPR.DOT(GLOW, 23, 12 + f, "snow", 5)
+        IF f >= 4 THEN SPR.DOT(GLOW, 23, 12 + (f - 3) * 5, "snow", 5)
+    ENDIF
+ENDSUB
+
+SUB BounceCap(clip$, f)
+    DIM lit AS BOOLEAN = clip$ = "on"
+    ' how far the cap is pressed down; it swings out
+    DIM press AS DOUBLE = IIF(lit, [6, 9, 3, -4, -5, -1, 2, 0.6][f], [0, 0.3, 0.7, 0.9, 0.6, 0.2][f MOD 6])
+    DIM k AS INTEGER
+    DIM y AS DOUBLE = 27 + press
+    DIM w AS DOUBLE = 20 + press * 0.32
+    DIM h AS DOUBLE = 12.6 - press * 0.45
+    SPR.ADD(BACK, SPR.OV(24, 41.6, 13, 2.4) * SPR.BX(0, 0, 47, 43), "moss", 3, 1)
+    ' the stem, folded like a bellows
+    SPR.ADD(BACK, SPR.RO([[18 - press * 0.3, y], [29 + press * 0.3, y], [31 + press * 0.3, 40], [28, 44], [19, 44], [16 - press * 0.3, 40]]) * SPR.BX(0, 0, 47, 43), "cream", 4, 2)
+    FOR k = 0 TO 2
+        SPR.OVER(BACK, SPR.BX(0, ROUND(y + 4 + k * (38 - y) / 3), 47, ROUND(y + 4 + k * (38 - y) / 3)), "cream", 2)
+    NEXT k
+    SPR.ADD(BACK, SPR.LI([[17, y + 5, 1.4], [23.5, y + 6.4, 1.6], [30, y + 5, 1.4]]) * SPR.BX(0, 0, 47, 41), "cream", 5, 1)
+    ' gills
+    SPR.ADD(MIDDLE, SPR.OV(23.5, y, w - 2, 4.4) * SPR.BX(0, 0, 47, 41), "blossom", 3, 1)
+    FOR k = -5 TO 5
+        SPR.OVER(MIDDLE, Hair(23.5 + k * 3, y, 23.5 + k * 3.3, y + 4), "blossom", 1)
+    NEXT k
+    ' the cap, a cushion with buttons
+    DIM dome AS ARRAY = SPR.OV(23.5, y - 0.6, w, h) * SPR.BX(0, 0, 47, ROUND(y + 0.6))
+    SPR.ADD(MIDDLE, dome, "fungus", 2, 3)
+    DIM hide AS ARRAY = SPR.INNER()
+    FOR k = 0 TO 5
+        DIM sx AS DOUBLE = 23.5 + [-13, -5, 5, 13, -8, 9][k] * w / 20
+        DIM sy AS DOUBLE = y - h * [0.3, 0.62, 0.5, 0.26, 0.16, 0.12][k]
+        DIM spot AS ARRAY = SPR.OV(sx, sy, [2.6, 3.4, 3, 2.2, 1.6, 1.5][k], [1.9, 2.2, 2, 1.7, 1.2, 1.1][k]) * hide
+        SPR.OVER(MIDDLE, spot, "cream", 4)
+        SPR.OVER(MIDDLE, SPR.LIT(spot), "cream", 5)
+    NEXT k
+    SPR.OVER(MIDDLE, SPR.LI([[23.5 - w * 0.7, y - h * 0.52, 0.8], [23.5 - w * 0.4, y - h * 0.82, 0.9]]), "fungus", 5)
+    ' a worn place in the middle, with prints of paws
+    SPR.OVER(MIDDLE, SPR.OV(23.5, y - h * 0.86, 5, 1.4) * hide, "fungus", 4)
+    ' a face, asleep until somebody jumps on it
+    IF press > 5 THEN
+        ' the cap lies on its face
+        SPR.FLAT(FRONT, SPR.BX(20, 41, 27, 41), "cream", 5)
+    ELSEIF lit ANDALSO f < 6 THEN
+        SPR.ART(FRONT, 19, y + 8, IIF(f < 3, ["k......k", ".k....k.", "k......k"], ["kk....kk", "kk....kk"]))
+        SPR.ART(FRONT, 21, y + 10, [".kk.", "kNNk", ".kk."])
+    ELSE
+        SPR.ART(FRONT, 19, y + 8, IIF(f = 3 ANDALSO NOT lit, ["kk....kk"], ["k.k..k.k", ".k....k."]))
+        SPR.ART(FRONT, 22, y + 11, ["k..k", ".kk."])
+    ENDIF
+    IF press <= 5 THEN SPR.ART(FRONT, 17, y + 10, ["pp..........pp"])
+    ' a small one beside it, a snail, grass
+    SPR.ADD(FRONT, SPR.BX(37, 37, 38, 41), "cream", 4, 0)
+    SPR.ADD(FRONT, SPR.OV(37.6, 36 + IIF(lit, press * 0.12, 0), 3.4, 2.4), "fungus", 3, 1)
+    SPR.ART(FRONT, 8, 39, [".u..", "uJu.", "uuuf", "ffff"])
+    SPR.ART(FRONT, 32, 40, ["t.t.t", "ltltl"])
+    IF lit THEN
+        FOR k = -1 TO 1 STEP 2
+            IF f < 2 THEN SPR.FLAT(GLOW, Hair(23.5 + k * 20, y + 5, 23.5 + k * 22, y + 7), "cream", 5)
+            IF f >= 2 ANDALSO f <= 4 THEN SPR.FLAT(GLOW, Hair(23.5 + k * (8 + f), 13 - f * 2, 23.5 + k * (9 + f), 8 - f), "blossom", 5)
+        NEXT k
+        FOR k = 0 TO 4
+            IF f >= 1 ANDALSO f <= 5 THEN SPR.DOT(GLOW, ROUND(8 + k * 8), ROUND(CLAMP(y - h - f * 1.6 - (k MOD 2) * 3, 1, 40)), "fungus", 5 - (k MOD 2))
+        NEXT k
+    ENDIF
+ENDSUB
+
+' The lantern on a stone at the edge of the wood; its flame is warm and true.
+SUB Lantern(f)
+    DIM s AS DOUBLE = SIN(f / 8 * PI2)
+    DIM k AS INTEGER
+    SPR.ADD(BACK, SPR.RO([[6, 24], [10, 21.4], [21, 21.4], [26, 24], [25, 27.4], [7, 27.4]]), "stone", 3, 1)
+    SPR.OVER(BACK, SPR.OV(9, 23.4, 3.4, 1.6) + SPR.OV(23, 25.4, 2.4, 1.4) > 0, "moss", 4)
+    ' the ring, swinging a little
+    SPR.FLAT(BACK, SPR.ANYOF([Hair(12, 7, 12 + s, 3), Hair(12 + s, 3, 15 + s, 1), Hair(16 + s, 1, 19 + s, 3), Hair(19 + s, 3, 19, 7)]), "bark", 2)
+    SPR.ADD(BACK, SPR.RO([[9, 9.4], [12, 6], [19, 6], [22, 9.4]]), "bark", 3, 1)
+    SPR.ADD(BACK, SPR.BX(9, 10, 22, 20), "bark", 2, 0)
+    ' glass and flame
+    SPR.FLAT(MIDDLE, SPR.BX(11, 11, 20, 18), "gold", 1)
+    SPR.FLAT(MIDDLE, SPR.OV(15.5, 14.6, 4.6 + (f MOD 2) * 0.5, 4), "gold", 2)
+    SPR.FLAT(MIDDLE, SPR.LI([[15.5, 16.4, 2.4], [15.5 + s * 0.8, 12.4 - ABS(s) * 0.5, 0.9]]), "gold", 4)
+    SPR.FLAT(MIDDLE, SPR.OV(15.5, 16.4, 1.3, 1.6), "snow", 5)
+    SPR.FLAT(MIDDLE, SPR.BX(15, 18, 16, 18), "night", 0)
+    ' bars, one mended with wire; a crack in the glass
+    SPR.FLAT(FRONT, SPR.BX(12, 10, 12, 19) + SPR.BX(19, 10, 19, 19) > 0, "bark", 1)
+    SPR.ART(FRONT, 18, 13, ["ZaZ", "aZa"])
+    SPR.ART(FRONT, 13, 11, ["w", ".w"])
+    SPR.ADD(FRONT, SPR.BX(8, 19, 23, 21), "bark", 3, 0)
+    ' a ribbon and a tag, a moth that goes round it
+    SPR.ADD(FRONT, SPR.LI([[21, 7, 1.2], [24 + s * 0.5, 11, 1]]), "red", 3, 0)
+    DIM a AS DOUBLE = f / 8 * PI2
+    DIM mx AS INTEGER = ROUND(15.5 + COS(a) * 12)
+    DIM my AS INTEGER = ROUND(12 + SIN(a) * 5)
+    IF SIN(a) > -0.3 ORELSE ABS(COS(a)) > 0.7 THEN SPR.ART(GLOW, mx - 1, my, IIF(f MOD 2 = 0, ["f.f", ".f."], [".f.", "fff"]))
+    FOR k = 0 TO 1
+        SPR.DOT(GLOW, 7 + k * 17, 6 + ((f + k * 4) MOD 8), "gold", 5 - INT(((f + k * 4) MOD 8) / 3))
+    NEXT k
+ENDSUB
+
+SUB Draw(id$, clip$, f)
+    SWITCH id$
+        CASE "glowcap"
+            GlowCap(clip$, f)
+        CASE "bouncecap"
+            BounceCap(clip$, f)
+        CASE "lantern"
+            Lantern(f)
+    ENDSWITCH
+ENDSUB
+
+DIM id$ AS STRING
+DIM sheet_clips AS ARRAY
+DIM shown AS ARRAY
+DIM c AS ARRAY
+DIM f AS INTEGER
+FOR EACH id$ IN IIF(SPR.WORD$(2, "all") = "all", MAP.KEYS(sides), SPLIT(SPR.WORD$(2, "all"), ","))
+    DIM side AS INTEGER = sides{id$}
+    SPR.OPEN(side, side)
+    SPR.FRESH()
+    shown = []
+    sheet_clips = []
+    FOR EACH c IN clips_of{id$}
+        FOR f = 0 TO c[1] - 1
+            Draw(id$, c[0], f)
+            PUSH(shown, SPR.TAKEN())
+        NEXT f
+        PUSH(sheet_clips, SPR.CLIP(c[0], c[1], c[2], c[3]))
+    NEXT c
+    IF SPR.WORD$(1, "") = "make" THEN
+        SPR.SAVE(SPR.WORD$(3, "wasm/programs/bunnies") + "/prop_" + id$ + ".png", side, ["body", "clothes", "face", "tool"], shown, sheet_clips)
+    ELSE
+        SPR.LOOK(REPLACE$(SPR.WORD$(5, "tmp/bunnies/look_@.png"), "@", id$), shown, side, side, VAL(SPR.WORD$(3, "3")), VAL(SPR.WORD$(4, "6")), "moss", 2)
+    ENDIF
+NEXT id$

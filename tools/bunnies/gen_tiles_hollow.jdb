@@ -1,0 +1,12 @@
+' Draws set_hollow: the post, the kitchen, the night shop and the library of
+' Whisper Wood from the inside, and the shelves of the battle with the owl.
+'   jdBasic tools/bunnies/gen_tiles_hollow.jdb       (from the root of the worktree)
+OPTION "EXPLICIT"
+IMPORT TK, TKHOLLOW, TKHOLLOWTHINGS, TKHOLLOWFAR
+
+TK.NEWSHEET()
+TKHOLLOW.STRUCTURE
+TKHOLLOWTHINGS.FURNITURE
+TKHOLLOWFAR.SHELVES
+TK.PANORAMA("Shelves to the moon", "Shelves to the moon")
+TK.WRITESHEET("wasm/programs/bunnies", "set_hollow", TRUE)

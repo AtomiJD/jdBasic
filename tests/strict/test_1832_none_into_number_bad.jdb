@@ -1,0 +1,20 @@
+' Expected not to compile: -c refuses the literal NONE into a variable,
+' parameter or FUNC answer declared AS a number kind or BOOLEAN. Each
+' compile error names AS VARIANT.
+OPTION "EXPLICIT"
+OPTION "STRICT"
+
+FUNC Twice(x AS INTEGER) AS INTEGER
+    RETURN x * 2
+ENDFUNC
+
+FUNC Absent() AS INTEGER
+    RETURN NONE
+ENDFUNC
+
+DIM n AS INTEGER = NONE
+DIM d AS DOUBLE = NONE
+DIM b AS BOOLEAN = NONE
+n = NONE
+PRINT Twice(NONE)
+PRINT n; d; b; Absent()

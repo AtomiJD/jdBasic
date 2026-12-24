@@ -1,0 +1,122 @@
+' An element-wise number builtin (CDBL, CINT, CLNG, INT, ABS, ROUND, SQR, ...)
+' handed a value of the VM, such as a JSON.PARSE answer, answers one value
+' per cell when the value is an array and a number when it is a number. A
+' text cell that is no number raises. A map field that holds an array is
+' taken the same way.
+OPTION "EXPLICIT"
+IMPORT TEST_1294_MOD
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+FUNC Shown$(v AS VARIANT) AS STRING
+    RETURN JSON.STRINGIFY$(v)
+ENDFUNC
+
+FUNC Parsed() AS VARIANT
+    RETURN JSON.PARSE("[1.5, 2.25, -3.75]")
+ENDFUNC
+
+FUNC DoublesOf(x AS VARIANT) AS VARIANT
+    RETURN CDBL(x)
+ENDFUNC
+
+FUNC StoredInts() AS VARIANT
+    DIM h AS VARIANT = JSON.PARSE("[1.5, 2.25, -3.75]")
+    DIM r AS VARIANT = CINT(h)
+    RETURN r
+ENDFUNC
+
+SUB CheckAbs(x AS VARIANT)
+    Check(Shown$(ABS(x)) = "[1.5,2.25,3.75]", "ABS of a parameter")
+ENDSUB
+
+DIM q AS STRING = CHR$(34)
+DIM h AS VARIANT = JSON.PARSE("[1.5, 2.25, -3.75]")
+
+' A plain variable, stored and read directly.
+DIM c AS VARIANT = CDBL(h)
+Check(Shown$(c) = "[1.5,2.25,-3.75]", "CDBL stored")
+Check(LEN(c) = 3, "LEN of the stored answer")
+IF LEN(c) = 3 THEN
+    Check(c[2] = -3.75, "cell of the stored answer")
+ELSE
+    Check(FALSE, "cell of the stored answer")
+ENDIF
+Check(Shown$(CDBL(h)) = "[1.5,2.25,-3.75]", "CDBL direct")
+Check(Shown$(CINT(h)) = "[1,2,-3]", "CINT")
+Check(Shown$(CLNG(h)) = "[1,2,-3]", "CLNG")
+Check(Shown$(CSNG(h)) = "[1.5,2.25,-3.75]", "CSNG")
+Check(Shown$(TONUM(h)) = "[1.5,2.25,-3.75]", "TONUM")
+Check(Shown$(LERP(h, JSON.PARSE("[2.5, 3.25, -2.75]"), 0.5)) = "[2,2.75,-3.25]", "LERP of two VM arrays")
+Check(Shown$(INT(h)) = "[1,2,-3]", "INT")
+Check(Shown$(ABS(h)) = "[1.5,2.25,3.75]", "ABS")
+Check(Shown$(ROUND(h)) = "[2,2,-4]", "ROUND")
+Check(Shown$(ROUND(h, 1)) = "[1.5,2.3,-3.8]", "ROUND to one digit")
+Check(Shown$(CDBL(h) * 2) = "[3,4.5,-7.5]", "arithmetic on the answer")
+Check(MAX(ABS(h)) = 3.75, "reducer over the answer")
+Check(Shown$(FLOOR(h)) = "[1,2,-4]", "FLOOR")
+Check(Shown$(SGN(h)) = "[1,1,-1]", "SGN")
+Check(Shown$(SQR(JSON.PARSE("[4, 9]"))) = "[2,3]", "SQR of a call")
+Check(Shown$(CDBL(JSON.PARSE("[1, 2]"))) = "[1,2]", "CDBL of a call")
+Check(SUM(ABS(h)) = 7.5, "SUM over the answer")
+
+' A VM number stays a number.
+DIM n AS VARIANT = JSON.PARSE("2.5")
+Check(CDBL(n) = 2.5, "CDBL of a VM number")
+Check(ABS(JSON.PARSE("-4")) = 4, "ABS of a VM number")
+DIM d AS DOUBLE = CDBL(JSON.PARSE("4.5"))
+Check(d = 4.5, "CDBL of a VM number into a DOUBLE")
+
+' FUNC answer, parameter, a local inside a FUNC, a module.
+Check(Shown$(CDBL(Parsed())) = "[1.5,2.25,-3.75]", "CDBL of a FUNC answer")
+Check(Shown$(DoublesOf(h)) = "[1.5,2.25,-3.75]", "CDBL of a parameter")
+Check(Shown$(StoredInts()) = "[1,2,-3]", "CINT stored in a FUNC local")
+CheckAbs(h)
+Check(Shown$(TEST_1294_MOD.Doubles(h)) = "[1.5,2.25,-3.75]", "module FUNC of a parameter")
+Check(Shown$(TEST_1294_MOD.LocalInts()) = "[1,-2]", "module FUNC of a local")
+
+' A map field and a field of a parsed object.
+DIM m AS MAP = {"a": 1}
+m{"v"} = h
+Check(Shown$(CINT(m{"v"})) = "[1,2,-3]", "CINT of a map field holding a VM array")
+Check(Shown$(ABS(m{"v"})) = "[1.5,2.25,3.75]", "ABS of a map field holding a VM array")
+m{"w"} = [1.5, -2.5]
+Check(Shown$(CDBL(m{"w"})) = "[1.5,-2.5]", "CDBL of a map field holding an array")
+Check(Shown$(CINT(m{"w"})) = "[1,-2]", "CINT of a map field holding an array")
+m{"k"} = -7.5
+Check(CDBL(m{"k"}) = -7.5, "CDBL of a map field holding a number")
+Check(ABS(m{"k"}) = 7.5, "ABS of a map field holding a number")
+Check(Shown$(ROUND(m{"v"}, 1)) = "[1.5,2.3,-3.8]", "ROUND of a map field holding a VM array")
+Check(ROUND(m{"k"}, 0) = -8, "ROUND of a map field holding a number")
+DIM o AS VARIANT = JSON.PARSE("{" + q + "v" + q + ": [1.5, -2]}")
+Check(Shown$(CDBL(o{"v"})) = "[1.5,-2]", "CDBL of an object field")
+Check(Shown$(ABS(o{"v"})) = "[1.5,2]", "ABS of an object field")
+DIM fieldName AS STRING = "v"
+Check(Shown$(CDBL(o{fieldName})) = "[1.5,-2]", "CDBL of an object field by a variable key")
+DIM rows AS VARIANT = JSON.PARSE("[[1.5, -2], [3, 4]]")
+Check(Shown$(CDBL(rows[0])) = "[1.5,-2]", "CDBL of a row of a parsed matrix")
+Check(Shown$(ABS(rows[0])) = "[1.5,2]", "ABS of a row of a parsed matrix")
+
+' A text cell that is no number raises, as it does for a native array.
+DIM mix AS VARIANT = JSON.PARSE("[1, " + q + "x" + q + "]")
+DIM raised AS BOOLEAN = FALSE
+TRY
+    DIM bad AS VARIANT = CDBL(mix)
+    PRINT "no error: "; Shown$(bad)
+CATCH
+    raised = INSTR(ERRMSG$, "is not a number") > 0
+ENDTRY
+Check(raised, "CDBL of a text cell raises")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
