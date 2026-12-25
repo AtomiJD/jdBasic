@@ -1,0 +1,109 @@
+' Lays the track of a map as a layer of its own, "rails", above "detail".
+'   jdBasic tools/bunnies/gen_maps_rails.jdb map_vault_sample
+' Run it after gen_maps.jdb. The plan of the map names the track under "rails":
+' each entry is one run of cells, "5,14 26,14 26,22", corner by corner. A cell
+' takes the piece that fits the sides the track leaves it by: an end becomes a
+' buffer, three sides a switch. A switch needs an object of type "switch" in
+' its cell, with "stem" (the side the cart comes from when it has a choice) and
+' "set" (straight or turned); the object is given "tiles", the piece of each
+' position, and "sides", stem, straight on and branch. An object of type
+' "lever" is given "tiles" as well: its picture straight and turned.
+OPTION "EXPLICIT"
+
+DIM cli AS ARRAY = OS.ARGS()
+CONST FOLDER$ = "wasm/programs/bunnies/"
+DIM plan AS MAP = JSON.PARSE(TXTREADER$("tools/bunnies/plan_" + cli[1] + ".json"))
+DIM m AS MAP = JSON.PARSE(TXTREADER$(FOLDER$ + cli[1] + ".json"))
+DIM kit AS MAP = JSON.PARSE(TXTREADER$(FOLDER$ + plan{"set"} + ".json"))
+DIM tile_of AS MAP = {}
+DIM one AS MAP
+FOR EACH one IN kit{"stamps"}
+    tile_of{one{"name"}} = one{"tiles"}[0]
+NEXT
+
+' the sides of each cell of the track, as a text of the letters n e s w
+DIM sides_of AS MAP = {}
+SUB Link(c, r, side$)
+    DIM key$ AS STRING = STR$(c) + "," + STR$(r)
+    DIM had$ AS STRING = sides_of{key$} ?? ""
+    IF INSTR(had$, side$) < 0 THEN had$ = had$ + side$
+    sides_of{key$} = JOIN(FILTER(LAMBDA USE(had$) s$ -> INSTR(had$, s$) >= 0, ["n", "e", "s", "w"]), "")
+ENDSUB
+
+FUNC Opposite$(side$) AS STRING
+    RETURN MID$("snew", INSTR("nswe", side$), 1)
+ENDFUNC
+
+DIM stretch$ AS STRING
+DIM k AS INTEGER
+FOR EACH stretch$ IN plan{"rails"}
+    DIM corners AS ARRAY = SELECT(LAMBDA w$ -> SELECT(LAMBDA v$ -> VAL(v$), SPLIT(w$, ",")), SPLIT(stretch$, " "))
+    FOR k = 0 TO LEN(corners) - 2
+        DIM c AS INTEGER = corners[k][0]
+        DIM r AS INTEGER = corners[k][1]
+        DIM dc AS INTEGER = SGN(corners[k + 1][0] - c)
+        DIM dr AS INTEGER = SGN(corners[k + 1][1] - r)
+        IF dc <> 0 ANDALSO dr <> 0 THEN
+            PRINT "a run of track goes along a row or a column: "; stretch$
+            END 1
+        ENDIF
+        DIM ahead$ AS STRING = IIF(dc > 0, "e", IIF(dc < 0, "w", IIF(dr > 0, "s", "n")))
+        DO WHILE c <> corners[k + 1][0] ORELSE r <> corners[k + 1][1]
+            Link(c, r, ahead$)
+            c = c + dc
+            r = r + dr
+            Link(c, r, Opposite$(ahead$))
+        LOOP
+    NEXT k
+NEXT
+
+DIM grid AS ARRAY = ZEROS([m{"rows"}, m{"cols"}])
+DIM tally AS MAP = {"pieces": 0, "buffers": 0, "switches": 0}
+DIM key$ AS STRING
+FOR EACH key$ IN MAP.KEYS(sides_of)
+    DIM cell AS ARRAY = SELECT(LAMBDA v$ -> VAL(v$), SPLIT(key$, ","))
+    DIM sides$ AS STRING = sides_of{key$}
+    DIM name$ AS STRING = "Rail " + sides$
+    IF LEN(sides$) = 1 THEN
+        name$ = "Buffer " + sides$
+        tally{"buffers"} = tally{"buffers"} + 1
+    ELSEIF LEN(sides$) = 3 THEN
+        DIM found AS ARRAY = FILTER(LAMBDA USE(cell) i -> m{"objects"}[i]{"props"}{"type"} = "switch" ANDALSO INT(m{"objects"}[i]{"x"} / 16) = cell[0] ANDALSO INT(m{"objects"}[i]{"y"} / 16) = cell[1], IOTA(LEN(m{"objects"}), 0))
+        IF LEN(found) <> 1 THEN
+            PRINT "the switch at "; key$; " needs one object of type switch"
+            END 1
+        ENDIF
+        DIM stem$ AS STRING = m{"objects"}[found[0]]{"props"}{"stem"}
+        DIM branch$ AS STRING = REPLACE$(REPLACE$(sides$, stem$, ""), Opposite$(stem$), "")
+        IF INSTR(sides$, stem$) < 0 ORELSE LEN(branch$) <> 1 THEN
+            PRINT "the switch at "; key$; " has the sides "; sides$; " and cannot have the stem "; stem$
+            END 1
+        ENDIF
+        DIM way$ AS STRING = stem$ + Opposite$(stem$) + branch$
+        m{"objects"}[found[0]]{"props"}{"sides"} = way$
+        m{"objects"}[found[0]]{"props"}{"tiles"} = STR$(tile_of{"Switch " + way$ + " straight"}) + " " + STR$(tile_of{"Switch " + way$ + " turned"})
+        name$ = "Switch " + way$ + " " + m{"objects"}[found[0]]{"props"}{"set"}
+        tally{"switches"} = tally{"switches"} + 1
+    ENDIF
+    IF NOT MAP.EXISTS(tile_of, name$) THEN
+        PRINT "no piece of track named "; name$
+        END 1
+    ENDIF
+    grid[cell[1]][cell[0]] = tile_of{name$}
+    tally{"pieces"} = tally{"pieces"} + 1
+NEXT
+
+FOR k = 0 TO LEN(m{"objects"}) - 1
+    IF m{"objects"}[k]{"props"}{"type"} = "lever" THEN m{"objects"}[k]{"props"}{"tiles"} = STR$(tile_of{"Switch lever straight"}) + " " + STR$(tile_of{"Switch lever turned"})
+NEXT k
+
+DIM layers AS ARRAY = []
+DIM layer AS MAP
+FOR EACH layer IN m{"layers"}
+    IF layer{"name"} <> "rails" THEN PUSH(layers, layer)
+    IF layer{"name"} = "detail" THEN PUSH(layers, {"name": "rails", "data": grid, "alpha": 255, "above": FALSE})
+NEXT
+m{"layers"} = layers
+TXTWRITER "tmp/bunnies/new_" + cli[1] + ".json", JSON.STRINGIFY$(m)
+IF NOT FILE.MOVE("tmp/bunnies/new_" + cli[1] + ".json", FOLDER$ + cli[1] + ".json", TRUE) THEN THROW "not moved"
+PRINT cli[1]; ": track "; JSON.STRINGIFY$(tally); ", "; LEN(layers); " layers"

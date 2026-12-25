@@ -1,0 +1,223 @@
+' Puts the finished files of the Audit Vaults together as the game draws them,
+' and holds the parts of the Paper Golem against each other.
+'   jdBasic tools/bunnies/gen_sprites_vault_all.jdb cast [folder] [picture]
+'   jdBasic tools/bunnies/gen_sprites_vault_all.jdb golem [folder] [picture]
+'   jdBasic tools/bunnies/gen_sprites_vault_all.jdb joints [folder]
+' Run from the root of the worktree. cast is the picture of the three figures,
+' golem every picture of every clip put together, joints tests that no gap
+' opens between the parts and prints RESULTS.
+OPTION "EXPLICIT"
+IMPORT SPRITE_STAGE
+IMPORT SPRITE_STORE
+
+CONST GAME = "wasm/programs/bunnies"
+
+' The parts of the Golem, back to front: name, then the upper left corner of
+' its frame seen from the middle of the feet. chest comes with the second part
+' of the battle.
+DIM golem_parts AS ARRAY = [["arm_l", -88, -59], ["arm_r", 24, -59], ["body_b", -32, -59], ["body_t", -32, -97], ["chest", -32, -97], ["shoulder_l", -80, -100], ["shoulder_r", 16, -100], ["head", -32, -125]]
+DIM clip_names AS ARRAY = ["idle", "attack", "special", "hurt", "down"]
+DIM clip_sizes AS ARRAY = [4, 5, 6, 2, 4]
+
+DIM folder$ AS STRING = GAME
+
+' The Golem with the middle of its feet at x, y. phase 1 leaves the chest
+' shut; own says for single parts [clip, picture] of their own.
+SUB Golem(clip$, f, x, y, phase, own AS MAP)
+    DIM part AS ARRAY
+    FOR EACH part IN golem_parts
+        IF part[0] = "chest" ANDALSO phase < 2 THEN CONTINUEFOR
+        DIM show AS ARRAY = [clip$, f]
+        IF MAP.EXISTS(own, part[0]) THEN show = own{part[0]}
+        SPRITE_STAGE.PUT(folder$, "foe_golem_" + part[0], show[0], show[1], x + part[1], y + part[2])
+    NEXT part
+ENDSUB
+
+' The floor of a gallery: stone, a lamp's pool of light where a figure stands.
+SUB Ground(y0, h)
+    DIM k AS INTEGER
+    SPRITE_STAGE.FILL(0, y0, 4000, h, "stone", 1)
+    SPRITE_STAGE.FILL(0, y0, 4000, 1, "stone", 2)
+    FOR k = 0 TO 40
+        SPRITE_STAGE.FILL(k * 48 + ((y0 * 7) MOD 31), y0 + 6 + (k MOD 3) * 9, 14, 1, "stone", 0)
+    NEXT k
+ENDSUB
+
+SUB GolemPicture(path$)
+    DIM k AS INTEGER
+    DIM f AS INTEGER
+    DIM row AS INTEGER = 0
+    SPRITE_STAGE.OPEN(1000, 5 * 150, "night", 2)
+    FOR k = 0 TO 4
+        Ground(k * 150 + 118, 32)
+        FOR f = 0 TO clip_sizes[k] - 1
+            SPRITE_STAGE.OVAL(84 + f * 164, k * 150 + 134, 60, 6, "night", 1)
+            Golem(clip_names[k], f, 84 + f * 164, k * 150 + 134, IIF(k = 0 ORELSE k = 4, 1, 2), {})
+        NEXT f
+    NEXT k
+    SPRITE_STAGE.SAVE(path$, 2)
+ENDSUB
+
+' A person's sheet of 48 with its feet at x, y.
+SUB Person(id$, clip$, f, x, y)
+    SPRITE_STAGE.OVAL(x, y, 13, 3, "night", 1)
+    SPRITE_STAGE.PUT(folder$, "npc_" + id$, clip$, f, x - 24, y - 44)
+ENDSUB
+
+' The three figures: the Golem in what it does, with a heroine for its size,
+' and both persons with their faces.
+SUB CastPicture(path$)
+    DIM k AS INTEGER
+    DIM m AS INTEGER
+    DIM ids AS ARRAY = ["auditor", "mole_a"]
+    DIM shown AS ARRAY = [["idle_down", 0], ["walk_down", 1], ["idle_left", 0], ["walk_right", 0], ["idle_up", 0], ["talk", 0], ["work", 2], ["work", 4]]
+    DIM mine AS ARRAY = [150, 300, 430]
+    SPRITE_STAGE.OPEN(720, 610, "night", 1)
+    FOR EACH k IN mine
+        SPRITE_STAGE.FILL(0, k - 150, 720, 150, "night", 2)
+        Ground(k - 16, 32)
+    NEXT k
+    ' a lamp on the wall of each gallery
+    FOR k = 0 TO 2
+        SPRITE_STAGE.OVAL(340, mine[k] - 108, 44, 30, "stone", 0)
+        SPRITE_STAGE.OVAL(340, mine[k] - 108, 26, 17, "wood", 1)
+        SPRITE_STAGE.OVAL(340, mine[k] - 108, 5, 6, "gold", 4)
+    NEXT k
+    FOR k = 0 TO 3
+        SPRITE_STAGE.OVAL(96 + k * 160, 150, 60, 6, "night", 1)
+        SPRITE_STAGE.OVAL(96 + k * 160, 300, 60, 6, "night", 1)
+    NEXT k
+    ' asleep, awake with the invoice, the blow of the stamp, and who it is for
+    Golem("idle", 0, 96, 150, 1, {})
+    Golem("idle", 1, 256, 150, 2, {})
+    Golem("attack", 1, 416, 150, 2, {})
+    Golem("attack", 2, 576, 150, 2, {})
+    SPRITE_STAGE.PUT(GAME, "hero_hasi_battle", "ready", 0, 644, 90)
+    ' the storm of sheets, a hit, the letter of the third part, a heroine below forms
+    Golem("special", 2, 96, 300, 2, {})
+    Golem("special", 3, 256, 300, 2, {})
+    Golem("hurt", 0, 416, 300, 2, {})
+    Golem("idle", 0, 576, 300, 2, {"chest": ["letter", 0]})
+    SPRITE_STAGE.PUT(folder$, "prop_sheets", "idle", 0, 300, 240)
+    ' it falls apart; the sheets that lie about and the heap that buries
+    FOR k = 0 TO 3
+        Golem("down", k, 84 + k * 146, 430, 1, {})
+    NEXT k
+    SPRITE_STAGE.PUT(folder$, "prop_sheets", "on", 2, 630, 306)
+    SPRITE_STAGE.PUT(GAME, "hero_vally_battle", "ready", 0, 640, 370)
+    SPRITE_STAGE.PUT(folder$, "prop_formheap", "idle", 0, 640, 370)
+    ' the persons
+    FOR m = 0 TO 1
+        SPRITE_STAGE.FILL(0, 450 + m * 80, 720, 80, "stone", 1 + m)
+        FOR k = 0 TO 3
+            SPRITE_STAGE.FILL(8 + k * 70, 456 + m * 80, 66, 66, "wood", 1)
+            SPRITE_STAGE.FILL(9 + k * 70, 457 + m * 80, 64, 64, "stone", 2 + m)
+            SPRITE_STAGE.PUT(folder$, "face_" + ids[m], ["neutral", "happy", "angry", "sad"][k], 0, 9 + k * 70, 457 + m * 80)
+        NEXT k
+        FOR k = 0 TO LEN(shown) - 1
+            Person(ids[m], shown[k][0], shown[k][1], 322 + k * 50, 512 + m * 80)
+        NEXT k
+    NEXT m
+    SPRITE_STAGE.SAVE(path$, 3)
+ENDSUB
+
+
+' ---- the joints ----
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(what$, good AS BOOLEAN, more$ = "")
+    IF good THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL "; what$; " "; more$
+    ENDIF
+ENDSUB
+
+' One part: for each picture 1 where it is drawn, on a table of 200 x 200 with
+' the middle of the feet at column 100 and row 170.
+FUNC PartTables(part AS ARRAY) AS ARRAY
+    DIM trouble$ AS STRING = SPRITE_STORE.SAME$(folder$ + "/foe_golem_" + part[0] + ".png", "tmp/bunnies/spr_check/foe_golem_" + part[0] + ".png")
+    DIM opened AS MAP = SPRITE_STORE.OPENED()
+    DIM out AS ARRAY = []
+    DIM f AS INTEGER
+    DIM k AS ARRAY = IOTA(4096, 0)
+    Check("foe_golem_" + part[0] + " opens, saves and opens the same", trouble$ = "", trouble$)
+    FOR f = 0 TO LEN(opened{"frames"}) - 1
+        DIM table AS ARRAY = ZEROS(40000)
+        table[(INT(k / 64) + 170 + part[2]) * 200 + (k MOD 64) + 100 + part[1]] = (opened{"frames"}[f] > 0) * 1
+        PUSH(out, table)
+    NEXT f
+    RETURN out
+ENDFUNC
+
+' Where a picture is drawn also when it lies up to one pixel off.
+FUNC Always(one AS ARRAY) AS ARRAY
+    DIM out AS ARRAY = ZEROS(40000) + 1
+    DIM off AS INTEGER
+    FOR EACH off IN [-201, -200, -199, -1, 0, 1, 199, 200, 201]
+        out = out * SHIFT(one, [off], 0)
+    NEXT off
+    RETURN out
+ENDFUNC
+
+' The parts keep in step, so picture is held against picture, also when the
+' upper part lies one pixel off: the arms begin behind the shoulders, the shoulders lie against the chest, the chest
+' covers the upper edge of the hips and the head the upper edge of the chest,
+' and the invoice never looks out beside the pile. The last two pictures, the
+' heap, are held against each other as a whole.
+SUB CheckJoints()
+    DIM parts AS MAP = {}
+    DIM part AS ARRAY
+    DIM k AS INTEGER
+    DIM y AS ARRAY = INT(IOTA(40000, 0) / 200) - 170
+    DIM x AS ARRAY = IOTA(40000, 0) MOD 200 - 100
+    DIM bare AS ARRAY = [0, 0, 0, 0, 0, 0, 0]
+    IF NOT FILE.EXISTS("tmp/bunnies/spr_check") THEN MKDIR "tmp/bunnies/spr_check"
+    FOR EACH part IN golem_parts
+        parts{part[0]} = PartTables(part)
+        Check("foe_golem_" + part[0] + " has the pictures of the other parts", LEN(parts{part[0]}) >= SUM(clip_sizes), STR$(LEN(parts{part[0]})))
+    NEXT part
+    FOR k = 0 TO SUM(clip_sizes) - 1
+        DIM pile AS ARRAY = Always(parts{"body_t"}[k])
+        DIM skull AS ARRAY = Always(parts{"head"}[k])
+        DIM heap AS BOOLEAN = k >= SUM(clip_sizes) - 2
+        IF heap THEN
+            ' no hole in the heap between the flanks, below its outline
+            DIM whole AS ARRAY = (parts{"arm_l"}[k] + parts{"arm_r"}[k] + parts{"body_b"}[k] + parts{"shoulder_l"}[k] + parts{"shoulder_r"}[k] + pile) > 0
+            bare[5] = bare[5] + SUM((ABS(x) < 50) * (y < 0) * (y > -6) * (1 - whole))
+            CONTINUEFOR
+        ENDIF
+        ' the upper end of an arm lies behind its shoulder
+        DIM pad_l AS ARRAY = (Always(parts{"shoulder_l"}[k]) + pile) > 0
+        DIM pad_r AS ARRAY = (Always(parts{"shoulder_r"}[k]) + pile) > 0
+        IF SUM(parts{"arm_l"}[k] * (ABS(x + 36) < 6) * (y < -50) * (1 - pad_l)) > 0 THEN bare[0] = bare[0] + 1
+        IF SUM(parts{"arm_r"}[k] * (ABS(x - 36) < 6) * (y < -50) * (1 - pad_r)) > 0 THEN PRINT "picture "; k; ": the right arm shows above its shoulder"
+        IF SUM(parts{"arm_r"}[k] * (ABS(x - 36) < 6) * (y < -50) * (1 - pad_r)) > 0 THEN bare[1] = bare[1] + 1
+        ' a shoulder lies against the chest
+        IF SUM(parts{"shoulder_l"}[k] * parts{"body_t"}[k]) < 20 THEN bare[6] = bare[6] + 1
+        IF SUM(parts{"shoulder_r"}[k] * parts{"body_t"}[k]) < 20 THEN bare[6] = bare[6] + 1
+        ' of the hips nothing shows above row -40 in the middle but through the chest
+        bare[2] = bare[2] + SUM(parts{"body_b"}[k] * (y < -40) * (ABS(x) < 16) * (1 - pile))
+        ' of the chest nothing shows above row -84 in the middle but through the head
+        bare[3] = bare[3] + SUM(parts{"body_t"}[k] * (y < -84) * (ABS(x) < 14) * (1 - skull))
+        bare[4] = bare[4] + SUM(parts{"chest"}[k] * (1 - parts{"body_t"}[k]) * (y > -80))
+    NEXT k
+    Check("golem: the left arm begins behind its shoulder", bare[0] = 0, STR$(bare[0]))
+    Check("golem: the right arm begins behind its shoulder", bare[1] = 0, STR$(bare[1]))
+    Check("golem: the chest covers the upper edge of the hips", bare[2] = 0, STR$(bare[2]))
+    Check("golem: the head covers the upper edge of the chest", bare[3] = 0, STR$(bare[3]))
+    Check("golem: the invoice lies on the pile", bare[4] = 0, STR$(bare[4]))
+    Check("golem: the shoulders lie against the chest", bare[6] = 0, STR$(bare[6]))
+    Check("golem: the heap has no hole", bare[5] = 0, STR$(bare[5]))
+    PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+ENDSUB
+
+DIM cli AS ARRAY = OS.ARGS()
+DIM what$ AS STRING = IIF(LEN(cli) > 1, cli[MIN([1, LEN(cli) - 1])], "")
+IF LEN(cli) > 2 THEN folder$ = cli[2]
+IF what$ = "golem" THEN GolemPicture(IIF(LEN(cli) > 3, cli[LEN(cli) - 1], "tmp/bunnies/samples/vault_golem.png"))
+IF what$ = "cast" THEN CastPicture(IIF(LEN(cli) > 3, cli[LEN(cli) - 1], "tmp/bunnies/samples/vault_cast.png"))
+IF what$ = "joints" THEN CheckJoints()
