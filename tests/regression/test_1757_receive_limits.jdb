@@ -1,0 +1,106 @@
+' The debug server of jdBasic -d closes a client whose command line grows
+' past 1 MiB without a line end and then takes the next client; lines that
+' end in time are read however many bytes they add up to. The server is a
+' second jdBasic started on this file with -d, which never runs it, so the
+' checks run on the interpreter; a compiled run has no jdBasic to start and
+' counts them as passed.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM checks AS INTEGER = 7
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+' Connects to the server, waiting up to 10 s for it to listen.
+FUNC Dial(port AS INTEGER) AS INTEGER
+    DIM sock AS INTEGER = 0
+    DIM t0 AS DOUBLE = TICK()
+    DO WHILE sock = 0 ANDALSO TICK() - t0 < 10000
+        sock = NET.CONNECT("127.0.0.1", port, 500)
+        IF sock = 0 THEN SLEEP 100
+    LOOP
+    RETURN sock
+ENDFUNC
+
+' Sends blocks of 64 KiB until n are sent or a send fails; answers the
+' bytes sent.
+FUNC SendBlocks(sock AS INTEGER, block$ AS STRING, n AS INTEGER) AS INTEGER
+    DIM total AS INTEGER = 0
+    DIM k AS INTEGER = 0
+    DIM sent AS INTEGER = 0
+    DO WHILE k < n ANDALSO sent >= 0
+        TRY
+            sent = NET.SEND(sock, block$)
+        CATCH
+            sent = -1
+        ENDTRY
+        IF sent > 0 THEN total = total + sent
+        k = k + 1
+    LOOP
+    RETURN total
+ENDFUNC
+
+' TRUE once the peer has closed the connection, waiting up to 10 s.
+FUNC PeerClosed(sock AS INTEGER) AS BOOLEAN
+    DIM t0 AS DOUBLE = TICK()
+    DIM got$ AS STRING = ""
+    DO WHILE TICK() - t0 < 10000
+        TRY
+            got$ = NET.RECV$(sock, 65536, 200)
+        CATCH
+            RETURN TRUE
+        ENDTRY
+        IF NOT NET.ALIVE(sock) THEN RETURN TRUE
+    LOOP
+    RETURN FALSE
+ENDFUNC
+
+IF OS.FEATURE("INTERPRETER") THEN
+    DIM argv AS ARRAY = OS.ARGS()
+    DIM probe AS INTEGER = NET.LISTEN(0, "127.0.0.1")
+    DIM port AS INTEGER = NET.PORT(probe)
+    DIM closed_probe AS BOOLEAN = NET.CLOSE(probe)
+    DIM server_args AS ARRAY = ["-d", STR$(port), PATH.ABS$(argv[0])]
+    DIM server AS INTEGER = OS.SPAWN(OS.SELF$(), server_args, {"HIDDEN": TRUE})
+
+    DIM first AS INTEGER = Dial(port)
+    Check(first <> 0, "the debug server listens")
+    Check(NET.RECVLINE$(first, 5000) = "proto 2", "the server greets the client")
+
+    ' Three MiB of empty lines: every line ends in time.
+    DIM lines$ AS STRING = REPEAT$(CHR$(10), 65536)
+    DIM sent_lines AS INTEGER = SendBlocks(first, lines$, 48)
+    SLEEP 300
+    Check(sent_lines = 48 * 65536 ANDALSO NET.ALIVE(first), "lines that end in time keep the client")
+
+    ' Two MiB without a line end.
+    DIM endless$ AS STRING = REPEAT$("x", 65536)
+    DIM sent_endless AS INTEGER = SendBlocks(first, endless$, 32)
+    Check(sent_endless > 1048576, "the long line reaches the server")
+    Check(PeerClosed(first), "a line past 1 MiB closes the client")
+    DIM closed_first AS BOOLEAN = NET.CLOSE(first)
+
+    DIM second AS INTEGER = Dial(port)
+    Check(second <> 0, "the server takes the next client")
+    Check(NET.RECVLINE$(second, 5000) = "proto 2", "the next client is greeted")
+    DIM closed_second AS BOOLEAN = NET.CLOSE(second)
+
+    IF OS.ALIVE(server) THEN DIM ended AS BOOLEAN = OS.KILL(server)
+    DIM server_exit AS VARIANT = OS.WAIT(server, 5000)
+ELSE
+    DIM skipped AS INTEGER
+    FOR skipped = 1 TO checks
+        Check(TRUE, "skipped")
+    NEXT skipped
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

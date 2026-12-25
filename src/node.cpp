@@ -2053,7 +2053,10 @@ void io_loop() {
                         l.rx.append(buf, (size_t)k);
                         l.heard_at = now_ns();
                         if (k < (int)sizeof(buf)) break;
-                        if (l.lan && !l.authed && l.rx.size() > HDR + 8 + MAX_HANDSHAKE_FRAME) break;
+                        // A pass reads at most one frame of the largest size
+                        // the link may announce; read_frames takes what is
+                        // whole before the next pass reads on.
+                        if (l.rx.size() > HDR + 8 + (l.lan && !l.authed ? MAX_HANDSHAKE_FRAME : MAX_FRAME)) break;
                         continue;
                     }
                     if (k == 0 || !would_block()) l.dead = true;

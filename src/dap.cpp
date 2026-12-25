@@ -22,6 +22,11 @@ typedef unsigned short u_short;  // emscripten musl lacks the BSD alias
 #define closesocket close
 #endif
 
+// The longest command line a client may send, without its line end. A client
+// past it is closed, so one that never sends a line end cannot grow the
+// receive buffer without bound.
+static const size_t DAP_MAX_LINE = 1048576;
+
 // Base64 so free-text fields (paths, REPL output, variable values) survive the
 // newline-delimited wire protocol intact - they may contain spaces or newlines
 // that would otherwise be split into bogus tokens or dropped lines.
@@ -214,7 +219,25 @@ void DAPHandler::client_session() {
 #else
         int bytes = recv(client_socket, read_buf, sizeof(read_buf), 0);
 #endif
-        if (bytes <= 0) {
+        bool drop = bytes <= 0;
+        if (!drop) {
+            buffer.append(read_buf, bytes);
+
+            size_t nl;
+            while ((nl = buffer.find('\n')) != std::string::npos) {
+                std::string line = buffer.substr(0, nl);
+                if (!line.empty() && line.back() == '\r') line.pop_back();
+                buffer.erase(0, nl + 1);
+                if (!line.empty()) process_command(line);
+            }
+            // What is left is one unfinished line.
+            if (buffer.size() > DAP_MAX_LINE) {
+                std::cerr << "DAP: a command line longer than " << DAP_MAX_LINE
+                          << " bytes, client closed." << std::endl;
+                drop = true;
+            }
+        }
+        if (drop) {
 #ifdef _WIN32
             closesocket((SOCKET)client_socket);
             client_socket = ~(uintptr_t)0;
@@ -223,15 +246,6 @@ void DAPHandler::client_session() {
             client_socket = -1;
 #endif
             break;
-        }
-        buffer.append(read_buf, bytes);
-
-        size_t nl;
-        while ((nl = buffer.find('\n')) != std::string::npos) {
-            std::string line = buffer.substr(0, nl);
-            if (!line.empty() && line.back() == '\r') line.pop_back();
-            buffer.erase(0, nl + 1);
-            if (!line.empty()) process_command(line);
         }
     }
 }

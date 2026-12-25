@@ -88,6 +88,12 @@ Run and Debug view (`Ctrl+Shift+D`) -> create a `launch.json`, choose
 `stopOnEntry: false` runs straight to your first breakpoint instead of
 pausing on the first line.
 
+Under the debugger (`jdBasic.exe -d [port] <file>`, port 4711 by default)
+jdBasic runs a debug server that takes commands over TCP, one command per
+line. The server takes one client at a time
+and closes a client that sends a line longer than 1 MiB (1048576 bytes,
+without its line end); it then waits for the next one.
+
 ### Breakpoints
 
 Click the gutter (or `F9`) to set a breakpoint. Right-click a breakpoint ->
