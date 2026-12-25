@@ -5254,8 +5254,13 @@ static int g_rc_guest_depth = 0;
 // call; the main thread, waiting in the middle of what it does, may still
 // hold an older one it does not count, so a guest frees only its own.
 static uint64_t g_rc_guest_gen = 0;
-// The main program waits in HTTP.SERVER.WAIT at its own level.
+// The main program waits in HTTP.SERVER.WAIT at its own level, where a guest
+// may free what the program let go of.
 static bool g_rc_parked = false;
+// The main program stands at a statement that handed control to the runtime
+// (RAISEEVENT, a call by name, an event pump) with no frame open: the
+// statement set this itself, and it is taken back while a handler runs.
+static bool g_rc_stmt_parked = false;
 
 // Whether a guest call may free this container or text now.
 static inline bool rc_guest_may_free(uint64_t gen) {
@@ -6565,9 +6570,10 @@ static void rc_drop_later_strings() {
     g_rc.udt_later.clear();
 }
 
-// FUNC frames on the stack. A SUB is called at a statement boundary, so
-// while no FUNC is open no caller holds a container half way through an
-// expression, and what a global or a parameter let go of may be freed.
+// Frames on the stack: one for every FUNC, and one for a SUB that was not
+// called by a call statement or as the handler of a parked statement. While
+// none is open no caller holds a container half way through an expression,
+// and what a global or a parameter let go of may be freed.
 extern "C" void jdb_rc_func_enter(void) { if (rc_on_owner()) g_rc.func_depth++; }
 extern "C" void jdb_rc_func_leave(void) { if (rc_on_owner() && g_rc.func_depth > 0) g_rc.func_depth--; }
 
@@ -6656,6 +6662,41 @@ extern "C" void jdb_rc_guest_leave(int64_t mark) {
 extern "C" void jdb_rc_park(int32_t on) {
     if (!rc_on_owner()) return;
     g_rc_parked = on != 0 && g_rc.func_depth == 0;
+}
+
+// Whether this is the thread the counts belong to, a guest call left out.
+static inline bool rc_on_main() {
+    return g_rc.init && g_rc.owner == rc_this_thread() && !g_rc_guest;
+}
+
+// A call statement that hands control to the runtime says so around the
+// call, after its arguments are computed: with no frame open the program
+// holds nothing half way through an expression while the runtime calls its
+// handlers. Inside a frame the statement does not park.
+extern "C" void jdb_rc_stmt_park(int32_t on) {
+    rc_ready();
+    if (!rc_on_main()) return;
+    g_rc_stmt_parked = on != 0 && g_rc.func_depth == 0;
+}
+
+// The entry of a function the runtime calls for the program (an event
+// handler, a function called by name). It takes the park mark, so nothing
+// the handler does runs as parked, and answers what jdb_rc_handler_leave
+// needs: bit 0 when the program was parked, bit 1 when it was parked with
+// no frame open, which is when a SUB handler runs without a frame of its own.
+extern "C" int32_t jdb_rc_handler_enter(void) {
+    if (!rc_on_main() || !g_rc_stmt_parked) return 0;
+    g_rc_stmt_parked = false;
+    return g_rc.func_depth == 0 ? 3 : 1;
+}
+
+// The handler is back and the program is parked as before. A handler that
+// ran with no frame open leaves none: a raise inside it skipped the leaves
+// of the frames it was in.
+extern "C" void jdb_rc_handler_leave(int32_t was) {
+    if (was == 0 || !rc_on_main()) return;
+    if (was & 2) g_rc.func_depth = 0;
+    g_rc_stmt_parked = true;
 }
 
 // A string a global slot let go of inside a FUNC or SUB: a caller may be

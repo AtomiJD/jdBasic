@@ -1,0 +1,32 @@
+' Module for test_1903_sub_in_expression.jdb: a SUB and a FUNC that call
+' back into the program and then end loop passes of their own, and a SUB
+' that keeps the sum of the array it is handed.
+EXPORT MODULE TEST_1903_MOD
+OPTION "EXPLICIT"
+DIM spinPad AS ARRAY = []
+DIM keptSum AS INTEGER = 0
+
+EXPORT SUB Spin(f AS VARIANT)
+    DIM j AS INTEGER
+    f()
+    FOR j = 1 TO 3
+        spinPad = [[9, 9, 9], [9, 9, 9], [9, 9, 9]]
+    NEXT j
+ENDSUB
+
+EXPORT FUNC SpinF(f AS VARIANT) AS INTEGER
+    DIM j AS INTEGER
+    f()
+    FOR j = 1 TO 3
+        spinPad = [[9, 9, 9], [9, 9, 9], [9, 9, 9]]
+    NEXT j
+    RETURN 0
+ENDFUNC
+
+EXPORT SUB Keep(a AS ARRAY, x AS VARIANT)
+    keptSum = SUM(a)
+ENDSUB
+
+EXPORT FUNC Kept() AS INTEGER
+    RETURN keptSum
+ENDFUNC

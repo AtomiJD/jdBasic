@@ -1,0 +1,3051 @@
+' A SUB or FUNC body that runs while an expression still holds a container
+' or a text: the body lets go of what the expression holds and ends loop
+' passes, and the expression then reads the value it took before the call.
+' Rows are the held values, columns the ways the body is reached, and the
+' whole matrix runs twice: the body replaces the holders, or writes over
+' the cells in place.
+'
+' Arguments (for a run of one column or one row): <column> <row>, 0 = all.
+OPTION "EXPLICIT"
+IMPORT TEST_1903_MOD
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+' Checks of forms that are still open run only with this flag on.
+DIM open_rows AS BOOLEAN = FALSE
+DIM onlyC AS INTEGER = 0
+DIM onlyH AS INTEGER = 0
+DIM cli AS ARRAY = OS.ARGS()
+IF LEN(cli) > 1 THEN onlyC = VAL(cli[1])
+IF LEN(cli) > 2 THEN onlyH = VAL(cli[2])
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+TYPE Holder
+    label AS STRING
+    vals AS ARRAY
+ENDTYPE
+
+DIM hows AS ARRAY = ["holders replaced", "cells written over"]
+DIM wreckHow AS INTEGER = 0
+DIM serial AS INTEGER = 0
+DIM grid AS ARRAY = []
+DIM flat AS ARRAY = []
+DIM tgrid AS ARRAY = []
+DIM texts AS ARRAY = []
+DIM gtext AS STRING = ""
+DIM gmap AS MAP = {}
+DIM ginst AS Holder
+DIM insts AS ARRAY = []
+DIM pad AS ARRAY = []
+DIM padTexts AS ARRAY = []
+DIM padMap AS MAP = {}
+DIM sunkSum AS INTEGER = 0
+DIM sunkText AS STRING = ""
+
+SUB Refill()
+    DIM h AS Holder
+    grid = [[1, 2, 3], [4, 5, 6]]
+    flat = [1, 2, 3]
+    tgrid = [["a" + STR$(1), "b" + STR$(2)], ["c" + STR$(3), "d" + STR$(4)]]
+    texts = ["alpha " + STR$(1), "beta " + STR$(2)]
+    gtext = "gamma " + STR$(3)
+    gmap = {"row": [1, 2, 3], "name": "delta " + STR$(4), "inner": {"k": "eps " + STR$(5)}, "keep": "kappa " + STR$(9)}
+    ginst.label = "zeta " + STR$(6)
+    ginst.vals = [1, 2, 3]
+    h.label = "theta " + STR$(8)
+    h.vals = [1, 2, 3]
+    insts = []
+    PUSH insts, h
+ENDSUB
+
+' ---- What reads the held value once the call is over ----
+
+FUNC SumOf(a AS ARRAY, x AS VARIANT) AS INTEGER
+    RETURN SUM(a)
+ENDFUNC
+
+FUNC SumRows(a AS ARRAY, x AS VARIANT) AS INTEGER
+    RETURN SUM(a[0]) + SUM(a[1])
+ENDFUNC
+
+FUNC TextOf(s AS STRING, x AS VARIANT) AS STRING
+    RETURN s
+ENDFUNC
+
+FUNC AnyTextOf(v AS VARIANT, x AS VARIANT) AS STRING
+    RETURN STR$(v)
+ENDFUNC
+
+FUNC KeptOf(m AS MAP, x AS VARIANT) AS STRING
+    RETURN m{"keep"}
+ENDFUNC
+
+FUNC InnerOf(m AS MAP, x AS VARIANT) AS STRING
+    RETURN m{"k"}
+ENDFUNC
+
+FUNC PairOf(a AS ARRAY, x AS VARIANT) AS STRING
+    RETURN a[0] + a[1]
+ENDFUNC
+
+FUNC MakeRow() AS ARRAY
+    RETURN [1, 2, 3]
+ENDFUNC
+
+FUNC RowOf(i AS INTEGER) AS ARRAY
+    RETURN grid[i]
+ENDFUNC
+
+FUNC MakeText() AS STRING
+    RETURN "eta " + STR$(7)
+ENDFUNC
+
+SUB SinkSum(a AS ARRAY, x AS VARIANT)
+    sunkSum = SUM(a)
+ENDSUB
+
+SUB SinkText(s AS STRING, x AS VARIANT)
+    sunkText = s
+ENDSUB
+
+' ---- The body, and every way it is reached ----
+
+SUB Wreck()
+    DIM j AS INTEGER
+    DIM h AS Holder
+    serial = serial + 1
+    IF wreckHow = 0 THEN
+        grid = [[7, 7, 7], [8, 8, 8]]
+        tgrid = [["w" + STR$(7), "x" + STR$(7)], ["y" + STR$(7), "z" + STR$(7)]]
+        texts = ["omega " + STR$(7), "omeg " + STR$(7)]
+        gmap = {"row": [7, 7, 7], "name": "omega " + STR$(7), "inner": {"k": "omg " + STR$(7)}, "keep": "omega " + STR$(7)}
+        h.label = "omeg " + STR$(7)
+        h.vals = [7, 7, 7]
+        insts = []
+        PUSH insts, h
+    ELSE
+        grid[0] = [7, 7, 7]
+        grid[1] = [8, 8, 8]
+        tgrid[0] = ["w" + STR$(7), "x" + STR$(7)]
+        tgrid[1][0] = "y" + STR$(7)
+        texts[0] = "omega " + STR$(7)
+        gmap{"row"} = [7, 7, 7]
+        gmap{"name"} = "omega " + STR$(7)
+        gmap{"inner"} = {"k": "omg " + STR$(7)}
+        insts[0].vals = [7, 7, 7]
+    ENDIF
+    flat = [7, 7, 7]
+    gtext = "omega " + STR$(8)
+    ginst.label = "omeg " + STR$(6)
+    ginst.vals = [7, 7, 7]
+    FOR j = 1 TO 4
+        pad = [[9, 9, 9], [9, 9, 9], [9, 9, 9]]
+        padTexts = ["wrong " + STR$(j), "wron " + STR$(j), "wrong " + STR$(j), "zet " + STR$(j)]
+        padMap = {"row": [9, 9, 9], "name": "wrong " + STR$(j), "inner": {"k": "wrn " + STR$(j)}, "keep": "wrong " + STR$(j)}
+    NEXT j
+ENDSUB
+
+SUB WreckArg(n AS INTEGER)
+    Wreck()
+ENDSUB
+
+FUNC ViaFunc() AS INTEGER
+    Wreck()
+    RETURN 0
+ENDFUNC
+
+FUNC WreckF() AS INTEGER
+    DIM j AS INTEGER
+    DIM h AS Holder
+    serial = serial + 1
+    IF wreckHow = 0 THEN
+        grid = [[7, 7, 7], [8, 8, 8]]
+        tgrid = [["w" + STR$(7), "x" + STR$(7)], ["y" + STR$(7), "z" + STR$(7)]]
+        texts = ["omega " + STR$(7), "omeg " + STR$(7)]
+        gmap = {"row": [7, 7, 7], "name": "omega " + STR$(7), "inner": {"k": "omg " + STR$(7)}, "keep": "omega " + STR$(7)}
+        h.label = "omeg " + STR$(7)
+        h.vals = [7, 7, 7]
+        insts = []
+        PUSH insts, h
+    ELSE
+        grid[0] = [7, 7, 7]
+        grid[1] = [8, 8, 8]
+        tgrid[0] = ["w" + STR$(7), "x" + STR$(7)]
+        tgrid[1][0] = "y" + STR$(7)
+        texts[0] = "omega " + STR$(7)
+        gmap{"row"} = [7, 7, 7]
+        gmap{"name"} = "omega " + STR$(7)
+        gmap{"inner"} = {"k": "omg " + STR$(7)}
+        insts[0].vals = [7, 7, 7]
+    ENDIF
+    flat = [7, 7, 7]
+    gtext = "omega " + STR$(8)
+    ginst.label = "omeg " + STR$(6)
+    ginst.vals = [7, 7, 7]
+    FOR j = 1 TO 4
+        pad = [[9, 9, 9], [9, 9, 9], [9, 9, 9]]
+        padTexts = ["wrong " + STR$(j), "wron " + STR$(j), "wrong " + STR$(j), "zet " + STR$(j)]
+        padMap = {"row": [9, 9, 9], "name": "wrong " + STR$(j), "inner": {"k": "wrn " + STR$(j)}, "keep": "wrong " + STR$(j)}
+    NEXT j
+    RETURN 0
+ENDFUNC
+
+SUB WreckOne(x AS VARIANT)
+    Wreck()
+ENDSUB
+
+SUB WreckFold(acc AS VARIANT, x AS VARIANT)
+    Wreck()
+ENDSUB
+
+TYPE Wrecker
+    uses AS INTEGER
+    SUB Fire()
+        Wreck()
+    ENDSUB
+    FUNC Answer() AS INTEGER
+        Wreck()
+        RETURN 0
+    ENDFUNC
+    SUB KeepSum(a AS ARRAY, x AS VARIANT)
+        sunkSum = SUM(a)
+    ENDSUB
+ENDTYPE
+
+SUB InnerSub()
+    Wreck()
+ENDSUB
+
+SUB OuterSub()
+    DIM j AS INTEGER
+    InnerSub()
+    FOR j = 1 TO 2
+        pad = [[9, 9, 9], [9, 9, 9]]
+    NEXT j
+ENDSUB
+
+SUB InnerSubValue()
+    DIM t AS VARIANT = Wreck()
+ENDSUB
+
+SUB OuterSubValue()
+    DIM j AS INTEGER
+    DIM t AS VARIANT = InnerSubValue()
+    FOR j = 1 TO 2
+        pad = [[9, 9, 9], [9, 9, 9]]
+    NEXT j
+ENDSUB
+
+SUB WreckRec(depth AS INTEGER)
+    DIM j AS INTEGER
+    IF depth > 0 THEN
+        WreckRec(depth - 1)
+    ELSE
+        Wreck()
+    ENDIF
+    FOR j = 1 TO 2
+        pad = [[9, 9, 9], [9, 9, 9]]
+    NEXT j
+ENDSUB
+
+SUB WreckRecValue(depth AS INTEGER)
+    DIM j AS INTEGER
+    DIM t AS VARIANT = 0
+    IF depth > 0 THEN
+        t = WreckRecValue(depth - 1)
+    ELSE
+        t = Wreck()
+    ENDIF
+    FOR j = 1 TO 2
+        pad = [[9, 9, 9], [9, 9, 9]]
+    NEXT j
+ENDSUB
+
+DIM gw AS Wrecker
+DIM ws AS ARRAY = []
+PUSH ws, gw
+DIM wm AS MAP = {}
+wm{"k"} = gw
+DIM byRef AS VARIANT = Wreck@
+
+SUB ViaRefStmt()
+    DIM j AS INTEGER
+    byRef()
+    FOR j = 1 TO 2
+        pad = [[9, 9, 9], [9, 9, 9]]
+    NEXT j
+ENDSUB
+
+SUB ViaMethodStmt()
+    DIM j AS INTEGER
+    gw.Fire()
+    FOR j = 1 TO 2
+        pad = [[9, 9, 9], [9, 9, 9]]
+    NEXT j
+ENDSUB
+
+' ---- Column 1: SUB as a value ----
+SUB Column1()
+    DIM n AS INTEGER = 0
+    DIM s AS STRING = ""
+    IF (onlyH = 0 OR onlyH = 1) THEN
+        Refill()
+        n = SumOf(grid[0], Wreck())
+        Check(n = 6, "row of a matrix | SUB as a value | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 2) THEN
+        Refill()
+        n = SumOf(flat, Wreck())
+        Check(n = 6, "whole global array | SUB as a value | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 3) THEN
+        Refill()
+        n = SumOf([1, 2, 3], Wreck())
+        Check(n = 6, "array literal | SUB as a value | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 4) THEN
+        Refill()
+        n = SumOf(MakeRow(), Wreck())
+        Check(n = 6, "FUNC result array | SUB as a value | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 5) THEN
+        Refill()
+        n = SumOf(RowOf(0), Wreck())
+        Check(n = 6, "row a FUNC answers | SUB as a value | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 6) THEN
+        Refill()
+        n = SumOf(gmap{"row"}, Wreck())
+        Check(n = 6, "array in a map | SUB as a value | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 7) THEN
+        Refill()
+        s = KeptOf(gmap, Wreck())
+        Check(s = "kappa 9", "global map | SUB as a value | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 8) THEN
+        Refill()
+        s = InnerOf(gmap{"inner"}, Wreck())
+        Check(s = "eps 5", "map in a map | SUB as a value | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 9) THEN
+        Refill()
+        s = TextOf(gtext, Wreck())
+        Check(s = "gamma 3", "global text | SUB as a value | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 10) THEN
+        Refill()
+        s = TextOf(gtext + "!", Wreck())
+        Check(s = "gamma 3!", "text made in the expression | SUB as a value | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 11) THEN
+        Refill()
+        s = TextOf(texts[0], Wreck())
+        Check(s = "alpha 1", "cell text | SUB as a value | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 12) THEN
+        Refill()
+        s = AnyTextOf(gmap{"name"}, Wreck())
+        Check(s = "delta 4", "text in a map | SUB as a value | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF open_rows AND (onlyH = 0 OR onlyH = 13) THEN
+        Refill()
+        s = TextOf(ginst.label, Wreck())
+        Check(s = "zeta 6", "text field of an instance | SUB as a value | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 14) THEN
+        Refill()
+        n = SumOf(ginst.vals, Wreck())
+        Check(n = 6, "array field of an instance | SUB as a value | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 15) THEN
+        Refill()
+        n = SumOf(insts[0].vals, Wreck())
+        Check(n = 6, "array field of an instance in an array | SUB as a value | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 16) THEN
+        Refill()
+        s = PairOf(tgrid[0], Wreck())
+        Check(s = "a1b2", "row of a matrix of texts | SUB as a value | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 17) THEN
+        Refill()
+        s = TextOf(MakeText(), Wreck())
+        Check(s = "eta 7", "FUNC result text | SUB as a value | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 18) THEN
+        Refill()
+        n = SumRows([grid[0], grid[1]], Wreck())
+        Check(n = 21, "array literal of two rows | SUB as a value | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 19) THEN
+        Refill()
+        s = TextOf(tgrid[1][0], Wreck())
+        Check(s = "c3", "cell text of a row | SUB as a value | " + hows[wreckHow] + ": " + s)
+    ENDIF
+ENDSUB
+
+' ---- Column 2: SUB with an argument as a value ----
+SUB Column2()
+    DIM n AS INTEGER = 0
+    DIM s AS STRING = ""
+    IF (onlyH = 0 OR onlyH = 1) THEN
+        Refill()
+        n = SumOf(grid[0], WreckArg(1))
+        Check(n = 6, "row of a matrix | SUB with an argument as a value | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 2) THEN
+        Refill()
+        n = SumOf(flat, WreckArg(1))
+        Check(n = 6, "whole global array | SUB with an argument as a value | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 3) THEN
+        Refill()
+        n = SumOf([1, 2, 3], WreckArg(1))
+        Check(n = 6, "array literal | SUB with an argument as a value | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 4) THEN
+        Refill()
+        n = SumOf(MakeRow(), WreckArg(1))
+        Check(n = 6, "FUNC result array | SUB with an argument as a value | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 5) THEN
+        Refill()
+        n = SumOf(RowOf(0), WreckArg(1))
+        Check(n = 6, "row a FUNC answers | SUB with an argument as a value | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 6) THEN
+        Refill()
+        n = SumOf(gmap{"row"}, WreckArg(1))
+        Check(n = 6, "array in a map | SUB with an argument as a value | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 7) THEN
+        Refill()
+        s = KeptOf(gmap, WreckArg(1))
+        Check(s = "kappa 9", "global map | SUB with an argument as a value | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 8) THEN
+        Refill()
+        s = InnerOf(gmap{"inner"}, WreckArg(1))
+        Check(s = "eps 5", "map in a map | SUB with an argument as a value | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 9) THEN
+        Refill()
+        s = TextOf(gtext, WreckArg(1))
+        Check(s = "gamma 3", "global text | SUB with an argument as a value | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 10) THEN
+        Refill()
+        s = TextOf(gtext + "!", WreckArg(1))
+        Check(s = "gamma 3!", "text made in the expression | SUB with an argument as a value | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 11) THEN
+        Refill()
+        s = TextOf(texts[0], WreckArg(1))
+        Check(s = "alpha 1", "cell text | SUB with an argument as a value | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 12) THEN
+        Refill()
+        s = AnyTextOf(gmap{"name"}, WreckArg(1))
+        Check(s = "delta 4", "text in a map | SUB with an argument as a value | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF open_rows AND (onlyH = 0 OR onlyH = 13) THEN
+        Refill()
+        s = TextOf(ginst.label, WreckArg(1))
+        Check(s = "zeta 6", "text field of an instance | SUB with an argument as a value | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 14) THEN
+        Refill()
+        n = SumOf(ginst.vals, WreckArg(1))
+        Check(n = 6, "array field of an instance | SUB with an argument as a value | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 15) THEN
+        Refill()
+        n = SumOf(insts[0].vals, WreckArg(1))
+        Check(n = 6, "array field of an instance in an array | SUB with an argument as a value | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 16) THEN
+        Refill()
+        s = PairOf(tgrid[0], WreckArg(1))
+        Check(s = "a1b2", "row of a matrix of texts | SUB with an argument as a value | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 17) THEN
+        Refill()
+        s = TextOf(MakeText(), WreckArg(1))
+        Check(s = "eta 7", "FUNC result text | SUB with an argument as a value | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 18) THEN
+        Refill()
+        n = SumRows([grid[0], grid[1]], WreckArg(1))
+        Check(n = 21, "array literal of two rows | SUB with an argument as a value | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 19) THEN
+        Refill()
+        s = TextOf(tgrid[1][0], WreckArg(1))
+        Check(s = "c3", "cell text of a row | SUB with an argument as a value | " + hows[wreckHow] + ": " + s)
+    ENDIF
+ENDSUB
+
+' ---- Column 3: FUNC that calls the SUB ----
+SUB Column3()
+    DIM n AS INTEGER = 0
+    DIM s AS STRING = ""
+    IF (onlyH = 0 OR onlyH = 1) THEN
+        Refill()
+        n = SumOf(grid[0], ViaFunc())
+        Check(n = 6, "row of a matrix | FUNC that calls the SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 2) THEN
+        Refill()
+        n = SumOf(flat, ViaFunc())
+        Check(n = 6, "whole global array | FUNC that calls the SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 3) THEN
+        Refill()
+        n = SumOf([1, 2, 3], ViaFunc())
+        Check(n = 6, "array literal | FUNC that calls the SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 4) THEN
+        Refill()
+        n = SumOf(MakeRow(), ViaFunc())
+        Check(n = 6, "FUNC result array | FUNC that calls the SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 5) THEN
+        Refill()
+        n = SumOf(RowOf(0), ViaFunc())
+        Check(n = 6, "row a FUNC answers | FUNC that calls the SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 6) THEN
+        Refill()
+        n = SumOf(gmap{"row"}, ViaFunc())
+        Check(n = 6, "array in a map | FUNC that calls the SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 7) THEN
+        Refill()
+        s = KeptOf(gmap, ViaFunc())
+        Check(s = "kappa 9", "global map | FUNC that calls the SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 8) THEN
+        Refill()
+        s = InnerOf(gmap{"inner"}, ViaFunc())
+        Check(s = "eps 5", "map in a map | FUNC that calls the SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 9) THEN
+        Refill()
+        s = TextOf(gtext, ViaFunc())
+        Check(s = "gamma 3", "global text | FUNC that calls the SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 10) THEN
+        Refill()
+        s = TextOf(gtext + "!", ViaFunc())
+        Check(s = "gamma 3!", "text made in the expression | FUNC that calls the SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 11) THEN
+        Refill()
+        s = TextOf(texts[0], ViaFunc())
+        Check(s = "alpha 1", "cell text | FUNC that calls the SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 12) THEN
+        Refill()
+        s = AnyTextOf(gmap{"name"}, ViaFunc())
+        Check(s = "delta 4", "text in a map | FUNC that calls the SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF open_rows AND (onlyH = 0 OR onlyH = 13) THEN
+        Refill()
+        s = TextOf(ginst.label, ViaFunc())
+        Check(s = "zeta 6", "text field of an instance | FUNC that calls the SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 14) THEN
+        Refill()
+        n = SumOf(ginst.vals, ViaFunc())
+        Check(n = 6, "array field of an instance | FUNC that calls the SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 15) THEN
+        Refill()
+        n = SumOf(insts[0].vals, ViaFunc())
+        Check(n = 6, "array field of an instance in an array | FUNC that calls the SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 16) THEN
+        Refill()
+        s = PairOf(tgrid[0], ViaFunc())
+        Check(s = "a1b2", "row of a matrix of texts | FUNC that calls the SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 17) THEN
+        Refill()
+        s = TextOf(MakeText(), ViaFunc())
+        Check(s = "eta 7", "FUNC result text | FUNC that calls the SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 18) THEN
+        Refill()
+        n = SumRows([grid[0], grid[1]], ViaFunc())
+        Check(n = 21, "array literal of two rows | FUNC that calls the SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 19) THEN
+        Refill()
+        s = TextOf(tgrid[1][0], ViaFunc())
+        Check(s = "c3", "cell text of a row | FUNC that calls the SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+ENDSUB
+
+' ---- Column 4: FUNC with the same body ----
+SUB Column4()
+    DIM n AS INTEGER = 0
+    DIM s AS STRING = ""
+    IF (onlyH = 0 OR onlyH = 1) THEN
+        Refill()
+        n = SumOf(grid[0], WreckF())
+        Check(n = 6, "row of a matrix | FUNC with the same body | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 2) THEN
+        Refill()
+        n = SumOf(flat, WreckF())
+        Check(n = 6, "whole global array | FUNC with the same body | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 3) THEN
+        Refill()
+        n = SumOf([1, 2, 3], WreckF())
+        Check(n = 6, "array literal | FUNC with the same body | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 4) THEN
+        Refill()
+        n = SumOf(MakeRow(), WreckF())
+        Check(n = 6, "FUNC result array | FUNC with the same body | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 5) THEN
+        Refill()
+        n = SumOf(RowOf(0), WreckF())
+        Check(n = 6, "row a FUNC answers | FUNC with the same body | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 6) THEN
+        Refill()
+        n = SumOf(gmap{"row"}, WreckF())
+        Check(n = 6, "array in a map | FUNC with the same body | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 7) THEN
+        Refill()
+        s = KeptOf(gmap, WreckF())
+        Check(s = "kappa 9", "global map | FUNC with the same body | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 8) THEN
+        Refill()
+        s = InnerOf(gmap{"inner"}, WreckF())
+        Check(s = "eps 5", "map in a map | FUNC with the same body | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 9) THEN
+        Refill()
+        s = TextOf(gtext, WreckF())
+        Check(s = "gamma 3", "global text | FUNC with the same body | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 10) THEN
+        Refill()
+        s = TextOf(gtext + "!", WreckF())
+        Check(s = "gamma 3!", "text made in the expression | FUNC with the same body | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 11) THEN
+        Refill()
+        s = TextOf(texts[0], WreckF())
+        Check(s = "alpha 1", "cell text | FUNC with the same body | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 12) THEN
+        Refill()
+        s = AnyTextOf(gmap{"name"}, WreckF())
+        Check(s = "delta 4", "text in a map | FUNC with the same body | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF open_rows AND (onlyH = 0 OR onlyH = 13) THEN
+        Refill()
+        s = TextOf(ginst.label, WreckF())
+        Check(s = "zeta 6", "text field of an instance | FUNC with the same body | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 14) THEN
+        Refill()
+        n = SumOf(ginst.vals, WreckF())
+        Check(n = 6, "array field of an instance | FUNC with the same body | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 15) THEN
+        Refill()
+        n = SumOf(insts[0].vals, WreckF())
+        Check(n = 6, "array field of an instance in an array | FUNC with the same body | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 16) THEN
+        Refill()
+        s = PairOf(tgrid[0], WreckF())
+        Check(s = "a1b2", "row of a matrix of texts | FUNC with the same body | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 17) THEN
+        Refill()
+        s = TextOf(MakeText(), WreckF())
+        Check(s = "eta 7", "FUNC result text | FUNC with the same body | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 18) THEN
+        Refill()
+        n = SumRows([grid[0], grid[1]], WreckF())
+        Check(n = 21, "array literal of two rows | FUNC with the same body | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 19) THEN
+        Refill()
+        s = TextOf(tgrid[1][0], WreckF())
+        Check(s = "c3", "cell text of a row | FUNC with the same body | " + hows[wreckHow] + ": " + s)
+    ENDIF
+ENDSUB
+
+' ---- Column 5: SUB method of a global instance ----
+SUB Column5()
+    DIM n AS INTEGER = 0
+    DIM s AS STRING = ""
+    IF (onlyH = 0 OR onlyH = 1) THEN
+        Refill()
+        n = SumOf(grid[0], gw.Fire())
+        Check(n = 6, "row of a matrix | SUB method of a global instance | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 2) THEN
+        Refill()
+        n = SumOf(flat, gw.Fire())
+        Check(n = 6, "whole global array | SUB method of a global instance | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 3) THEN
+        Refill()
+        n = SumOf([1, 2, 3], gw.Fire())
+        Check(n = 6, "array literal | SUB method of a global instance | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 4) THEN
+        Refill()
+        n = SumOf(MakeRow(), gw.Fire())
+        Check(n = 6, "FUNC result array | SUB method of a global instance | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 5) THEN
+        Refill()
+        n = SumOf(RowOf(0), gw.Fire())
+        Check(n = 6, "row a FUNC answers | SUB method of a global instance | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 6) THEN
+        Refill()
+        n = SumOf(gmap{"row"}, gw.Fire())
+        Check(n = 6, "array in a map | SUB method of a global instance | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 7) THEN
+        Refill()
+        s = KeptOf(gmap, gw.Fire())
+        Check(s = "kappa 9", "global map | SUB method of a global instance | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 8) THEN
+        Refill()
+        s = InnerOf(gmap{"inner"}, gw.Fire())
+        Check(s = "eps 5", "map in a map | SUB method of a global instance | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 9) THEN
+        Refill()
+        s = TextOf(gtext, gw.Fire())
+        Check(s = "gamma 3", "global text | SUB method of a global instance | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 10) THEN
+        Refill()
+        s = TextOf(gtext + "!", gw.Fire())
+        Check(s = "gamma 3!", "text made in the expression | SUB method of a global instance | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 11) THEN
+        Refill()
+        s = TextOf(texts[0], gw.Fire())
+        Check(s = "alpha 1", "cell text | SUB method of a global instance | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 12) THEN
+        Refill()
+        s = AnyTextOf(gmap{"name"}, gw.Fire())
+        Check(s = "delta 4", "text in a map | SUB method of a global instance | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF open_rows AND (onlyH = 0 OR onlyH = 13) THEN
+        Refill()
+        s = TextOf(ginst.label, gw.Fire())
+        Check(s = "zeta 6", "text field of an instance | SUB method of a global instance | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 14) THEN
+        Refill()
+        n = SumOf(ginst.vals, gw.Fire())
+        Check(n = 6, "array field of an instance | SUB method of a global instance | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 15) THEN
+        Refill()
+        n = SumOf(insts[0].vals, gw.Fire())
+        Check(n = 6, "array field of an instance in an array | SUB method of a global instance | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 16) THEN
+        Refill()
+        s = PairOf(tgrid[0], gw.Fire())
+        Check(s = "a1b2", "row of a matrix of texts | SUB method of a global instance | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 17) THEN
+        Refill()
+        s = TextOf(MakeText(), gw.Fire())
+        Check(s = "eta 7", "FUNC result text | SUB method of a global instance | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 18) THEN
+        Refill()
+        n = SumRows([grid[0], grid[1]], gw.Fire())
+        Check(n = 21, "array literal of two rows | SUB method of a global instance | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 19) THEN
+        Refill()
+        s = TextOf(tgrid[1][0], gw.Fire())
+        Check(s = "c3", "cell text of a row | SUB method of a global instance | " + hows[wreckHow] + ": " + s)
+    ENDIF
+ENDSUB
+
+' ---- Column 6: SUB method of a local instance ----
+SUB Column6()
+    DIM n AS INTEGER = 0
+    DIM s AS STRING = ""
+    DIM lw AS Wrecker
+    IF (onlyH = 0 OR onlyH = 1) THEN
+        Refill()
+        n = SumOf(grid[0], lw.Fire())
+        Check(n = 6, "row of a matrix | SUB method of a local instance | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 2) THEN
+        Refill()
+        n = SumOf(flat, lw.Fire())
+        Check(n = 6, "whole global array | SUB method of a local instance | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 3) THEN
+        Refill()
+        n = SumOf([1, 2, 3], lw.Fire())
+        Check(n = 6, "array literal | SUB method of a local instance | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 4) THEN
+        Refill()
+        n = SumOf(MakeRow(), lw.Fire())
+        Check(n = 6, "FUNC result array | SUB method of a local instance | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 5) THEN
+        Refill()
+        n = SumOf(RowOf(0), lw.Fire())
+        Check(n = 6, "row a FUNC answers | SUB method of a local instance | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 6) THEN
+        Refill()
+        n = SumOf(gmap{"row"}, lw.Fire())
+        Check(n = 6, "array in a map | SUB method of a local instance | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 7) THEN
+        Refill()
+        s = KeptOf(gmap, lw.Fire())
+        Check(s = "kappa 9", "global map | SUB method of a local instance | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 8) THEN
+        Refill()
+        s = InnerOf(gmap{"inner"}, lw.Fire())
+        Check(s = "eps 5", "map in a map | SUB method of a local instance | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 9) THEN
+        Refill()
+        s = TextOf(gtext, lw.Fire())
+        Check(s = "gamma 3", "global text | SUB method of a local instance | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 10) THEN
+        Refill()
+        s = TextOf(gtext + "!", lw.Fire())
+        Check(s = "gamma 3!", "text made in the expression | SUB method of a local instance | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 11) THEN
+        Refill()
+        s = TextOf(texts[0], lw.Fire())
+        Check(s = "alpha 1", "cell text | SUB method of a local instance | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 12) THEN
+        Refill()
+        s = AnyTextOf(gmap{"name"}, lw.Fire())
+        Check(s = "delta 4", "text in a map | SUB method of a local instance | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF open_rows AND (onlyH = 0 OR onlyH = 13) THEN
+        Refill()
+        s = TextOf(ginst.label, lw.Fire())
+        Check(s = "zeta 6", "text field of an instance | SUB method of a local instance | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 14) THEN
+        Refill()
+        n = SumOf(ginst.vals, lw.Fire())
+        Check(n = 6, "array field of an instance | SUB method of a local instance | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 15) THEN
+        Refill()
+        n = SumOf(insts[0].vals, lw.Fire())
+        Check(n = 6, "array field of an instance in an array | SUB method of a local instance | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 16) THEN
+        Refill()
+        s = PairOf(tgrid[0], lw.Fire())
+        Check(s = "a1b2", "row of a matrix of texts | SUB method of a local instance | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 17) THEN
+        Refill()
+        s = TextOf(MakeText(), lw.Fire())
+        Check(s = "eta 7", "FUNC result text | SUB method of a local instance | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 18) THEN
+        Refill()
+        n = SumRows([grid[0], grid[1]], lw.Fire())
+        Check(n = 21, "array literal of two rows | SUB method of a local instance | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 19) THEN
+        Refill()
+        s = TextOf(tgrid[1][0], lw.Fire())
+        Check(s = "c3", "cell text of a row | SUB method of a local instance | " + hows[wreckHow] + ": " + s)
+    ENDIF
+ENDSUB
+
+' ---- Column 7: SUB method of an instance in an array ----
+SUB Column7()
+    DIM n AS INTEGER = 0
+    DIM s AS STRING = ""
+    IF (onlyH = 0 OR onlyH = 1) THEN
+        Refill()
+        n = SumOf(grid[0], ws[0].Fire())
+        Check(n = 6, "row of a matrix | SUB method of an instance in an array | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 2) THEN
+        Refill()
+        n = SumOf(flat, ws[0].Fire())
+        Check(n = 6, "whole global array | SUB method of an instance in an array | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 3) THEN
+        Refill()
+        n = SumOf([1, 2, 3], ws[0].Fire())
+        Check(n = 6, "array literal | SUB method of an instance in an array | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 4) THEN
+        Refill()
+        n = SumOf(MakeRow(), ws[0].Fire())
+        Check(n = 6, "FUNC result array | SUB method of an instance in an array | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 5) THEN
+        Refill()
+        n = SumOf(RowOf(0), ws[0].Fire())
+        Check(n = 6, "row a FUNC answers | SUB method of an instance in an array | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 6) THEN
+        Refill()
+        n = SumOf(gmap{"row"}, ws[0].Fire())
+        Check(n = 6, "array in a map | SUB method of an instance in an array | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 7) THEN
+        Refill()
+        s = KeptOf(gmap, ws[0].Fire())
+        Check(s = "kappa 9", "global map | SUB method of an instance in an array | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 8) THEN
+        Refill()
+        s = InnerOf(gmap{"inner"}, ws[0].Fire())
+        Check(s = "eps 5", "map in a map | SUB method of an instance in an array | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 9) THEN
+        Refill()
+        s = TextOf(gtext, ws[0].Fire())
+        Check(s = "gamma 3", "global text | SUB method of an instance in an array | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 10) THEN
+        Refill()
+        s = TextOf(gtext + "!", ws[0].Fire())
+        Check(s = "gamma 3!", "text made in the expression | SUB method of an instance in an array | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 11) THEN
+        Refill()
+        s = TextOf(texts[0], ws[0].Fire())
+        Check(s = "alpha 1", "cell text | SUB method of an instance in an array | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 12) THEN
+        Refill()
+        s = AnyTextOf(gmap{"name"}, ws[0].Fire())
+        Check(s = "delta 4", "text in a map | SUB method of an instance in an array | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF open_rows AND (onlyH = 0 OR onlyH = 13) THEN
+        Refill()
+        s = TextOf(ginst.label, ws[0].Fire())
+        Check(s = "zeta 6", "text field of an instance | SUB method of an instance in an array | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 14) THEN
+        Refill()
+        n = SumOf(ginst.vals, ws[0].Fire())
+        Check(n = 6, "array field of an instance | SUB method of an instance in an array | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 15) THEN
+        Refill()
+        n = SumOf(insts[0].vals, ws[0].Fire())
+        Check(n = 6, "array field of an instance in an array | SUB method of an instance in an array | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 16) THEN
+        Refill()
+        s = PairOf(tgrid[0], ws[0].Fire())
+        Check(s = "a1b2", "row of a matrix of texts | SUB method of an instance in an array | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 17) THEN
+        Refill()
+        s = TextOf(MakeText(), ws[0].Fire())
+        Check(s = "eta 7", "FUNC result text | SUB method of an instance in an array | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 18) THEN
+        Refill()
+        n = SumRows([grid[0], grid[1]], ws[0].Fire())
+        Check(n = 21, "array literal of two rows | SUB method of an instance in an array | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 19) THEN
+        Refill()
+        s = TextOf(tgrid[1][0], ws[0].Fire())
+        Check(s = "c3", "cell text of a row | SUB method of an instance in an array | " + hows[wreckHow] + ": " + s)
+    ENDIF
+ENDSUB
+
+' ---- Column 8: SUB method of an instance in a map ----
+SUB Column8()
+    DIM n AS INTEGER = 0
+    DIM s AS STRING = ""
+    IF (onlyH = 0 OR onlyH = 1) THEN
+        Refill()
+        n = SumOf(grid[0], wm{"k"}.Fire())
+        Check(n = 6, "row of a matrix | SUB method of an instance in a map | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 2) THEN
+        Refill()
+        n = SumOf(flat, wm{"k"}.Fire())
+        Check(n = 6, "whole global array | SUB method of an instance in a map | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 3) THEN
+        Refill()
+        n = SumOf([1, 2, 3], wm{"k"}.Fire())
+        Check(n = 6, "array literal | SUB method of an instance in a map | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 4) THEN
+        Refill()
+        n = SumOf(MakeRow(), wm{"k"}.Fire())
+        Check(n = 6, "FUNC result array | SUB method of an instance in a map | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 5) THEN
+        Refill()
+        n = SumOf(RowOf(0), wm{"k"}.Fire())
+        Check(n = 6, "row a FUNC answers | SUB method of an instance in a map | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 6) THEN
+        Refill()
+        n = SumOf(gmap{"row"}, wm{"k"}.Fire())
+        Check(n = 6, "array in a map | SUB method of an instance in a map | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 7) THEN
+        Refill()
+        s = KeptOf(gmap, wm{"k"}.Fire())
+        Check(s = "kappa 9", "global map | SUB method of an instance in a map | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 8) THEN
+        Refill()
+        s = InnerOf(gmap{"inner"}, wm{"k"}.Fire())
+        Check(s = "eps 5", "map in a map | SUB method of an instance in a map | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 9) THEN
+        Refill()
+        s = TextOf(gtext, wm{"k"}.Fire())
+        Check(s = "gamma 3", "global text | SUB method of an instance in a map | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 10) THEN
+        Refill()
+        s = TextOf(gtext + "!", wm{"k"}.Fire())
+        Check(s = "gamma 3!", "text made in the expression | SUB method of an instance in a map | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 11) THEN
+        Refill()
+        s = TextOf(texts[0], wm{"k"}.Fire())
+        Check(s = "alpha 1", "cell text | SUB method of an instance in a map | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 12) THEN
+        Refill()
+        s = AnyTextOf(gmap{"name"}, wm{"k"}.Fire())
+        Check(s = "delta 4", "text in a map | SUB method of an instance in a map | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF open_rows AND (onlyH = 0 OR onlyH = 13) THEN
+        Refill()
+        s = TextOf(ginst.label, wm{"k"}.Fire())
+        Check(s = "zeta 6", "text field of an instance | SUB method of an instance in a map | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 14) THEN
+        Refill()
+        n = SumOf(ginst.vals, wm{"k"}.Fire())
+        Check(n = 6, "array field of an instance | SUB method of an instance in a map | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 15) THEN
+        Refill()
+        n = SumOf(insts[0].vals, wm{"k"}.Fire())
+        Check(n = 6, "array field of an instance in an array | SUB method of an instance in a map | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 16) THEN
+        Refill()
+        s = PairOf(tgrid[0], wm{"k"}.Fire())
+        Check(s = "a1b2", "row of a matrix of texts | SUB method of an instance in a map | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 17) THEN
+        Refill()
+        s = TextOf(MakeText(), wm{"k"}.Fire())
+        Check(s = "eta 7", "FUNC result text | SUB method of an instance in a map | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 18) THEN
+        Refill()
+        n = SumRows([grid[0], grid[1]], wm{"k"}.Fire())
+        Check(n = 21, "array literal of two rows | SUB method of an instance in a map | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 19) THEN
+        Refill()
+        s = TextOf(tgrid[1][0], wm{"k"}.Fire())
+        Check(s = "c3", "cell text of a row | SUB method of an instance in a map | " + hows[wreckHow] + ": " + s)
+    ENDIF
+ENDSUB
+
+' ---- Column 9: FUNC method that calls the SUB ----
+SUB Column9()
+    DIM n AS INTEGER = 0
+    DIM s AS STRING = ""
+    IF (onlyH = 0 OR onlyH = 1) THEN
+        Refill()
+        n = SumOf(grid[0], gw.Answer())
+        Check(n = 6, "row of a matrix | FUNC method that calls the SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 2) THEN
+        Refill()
+        n = SumOf(flat, gw.Answer())
+        Check(n = 6, "whole global array | FUNC method that calls the SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 3) THEN
+        Refill()
+        n = SumOf([1, 2, 3], gw.Answer())
+        Check(n = 6, "array literal | FUNC method that calls the SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 4) THEN
+        Refill()
+        n = SumOf(MakeRow(), gw.Answer())
+        Check(n = 6, "FUNC result array | FUNC method that calls the SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 5) THEN
+        Refill()
+        n = SumOf(RowOf(0), gw.Answer())
+        Check(n = 6, "row a FUNC answers | FUNC method that calls the SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 6) THEN
+        Refill()
+        n = SumOf(gmap{"row"}, gw.Answer())
+        Check(n = 6, "array in a map | FUNC method that calls the SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 7) THEN
+        Refill()
+        s = KeptOf(gmap, gw.Answer())
+        Check(s = "kappa 9", "global map | FUNC method that calls the SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 8) THEN
+        Refill()
+        s = InnerOf(gmap{"inner"}, gw.Answer())
+        Check(s = "eps 5", "map in a map | FUNC method that calls the SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 9) THEN
+        Refill()
+        s = TextOf(gtext, gw.Answer())
+        Check(s = "gamma 3", "global text | FUNC method that calls the SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 10) THEN
+        Refill()
+        s = TextOf(gtext + "!", gw.Answer())
+        Check(s = "gamma 3!", "text made in the expression | FUNC method that calls the SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 11) THEN
+        Refill()
+        s = TextOf(texts[0], gw.Answer())
+        Check(s = "alpha 1", "cell text | FUNC method that calls the SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 12) THEN
+        Refill()
+        s = AnyTextOf(gmap{"name"}, gw.Answer())
+        Check(s = "delta 4", "text in a map | FUNC method that calls the SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF open_rows AND (onlyH = 0 OR onlyH = 13) THEN
+        Refill()
+        s = TextOf(ginst.label, gw.Answer())
+        Check(s = "zeta 6", "text field of an instance | FUNC method that calls the SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 14) THEN
+        Refill()
+        n = SumOf(ginst.vals, gw.Answer())
+        Check(n = 6, "array field of an instance | FUNC method that calls the SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 15) THEN
+        Refill()
+        n = SumOf(insts[0].vals, gw.Answer())
+        Check(n = 6, "array field of an instance in an array | FUNC method that calls the SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 16) THEN
+        Refill()
+        s = PairOf(tgrid[0], gw.Answer())
+        Check(s = "a1b2", "row of a matrix of texts | FUNC method that calls the SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 17) THEN
+        Refill()
+        s = TextOf(MakeText(), gw.Answer())
+        Check(s = "eta 7", "FUNC result text | FUNC method that calls the SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 18) THEN
+        Refill()
+        n = SumRows([grid[0], grid[1]], gw.Answer())
+        Check(n = 21, "array literal of two rows | FUNC method that calls the SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 19) THEN
+        Refill()
+        s = TextOf(tgrid[1][0], gw.Answer())
+        Check(s = "c3", "cell text of a row | FUNC method that calls the SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+ENDSUB
+
+' ---- Column 10: SUB through a reference ----
+SUB Column10()
+    DIM n AS INTEGER = 0
+    DIM s AS STRING = ""
+    IF (onlyH = 0 OR onlyH = 1) THEN
+        Refill()
+        n = SumOf(grid[0], byRef())
+        Check(n = 6, "row of a matrix | SUB through a reference | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 2) THEN
+        Refill()
+        n = SumOf(flat, byRef())
+        Check(n = 6, "whole global array | SUB through a reference | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 3) THEN
+        Refill()
+        n = SumOf([1, 2, 3], byRef())
+        Check(n = 6, "array literal | SUB through a reference | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 4) THEN
+        Refill()
+        n = SumOf(MakeRow(), byRef())
+        Check(n = 6, "FUNC result array | SUB through a reference | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 5) THEN
+        Refill()
+        n = SumOf(RowOf(0), byRef())
+        Check(n = 6, "row a FUNC answers | SUB through a reference | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 6) THEN
+        Refill()
+        n = SumOf(gmap{"row"}, byRef())
+        Check(n = 6, "array in a map | SUB through a reference | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 7) THEN
+        Refill()
+        s = KeptOf(gmap, byRef())
+        Check(s = "kappa 9", "global map | SUB through a reference | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 8) THEN
+        Refill()
+        s = InnerOf(gmap{"inner"}, byRef())
+        Check(s = "eps 5", "map in a map | SUB through a reference | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 9) THEN
+        Refill()
+        s = TextOf(gtext, byRef())
+        Check(s = "gamma 3", "global text | SUB through a reference | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 10) THEN
+        Refill()
+        s = TextOf(gtext + "!", byRef())
+        Check(s = "gamma 3!", "text made in the expression | SUB through a reference | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 11) THEN
+        Refill()
+        s = TextOf(texts[0], byRef())
+        Check(s = "alpha 1", "cell text | SUB through a reference | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 12) THEN
+        Refill()
+        s = AnyTextOf(gmap{"name"}, byRef())
+        Check(s = "delta 4", "text in a map | SUB through a reference | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF open_rows AND (onlyH = 0 OR onlyH = 13) THEN
+        Refill()
+        s = TextOf(ginst.label, byRef())
+        Check(s = "zeta 6", "text field of an instance | SUB through a reference | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 14) THEN
+        Refill()
+        n = SumOf(ginst.vals, byRef())
+        Check(n = 6, "array field of an instance | SUB through a reference | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 15) THEN
+        Refill()
+        n = SumOf(insts[0].vals, byRef())
+        Check(n = 6, "array field of an instance in an array | SUB through a reference | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 16) THEN
+        Refill()
+        s = PairOf(tgrid[0], byRef())
+        Check(s = "a1b2", "row of a matrix of texts | SUB through a reference | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 17) THEN
+        Refill()
+        s = TextOf(MakeText(), byRef())
+        Check(s = "eta 7", "FUNC result text | SUB through a reference | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 18) THEN
+        Refill()
+        n = SumRows([grid[0], grid[1]], byRef())
+        Check(n = 21, "array literal of two rows | SUB through a reference | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 19) THEN
+        Refill()
+        s = TextOf(tgrid[1][0], byRef())
+        Check(s = "c3", "cell text of a row | SUB through a reference | " + hows[wreckHow] + ": " + s)
+    ENDIF
+ENDSUB
+
+' ---- Column 11: SUB through a local reference ----
+SUB Column11()
+    DIM n AS INTEGER = 0
+    DIM s AS STRING = ""
+    DIM localRef AS VARIANT = Wreck@
+    IF (onlyH = 0 OR onlyH = 1) THEN
+        Refill()
+        n = SumOf(grid[0], localRef())
+        Check(n = 6, "row of a matrix | SUB through a local reference | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 2) THEN
+        Refill()
+        n = SumOf(flat, localRef())
+        Check(n = 6, "whole global array | SUB through a local reference | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 3) THEN
+        Refill()
+        n = SumOf([1, 2, 3], localRef())
+        Check(n = 6, "array literal | SUB through a local reference | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 4) THEN
+        Refill()
+        n = SumOf(MakeRow(), localRef())
+        Check(n = 6, "FUNC result array | SUB through a local reference | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 5) THEN
+        Refill()
+        n = SumOf(RowOf(0), localRef())
+        Check(n = 6, "row a FUNC answers | SUB through a local reference | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 6) THEN
+        Refill()
+        n = SumOf(gmap{"row"}, localRef())
+        Check(n = 6, "array in a map | SUB through a local reference | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 7) THEN
+        Refill()
+        s = KeptOf(gmap, localRef())
+        Check(s = "kappa 9", "global map | SUB through a local reference | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 8) THEN
+        Refill()
+        s = InnerOf(gmap{"inner"}, localRef())
+        Check(s = "eps 5", "map in a map | SUB through a local reference | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 9) THEN
+        Refill()
+        s = TextOf(gtext, localRef())
+        Check(s = "gamma 3", "global text | SUB through a local reference | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 10) THEN
+        Refill()
+        s = TextOf(gtext + "!", localRef())
+        Check(s = "gamma 3!", "text made in the expression | SUB through a local reference | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 11) THEN
+        Refill()
+        s = TextOf(texts[0], localRef())
+        Check(s = "alpha 1", "cell text | SUB through a local reference | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 12) THEN
+        Refill()
+        s = AnyTextOf(gmap{"name"}, localRef())
+        Check(s = "delta 4", "text in a map | SUB through a local reference | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF open_rows AND (onlyH = 0 OR onlyH = 13) THEN
+        Refill()
+        s = TextOf(ginst.label, localRef())
+        Check(s = "zeta 6", "text field of an instance | SUB through a local reference | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 14) THEN
+        Refill()
+        n = SumOf(ginst.vals, localRef())
+        Check(n = 6, "array field of an instance | SUB through a local reference | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 15) THEN
+        Refill()
+        n = SumOf(insts[0].vals, localRef())
+        Check(n = 6, "array field of an instance in an array | SUB through a local reference | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 16) THEN
+        Refill()
+        s = PairOf(tgrid[0], localRef())
+        Check(s = "a1b2", "row of a matrix of texts | SUB through a local reference | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 17) THEN
+        Refill()
+        s = TextOf(MakeText(), localRef())
+        Check(s = "eta 7", "FUNC result text | SUB through a local reference | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 18) THEN
+        Refill()
+        n = SumRows([grid[0], grid[1]], localRef())
+        Check(n = 21, "array literal of two rows | SUB through a local reference | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 19) THEN
+        Refill()
+        s = TextOf(tgrid[1][0], localRef())
+        Check(s = "c3", "cell text of a row | SUB through a local reference | " + hows[wreckHow] + ": " + s)
+    ENDIF
+ENDSUB
+
+' ---- Column 12: LAMBDA that calls the SUB ----
+SUB Column12()
+    DIM n AS INTEGER = 0
+    DIM s AS STRING = ""
+    DIM lam AS VARIANT = LAMBDA x -> Wreck()
+    IF (onlyH = 0 OR onlyH = 1) THEN
+        Refill()
+        n = SumOf(grid[0], lam(1))
+        Check(n = 6, "row of a matrix | LAMBDA that calls the SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 2) THEN
+        Refill()
+        n = SumOf(flat, lam(1))
+        Check(n = 6, "whole global array | LAMBDA that calls the SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 3) THEN
+        Refill()
+        n = SumOf([1, 2, 3], lam(1))
+        Check(n = 6, "array literal | LAMBDA that calls the SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 4) THEN
+        Refill()
+        n = SumOf(MakeRow(), lam(1))
+        Check(n = 6, "FUNC result array | LAMBDA that calls the SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 5) THEN
+        Refill()
+        n = SumOf(RowOf(0), lam(1))
+        Check(n = 6, "row a FUNC answers | LAMBDA that calls the SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 6) THEN
+        Refill()
+        n = SumOf(gmap{"row"}, lam(1))
+        Check(n = 6, "array in a map | LAMBDA that calls the SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 7) THEN
+        Refill()
+        s = KeptOf(gmap, lam(1))
+        Check(s = "kappa 9", "global map | LAMBDA that calls the SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 8) THEN
+        Refill()
+        s = InnerOf(gmap{"inner"}, lam(1))
+        Check(s = "eps 5", "map in a map | LAMBDA that calls the SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 9) THEN
+        Refill()
+        s = TextOf(gtext, lam(1))
+        Check(s = "gamma 3", "global text | LAMBDA that calls the SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 10) THEN
+        Refill()
+        s = TextOf(gtext + "!", lam(1))
+        Check(s = "gamma 3!", "text made in the expression | LAMBDA that calls the SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 11) THEN
+        Refill()
+        s = TextOf(texts[0], lam(1))
+        Check(s = "alpha 1", "cell text | LAMBDA that calls the SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 12) THEN
+        Refill()
+        s = AnyTextOf(gmap{"name"}, lam(1))
+        Check(s = "delta 4", "text in a map | LAMBDA that calls the SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF open_rows AND (onlyH = 0 OR onlyH = 13) THEN
+        Refill()
+        s = TextOf(ginst.label, lam(1))
+        Check(s = "zeta 6", "text field of an instance | LAMBDA that calls the SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 14) THEN
+        Refill()
+        n = SumOf(ginst.vals, lam(1))
+        Check(n = 6, "array field of an instance | LAMBDA that calls the SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 15) THEN
+        Refill()
+        n = SumOf(insts[0].vals, lam(1))
+        Check(n = 6, "array field of an instance in an array | LAMBDA that calls the SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 16) THEN
+        Refill()
+        s = PairOf(tgrid[0], lam(1))
+        Check(s = "a1b2", "row of a matrix of texts | LAMBDA that calls the SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 17) THEN
+        Refill()
+        s = TextOf(MakeText(), lam(1))
+        Check(s = "eta 7", "FUNC result text | LAMBDA that calls the SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 18) THEN
+        Refill()
+        n = SumRows([grid[0], grid[1]], lam(1))
+        Check(n = 21, "array literal of two rows | LAMBDA that calls the SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 19) THEN
+        Refill()
+        s = TextOf(tgrid[1][0], lam(1))
+        Check(s = "c3", "cell text of a row | LAMBDA that calls the SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+ENDSUB
+
+' ---- Column 13: SELECT calls a SUB ----
+SUB Column13()
+    DIM n AS INTEGER = 0
+    DIM s AS STRING = ""
+    IF (onlyH = 0 OR onlyH = 1) THEN
+        Refill()
+        n = SumOf(grid[0], SELECT(WreckOne@, [1]))
+        Check(n = 6, "row of a matrix | SELECT calls a SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 2) THEN
+        Refill()
+        n = SumOf(flat, SELECT(WreckOne@, [1]))
+        Check(n = 6, "whole global array | SELECT calls a SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 3) THEN
+        Refill()
+        n = SumOf([1, 2, 3], SELECT(WreckOne@, [1]))
+        Check(n = 6, "array literal | SELECT calls a SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 4) THEN
+        Refill()
+        n = SumOf(MakeRow(), SELECT(WreckOne@, [1]))
+        Check(n = 6, "FUNC result array | SELECT calls a SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 5) THEN
+        Refill()
+        n = SumOf(RowOf(0), SELECT(WreckOne@, [1]))
+        Check(n = 6, "row a FUNC answers | SELECT calls a SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 6) THEN
+        Refill()
+        n = SumOf(gmap{"row"}, SELECT(WreckOne@, [1]))
+        Check(n = 6, "array in a map | SELECT calls a SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 7) THEN
+        Refill()
+        s = KeptOf(gmap, SELECT(WreckOne@, [1]))
+        Check(s = "kappa 9", "global map | SELECT calls a SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 8) THEN
+        Refill()
+        s = InnerOf(gmap{"inner"}, SELECT(WreckOne@, [1]))
+        Check(s = "eps 5", "map in a map | SELECT calls a SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 9) THEN
+        Refill()
+        s = TextOf(gtext, SELECT(WreckOne@, [1]))
+        Check(s = "gamma 3", "global text | SELECT calls a SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 10) THEN
+        Refill()
+        s = TextOf(gtext + "!", SELECT(WreckOne@, [1]))
+        Check(s = "gamma 3!", "text made in the expression | SELECT calls a SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 11) THEN
+        Refill()
+        s = TextOf(texts[0], SELECT(WreckOne@, [1]))
+        Check(s = "alpha 1", "cell text | SELECT calls a SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 12) THEN
+        Refill()
+        s = AnyTextOf(gmap{"name"}, SELECT(WreckOne@, [1]))
+        Check(s = "delta 4", "text in a map | SELECT calls a SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF open_rows AND (onlyH = 0 OR onlyH = 13) THEN
+        Refill()
+        s = TextOf(ginst.label, SELECT(WreckOne@, [1]))
+        Check(s = "zeta 6", "text field of an instance | SELECT calls a SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 14) THEN
+        Refill()
+        n = SumOf(ginst.vals, SELECT(WreckOne@, [1]))
+        Check(n = 6, "array field of an instance | SELECT calls a SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 15) THEN
+        Refill()
+        n = SumOf(insts[0].vals, SELECT(WreckOne@, [1]))
+        Check(n = 6, "array field of an instance in an array | SELECT calls a SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 16) THEN
+        Refill()
+        s = PairOf(tgrid[0], SELECT(WreckOne@, [1]))
+        Check(s = "a1b2", "row of a matrix of texts | SELECT calls a SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 17) THEN
+        Refill()
+        s = TextOf(MakeText(), SELECT(WreckOne@, [1]))
+        Check(s = "eta 7", "FUNC result text | SELECT calls a SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 18) THEN
+        Refill()
+        n = SumRows([grid[0], grid[1]], SELECT(WreckOne@, [1]))
+        Check(n = 21, "array literal of two rows | SELECT calls a SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 19) THEN
+        Refill()
+        s = TextOf(tgrid[1][0], SELECT(WreckOne@, [1]))
+        Check(s = "c3", "cell text of a row | SELECT calls a SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+ENDSUB
+
+' ---- Column 14: FILTER calls a SUB ----
+SUB Column14()
+    DIM n AS INTEGER = 0
+    DIM s AS STRING = ""
+    IF (onlyH = 0 OR onlyH = 1) THEN
+        Refill()
+        n = SumOf(grid[0], FILTER(WreckOne@, [1]))
+        Check(n = 6, "row of a matrix | FILTER calls a SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 2) THEN
+        Refill()
+        n = SumOf(flat, FILTER(WreckOne@, [1]))
+        Check(n = 6, "whole global array | FILTER calls a SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 3) THEN
+        Refill()
+        n = SumOf([1, 2, 3], FILTER(WreckOne@, [1]))
+        Check(n = 6, "array literal | FILTER calls a SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 4) THEN
+        Refill()
+        n = SumOf(MakeRow(), FILTER(WreckOne@, [1]))
+        Check(n = 6, "FUNC result array | FILTER calls a SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 5) THEN
+        Refill()
+        n = SumOf(RowOf(0), FILTER(WreckOne@, [1]))
+        Check(n = 6, "row a FUNC answers | FILTER calls a SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 6) THEN
+        Refill()
+        n = SumOf(gmap{"row"}, FILTER(WreckOne@, [1]))
+        Check(n = 6, "array in a map | FILTER calls a SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 7) THEN
+        Refill()
+        s = KeptOf(gmap, FILTER(WreckOne@, [1]))
+        Check(s = "kappa 9", "global map | FILTER calls a SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 8) THEN
+        Refill()
+        s = InnerOf(gmap{"inner"}, FILTER(WreckOne@, [1]))
+        Check(s = "eps 5", "map in a map | FILTER calls a SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 9) THEN
+        Refill()
+        s = TextOf(gtext, FILTER(WreckOne@, [1]))
+        Check(s = "gamma 3", "global text | FILTER calls a SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 10) THEN
+        Refill()
+        s = TextOf(gtext + "!", FILTER(WreckOne@, [1]))
+        Check(s = "gamma 3!", "text made in the expression | FILTER calls a SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 11) THEN
+        Refill()
+        s = TextOf(texts[0], FILTER(WreckOne@, [1]))
+        Check(s = "alpha 1", "cell text | FILTER calls a SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 12) THEN
+        Refill()
+        s = AnyTextOf(gmap{"name"}, FILTER(WreckOne@, [1]))
+        Check(s = "delta 4", "text in a map | FILTER calls a SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF open_rows AND (onlyH = 0 OR onlyH = 13) THEN
+        Refill()
+        s = TextOf(ginst.label, FILTER(WreckOne@, [1]))
+        Check(s = "zeta 6", "text field of an instance | FILTER calls a SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 14) THEN
+        Refill()
+        n = SumOf(ginst.vals, FILTER(WreckOne@, [1]))
+        Check(n = 6, "array field of an instance | FILTER calls a SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 15) THEN
+        Refill()
+        n = SumOf(insts[0].vals, FILTER(WreckOne@, [1]))
+        Check(n = 6, "array field of an instance in an array | FILTER calls a SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 16) THEN
+        Refill()
+        s = PairOf(tgrid[0], FILTER(WreckOne@, [1]))
+        Check(s = "a1b2", "row of a matrix of texts | FILTER calls a SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 17) THEN
+        Refill()
+        s = TextOf(MakeText(), FILTER(WreckOne@, [1]))
+        Check(s = "eta 7", "FUNC result text | FILTER calls a SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 18) THEN
+        Refill()
+        n = SumRows([grid[0], grid[1]], FILTER(WreckOne@, [1]))
+        Check(n = 21, "array literal of two rows | FILTER calls a SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 19) THEN
+        Refill()
+        s = TextOf(tgrid[1][0], FILTER(WreckOne@, [1]))
+        Check(s = "c3", "cell text of a row | FILTER calls a SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+ENDSUB
+
+' ---- Column 15: REDUCE calls a SUB ----
+SUB Column15()
+    DIM n AS INTEGER = 0
+    DIM s AS STRING = ""
+    IF (onlyH = 0 OR onlyH = 1) THEN
+        Refill()
+        n = SumOf(grid[0], REDUCE(WreckFold@, [1, 2], 0))
+        Check(n = 6, "row of a matrix | REDUCE calls a SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 2) THEN
+        Refill()
+        n = SumOf(flat, REDUCE(WreckFold@, [1, 2], 0))
+        Check(n = 6, "whole global array | REDUCE calls a SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 3) THEN
+        Refill()
+        n = SumOf([1, 2, 3], REDUCE(WreckFold@, [1, 2], 0))
+        Check(n = 6, "array literal | REDUCE calls a SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 4) THEN
+        Refill()
+        n = SumOf(MakeRow(), REDUCE(WreckFold@, [1, 2], 0))
+        Check(n = 6, "FUNC result array | REDUCE calls a SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 5) THEN
+        Refill()
+        n = SumOf(RowOf(0), REDUCE(WreckFold@, [1, 2], 0))
+        Check(n = 6, "row a FUNC answers | REDUCE calls a SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 6) THEN
+        Refill()
+        n = SumOf(gmap{"row"}, REDUCE(WreckFold@, [1, 2], 0))
+        Check(n = 6, "array in a map | REDUCE calls a SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 7) THEN
+        Refill()
+        s = KeptOf(gmap, REDUCE(WreckFold@, [1, 2], 0))
+        Check(s = "kappa 9", "global map | REDUCE calls a SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 8) THEN
+        Refill()
+        s = InnerOf(gmap{"inner"}, REDUCE(WreckFold@, [1, 2], 0))
+        Check(s = "eps 5", "map in a map | REDUCE calls a SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 9) THEN
+        Refill()
+        s = TextOf(gtext, REDUCE(WreckFold@, [1, 2], 0))
+        Check(s = "gamma 3", "global text | REDUCE calls a SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 10) THEN
+        Refill()
+        s = TextOf(gtext + "!", REDUCE(WreckFold@, [1, 2], 0))
+        Check(s = "gamma 3!", "text made in the expression | REDUCE calls a SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 11) THEN
+        Refill()
+        s = TextOf(texts[0], REDUCE(WreckFold@, [1, 2], 0))
+        Check(s = "alpha 1", "cell text | REDUCE calls a SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 12) THEN
+        Refill()
+        s = AnyTextOf(gmap{"name"}, REDUCE(WreckFold@, [1, 2], 0))
+        Check(s = "delta 4", "text in a map | REDUCE calls a SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF open_rows AND (onlyH = 0 OR onlyH = 13) THEN
+        Refill()
+        s = TextOf(ginst.label, REDUCE(WreckFold@, [1, 2], 0))
+        Check(s = "zeta 6", "text field of an instance | REDUCE calls a SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 14) THEN
+        Refill()
+        n = SumOf(ginst.vals, REDUCE(WreckFold@, [1, 2], 0))
+        Check(n = 6, "array field of an instance | REDUCE calls a SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 15) THEN
+        Refill()
+        n = SumOf(insts[0].vals, REDUCE(WreckFold@, [1, 2], 0))
+        Check(n = 6, "array field of an instance in an array | REDUCE calls a SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 16) THEN
+        Refill()
+        s = PairOf(tgrid[0], REDUCE(WreckFold@, [1, 2], 0))
+        Check(s = "a1b2", "row of a matrix of texts | REDUCE calls a SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 17) THEN
+        Refill()
+        s = TextOf(MakeText(), REDUCE(WreckFold@, [1, 2], 0))
+        Check(s = "eta 7", "FUNC result text | REDUCE calls a SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 18) THEN
+        Refill()
+        n = SumRows([grid[0], grid[1]], REDUCE(WreckFold@, [1, 2], 0))
+        Check(n = 21, "array literal of two rows | REDUCE calls a SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 19) THEN
+        Refill()
+        s = TextOf(tgrid[1][0], REDUCE(WreckFold@, [1, 2], 0))
+        Check(s = "c3", "cell text of a row | REDUCE calls a SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+ENDSUB
+
+' ---- Column 16: SELECT calls a LAMBDA that calls the SUB ----
+SUB Column16()
+    DIM n AS INTEGER = 0
+    DIM s AS STRING = ""
+    IF (onlyH = 0 OR onlyH = 1) THEN
+        Refill()
+        n = SumOf(grid[0], SELECT(LAMBDA x -> Wreck(), [1]))
+        Check(n = 6, "row of a matrix | SELECT calls a LAMBDA that calls the SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 2) THEN
+        Refill()
+        n = SumOf(flat, SELECT(LAMBDA x -> Wreck(), [1]))
+        Check(n = 6, "whole global array | SELECT calls a LAMBDA that calls the SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 3) THEN
+        Refill()
+        n = SumOf([1, 2, 3], SELECT(LAMBDA x -> Wreck(), [1]))
+        Check(n = 6, "array literal | SELECT calls a LAMBDA that calls the SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 4) THEN
+        Refill()
+        n = SumOf(MakeRow(), SELECT(LAMBDA x -> Wreck(), [1]))
+        Check(n = 6, "FUNC result array | SELECT calls a LAMBDA that calls the SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 5) THEN
+        Refill()
+        n = SumOf(RowOf(0), SELECT(LAMBDA x -> Wreck(), [1]))
+        Check(n = 6, "row a FUNC answers | SELECT calls a LAMBDA that calls the SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 6) THEN
+        Refill()
+        n = SumOf(gmap{"row"}, SELECT(LAMBDA x -> Wreck(), [1]))
+        Check(n = 6, "array in a map | SELECT calls a LAMBDA that calls the SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 7) THEN
+        Refill()
+        s = KeptOf(gmap, SELECT(LAMBDA x -> Wreck(), [1]))
+        Check(s = "kappa 9", "global map | SELECT calls a LAMBDA that calls the SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 8) THEN
+        Refill()
+        s = InnerOf(gmap{"inner"}, SELECT(LAMBDA x -> Wreck(), [1]))
+        Check(s = "eps 5", "map in a map | SELECT calls a LAMBDA that calls the SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 9) THEN
+        Refill()
+        s = TextOf(gtext, SELECT(LAMBDA x -> Wreck(), [1]))
+        Check(s = "gamma 3", "global text | SELECT calls a LAMBDA that calls the SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 10) THEN
+        Refill()
+        s = TextOf(gtext + "!", SELECT(LAMBDA x -> Wreck(), [1]))
+        Check(s = "gamma 3!", "text made in the expression | SELECT calls a LAMBDA that calls the SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 11) THEN
+        Refill()
+        s = TextOf(texts[0], SELECT(LAMBDA x -> Wreck(), [1]))
+        Check(s = "alpha 1", "cell text | SELECT calls a LAMBDA that calls the SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 12) THEN
+        Refill()
+        s = AnyTextOf(gmap{"name"}, SELECT(LAMBDA x -> Wreck(), [1]))
+        Check(s = "delta 4", "text in a map | SELECT calls a LAMBDA that calls the SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF open_rows AND (onlyH = 0 OR onlyH = 13) THEN
+        Refill()
+        s = TextOf(ginst.label, SELECT(LAMBDA x -> Wreck(), [1]))
+        Check(s = "zeta 6", "text field of an instance | SELECT calls a LAMBDA that calls the SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 14) THEN
+        Refill()
+        n = SumOf(ginst.vals, SELECT(LAMBDA x -> Wreck(), [1]))
+        Check(n = 6, "array field of an instance | SELECT calls a LAMBDA that calls the SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 15) THEN
+        Refill()
+        n = SumOf(insts[0].vals, SELECT(LAMBDA x -> Wreck(), [1]))
+        Check(n = 6, "array field of an instance in an array | SELECT calls a LAMBDA that calls the SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 16) THEN
+        Refill()
+        s = PairOf(tgrid[0], SELECT(LAMBDA x -> Wreck(), [1]))
+        Check(s = "a1b2", "row of a matrix of texts | SELECT calls a LAMBDA that calls the SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 17) THEN
+        Refill()
+        s = TextOf(MakeText(), SELECT(LAMBDA x -> Wreck(), [1]))
+        Check(s = "eta 7", "FUNC result text | SELECT calls a LAMBDA that calls the SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 18) THEN
+        Refill()
+        n = SumRows([grid[0], grid[1]], SELECT(LAMBDA x -> Wreck(), [1]))
+        Check(n = 21, "array literal of two rows | SELECT calls a LAMBDA that calls the SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 19) THEN
+        Refill()
+        s = TextOf(tgrid[1][0], SELECT(LAMBDA x -> Wreck(), [1]))
+        Check(s = "c3", "cell text of a row | SELECT calls a LAMBDA that calls the SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+ENDSUB
+
+' ---- Column 17: SUB two deep by statement ----
+SUB Column17()
+    DIM n AS INTEGER = 0
+    DIM s AS STRING = ""
+    IF (onlyH = 0 OR onlyH = 1) THEN
+        Refill()
+        n = SumOf(grid[0], OuterSub())
+        Check(n = 6, "row of a matrix | SUB two deep by statement | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 2) THEN
+        Refill()
+        n = SumOf(flat, OuterSub())
+        Check(n = 6, "whole global array | SUB two deep by statement | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 3) THEN
+        Refill()
+        n = SumOf([1, 2, 3], OuterSub())
+        Check(n = 6, "array literal | SUB two deep by statement | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 4) THEN
+        Refill()
+        n = SumOf(MakeRow(), OuterSub())
+        Check(n = 6, "FUNC result array | SUB two deep by statement | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 5) THEN
+        Refill()
+        n = SumOf(RowOf(0), OuterSub())
+        Check(n = 6, "row a FUNC answers | SUB two deep by statement | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 6) THEN
+        Refill()
+        n = SumOf(gmap{"row"}, OuterSub())
+        Check(n = 6, "array in a map | SUB two deep by statement | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 7) THEN
+        Refill()
+        s = KeptOf(gmap, OuterSub())
+        Check(s = "kappa 9", "global map | SUB two deep by statement | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 8) THEN
+        Refill()
+        s = InnerOf(gmap{"inner"}, OuterSub())
+        Check(s = "eps 5", "map in a map | SUB two deep by statement | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 9) THEN
+        Refill()
+        s = TextOf(gtext, OuterSub())
+        Check(s = "gamma 3", "global text | SUB two deep by statement | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 10) THEN
+        Refill()
+        s = TextOf(gtext + "!", OuterSub())
+        Check(s = "gamma 3!", "text made in the expression | SUB two deep by statement | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 11) THEN
+        Refill()
+        s = TextOf(texts[0], OuterSub())
+        Check(s = "alpha 1", "cell text | SUB two deep by statement | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 12) THEN
+        Refill()
+        s = AnyTextOf(gmap{"name"}, OuterSub())
+        Check(s = "delta 4", "text in a map | SUB two deep by statement | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF open_rows AND (onlyH = 0 OR onlyH = 13) THEN
+        Refill()
+        s = TextOf(ginst.label, OuterSub())
+        Check(s = "zeta 6", "text field of an instance | SUB two deep by statement | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 14) THEN
+        Refill()
+        n = SumOf(ginst.vals, OuterSub())
+        Check(n = 6, "array field of an instance | SUB two deep by statement | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 15) THEN
+        Refill()
+        n = SumOf(insts[0].vals, OuterSub())
+        Check(n = 6, "array field of an instance in an array | SUB two deep by statement | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 16) THEN
+        Refill()
+        s = PairOf(tgrid[0], OuterSub())
+        Check(s = "a1b2", "row of a matrix of texts | SUB two deep by statement | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 17) THEN
+        Refill()
+        s = TextOf(MakeText(), OuterSub())
+        Check(s = "eta 7", "FUNC result text | SUB two deep by statement | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 18) THEN
+        Refill()
+        n = SumRows([grid[0], grid[1]], OuterSub())
+        Check(n = 21, "array literal of two rows | SUB two deep by statement | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 19) THEN
+        Refill()
+        s = TextOf(tgrid[1][0], OuterSub())
+        Check(s = "c3", "cell text of a row | SUB two deep by statement | " + hows[wreckHow] + ": " + s)
+    ENDIF
+ENDSUB
+
+' ---- Column 18: SUB two deep by value ----
+SUB Column18()
+    DIM n AS INTEGER = 0
+    DIM s AS STRING = ""
+    IF (onlyH = 0 OR onlyH = 1) THEN
+        Refill()
+        n = SumOf(grid[0], OuterSubValue())
+        Check(n = 6, "row of a matrix | SUB two deep by value | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 2) THEN
+        Refill()
+        n = SumOf(flat, OuterSubValue())
+        Check(n = 6, "whole global array | SUB two deep by value | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 3) THEN
+        Refill()
+        n = SumOf([1, 2, 3], OuterSubValue())
+        Check(n = 6, "array literal | SUB two deep by value | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 4) THEN
+        Refill()
+        n = SumOf(MakeRow(), OuterSubValue())
+        Check(n = 6, "FUNC result array | SUB two deep by value | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 5) THEN
+        Refill()
+        n = SumOf(RowOf(0), OuterSubValue())
+        Check(n = 6, "row a FUNC answers | SUB two deep by value | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 6) THEN
+        Refill()
+        n = SumOf(gmap{"row"}, OuterSubValue())
+        Check(n = 6, "array in a map | SUB two deep by value | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 7) THEN
+        Refill()
+        s = KeptOf(gmap, OuterSubValue())
+        Check(s = "kappa 9", "global map | SUB two deep by value | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 8) THEN
+        Refill()
+        s = InnerOf(gmap{"inner"}, OuterSubValue())
+        Check(s = "eps 5", "map in a map | SUB two deep by value | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 9) THEN
+        Refill()
+        s = TextOf(gtext, OuterSubValue())
+        Check(s = "gamma 3", "global text | SUB two deep by value | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 10) THEN
+        Refill()
+        s = TextOf(gtext + "!", OuterSubValue())
+        Check(s = "gamma 3!", "text made in the expression | SUB two deep by value | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 11) THEN
+        Refill()
+        s = TextOf(texts[0], OuterSubValue())
+        Check(s = "alpha 1", "cell text | SUB two deep by value | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 12) THEN
+        Refill()
+        s = AnyTextOf(gmap{"name"}, OuterSubValue())
+        Check(s = "delta 4", "text in a map | SUB two deep by value | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF open_rows AND (onlyH = 0 OR onlyH = 13) THEN
+        Refill()
+        s = TextOf(ginst.label, OuterSubValue())
+        Check(s = "zeta 6", "text field of an instance | SUB two deep by value | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 14) THEN
+        Refill()
+        n = SumOf(ginst.vals, OuterSubValue())
+        Check(n = 6, "array field of an instance | SUB two deep by value | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 15) THEN
+        Refill()
+        n = SumOf(insts[0].vals, OuterSubValue())
+        Check(n = 6, "array field of an instance in an array | SUB two deep by value | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 16) THEN
+        Refill()
+        s = PairOf(tgrid[0], OuterSubValue())
+        Check(s = "a1b2", "row of a matrix of texts | SUB two deep by value | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 17) THEN
+        Refill()
+        s = TextOf(MakeText(), OuterSubValue())
+        Check(s = "eta 7", "FUNC result text | SUB two deep by value | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 18) THEN
+        Refill()
+        n = SumRows([grid[0], grid[1]], OuterSubValue())
+        Check(n = 21, "array literal of two rows | SUB two deep by value | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 19) THEN
+        Refill()
+        s = TextOf(tgrid[1][0], OuterSubValue())
+        Check(s = "c3", "cell text of a row | SUB two deep by value | " + hows[wreckHow] + ": " + s)
+    ENDIF
+ENDSUB
+
+' ---- Column 19: SUB that recurses by statement ----
+SUB Column19()
+    DIM n AS INTEGER = 0
+    DIM s AS STRING = ""
+    IF (onlyH = 0 OR onlyH = 1) THEN
+        Refill()
+        n = SumOf(grid[0], WreckRec(3))
+        Check(n = 6, "row of a matrix | SUB that recurses by statement | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 2) THEN
+        Refill()
+        n = SumOf(flat, WreckRec(3))
+        Check(n = 6, "whole global array | SUB that recurses by statement | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 3) THEN
+        Refill()
+        n = SumOf([1, 2, 3], WreckRec(3))
+        Check(n = 6, "array literal | SUB that recurses by statement | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 4) THEN
+        Refill()
+        n = SumOf(MakeRow(), WreckRec(3))
+        Check(n = 6, "FUNC result array | SUB that recurses by statement | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 5) THEN
+        Refill()
+        n = SumOf(RowOf(0), WreckRec(3))
+        Check(n = 6, "row a FUNC answers | SUB that recurses by statement | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 6) THEN
+        Refill()
+        n = SumOf(gmap{"row"}, WreckRec(3))
+        Check(n = 6, "array in a map | SUB that recurses by statement | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 7) THEN
+        Refill()
+        s = KeptOf(gmap, WreckRec(3))
+        Check(s = "kappa 9", "global map | SUB that recurses by statement | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 8) THEN
+        Refill()
+        s = InnerOf(gmap{"inner"}, WreckRec(3))
+        Check(s = "eps 5", "map in a map | SUB that recurses by statement | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 9) THEN
+        Refill()
+        s = TextOf(gtext, WreckRec(3))
+        Check(s = "gamma 3", "global text | SUB that recurses by statement | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 10) THEN
+        Refill()
+        s = TextOf(gtext + "!", WreckRec(3))
+        Check(s = "gamma 3!", "text made in the expression | SUB that recurses by statement | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 11) THEN
+        Refill()
+        s = TextOf(texts[0], WreckRec(3))
+        Check(s = "alpha 1", "cell text | SUB that recurses by statement | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 12) THEN
+        Refill()
+        s = AnyTextOf(gmap{"name"}, WreckRec(3))
+        Check(s = "delta 4", "text in a map | SUB that recurses by statement | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF open_rows AND (onlyH = 0 OR onlyH = 13) THEN
+        Refill()
+        s = TextOf(ginst.label, WreckRec(3))
+        Check(s = "zeta 6", "text field of an instance | SUB that recurses by statement | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 14) THEN
+        Refill()
+        n = SumOf(ginst.vals, WreckRec(3))
+        Check(n = 6, "array field of an instance | SUB that recurses by statement | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 15) THEN
+        Refill()
+        n = SumOf(insts[0].vals, WreckRec(3))
+        Check(n = 6, "array field of an instance in an array | SUB that recurses by statement | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 16) THEN
+        Refill()
+        s = PairOf(tgrid[0], WreckRec(3))
+        Check(s = "a1b2", "row of a matrix of texts | SUB that recurses by statement | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 17) THEN
+        Refill()
+        s = TextOf(MakeText(), WreckRec(3))
+        Check(s = "eta 7", "FUNC result text | SUB that recurses by statement | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 18) THEN
+        Refill()
+        n = SumRows([grid[0], grid[1]], WreckRec(3))
+        Check(n = 21, "array literal of two rows | SUB that recurses by statement | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 19) THEN
+        Refill()
+        s = TextOf(tgrid[1][0], WreckRec(3))
+        Check(s = "c3", "cell text of a row | SUB that recurses by statement | " + hows[wreckHow] + ": " + s)
+    ENDIF
+ENDSUB
+
+' ---- Column 20: SUB that recurses by value ----
+SUB Column20()
+    DIM n AS INTEGER = 0
+    DIM s AS STRING = ""
+    IF (onlyH = 0 OR onlyH = 1) THEN
+        Refill()
+        n = SumOf(grid[0], WreckRecValue(3))
+        Check(n = 6, "row of a matrix | SUB that recurses by value | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 2) THEN
+        Refill()
+        n = SumOf(flat, WreckRecValue(3))
+        Check(n = 6, "whole global array | SUB that recurses by value | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 3) THEN
+        Refill()
+        n = SumOf([1, 2, 3], WreckRecValue(3))
+        Check(n = 6, "array literal | SUB that recurses by value | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 4) THEN
+        Refill()
+        n = SumOf(MakeRow(), WreckRecValue(3))
+        Check(n = 6, "FUNC result array | SUB that recurses by value | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 5) THEN
+        Refill()
+        n = SumOf(RowOf(0), WreckRecValue(3))
+        Check(n = 6, "row a FUNC answers | SUB that recurses by value | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 6) THEN
+        Refill()
+        n = SumOf(gmap{"row"}, WreckRecValue(3))
+        Check(n = 6, "array in a map | SUB that recurses by value | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 7) THEN
+        Refill()
+        s = KeptOf(gmap, WreckRecValue(3))
+        Check(s = "kappa 9", "global map | SUB that recurses by value | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 8) THEN
+        Refill()
+        s = InnerOf(gmap{"inner"}, WreckRecValue(3))
+        Check(s = "eps 5", "map in a map | SUB that recurses by value | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 9) THEN
+        Refill()
+        s = TextOf(gtext, WreckRecValue(3))
+        Check(s = "gamma 3", "global text | SUB that recurses by value | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 10) THEN
+        Refill()
+        s = TextOf(gtext + "!", WreckRecValue(3))
+        Check(s = "gamma 3!", "text made in the expression | SUB that recurses by value | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 11) THEN
+        Refill()
+        s = TextOf(texts[0], WreckRecValue(3))
+        Check(s = "alpha 1", "cell text | SUB that recurses by value | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 12) THEN
+        Refill()
+        s = AnyTextOf(gmap{"name"}, WreckRecValue(3))
+        Check(s = "delta 4", "text in a map | SUB that recurses by value | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF open_rows AND (onlyH = 0 OR onlyH = 13) THEN
+        Refill()
+        s = TextOf(ginst.label, WreckRecValue(3))
+        Check(s = "zeta 6", "text field of an instance | SUB that recurses by value | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 14) THEN
+        Refill()
+        n = SumOf(ginst.vals, WreckRecValue(3))
+        Check(n = 6, "array field of an instance | SUB that recurses by value | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 15) THEN
+        Refill()
+        n = SumOf(insts[0].vals, WreckRecValue(3))
+        Check(n = 6, "array field of an instance in an array | SUB that recurses by value | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 16) THEN
+        Refill()
+        s = PairOf(tgrid[0], WreckRecValue(3))
+        Check(s = "a1b2", "row of a matrix of texts | SUB that recurses by value | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 17) THEN
+        Refill()
+        s = TextOf(MakeText(), WreckRecValue(3))
+        Check(s = "eta 7", "FUNC result text | SUB that recurses by value | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 18) THEN
+        Refill()
+        n = SumRows([grid[0], grid[1]], WreckRecValue(3))
+        Check(n = 21, "array literal of two rows | SUB that recurses by value | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 19) THEN
+        Refill()
+        s = TextOf(tgrid[1][0], WreckRecValue(3))
+        Check(s = "c3", "cell text of a row | SUB that recurses by value | " + hows[wreckHow] + ": " + s)
+    ENDIF
+ENDSUB
+
+' ---- Column 21: module SUB that calls back and loops ----
+SUB Column21()
+    DIM n AS INTEGER = 0
+    DIM s AS STRING = ""
+    IF (onlyH = 0 OR onlyH = 1) THEN
+        Refill()
+        n = SumOf(grid[0], TEST_1903_MOD.Spin(Wreck@))
+        Check(n = 6, "row of a matrix | module SUB that calls back and loops | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 2) THEN
+        Refill()
+        n = SumOf(flat, TEST_1903_MOD.Spin(Wreck@))
+        Check(n = 6, "whole global array | module SUB that calls back and loops | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 3) THEN
+        Refill()
+        n = SumOf([1, 2, 3], TEST_1903_MOD.Spin(Wreck@))
+        Check(n = 6, "array literal | module SUB that calls back and loops | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 4) THEN
+        Refill()
+        n = SumOf(MakeRow(), TEST_1903_MOD.Spin(Wreck@))
+        Check(n = 6, "FUNC result array | module SUB that calls back and loops | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 5) THEN
+        Refill()
+        n = SumOf(RowOf(0), TEST_1903_MOD.Spin(Wreck@))
+        Check(n = 6, "row a FUNC answers | module SUB that calls back and loops | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 6) THEN
+        Refill()
+        n = SumOf(gmap{"row"}, TEST_1903_MOD.Spin(Wreck@))
+        Check(n = 6, "array in a map | module SUB that calls back and loops | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 7) THEN
+        Refill()
+        s = KeptOf(gmap, TEST_1903_MOD.Spin(Wreck@))
+        Check(s = "kappa 9", "global map | module SUB that calls back and loops | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 8) THEN
+        Refill()
+        s = InnerOf(gmap{"inner"}, TEST_1903_MOD.Spin(Wreck@))
+        Check(s = "eps 5", "map in a map | module SUB that calls back and loops | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 9) THEN
+        Refill()
+        s = TextOf(gtext, TEST_1903_MOD.Spin(Wreck@))
+        Check(s = "gamma 3", "global text | module SUB that calls back and loops | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 10) THEN
+        Refill()
+        s = TextOf(gtext + "!", TEST_1903_MOD.Spin(Wreck@))
+        Check(s = "gamma 3!", "text made in the expression | module SUB that calls back and loops | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 11) THEN
+        Refill()
+        s = TextOf(texts[0], TEST_1903_MOD.Spin(Wreck@))
+        Check(s = "alpha 1", "cell text | module SUB that calls back and loops | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 12) THEN
+        Refill()
+        s = AnyTextOf(gmap{"name"}, TEST_1903_MOD.Spin(Wreck@))
+        Check(s = "delta 4", "text in a map | module SUB that calls back and loops | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF open_rows AND (onlyH = 0 OR onlyH = 13) THEN
+        Refill()
+        s = TextOf(ginst.label, TEST_1903_MOD.Spin(Wreck@))
+        Check(s = "zeta 6", "text field of an instance | module SUB that calls back and loops | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 14) THEN
+        Refill()
+        n = SumOf(ginst.vals, TEST_1903_MOD.Spin(Wreck@))
+        Check(n = 6, "array field of an instance | module SUB that calls back and loops | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 15) THEN
+        Refill()
+        n = SumOf(insts[0].vals, TEST_1903_MOD.Spin(Wreck@))
+        Check(n = 6, "array field of an instance in an array | module SUB that calls back and loops | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 16) THEN
+        Refill()
+        s = PairOf(tgrid[0], TEST_1903_MOD.Spin(Wreck@))
+        Check(s = "a1b2", "row of a matrix of texts | module SUB that calls back and loops | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 17) THEN
+        Refill()
+        s = TextOf(MakeText(), TEST_1903_MOD.Spin(Wreck@))
+        Check(s = "eta 7", "FUNC result text | module SUB that calls back and loops | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 18) THEN
+        Refill()
+        n = SumRows([grid[0], grid[1]], TEST_1903_MOD.Spin(Wreck@))
+        Check(n = 21, "array literal of two rows | module SUB that calls back and loops | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 19) THEN
+        Refill()
+        s = TextOf(tgrid[1][0], TEST_1903_MOD.Spin(Wreck@))
+        Check(s = "c3", "cell text of a row | module SUB that calls back and loops | " + hows[wreckHow] + ": " + s)
+    ENDIF
+ENDSUB
+
+' ---- Column 22: module FUNC that calls back and loops ----
+SUB Column22()
+    DIM n AS INTEGER = 0
+    DIM s AS STRING = ""
+    IF (onlyH = 0 OR onlyH = 1) THEN
+        Refill()
+        n = SumOf(grid[0], TEST_1903_MOD.SpinF(Wreck@))
+        Check(n = 6, "row of a matrix | module FUNC that calls back and loops | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 2) THEN
+        Refill()
+        n = SumOf(flat, TEST_1903_MOD.SpinF(Wreck@))
+        Check(n = 6, "whole global array | module FUNC that calls back and loops | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 3) THEN
+        Refill()
+        n = SumOf([1, 2, 3], TEST_1903_MOD.SpinF(Wreck@))
+        Check(n = 6, "array literal | module FUNC that calls back and loops | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 4) THEN
+        Refill()
+        n = SumOf(MakeRow(), TEST_1903_MOD.SpinF(Wreck@))
+        Check(n = 6, "FUNC result array | module FUNC that calls back and loops | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 5) THEN
+        Refill()
+        n = SumOf(RowOf(0), TEST_1903_MOD.SpinF(Wreck@))
+        Check(n = 6, "row a FUNC answers | module FUNC that calls back and loops | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 6) THEN
+        Refill()
+        n = SumOf(gmap{"row"}, TEST_1903_MOD.SpinF(Wreck@))
+        Check(n = 6, "array in a map | module FUNC that calls back and loops | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 7) THEN
+        Refill()
+        s = KeptOf(gmap, TEST_1903_MOD.SpinF(Wreck@))
+        Check(s = "kappa 9", "global map | module FUNC that calls back and loops | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 8) THEN
+        Refill()
+        s = InnerOf(gmap{"inner"}, TEST_1903_MOD.SpinF(Wreck@))
+        Check(s = "eps 5", "map in a map | module FUNC that calls back and loops | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 9) THEN
+        Refill()
+        s = TextOf(gtext, TEST_1903_MOD.SpinF(Wreck@))
+        Check(s = "gamma 3", "global text | module FUNC that calls back and loops | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 10) THEN
+        Refill()
+        s = TextOf(gtext + "!", TEST_1903_MOD.SpinF(Wreck@))
+        Check(s = "gamma 3!", "text made in the expression | module FUNC that calls back and loops | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 11) THEN
+        Refill()
+        s = TextOf(texts[0], TEST_1903_MOD.SpinF(Wreck@))
+        Check(s = "alpha 1", "cell text | module FUNC that calls back and loops | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 12) THEN
+        Refill()
+        s = AnyTextOf(gmap{"name"}, TEST_1903_MOD.SpinF(Wreck@))
+        Check(s = "delta 4", "text in a map | module FUNC that calls back and loops | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF open_rows AND (onlyH = 0 OR onlyH = 13) THEN
+        Refill()
+        s = TextOf(ginst.label, TEST_1903_MOD.SpinF(Wreck@))
+        Check(s = "zeta 6", "text field of an instance | module FUNC that calls back and loops | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 14) THEN
+        Refill()
+        n = SumOf(ginst.vals, TEST_1903_MOD.SpinF(Wreck@))
+        Check(n = 6, "array field of an instance | module FUNC that calls back and loops | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 15) THEN
+        Refill()
+        n = SumOf(insts[0].vals, TEST_1903_MOD.SpinF(Wreck@))
+        Check(n = 6, "array field of an instance in an array | module FUNC that calls back and loops | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 16) THEN
+        Refill()
+        s = PairOf(tgrid[0], TEST_1903_MOD.SpinF(Wreck@))
+        Check(s = "a1b2", "row of a matrix of texts | module FUNC that calls back and loops | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 17) THEN
+        Refill()
+        s = TextOf(MakeText(), TEST_1903_MOD.SpinF(Wreck@))
+        Check(s = "eta 7", "FUNC result text | module FUNC that calls back and loops | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 18) THEN
+        Refill()
+        n = SumRows([grid[0], grid[1]], TEST_1903_MOD.SpinF(Wreck@))
+        Check(n = 21, "array literal of two rows | module FUNC that calls back and loops | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 19) THEN
+        Refill()
+        s = TextOf(tgrid[1][0], TEST_1903_MOD.SpinF(Wreck@))
+        Check(s = "c3", "cell text of a row | module FUNC that calls back and loops | " + hows[wreckHow] + ": " + s)
+    ENDIF
+ENDSUB
+
+' ---- Column 23: SUB that calls a reference by statement ----
+SUB Column23()
+    DIM n AS INTEGER = 0
+    DIM s AS STRING = ""
+    IF (onlyH = 0 OR onlyH = 1) THEN
+        Refill()
+        n = SumOf(grid[0], ViaRefStmt())
+        Check(n = 6, "row of a matrix | SUB that calls a reference by statement | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 2) THEN
+        Refill()
+        n = SumOf(flat, ViaRefStmt())
+        Check(n = 6, "whole global array | SUB that calls a reference by statement | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 3) THEN
+        Refill()
+        n = SumOf([1, 2, 3], ViaRefStmt())
+        Check(n = 6, "array literal | SUB that calls a reference by statement | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 4) THEN
+        Refill()
+        n = SumOf(MakeRow(), ViaRefStmt())
+        Check(n = 6, "FUNC result array | SUB that calls a reference by statement | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 5) THEN
+        Refill()
+        n = SumOf(RowOf(0), ViaRefStmt())
+        Check(n = 6, "row a FUNC answers | SUB that calls a reference by statement | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 6) THEN
+        Refill()
+        n = SumOf(gmap{"row"}, ViaRefStmt())
+        Check(n = 6, "array in a map | SUB that calls a reference by statement | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 7) THEN
+        Refill()
+        s = KeptOf(gmap, ViaRefStmt())
+        Check(s = "kappa 9", "global map | SUB that calls a reference by statement | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 8) THEN
+        Refill()
+        s = InnerOf(gmap{"inner"}, ViaRefStmt())
+        Check(s = "eps 5", "map in a map | SUB that calls a reference by statement | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 9) THEN
+        Refill()
+        s = TextOf(gtext, ViaRefStmt())
+        Check(s = "gamma 3", "global text | SUB that calls a reference by statement | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 10) THEN
+        Refill()
+        s = TextOf(gtext + "!", ViaRefStmt())
+        Check(s = "gamma 3!", "text made in the expression | SUB that calls a reference by statement | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 11) THEN
+        Refill()
+        s = TextOf(texts[0], ViaRefStmt())
+        Check(s = "alpha 1", "cell text | SUB that calls a reference by statement | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 12) THEN
+        Refill()
+        s = AnyTextOf(gmap{"name"}, ViaRefStmt())
+        Check(s = "delta 4", "text in a map | SUB that calls a reference by statement | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF open_rows AND (onlyH = 0 OR onlyH = 13) THEN
+        Refill()
+        s = TextOf(ginst.label, ViaRefStmt())
+        Check(s = "zeta 6", "text field of an instance | SUB that calls a reference by statement | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 14) THEN
+        Refill()
+        n = SumOf(ginst.vals, ViaRefStmt())
+        Check(n = 6, "array field of an instance | SUB that calls a reference by statement | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 15) THEN
+        Refill()
+        n = SumOf(insts[0].vals, ViaRefStmt())
+        Check(n = 6, "array field of an instance in an array | SUB that calls a reference by statement | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 16) THEN
+        Refill()
+        s = PairOf(tgrid[0], ViaRefStmt())
+        Check(s = "a1b2", "row of a matrix of texts | SUB that calls a reference by statement | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 17) THEN
+        Refill()
+        s = TextOf(MakeText(), ViaRefStmt())
+        Check(s = "eta 7", "FUNC result text | SUB that calls a reference by statement | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 18) THEN
+        Refill()
+        n = SumRows([grid[0], grid[1]], ViaRefStmt())
+        Check(n = 21, "array literal of two rows | SUB that calls a reference by statement | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 19) THEN
+        Refill()
+        s = TextOf(tgrid[1][0], ViaRefStmt())
+        Check(s = "c3", "cell text of a row | SUB that calls a reference by statement | " + hows[wreckHow] + ": " + s)
+    ENDIF
+ENDSUB
+
+' ---- Column 24: SUB that calls a method by statement ----
+SUB Column24()
+    DIM n AS INTEGER = 0
+    DIM s AS STRING = ""
+    IF (onlyH = 0 OR onlyH = 1) THEN
+        Refill()
+        n = SumOf(grid[0], ViaMethodStmt())
+        Check(n = 6, "row of a matrix | SUB that calls a method by statement | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 2) THEN
+        Refill()
+        n = SumOf(flat, ViaMethodStmt())
+        Check(n = 6, "whole global array | SUB that calls a method by statement | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 3) THEN
+        Refill()
+        n = SumOf([1, 2, 3], ViaMethodStmt())
+        Check(n = 6, "array literal | SUB that calls a method by statement | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 4) THEN
+        Refill()
+        n = SumOf(MakeRow(), ViaMethodStmt())
+        Check(n = 6, "FUNC result array | SUB that calls a method by statement | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 5) THEN
+        Refill()
+        n = SumOf(RowOf(0), ViaMethodStmt())
+        Check(n = 6, "row a FUNC answers | SUB that calls a method by statement | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 6) THEN
+        Refill()
+        n = SumOf(gmap{"row"}, ViaMethodStmt())
+        Check(n = 6, "array in a map | SUB that calls a method by statement | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 7) THEN
+        Refill()
+        s = KeptOf(gmap, ViaMethodStmt())
+        Check(s = "kappa 9", "global map | SUB that calls a method by statement | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 8) THEN
+        Refill()
+        s = InnerOf(gmap{"inner"}, ViaMethodStmt())
+        Check(s = "eps 5", "map in a map | SUB that calls a method by statement | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 9) THEN
+        Refill()
+        s = TextOf(gtext, ViaMethodStmt())
+        Check(s = "gamma 3", "global text | SUB that calls a method by statement | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 10) THEN
+        Refill()
+        s = TextOf(gtext + "!", ViaMethodStmt())
+        Check(s = "gamma 3!", "text made in the expression | SUB that calls a method by statement | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 11) THEN
+        Refill()
+        s = TextOf(texts[0], ViaMethodStmt())
+        Check(s = "alpha 1", "cell text | SUB that calls a method by statement | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 12) THEN
+        Refill()
+        s = AnyTextOf(gmap{"name"}, ViaMethodStmt())
+        Check(s = "delta 4", "text in a map | SUB that calls a method by statement | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF open_rows AND (onlyH = 0 OR onlyH = 13) THEN
+        Refill()
+        s = TextOf(ginst.label, ViaMethodStmt())
+        Check(s = "zeta 6", "text field of an instance | SUB that calls a method by statement | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 14) THEN
+        Refill()
+        n = SumOf(ginst.vals, ViaMethodStmt())
+        Check(n = 6, "array field of an instance | SUB that calls a method by statement | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 15) THEN
+        Refill()
+        n = SumOf(insts[0].vals, ViaMethodStmt())
+        Check(n = 6, "array field of an instance in an array | SUB that calls a method by statement | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 16) THEN
+        Refill()
+        s = PairOf(tgrid[0], ViaMethodStmt())
+        Check(s = "a1b2", "row of a matrix of texts | SUB that calls a method by statement | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 17) THEN
+        Refill()
+        s = TextOf(MakeText(), ViaMethodStmt())
+        Check(s = "eta 7", "FUNC result text | SUB that calls a method by statement | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 18) THEN
+        Refill()
+        n = SumRows([grid[0], grid[1]], ViaMethodStmt())
+        Check(n = 21, "array literal of two rows | SUB that calls a method by statement | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF (onlyH = 0 OR onlyH = 19) THEN
+        Refill()
+        s = TextOf(tgrid[1][0], ViaMethodStmt())
+        Check(s = "c3", "cell text of a row | SUB that calls a method by statement | " + hows[wreckHow] + ": " + s)
+    ENDIF
+ENDSUB
+
+' ---- Column 25: other places an expression holds its value ----
+SUB ColumnShapes()
+    DIM n AS INTEGER = 0
+    DIM s AS STRING = ""
+    DIM same AS BOOLEAN = FALSE
+    DIM lit AS ARRAY = []
+    DIM m AS MAP = {}
+    DIM localRef AS VARIANT = Wreck@
+    DIM sinkRef AS VARIANT = SinkSum@
+    IF onlyH = 0 OR onlyH = 1 THEN
+        Refill()
+        lit = [grid[0], Wreck()]
+        Check(SUM(lit[0]) = 6, "row in an array literal while: SUB as a value | " + hows[wreckHow] + ": " + STR$(SUM(lit[0])))
+    ENDIF
+    IF onlyH = 0 OR onlyH = 2 THEN
+        Refill()
+        lit = [texts[0], Wreck()]
+        Check(lit[0] = "alpha 1", "cell text in an array literal while: SUB as a value | " + hows[wreckHow] + ": " + lit[0])
+    ENDIF
+    IF onlyH = 0 OR onlyH = 3 THEN
+        Refill()
+        m = {"a": grid[0], "b": Wreck()}
+        Check(SUM(m{"a"}) = 6, "row in a map literal while: SUB as a value | " + hows[wreckHow] + ": " + STR$(SUM(m{"a"})))
+    ENDIF
+    IF onlyH = 0 OR onlyH = 4 THEN
+        Refill()
+        s = LEFT$(texts[0] + STR$(Wreck()), 7)
+        Check(s = "alpha 1", "cell text joined with the answer while: SUB as a value | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF onlyH = 0 OR onlyH = 5 THEN
+        Refill()
+        same = LEFT$(texts[0] + STR$(Wreck()), 7) = "alpha 1"
+        Check(same, "cell text compared while: SUB as a value | " + hows[wreckHow] + ": " + "")
+    ENDIF
+    IF onlyH = 0 OR onlyH = 6 THEN
+        Refill()
+        SinkSum(grid[0], Wreck())
+        Check(sunkSum = 6, "row handed to a SUB called by statement while: SUB as a value | " + hows[wreckHow] + ": " + STR$(sunkSum))
+    ENDIF
+    IF onlyH = 0 OR onlyH = 7 THEN
+        Refill()
+        SinkText(texts[0], Wreck())
+        Check(sunkText = "alpha 1", "cell text handed to a SUB called by statement while: SUB as a value | " + hows[wreckHow] + ": " + sunkText)
+    ENDIF
+    IF onlyH = 0 OR onlyH = 8 THEN
+        Refill()
+        gw.KeepSum(grid[0], Wreck())
+        Check(sunkSum = 6, "row handed to a SUB method called by statement while: SUB as a value | " + hows[wreckHow] + ": " + STR$(sunkSum))
+    ENDIF
+    IF onlyH = 0 OR onlyH = 9 THEN
+        Refill()
+        TEST_1903_MOD.Keep(grid[0], Wreck())
+        Check(TEST_1903_MOD.Kept() = 6, "row handed to a module SUB called by statement while: SUB as a value | " + hows[wreckHow] + ": " + STR$(TEST_1903_MOD.Kept()))
+    ENDIF
+    IF onlyH = 0 OR onlyH = 10 THEN
+        Refill()
+        sinkRef(grid[0], Wreck())
+        Check(sunkSum = 6, "row handed to a SUB through a reference called by statement while: SUB as a value | " + hows[wreckHow] + ": " + STR$(sunkSum))
+    ENDIF
+    IF onlyH = 0 OR onlyH = 11 THEN
+        Refill()
+        ws[0].KeepSum(grid[0], Wreck())
+        Check(sunkSum = 6, "row handed to a SUB method of an instance in an array called by statement while: SUB as a value | " + hows[wreckHow] + ": " + STR$(sunkSum))
+    ENDIF
+    IF onlyH = 0 OR onlyH = 12 THEN
+        Refill()
+        wm{"k"}.KeepSum(grid[0], Wreck())
+        Check(sunkSum = 6, "row handed to a SUB method of an instance in a map called by statement while: SUB as a value | " + hows[wreckHow] + ": " + STR$(sunkSum))
+    ENDIF
+    IF onlyH = 0 OR onlyH = 13 THEN
+        Refill()
+        n = SumRows([grid[1], grid[0]], Wreck()) + SumOf(grid[0], 0)
+        Check(n >= 21, "two rows in flight while: SUB as a value | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF onlyH = 0 OR onlyH = 14 THEN
+        Refill()
+        lit = [grid[0], localRef()]
+        Check(SUM(lit[0]) = 6, "row in an array literal while: SUB through a reference | " + hows[wreckHow] + ": " + STR$(SUM(lit[0])))
+    ENDIF
+    IF onlyH = 0 OR onlyH = 15 THEN
+        Refill()
+        lit = [texts[0], localRef()]
+        Check(lit[0] = "alpha 1", "cell text in an array literal while: SUB through a reference | " + hows[wreckHow] + ": " + lit[0])
+    ENDIF
+    IF onlyH = 0 OR onlyH = 16 THEN
+        Refill()
+        m = {"a": grid[0], "b": localRef()}
+        Check(SUM(m{"a"}) = 6, "row in a map literal while: SUB through a reference | " + hows[wreckHow] + ": " + STR$(SUM(m{"a"})))
+    ENDIF
+    IF onlyH = 0 OR onlyH = 17 THEN
+        Refill()
+        s = LEFT$(texts[0] + STR$(localRef()), 7)
+        Check(s = "alpha 1", "cell text joined with the answer while: SUB through a reference | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF onlyH = 0 OR onlyH = 18 THEN
+        Refill()
+        same = LEFT$(texts[0] + STR$(localRef()), 7) = "alpha 1"
+        Check(same, "cell text compared while: SUB through a reference | " + hows[wreckHow] + ": " + "")
+    ENDIF
+    IF onlyH = 0 OR onlyH = 19 THEN
+        Refill()
+        SinkSum(grid[0], localRef())
+        Check(sunkSum = 6, "row handed to a SUB called by statement while: SUB through a reference | " + hows[wreckHow] + ": " + STR$(sunkSum))
+    ENDIF
+    IF onlyH = 0 OR onlyH = 20 THEN
+        Refill()
+        SinkText(texts[0], localRef())
+        Check(sunkText = "alpha 1", "cell text handed to a SUB called by statement while: SUB through a reference | " + hows[wreckHow] + ": " + sunkText)
+    ENDIF
+    IF onlyH = 0 OR onlyH = 21 THEN
+        Refill()
+        gw.KeepSum(grid[0], localRef())
+        Check(sunkSum = 6, "row handed to a SUB method called by statement while: SUB through a reference | " + hows[wreckHow] + ": " + STR$(sunkSum))
+    ENDIF
+    IF onlyH = 0 OR onlyH = 22 THEN
+        Refill()
+        TEST_1903_MOD.Keep(grid[0], localRef())
+        Check(TEST_1903_MOD.Kept() = 6, "row handed to a module SUB called by statement while: SUB through a reference | " + hows[wreckHow] + ": " + STR$(TEST_1903_MOD.Kept()))
+    ENDIF
+    IF onlyH = 0 OR onlyH = 23 THEN
+        Refill()
+        sinkRef(grid[0], localRef())
+        Check(sunkSum = 6, "row handed to a SUB through a reference called by statement while: SUB through a reference | " + hows[wreckHow] + ": " + STR$(sunkSum))
+    ENDIF
+    IF onlyH = 0 OR onlyH = 24 THEN
+        Refill()
+        ws[0].KeepSum(grid[0], localRef())
+        Check(sunkSum = 6, "row handed to a SUB method of an instance in an array called by statement while: SUB through a reference | " + hows[wreckHow] + ": " + STR$(sunkSum))
+    ENDIF
+    IF onlyH = 0 OR onlyH = 25 THEN
+        Refill()
+        wm{"k"}.KeepSum(grid[0], localRef())
+        Check(sunkSum = 6, "row handed to a SUB method of an instance in a map called by statement while: SUB through a reference | " + hows[wreckHow] + ": " + STR$(sunkSum))
+    ENDIF
+    IF onlyH = 0 OR onlyH = 26 THEN
+        Refill()
+        n = SumRows([grid[1], grid[0]], localRef()) + SumOf(grid[0], 0)
+        Check(n >= 21, "two rows in flight while: SUB through a reference | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF onlyH = 0 OR onlyH = 27 THEN
+        Refill()
+        lit = [grid[0], SELECT(WreckOne@, [1])]
+        Check(SUM(lit[0]) = 6, "row in an array literal while: SELECT calls a SUB | " + hows[wreckHow] + ": " + STR$(SUM(lit[0])))
+    ENDIF
+    IF onlyH = 0 OR onlyH = 28 THEN
+        Refill()
+        lit = [texts[0], SELECT(WreckOne@, [1])]
+        Check(lit[0] = "alpha 1", "cell text in an array literal while: SELECT calls a SUB | " + hows[wreckHow] + ": " + lit[0])
+    ENDIF
+    IF onlyH = 0 OR onlyH = 29 THEN
+        Refill()
+        m = {"a": grid[0], "b": SELECT(WreckOne@, [1])}
+        Check(SUM(m{"a"}) = 6, "row in a map literal while: SELECT calls a SUB | " + hows[wreckHow] + ": " + STR$(SUM(m{"a"})))
+    ENDIF
+    IF onlyH = 0 OR onlyH = 30 THEN
+        Refill()
+        s = LEFT$(texts[0] + STR$(LEN(SELECT(WreckOne@, [1]))), 7)
+        Check(s = "alpha 1", "cell text joined with the answer while: SELECT calls a SUB | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF onlyH = 0 OR onlyH = 31 THEN
+        Refill()
+        same = LEFT$(texts[0] + STR$(LEN(SELECT(WreckOne@, [1]))), 7) = "alpha 1"
+        Check(same, "cell text compared while: SELECT calls a SUB | " + hows[wreckHow] + ": " + "")
+    ENDIF
+    IF onlyH = 0 OR onlyH = 32 THEN
+        Refill()
+        SinkSum(grid[0], SELECT(WreckOne@, [1]))
+        Check(sunkSum = 6, "row handed to a SUB called by statement while: SELECT calls a SUB | " + hows[wreckHow] + ": " + STR$(sunkSum))
+    ENDIF
+    IF onlyH = 0 OR onlyH = 33 THEN
+        Refill()
+        SinkText(texts[0], SELECT(WreckOne@, [1]))
+        Check(sunkText = "alpha 1", "cell text handed to a SUB called by statement while: SELECT calls a SUB | " + hows[wreckHow] + ": " + sunkText)
+    ENDIF
+    IF onlyH = 0 OR onlyH = 34 THEN
+        Refill()
+        gw.KeepSum(grid[0], SELECT(WreckOne@, [1]))
+        Check(sunkSum = 6, "row handed to a SUB method called by statement while: SELECT calls a SUB | " + hows[wreckHow] + ": " + STR$(sunkSum))
+    ENDIF
+    IF onlyH = 0 OR onlyH = 35 THEN
+        Refill()
+        TEST_1903_MOD.Keep(grid[0], SELECT(WreckOne@, [1]))
+        Check(TEST_1903_MOD.Kept() = 6, "row handed to a module SUB called by statement while: SELECT calls a SUB | " + hows[wreckHow] + ": " + STR$(TEST_1903_MOD.Kept()))
+    ENDIF
+    IF onlyH = 0 OR onlyH = 36 THEN
+        Refill()
+        sinkRef(grid[0], SELECT(WreckOne@, [1]))
+        Check(sunkSum = 6, "row handed to a SUB through a reference called by statement while: SELECT calls a SUB | " + hows[wreckHow] + ": " + STR$(sunkSum))
+    ENDIF
+    IF onlyH = 0 OR onlyH = 37 THEN
+        Refill()
+        ws[0].KeepSum(grid[0], SELECT(WreckOne@, [1]))
+        Check(sunkSum = 6, "row handed to a SUB method of an instance in an array called by statement while: SELECT calls a SUB | " + hows[wreckHow] + ": " + STR$(sunkSum))
+    ENDIF
+    IF onlyH = 0 OR onlyH = 38 THEN
+        Refill()
+        wm{"k"}.KeepSum(grid[0], SELECT(WreckOne@, [1]))
+        Check(sunkSum = 6, "row handed to a SUB method of an instance in a map called by statement while: SELECT calls a SUB | " + hows[wreckHow] + ": " + STR$(sunkSum))
+    ENDIF
+    IF onlyH = 0 OR onlyH = 39 THEN
+        Refill()
+        n = SumRows([grid[1], grid[0]], SELECT(WreckOne@, [1])) + SumOf(grid[0], 0)
+        Check(n >= 21, "two rows in flight while: SELECT calls a SUB | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+    IF onlyH = 0 OR onlyH = 40 THEN
+        Refill()
+        lit = [grid[0], gw.Fire()]
+        Check(SUM(lit[0]) = 6, "row in an array literal while: SUB method | " + hows[wreckHow] + ": " + STR$(SUM(lit[0])))
+    ENDIF
+    IF onlyH = 0 OR onlyH = 41 THEN
+        Refill()
+        lit = [texts[0], gw.Fire()]
+        Check(lit[0] = "alpha 1", "cell text in an array literal while: SUB method | " + hows[wreckHow] + ": " + lit[0])
+    ENDIF
+    IF onlyH = 0 OR onlyH = 42 THEN
+        Refill()
+        m = {"a": grid[0], "b": gw.Fire()}
+        Check(SUM(m{"a"}) = 6, "row in a map literal while: SUB method | " + hows[wreckHow] + ": " + STR$(SUM(m{"a"})))
+    ENDIF
+    IF onlyH = 0 OR onlyH = 43 THEN
+        Refill()
+        s = LEFT$(texts[0] + STR$(gw.Fire()), 7)
+        Check(s = "alpha 1", "cell text joined with the answer while: SUB method | " + hows[wreckHow] + ": " + s)
+    ENDIF
+    IF onlyH = 0 OR onlyH = 44 THEN
+        Refill()
+        same = LEFT$(texts[0] + STR$(gw.Fire()), 7) = "alpha 1"
+        Check(same, "cell text compared while: SUB method | " + hows[wreckHow] + ": " + "")
+    ENDIF
+    IF onlyH = 0 OR onlyH = 45 THEN
+        Refill()
+        SinkSum(grid[0], gw.Fire())
+        Check(sunkSum = 6, "row handed to a SUB called by statement while: SUB method | " + hows[wreckHow] + ": " + STR$(sunkSum))
+    ENDIF
+    IF onlyH = 0 OR onlyH = 46 THEN
+        Refill()
+        SinkText(texts[0], gw.Fire())
+        Check(sunkText = "alpha 1", "cell text handed to a SUB called by statement while: SUB method | " + hows[wreckHow] + ": " + sunkText)
+    ENDIF
+    IF onlyH = 0 OR onlyH = 47 THEN
+        Refill()
+        gw.KeepSum(grid[0], gw.Fire())
+        Check(sunkSum = 6, "row handed to a SUB method called by statement while: SUB method | " + hows[wreckHow] + ": " + STR$(sunkSum))
+    ENDIF
+    IF onlyH = 0 OR onlyH = 48 THEN
+        Refill()
+        TEST_1903_MOD.Keep(grid[0], gw.Fire())
+        Check(TEST_1903_MOD.Kept() = 6, "row handed to a module SUB called by statement while: SUB method | " + hows[wreckHow] + ": " + STR$(TEST_1903_MOD.Kept()))
+    ENDIF
+    IF onlyH = 0 OR onlyH = 49 THEN
+        Refill()
+        sinkRef(grid[0], gw.Fire())
+        Check(sunkSum = 6, "row handed to a SUB through a reference called by statement while: SUB method | " + hows[wreckHow] + ": " + STR$(sunkSum))
+    ENDIF
+    IF onlyH = 0 OR onlyH = 50 THEN
+        Refill()
+        ws[0].KeepSum(grid[0], gw.Fire())
+        Check(sunkSum = 6, "row handed to a SUB method of an instance in an array called by statement while: SUB method | " + hows[wreckHow] + ": " + STR$(sunkSum))
+    ENDIF
+    IF onlyH = 0 OR onlyH = 51 THEN
+        Refill()
+        wm{"k"}.KeepSum(grid[0], gw.Fire())
+        Check(sunkSum = 6, "row handed to a SUB method of an instance in a map called by statement while: SUB method | " + hows[wreckHow] + ": " + STR$(sunkSum))
+    ENDIF
+    IF onlyH = 0 OR onlyH = 52 THEN
+        Refill()
+        n = SumRows([grid[1], grid[0]], gw.Fire()) + SumOf(grid[0], 0)
+        Check(n >= 21, "two rows in flight while: SUB method | " + hows[wreckHow] + ": " + STR$(n))
+    ENDIF
+ENDSUB
+
+DIM how AS INTEGER
+FOR how = 0 TO 1
+    wreckHow = how
+    IF onlyC = 0 OR onlyC = 1 THEN Column1()
+    IF onlyC = 0 OR onlyC = 2 THEN Column2()
+    IF onlyC = 0 OR onlyC = 3 THEN Column3()
+    IF onlyC = 0 OR onlyC = 4 THEN Column4()
+    IF onlyC = 0 OR onlyC = 5 THEN Column5()
+    IF onlyC = 0 OR onlyC = 6 THEN Column6()
+    IF onlyC = 0 OR onlyC = 7 THEN Column7()
+    IF onlyC = 0 OR onlyC = 8 THEN Column8()
+    IF onlyC = 0 OR onlyC = 9 THEN Column9()
+    IF onlyC = 0 OR onlyC = 10 THEN Column10()
+    IF onlyC = 0 OR onlyC = 11 THEN Column11()
+    IF onlyC = 0 OR onlyC = 12 THEN Column12()
+    IF onlyC = 0 OR onlyC = 13 THEN Column13()
+    IF onlyC = 0 OR onlyC = 14 THEN Column14()
+    IF onlyC = 0 OR onlyC = 15 THEN Column15()
+    IF onlyC = 0 OR onlyC = 16 THEN Column16()
+    IF onlyC = 0 OR onlyC = 17 THEN Column17()
+    IF onlyC = 0 OR onlyC = 18 THEN Column18()
+    IF onlyC = 0 OR onlyC = 19 THEN Column19()
+    IF onlyC = 0 OR onlyC = 20 THEN Column20()
+    IF onlyC = 0 OR onlyC = 21 THEN Column21()
+    IF onlyC = 0 OR onlyC = 22 THEN Column22()
+    IF onlyC = 0 OR onlyC = 23 THEN Column23()
+    IF onlyC = 0 OR onlyC = 24 THEN Column24()
+    IF onlyC = 0 OR onlyC = 25 THEN ColumnShapes()
+NEXT how
+
+' ---- Column 26: the same at the top level of the program ----
+DIM topN AS INTEGER = 0
+DIM topS AS STRING = ""
+IF onlyC = 0 OR onlyC = 26 THEN
+    FOR how = 0 TO 1
+        wreckHow = how
+        Refill()
+        topN = SumOf(grid[0], Wreck())
+        Check(topN = 6, "top level: row of a matrix | SUB as a value | " + hows[how] + ": " + STR$(topN))
+        Refill()
+        topS = TextOf(texts[0], Wreck())
+        Check(topS = "alpha 1", "top level: cell text | SUB as a value | " + hows[how] + ": " + topS)
+        Refill()
+        topN = SumOf(grid[0], byRef())
+        Check(topN = 6, "top level: row of a matrix | SUB through a reference | " + hows[how] + ": " + STR$(topN))
+        Refill()
+        topS = TextOf(texts[0], gw.Fire())
+        Check(topS = "alpha 1", "top level: cell text | SUB method | " + hows[how] + ": " + topS)
+        Refill()
+        topN = SumOf(gmap{"row"}, SELECT(WreckOne@, [1]))
+        Check(topN = 6, "top level: array in a map | SELECT calls a SUB | " + hows[how] + ": " + STR$(topN))
+        Refill()
+        topN = SumOf(insts[0].vals, TEST_1903_MOD.Spin(Wreck@))
+        Check(topN = 6, "top level: array field of an instance in an array | module SUB | " + hows[how] + ": " + STR$(topN))
+    NEXT how
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

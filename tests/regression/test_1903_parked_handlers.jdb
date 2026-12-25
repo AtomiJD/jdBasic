@@ -1,0 +1,1605 @@
+' A SUB the runtime calls for the program (an event handler, a function
+' called by name) while the program stands at a call statement with no frame
+' open frees what it lets go of as it runs. Reached while a FUNC is open or
+' from inside an expression it holds back what the caller may still read.
+' Every way a SUB is reached, against where the program stands, against what
+' the SUB does: the values are right, and where the program is parked at a
+' statement the heap does not grow with the passes of the SUB's loop.
+' test.exe <group> runs one group (1 statements, 2 inside a FUNC or SUB,
+' 3 held values, 4 inside a handler, 5 others).
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+' Rows where a SUB runs inside an expression keep a frame open by design, so
+' what the loop lets go of waits; their growth is checked behind this flag.
+DIM open_rows AS BOOLEAN = FALSE
+' Heap growth is asserted in a compiled program that frees at once.
+DIM bounded AS BOOLEAN = NOT OS.FEATURE("INTERPRETER") AND GETENV$("JDB_RC_POISON") = ""
+DIM only AS INTEGER = 0
+DIM cli AS ARRAY = OS.ARGS()
+IF LEN(cli) > 1 THEN only = VAL(cli[1])
+' test.exe 1 <row> runs one row of group 1 alone.
+DIM onlyRow AS INTEGER = 0
+IF LEN(cli) > 2 THEN onlyRow = VAL(cli[2])
+
+DIM grid AS ARRAY = [[1, 2, 3], [4, 5, 6]]
+DIM texts AS ARRAY = ["a", "b", "c", "d", "e", "f", "g", "h"]
+DIM gbuf AS ARRAY = []
+DIM one AS ARRAY = [1]
+DIM two AS ARRAY = [1, 2]
+DIM calls AS INTEGER = 0
+DIM grown AS INTEGER = 0
+DIM seen AS INTEGER = 0
+DIM seenText AS STRING = ""
+DIM workKind AS INTEGER = 0
+DIM workPasses AS INTEGER = 20000
+' Where growth is not asserted the loops are short.
+IF NOT bounded THEN workPasses = 2000
+DIM inner AS INTEGER = 0
+DIM limit AS INTEGER = 150000
+DIM t AS VARIANT = 0
+DIM got AS INTEGER = 0
+DIM gotText AS STRING = ""
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+SUB Reset(kind AS INTEGER)
+    DIM k AS INTEGER
+    grid = [[1, 2, 3], [4, 5, 6]]
+    FOR k = 0 TO 7
+        texts[k] = "alpha " + STR$(k)
+    NEXT k
+    calls = 0
+    grown = 0
+    seen = 0
+    seenText = ""
+    workKind = kind
+    ' A text written into a cell of an array that does not own its texts stays,
+    ' about 10 bytes a pass, with or without a frame.
+    IF kind = 0 THEN limit = 400000 ELSE limit = 150000
+ENDSUB
+
+' Kind 0 writes the cells of a global array of texts over, kind 1 builds
+' containers and drops them. Both replace what a caller may hold.
+SUB Work()
+    DIM j AS INTEGER
+    DIM h0 AS INTEGER = SYS.HEAP()
+    grid = [[7, 7, 7], [8, 8, 8]]
+    IF workKind = 0 THEN
+        FOR j = 1 TO workPasses
+            texts[j MOD 8] = "cell " + STR$(j)
+        NEXT j
+    ELSE
+        FOR j = 1 TO workPasses
+            gbuf = [[j, j, j], [j, j, j]]
+        NEXT j
+    ENDIF
+    grown = SYS.HEAP() - h0
+    FOR j = 0 TO 7
+        texts[j] = "done " + STR$(j)
+    NEXT j
+    calls = calls + 1
+ENDSUB
+
+FUNC Worked() AS BOOLEAN
+    RETURN calls = 1 AND texts[3] = "done 3" AND texts[0] = "done 0" AND SUM(grid[0]) = 21 AND SUM(grid[1]) = 24
+ENDFUNC
+
+SUB WorkOne(x AS VARIANT)
+    Work()
+ENDSUB
+
+SUB WorkTwo(a AS VARIANT, b AS VARIANT)
+    Work()
+ENDSUB
+
+SUB WorkDflt(n AS INTEGER = 3)
+    IF n = 3 THEN Work()
+ENDSUB
+
+SUB OnWork(info AS ARRAY)
+    Work()
+ENDSUB
+
+FUNC OnWorkF(info AS ARRAY) AS INTEGER
+    Work()
+    RETURN 0
+ENDFUNC
+
+TYPE Worker
+    n AS INTEGER
+    SUB Fire()
+        Work()
+    ENDSUB
+ENDTYPE
+
+FUNC SumOf(a AS ARRAY, x AS VARIANT) AS INTEGER
+    RETURN SUM(a)
+ENDFUNC
+
+FUNC TextOf(s AS STRING, x AS VARIANT) AS STRING
+    RETURN s
+ENDFUNC
+
+DIM table AS MAP = {"go": Work@, "dflt": WorkDflt@}
+DIM byName AS VARIANT = table{"go"}
+DIM byNameDflt AS VARIANT = table{"dflt"}
+DIM byRef AS VARIANT = Work@
+DIM gw AS Worker
+
+FUNC RaiseF() AS INTEGER
+    RAISEEVENT "WORK", 1
+    RETURN 0
+ENDFUNC
+
+SUB RaiseS()
+    RAISEEVENT "WORK", 1
+ENDSUB
+
+FUNC NameF() AS INTEGER
+    byName()
+    RETURN 0
+ENDFUNC
+
+SUB NameS()
+    byName()
+ENDSUB
+
+ON "WORK" CALL OnWork@
+ON "WORKF" CALL OnWorkF@
+
+' ---- 1: a call statement with no frame open ----
+SUB AtStmt1()
+    RAISEEVENT "WORK", 1
+ENDSUB
+SUB AtStmt2()
+    RAISEEVENT "WORK", 1, "two", [3]
+ENDSUB
+SUB AtStmt3()
+    byName()
+ENDSUB
+SUB AtStmt4()
+    byNameDflt()
+ENDSUB
+SUB AtStmt5()
+    byRef()
+ENDSUB
+SUB AtStmt6()
+    Work()
+ENDSUB
+SUB AtStmt7()
+    gw.Fire()
+ENDSUB
+SUB AtStmt8()
+    RaiseS()
+ENDSUB
+SUB AtStmt9()
+    NameS()
+ENDSUB
+SUB AtStmt10()
+    RAISEEVENT "WORKF", 1
+ENDSUB
+IF only = 0 OR only = 1 THEN
+    IF onlyRow = 0 OR onlyRow = 1 THEN
+    Reset(0)
+    RAISEEVENT "WORK", 1
+    Check(Worked(), "top level, event handler, texts: values")
+    IF bounded THEN Check(grown < limit, "top level, event handler, texts: grew " + STR$(grown))
+    ENDIF
+    IF onlyRow = 0 OR onlyRow = 2 THEN
+    Reset(0)
+    AtStmt1()
+    Check(Worked(), "in a SUB by statement, event handler, texts: values")
+    IF bounded THEN Check(grown < limit, "in a SUB by statement, event handler, texts: grew " + STR$(grown))
+    ENDIF
+    IF onlyRow = 0 OR onlyRow = 3 THEN
+    Reset(1)
+    RAISEEVENT "WORK", 1
+    Check(Worked(), "top level, event handler, containers: values")
+    IF bounded THEN Check(grown < limit, "top level, event handler, containers: grew " + STR$(grown))
+    ENDIF
+    IF onlyRow = 0 OR onlyRow = 4 THEN
+    Reset(1)
+    AtStmt1()
+    Check(Worked(), "in a SUB by statement, event handler, containers: values")
+    IF bounded THEN Check(grown < limit, "in a SUB by statement, event handler, containers: grew " + STR$(grown))
+    ENDIF
+    IF onlyRow = 0 OR onlyRow = 5 THEN
+    Reset(0)
+    RAISEEVENT "WORK", 1, "two", [3]
+    Check(Worked(), "top level, event handler with data, texts: values")
+    IF bounded THEN Check(grown < limit, "top level, event handler with data, texts: grew " + STR$(grown))
+    ENDIF
+    IF onlyRow = 0 OR onlyRow = 6 THEN
+    Reset(0)
+    AtStmt2()
+    Check(Worked(), "in a SUB by statement, event handler with data, texts: values")
+    IF bounded THEN Check(grown < limit, "in a SUB by statement, event handler with data, texts: grew " + STR$(grown))
+    ENDIF
+    IF onlyRow = 0 OR onlyRow = 7 THEN
+    Reset(1)
+    RAISEEVENT "WORK", 1, "two", [3]
+    Check(Worked(), "top level, event handler with data, containers: values")
+    IF bounded THEN Check(grown < limit, "top level, event handler with data, containers: grew " + STR$(grown))
+    ENDIF
+    IF onlyRow = 0 OR onlyRow = 8 THEN
+    Reset(1)
+    AtStmt2()
+    Check(Worked(), "in a SUB by statement, event handler with data, containers: values")
+    IF bounded THEN Check(grown < limit, "in a SUB by statement, event handler with data, containers: grew " + STR$(grown))
+    ENDIF
+    IF onlyRow = 0 OR onlyRow = 9 THEN
+    Reset(0)
+    byName()
+    Check(Worked(), "top level, by name out of a map, texts: values")
+    IF bounded THEN Check(grown < limit, "top level, by name out of a map, texts: grew " + STR$(grown))
+    ENDIF
+    IF onlyRow = 0 OR onlyRow = 10 THEN
+    Reset(0)
+    AtStmt3()
+    Check(Worked(), "in a SUB by statement, by name out of a map, texts: values")
+    IF bounded THEN Check(grown < limit, "in a SUB by statement, by name out of a map, texts: grew " + STR$(grown))
+    ENDIF
+    IF onlyRow = 0 OR onlyRow = 11 THEN
+    Reset(1)
+    byName()
+    Check(Worked(), "top level, by name out of a map, containers: values")
+    IF bounded THEN Check(grown < limit, "top level, by name out of a map, containers: grew " + STR$(grown))
+    ENDIF
+    IF onlyRow = 0 OR onlyRow = 12 THEN
+    Reset(1)
+    AtStmt3()
+    Check(Worked(), "in a SUB by statement, by name out of a map, containers: values")
+    IF bounded THEN Check(grown < limit, "in a SUB by statement, by name out of a map, containers: grew " + STR$(grown))
+    ENDIF
+    IF onlyRow = 0 OR onlyRow = 13 THEN
+    Reset(0)
+    byNameDflt()
+    Check(Worked(), "top level, by name with a default left out, texts: values")
+    IF bounded THEN Check(grown < limit, "top level, by name with a default left out, texts: grew " + STR$(grown))
+    ENDIF
+    IF onlyRow = 0 OR onlyRow = 14 THEN
+    Reset(0)
+    AtStmt4()
+    Check(Worked(), "in a SUB by statement, by name with a default left out, texts: values")
+    IF bounded THEN Check(grown < limit, "in a SUB by statement, by name with a default left out, texts: grew " + STR$(grown))
+    ENDIF
+    IF onlyRow = 0 OR onlyRow = 15 THEN
+    Reset(1)
+    byNameDflt()
+    Check(Worked(), "top level, by name with a default left out, containers: values")
+    IF bounded THEN Check(grown < limit, "top level, by name with a default left out, containers: grew " + STR$(grown))
+    ENDIF
+    IF onlyRow = 0 OR onlyRow = 16 THEN
+    Reset(1)
+    AtStmt4()
+    Check(Worked(), "in a SUB by statement, by name with a default left out, containers: values")
+    IF bounded THEN Check(grown < limit, "in a SUB by statement, by name with a default left out, containers: grew " + STR$(grown))
+    ENDIF
+    IF onlyRow = 0 OR onlyRow = 17 THEN
+    Reset(0)
+    byRef()
+    Check(Worked(), "top level, through a reference, texts: values")
+    IF bounded THEN Check(grown < limit, "top level, through a reference, texts: grew " + STR$(grown))
+    ENDIF
+    IF onlyRow = 0 OR onlyRow = 18 THEN
+    Reset(0)
+    AtStmt5()
+    Check(Worked(), "in a SUB by statement, through a reference, texts: values")
+    IF bounded THEN Check(grown < limit, "in a SUB by statement, through a reference, texts: grew " + STR$(grown))
+    ENDIF
+    IF onlyRow = 0 OR onlyRow = 19 THEN
+    Reset(1)
+    byRef()
+    Check(Worked(), "top level, through a reference, containers: values")
+    IF bounded THEN Check(grown < limit, "top level, through a reference, containers: grew " + STR$(grown))
+    ENDIF
+    IF onlyRow = 0 OR onlyRow = 20 THEN
+    Reset(1)
+    AtStmt5()
+    Check(Worked(), "in a SUB by statement, through a reference, containers: values")
+    IF bounded THEN Check(grown < limit, "in a SUB by statement, through a reference, containers: grew " + STR$(grown))
+    ENDIF
+    IF onlyRow = 0 OR onlyRow = 21 THEN
+    Reset(0)
+    Work()
+    Check(Worked(), "top level, SUB by statement, texts: values")
+    IF bounded THEN Check(grown < limit, "top level, SUB by statement, texts: grew " + STR$(grown))
+    ENDIF
+    IF onlyRow = 0 OR onlyRow = 22 THEN
+    Reset(0)
+    AtStmt6()
+    Check(Worked(), "in a SUB by statement, SUB by statement, texts: values")
+    IF bounded THEN Check(grown < limit, "in a SUB by statement, SUB by statement, texts: grew " + STR$(grown))
+    ENDIF
+    IF onlyRow = 0 OR onlyRow = 23 THEN
+    Reset(1)
+    Work()
+    Check(Worked(), "top level, SUB by statement, containers: values")
+    IF bounded THEN Check(grown < limit, "top level, SUB by statement, containers: grew " + STR$(grown))
+    ENDIF
+    IF onlyRow = 0 OR onlyRow = 24 THEN
+    Reset(1)
+    AtStmt6()
+    Check(Worked(), "in a SUB by statement, SUB by statement, containers: values")
+    IF bounded THEN Check(grown < limit, "in a SUB by statement, SUB by statement, containers: grew " + STR$(grown))
+    ENDIF
+    IF onlyRow = 0 OR onlyRow = 25 THEN
+    Reset(0)
+    gw.Fire()
+    Check(Worked(), "top level, method by statement, texts: values")
+    IF bounded THEN Check(grown < limit, "top level, method by statement, texts: grew " + STR$(grown))
+    ENDIF
+    IF onlyRow = 0 OR onlyRow = 26 THEN
+    Reset(0)
+    AtStmt7()
+    Check(Worked(), "in a SUB by statement, method by statement, texts: values")
+    IF bounded THEN Check(grown < limit, "in a SUB by statement, method by statement, texts: grew " + STR$(grown))
+    ENDIF
+    IF onlyRow = 0 OR onlyRow = 27 THEN
+    Reset(1)
+    gw.Fire()
+    Check(Worked(), "top level, method by statement, containers: values")
+    IF bounded THEN Check(grown < limit, "top level, method by statement, containers: grew " + STR$(grown))
+    ENDIF
+    IF onlyRow = 0 OR onlyRow = 28 THEN
+    Reset(1)
+    AtStmt7()
+    Check(Worked(), "in a SUB by statement, method by statement, containers: values")
+    IF bounded THEN Check(grown < limit, "in a SUB by statement, method by statement, containers: grew " + STR$(grown))
+    ENDIF
+    IF onlyRow = 0 OR onlyRow = 29 THEN
+    Reset(0)
+    RaiseS()
+    Check(Worked(), "top level, SUB that raises the event, texts: values")
+    IF bounded THEN Check(grown < limit, "top level, SUB that raises the event, texts: grew " + STR$(grown))
+    ENDIF
+    IF onlyRow = 0 OR onlyRow = 30 THEN
+    Reset(0)
+    AtStmt8()
+    Check(Worked(), "in a SUB by statement, SUB that raises the event, texts: values")
+    IF bounded THEN Check(grown < limit, "in a SUB by statement, SUB that raises the event, texts: grew " + STR$(grown))
+    ENDIF
+    IF onlyRow = 0 OR onlyRow = 31 THEN
+    Reset(1)
+    RaiseS()
+    Check(Worked(), "top level, SUB that raises the event, containers: values")
+    IF bounded THEN Check(grown < limit, "top level, SUB that raises the event, containers: grew " + STR$(grown))
+    ENDIF
+    IF onlyRow = 0 OR onlyRow = 32 THEN
+    Reset(1)
+    AtStmt8()
+    Check(Worked(), "in a SUB by statement, SUB that raises the event, containers: values")
+    IF bounded THEN Check(grown < limit, "in a SUB by statement, SUB that raises the event, containers: grew " + STR$(grown))
+    ENDIF
+    IF onlyRow = 0 OR onlyRow = 33 THEN
+    Reset(0)
+    NameS()
+    Check(Worked(), "top level, SUB that calls by name, texts: values")
+    IF bounded THEN Check(grown < limit, "top level, SUB that calls by name, texts: grew " + STR$(grown))
+    ENDIF
+    IF onlyRow = 0 OR onlyRow = 34 THEN
+    Reset(0)
+    AtStmt9()
+    Check(Worked(), "in a SUB by statement, SUB that calls by name, texts: values")
+    IF bounded THEN Check(grown < limit, "in a SUB by statement, SUB that calls by name, texts: grew " + STR$(grown))
+    ENDIF
+    IF onlyRow = 0 OR onlyRow = 35 THEN
+    Reset(1)
+    NameS()
+    Check(Worked(), "top level, SUB that calls by name, containers: values")
+    IF bounded THEN Check(grown < limit, "top level, SUB that calls by name, containers: grew " + STR$(grown))
+    ENDIF
+    IF onlyRow = 0 OR onlyRow = 36 THEN
+    Reset(1)
+    AtStmt9()
+    Check(Worked(), "in a SUB by statement, SUB that calls by name, containers: values")
+    IF bounded THEN Check(grown < limit, "in a SUB by statement, SUB that calls by name, containers: grew " + STR$(grown))
+    ENDIF
+    IF onlyRow = 0 OR onlyRow = 37 THEN
+    Reset(0)
+    RAISEEVENT "WORKF", 1
+    Check(Worked(), "top level, event handler that is a FUNC, texts: values")
+    ENDIF
+    IF onlyRow = 0 OR onlyRow = 38 THEN
+    Reset(0)
+    AtStmt10()
+    Check(Worked(), "in a SUB by statement, event handler that is a FUNC, texts: values")
+    ENDIF
+    IF onlyRow = 0 OR onlyRow = 39 THEN
+    Reset(1)
+    RAISEEVENT "WORKF", 1
+    Check(Worked(), "top level, event handler that is a FUNC, containers: values")
+    ENDIF
+    IF onlyRow = 0 OR onlyRow = 40 THEN
+    Reset(1)
+    AtStmt10()
+    Check(Worked(), "in a SUB by statement, event handler that is a FUNC, containers: values")
+    ENDIF
+ENDIF
+
+' ---- 2: a call statement while a frame is open ----
+FUNC InFunc1() AS INTEGER
+    RAISEEVENT "WORK", 1
+    RETURN 0
+ENDFUNC
+FUNC InFunc2() AS INTEGER
+    RAISEEVENT "WORK", 1, "two", [3]
+    RETURN 0
+ENDFUNC
+FUNC InFunc3() AS INTEGER
+    byName()
+    RETURN 0
+ENDFUNC
+FUNC InFunc4() AS INTEGER
+    byNameDflt()
+    RETURN 0
+ENDFUNC
+FUNC InFunc5() AS INTEGER
+    byRef()
+    RETURN 0
+ENDFUNC
+FUNC InFunc6() AS INTEGER
+    Work()
+    RETURN 0
+ENDFUNC
+FUNC InFunc7() AS INTEGER
+    gw.Fire()
+    RETURN 0
+ENDFUNC
+FUNC InFunc8() AS INTEGER
+    RaiseS()
+    RETURN 0
+ENDFUNC
+FUNC InFunc9() AS INTEGER
+    NameS()
+    RETURN 0
+ENDFUNC
+FUNC InFunc10() AS INTEGER
+    RAISEEVENT "WORKF", 1
+    RETURN 0
+ENDFUNC
+IF only = 0 OR only = 2 THEN
+    Reset(0)
+    t = InFunc1()
+    Check(Worked(), "in a FUNC, event handler, texts: values")
+    Reset(0)
+    t = AtStmt1()
+    Check(Worked(), "in a SUB as a value, event handler, texts: values")
+    IF bounded AND open_rows THEN Check(grown < limit, "in a SUB as a value, event handler, texts: grew " + STR$(grown))
+    Reset(0)
+    got = SumOf(grid[0], InFunc1())
+    Check(got = 6 AND Worked(), "row held over a FUNC, event handler, texts: " + STR$(got))
+    Reset(0)
+    got = SumOf(grid[0], AtStmt1())
+    Check(got = 6 AND Worked(), "row held over a SUB as a value, event handler, texts: " + STR$(got))
+    Reset(0)
+    gotText = TextOf(texts[0], AtStmt1())
+    Check(gotText = "alpha 0" AND Worked(), "cell text held over a SUB as a value, event handler, texts: " + gotText)
+    Reset(1)
+    t = InFunc1()
+    Check(Worked(), "in a FUNC, event handler, containers: values")
+    Reset(1)
+    t = AtStmt1()
+    Check(Worked(), "in a SUB as a value, event handler, containers: values")
+    IF bounded AND open_rows THEN Check(grown < limit, "in a SUB as a value, event handler, containers: grew " + STR$(grown))
+    Reset(1)
+    got = SumOf(grid[0], InFunc1())
+    Check(got = 6 AND Worked(), "row held over a FUNC, event handler, containers: " + STR$(got))
+    Reset(1)
+    got = SumOf(grid[0], AtStmt1())
+    Check(got = 6 AND Worked(), "row held over a SUB as a value, event handler, containers: " + STR$(got))
+    Reset(1)
+    gotText = TextOf(texts[0], AtStmt1())
+    Check(gotText = "alpha 0" AND Worked(), "cell text held over a SUB as a value, event handler, containers: " + gotText)
+    Reset(0)
+    t = InFunc2()
+    Check(Worked(), "in a FUNC, event handler with data, texts: values")
+    Reset(0)
+    t = AtStmt2()
+    Check(Worked(), "in a SUB as a value, event handler with data, texts: values")
+    IF bounded AND open_rows THEN Check(grown < limit, "in a SUB as a value, event handler with data, texts: grew " + STR$(grown))
+    Reset(0)
+    got = SumOf(grid[0], InFunc2())
+    Check(got = 6 AND Worked(), "row held over a FUNC, event handler with data, texts: " + STR$(got))
+    Reset(0)
+    got = SumOf(grid[0], AtStmt2())
+    Check(got = 6 AND Worked(), "row held over a SUB as a value, event handler with data, texts: " + STR$(got))
+    Reset(0)
+    gotText = TextOf(texts[0], AtStmt2())
+    Check(gotText = "alpha 0" AND Worked(), "cell text held over a SUB as a value, event handler with data, texts: " + gotText)
+    Reset(1)
+    t = InFunc2()
+    Check(Worked(), "in a FUNC, event handler with data, containers: values")
+    Reset(1)
+    t = AtStmt2()
+    Check(Worked(), "in a SUB as a value, event handler with data, containers: values")
+    IF bounded AND open_rows THEN Check(grown < limit, "in a SUB as a value, event handler with data, containers: grew " + STR$(grown))
+    Reset(1)
+    got = SumOf(grid[0], InFunc2())
+    Check(got = 6 AND Worked(), "row held over a FUNC, event handler with data, containers: " + STR$(got))
+    Reset(1)
+    got = SumOf(grid[0], AtStmt2())
+    Check(got = 6 AND Worked(), "row held over a SUB as a value, event handler with data, containers: " + STR$(got))
+    Reset(1)
+    gotText = TextOf(texts[0], AtStmt2())
+    Check(gotText = "alpha 0" AND Worked(), "cell text held over a SUB as a value, event handler with data, containers: " + gotText)
+    Reset(0)
+    t = InFunc3()
+    Check(Worked(), "in a FUNC, by name out of a map, texts: values")
+    Reset(0)
+    t = AtStmt3()
+    Check(Worked(), "in a SUB as a value, by name out of a map, texts: values")
+    IF bounded AND open_rows THEN Check(grown < limit, "in a SUB as a value, by name out of a map, texts: grew " + STR$(grown))
+    Reset(0)
+    got = SumOf(grid[0], InFunc3())
+    Check(got = 6 AND Worked(), "row held over a FUNC, by name out of a map, texts: " + STR$(got))
+    Reset(0)
+    got = SumOf(grid[0], AtStmt3())
+    Check(got = 6 AND Worked(), "row held over a SUB as a value, by name out of a map, texts: " + STR$(got))
+    Reset(0)
+    gotText = TextOf(texts[0], AtStmt3())
+    Check(gotText = "alpha 0" AND Worked(), "cell text held over a SUB as a value, by name out of a map, texts: " + gotText)
+    Reset(1)
+    t = InFunc3()
+    Check(Worked(), "in a FUNC, by name out of a map, containers: values")
+    Reset(1)
+    t = AtStmt3()
+    Check(Worked(), "in a SUB as a value, by name out of a map, containers: values")
+    IF bounded AND open_rows THEN Check(grown < limit, "in a SUB as a value, by name out of a map, containers: grew " + STR$(grown))
+    Reset(1)
+    got = SumOf(grid[0], InFunc3())
+    Check(got = 6 AND Worked(), "row held over a FUNC, by name out of a map, containers: " + STR$(got))
+    Reset(1)
+    got = SumOf(grid[0], AtStmt3())
+    Check(got = 6 AND Worked(), "row held over a SUB as a value, by name out of a map, containers: " + STR$(got))
+    Reset(1)
+    gotText = TextOf(texts[0], AtStmt3())
+    Check(gotText = "alpha 0" AND Worked(), "cell text held over a SUB as a value, by name out of a map, containers: " + gotText)
+    Reset(0)
+    t = InFunc4()
+    Check(Worked(), "in a FUNC, by name with a default left out, texts: values")
+    Reset(0)
+    t = AtStmt4()
+    Check(Worked(), "in a SUB as a value, by name with a default left out, texts: values")
+    IF bounded AND open_rows THEN Check(grown < limit, "in a SUB as a value, by name with a default left out, texts: grew " + STR$(grown))
+    Reset(0)
+    got = SumOf(grid[0], InFunc4())
+    Check(got = 6 AND Worked(), "row held over a FUNC, by name with a default left out, texts: " + STR$(got))
+    Reset(0)
+    got = SumOf(grid[0], AtStmt4())
+    Check(got = 6 AND Worked(), "row held over a SUB as a value, by name with a default left out, texts: " + STR$(got))
+    Reset(0)
+    gotText = TextOf(texts[0], AtStmt4())
+    Check(gotText = "alpha 0" AND Worked(), "cell text held over a SUB as a value, by name with a default left out, texts: " + gotText)
+    Reset(1)
+    t = InFunc4()
+    Check(Worked(), "in a FUNC, by name with a default left out, containers: values")
+    Reset(1)
+    t = AtStmt4()
+    Check(Worked(), "in a SUB as a value, by name with a default left out, containers: values")
+    IF bounded AND open_rows THEN Check(grown < limit, "in a SUB as a value, by name with a default left out, containers: grew " + STR$(grown))
+    Reset(1)
+    got = SumOf(grid[0], InFunc4())
+    Check(got = 6 AND Worked(), "row held over a FUNC, by name with a default left out, containers: " + STR$(got))
+    Reset(1)
+    got = SumOf(grid[0], AtStmt4())
+    Check(got = 6 AND Worked(), "row held over a SUB as a value, by name with a default left out, containers: " + STR$(got))
+    Reset(1)
+    gotText = TextOf(texts[0], AtStmt4())
+    Check(gotText = "alpha 0" AND Worked(), "cell text held over a SUB as a value, by name with a default left out, containers: " + gotText)
+    Reset(0)
+    t = InFunc5()
+    Check(Worked(), "in a FUNC, through a reference, texts: values")
+    Reset(0)
+    t = AtStmt5()
+    Check(Worked(), "in a SUB as a value, through a reference, texts: values")
+    IF bounded AND open_rows THEN Check(grown < limit, "in a SUB as a value, through a reference, texts: grew " + STR$(grown))
+    Reset(0)
+    got = SumOf(grid[0], InFunc5())
+    Check(got = 6 AND Worked(), "row held over a FUNC, through a reference, texts: " + STR$(got))
+    Reset(0)
+    got = SumOf(grid[0], AtStmt5())
+    Check(got = 6 AND Worked(), "row held over a SUB as a value, through a reference, texts: " + STR$(got))
+    Reset(0)
+    gotText = TextOf(texts[0], AtStmt5())
+    Check(gotText = "alpha 0" AND Worked(), "cell text held over a SUB as a value, through a reference, texts: " + gotText)
+    Reset(1)
+    t = InFunc5()
+    Check(Worked(), "in a FUNC, through a reference, containers: values")
+    Reset(1)
+    t = AtStmt5()
+    Check(Worked(), "in a SUB as a value, through a reference, containers: values")
+    IF bounded AND open_rows THEN Check(grown < limit, "in a SUB as a value, through a reference, containers: grew " + STR$(grown))
+    Reset(1)
+    got = SumOf(grid[0], InFunc5())
+    Check(got = 6 AND Worked(), "row held over a FUNC, through a reference, containers: " + STR$(got))
+    Reset(1)
+    got = SumOf(grid[0], AtStmt5())
+    Check(got = 6 AND Worked(), "row held over a SUB as a value, through a reference, containers: " + STR$(got))
+    Reset(1)
+    gotText = TextOf(texts[0], AtStmt5())
+    Check(gotText = "alpha 0" AND Worked(), "cell text held over a SUB as a value, through a reference, containers: " + gotText)
+    Reset(0)
+    t = InFunc6()
+    Check(Worked(), "in a FUNC, SUB by statement, texts: values")
+    Reset(0)
+    t = AtStmt6()
+    Check(Worked(), "in a SUB as a value, SUB by statement, texts: values")
+    IF bounded AND open_rows THEN Check(grown < limit, "in a SUB as a value, SUB by statement, texts: grew " + STR$(grown))
+    Reset(0)
+    got = SumOf(grid[0], InFunc6())
+    Check(got = 6 AND Worked(), "row held over a FUNC, SUB by statement, texts: " + STR$(got))
+    Reset(0)
+    got = SumOf(grid[0], AtStmt6())
+    Check(got = 6 AND Worked(), "row held over a SUB as a value, SUB by statement, texts: " + STR$(got))
+    Reset(0)
+    gotText = TextOf(texts[0], AtStmt6())
+    Check(gotText = "alpha 0" AND Worked(), "cell text held over a SUB as a value, SUB by statement, texts: " + gotText)
+    Reset(1)
+    t = InFunc6()
+    Check(Worked(), "in a FUNC, SUB by statement, containers: values")
+    Reset(1)
+    t = AtStmt6()
+    Check(Worked(), "in a SUB as a value, SUB by statement, containers: values")
+    IF bounded AND open_rows THEN Check(grown < limit, "in a SUB as a value, SUB by statement, containers: grew " + STR$(grown))
+    Reset(1)
+    got = SumOf(grid[0], InFunc6())
+    Check(got = 6 AND Worked(), "row held over a FUNC, SUB by statement, containers: " + STR$(got))
+    Reset(1)
+    got = SumOf(grid[0], AtStmt6())
+    Check(got = 6 AND Worked(), "row held over a SUB as a value, SUB by statement, containers: " + STR$(got))
+    Reset(1)
+    gotText = TextOf(texts[0], AtStmt6())
+    Check(gotText = "alpha 0" AND Worked(), "cell text held over a SUB as a value, SUB by statement, containers: " + gotText)
+    Reset(0)
+    t = InFunc7()
+    Check(Worked(), "in a FUNC, method by statement, texts: values")
+    Reset(0)
+    t = AtStmt7()
+    Check(Worked(), "in a SUB as a value, method by statement, texts: values")
+    IF bounded AND open_rows THEN Check(grown < limit, "in a SUB as a value, method by statement, texts: grew " + STR$(grown))
+    Reset(0)
+    got = SumOf(grid[0], InFunc7())
+    Check(got = 6 AND Worked(), "row held over a FUNC, method by statement, texts: " + STR$(got))
+    Reset(0)
+    got = SumOf(grid[0], AtStmt7())
+    Check(got = 6 AND Worked(), "row held over a SUB as a value, method by statement, texts: " + STR$(got))
+    Reset(0)
+    gotText = TextOf(texts[0], AtStmt7())
+    Check(gotText = "alpha 0" AND Worked(), "cell text held over a SUB as a value, method by statement, texts: " + gotText)
+    Reset(1)
+    t = InFunc7()
+    Check(Worked(), "in a FUNC, method by statement, containers: values")
+    Reset(1)
+    t = AtStmt7()
+    Check(Worked(), "in a SUB as a value, method by statement, containers: values")
+    IF bounded AND open_rows THEN Check(grown < limit, "in a SUB as a value, method by statement, containers: grew " + STR$(grown))
+    Reset(1)
+    got = SumOf(grid[0], InFunc7())
+    Check(got = 6 AND Worked(), "row held over a FUNC, method by statement, containers: " + STR$(got))
+    Reset(1)
+    got = SumOf(grid[0], AtStmt7())
+    Check(got = 6 AND Worked(), "row held over a SUB as a value, method by statement, containers: " + STR$(got))
+    Reset(1)
+    gotText = TextOf(texts[0], AtStmt7())
+    Check(gotText = "alpha 0" AND Worked(), "cell text held over a SUB as a value, method by statement, containers: " + gotText)
+    Reset(0)
+    t = InFunc8()
+    Check(Worked(), "in a FUNC, SUB that raises the event, texts: values")
+    Reset(0)
+    t = AtStmt8()
+    Check(Worked(), "in a SUB as a value, SUB that raises the event, texts: values")
+    IF bounded AND open_rows THEN Check(grown < limit, "in a SUB as a value, SUB that raises the event, texts: grew " + STR$(grown))
+    Reset(0)
+    got = SumOf(grid[0], InFunc8())
+    Check(got = 6 AND Worked(), "row held over a FUNC, SUB that raises the event, texts: " + STR$(got))
+    Reset(0)
+    got = SumOf(grid[0], AtStmt8())
+    Check(got = 6 AND Worked(), "row held over a SUB as a value, SUB that raises the event, texts: " + STR$(got))
+    Reset(0)
+    gotText = TextOf(texts[0], AtStmt8())
+    Check(gotText = "alpha 0" AND Worked(), "cell text held over a SUB as a value, SUB that raises the event, texts: " + gotText)
+    Reset(1)
+    t = InFunc8()
+    Check(Worked(), "in a FUNC, SUB that raises the event, containers: values")
+    Reset(1)
+    t = AtStmt8()
+    Check(Worked(), "in a SUB as a value, SUB that raises the event, containers: values")
+    IF bounded AND open_rows THEN Check(grown < limit, "in a SUB as a value, SUB that raises the event, containers: grew " + STR$(grown))
+    Reset(1)
+    got = SumOf(grid[0], InFunc8())
+    Check(got = 6 AND Worked(), "row held over a FUNC, SUB that raises the event, containers: " + STR$(got))
+    Reset(1)
+    got = SumOf(grid[0], AtStmt8())
+    Check(got = 6 AND Worked(), "row held over a SUB as a value, SUB that raises the event, containers: " + STR$(got))
+    Reset(1)
+    gotText = TextOf(texts[0], AtStmt8())
+    Check(gotText = "alpha 0" AND Worked(), "cell text held over a SUB as a value, SUB that raises the event, containers: " + gotText)
+    Reset(0)
+    t = InFunc9()
+    Check(Worked(), "in a FUNC, SUB that calls by name, texts: values")
+    Reset(0)
+    t = AtStmt9()
+    Check(Worked(), "in a SUB as a value, SUB that calls by name, texts: values")
+    IF bounded AND open_rows THEN Check(grown < limit, "in a SUB as a value, SUB that calls by name, texts: grew " + STR$(grown))
+    Reset(0)
+    got = SumOf(grid[0], InFunc9())
+    Check(got = 6 AND Worked(), "row held over a FUNC, SUB that calls by name, texts: " + STR$(got))
+    Reset(0)
+    got = SumOf(grid[0], AtStmt9())
+    Check(got = 6 AND Worked(), "row held over a SUB as a value, SUB that calls by name, texts: " + STR$(got))
+    Reset(0)
+    gotText = TextOf(texts[0], AtStmt9())
+    Check(gotText = "alpha 0" AND Worked(), "cell text held over a SUB as a value, SUB that calls by name, texts: " + gotText)
+    Reset(1)
+    t = InFunc9()
+    Check(Worked(), "in a FUNC, SUB that calls by name, containers: values")
+    Reset(1)
+    t = AtStmt9()
+    Check(Worked(), "in a SUB as a value, SUB that calls by name, containers: values")
+    IF bounded AND open_rows THEN Check(grown < limit, "in a SUB as a value, SUB that calls by name, containers: grew " + STR$(grown))
+    Reset(1)
+    got = SumOf(grid[0], InFunc9())
+    Check(got = 6 AND Worked(), "row held over a FUNC, SUB that calls by name, containers: " + STR$(got))
+    Reset(1)
+    got = SumOf(grid[0], AtStmt9())
+    Check(got = 6 AND Worked(), "row held over a SUB as a value, SUB that calls by name, containers: " + STR$(got))
+    Reset(1)
+    gotText = TextOf(texts[0], AtStmt9())
+    Check(gotText = "alpha 0" AND Worked(), "cell text held over a SUB as a value, SUB that calls by name, containers: " + gotText)
+    Reset(0)
+    t = InFunc10()
+    Check(Worked(), "in a FUNC, event handler that is a FUNC, texts: values")
+    Reset(0)
+    t = AtStmt10()
+    Check(Worked(), "in a SUB as a value, event handler that is a FUNC, texts: values")
+    IF bounded AND open_rows THEN Check(grown < limit, "in a SUB as a value, event handler that is a FUNC, texts: grew " + STR$(grown))
+    Reset(0)
+    got = SumOf(grid[0], InFunc10())
+    Check(got = 6 AND Worked(), "row held over a FUNC, event handler that is a FUNC, texts: " + STR$(got))
+    Reset(0)
+    got = SumOf(grid[0], AtStmt10())
+    Check(got = 6 AND Worked(), "row held over a SUB as a value, event handler that is a FUNC, texts: " + STR$(got))
+    Reset(0)
+    gotText = TextOf(texts[0], AtStmt10())
+    Check(gotText = "alpha 0" AND Worked(), "cell text held over a SUB as a value, event handler that is a FUNC, texts: " + gotText)
+    Reset(1)
+    t = InFunc10()
+    Check(Worked(), "in a FUNC, event handler that is a FUNC, containers: values")
+    Reset(1)
+    t = AtStmt10()
+    Check(Worked(), "in a SUB as a value, event handler that is a FUNC, containers: values")
+    IF bounded AND open_rows THEN Check(grown < limit, "in a SUB as a value, event handler that is a FUNC, containers: grew " + STR$(grown))
+    Reset(1)
+    got = SumOf(grid[0], InFunc10())
+    Check(got = 6 AND Worked(), "row held over a FUNC, event handler that is a FUNC, containers: " + STR$(got))
+    Reset(1)
+    got = SumOf(grid[0], AtStmt10())
+    Check(got = 6 AND Worked(), "row held over a SUB as a value, event handler that is a FUNC, containers: " + STR$(got))
+    Reset(1)
+    gotText = TextOf(texts[0], AtStmt10())
+    Check(gotText = "alpha 0" AND Worked(), "cell text held over a SUB as a value, event handler that is a FUNC, containers: " + gotText)
+ENDIF
+
+' ---- 3: inside an expression ----
+IF only = 0 OR only = 3 THEN
+    Reset(0)
+    got = SumOf(grid[0], Work())
+    Check(got = 6 AND Worked(), "row held, SUB as a value, texts: " + STR$(got))
+    Reset(0)
+    gotText = TextOf(texts[0], Work())
+    Check(gotText = "alpha 0" AND Worked(), "cell text held, SUB as a value, texts: " + gotText)
+    Reset(0)
+    t = Work()
+    Check(Worked(), "as a value, SUB as a value, texts: values")
+    IF bounded AND open_rows THEN Check(grown < limit, "as a value, SUB as a value, texts: grew " + STR$(grown))
+    Reset(1)
+    got = SumOf(grid[0], Work())
+    Check(got = 6 AND Worked(), "row held, SUB as a value, containers: " + STR$(got))
+    Reset(1)
+    gotText = TextOf(texts[0], Work())
+    Check(gotText = "alpha 0" AND Worked(), "cell text held, SUB as a value, containers: " + gotText)
+    Reset(1)
+    t = Work()
+    Check(Worked(), "as a value, SUB as a value, containers: values")
+    IF bounded AND open_rows THEN Check(grown < limit, "as a value, SUB as a value, containers: grew " + STR$(grown))
+    Reset(0)
+    got = SumOf(grid[0], byName())
+    Check(got = 6 AND Worked(), "row held, by name as a value, texts: " + STR$(got))
+    Reset(0)
+    gotText = TextOf(texts[0], byName())
+    Check(gotText = "alpha 0" AND Worked(), "cell text held, by name as a value, texts: " + gotText)
+    Reset(0)
+    t = byName()
+    Check(Worked(), "as a value, by name as a value, texts: values")
+    IF bounded AND open_rows THEN Check(grown < limit, "as a value, by name as a value, texts: grew " + STR$(grown))
+    Reset(1)
+    got = SumOf(grid[0], byName())
+    Check(got = 6 AND Worked(), "row held, by name as a value, containers: " + STR$(got))
+    Reset(1)
+    gotText = TextOf(texts[0], byName())
+    Check(gotText = "alpha 0" AND Worked(), "cell text held, by name as a value, containers: " + gotText)
+    Reset(1)
+    t = byName()
+    Check(Worked(), "as a value, by name as a value, containers: values")
+    IF bounded AND open_rows THEN Check(grown < limit, "as a value, by name as a value, containers: grew " + STR$(grown))
+    Reset(0)
+    got = SumOf(grid[0], byRef())
+    Check(got = 6 AND Worked(), "row held, through a reference as a value, texts: " + STR$(got))
+    Reset(0)
+    gotText = TextOf(texts[0], byRef())
+    Check(gotText = "alpha 0" AND Worked(), "cell text held, through a reference as a value, texts: " + gotText)
+    Reset(0)
+    t = byRef()
+    Check(Worked(), "as a value, through a reference as a value, texts: values")
+    IF bounded AND open_rows THEN Check(grown < limit, "as a value, through a reference as a value, texts: grew " + STR$(grown))
+    Reset(1)
+    got = SumOf(grid[0], byRef())
+    Check(got = 6 AND Worked(), "row held, through a reference as a value, containers: " + STR$(got))
+    Reset(1)
+    gotText = TextOf(texts[0], byRef())
+    Check(gotText = "alpha 0" AND Worked(), "cell text held, through a reference as a value, containers: " + gotText)
+    Reset(1)
+    t = byRef()
+    Check(Worked(), "as a value, through a reference as a value, containers: values")
+    IF bounded AND open_rows THEN Check(grown < limit, "as a value, through a reference as a value, containers: grew " + STR$(grown))
+    Reset(0)
+    got = SumOf(grid[0], gw.Fire())
+    Check(got = 6 AND Worked(), "row held, method as a value, texts: " + STR$(got))
+    Reset(0)
+    gotText = TextOf(texts[0], gw.Fire())
+    Check(gotText = "alpha 0" AND Worked(), "cell text held, method as a value, texts: " + gotText)
+    Reset(0)
+    t = gw.Fire()
+    Check(Worked(), "as a value, method as a value, texts: values")
+    IF bounded AND open_rows THEN Check(grown < limit, "as a value, method as a value, texts: grew " + STR$(grown))
+    Reset(1)
+    got = SumOf(grid[0], gw.Fire())
+    Check(got = 6 AND Worked(), "row held, method as a value, containers: " + STR$(got))
+    Reset(1)
+    gotText = TextOf(texts[0], gw.Fire())
+    Check(gotText = "alpha 0" AND Worked(), "cell text held, method as a value, containers: " + gotText)
+    Reset(1)
+    t = gw.Fire()
+    Check(Worked(), "as a value, method as a value, containers: values")
+    IF bounded AND open_rows THEN Check(grown < limit, "as a value, method as a value, containers: grew " + STR$(grown))
+    Reset(0)
+    got = SumOf(grid[0], SELECT(WorkOne@, one))
+    Check(got = 6 AND Worked(), "row held, SELECT callback, texts: " + STR$(got))
+    Reset(0)
+    gotText = TextOf(texts[0], SELECT(WorkOne@, one))
+    Check(gotText = "alpha 0" AND Worked(), "cell text held, SELECT callback, texts: " + gotText)
+    Reset(0)
+    t = SELECT(WorkOne@, one)
+    Check(Worked(), "as a value, SELECT callback, texts: values")
+    IF bounded AND open_rows THEN Check(grown < limit, "as a value, SELECT callback, texts: grew " + STR$(grown))
+    Reset(1)
+    got = SumOf(grid[0], SELECT(WorkOne@, one))
+    Check(got = 6 AND Worked(), "row held, SELECT callback, containers: " + STR$(got))
+    Reset(1)
+    gotText = TextOf(texts[0], SELECT(WorkOne@, one))
+    Check(gotText = "alpha 0" AND Worked(), "cell text held, SELECT callback, containers: " + gotText)
+    Reset(1)
+    t = SELECT(WorkOne@, one)
+    Check(Worked(), "as a value, SELECT callback, containers: values")
+    IF bounded AND open_rows THEN Check(grown < limit, "as a value, SELECT callback, containers: grew " + STR$(grown))
+    Reset(0)
+    got = SumOf(grid[0], FILTER(WorkOne@, one))
+    Check(got = 6 AND Worked(), "row held, FILTER callback, texts: " + STR$(got))
+    Reset(0)
+    gotText = TextOf(texts[0], FILTER(WorkOne@, one))
+    Check(gotText = "alpha 0" AND Worked(), "cell text held, FILTER callback, texts: " + gotText)
+    Reset(0)
+    t = FILTER(WorkOne@, one)
+    Check(Worked(), "as a value, FILTER callback, texts: values")
+    IF bounded AND open_rows THEN Check(grown < limit, "as a value, FILTER callback, texts: grew " + STR$(grown))
+    Reset(1)
+    got = SumOf(grid[0], FILTER(WorkOne@, one))
+    Check(got = 6 AND Worked(), "row held, FILTER callback, containers: " + STR$(got))
+    Reset(1)
+    gotText = TextOf(texts[0], FILTER(WorkOne@, one))
+    Check(gotText = "alpha 0" AND Worked(), "cell text held, FILTER callback, containers: " + gotText)
+    Reset(1)
+    t = FILTER(WorkOne@, one)
+    Check(Worked(), "as a value, FILTER callback, containers: values")
+    IF bounded AND open_rows THEN Check(grown < limit, "as a value, FILTER callback, containers: grew " + STR$(grown))
+    Reset(0)
+    got = SumOf(grid[0], REDUCE(WorkTwo@, two))
+    Check(got = 6 AND Worked(), "row held, REDUCE callback, texts: " + STR$(got))
+    Reset(0)
+    gotText = TextOf(texts[0], REDUCE(WorkTwo@, two))
+    Check(gotText = "alpha 0" AND Worked(), "cell text held, REDUCE callback, texts: " + gotText)
+    Reset(0)
+    t = REDUCE(WorkTwo@, two)
+    Check(Worked(), "as a value, REDUCE callback, texts: values")
+    IF bounded AND open_rows THEN Check(grown < limit, "as a value, REDUCE callback, texts: grew " + STR$(grown))
+    Reset(1)
+    got = SumOf(grid[0], REDUCE(WorkTwo@, two))
+    Check(got = 6 AND Worked(), "row held, REDUCE callback, containers: " + STR$(got))
+    Reset(1)
+    gotText = TextOf(texts[0], REDUCE(WorkTwo@, two))
+    Check(gotText = "alpha 0" AND Worked(), "cell text held, REDUCE callback, containers: " + gotText)
+    Reset(1)
+    t = REDUCE(WorkTwo@, two)
+    Check(Worked(), "as a value, REDUCE callback, containers: values")
+    IF bounded AND open_rows THEN Check(grown < limit, "as a value, REDUCE callback, containers: grew " + STR$(grown))
+    Reset(0)
+    got = SumOf(grid[0], SELECT(LAMBDA x -> Work(), one))
+    Check(got = 6 AND Worked(), "row held, SELECT with a LAMBDA, texts: " + STR$(got))
+    Reset(0)
+    gotText = TextOf(texts[0], SELECT(LAMBDA x -> Work(), one))
+    Check(gotText = "alpha 0" AND Worked(), "cell text held, SELECT with a LAMBDA, texts: " + gotText)
+    Reset(0)
+    t = SELECT(LAMBDA x -> Work(), one)
+    Check(Worked(), "as a value, SELECT with a LAMBDA, texts: values")
+    IF bounded AND open_rows THEN Check(grown < limit, "as a value, SELECT with a LAMBDA, texts: grew " + STR$(grown))
+    Reset(1)
+    got = SumOf(grid[0], SELECT(LAMBDA x -> Work(), one))
+    Check(got = 6 AND Worked(), "row held, SELECT with a LAMBDA, containers: " + STR$(got))
+    Reset(1)
+    gotText = TextOf(texts[0], SELECT(LAMBDA x -> Work(), one))
+    Check(gotText = "alpha 0" AND Worked(), "cell text held, SELECT with a LAMBDA, containers: " + gotText)
+    Reset(1)
+    t = SELECT(LAMBDA x -> Work(), one)
+    Check(Worked(), "as a value, SELECT with a LAMBDA, containers: values")
+    IF bounded AND open_rows THEN Check(grown < limit, "as a value, SELECT with a LAMBDA, containers: grew " + STR$(grown))
+    Reset(0)
+    got = SumOf(grid[0], RaiseF())
+    Check(got = 6 AND Worked(), "row held, FUNC that raises the event, texts: " + STR$(got))
+    Reset(0)
+    gotText = TextOf(texts[0], RaiseF())
+    Check(gotText = "alpha 0" AND Worked(), "cell text held, FUNC that raises the event, texts: " + gotText)
+    Reset(0)
+    t = RaiseF()
+    Check(Worked(), "as a value, FUNC that raises the event, texts: values")
+    IF bounded AND open_rows THEN Check(grown < limit, "as a value, FUNC that raises the event, texts: grew " + STR$(grown))
+    Reset(1)
+    got = SumOf(grid[0], RaiseF())
+    Check(got = 6 AND Worked(), "row held, FUNC that raises the event, containers: " + STR$(got))
+    Reset(1)
+    gotText = TextOf(texts[0], RaiseF())
+    Check(gotText = "alpha 0" AND Worked(), "cell text held, FUNC that raises the event, containers: " + gotText)
+    Reset(1)
+    t = RaiseF()
+    Check(Worked(), "as a value, FUNC that raises the event, containers: values")
+    IF bounded AND open_rows THEN Check(grown < limit, "as a value, FUNC that raises the event, containers: grew " + STR$(grown))
+    Reset(0)
+    got = SumOf(grid[0], RaiseS())
+    Check(got = 6 AND Worked(), "row held, SUB that raises the event, as a value, texts: " + STR$(got))
+    Reset(0)
+    gotText = TextOf(texts[0], RaiseS())
+    Check(gotText = "alpha 0" AND Worked(), "cell text held, SUB that raises the event, as a value, texts: " + gotText)
+    Reset(0)
+    t = RaiseS()
+    Check(Worked(), "as a value, SUB that raises the event, as a value, texts: values")
+    IF bounded AND open_rows THEN Check(grown < limit, "as a value, SUB that raises the event, as a value, texts: grew " + STR$(grown))
+    Reset(1)
+    got = SumOf(grid[0], RaiseS())
+    Check(got = 6 AND Worked(), "row held, SUB that raises the event, as a value, containers: " + STR$(got))
+    Reset(1)
+    gotText = TextOf(texts[0], RaiseS())
+    Check(gotText = "alpha 0" AND Worked(), "cell text held, SUB that raises the event, as a value, containers: " + gotText)
+    Reset(1)
+    t = RaiseS()
+    Check(Worked(), "as a value, SUB that raises the event, as a value, containers: values")
+    IF bounded AND open_rows THEN Check(grown < limit, "as a value, SUB that raises the event, as a value, containers: grew " + STR$(grown))
+    Reset(0)
+    got = SumOf(grid[0], NameF())
+    Check(got = 6 AND Worked(), "row held, FUNC that calls by name, texts: " + STR$(got))
+    Reset(0)
+    gotText = TextOf(texts[0], NameF())
+    Check(gotText = "alpha 0" AND Worked(), "cell text held, FUNC that calls by name, texts: " + gotText)
+    Reset(0)
+    t = NameF()
+    Check(Worked(), "as a value, FUNC that calls by name, texts: values")
+    IF bounded AND open_rows THEN Check(grown < limit, "as a value, FUNC that calls by name, texts: grew " + STR$(grown))
+    Reset(1)
+    got = SumOf(grid[0], NameF())
+    Check(got = 6 AND Worked(), "row held, FUNC that calls by name, containers: " + STR$(got))
+    Reset(1)
+    gotText = TextOf(texts[0], NameF())
+    Check(gotText = "alpha 0" AND Worked(), "cell text held, FUNC that calls by name, containers: " + gotText)
+    Reset(1)
+    t = NameF()
+    Check(Worked(), "as a value, FUNC that calls by name, containers: values")
+    IF bounded AND open_rows THEN Check(grown < limit, "as a value, FUNC that calls by name, containers: grew " + STR$(grown))
+    Reset(0)
+    got = SumOf(grid[0], NameS())
+    Check(got = 6 AND Worked(), "row held, SUB that calls by name, as a value, texts: " + STR$(got))
+    Reset(0)
+    gotText = TextOf(texts[0], NameS())
+    Check(gotText = "alpha 0" AND Worked(), "cell text held, SUB that calls by name, as a value, texts: " + gotText)
+    Reset(0)
+    t = NameS()
+    Check(Worked(), "as a value, SUB that calls by name, as a value, texts: values")
+    IF bounded AND open_rows THEN Check(grown < limit, "as a value, SUB that calls by name, as a value, texts: grew " + STR$(grown))
+    Reset(1)
+    got = SumOf(grid[0], NameS())
+    Check(got = 6 AND Worked(), "row held, SUB that calls by name, as a value, containers: " + STR$(got))
+    Reset(1)
+    gotText = TextOf(texts[0], NameS())
+    Check(gotText = "alpha 0" AND Worked(), "cell text held, SUB that calls by name, as a value, containers: " + gotText)
+    Reset(1)
+    t = NameS()
+    Check(Worked(), "as a value, SUB that calls by name, as a value, containers: values")
+    IF bounded AND open_rows THEN Check(grown < limit, "as a value, SUB that calls by name, as a value, containers: grew " + STR$(grown))
+ENDIF
+
+' ---- 4: an expression inside a handler of a parked statement ----
+SUB Hold()
+    IF inner = 1 THEN seen = SumOf(grid[0], Work())
+    IF inner = 101 THEN seenText = TextOf(texts[0], Work())
+    IF inner = 2 THEN seen = SumOf(grid[0], byName())
+    IF inner = 102 THEN seenText = TextOf(texts[0], byName())
+    IF inner = 3 THEN seen = SumOf(grid[0], byRef())
+    IF inner = 103 THEN seenText = TextOf(texts[0], byRef())
+    IF inner = 4 THEN seen = SumOf(grid[0], gw.Fire())
+    IF inner = 104 THEN seenText = TextOf(texts[0], gw.Fire())
+    IF inner = 5 THEN seen = SumOf(grid[0], SELECT(WorkOne@, one))
+    IF inner = 105 THEN seenText = TextOf(texts[0], SELECT(WorkOne@, one))
+    IF inner = 6 THEN seen = SumOf(grid[0], FILTER(WorkOne@, one))
+    IF inner = 106 THEN seenText = TextOf(texts[0], FILTER(WorkOne@, one))
+    IF inner = 7 THEN seen = SumOf(grid[0], REDUCE(WorkTwo@, two))
+    IF inner = 107 THEN seenText = TextOf(texts[0], REDUCE(WorkTwo@, two))
+    IF inner = 8 THEN seen = SumOf(grid[0], SELECT(LAMBDA x -> Work(), one))
+    IF inner = 108 THEN seenText = TextOf(texts[0], SELECT(LAMBDA x -> Work(), one))
+    IF inner = 9 THEN seen = SumOf(grid[0], RaiseF())
+    IF inner = 109 THEN seenText = TextOf(texts[0], RaiseF())
+    IF inner = 10 THEN seen = SumOf(grid[0], RaiseS())
+    IF inner = 110 THEN seenText = TextOf(texts[0], RaiseS())
+    IF inner = 11 THEN seen = SumOf(grid[0], NameF())
+    IF inner = 111 THEN seenText = TextOf(texts[0], NameF())
+    IF inner = 12 THEN seen = SumOf(grid[0], NameS())
+    IF inner = 112 THEN seenText = TextOf(texts[0], NameS())
+ENDSUB
+SUB OnHold(info AS ARRAY)
+    Hold()
+ENDSUB
+DIM holdTable AS MAP = {"hold": Hold@}
+DIM holdByName AS VARIANT = holdTable{"hold"}
+ON "HOLD" CALL OnHold@
+IF only = 0 OR only = 4 THEN
+    Reset(0)
+    inner = 1
+    RAISEEVENT "HOLD", 1
+    Check(seen = 6 AND Worked(), "event handler holds a row, SUB as a value, texts: " + STR$(seen))
+    Reset(0)
+    inner = 101
+    RAISEEVENT "HOLD", 1
+    Check(seenText = "alpha 0" AND Worked(), "event handler holds a cell text, SUB as a value, texts: " + seenText)
+    Reset(0)
+    inner = 1
+    holdByName()
+    Check(seen = 6 AND Worked(), "called by name holds a row, SUB as a value, texts: " + STR$(seen))
+    Reset(0)
+    inner = 101
+    holdByName()
+    Check(seenText = "alpha 0" AND Worked(), "called by name holds a cell text, SUB as a value, texts: " + seenText)
+    Reset(1)
+    inner = 1
+    RAISEEVENT "HOLD", 1
+    Check(seen = 6 AND Worked(), "event handler holds a row, SUB as a value, containers: " + STR$(seen))
+    Reset(1)
+    inner = 101
+    RAISEEVENT "HOLD", 1
+    Check(seenText = "alpha 0" AND Worked(), "event handler holds a cell text, SUB as a value, containers: " + seenText)
+    Reset(1)
+    inner = 1
+    holdByName()
+    Check(seen = 6 AND Worked(), "called by name holds a row, SUB as a value, containers: " + STR$(seen))
+    Reset(1)
+    inner = 101
+    holdByName()
+    Check(seenText = "alpha 0" AND Worked(), "called by name holds a cell text, SUB as a value, containers: " + seenText)
+    Reset(0)
+    inner = 2
+    RAISEEVENT "HOLD", 1
+    Check(seen = 6 AND Worked(), "event handler holds a row, by name as a value, texts: " + STR$(seen))
+    Reset(0)
+    inner = 102
+    RAISEEVENT "HOLD", 1
+    Check(seenText = "alpha 0" AND Worked(), "event handler holds a cell text, by name as a value, texts: " + seenText)
+    Reset(0)
+    inner = 2
+    holdByName()
+    Check(seen = 6 AND Worked(), "called by name holds a row, by name as a value, texts: " + STR$(seen))
+    Reset(0)
+    inner = 102
+    holdByName()
+    Check(seenText = "alpha 0" AND Worked(), "called by name holds a cell text, by name as a value, texts: " + seenText)
+    Reset(1)
+    inner = 2
+    RAISEEVENT "HOLD", 1
+    Check(seen = 6 AND Worked(), "event handler holds a row, by name as a value, containers: " + STR$(seen))
+    Reset(1)
+    inner = 102
+    RAISEEVENT "HOLD", 1
+    Check(seenText = "alpha 0" AND Worked(), "event handler holds a cell text, by name as a value, containers: " + seenText)
+    Reset(1)
+    inner = 2
+    holdByName()
+    Check(seen = 6 AND Worked(), "called by name holds a row, by name as a value, containers: " + STR$(seen))
+    Reset(1)
+    inner = 102
+    holdByName()
+    Check(seenText = "alpha 0" AND Worked(), "called by name holds a cell text, by name as a value, containers: " + seenText)
+    Reset(0)
+    inner = 3
+    RAISEEVENT "HOLD", 1
+    Check(seen = 6 AND Worked(), "event handler holds a row, through a reference as a value, texts: " + STR$(seen))
+    Reset(0)
+    inner = 103
+    RAISEEVENT "HOLD", 1
+    Check(seenText = "alpha 0" AND Worked(), "event handler holds a cell text, through a reference as a value, texts: " + seenText)
+    Reset(0)
+    inner = 3
+    holdByName()
+    Check(seen = 6 AND Worked(), "called by name holds a row, through a reference as a value, texts: " + STR$(seen))
+    Reset(0)
+    inner = 103
+    holdByName()
+    Check(seenText = "alpha 0" AND Worked(), "called by name holds a cell text, through a reference as a value, texts: " + seenText)
+    Reset(1)
+    inner = 3
+    RAISEEVENT "HOLD", 1
+    Check(seen = 6 AND Worked(), "event handler holds a row, through a reference as a value, containers: " + STR$(seen))
+    Reset(1)
+    inner = 103
+    RAISEEVENT "HOLD", 1
+    Check(seenText = "alpha 0" AND Worked(), "event handler holds a cell text, through a reference as a value, containers: " + seenText)
+    Reset(1)
+    inner = 3
+    holdByName()
+    Check(seen = 6 AND Worked(), "called by name holds a row, through a reference as a value, containers: " + STR$(seen))
+    Reset(1)
+    inner = 103
+    holdByName()
+    Check(seenText = "alpha 0" AND Worked(), "called by name holds a cell text, through a reference as a value, containers: " + seenText)
+    Reset(0)
+    inner = 4
+    RAISEEVENT "HOLD", 1
+    Check(seen = 6 AND Worked(), "event handler holds a row, method as a value, texts: " + STR$(seen))
+    Reset(0)
+    inner = 104
+    RAISEEVENT "HOLD", 1
+    Check(seenText = "alpha 0" AND Worked(), "event handler holds a cell text, method as a value, texts: " + seenText)
+    Reset(0)
+    inner = 4
+    holdByName()
+    Check(seen = 6 AND Worked(), "called by name holds a row, method as a value, texts: " + STR$(seen))
+    Reset(0)
+    inner = 104
+    holdByName()
+    Check(seenText = "alpha 0" AND Worked(), "called by name holds a cell text, method as a value, texts: " + seenText)
+    Reset(1)
+    inner = 4
+    RAISEEVENT "HOLD", 1
+    Check(seen = 6 AND Worked(), "event handler holds a row, method as a value, containers: " + STR$(seen))
+    Reset(1)
+    inner = 104
+    RAISEEVENT "HOLD", 1
+    Check(seenText = "alpha 0" AND Worked(), "event handler holds a cell text, method as a value, containers: " + seenText)
+    Reset(1)
+    inner = 4
+    holdByName()
+    Check(seen = 6 AND Worked(), "called by name holds a row, method as a value, containers: " + STR$(seen))
+    Reset(1)
+    inner = 104
+    holdByName()
+    Check(seenText = "alpha 0" AND Worked(), "called by name holds a cell text, method as a value, containers: " + seenText)
+    Reset(0)
+    inner = 5
+    RAISEEVENT "HOLD", 1
+    Check(seen = 6 AND Worked(), "event handler holds a row, SELECT callback, texts: " + STR$(seen))
+    Reset(0)
+    inner = 105
+    RAISEEVENT "HOLD", 1
+    Check(seenText = "alpha 0" AND Worked(), "event handler holds a cell text, SELECT callback, texts: " + seenText)
+    Reset(0)
+    inner = 5
+    holdByName()
+    Check(seen = 6 AND Worked(), "called by name holds a row, SELECT callback, texts: " + STR$(seen))
+    Reset(0)
+    inner = 105
+    holdByName()
+    Check(seenText = "alpha 0" AND Worked(), "called by name holds a cell text, SELECT callback, texts: " + seenText)
+    Reset(1)
+    inner = 5
+    RAISEEVENT "HOLD", 1
+    Check(seen = 6 AND Worked(), "event handler holds a row, SELECT callback, containers: " + STR$(seen))
+    Reset(1)
+    inner = 105
+    RAISEEVENT "HOLD", 1
+    Check(seenText = "alpha 0" AND Worked(), "event handler holds a cell text, SELECT callback, containers: " + seenText)
+    Reset(1)
+    inner = 5
+    holdByName()
+    Check(seen = 6 AND Worked(), "called by name holds a row, SELECT callback, containers: " + STR$(seen))
+    Reset(1)
+    inner = 105
+    holdByName()
+    Check(seenText = "alpha 0" AND Worked(), "called by name holds a cell text, SELECT callback, containers: " + seenText)
+    Reset(0)
+    inner = 6
+    RAISEEVENT "HOLD", 1
+    Check(seen = 6 AND Worked(), "event handler holds a row, FILTER callback, texts: " + STR$(seen))
+    Reset(0)
+    inner = 106
+    RAISEEVENT "HOLD", 1
+    Check(seenText = "alpha 0" AND Worked(), "event handler holds a cell text, FILTER callback, texts: " + seenText)
+    Reset(0)
+    inner = 6
+    holdByName()
+    Check(seen = 6 AND Worked(), "called by name holds a row, FILTER callback, texts: " + STR$(seen))
+    Reset(0)
+    inner = 106
+    holdByName()
+    Check(seenText = "alpha 0" AND Worked(), "called by name holds a cell text, FILTER callback, texts: " + seenText)
+    Reset(1)
+    inner = 6
+    RAISEEVENT "HOLD", 1
+    Check(seen = 6 AND Worked(), "event handler holds a row, FILTER callback, containers: " + STR$(seen))
+    Reset(1)
+    inner = 106
+    RAISEEVENT "HOLD", 1
+    Check(seenText = "alpha 0" AND Worked(), "event handler holds a cell text, FILTER callback, containers: " + seenText)
+    Reset(1)
+    inner = 6
+    holdByName()
+    Check(seen = 6 AND Worked(), "called by name holds a row, FILTER callback, containers: " + STR$(seen))
+    Reset(1)
+    inner = 106
+    holdByName()
+    Check(seenText = "alpha 0" AND Worked(), "called by name holds a cell text, FILTER callback, containers: " + seenText)
+    Reset(0)
+    inner = 7
+    RAISEEVENT "HOLD", 1
+    Check(seen = 6 AND Worked(), "event handler holds a row, REDUCE callback, texts: " + STR$(seen))
+    Reset(0)
+    inner = 107
+    RAISEEVENT "HOLD", 1
+    Check(seenText = "alpha 0" AND Worked(), "event handler holds a cell text, REDUCE callback, texts: " + seenText)
+    Reset(0)
+    inner = 7
+    holdByName()
+    Check(seen = 6 AND Worked(), "called by name holds a row, REDUCE callback, texts: " + STR$(seen))
+    Reset(0)
+    inner = 107
+    holdByName()
+    Check(seenText = "alpha 0" AND Worked(), "called by name holds a cell text, REDUCE callback, texts: " + seenText)
+    Reset(1)
+    inner = 7
+    RAISEEVENT "HOLD", 1
+    Check(seen = 6 AND Worked(), "event handler holds a row, REDUCE callback, containers: " + STR$(seen))
+    Reset(1)
+    inner = 107
+    RAISEEVENT "HOLD", 1
+    Check(seenText = "alpha 0" AND Worked(), "event handler holds a cell text, REDUCE callback, containers: " + seenText)
+    Reset(1)
+    inner = 7
+    holdByName()
+    Check(seen = 6 AND Worked(), "called by name holds a row, REDUCE callback, containers: " + STR$(seen))
+    Reset(1)
+    inner = 107
+    holdByName()
+    Check(seenText = "alpha 0" AND Worked(), "called by name holds a cell text, REDUCE callback, containers: " + seenText)
+    Reset(0)
+    inner = 8
+    RAISEEVENT "HOLD", 1
+    Check(seen = 6 AND Worked(), "event handler holds a row, SELECT with a LAMBDA, texts: " + STR$(seen))
+    Reset(0)
+    inner = 108
+    RAISEEVENT "HOLD", 1
+    Check(seenText = "alpha 0" AND Worked(), "event handler holds a cell text, SELECT with a LAMBDA, texts: " + seenText)
+    Reset(0)
+    inner = 8
+    holdByName()
+    Check(seen = 6 AND Worked(), "called by name holds a row, SELECT with a LAMBDA, texts: " + STR$(seen))
+    Reset(0)
+    inner = 108
+    holdByName()
+    Check(seenText = "alpha 0" AND Worked(), "called by name holds a cell text, SELECT with a LAMBDA, texts: " + seenText)
+    Reset(1)
+    inner = 8
+    RAISEEVENT "HOLD", 1
+    Check(seen = 6 AND Worked(), "event handler holds a row, SELECT with a LAMBDA, containers: " + STR$(seen))
+    Reset(1)
+    inner = 108
+    RAISEEVENT "HOLD", 1
+    Check(seenText = "alpha 0" AND Worked(), "event handler holds a cell text, SELECT with a LAMBDA, containers: " + seenText)
+    Reset(1)
+    inner = 8
+    holdByName()
+    Check(seen = 6 AND Worked(), "called by name holds a row, SELECT with a LAMBDA, containers: " + STR$(seen))
+    Reset(1)
+    inner = 108
+    holdByName()
+    Check(seenText = "alpha 0" AND Worked(), "called by name holds a cell text, SELECT with a LAMBDA, containers: " + seenText)
+    Reset(0)
+    inner = 9
+    RAISEEVENT "HOLD", 1
+    Check(seen = 6 AND Worked(), "event handler holds a row, FUNC that raises the event, texts: " + STR$(seen))
+    Reset(0)
+    inner = 109
+    RAISEEVENT "HOLD", 1
+    Check(seenText = "alpha 0" AND Worked(), "event handler holds a cell text, FUNC that raises the event, texts: " + seenText)
+    Reset(0)
+    inner = 9
+    holdByName()
+    Check(seen = 6 AND Worked(), "called by name holds a row, FUNC that raises the event, texts: " + STR$(seen))
+    Reset(0)
+    inner = 109
+    holdByName()
+    Check(seenText = "alpha 0" AND Worked(), "called by name holds a cell text, FUNC that raises the event, texts: " + seenText)
+    Reset(1)
+    inner = 9
+    RAISEEVENT "HOLD", 1
+    Check(seen = 6 AND Worked(), "event handler holds a row, FUNC that raises the event, containers: " + STR$(seen))
+    Reset(1)
+    inner = 109
+    RAISEEVENT "HOLD", 1
+    Check(seenText = "alpha 0" AND Worked(), "event handler holds a cell text, FUNC that raises the event, containers: " + seenText)
+    Reset(1)
+    inner = 9
+    holdByName()
+    Check(seen = 6 AND Worked(), "called by name holds a row, FUNC that raises the event, containers: " + STR$(seen))
+    Reset(1)
+    inner = 109
+    holdByName()
+    Check(seenText = "alpha 0" AND Worked(), "called by name holds a cell text, FUNC that raises the event, containers: " + seenText)
+    Reset(0)
+    inner = 10
+    RAISEEVENT "HOLD", 1
+    Check(seen = 6 AND Worked(), "event handler holds a row, SUB that raises the event, as a value, texts: " + STR$(seen))
+    Reset(0)
+    inner = 110
+    RAISEEVENT "HOLD", 1
+    Check(seenText = "alpha 0" AND Worked(), "event handler holds a cell text, SUB that raises the event, as a value, texts: " + seenText)
+    Reset(0)
+    inner = 10
+    holdByName()
+    Check(seen = 6 AND Worked(), "called by name holds a row, SUB that raises the event, as a value, texts: " + STR$(seen))
+    Reset(0)
+    inner = 110
+    holdByName()
+    Check(seenText = "alpha 0" AND Worked(), "called by name holds a cell text, SUB that raises the event, as a value, texts: " + seenText)
+    Reset(1)
+    inner = 10
+    RAISEEVENT "HOLD", 1
+    Check(seen = 6 AND Worked(), "event handler holds a row, SUB that raises the event, as a value, containers: " + STR$(seen))
+    Reset(1)
+    inner = 110
+    RAISEEVENT "HOLD", 1
+    Check(seenText = "alpha 0" AND Worked(), "event handler holds a cell text, SUB that raises the event, as a value, containers: " + seenText)
+    Reset(1)
+    inner = 10
+    holdByName()
+    Check(seen = 6 AND Worked(), "called by name holds a row, SUB that raises the event, as a value, containers: " + STR$(seen))
+    Reset(1)
+    inner = 110
+    holdByName()
+    Check(seenText = "alpha 0" AND Worked(), "called by name holds a cell text, SUB that raises the event, as a value, containers: " + seenText)
+    Reset(0)
+    inner = 11
+    RAISEEVENT "HOLD", 1
+    Check(seen = 6 AND Worked(), "event handler holds a row, FUNC that calls by name, texts: " + STR$(seen))
+    Reset(0)
+    inner = 111
+    RAISEEVENT "HOLD", 1
+    Check(seenText = "alpha 0" AND Worked(), "event handler holds a cell text, FUNC that calls by name, texts: " + seenText)
+    Reset(0)
+    inner = 11
+    holdByName()
+    Check(seen = 6 AND Worked(), "called by name holds a row, FUNC that calls by name, texts: " + STR$(seen))
+    Reset(0)
+    inner = 111
+    holdByName()
+    Check(seenText = "alpha 0" AND Worked(), "called by name holds a cell text, FUNC that calls by name, texts: " + seenText)
+    Reset(1)
+    inner = 11
+    RAISEEVENT "HOLD", 1
+    Check(seen = 6 AND Worked(), "event handler holds a row, FUNC that calls by name, containers: " + STR$(seen))
+    Reset(1)
+    inner = 111
+    RAISEEVENT "HOLD", 1
+    Check(seenText = "alpha 0" AND Worked(), "event handler holds a cell text, FUNC that calls by name, containers: " + seenText)
+    Reset(1)
+    inner = 11
+    holdByName()
+    Check(seen = 6 AND Worked(), "called by name holds a row, FUNC that calls by name, containers: " + STR$(seen))
+    Reset(1)
+    inner = 111
+    holdByName()
+    Check(seenText = "alpha 0" AND Worked(), "called by name holds a cell text, FUNC that calls by name, containers: " + seenText)
+    Reset(0)
+    inner = 12
+    RAISEEVENT "HOLD", 1
+    Check(seen = 6 AND Worked(), "event handler holds a row, SUB that calls by name, as a value, texts: " + STR$(seen))
+    Reset(0)
+    inner = 112
+    RAISEEVENT "HOLD", 1
+    Check(seenText = "alpha 0" AND Worked(), "event handler holds a cell text, SUB that calls by name, as a value, texts: " + seenText)
+    Reset(0)
+    inner = 12
+    holdByName()
+    Check(seen = 6 AND Worked(), "called by name holds a row, SUB that calls by name, as a value, texts: " + STR$(seen))
+    Reset(0)
+    inner = 112
+    holdByName()
+    Check(seenText = "alpha 0" AND Worked(), "called by name holds a cell text, SUB that calls by name, as a value, texts: " + seenText)
+    Reset(1)
+    inner = 12
+    RAISEEVENT "HOLD", 1
+    Check(seen = 6 AND Worked(), "event handler holds a row, SUB that calls by name, as a value, containers: " + STR$(seen))
+    Reset(1)
+    inner = 112
+    RAISEEVENT "HOLD", 1
+    Check(seenText = "alpha 0" AND Worked(), "event handler holds a cell text, SUB that calls by name, as a value, containers: " + seenText)
+    Reset(1)
+    inner = 12
+    holdByName()
+    Check(seen = 6 AND Worked(), "called by name holds a row, SUB that calls by name, as a value, containers: " + STR$(seen))
+    Reset(1)
+    inner = 112
+    holdByName()
+    Check(seenText = "alpha 0" AND Worked(), "called by name holds a cell text, SUB that calls by name, as a value, containers: " + seenText)
+ENDIF
+
+' ---- 5: others ----
+SUB RaiseX()
+    EXECUTE "RAISEEVENT " + CHR$(34) + "WORK" + CHR$(34) + ", 1"
+ENDSUB
+SUB OnData(info AS ARRAY)
+    Work()
+    seen = CLNG(info[0])
+ENDSUB
+SUB OnRow(info AS ARRAY)
+    Work()
+    seen = CLNG(SUM(info[0]))
+ENDSUB
+SUB OnText(info AS ARRAY)
+    Work()
+    seenText = info[0]
+ENDSUB
+SUB OnNest(info AS ARRAY)
+    RAISEEVENT "WORK", 1
+    seen = SumOf(grid[1], Work())
+ENDSUB
+SUB OnNestName(info AS ARRAY)
+    byName()
+    seen = SumOf(grid[1], Work())
+ENDSUB
+SUB OnThrow(info AS ARRAY)
+    DIM deep AS INTEGER = Thrower()
+ENDSUB
+FUNC Thrower() AS INTEGER
+    THROW "handler error"
+    RETURN 0
+ENDFUNC
+SUB TakeRow(a AS ARRAY)
+    Work()
+    seen = CLNG(SUM(a))
+ENDSUB
+SUB TakeText(s AS STRING)
+    Work()
+    seenText = s
+ENDSUB
+SUB TakeMap(m AS MAP)
+    Work()
+    seen = CLNG(m{"k"})
+ENDSUB
+DIM gmap AS MAP = {"k": 5}
+DIM takers AS MAP = {"row": TakeRow@, "text": TakeText@, "map": TakeMap@, "sel": "SELECT", "fil": "FILTER"}
+DIM rowByName AS VARIANT = takers{"row"}
+DIM textByName AS VARIANT = takers{"text"}
+DIM mapByName AS VARIANT = takers{"map"}
+DIM selByName AS VARIANT = takers{"sel"}
+DIM filByName AS VARIANT = takers{"fil"}
+DIM rowByRef AS VARIANT = TakeRow@
+DIM textByRef AS VARIANT = TakeText@
+ON "DATA" CALL OnData@
+ON "ROW" CALL OnRow@
+ON "TEXT" CALL OnText@
+ON "NEST" CALL OnNest@
+ON "NESTNAME" CALL OnNestName@
+ON "THROW" CALL OnThrow@
+IF only = 0 OR only = 5 THEN
+    ' The data of the event is computed before the program parks.
+    Reset(1)
+    RAISEEVENT "DATA", SumOf(grid[0], Work())
+    Check(seen = 6 AND calls = 2, "event data holds a row over a SUB as a value: " + STR$(seen))
+    Reset(1)
+    RAISEEVENT "DATA", SumOf(grid[0], RaiseS())
+    Check(seen = 6 AND calls = 2, "event data holds a row over a SUB that raises: " + STR$(seen))
+    Reset(1)
+    RAISEEVENT "ROW", grid[0]
+    Check(seen = 6 AND Worked(), "a row as event data: " + STR$(seen))
+    Reset(0)
+    RAISEEVENT "TEXT", texts[0]
+    Check(seenText = "alpha 0" AND Worked(), "a cell text as event data: " + seenText)
+    ' An event the interpreter of the runtime raises reaches the handler through
+    ' the bridge; EXECUTE does not park the program.
+    Reset(1)
+    RaiseX()
+    Check(Worked(), "event raised through the bridge: values")
+    Reset(1)
+    got = SumOf(grid[0], RaiseX())
+    Check(got = 6 AND Worked(), "row held over an event raised through the bridge: " + STR$(got))
+    Reset(0)
+    gotText = TextOf(texts[0], RaiseX())
+    Check(gotText = "alpha 0" AND Worked(), "cell text held over an event raised through the bridge: " + gotText)
+    ' The argument of a call statement is read by the SUB after it replaced
+    ' the source and ended its loop passes.
+    Reset(1)
+    rowByName(grid[0])
+    Check(seen = 6 AND Worked(), "by name, a row as the argument: " + STR$(seen))
+    Reset(0)
+    textByName(texts[0])
+    Check(seenText = "alpha 0" AND Worked(), "by name, a cell text as the argument: " + seenText)
+    Reset(1)
+    gmap = {"k": 5}
+    mapByName(gmap)
+    Check(seen = 5 AND Worked(), "by name, a map as the argument: " + STR$(seen))
+    Reset(1)
+    rowByRef(grid[0])
+    Check(seen = 6 AND Worked(), "through a reference, a row as the argument: " + STR$(seen))
+    Reset(0)
+    textByRef(texts[0])
+    Check(seenText = "alpha 0" AND Worked(), "through a reference, a cell text as the argument: " + seenText)
+    Reset(1)
+    TakeRow(grid[0])
+    Check(seen = 6 AND Worked(), "by statement, a row as the argument: " + STR$(seen))
+    Reset(0)
+    TakeText(texts[0])
+    Check(seenText = "alpha 0" AND Worked(), "by statement, a cell text as the argument: " + seenText)
+    ' A builtin called by its name as a statement, with a SUB as its callback
+    ' over the array the SUB replaces.
+    Reset(1)
+    selByName(WorkOne@, grid)
+    Check(calls = 2 AND SUM(grid[0]) = 21, "SELECT by name over the grid: calls " + STR$(calls))
+    Reset(1)
+    selByName(WorkOne@, grid[0])
+    Check(calls = 3 AND SUM(grid[0]) = 21, "SELECT by name over a row: calls " + STR$(calls))
+    Reset(0)
+    filByName(WorkOne@, texts)
+    Check(calls = 8 AND texts[3] = "done 3", "FILTER by name over the texts: calls " + STR$(calls))
+    ' A handler that raises an event or calls by name itself.
+    Reset(1)
+    RAISEEVENT "NEST", 1
+    Check(seen = 24 AND calls = 2, "expression after a nested event: " + STR$(seen))
+    Reset(1)
+    RAISEEVENT "NESTNAME", 1
+    Check(seen = 24 AND calls = 2, "expression after a nested call by name: " + STR$(seen))
+    Reset(1)
+    got = SumOf(grid[0], Work())
+    Check(got = 6, "expression after the handlers are back: " + STR$(got))
+    ' After a handler that left by an error the program is parked as before.
+    IF NOT OS.FEATURE("INTERPRETER") THEN
+        TRY
+            RAISEEVENT "THROW", 1
+        CATCH
+        ENDTRY
+        Reset(1)
+        got = SumOf(grid[0], Work())
+        Check(got = 6, "expression after a handler raised an error: " + STR$(got))
+        Reset(1)
+        RAISEEVENT "WORK", 1
+        Check(Worked(), "event after a handler raised an error: values")
+        IF bounded THEN Check(grown < limit, "event after a handler raised an error: grew " + STR$(grown))
+        Reset(1)
+        got = SumOf(grid[0], RaiseS())
+        Check(got = 6 AND Worked(), "row held over a SUB that raises, after an error: " + STR$(got))
+    ENDIF
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

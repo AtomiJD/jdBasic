@@ -994,6 +994,9 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdb_rc_guest_enter",     "__rc_guest_enter", i64_type, {}, -1);
     reg("jdb_rc_guest_leave",     "__rc_guest_leave", void_type, {i64_type}, -1);
     reg("jdb_rc_park",            "__rc_park", void_type, {i32_type}, -1);
+    reg("jdb_rc_stmt_park",       "__rc_stmt_park", void_type, {i32_type}, -1);
+    reg("jdb_rc_handler_enter",   "__rc_handler_enter", i32_type, {}, -1);
+    reg("jdb_rc_handler_leave",   "__rc_handler_leave", void_type, {i32_type}, -1);
     reg("jdb_rc_set_rule",        "__rc_set_rule", void_type, {}, -1);
     reg("jdb_rc_sole_array",      "__rc_sole_array", i32_type, {i64_type}, -1);
     reg("jdrt_set_rc_guest_hooks", "__jdrt_set_rc_guest_hooks", void_type, {i8_ptr_type, i8_ptr_type}, -1);
@@ -6508,7 +6511,7 @@ bool LLVMCodegen::compile(const std::vector<StmtPtr>& program,
                 if (fit == user_functions.end()) continue;
                 LLVMValueRef name_lit =
                     LLVMBuildGlobalStringPtr(builder, hname.c_str(), ".evh");
-                LLVMValueRef handler = LLVMBuildBitCast(builder, fit->second.fn,
+                LLVMValueRef handler = LLVMBuildBitCast(builder, event_handler_entry(hname),
                                                         i8_ptr_type, "evh_ptr");
                 LLVMValueRef args[] = { name_lit, handler };
                 LLVMBuildCall2(builder, reg_it->second.fn_type, reg_it->second.fn,
@@ -10229,12 +10232,12 @@ void LLVMCodegen::codegen_function(const Stmt& stmt) {
         auto& fe = runtime_funcs["__rc_func_enter"];
         LLVMBuildCall2(builder, fe.fn_type, fe.fn, nullptr, 0, "");
     }
-    // With text counts, a SUB that a call statement calls runs at a statement
+    // A SUB that a call statement calls runs at a statement
     // boundary of its caller and opens no frame. Reached any other way (as
     // part of an expression, through a reference, from a builtin that calls
     // back) its caller may be half way through an expression, and it opens one.
     LLVMValueRef sub_frame = nullptr;
-    if (rc_on && text_rc_compile && stmt.kind == StmtKind::SUB) {
+    if (rc_on && stmt.kind == StmtKind::SUB) {
         LLVMValueRef flag = text_stmt_call_flag();
         LLVMValueRef by_stmt = LLVMBuildLoad2(builder, i32_type, flag, "by_stmt");
         (LLVMBuildStore)(builder, LLVMConstInt(i32_type, 0, 0), flag);
@@ -22868,6 +22871,68 @@ void LLVMCodegen::emit_scalar_step_check(LLVMValueRef map_ptr, LLVMValueRef key,
     LLVMPositionBuilderAtEnd(builder, bb_ok);
 }
 
+// ── The program parked at a statement ─────────────────────────
+//
+// Sets or takes back the mark of a call statement that hands control to the
+// runtime. It is emitted around the call itself, after the arguments.
+void LLVMCodegen::emit_stmt_park(bool on) {
+    auto& park = runtime_funcs["__rc_stmt_park"];
+    LLVMValueRef a[] = { LLVMConstInt(i32_type, on ? 1 : 0, 0) };
+    LLVMBuildCall2(builder, park.fn_type, park.fn, a, 1, "");
+}
+
+// The builtins whose call runs the event handlers of the program and that
+// hold no value of the program while they do. Written as a call statement
+// each of them parks the program.
+bool LLVMCodegen::builtin_parks_program(const std::string& upper) {
+    static const std::unordered_set<std::string> names = {
+        "FORM.RUN", "FORM.DOEVENTS", "FORM.SHOW", "FORM.CLOSE",
+        "NODE.POLL", "PHYSICS.STEP", "YIELD", "WAITKEY$",
+        "SCREENFLIP", "GL.FLIP",
+    };
+    return names.count(upper) != 0;
+}
+
+// What the runtime calls for an event: takes the park mark, calls the
+// handler with the event's array, and lets a SUB handler of a statement
+// parked with no frame open run without a frame of its own. A handler whose
+// first parameter is not the array is registered as it is.
+LLVMValueRef LLVMCodegen::event_handler_entry(const std::string& fn_name) {
+    auto fit = user_functions.find(fn_name);
+    if (fit == user_functions.end()) return nullptr;
+    auto& fi = fit->second;
+    LLVMTypeRef inner_ty = LLVMGlobalGetValueType(fi.fn);
+    unsigned np = LLVMCountParamTypes(inner_ty);
+    std::vector<LLVMTypeRef> pts(np);
+    if (np) LLVMGetParamTypes(inner_ty, pts.data());
+    if (np && LLVMGetTypeKind(pts[0]) != LLVMPointerTypeKind) return fi.fn;
+    std::string wname = "__evh_" + fn_name;
+    for (auto& c : wname) if (c == '.' || c == '$' || c == '@') c = '_';
+    if (LLVMValueRef existing = LLVMGetNamedFunction(module, wname.c_str())) return existing;
+
+    LLVMTypeRef wpts[] = { i8_ptr_type };
+    LLVMValueRef w = LLVMAddFunction(module, wname.c_str(), LLVMFunctionType(void_type, wpts, 1, 0));
+    LLVMSetLinkage(w, LLVMInternalLinkage);
+    LLVMBasicBlockRef saved_bb = LLVMGetInsertBlock(builder);
+    LLVMPositionBuilderAtEnd(builder, LLVMAppendBasicBlockInContext(ctx, w, "entry"));
+    auto& he = runtime_funcs["__rc_handler_enter"];
+    LLVMValueRef parked = LLVMBuildCall2(builder, he.fn_type, he.fn, nullptr, 0, "evh_parked");
+    std::vector<LLVMValueRef> inner;
+    for (unsigned i = 0; i < np; i++)
+        inner.push_back(i == 0 ? LLVMGetParam(w, 0) : LLVMConstNull(pts[i]));
+    bool is_sub = fi.return_tag == -1;
+    if (is_sub)
+        (LLVMBuildStore)(builder, LLVMBuildLShr(builder, parked, LLVMConstInt(i32_type, 1, 0), "evh_by_stmt"),
+                       text_stmt_call_flag());
+    LLVMBuildCall2(builder, inner_ty, fi.fn, inner.empty() ? nullptr : inner.data(), np, "");
+    if (is_sub) (LLVMBuildStore)(builder, LLVMConstInt(i32_type, 0, 0), text_stmt_call_flag());
+    auto& hl = runtime_funcs["__rc_handler_leave"];
+    LLVMBuildCall2(builder, hl.fn_type, hl.fn, &parked, 1, "");
+    LLVMBuildRetVoid(builder);
+    if (saved_bb) LLVMPositionBuilderAtEnd(builder, saved_bb);
+    return w;
+}
+
 // ── Compiled functions called by name ─────────────────────────
 //
 // The uniform shape the bridge calls: tagged argument slots in, one tagged
@@ -22896,6 +22961,13 @@ LLVMValueRef LLVMCodegen::build_compiled_call_wrapper(const std::string& fn_name
     LLVMValueRef tags_p = LLVMGetParam(w, 1);
     LLVMValueRef out_b = LLVMGetParam(w, 3);
     LLVMValueRef out_t = LLVMGetParam(w, 4);
+    // The park mark of the statement that reached this call is taken before
+    // anything else runs here.
+    LLVMValueRef parked = nullptr;
+    if (rc_on) {
+        auto& he = runtime_funcs["__rc_handler_enter"];
+        parked = LLVMBuildCall2(builder, he.fn_type, he.fn, nullptr, 0, "cfn_parked");
+    }
 
     // Every parameter takes the slot of the same number; a parameter the
     // caller did not fill reads as NONE. The slots are read through a
@@ -23006,9 +23078,20 @@ LLVMValueRef LLVMCodegen::build_compiled_call_wrapper(const std::string& fn_name
         }
     }
     LLVMTypeRef inner_ty = LLVMGlobalGetValueType(fi.fn);
+    // A SUB called for a statement parked with no frame open runs as that
+    // statement's callee, without a frame of its own.
+    if (parked && fi.return_tag == -1)
+        (LLVMBuildStore)(builder, LLVMBuildLShr(builder, parked, LLVMConstInt(i32_type, 1, 0), "cfn_by_stmt"),
+                       text_stmt_call_flag());
     LLVMValueRef call = LLVMBuildCall2(builder, inner_ty, fi.fn,
         inner.empty() ? nullptr : inner.data(), (unsigned)inner.size(),
         fi.return_tag == -1 ? "" : "cfn_call");
+    if (parked) {
+        if (fi.return_tag == -1)
+            (LLVMBuildStore)(builder, LLVMConstInt(i32_type, 0, 0), text_stmt_call_flag());
+        auto& hl = runtime_funcs["__rc_handler_leave"];
+        LLVMBuildCall2(builder, hl.fn_type, hl.fn, &parked, 1, "");
+    }
 
     LLVMValueRef rb, rt;
     switch (fi.return_tag) {
@@ -23142,6 +23225,18 @@ LLVMValueRef LLVMCodegen::funcref_handed_to() {
     LLVMValueRef g = LLVMGetNamedGlobal(module, "__funcref_handed_to");
     if (g) return g;
     g = LLVMAddGlobal(module, i8_ptr_type, "__funcref_handed_to");
+    LLVMSetInitializer(g, LLVMConstNull(i8_ptr_type));
+    LLVMSetLinkage(g, LLVMInternalLinkage);
+    LLVMSetThreadLocal(g, 1);
+    return g;
+}
+
+// The function a call statement is calling through a reference, per thread.
+// The wrapper of a SUB that finds itself here was called by that statement.
+LLVMValueRef LLVMCodegen::stmt_ref_call_to() {
+    LLVMValueRef g = LLVMGetNamedGlobal(module, "__stmt_ref_call_to");
+    if (g) return g;
+    g = LLVMAddGlobal(module, i8_ptr_type, "__stmt_ref_call_to");
     LLVMSetInitializer(g, LLVMConstNull(i8_ptr_type));
     LLVMSetLinkage(g, LLVMInternalLinkage);
     LLVMSetThreadLocal(g, 1);
@@ -23478,7 +23573,12 @@ LLVMCodegen::TypedValue LLVMCodegen::emit_named_call(LLVMValueRef name_ptr, cons
     auto& fn = runtime_funcs["__jdrt_call_typed_obj"];
     LLVMValueRef call_args[] = { handle, name_ptr, args_ptr, tags_ptr,
                                  LLVMConstInt(i32_type, nargs, 0) };
+    // As a call statement the call parks the program: the function the
+    // bridge reaches by this name runs as the statement's own callee.
+    bool parks = rc_on && m_stmt_call == &expr;
+    if (parks) emit_stmt_park(true);
     LLVMValueRef result = LLVMBuildCall2(builder, fn.fn_type, fn.fn, call_args, 5, "frn_call");
+    if (parks) emit_stmt_park(false);
     emit_err_check();
     return { result, JD_TAG_VM_HANDLE };
 }
@@ -23554,6 +23654,18 @@ LLVMValueRef LLVMCodegen::build_funcref_wrapper(const std::string& fn_name, int 
                        funcref_handed_to());
         LLVMBuildStore(builder, LLVMBuildSelect(builder, mine, zero, m, "w_hmask2"),
                        funcref_handed_mask());
+    }
+    // Whether a call statement called this wrapper of a SUB, taken before
+    // anything else can run. A function left there for another wrapper stays.
+    LLVMValueRef sub_by_stmt = nullptr;
+    if (rc_on && fi.return_tag == -1) {
+        LLVMValueRef to = LLVMBuildLoad2(builder, i8_ptr_type, stmt_ref_call_to(), "w_sto");
+        LLVMValueRef mine = LLVMBuildICmp(builder, LLVMIntEQ,
+            LLVMBuildPtrToInt(builder, to, i64_type, "w_sto_i"),
+            LLVMBuildPtrToInt(builder, wrap_fn, i64_type, "w_sself_i"), "w_smine");
+        (LLVMBuildStore)(builder, LLVMBuildSelect(builder, mine, LLVMConstNull(i8_ptr_type), to, "w_sto2"),
+                       stmt_ref_call_to());
+        sub_by_stmt = LLVMBuildZExt(builder, mine, i32_type, "w_by_stmt");
     }
     // A text answer is copied when compiled code made the call, so that
     // caller may drop it; a runtime loop gets it as it is.
@@ -23727,10 +23839,12 @@ LLVMValueRef LLVMCodegen::build_funcref_wrapper(const std::string& fn_name, int 
     }
 
     LLVMTypeRef inner_ty = LLVMGlobalGetValueType(fi.fn);
+    if (sub_by_stmt) (LLVMBuildStore)(builder, sub_by_stmt, text_stmt_call_flag());
     LLVMValueRef call = LLVMBuildCall2(builder, inner_ty, fi.fn,
         inner_args.empty() ? nullptr : inner_args.data(),
         (unsigned)inner_args.size(),
         fi.return_tag == -1 ? "" : "wcall");
+    if (sub_by_stmt) (LLVMBuildStore)(builder, LLVMConstInt(i32_type, 0, 0), text_stmt_call_flag());
     // A text the caller handed over for a parameter the FUNC does not keep
     // is let go of once the FUNC is done with it.
     if (handed_mask) {
@@ -24637,7 +24751,9 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
             TypedValue got = runtime_owner_split(obj, [&]() -> TypedValue {
                 return member_call_values(obj, method_name, vals);
             }, [&]() -> TypedValue {
+                m_method_by_stmt = m_stmt_call == &expr;
                 TypedValue r = udt_call_runtime(obj, method_name, vals);
+                m_method_by_stmt = false;
                 if (r.fresh_native) LLVMBuildStore(builder, r.fresh_native, handed);
                 return r;
             });
@@ -24695,7 +24811,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
                 if (m_raise_pending) emit_err_check();
                 LLVMTypeRef fn_type = LLVMGlobalGetValueType(fi.fn);
                 if (fi.return_tag == -1) {
-                    LLVMValueRef by_stmt = rc_on && text_rc_compile && m_stmt_call == &expr ? text_stmt_call_flag() : nullptr;
+                    LLVMValueRef by_stmt = rc_on && m_stmt_call == &expr ? text_stmt_call_flag() : nullptr;
                     if (by_stmt) (LLVMBuildStore)(builder, LLVMConstInt(i32_type, 1, 0), by_stmt);
                     LLVMBuildCall2(builder, fn_type, fi.fn,
                                    args.data(), (unsigned)args.size(), "");
@@ -24796,7 +24912,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
                         if (m_raise_pending) emit_err_check();
                         LLVMTypeRef fn_type = LLVMGlobalGetValueType(fi.fn);
                         if (fi.return_tag == -1) {
-                            LLVMValueRef by_stmt = rc_on && text_rc_compile && m_stmt_call == &expr ? text_stmt_call_flag() : nullptr;
+                            LLVMValueRef by_stmt = rc_on && m_stmt_call == &expr ? text_stmt_call_flag() : nullptr;
                             if (by_stmt) (LLVMBuildStore)(builder, LLVMConstInt(i32_type, 1, 0), by_stmt);
                             LLVMBuildCall2(builder, fn_type, fi.fn,
                                            args.data(), (unsigned)args.size(), "");
@@ -24926,9 +25042,14 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
                     LLVMBuildStore(builder, handed_mask, funcref_handed_mask());
                     LLVMBuildStore(builder, fn_ptr, funcref_handed_to());
                 }
+                // A call statement says which function it calls, so the wrapper
+                // of a SUB can tell it was not reached from inside an expression.
+                bool ref_by_stmt = rc_on && m_stmt_call == &expr;
+                if (ref_by_stmt) (LLVMBuildStore)(builder, fn_ptr, stmt_ref_call_to());
                 LLVMValueRef result = LLVMBuildCall2(builder, fn_ty, fn_ptr,
                     args.empty() ? nullptr : args.data(),
                     (unsigned)args.size(), "icall");
+                if (ref_by_stmt) (LLVMBuildStore)(builder, LLVMConstNull(i8_ptr_type), stmt_ref_call_to());
                 // A callee that does not read its slots (a lambda, a builtin)
                 // leaves them set; they are emptied so no later call reads
                 // this call's kinds.
@@ -25454,7 +25575,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
         LLVMTypeRef fn_type = LLVMGlobalGetValueType(fi.fn);
         if (fi.return_tag == -1) {
             // The call a call statement makes says so to the SUB it enters.
-            LLVMValueRef by_stmt = rc_on && text_rc_compile && m_stmt_call == &expr ? text_stmt_call_flag() : nullptr;
+            LLVMValueRef by_stmt = rc_on && m_stmt_call == &expr ? text_stmt_call_flag() : nullptr;
             if (by_stmt) (LLVMBuildStore)(builder, LLVMConstInt(i32_type, 1, 0), by_stmt);
             LLVMBuildCall2(builder, fn_type, fi.fn,
                            args.empty() ? nullptr : args.data(),
@@ -26833,7 +26954,7 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
         auto fit = user_functions.find(expr.args[1]->str_val);
         if (fit != user_functions.end()) {
             LLVMValueRef ev_ptr = coerce_to(ev_name, i8_ptr_type);
-            LLVMValueRef handler = LLVMBuildBitCast(builder, fit->second.fn,
+            LLVMValueRef handler = LLVMBuildBitCast(builder, event_handler_entry(expr.args[1]->str_val),
                                                      i8_ptr_type, "h_as_ptr");
             // 1. Existing path: register with the local jdb_event_on
             //    table that RAISEEVENT in interp+native shares.
@@ -26909,7 +27030,10 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
             coerce_to(ev_name, i8_ptr_type),
             coerce_to(data, i8_ptr_type),
         };
+        bool parks = rc_on && m_stmt_call == &expr;
+        if (parks) emit_stmt_park(true);
         LLVMBuildCall2(builder, evfn.fn_type, evfn.fn, args, 2, "");
+        if (parks) emit_stmt_park(false);
         drop_fresh_temp(*expr.args[0], ev_name);
         return { LLVMConstInt(i64_type, 0, 0), JD_TAG_I64 };
     }
@@ -30052,8 +30176,13 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
                     if (arg_cache[i].tag == JD_TAG_STR && expr.args[i] &&
                         (arg_cache[i].owned || expr_yields_fresh_string(*expr.args[i])))
                         bridge_drops.push_back(arg_cache[i].val);
+            // A call statement of a builtin that runs the program's event
+            // handlers parks the program for the length of the call.
+            const bool parks = rc_on && m_stmt_call == &expr && builtin_parks_program(upper);
             auto bridge_call = [&](RuntimeFunc& fn, LLVMValueRef* a, unsigned n, const char* nm) {
+                if (parks) emit_stmt_park(true);
                 LLVMValueRef r = LLVMBuildCall2(builder, fn.fn_type, fn.fn, a, n, nm);
+                if (parks) emit_stmt_park(false);
                 auto& drop = runtime_funcs["__str_drop"];
                 for (LLVMValueRef p : bridge_drops) {
                     LLVMValueRef d[] = { p };
@@ -30736,7 +30865,9 @@ LLVMCodegen::TypedValue LLVMCodegen::member_call_on(const TypedValue& obj, const
     TypedValue got = runtime_owner_split(obj, [&]() -> TypedValue {
         return member_call_values(obj, method, vals);
     }, [&]() -> TypedValue {
+        m_method_by_stmt = m_stmt_call && &m_stmt_call->args == &call_args;
         TypedValue r = udt_call_runtime(obj, method, vals);
+        m_method_by_stmt = false;
         if (r.fresh_native) LLVMBuildStore(builder, r.fresh_native, handed);
         return r;
     }, to_vm);
@@ -31578,7 +31709,7 @@ LLVMCodegen::TypedValue LLVMCodegen::udt_call_runtime(const TypedValue& obj, con
         TypedValue r{ LLVMConstInt(i64_type, 0, 0), JD_TAG_RUNTIME,
                       LLVMConstInt(i32_type, JD_TAG_NONE, 0) };
         if (fi.return_tag == -1) {
-            LLVMValueRef by_stmt = rc_on && text_rc_compile && m_method_by_stmt ? text_stmt_call_flag() : nullptr;
+            LLVMValueRef by_stmt = rc_on && m_method_by_stmt ? text_stmt_call_flag() : nullptr;
             if (by_stmt) (LLVMBuildStore)(builder, LLVMConstInt(i32_type, 1, 0), by_stmt);
             LLVMBuildCall2(builder, fn_type, fi.fn, args.data(), (unsigned)args.size(), "");
             if (by_stmt) (LLVMBuildStore)(builder, LLVMConstInt(i32_type, 0, 0), by_stmt);

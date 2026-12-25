@@ -312,6 +312,7 @@ private:
     // text its FUNC does not keep.
     LLVMValueRef funcref_handed_mask();
     LLVMValueRef funcref_handed_to();
+    LLVMValueRef stmt_ref_call_to();
     LLVMValueRef funcref_arg_slot(unsigned idx);
     LLVMValueRef funcref_tag_setter(unsigned n);
     void funcref_put_arg_tag(unsigned idx, LLVMValueRef tag);
@@ -850,6 +851,9 @@ private:
     const Expr* m_stmt_call = nullptr;
     bool m_method_by_stmt = false;
     LLVMValueRef text_stmt_call_flag();
+    void emit_stmt_park(bool on);
+    static bool builtin_parks_program(const std::string& upper);
+    LLVMValueRef event_handler_entry(const std::string& fn_name);
     bool owns_local_string(const std::string& var_name) const;
     // Whether a store to this name writes an owned local of the current
     // function: the function owns a local of that name and the name already
