@@ -1,0 +1,543 @@
+' Texts in array cells and map values, one row per way a holder takes,
+' replaces and gives up a text: an array the program holds in a global, a
+' parameter, a local, a TYPE field, a map value and a matrix row; PUSH and
+' POP; a scatter; an array literal; and a map that sets, reads, replaces,
+' deletes and clears its texts, alone, inside an array and built from JSON.
+' Each row runs its passes, checks what the holder reads back and measures
+' what the heap grew by. The growth is bounded in the interpreter, and in a
+' program compiled and run with JDB_TEXT_RC set (not under JDB_RC_POISON,
+' which keeps what it frees); compiled without it an array that does not own
+' its texts keeps every text it was given. A row whose form still grows
+' with the counts on is bounded only with T1511_OPEN set. Each row is one
+' check in every mode.
+' T1511_PASSES sets the passes, T1511_ROW runs one row, T1511_REPORT prints
+' the growth of each row.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+DIM passes AS INTEGER = 4000
+IF GETENV$("T1511_PASSES") <> "" THEN passes = CLNG(VAL(GETENV$("T1511_PASSES")))
+DIM only AS INTEGER = 0
+IF GETENV$("T1511_ROW") <> "" THEN only = CLNG(VAL(GETENV$("T1511_ROW")))
+DIM bound AS INTEGER = 131072
+DIM counted AS BOOLEAN = OS.FEATURE("INTERPRETER") ORELSE GETENV$("JDB_TEXT_RC") <> ""
+DIM bounded AS BOOLEAN = counted ANDALSO GETENV$("JDB_RC_POISON") = ""
+DIM open_rows AS BOOLEAN = GETENV$("T1511_OPEN") <> ""
+DIM report AS BOOLEAN = GETENV$("T1511_REPORT") <> ""
+DIM big AS STRING = REPEAT$("abcdefgh", 16)
+DIM heap0 AS INTEGER = 0
+DIM row_no AS INTEGER = 0
+DIM got AS STRING = ""
+DIM held_text AS STRING = ""
+DIM copies_good AS INTEGER = 0
+
+' One pass of a loop at the main level, where the counts free what was let
+' go of while a FUNC was running.
+SUB Settle()
+    DIM j AS INTEGER
+    FOR j = 1 TO 1
+    NEXT j
+ENDSUB
+
+FUNC Wanted() AS BOOLEAN
+    row_no = row_no + 1
+    RETURN only = 0 ORELSE only = row_no
+ENDFUNC
+
+SUB Before()
+    Settle()
+    heap0 = SYS.HEAP()
+ENDSUB
+
+SUB After(ok AS BOOLEAN, label AS STRING, is_open AS BOOLEAN)
+    Settle()
+    DIM grown AS INTEGER = SYS.HEAP() - heap0
+    IF report THEN PRINT "ROW "; row_no; " "; label; ": "; grown; " B over "; passes; " passes"
+    DIM flat AS BOOLEAN = TRUE
+    IF bounded ANDALSO (open_rows ORELSE NOT is_open) THEN flat = grown < bound
+    IF NOT ok THEN PRINT "FAIL: "; label; ": the holder reads its text"
+    IF NOT flat THEN PRINT "FAIL: "; label; ": the heap stays flat"
+    Check(ok ANDALSO flat, label)
+ENDSUB
+
+TYPE Shelf
+    items AS ARRAY
+ENDTYPE
+
+DIM garr AS ARRAY = ["", "", ""]
+DIM handed AS ARRAY = ["", "", ""]
+DIM shelf AS Shelf
+shelf.items = ["", ""]
+DIM inmap AS MAP = {"cells": ["", ""]}
+DIM grid AS ARRAY = RESHAPE(IOTA(6), [2, 3])
+DIM table AS ARRAY = [["a", "b"], ["c", "d"]]
+DIM kept AS ARRAY = RESHAPE(IOTA(6), [2, 3])
+DIM pile AS ARRAY = []
+DIM spread AS ARRAY = ["", "", "", ""]
+DIM fields AS MAP = {}
+DIM cards AS ARRAY = [{"name": ""}, {"name": ""}]
+DIM tree AS MAP = {}
+
+SUB Put(a AS ARRAY, i AS INTEGER, v AS STRING)
+    a[i] = v
+ENDSUB
+
+SUB GlobalCells(n AS INTEGER)
+    DIM j AS INTEGER
+    FOR j = 1 TO n
+        garr[j MOD 3] = big + STR$(j)
+    NEXT j
+ENDSUB
+
+' The text is a variable's when the SUB writes it into the cell.
+SUB ParamCells(n AS INTEGER)
+    DIM j AS INTEGER
+    FOR j = 1 TO n
+        held_text = big + STR$(j)
+        Put(handed, j MOD 3, held_text)
+    NEXT j
+ENDSUB
+
+' The text is made for the call.
+SUB ParamMade(n AS INTEGER)
+    DIM j AS INTEGER
+    FOR j = 1 TO n
+        Put(handed, j MOD 3, big + STR$(j))
+    NEXT j
+ENDSUB
+
+FUNC LocalCells(n AS INTEGER) AS STRING
+    DIM loc AS ARRAY = ["", ""]
+    DIM j AS INTEGER
+    FOR j = 1 TO n
+        loc[j MOD 2] = big + STR$(j)
+    NEXT j
+    RETURN loc[n MOD 2]
+ENDFUNC
+
+SUB LocalSubCells(n AS INTEGER)
+    DIM loc AS ARRAY = ["", ""]
+    DIM j AS INTEGER
+    FOR j = 1 TO n
+        loc[j MOD 2] = big + STR$(j)
+    NEXT j
+    got = loc[n MOD 2]
+ENDSUB
+
+SUB FieldCells(n AS INTEGER)
+    DIM j AS INTEGER
+    FOR j = 1 TO n
+        shelf.items[j MOD 2] = big + STR$(j)
+    NEXT j
+ENDSUB
+
+SUB MapArrayCells(n AS INTEGER)
+    DIM j AS INTEGER
+    FOR j = 1 TO n
+        inmap{"cells"}[j MOD 2] = big + STR$(j)
+    NEXT j
+ENDSUB
+
+' A text written into a row of a matrix of numbers, then the row read out.
+SUB MatrixCells(n AS INTEGER)
+    DIM j AS INTEGER
+    DIM row AS ARRAY = []
+    FOR j = 1 TO n
+        grid[j MOD 2][1] = big + STR$(j)
+        row = grid[j MOD 2]
+    NEXT j
+ENDSUB
+
+SUB TableCells(n AS INTEGER)
+    DIM j AS INTEGER
+    FOR j = 1 TO n
+        table[j MOD 2][1] = big + STR$(j)
+    NEXT j
+ENDSUB
+
+' A matrix of numbers made in every pass, a text written into one of its
+' rows, and the row read out.
+SUB FreshMatrix(n AS INTEGER)
+    DIM j AS INTEGER
+    DIM m AS ARRAY = []
+    DIM row AS ARRAY = []
+    FOR j = 1 TO n
+        m = RESHAPE(IOTA(4), [2, 2])
+        m[1][0] = big + STR$(j)
+        row = m[1]
+        got = row[0]
+    NEXT j
+ENDSUB
+
+' A text written over and over into a row of a matrix of numbers whose rows
+' are never read out as arrays.
+SUB KeptRow(n AS INTEGER)
+    DIM j AS INTEGER
+    FOR j = 1 TO n
+        kept[j MOD 2][2] = big + STR$(j)
+    NEXT j
+ENDSUB
+
+' A matrix of numbers made in every pass and a text written twice into one
+' of its rows; the matrix goes with the text still in the row.
+SUB RowTwice(n AS INTEGER)
+    DIM j AS INTEGER
+    DIM m AS ARRAY = []
+    FOR j = 1 TO n
+        m = RESHAPE(IOTA(4), [2, 2])
+        m[1][0] = big + STR$(j)
+        m[1][0] = big + "w" + STR$(j)
+        got = m[1][0]
+    NEXT j
+ENDSUB
+
+' Arrays made over a matrix whose row holds a text keep the text after the
+' row's cell is written over and after the matrix is gone.
+FUNC MatrixCopies(n AS INTEGER) AS INTEGER
+    DIM j AS INTEGER
+    DIM good AS INTEGER = 0
+    DIM m AS ARRAY = []
+    DIM turned AS ARRAY = []
+    DIM flat AS ARRAY = []
+    FOR j = 1 TO n
+        m = RESHAPE(IOTA(4), [2, 2])
+        m[1][0] = big + STR$(j)
+        turned = TRANSPOSE(m)
+        flat = FLATTEN(m)
+        m[1][0] = big + "x" + STR$(j)
+        Settle()
+        IF turned[0][1] = big + STR$(j) ANDALSO flat[2] = big + STR$(j) THEN good = good + 1
+        m = []
+        Settle()
+        IF turned[0][1] = big + STR$(j) ANDALSO flat[2] = big + STR$(j) THEN good = good + 1
+    NEXT j
+    RETURN good
+ENDFUNC
+
+SUB PushPop(n AS INTEGER)
+    DIM j AS INTEGER
+    DIM top AS STRING = ""
+    FOR j = 1 TO n
+        PUSH pile, big + STR$(j)
+        PUSH pile, big + "x" + STR$(j)
+        top = POP(pile)
+        top = POP(pile)
+    NEXT j
+    got = top
+ENDSUB
+
+' A text read from a cell, pushed onto another array and popped again.
+SUB PushCell(n AS INTEGER)
+    DIM j AS INTEGER
+    DIM top AS STRING = ""
+    FOR j = 1 TO n
+        garr[0] = big + STR$(j)
+        PUSH pile, garr[0]
+        garr[0] = "gone"
+        top = POP(pile)
+    NEXT j
+    got = top
+ENDSUB
+
+SUB Scatter(n AS INTEGER)
+    DIM j AS INTEGER
+    FOR j = 1 TO n
+        spread[[0, 2]] = big + STR$(j)
+    NEXT j
+ENDSUB
+
+' An array literal of made texts replaced in every pass.
+SUB Literal(n AS INTEGER)
+    DIM j AS INTEGER
+    DIM lit AS ARRAY = []
+    FOR j = 1 TO n
+        lit = [big + STR$(j), big + "y" + STR$(j)]
+    NEXT j
+    got = lit[1]
+ENDSUB
+
+SUB MapSet(n AS INTEGER)
+    DIM j AS INTEGER
+    FOR j = 1 TO n
+        fields{"k"} = big + STR$(j)
+    NEXT j
+ENDSUB
+
+SUB MapRead(n AS INTEGER)
+    DIM j AS INTEGER
+    FOR j = 1 TO n
+        got = fields{"k"}
+    NEXT j
+ENDSUB
+
+SUB MapDelete(n AS INTEGER)
+    DIM j AS INTEGER
+    FOR j = 1 TO n
+        fields{"gone"} = big + STR$(j)
+        MAP.DELETE(fields, "gone")
+    NEXT j
+ENDSUB
+
+SUB MapClear(n AS INTEGER)
+    DIM j AS INTEGER
+    DIM m AS MAP = {}
+    FOR j = 1 TO n
+        m{"a"} = big + STR$(j)
+        m{"b"} = big + "b" + STR$(j)
+        MAP.CLEAR(m)
+    NEXT j
+    got = STR$(MAP.SIZE(m))
+ENDSUB
+
+FUNC LocalMap(j AS INTEGER) AS STRING
+    DIM m AS MAP = {}
+    m{"a"} = big + STR$(j)
+    m{"b"} = big + "b" + STR$(j)
+    RETURN m{"a"}
+ENDFUNC
+
+SUB MapFree(n AS INTEGER)
+    DIM j AS INTEGER
+    FOR j = 1 TO n
+        got = LocalMap(j)
+    NEXT j
+ENDSUB
+
+SUB MapInArray(n AS INTEGER)
+    DIM j AS INTEGER
+    FOR j = 1 TO n
+        cards[j MOD 2]{"name"} = big + STR$(j)
+    NEXT j
+ENDSUB
+
+' An array of maps made in every pass.
+SUB MapsLiteral(n AS INTEGER)
+    DIM j AS INTEGER
+    DIM made AS ARRAY = []
+    FOR j = 1 TO n
+        made = [{"name": big + STR$(j)}, {"name": big + "z" + STR$(j)}]
+    NEXT j
+    got = made[1]{"name"}
+ENDSUB
+
+' A map value taken from an array cell and an array cell from a map value.
+SUB MapAndCell(n AS INTEGER)
+    DIM j AS INTEGER
+    FOR j = 1 TO n
+        garr[1] = big + STR$(j)
+        fields{"from_cell"} = garr[1]
+        garr[2] = fields{"from_cell"}
+        garr[1] = "gone"
+    NEXT j
+ENDSUB
+
+FUNC Parsed(j AS INTEGER) AS MAP
+    DIM q AS STRING = CHR$(34)
+    RETURN JSON.PARSE("{" + q + "name" + q + ": " + q + big + STR$(j) + q + ", " + q + "tags" + q + ": [" + q + big + q + ", " + q + "t" + q + "]}")
+ENDFUNC
+
+SUB BridgeTree(n AS INTEGER)
+    DIM j AS INTEGER
+    FOR j = 1 TO n
+        tree = Parsed(j)
+    NEXT j
+ENDSUB
+
+' Each row once, so that tables and buffers have their size before a row
+' is measured.
+GlobalCells(8)
+ParamCells(8)
+ParamMade(8)
+got = LocalCells(8)
+LocalSubCells(8)
+FieldCells(8)
+MapArrayCells(8)
+MatrixCells(8)
+TableCells(8)
+FreshMatrix(8)
+KeptRow(8)
+RowTwice(8)
+copies_good = MatrixCopies(8)
+PushPop(8)
+PushCell(8)
+Scatter(8)
+Literal(8)
+MapSet(8)
+MapRead(8)
+MapDelete(8)
+MapClear(8)
+MapFree(8)
+MapInArray(8)
+MapsLiteral(8)
+MapAndCell(8)
+BridgeTree(8)
+
+IF Wanted() THEN
+    Before()
+    GlobalCells(passes)
+    After(garr[passes MOD 3] = big + STR$(passes), "a cell of a global array", FALSE)
+ENDIF
+
+IF Wanted() THEN
+    Before()
+    ParamCells(passes)
+    After(handed[passes MOD 3] = big + STR$(passes), "a cell of an array handed to a SUB, the text a variable's", TRUE)
+ENDIF
+
+IF Wanted() THEN
+    Before()
+    ParamMade(passes)
+    After(handed[passes MOD 3] = big + STR$(passes), "a cell of an array handed to a SUB, the text made for the call", TRUE)
+ENDIF
+
+IF Wanted() THEN
+    Before()
+    got = LocalCells(passes)
+    After(got = big + STR$(passes), "a cell of a local array of a FUNC", FALSE)
+ENDIF
+
+IF Wanted() THEN
+    Before()
+    LocalSubCells(passes)
+    After(got = big + STR$(passes), "a cell of a local array of a SUB", FALSE)
+ENDIF
+
+IF Wanted() THEN
+    Before()
+    FieldCells(passes)
+    After(shelf.items[passes MOD 2] = big + STR$(passes), "a cell of an array in a TYPE field", TRUE)
+ENDIF
+
+IF Wanted() THEN
+    Before()
+    MapArrayCells(passes)
+    After(inmap{"cells"}[passes MOD 2] = big + STR$(passes), "a cell of an array in a map", FALSE)
+ENDIF
+
+IF Wanted() THEN
+    Before()
+    MatrixCells(passes)
+    After(grid[passes MOD 2][1] = big + STR$(passes) ANDALSO grid[1][2] = 6, "a text in a row of a matrix of numbers", FALSE)
+ENDIF
+
+IF Wanted() THEN
+    Before()
+    TableCells(passes)
+    After(table[passes MOD 2][1] = big + STR$(passes) ANDALSO table[1][0] = "c", "a cell of a row of texts", FALSE)
+ENDIF
+
+IF Wanted() THEN
+    Before()
+    FreshMatrix(passes)
+    After(got = big + STR$(passes), "a text in a row of a matrix made in the pass", FALSE)
+ENDIF
+
+IF Wanted() THEN
+    Before()
+    KeptRow(passes)
+    After(kept[passes MOD 2][2] = big + STR$(passes) ANDALSO kept[1][1] = 5, "a text written over in a row no array holds", FALSE)
+ENDIF
+
+IF Wanted() THEN
+    Before()
+    RowTwice(passes)
+    After(got = big + "w" + STR$(passes), "a text written twice into a row of a matrix made in the pass", FALSE)
+ENDIF
+
+IF Wanted() THEN
+    Before()
+    copies_good = MatrixCopies(passes)
+    After(copies_good = 2 * passes, "arrays made over a matrix whose row holds a text", FALSE)
+ENDIF
+
+IF Wanted() THEN
+    Before()
+    PushPop(passes)
+    After(got = big + STR$(passes) ANDALSO LEN(pile) = 0, "a made text pushed and popped", TRUE)
+ENDIF
+
+IF Wanted() THEN
+    Before()
+    PushCell(passes)
+    After(got = big + STR$(passes) ANDALSO LEN(pile) = 0, "a text of a cell pushed and popped", TRUE)
+ENDIF
+
+IF Wanted() THEN
+    Before()
+    Scatter(passes)
+    After(spread[0] = big + STR$(passes) ANDALSO spread[2] = big + STR$(passes) ANDALSO spread[1] = "", "a text scattered over two cells", FALSE)
+ENDIF
+
+IF Wanted() THEN
+    Before()
+    Literal(passes)
+    After(got = big + "y" + STR$(passes), "an array literal of made texts", TRUE)
+ENDIF
+
+IF Wanted() THEN
+    Before()
+    MapSet(passes)
+    After(fields{"k"} = big + STR$(passes), "a map value written over", FALSE)
+ENDIF
+
+IF Wanted() THEN
+    Before()
+    MapRead(passes)
+    After(got = fields{"k"} ANDALSO LEN(got) > 128, "a map value read", FALSE)
+ENDIF
+
+IF Wanted() THEN
+    Before()
+    MapDelete(passes)
+    After(NOT MAP.EXISTS(fields, "gone"), "a map value deleted", FALSE)
+ENDIF
+
+IF Wanted() THEN
+    Before()
+    MapClear(passes)
+    After(got = "0", "a map cleared", FALSE)
+ENDIF
+
+IF Wanted() THEN
+    Before()
+    MapFree(passes)
+    After(got = big + STR$(passes), "a local map freed with its FUNC", FALSE)
+ENDIF
+
+IF Wanted() THEN
+    Before()
+    MapInArray(passes)
+    After(cards[passes MOD 2]{"name"} = big + STR$(passes), "a value of a map in an array", FALSE)
+ENDIF
+
+IF Wanted() THEN
+    Before()
+    MapsLiteral(passes)
+    After(got = big + "z" + STR$(passes), "an array of maps made in the pass", FALSE)
+ENDIF
+
+IF Wanted() THEN
+    Before()
+    MapAndCell(passes)
+    After(fields{"from_cell"} = big + STR$(passes) ANDALSO garr[2] = big + STR$(passes) ANDALSO garr[1] = "gone", "a text between a map value and a cell", FALSE)
+ENDIF
+
+IF Wanted() THEN
+    Before()
+    BridgeTree(passes)
+    After(tree{"name"} = big + STR$(passes) ANDALSO tree{"tags"}[0] = big, "a tree built from JSON", FALSE)
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

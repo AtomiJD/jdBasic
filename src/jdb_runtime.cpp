@@ -1054,7 +1054,7 @@ static void rc_drop_popped_text(const void* arr, const char* s);
 // A string cell about to be written over, in an array that owns its texts.
 static void rc_drop_cell_text(JdbArray* arr, int64_t idx);
 static bool trc_on();
-static char* trc_into_cell(const char* s, bool handed);
+static char* trc_into_cell(const JdbArray* arr, const char* s, bool handed);
 static bool trc_release(const char* s);
 static void trc_retain_cells(JdbArray* a);
 static void trc_retain_pushed(JdbArray* a, double bits);
@@ -2159,7 +2159,7 @@ static void array_set_tagged(JdbArray* arr, int64_t idx, double val, int32_t tag
     // freed, so the cell keeps the pointer it is handed there.
     if (tag == JD_TAG_STR && trc_on()) {
         union { double d; int64_t i; } u; u.d = val;
-        u.i = (int64_t)(intptr_t)trc_into_cell((const char*)(intptr_t)u.i, handed);
+        u.i = (int64_t)(intptr_t)trc_into_cell(arr, (const char*)(intptr_t)u.i, handed);
         val = u.d;
     } else if (tag == JD_TAG_STR && !handed && rc_on_owner() && rc_owns_texts((uintptr_t)arr)) {
         union { double d; int64_t i; } u; u.d = val;
@@ -2318,7 +2318,7 @@ static void tagged_arr_put(int64_t base, int32_t base_tag, int64_t idx, int64_t 
         // Off the owner thread the counts are not read: the copy is made
         // either way, so it may leak but is never freed twice.
         if (tag == JD_TAG_STR && trc_on()) {
-            char* t = trc_into_cell((const char*)(intptr_t)bits, false);
+            char* t = trc_into_cell(arr, (const char*)(intptr_t)bits, false);
             memcpy(&d, &t, sizeof d);
         } else if (tag == JD_TAG_STR && (scatter || !rc_on_owner() || rc_owns_texts((uintptr_t)arr))) {
             char* copy = jdb_str_dup_binary((const char*)(intptr_t)bits);
@@ -5360,20 +5360,30 @@ struct TrcTable {
 };
 static TrcTable g_trc;
 static uint64_t g_trc_entered = 0, g_trc_freed = 0, g_trc_foreign = 0;
+// Texts entered by a cell of an array the container counts do not know,
+// how many of those cells let go again, and how many such counts an array
+// took along when the counts came to know it.
+static uint64_t g_trc_outside = 0, g_trc_outside_gone = 0, g_trc_outside_kept = 0;
 
 static void trc_debug_stats() {
     fprintf(stderr, "TEXTRC live=%zu entered=%llu freed=%llu foreign_drops=%llu\n", g_trc.live,
             (unsigned long long)g_trc_entered, (unsigned long long)g_trc_freed,
             (unsigned long long)g_trc_foreign);
+    fprintf(stderr, "TEXTRC_OUTSIDE entered=%llu let_go=%llu taken_along=%llu\n",
+            (unsigned long long)g_trc_outside, (unsigned long long)g_trc_outside_gone,
+            (unsigned long long)g_trc_outside_kept);
 }
 
 // Turned on by a program compiled with JDB_TEXT_RC, whose text slots count
 // what they hold: without them a counted text would be freed under a slot.
 static bool g_trc_enabled = false;
 
+// The program calls this before anything else, on its main thread, which
+// is thereby the thread the counts belong to.
 extern "C" void jdb_text_rc_enable(void) {
     if (g_trc_enabled) return;
     g_trc_enabled = true;
+    rc_ready();
     if (std::getenv("JDB_RC_STATS")) atexit(trc_debug_stats);
 }
 
@@ -5421,7 +5431,7 @@ static void trc_rehash(size_t cap) {
 // Enters a text one cell holds. A live entry at the same address means a
 // text was freed without its count; a container there means the address is
 // taken by something that is no text.
-static void trc_enter(char* s) {
+static RcEntry* trc_enter(char* s) {
     uintptr_t k = (uintptr_t)s;
     if (trc_find(k)) trc_broken("text entered over a live entry", s);
     if (g_rc.cap && rc_find(k)) trc_broken("text entered over a container", s);
@@ -5442,7 +5452,7 @@ static void trc_enter(char* s) {
             at->kind = JD_TAG_STR;
             g_trc.live++;
             g_trc_entered++;
-            return;
+            return at;
         }
     }
 }
@@ -5452,11 +5462,24 @@ static void trc_remove(RcEntry* e) {
     g_trc.live--;
 }
 
+// Whether the container counts know this array. One they know holds one
+// count of every counted text in its cells and gives each back when the
+// cell is written over or the array is freed.
+static inline bool trc_array_counted(const void* arr) {
+    return g_rc.cap && rc_find((uintptr_t)arr) != nullptr;
+}
+
 // The text a cell setter stores: the caller's own text when it is handed,
-// else a copy, entered with a count of one.
-static char* trc_into_cell(const char* s, bool handed) {
+// else a copy, entered with a count of one. In an array the container
+// counts do not know, the entry names the array as the holder of that one
+// count (`owner`), so the cell can give it back when it is written over.
+static char* trc_into_cell(const JdbArray* arr, const char* s, bool handed) {
     char* t = handed && s ? (char*)s : jdb_str_dup_binary(s);
-    trc_enter(t);
+    RcEntry* e = trc_enter(t);
+    if (!trc_array_counted(arr)) {
+        e->owner = (uintptr_t)arr;
+        g_trc_outside++;
+    }
     return t;
 }
 
@@ -5497,21 +5520,46 @@ static void trc_enter_cells(JdbArray* a) {
 // array the counts know holds one count of each counted text in its cells,
 // whichever way the cell got it (a builtin's copy of another array's cells,
 // a literal over a cell's text), since freeing the array lets go of each.
-static void trc_retain_cells(JdbArray* a) {
+// A count one of the array's own cells entered while the container counts
+// did not know the array is that cell's already: it is not counted again,
+// and with `counted_now` (the counts come to know the array) it becomes one
+// of the counts the array holds like any other.
+static void trc_count_cells(JdbArray* a, bool counted_now) {
     if (!g_trc.live || !a || !a->data || !trc_on()) return;
     for (int64_t i = 0; i < a->length; i++) {
         bool str = a->elem_tags ? a->elem_tags[i] == JD_TAG_STR : (a->flags & 2) != 0;
         if (!str) continue;
         union { double d; int64_t i; } u; u.d = a->data[i];
-        trc_retain((const char*)(intptr_t)u.i);
+        RcEntry* e = trc_find((uintptr_t)u.i);
+        if (!e) continue;
+        if (e->owner == (uintptr_t)a) {
+            if (counted_now) { e->owner = 0; g_trc_outside_kept++; }
+            continue;
+        }
+        e->rc++;
     }
 }
 
-// A text PUSH puts into a cell of an array the counts know counts once more.
+static void trc_retain_cells(JdbArray* a) { trc_count_cells(a, true); }
+
+// An array the container counts do not know is kept for good with the
+// counted texts in it.
+static void trc_pin_cells(JdbArray* a) { trc_count_cells(a, false); }
+
+// A text PUSH puts into a cell counts once more. In an array the container
+// counts do not know, the entry names the array as the holder of that
+// count when it names none yet, so POP or a write over the cell gives it
+// back; a count it cannot name stays.
 static void trc_retain_pushed(JdbArray* a, double bits) {
-    if (!g_trc.live || !trc_on() || !g_rc.cap || !rc_find((uintptr_t)a)) return;
+    if (!g_trc.live || !trc_on()) return;
     union { double d; int64_t i; } u; u.d = bits;
-    trc_retain((const char*)(intptr_t)u.i);
+    RcEntry* e = trc_find((uintptr_t)u.i);
+    if (!e) return;
+    e->rc++;
+    if (!e->owner && !trc_array_counted(a)) {
+        e->owner = (uintptr_t)a;
+        g_trc_outside++;
+    }
 }
 
 // A text slot lets go of a counted text. The count may reach zero while the
@@ -5537,6 +5585,22 @@ static bool trc_cell_let_go(const char* s) {
     return true;
 }
 
+// An array the container counts do not know is freed: the counts its own
+// cells entered go with it. A text the array merely points at is left.
+static void trc_cells_gone(JdbArray* a) {
+    if (!g_trc.live || !a || !a->data || !trc_on()) return;
+    for (int64_t i = 0; i < a->length; i++) {
+        bool str = a->elem_tags ? a->elem_tags[i] == JD_TAG_STR : (a->flags & 2) != 0;
+        if (!str) continue;
+        union { double d; int64_t i; } u; u.d = a->data[i];
+        RcEntry* e = trc_find((uintptr_t)u.i);
+        if (!e || e->owner != (uintptr_t)a) continue;
+        e->owner = 0;
+        g_trc_outside_gone++;
+        trc_release_later((const char*)e->key);
+    }
+}
+
 static void trc_sweep_zero() {
     for (auto& it : g_trc_zero) {
         RcEntry* e = trc_find(it.key);
@@ -5550,6 +5614,14 @@ static void trc_sweep_zero() {
         else jdb_str_drop(s);
     }
     g_trc_zero.clear();
+    // What a long FUNC let go of waited here until now: the list and the
+    // table give the room back once little of it is still in use.
+    if (g_trc_zero.capacity() > 4096) std::vector<RcPoolItem>().swap(g_trc_zero);
+    if (g_trc.cap > 4096 && g_trc.live * 16 < g_trc.cap) {
+        size_t cap = 1024;
+        while (cap < g_trc.live * 4) cap *= 2;
+        trc_rehash(cap);
+    }
 }
 
 // A store into a slot the program declares as a text: the slot counts the
@@ -5786,6 +5858,7 @@ extern "C" void jdb_rc_cell_out(int64_t row_bits) {
 
 static void rc_free_implicit_row(JdbArray* row) {
     if (!g_iif_built.empty()) g_iif_built.erase(row);
+    trc_cells_gone(row);
     row->flags &= ~JDB_ARR_IMPLICIT_ROW;
     row->parent = nullptr;
     if (rc_poison()) {
@@ -6050,7 +6123,7 @@ extern "C" void* jdb_cfn_arg_map(int64_t bits, int32_t tag, int32_t counted) {
 extern "C" void jdb_rc_pin_cells(void* p) {
     if (!p || !g_rc.cap || !rc_ready()) return;
     JdbArray* a = (JdbArray*)p;
-    if (!rc_find((uintptr_t)p)) trc_retain_cells(a);
+    if (!rc_find((uintptr_t)p)) trc_pin_cells(a);
     if (!a->data || (!arr_tagged(a) && !arr_all_rows(a))) return;
     for (int64_t i = 0; i < a->length; i++) {
         if (cell_kind(a, i) == JD_TAG_NATIVE_MAP) {
@@ -6180,11 +6253,23 @@ static void rc_drop_cell_text(JdbArray* arr, int64_t idx) {
 
 static void rc_drop_popped_text(const void* arr, const char* s) {
     if (!s || !rc_ready() || !rc_on_owner()) return;
-    if (!g_rc.cap) return;
-    RcEntry* e = rc_find((uintptr_t)arr);
-    // Only an array the counts know holds a count of a counted text in
-    // its cells; a cell of any other may share it with one that does.
-    if (e && e->kind == JD_TAG_ARR ? trc_cell_let_go(s) : trc_find((uintptr_t)s) != nullptr) return;
+    RcEntry* e = g_rc.cap ? rc_find((uintptr_t)arr) : nullptr;
+    // An array the counts know holds a count of every counted text in its
+    // cells. A cell of any other holds the one its own write entered, which
+    // the entry says by naming the array; a text it merely points at may be
+    // shared with a holder that counts it and stays.
+    if (g_trc.live) {
+        if (RcEntry* t = trc_find((uintptr_t)s)) {
+            if (e && e->kind == JD_TAG_ARR) {
+                trc_release_later(s);
+            } else if (t->owner == (uintptr_t)arr) {
+                t->owner = 0;
+                g_trc_outside_gone++;
+                trc_release_later(s);
+            }
+            return;
+        }
+    }
     if (!e || e->kind != JD_TAG_ARR || !e->owns_cells) return;
     if (!rc_guest_may_free(e->gen)) {
         g_rc.str_later.push_back((char*)s);

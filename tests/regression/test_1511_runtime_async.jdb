@@ -1,0 +1,145 @@
+' A text written into an array cell inside an ASYNC FUNC, on the thread of
+' its task: into an array the task is handed as a VARIANT, and into a local
+' array of the task. A program with an ASYNC FUNC counts no container, so
+' the compiled task frees no cell text. Checked: a cell of the handed array
+' reads its text after the variable or TYPE field it came from holds
+' another one, and how much the same loop grows the heap with and without
+' the write. Open, and checked only with T1511_OPEN: the write into a
+' handed array copies the text and the copy stays, and a cell of a local
+' array of the task keeps the pointer of a TYPE field's text. Kept apart from
+' test_1511_runtime_matrix.jdb, whose rows need the counts an ASYNC FUNC
+' anywhere in the program turns off.
+' T1511_PASSES sets the passes, T1511_REPORT prints the growth of each run.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+DIM passes AS INTEGER = 4000
+IF GETENV$("T1511_PASSES") <> "" THEN passes = CLNG(VAL(GETENV$("T1511_PASSES")))
+DIM bound AS INTEGER = 262144
+DIM bound_open AS BOOLEAN = GETENV$("T1511_OPEN") <> ""
+DIM report AS BOOLEAN = GETENV$("T1511_REPORT") <> ""
+DIM big AS STRING = REPEAT$("abcdefgh", 16)
+DIM cells AS ARRAY = ["", ""]
+DIM mains AS ARRAY = ["", ""]
+DIM got AS STRING = ""
+DIM wrong AS INTEGER = 0
+
+TYPE Holder
+    label AS STRING
+ENDTYPE
+
+ASYNC FUNC HandedCells(a AS VARIANT, n AS INTEGER, writes AS BOOLEAN) AS STRING
+    DIM t AS STRING = ""
+    DIM j AS INTEGER
+    FOR j = 1 TO n
+        t = big + STR$(j)
+        IF writes THEN a[j MOD 2] = t
+    NEXT j
+    RETURN t
+ENDFUNC
+
+ASYNC FUNC LocalCells(n AS INTEGER, writes AS BOOLEAN) AS STRING
+    DIM mine AS ARRAY = ["", ""]
+    DIM t AS STRING = ""
+    DIM j AS INTEGER
+    FOR j = 1 TO n
+        t = big + STR$(j)
+        IF writes THEN mine[j MOD 2] = t
+    NEXT j
+    IF writes THEN RETURN mine[n MOD 2]
+    RETURN t
+ENDFUNC
+
+' Counts the passes in which a cell does not read the text written into it
+' once the variable and the field it came from hold a later text: in the
+' handed array, or with locals set in the task's own array.
+ASYNC FUNC SourcesMoveOn(a AS VARIANT, n AS INTEGER, locals AS BOOLEAN) AS INTEGER
+    DIM mine AS ARRAY = ["", ""]
+    DIM h AS Holder
+    DIM t AS STRING = ""
+    DIM j AS INTEGER
+    DIM bad AS INTEGER = 0
+    FOR j = 1 TO n
+        t = big + "v" + STR$(j)
+        h.label = big + "h" + STR$(j)
+        a[0] = t
+        a[1] = h.label
+        mine[0] = t
+        mine[1] = h.label
+        t = big + "w" + STR$(j)
+        h.label = big + "i" + STR$(j)
+        t = big + "x" + STR$(j)
+        h.label = big + "k" + STR$(j)
+        IF locals THEN
+            IF mine[0] <> big + "v" + STR$(j) ORELSE mine[1] <> big + "h" + STR$(j) THEN bad = bad + 1
+        ELSE
+            IF a[0] <> big + "v" + STR$(j) ORELSE a[1] <> big + "h" + STR$(j) THEN bad = bad + 1
+        ENDIF
+    NEXT j
+    RETURN bad
+ENDFUNC
+
+FUNC GrownHanded(writes AS BOOLEAN) AS INTEGER
+    DIM h0 AS INTEGER = SYS.HEAP()
+    got = AWAIT HandedCells(cells, passes, writes)
+    RETURN SYS.HEAP() - h0
+ENDFUNC
+
+FUNC GrownLocal(writes AS BOOLEAN) AS INTEGER
+    DIM h0 AS INTEGER = SYS.HEAP()
+    got = AWAIT LocalCells(passes, writes)
+    RETURN SYS.HEAP() - h0
+ENDFUNC
+
+' The main thread of the same program writes cells of its own array.
+FUNC GrownMain() AS INTEGER
+    DIM h0 AS INTEGER = SYS.HEAP()
+    DIM j AS INTEGER
+    FOR j = 1 TO passes
+        mains[j MOD 2] = big + STR$(j)
+    NEXT j
+    RETURN SYS.HEAP() - h0
+ENDFUNC
+
+' The main thread writes first, so the counts are its own and each task
+' runs on a thread they do not belong to.
+DIM on_main AS INTEGER = GrownMain()
+on_main = GrownMain()
+IF report THEN PRINT "ROW 0 a cell written on the main thread of the program: "; on_main; " B over "; passes; " passes"
+Check(mains[passes MOD 2] = big + STR$(passes), "a cell written on the main thread: the holder reads its text")
+
+DIM plain AS INTEGER = GrownHanded(FALSE)
+plain = GrownHanded(FALSE)
+DIM written AS INTEGER = GrownHanded(TRUE)
+IF report THEN PRINT "ROW 1 a cell of a handed array written in a task: "; written; " B against "; plain; " B without the write, over "; passes; " passes"
+Check(got = big + STR$(passes) ANDALSO cells[passes MOD 2] = big + STR$(passes), "a cell of a handed array written in a task: the holder reads its text")
+IF bound_open THEN Check(written - plain < bound, "a cell of a handed array written in a task: the write adds no copy")
+
+plain = GrownLocal(FALSE)
+plain = GrownLocal(FALSE)
+written = GrownLocal(TRUE)
+IF report THEN PRINT "ROW 2 a cell of a local array written in a task: "; written; " B against "; plain; " B without the write, over "; passes; " passes"
+Check(got = big + STR$(passes), "a cell of a local array written in a task: the holder reads its text")
+Check(written - plain < bound, "a cell of a local array written in a task: the write adds no copy")
+
+wrong = AWAIT SourcesMoveOn(cells, passes, FALSE)
+IF report THEN PRINT "ROW 3 cells of a handed array read after their sources moved on: "; wrong; " wrong of "; passes
+Check(wrong = 0, "a cell of a handed array written in a task reads its text after the variable and the field hold a later one")
+
+wrong = AWAIT SourcesMoveOn(cells, passes, TRUE)
+IF report THEN PRINT "ROW 4 cells of a local array read after their sources moved on: "; wrong; " wrong of "; passes
+IF bound_open THEN Check(wrong = 0, "a cell of a local array written in a task reads its text after the variable and the field hold a later one")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
