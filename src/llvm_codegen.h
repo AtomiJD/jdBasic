@@ -646,6 +646,10 @@ private:
         LLVMValueRef val;
         int tag;  // JdTag (see jdb_tags.h)
         LLVMValueRef runtime_tag = nullptr;  // i32 runtime type when tag == JD_TAG_RUNTIME
+        // The expression is typed AS a user type: the pointer is a TYPE
+        // instance, and a cell, a map field or a runtime-tagged slot that
+        // takes it is tagged JD_TAG_OBJ.
+        bool instance = false;
         // Set only for a string this expression has just allocated through a
         // runtime call, with no other holder: it may be handed to a slot that
         // takes ownership, or dropped once consumed. Default false, because a
@@ -806,6 +810,19 @@ private:
     std::unordered_set<std::string> current_date_params;
     // Locals of that function declared AS a user type.
     std::unordered_set<std::string> current_udt_locals;
+    // Names declared as `DIM name[n] AS <user type>`: the variable is the
+    // array, its cells are the instances. Globals, and the locals of the
+    // function being compiled.
+    std::unordered_set<std::string> udt_array_globals;
+    std::unordered_set<std::string> current_udt_array_locals;
+    // TYPE methods declared AS a user type, by their TYPE.METHOD name.
+    std::unordered_set<std::string> udt_answering_methods;
+    // The answer of a call of the method `full_name`: an instance when the
+    // method is declared AS a user type.
+    TypedValue method_answer(TypedValue r, const std::string& full_name);
+    // A FUNC declared AS a user type, the constructor a TYPE declares, or a
+    // method declared AS a user type: its answer is an instance.
+    bool func_answers_instance(const std::string& name);
     // The same for top-level variables, over the whole program: a SUB body
     // may assign a global long after the main body has read it statically.
     std::unordered_set<std::string> runtime_later_globals;
@@ -1204,6 +1221,19 @@ private:
     LLVMValueRef runtime_to_int(const TypedValue& tv);
     // Static user type of an expression, empty when unknown.
     std::string expr_udt_type(const Expr& e);
+    // Whether the program types the expression AS a user type, so its value
+    // is a TYPE instance.
+    bool expr_is_instance(const Expr& e);
+    const Expr* m_instance_mark = nullptr;
+    // The tag a value takes into a cell, a map field or a runtime-tagged
+    // slot: JD_TAG_OBJ for an instance, any other value its static tag.
+    static int stored_tag(const TypedValue& v) {
+        return v.instance && (v.tag == JD_TAG_ARR || v.tag == JD_TAG_NATIVE_MAP) ? JD_TAG_OBJ : v.tag;
+    }
+    static TypedValue as_instance(TypedValue v) { v.instance = true; return v; }
+    LLVMValueRef stored_tag_const(const TypedValue& v) {
+        return LLVMConstInt(i32_type, (unsigned long long)stored_tag(v), 0);
+    }
     // The declared member a member read names (b.meta, x.inn.m, cells[i].k),
     // null when the owner's user type is not known at compile time.
     const UDTField* member_udt_field(const Expr& e);

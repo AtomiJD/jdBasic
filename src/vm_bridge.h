@@ -213,6 +213,14 @@ JDRT_API void jdrt_set_output_flush_hook(void (*flush)(void));
 JDRT_API void jdrt_set_output_write_hook(void (*write)(const char* text, size_t len));
 JDRT_API void jdrt_set_host_capture(int depth);
 
+// A compiled program hands over the function that walks a TYPE instance of
+// its own: it calls sink once for __TYPE__ and once per member, each with the
+// name and the value as bits and tag. The bridge copies an instance that
+// crosses to the VM into an object that way.
+typedef void (*JdrtMemberSink)(void* ctx, const char* key, int64_t bits, int32_t tag);
+typedef void (*JdrtInstanceWalk)(const void* obj, JdrtMemberSink sink, void* ctx);
+JDRT_API void jdrt_set_instance_walk(JdrtInstanceWalk walk);
+
 // Get last error message (NULL if no error)
 JDRT_API const char* jdrt_last_error(JdRT rt);
 

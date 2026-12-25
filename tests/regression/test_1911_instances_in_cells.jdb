@@ -1,0 +1,1580 @@
+' A TYPE instance in an array cell or a map field is one value: a builtin
+' that copies rows hands the same instance on, a write through any holder is
+' seen by every other, and the cell says OBJECT. Rows: how the instance gets
+' into the cell. Columns: what is done with the array.
+' A second axis takes every way a program gets an instance through every
+' store form.
+'
+' T1911_PASSES=<n>  passes of the heap rows (4000)
+' T1911_OPEN=1      also run the checks of the forms that are still open
+OPTION "EXPLICIT"
+IMPORT TEST_1911_MOD
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM passes AS INTEGER = 4000
+IF GETENV$("T1911_PASSES") <> "" THEN passes = CLNG(VAL(GETENV$("T1911_PASSES")))
+DIM open_rows AS BOOLEAN = GETENV$("T1911_OPEN") <> ""
+DIM bound AS INTEGER = 262144
+DIM disposed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+TYPE Pt
+    X AS INTEGER
+    Label AS STRING
+    Items AS ARRAY
+    FUNC Twice() AS INTEGER
+        RETURN THIS.X * 2
+    ENDFUNC
+    SUB Bump(n AS INTEGER)
+        THIS.X = THIS.X + n
+    ENDSUB
+ENDTYPE
+
+TYPE Res
+    Id AS INTEGER
+    Note AS STRING
+    SUB INIT()
+        THIS.Id = 7
+        THIS.Note = "made"
+    ENDSUB
+    SUB DISPOSE()
+        disposed = disposed + 1
+    ENDSUB
+ENDTYPE
+
+FUNC MakePt(x AS INTEGER) AS Pt
+    DIM p AS Pt
+    p.X = x
+    p.Label = "p" + STR$(x)
+    p.Items = [x, x + 1]
+    RETURN p
+ENDFUNC
+
+DIM a AS Pt
+DIM b AS Pt
+DIM c AS Pt
+
+' The three instances every row starts from: X is 1, 2, 3.
+SUB Fresh()
+    a.X = 1
+    a.Label = "p1"
+    a.Items = [1, 2]
+    b.X = 2
+    b.Label = "p2"
+    b.Items = [2, 3]
+    c.X = 3
+    c.Label = "p3"
+    c.Items = [3, 4]
+ENDSUB
+
+' ---- how the instance gets into the cell --------------------------------
+
+FUNC ByLiteral() AS ARRAY
+    RETURN [a, b, c]
+ENDFUNC
+
+FUNC ByCellStore() AS ARRAY
+    DIM r AS ARRAY = [0, 0, 0]
+    r[0] = a
+    r[1] = b
+    r[2] = c
+    RETURN r
+ENDFUNC
+
+FUNC ByPush() AS ARRAY
+    DIM r AS ARRAY = []
+    PUSH r, a
+    PUSH r, b
+    PUSH r, c
+    RETURN r
+ENDFUNC
+
+FUNC ByAppend() AS ARRAY
+    DIM r AS ARRAY = []
+    r = APPEND(r, a)
+    r = APPEND(r, b)
+    r = APPEND(r, c)
+    RETURN r
+ENDFUNC
+
+FUNC ByFuncResult() AS ARRAY
+    DIM r AS ARRAY = [MakePt(1), MakePt(2)]
+    r = APPEND(r, MakePt(3))
+    RETURN r
+ENDFUNC
+
+FUNC ByFuncStore() AS ARRAY
+    DIM r AS ARRAY = [0, 0, 0]
+    DIM i AS INTEGER
+    FOR i = 0 TO 2
+        r[i] = MakePt(i + 1)
+    NEXT i
+    RETURN r
+ENDFUNC
+
+FUNC ByMapValue() AS ARRAY
+    DIM m AS MAP = {}
+    m{"a"} = a
+    m{"b"} = b
+    m{"c"} = c
+    RETURN [m{"a"}, m{"b"}, m{"c"}]
+ENDFUNC
+
+FUNC ByMapLiteral() AS ARRAY
+    DIM m AS MAP = {"a": a, "b": b, "c": c}
+    DIM r AS ARRAY = []
+    PUSH r, m{"a"}
+    PUSH r, m{"b"}
+    PUSH r, m{"c"}
+    RETURN r
+ENDFUNC
+
+FUNC ByNested() AS ARRAY
+    DIM n AS ARRAY = [[a, b, c], [c]]
+    RETURN n[0]
+ENDFUNC
+
+FUNC ByVariant() AS ARRAY
+    DIM v AS VARIANT = a
+    DIM w AS VARIANT = b
+    DIM r AS ARRAY = [0, 0]
+    r[0] = v
+    r[1] = w
+    v = c
+    PUSH r, v
+    RETURN r
+ENDFUNC
+
+FUNC BoxParam(p AS Pt, q AS Pt, r AS Pt) AS ARRAY
+    DIM out AS ARRAY = [p, q]
+    PUSH out, r
+    RETURN out
+ENDFUNC
+
+FUNC ByParam() AS ARRAY
+    RETURN BoxParam(a, b, c)
+ENDFUNC
+
+FUNC ByCellOfCell() AS ARRAY
+    DIM first AS ARRAY = [a, b, c]
+    DIM r AS ARRAY = [first[0], first[1]]
+    r = APPEND(r, first[2])
+    RETURN r
+ENDFUNC
+
+FUNC ByTypedLocal() AS ARRAY
+    DIM first AS ARRAY = [a, b, c]
+    DIM p AS Pt = first[0]
+    DIM q AS Pt = first[1]
+    DIM r AS Pt = first[2]
+    RETURN [p, q, r]
+ENDFUNC
+
+' ---- what is done with the array ----------------------------------------
+
+FUNC Total(xs AS ARRAY) AS INTEGER
+    DIM t AS INTEGER = 0
+    FOR EACH e IN xs
+        t = t + e.X
+    NEXT
+    RETURN t
+ENDFUNC
+
+FUNC KindOf(v AS VARIANT) AS STRING
+    RETURN TYPEOF(v)
+ENDFUNC
+
+FUNC FieldOf(v AS VARIANT) AS INTEGER
+    RETURN v.X
+ENDFUNC
+
+FUNC XOf(p AS Pt) AS INTEGER
+    RETURN p.X
+ENDFUNC
+
+' The X of every cell, joined: "1,2,3" for the cells in order.
+FUNC Xs(xs AS ARRAY) AS STRING
+    DIM s AS STRING = ""
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(xs) - 1
+        IF i > 0 THEN s = s + ","
+        IF TYPEOF(xs[i]) = "OBJECT" THEN
+            s = s + STR$(xs[i].X)
+        ELSE
+            s = s + "?"
+        ENDIF
+    NEXT i
+    RETURN s
+ENDFUNC
+
+' Every check of one source array. The array holds the instances with X = 1,
+' 2, 3; shared says whether the cells are the globals a, b, c.
+SUB Columns(src AS ARRAY, row AS STRING, shared AS BOOLEAN)
+    Check(LEN(src) = 3 ANDALSO Xs(src) = "1,2,3", row + ": the cells hold the three instances")
+    Check(TYPEOF(src[0]) = "OBJECT" ANDALSO TYPEOF(src[2]) = "OBJECT", row + ": TYPEOF of a cell is OBJECT")
+    Check(TYPEOF(src) = "ARRAY", row + ": TYPEOF of the array is ARRAY")
+    Check(src[1].X = 2 ANDALSO src[1].Label = "p2", row + ": a member read through a cell")
+    Check(LEN(src[2].Items) = 2 ANDALSO src[2].Items[1] = 4, row + ": an array member read through a cell")
+    Check(src[1].Twice() = 4, row + ": a method called on a cell")
+    Check(Total(src) = 6, row + ": FOR EACH over the array in a FUNC AS ARRAY")
+    Check(KindOf(src[0]) = "OBJECT" ANDALSO KindOf(src) = "ARRAY", row + ": a cell and the array passed AS VARIANT")
+    Check(FieldOf(src[2]) = 3, row + ": a member of a cell passed AS VARIANT")
+    Check(XOf(src[1]) = 2, row + ": a cell passed AS its TYPE")
+    DIM held AS Pt = src[1]
+    Check(held.X = 2 ANDALSO held.Label = "p2", row + ": a cell stored into a typed variable")
+    Check(src[0] = src[0], row + ": a cell equals itself")
+    Check(NOT (src[0] = src[1]), row + ": two instances are not equal")
+    Check(src[0] <> src[1], row + ": two instances differ")
+    DIM shown AS STRING = JOIN(STR$(src), ";")
+    Check(INSTR(shown, "PT") >= 0 ANDALSO INSTR(shown, "p3") >= 0 ANDALSO LEFT$(shown, 1) = "{", row + ": STR$ of the array, joined")
+    DIM cell_text AS STRING = STR$(src[0])
+    Check(LEFT$(cell_text, 1) = "{" ANDALSO INSTR(cell_text, "p1") >= 0, row + ": STR$ of a cell")
+    DIM js AS STRING = JSON.STRINGIFY$(src)
+    Check(INSTR(js, "PT") >= 0 ANDALSO INSTR(js, "p2") >= 0 ANDALSO LEFT$(js, 2) = "[{", row + ": JSON.STRINGIFY$ of the array")
+
+    DIM rv AS ARRAY = REVERSE(src)
+    Check(LEN(rv) = 3 ANDALSO Xs(rv) = "3,2,1", row + ": REVERSE")
+    DIM tk AS ARRAY = TAKE(2, src)
+    Check(LEN(tk) = 2 ANDALSO Xs(tk) = "1,2", row + ": TAKE")
+    DIM tl AS ARRAY = TAKE(-1, src)
+    Check(LEN(tl) = 1 ANDALSO Xs(tl) = "3", row + ": TAKE from the end")
+    DIM dr AS ARRAY = DROP(1, src)
+    Check(LEN(dr) = 2 ANDALSO Xs(dr) = "2,3", row + ": DROP")
+    DIM ro AS ARRAY = ROTATE(src, 1)
+    Check(LEN(ro) = 3 ANDALSO Xs(ro) = "2,3,1", row + ": ROTATE")
+    DIM sh AS ARRAY = SHIFT(src, 1)
+    Check(LEN(sh) = 3 ANDALSO Xs(sh) = "?,1,2" ANDALSO sh[0] = 0, row + ": SHIFT")
+    DIM so AS ARRAY = SORT(src)
+    Check(LEN(so) = 3 ANDALSO TYPEOF(so[0]) = "OBJECT" ANDALSO Total(so) = 6, row + ": SORT")
+    DIM twice AS ARRAY = [src[0], src[1], src[0]]
+    DIM un AS ARRAY = UNIQUE(twice)
+    Check(LEN(un) = 2 ANDALSO Xs(un) = "1,2", row + ": UNIQUE")
+    DIM df AS ARRAY = DIFF(src, [src[1]])
+    Check(LEN(df) = 2 ANDALSO Xs(df) = "1,3", row + ": DIFF")
+    DIM fl AS ARRAY = FILTER(LAMBDA p -> p.X > 1, src)
+    Check(LEN(fl) = 2 ANDALSO Xs(fl) = "2,3", row + ": FILTER")
+    DIM sl AS ARRAY = SELECT(LAMBDA p -> p.X * 10, src)
+    Check(LEN(sl) = 3 ANDALSO sl[0] = 10 ANDALSO sl[2] = 30, row + ": SELECT of a member")
+    DIM same AS ARRAY = SELECT(LAMBDA p -> p, src)
+    Check(LEN(same) = 3 ANDALSO Xs(same) = "1,2,3", row + ": SELECT of the instance")
+    DIM ap AS ARRAY = APPEND(src, src[0])
+    Check(LEN(ap) = 4 ANDALSO Xs(ap) = "1,2,3,1", row + ": APPEND of a cell")
+    DIM grid AS ARRAY = [src, REVERSE(src)]
+    DIM gr AS ARRAY = REVERSE(grid)
+    Check(LEN(gr) = 2 ANDALSO Xs(gr[0]) = "3,2,1" ANDALSO Xs(gr[1]) = "1,2,3", row + ": REVERSE of a matrix of instances")
+    DIM cut AS ARRAY = SLICE(grid, 0, 1)
+    Check(LEN(cut) = 3 ANDALSO Xs(cut) = "3,2,1", row + ": SLICE of a matrix of instances")
+    DIM gt AS ARRAY = TAKE(1, grid)
+    Check(LEN(gt) = 1 ANDALSO Xs(gt[0]) = "1,2,3", row + ": TAKE of a matrix of instances")
+
+    ' The source instance is written: every copy holds the same instance.
+    src[0].X = 50
+    Check(Xs(rv) = "3,2,50", row + ": REVERSE holds the instance of the source")
+    Check(Xs(tk) = "50,2", row + ": TAKE holds the instance of the source")
+    Check(Xs(ro) = "2,3,50", row + ": ROTATE holds the instance of the source")
+    Check(Xs(sh) = "?,50,2", row + ": SHIFT holds the instance of the source")
+    Check(Total(so) = 55, row + ": SORT holds the instance of the source")
+    Check(Xs(un) = "50,2", row + ": UNIQUE holds the instance of the source")
+    Check(Xs(df) = "50,3", row + ": DIFF holds the instance of the source")
+    Check(Xs(same) = "50,2,3", row + ": SELECT holds the instance of the source")
+    Check(Xs(ap) = "50,2,3,50", row + ": APPEND holds the instance of the source")
+    Check(Xs(gr[1]) = "50,2,3" ANDALSO Xs(gr[0]) = "3,2,50", row + ": REVERSE of a matrix holds the instances")
+    Check(Xs(cut) = "3,2,50", row + ": SLICE of a matrix holds the instances")
+    Check(Xs(gt[0]) = "50,2,3", row + ": TAKE of a matrix holds the instances")
+    Check(held.X = 2, row + ": the typed variable still holds the second instance")
+    IF shared THEN Check(a.X = 50, row + ": the write through the cell reaches the variable")
+    ' A write through a copy reaches the source.
+    dr[0].X = 60
+    Check(src[1].X = 60 ANDALSO held.X = 60, row + ": a write through DROP reaches the source")
+    fl[1].Label = "changed"
+    Check(src[2].Label = "changed", row + ": a text written through FILTER reaches the source")
+    rv[0].Bump(5)
+    Check(src[2].X = 8, row + ": a method through REVERSE changes the source instance")
+    src[2].Items = [9, 9, 9]
+    Check(LEN(rv[0].Items) = 3, row + ": an array member written through the source is read through REVERSE")
+ENDSUB
+
+' The row again and again: what the builtins made goes when the pass ends.
+SUB HeapRow(row AS STRING)
+    DIM i AS INTEGER
+    DIM ok AS BOOLEAN = TRUE
+    DIM src AS ARRAY = [a, b, c]
+    DIM heap0 AS INTEGER = 0
+    FOR i = 1 TO passes
+        IF i = 200 THEN heap0 = SYS.HEAP()
+        DIM rv AS ARRAY = REVERSE(src)
+        DIM tk AS ARRAY = TAKE(2, rv)
+        DIM dr AS ARRAY = DROP(1, src)
+        DIM ro AS ARRAY = ROTATE(src, 1)
+        DIM un AS ARRAY = UNIQUE(src)
+        DIM so AS ARRAY = SORT(src)
+        DIM fl AS ARRAY = FILTER(LAMBDA p -> p.X > 1, src)
+        IF LEN(rv) + LEN(tk) + LEN(dr) + LEN(ro) + LEN(un) + LEN(so) + LEN(fl) <> 18 THEN ok = FALSE
+        IF rv[0].X <> 3 ORELSE tk[1].X <> 2 THEN ok = FALSE
+    NEXT i
+    DIM grown AS INTEGER = SYS.HEAP() - heap0
+    Check(ok, row + ": every pass reads the instances")
+    ' Freed memory stays held under JDB_RC_POISON, so the bound does not count there.
+    DIM poisoned AS BOOLEAN = GETENV$("JDB_RC_POISON") <> ""
+    IF grown >= bound ANDALSO NOT poisoned THEN PRINT "heap grew by "; grown; " B over "; passes; " passes"
+    Check(poisoned ORELSE grown < bound, row + ": the heap stays flat")
+ENDSUB
+
+' ---- the rows -------------------------------------------------------------
+
+Fresh()
+Columns(ByLiteral(), "literal [a, b, c]", TRUE)
+Fresh()
+Columns(ByCellStore(), "cell store r[i] = a", TRUE)
+Fresh()
+Columns(ByPush(), "PUSH", TRUE)
+Fresh()
+Columns(ByAppend(), "APPEND", TRUE)
+Fresh()
+Columns(ByFuncResult(), "FUNC result in a literal and in APPEND", FALSE)
+Fresh()
+Columns(ByFuncStore(), "FUNC result stored into a cell", FALSE)
+Fresh()
+Columns(ByMapValue(), "map value read into a literal", TRUE)
+Fresh()
+Columns(ByMapLiteral(), "map literal value pushed", TRUE)
+Fresh()
+Columns(ByNested(), "row of a nested array", TRUE)
+Fresh()
+Columns(ByVariant(), "through a VARIANT variable", TRUE)
+Fresh()
+Columns(ByParam(), "parameter AS the TYPE", TRUE)
+Fresh()
+Columns(ByCellOfCell(), "cell read into a literal and APPEND", TRUE)
+Fresh()
+Columns(ByTypedLocal(), "typed locals in a literal", TRUE)
+
+' An array of instances from DIM: the cells are instances of their own.
+SUB DimRow()
+    DIM ps[3] AS Pt
+    DIM i AS INTEGER
+    FOR i = 0 TO 2
+        ps[i].X = i + 1
+        ps[i].Label = "p" + STR$(i + 1)
+        ps[i].Items = [i + 1, i + 2]
+    NEXT i
+    Columns(ps, "DIM ps[3] AS Pt", FALSE)
+    Check(ISARR(ps) ANDALSO NOT ISMAP(ps) ANDALSO TYPEOF(ps) = "ARRAY", "DIM ps[3] AS Pt: the array itself is an array")
+    DIM boxed AS ARRAY = [ps]
+    PUSH boxed, ps
+    Check(TYPEOF(boxed[0]) = "ARRAY" ANDALSO TYPEOF(boxed[1]) = "ARRAY", "DIM ps[3] AS Pt: the array in a cell is an array")
+    DIM turned AS ARRAY = REVERSE(boxed)
+    Check(LEN(turned[0]) = 3 ANDALSO TYPEOF(turned[1][2]) = "OBJECT", "DIM ps[3] AS Pt: a row copy of the array in a cell")
+    DIM as_variant AS VARIANT = ps
+    Check(TYPEOF(as_variant) = "ARRAY" ANDALSO LEN(as_variant) = 3, "DIM ps[3] AS Pt: the array in a VARIANT is an array")
+ENDSUB
+DimRow()
+
+' A row copy of a local DIM array handed out of the FUNC that made it.
+FUNC ByRowCopyOfLocal() AS ARRAY
+    DIM ps[3] AS Pt
+    DIM i AS INTEGER
+    FOR i = 0 TO 2
+        ps[i].X = 3 - i
+        ps[i].Label = "p" + STR$(3 - i)
+        ps[i].Items = [3 - i, 4 - i]
+    NEXT i
+    RETURN REVERSE(ps)
+ENDFUNC
+Columns(ByRowCopyOfLocal(), "REVERSE of a local DIM array as a FUNC result", FALSE)
+
+' One local instance in a literal handed out of the FUNC that made it.
+FUNC ByLocalInstances() AS ARRAY
+    DIM p AS Pt
+    DIM q AS Pt
+    DIM r AS Pt
+    p.X = 1 : p.Label = "p1" : p.Items = [1, 2]
+    q.X = 2 : q.Label = "p2" : q.Items = [2, 3]
+    r.X = 3 : r.Label = "p3" : r.Items = [3, 4]
+    RETURN [p, q, r]
+ENDFUNC
+Columns(ByLocalInstances(), "local instances in a literal as a FUNC result", FALSE)
+
+' An array of instances from DIM at the main level.
+DIM main_ps[3] AS Pt
+DIM mi AS INTEGER
+FOR mi = 0 TO 2
+    main_ps[mi].X = mi + 1
+    main_ps[mi].Label = "p" + STR$(mi + 1)
+    main_ps[mi].Items = [mi + 1, mi + 2]
+NEXT mi
+Columns(main_ps, "DIM at the main level", FALSE)
+Check(ISARR(main_ps) ANDALSO NOT ISMAP(main_ps), "DIM at the main level: the array itself is an array")
+DIM main_boxed AS ARRAY = [main_ps]
+PUSH main_boxed, main_ps
+Check(LEN(REVERSE(main_boxed)[1]) = 3 ANDALSO LEN(main_boxed[0]) = 3, "DIM at the main level: a row copy of the array in a cell")
+' Open: TYPEOF of the main-level array and of the cell that holds it.
+IF open_rows THEN
+    Check(TYPEOF(main_ps) = "ARRAY", "open: DIM at the main level: TYPEOF of the array is ARRAY")
+    Check(TYPEOF(main_boxed[0]) = "ARRAY", "open: DIM at the main level: TYPEOF of the array in a cell is ARRAY")
+ENDIF
+FUNC MainArrayKind() AS STRING
+    DIM held AS ARRAY = [main_ps]
+    RETURN TYPEOF(held[0]) + " " + TYPEOF(main_ps[0])
+ENDFUNC
+Check(MainArrayKind() = "ARRAY OBJECT", "DIM at the main level: the array seen from a FUNC is an array")
+
+' A map field holds the instance itself.
+SUB MapRow()
+    Fresh()
+    DIM m AS MAP = {}
+    m{"k"} = a
+    m{"list"} = [a, b]
+    Check(TYPEOF(m{"k"}) = "OBJECT", "map field: TYPEOF is OBJECT")
+    Check(m{"k"}.X = 1, "map field: a member read")
+    a.X = 50
+    Check(m{"k"}.X = 50, "map field: the field is the instance")
+    DIM q AS Pt = m{"k"}
+    q.X = 51
+    Check(a.X = 51, "map field: a typed variable from the field is the instance")
+    DIM inner AS ARRAY = m{"list"}
+    Check(LEN(inner) = 2 ANDALSO Xs(inner) = "51,2", "map field: an array of instances in a field")
+    DIM rv AS ARRAY = REVERSE(inner)
+    Check(Xs(rv) = "2,51", "map field: REVERSE of an array read from a field")
+    DIM shown AS STRING = STR$(m)
+    Check(INSTR(shown, "PT") >= 0 ANDALSO INSTR(shown, "p1") >= 0, "map field: STR$ of the map")
+    DIM js AS STRING = JSON.STRINGIFY$(m)
+    Check(INSTR(js, "PT") >= 0 ANDALSO INSTR(js, "p2") >= 0, "map field: JSON.STRINGIFY$ of the map")
+    DIM vals AS ARRAY = MAP.VALUES({"x": a, "y": b})
+    Check(LEN(vals) = 2 ANDALSO TYPEOF(vals[0]) = "OBJECT", "map field: MAP.VALUES hands out the instances")
+    DIM wrap_map AS MAP = {}
+    wrap_map{"in"} = m
+    Check(wrap_map{"in"}{"k"}.X = 51 ANDALSO wrap_map{"in"}{"k"}.Label = "p1", "map field: a member read through a map in a map")
+    Check(TYPEOF(wrap_map{"in"}{"k"}) = "OBJECT", "map field: TYPEOF through a map in a map")
+ENDSUB
+MapRow()
+
+' An instance with INIT and DISPOSE in cells: the copies do not make or end
+' instances.
+SUB ResRow()
+    DIM r1 AS Res
+    DIM r2 AS Res
+    r2.Id = 8
+    DIM before AS INTEGER = disposed
+    DIM rs AS ARRAY = [r1, r2]
+    DIM rv AS ARRAY = REVERSE(rs)
+    DIM tk AS ARRAY = TAKE(1, rv)
+    Check(LEN(rv) = 2 ANDALSO rv[0].Id = 8 ANDALSO rv[1].Id = 7, "INIT/DISPOSE: REVERSE holds the instances")
+    Check(tk[0].Note = "made", "INIT/DISPOSE: a text member through TAKE")
+    r1.Id = 70
+    Check(rv[1].Id = 70, "INIT/DISPOSE: the copy sees the write")
+    Check(disposed = before, "INIT/DISPOSE: no instance ends while the arrays live")
+ENDSUB
+DIM disposed_before AS INTEGER = disposed
+ResRow()
+Check(disposed = disposed_before + 2, "INIT/DISPOSE: each instance ends once with its owner")
+
+' The arrays are freed, the instances stay with their owners.
+SUB FreedRow()
+    Fresh()
+    DIM i AS INTEGER
+    FOR i = 1 TO 50
+        DIM src AS ARRAY = [a, b, c]
+        DIM rv AS ARRAY = REVERSE(src)
+        DIM tk AS ARRAY = TAKE(2, rv)
+        rv = []
+        src = []
+        tk = []
+    NEXT i
+    Check(a.X = 1 ANDALSO b.Label = "p2" ANDALSO LEN(c.Items) = 2, "arrays freed: the instances are whole")
+ENDSUB
+FreedRow()
+
+Fresh()
+HeapRow("heap: REVERSE, TAKE, DROP, ROTATE, UNIQUE, SORT, FILTER over instances")
+
+' ---- the producer axis ------------------------------------------------------
+' Every way a program gets an instance (rows), stored into a cell by every
+' store form: array literal, cell store, PUSH, APPEND, map value. The cell
+' says OBJECT, reads and prints as the instance, and is then written over
+' with a number, a text and an array. The arrays are locals and go with
+' their SUB.
+TYPE Node
+    X AS INTEGER
+    FUNC Self() AS Node
+        RETURN THIS
+    ENDFUNC
+    FUNC Make(n AS INTEGER) AS Node
+        DIM q AS Node
+        q.X = n
+        RETURN q
+    ENDFUNC
+    FUNC AnyOne(n AS INTEGER) AS VARIANT
+        DIM q AS Node
+        q.X = n
+        RETURN q
+    ENDFUNC
+    FUNC Listed() AS ARRAY
+        RETURN [THIS, 1]
+    ENDFUNC
+    FUNC Twin() AS Node
+        RETURN THIS
+    ENDFUNC
+ENDTYPE
+
+' Twin is a method of both TYPEs: Node answers an instance, Crate a number.
+TYPE Crate
+    Inner AS Node
+    FUNC Twin() AS DOUBLE
+        RETURN 2.5
+    ENDFUNC
+ENDTYPE
+
+FUNC MakeNode(n AS INTEGER) AS Node
+    DIM p AS Node
+    p.X = n
+    RETURN p
+ENDFUNC
+
+FUNC MakeAnyNode(n AS INTEGER) AS VARIANT
+    DIM p AS Node
+    p.X = n
+    RETURN p
+ENDFUNC
+
+FUNC NodeX(p AS Node) AS INTEGER
+    RETURN p.X
+ENDFUNC
+
+FUNC NodePair() AS ARRAY
+    RETURN [MakeNode(31), MakeNode(32)]
+ENDFUNC
+
+DIM gnode AS Node
+gnode.X = 1
+DIM gnode2 AS Node
+gnode2.X = 2
+DIM axis_quiet AS BOOLEAN = FALSE
+
+SUB AxisCheck(ok AS BOOLEAN, label AS STRING)
+    IF NOT axis_quiet ORELSE NOT ok THEN Check(ok, label)
+ENDSUB
+
+FUNC Printed(v AS VARIANT) AS STRING
+    OUTPUT.CAPTURE_BEGIN
+    PRINT v;
+    RETURN OUTPUT.CAPTURE_END$()
+ENDFUNC
+
+' What is written over the instance: a number, a text, an array.
+SUB AxisCells(arr AS ARRAY, want AS INTEGER, how AS INTEGER, row AS STRING)
+    AxisCheck(LEN(arr) = 2 ANDALSO TYPEOF(arr[0]) = "OBJECT", row + ": the cell says OBJECT")
+    AxisCheck(arr[0].X = want, row + ": the member through the cell")
+    DIM shown AS STRING = STR$(arr[0])
+    AxisCheck(LEFT$(shown, 1) = "{" ANDALSO INSTR(shown, CHR$(34) + "X" + CHR$(34) + ": " + STR$(want)) >= 0, row + ": STR$ of the cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT arr[0];
+    DIM seen AS STRING = OUTPUT.CAPTURE_END$()
+    AxisCheck(seen = shown, row + ": PRINT of the cell")
+    AxisCheck(arr[1] = 1, row + ": the cell beside it")
+    IF how = 0 THEN
+        arr[0] = 5
+        AxisCheck(TYPEOF(arr[0]) <> "OBJECT" ANDALSO arr[0] = 5 ANDALSO arr[1] = 1 ANDALSO LEN(arr) = 2, row + ": a number written over the cell")
+        AxisCheck(Printed(arr[0]) = "5", row + ": PRINT of the number")
+    ELSEIF how = 1 THEN
+        arr[0] = "over"
+        AxisCheck(TYPEOF(arr[0]) = "STRING" ANDALSO arr[0] = "over" ANDALSO arr[1] = 1 ANDALSO LEN(arr) = 2, row + ": a text written over the cell")
+        AxisCheck(Printed(arr[0]) = "over", row + ": PRINT of the text")
+    ELSE
+        arr[0] = [7, 8]
+        AxisCheck(TYPEOF(arr[0]) = "ARRAY" ANDALSO LEN(arr[0]) = 2 ANDALSO arr[0][1] = 8 ANDALSO arr[1] = 1 ANDALSO LEN(arr) = 2, row + ": an array written over the cell")
+        AxisCheck(Printed(arr[0]) = "[7, 8]", row + ": PRINT of the array")
+    ENDIF
+ENDSUB
+
+SUB AxisMapField(m AS MAP, want AS INTEGER, how AS INTEGER, row AS STRING)
+    AxisCheck(TYPEOF(m{"k"}) = "OBJECT", row + ": the field says OBJECT")
+    AxisCheck(m{"k"}.X = want, row + ": the member through the field")
+    DIM shown AS STRING = STR$(m{"k"})
+    AxisCheck(LEFT$(shown, 1) = "{" ANDALSO INSTR(shown, CHR$(34) + "X" + CHR$(34) + ": " + STR$(want)) >= 0, row + ": STR$ of the field")
+    AxisCheck(Printed(m{"k"}) = shown, row + ": PRINT of the field")
+    IF how = 0 THEN
+        m{"k"} = 5
+        AxisCheck(TYPEOF(m{"k"}) <> "OBJECT" ANDALSO m{"k"} = 5, row + ": a number written over the field")
+    ELSEIF how = 1 THEN
+        m{"k"} = "over"
+        AxisCheck(TYPEOF(m{"k"}) = "STRING" ANDALSO m{"k"} = "over", row + ": a text written over the field")
+    ELSE
+        m{"k"} = [7, 8]
+        AxisCheck(TYPEOF(m{"k"}) = "ARRAY" ANDALSO LEN(m{"k"}) = 2 ANDALSO m{"k"}[1] = 8, row + ": an array written over the field")
+    ENDIF
+ENDSUB
+
+SUB AxisCtor()
+    DIM how AS INTEGER
+    FOR how = 0 TO 2
+        DIM lit AS ARRAY = [Node(), 1]
+        AxisCells(lit, 0, how, "constructor call, array literal")
+        DIM st AS ARRAY = [0, 1]
+        st[0] = Node()
+        AxisCells(st, 0, how, "constructor call, cell store")
+        DIM pu AS ARRAY = []
+        PUSH pu, Node()
+        PUSH pu, 1
+        AxisCells(pu, 0, how, "constructor call, PUSH")
+        DIM ap AS ARRAY = []
+        ap = APPEND(ap, Node())
+        ap = APPEND(ap, 1)
+        AxisCells(ap, 0, how, "constructor call, APPEND")
+        DIM mp AS MAP = {}
+        mp{"k"} = Node()
+        AxisMapField(mp, 0, how, "constructor call, map value")
+    NEXT how
+ENDSUB
+
+SUB AxisFuncTyped()
+    DIM how AS INTEGER
+    FOR how = 0 TO 2
+        DIM lit AS ARRAY = [MakeNode(4), 1]
+        AxisCells(lit, 4, how, "FUNC AS its TYPE, array literal")
+        DIM st AS ARRAY = [0, 1]
+        st[0] = MakeNode(4)
+        AxisCells(st, 4, how, "FUNC AS its TYPE, cell store")
+        DIM pu AS ARRAY = []
+        PUSH pu, MakeNode(4)
+        PUSH pu, 1
+        AxisCells(pu, 4, how, "FUNC AS its TYPE, PUSH")
+        DIM ap AS ARRAY = []
+        ap = APPEND(ap, MakeNode(4))
+        ap = APPEND(ap, 1)
+        AxisCells(ap, 4, how, "FUNC AS its TYPE, APPEND")
+        DIM mp AS MAP = {}
+        mp{"k"} = MakeNode(4)
+        AxisMapField(mp, 4, how, "FUNC AS its TYPE, map value")
+    NEXT how
+ENDSUB
+
+SUB AxisFuncVariant()
+    DIM how AS INTEGER
+    FOR how = 0 TO 2
+        DIM lit AS ARRAY = [MakeAnyNode(5), 1]
+        AxisCells(lit, 5, how, "FUNC AS VARIANT, array literal")
+        DIM st AS ARRAY = [0, 1]
+        st[0] = MakeAnyNode(5)
+        AxisCells(st, 5, how, "FUNC AS VARIANT, cell store")
+        DIM pu AS ARRAY = []
+        PUSH pu, MakeAnyNode(5)
+        PUSH pu, 1
+        AxisCells(pu, 5, how, "FUNC AS VARIANT, PUSH")
+        DIM ap AS ARRAY = []
+        ap = APPEND(ap, MakeAnyNode(5))
+        ap = APPEND(ap, 1)
+        AxisCells(ap, 5, how, "FUNC AS VARIANT, APPEND")
+        DIM mp AS MAP = {}
+        mp{"k"} = MakeAnyNode(5)
+        AxisMapField(mp, 5, how, "FUNC AS VARIANT, map value")
+    NEXT how
+ENDSUB
+
+SUB AxisLocal()
+    DIM loc AS Node
+    loc.X = 6
+    DIM how AS INTEGER
+    FOR how = 0 TO 2
+        DIM lit AS ARRAY = [loc, 1]
+        AxisCells(lit, 6, how, "typed local, array literal")
+        DIM st AS ARRAY = [0, 1]
+        st[0] = loc
+        AxisCells(st, 6, how, "typed local, cell store")
+        DIM pu AS ARRAY = []
+        PUSH pu, loc
+        PUSH pu, 1
+        AxisCells(pu, 6, how, "typed local, PUSH")
+        DIM ap AS ARRAY = []
+        ap = APPEND(ap, loc)
+        ap = APPEND(ap, 1)
+        AxisCells(ap, 6, how, "typed local, APPEND")
+        DIM mp AS MAP = {}
+        mp{"k"} = loc
+        AxisMapField(mp, 6, how, "typed local, map value")
+    NEXT how
+ENDSUB
+
+SUB AxisGlobal()
+    DIM how AS INTEGER
+    FOR how = 0 TO 2
+        DIM lit AS ARRAY = [gnode, 1]
+        AxisCells(lit, 1, how, "typed global, array literal")
+        DIM st AS ARRAY = [0, 1]
+        st[0] = gnode
+        AxisCells(st, 1, how, "typed global, cell store")
+        DIM pu AS ARRAY = []
+        PUSH pu, gnode
+        PUSH pu, 1
+        AxisCells(pu, 1, how, "typed global, PUSH")
+        DIM ap AS ARRAY = []
+        ap = APPEND(ap, gnode)
+        ap = APPEND(ap, 1)
+        AxisCells(ap, 1, how, "typed global, APPEND")
+        DIM mp AS MAP = {}
+        mp{"k"} = gnode
+        AxisMapField(mp, 1, how, "typed global, map value")
+    NEXT how
+ENDSUB
+
+SUB AxisVariantLocal()
+    DIM anyv AS VARIANT = MakeNode(7)
+    DIM how AS INTEGER
+    FOR how = 0 TO 2
+        DIM lit AS ARRAY = [anyv, 1]
+        AxisCells(lit, 7, how, "VARIANT local, array literal")
+        DIM st AS ARRAY = [0, 1]
+        st[0] = anyv
+        AxisCells(st, 7, how, "VARIANT local, cell store")
+        DIM pu AS ARRAY = []
+        PUSH pu, anyv
+        PUSH pu, 1
+        AxisCells(pu, 7, how, "VARIANT local, PUSH")
+        DIM ap AS ARRAY = []
+        ap = APPEND(ap, anyv)
+        ap = APPEND(ap, 1)
+        AxisCells(ap, 7, how, "VARIANT local, APPEND")
+        DIM mp AS MAP = {}
+        mp{"k"} = anyv
+        AxisMapField(mp, 7, how, "VARIANT local, map value")
+    NEXT how
+ENDSUB
+
+SUB AxisParamTyped(p AS Node)
+    DIM how AS INTEGER
+    FOR how = 0 TO 2
+        DIM lit AS ARRAY = [p, 1]
+        AxisCells(lit, 8, how, "parameter AS its TYPE, array literal")
+        DIM st AS ARRAY = [0, 1]
+        st[0] = p
+        AxisCells(st, 8, how, "parameter AS its TYPE, cell store")
+        DIM pu AS ARRAY = []
+        PUSH pu, p
+        PUSH pu, 1
+        AxisCells(pu, 8, how, "parameter AS its TYPE, PUSH")
+        DIM ap AS ARRAY = []
+        ap = APPEND(ap, p)
+        ap = APPEND(ap, 1)
+        AxisCells(ap, 8, how, "parameter AS its TYPE, APPEND")
+        DIM mp AS MAP = {}
+        mp{"k"} = p
+        AxisMapField(mp, 8, how, "parameter AS its TYPE, map value")
+    NEXT how
+ENDSUB
+
+SUB AxisParamVariant(v AS VARIANT)
+    DIM how AS INTEGER
+    FOR how = 0 TO 2
+        DIM lit AS ARRAY = [v, 1]
+        AxisCells(lit, 8, how, "parameter AS VARIANT, array literal")
+        DIM st AS ARRAY = [0, 1]
+        st[0] = v
+        AxisCells(st, 8, how, "parameter AS VARIANT, cell store")
+        DIM pu AS ARRAY = []
+        PUSH pu, v
+        PUSH pu, 1
+        AxisCells(pu, 8, how, "parameter AS VARIANT, PUSH")
+        DIM ap AS ARRAY = []
+        ap = APPEND(ap, v)
+        ap = APPEND(ap, 1)
+        AxisCells(ap, 8, how, "parameter AS VARIANT, APPEND")
+        DIM mp AS MAP = {}
+        mp{"k"} = v
+        AxisMapField(mp, 8, how, "parameter AS VARIANT, map value")
+    NEXT how
+ENDSUB
+
+SUB AxisMethodThis()
+    DIM loc AS Node
+    loc.X = 6
+    DIM how AS INTEGER
+    FOR how = 0 TO 2
+        DIM lit AS ARRAY = [loc.Self(), 1]
+        AxisCells(lit, 6, how, "method that answers THIS, array literal")
+        DIM st AS ARRAY = [0, 1]
+        st[0] = loc.Self()
+        AxisCells(st, 6, how, "method that answers THIS, cell store")
+        DIM pu AS ARRAY = []
+        PUSH pu, loc.Self()
+        PUSH pu, 1
+        AxisCells(pu, 6, how, "method that answers THIS, PUSH")
+        DIM ap AS ARRAY = []
+        ap = APPEND(ap, loc.Self())
+        ap = APPEND(ap, 1)
+        AxisCells(ap, 6, how, "method that answers THIS, APPEND")
+        DIM mp AS MAP = {}
+        mp{"k"} = loc.Self()
+        AxisMapField(mp, 6, how, "method that answers THIS, map value")
+    NEXT how
+ENDSUB
+
+SUB AxisMethodNew()
+    DIM loc AS Node
+    loc.X = 6
+    DIM how AS INTEGER
+    FOR how = 0 TO 2
+        DIM lit AS ARRAY = [loc.Make(9), 1]
+        AxisCells(lit, 9, how, "method that answers a new instance, array literal")
+        DIM st AS ARRAY = [0, 1]
+        st[0] = loc.Make(9)
+        AxisCells(st, 9, how, "method that answers a new instance, cell store")
+        DIM pu AS ARRAY = []
+        PUSH pu, loc.Make(9)
+        PUSH pu, 1
+        AxisCells(pu, 9, how, "method that answers a new instance, PUSH")
+        DIM ap AS ARRAY = []
+        ap = APPEND(ap, loc.Make(9))
+        ap = APPEND(ap, 1)
+        AxisCells(ap, 9, how, "method that answers a new instance, APPEND")
+        DIM mp AS MAP = {}
+        mp{"k"} = loc.Make(9)
+        AxisMapField(mp, 9, how, "method that answers a new instance, map value")
+    NEXT how
+ENDSUB
+
+SUB AxisMethodTwin()
+    DIM loc AS Node
+    loc.X = 6
+    DIM how AS INTEGER
+    FOR how = 0 TO 2
+        DIM lit AS ARRAY = [loc.Twin(), 1]
+        AxisCells(lit, 6, how, "method AS its TYPE that another TYPE declares AS a number, array literal")
+        DIM st AS ARRAY = [0, 1]
+        st[0] = loc.Twin()
+        AxisCells(st, 6, how, "method AS its TYPE that another TYPE declares AS a number, cell store")
+        DIM pu AS ARRAY = []
+        PUSH pu, loc.Twin()
+        PUSH pu, 1
+        AxisCells(pu, 6, how, "method AS its TYPE that another TYPE declares AS a number, PUSH")
+        DIM ap AS ARRAY = []
+        ap = APPEND(ap, loc.Twin())
+        ap = APPEND(ap, 1)
+        AxisCells(ap, 6, how, "method AS its TYPE that another TYPE declares AS a number, APPEND")
+        DIM mp AS MAP = {}
+        mp{"k"} = loc.Twin()
+        AxisMapField(mp, 6, how, "method AS its TYPE that another TYPE declares AS a number, map value")
+    NEXT how
+ENDSUB
+
+SUB AxisMethodTwinOnCell()
+    DIM held AS ARRAY = [MakeNode(3), 1]
+    DIM how AS INTEGER
+    FOR how = 0 TO 2
+        DIM lit AS ARRAY = [held[0].Twin(), 1]
+        AxisCells(lit, 3, how, "the same method called on a cell, array literal")
+        DIM st AS ARRAY = [0, 1]
+        st[0] = held[0].Twin()
+        AxisCells(st, 3, how, "the same method called on a cell, cell store")
+        DIM pu AS ARRAY = []
+        PUSH pu, held[0].Twin()
+        PUSH pu, 1
+        AxisCells(pu, 3, how, "the same method called on a cell, PUSH")
+        DIM ap AS ARRAY = []
+        ap = APPEND(ap, held[0].Twin())
+        ap = APPEND(ap, 1)
+        AxisCells(ap, 3, how, "the same method called on a cell, APPEND")
+        DIM mp AS MAP = {}
+        mp{"k"} = held[0].Twin()
+        AxisMapField(mp, 3, how, "the same method called on a cell, map value")
+    NEXT how
+ENDSUB
+
+SUB AxisMethodVariant()
+    DIM loc AS Node
+    loc.X = 6
+    DIM how AS INTEGER
+    FOR how = 0 TO 2
+        DIM lit AS ARRAY = [loc.AnyOne(11), 1]
+        AxisCells(lit, 11, how, "method AS VARIANT, array literal")
+        DIM st AS ARRAY = [0, 1]
+        st[0] = loc.AnyOne(11)
+        AxisCells(st, 11, how, "method AS VARIANT, cell store")
+        DIM pu AS ARRAY = []
+        PUSH pu, loc.AnyOne(11)
+        PUSH pu, 1
+        AxisCells(pu, 11, how, "method AS VARIANT, PUSH")
+        DIM ap AS ARRAY = []
+        ap = APPEND(ap, loc.AnyOne(11))
+        ap = APPEND(ap, 1)
+        AxisCells(ap, 11, how, "method AS VARIANT, APPEND")
+        DIM mp AS MAP = {}
+        mp{"k"} = loc.AnyOne(11)
+        AxisMapField(mp, 11, how, "method AS VARIANT, map value")
+    NEXT how
+ENDSUB
+
+SUB AxisMethodOnCell()
+    DIM held AS ARRAY = [MakeNode(3), 1]
+    DIM how AS INTEGER
+    FOR how = 0 TO 2
+        DIM lit AS ARRAY = [held[0].Make(19), 1]
+        AxisCells(lit, 19, how, "method called on a cell, array literal")
+        DIM st AS ARRAY = [0, 1]
+        st[0] = held[0].Make(19)
+        AxisCells(st, 19, how, "method called on a cell, cell store")
+        DIM pu AS ARRAY = []
+        PUSH pu, held[0].Make(19)
+        PUSH pu, 1
+        AxisCells(pu, 19, how, "method called on a cell, PUSH")
+        DIM ap AS ARRAY = []
+        ap = APPEND(ap, held[0].Make(19))
+        ap = APPEND(ap, 1)
+        AxisCells(ap, 19, how, "method called on a cell, APPEND")
+        DIM mp AS MAP = {}
+        mp{"k"} = held[0].Make(19)
+        AxisMapField(mp, 19, how, "method called on a cell, map value")
+    NEXT how
+ENDSUB
+
+SUB AxisField()
+    DIM crate AS Crate
+    crate.Inner.X = 10
+    DIM how AS INTEGER
+    FOR how = 0 TO 2
+        DIM lit AS ARRAY = [crate.Inner, 1]
+        AxisCells(lit, 10, how, "member that holds an instance, array literal")
+        DIM st AS ARRAY = [0, 1]
+        st[0] = crate.Inner
+        AxisCells(st, 10, how, "member that holds an instance, cell store")
+        DIM pu AS ARRAY = []
+        PUSH pu, crate.Inner
+        PUSH pu, 1
+        AxisCells(pu, 10, how, "member that holds an instance, PUSH")
+        DIM ap AS ARRAY = []
+        ap = APPEND(ap, crate.Inner)
+        ap = APPEND(ap, 1)
+        AxisCells(ap, 10, how, "member that holds an instance, APPEND")
+        DIM mp AS MAP = {}
+        mp{"k"} = crate.Inner
+        AxisMapField(mp, 10, how, "member that holds an instance, map value")
+    NEXT how
+ENDSUB
+
+SUB AxisFieldOfCell()
+    DIM crate AS Crate
+    crate.Inner.X = 10
+    DIM crates AS ARRAY = [crate, 1]
+    DIM how AS INTEGER
+    FOR how = 0 TO 2
+        DIM lit AS ARRAY = [crates[0].Inner, 1]
+        AxisCells(lit, 10, how, "member of an instance in a cell, array literal")
+        DIM st AS ARRAY = [0, 1]
+        st[0] = crates[0].Inner
+        AxisCells(st, 10, how, "member of an instance in a cell, cell store")
+        DIM pu AS ARRAY = []
+        PUSH pu, crates[0].Inner
+        PUSH pu, 1
+        AxisCells(pu, 10, how, "member of an instance in a cell, PUSH")
+        DIM ap AS ARRAY = []
+        ap = APPEND(ap, crates[0].Inner)
+        ap = APPEND(ap, 1)
+        AxisCells(ap, 10, how, "member of an instance in a cell, APPEND")
+        DIM mp AS MAP = {}
+        mp{"k"} = crates[0].Inner
+        AxisMapField(mp, 10, how, "member of an instance in a cell, map value")
+    NEXT how
+ENDSUB
+
+SUB AxisDimCell()
+    DIM nodes[3] AS Node
+    nodes[1].X = 12
+    DIM how AS INTEGER
+    FOR how = 0 TO 2
+        DIM lit AS ARRAY = [nodes[1], 1]
+        AxisCells(lit, 12, how, "cell of a DIM array AS its TYPE, array literal")
+        DIM st AS ARRAY = [0, 1]
+        st[0] = nodes[1]
+        AxisCells(st, 12, how, "cell of a DIM array AS its TYPE, cell store")
+        DIM pu AS ARRAY = []
+        PUSH pu, nodes[1]
+        PUSH pu, 1
+        AxisCells(pu, 12, how, "cell of a DIM array AS its TYPE, PUSH")
+        DIM ap AS ARRAY = []
+        ap = APPEND(ap, nodes[1])
+        ap = APPEND(ap, 1)
+        AxisCells(ap, 12, how, "cell of a DIM array AS its TYPE, APPEND")
+        DIM mp AS MAP = {}
+        mp{"k"} = nodes[1]
+        AxisMapField(mp, 12, how, "cell of a DIM array AS its TYPE, map value")
+    NEXT how
+ENDSUB
+
+SUB AxisCell()
+    DIM gen AS ARRAY = [MakeNode(13), 2]
+    DIM how AS INTEGER
+    FOR how = 0 TO 2
+        DIM lit AS ARRAY = [gen[0], 1]
+        AxisCells(lit, 13, how, "cell read, array literal")
+        DIM st AS ARRAY = [0, 1]
+        st[0] = gen[0]
+        AxisCells(st, 13, how, "cell read, cell store")
+        DIM pu AS ARRAY = []
+        PUSH pu, gen[0]
+        PUSH pu, 1
+        AxisCells(pu, 13, how, "cell read, PUSH")
+        DIM ap AS ARRAY = []
+        ap = APPEND(ap, gen[0])
+        ap = APPEND(ap, 1)
+        AxisCells(ap, 13, how, "cell read, APPEND")
+        DIM mp AS MAP = {}
+        mp{"k"} = gen[0]
+        AxisMapField(mp, 13, how, "cell read, map value")
+    NEXT how
+ENDSUB
+
+SUB AxisMapRead()
+    DIM mm AS MAP = {"k": MakeNode(14)}
+    DIM how AS INTEGER
+    FOR how = 0 TO 2
+        DIM lit AS ARRAY = [mm{"k"}, 1]
+        AxisCells(lit, 14, how, "map read, array literal")
+        DIM st AS ARRAY = [0, 1]
+        st[0] = mm{"k"}
+        AxisCells(st, 14, how, "map read, cell store")
+        DIM pu AS ARRAY = []
+        PUSH pu, mm{"k"}
+        PUSH pu, 1
+        AxisCells(pu, 14, how, "map read, PUSH")
+        DIM ap AS ARRAY = []
+        ap = APPEND(ap, mm{"k"})
+        ap = APPEND(ap, 1)
+        AxisCells(ap, 14, how, "map read, APPEND")
+        DIM mp AS MAP = {}
+        mp{"k"} = mm{"k"}
+        AxisMapField(mp, 14, how, "map read, map value")
+    NEXT how
+ENDSUB
+
+SUB AxisCoalesceAbsent()
+    DIM loc AS Node
+    loc.X = 6
+    DIM nn AS VARIANT = NONE
+    DIM how AS INTEGER
+    FOR how = 0 TO 2
+        DIM lit AS ARRAY = [nn ?? loc, 1]
+        AxisCells(lit, 6, how, "?? with an absent left side, array literal")
+        DIM st AS ARRAY = [0, 1]
+        st[0] = nn ?? loc
+        AxisCells(st, 6, how, "?? with an absent left side, cell store")
+        DIM pu AS ARRAY = []
+        PUSH pu, nn ?? loc
+        PUSH pu, 1
+        AxisCells(pu, 6, how, "?? with an absent left side, PUSH")
+        DIM ap AS ARRAY = []
+        ap = APPEND(ap, nn ?? loc)
+        ap = APPEND(ap, 1)
+        AxisCells(ap, 6, how, "?? with an absent left side, APPEND")
+        DIM mp AS MAP = {}
+        mp{"k"} = nn ?? loc
+        AxisMapField(mp, 6, how, "?? with an absent left side, map value")
+    NEXT how
+ENDSUB
+
+SUB AxisCoalesceCall()
+    DIM mm AS MAP = {"k": 1}
+    DIM how AS INTEGER
+    FOR how = 0 TO 2
+        DIM lit AS ARRAY = [mm{"zz"} ?? MakeNode(16), 1]
+        AxisCells(lit, 16, how, "?? with a FUNC result on the right, array literal")
+        DIM st AS ARRAY = [0, 1]
+        st[0] = mm{"zz"} ?? MakeNode(16)
+        AxisCells(st, 16, how, "?? with a FUNC result on the right, cell store")
+        DIM pu AS ARRAY = []
+        PUSH pu, mm{"zz"} ?? MakeNode(16)
+        PUSH pu, 1
+        AxisCells(pu, 16, how, "?? with a FUNC result on the right, PUSH")
+        DIM ap AS ARRAY = []
+        ap = APPEND(ap, mm{"zz"} ?? MakeNode(16))
+        ap = APPEND(ap, 1)
+        AxisCells(ap, 16, how, "?? with a FUNC result on the right, APPEND")
+        DIM mp AS MAP = {}
+        mp{"k"} = mm{"zz"} ?? MakeNode(16)
+        AxisMapField(mp, 16, how, "?? with a FUNC result on the right, map value")
+    NEXT how
+ENDSUB
+
+SUB AxisPop()
+    DIM pile AS ARRAY = []
+    DIM how AS INTEGER
+    FOR how = 0 TO 2
+        pile = [1, MakeNode(17)]
+        DIM lit AS ARRAY = [POP(pile), 1]
+        AxisCells(lit, 17, how, "POP, array literal")
+        pile = [1, MakeNode(17)]
+        DIM st AS ARRAY = [0, 1]
+        st[0] = POP(pile)
+        AxisCells(st, 17, how, "POP, cell store")
+        pile = [1, MakeNode(17)]
+        DIM pu AS ARRAY = []
+        PUSH pu, POP(pile)
+        PUSH pu, 1
+        AxisCells(pu, 17, how, "POP, PUSH")
+        pile = [1, MakeNode(17)]
+        DIM ap AS ARRAY = []
+        ap = APPEND(ap, POP(pile))
+        ap = APPEND(ap, 1)
+        AxisCells(ap, 17, how, "POP, APPEND")
+        pile = [1, MakeNode(17)]
+        DIM mp AS MAP = {}
+        mp{"k"} = POP(pile)
+        AxisMapField(mp, 17, how, "POP, map value")
+    NEXT how
+ENDSUB
+
+SUB AxisForEach()
+    DIM gen AS ARRAY = [MakeNode(18)]
+    DIM it AS VARIANT
+    DIM how AS INTEGER
+    FOR EACH it IN gen
+    FOR how = 0 TO 2
+        DIM lit AS ARRAY = [it, 1]
+        AxisCells(lit, 18, how, "FOR EACH variable, array literal")
+        DIM st AS ARRAY = [0, 1]
+        st[0] = it
+        AxisCells(st, 18, how, "FOR EACH variable, cell store")
+        DIM pu AS ARRAY = []
+        PUSH pu, it
+        PUSH pu, 1
+        AxisCells(pu, 18, how, "FOR EACH variable, PUSH")
+        DIM ap AS ARRAY = []
+        ap = APPEND(ap, it)
+        ap = APPEND(ap, 1)
+        AxisCells(ap, 18, how, "FOR EACH variable, APPEND")
+        DIM mp AS MAP = {}
+        mp{"k"} = it
+        AxisMapField(mp, 18, how, "FOR EACH variable, map value")
+    NEXT how
+    NEXT it
+ENDSUB
+
+SUB AxisCallIndexed()
+    DIM how AS INTEGER
+    FOR how = 0 TO 2
+        DIM lit AS ARRAY = [NodePair()[1], 1]
+        AxisCells(lit, 32, how, "cell of a FUNC result, array literal")
+        DIM st AS ARRAY = [0, 1]
+        st[0] = NodePair()[1]
+        AxisCells(st, 32, how, "cell of a FUNC result, cell store")
+        DIM pu AS ARRAY = []
+        PUSH pu, NodePair()[1]
+        PUSH pu, 1
+        AxisCells(pu, 32, how, "cell of a FUNC result, PUSH")
+        DIM ap AS ARRAY = []
+        ap = APPEND(ap, NodePair()[1])
+        ap = APPEND(ap, 1)
+        AxisCells(ap, 32, how, "cell of a FUNC result, APPEND")
+        DIM mp AS MAP = {}
+        mp{"k"} = NodePair()[1]
+        AxisMapField(mp, 32, how, "cell of a FUNC result, map value")
+    NEXT how
+ENDSUB
+
+SUB AxisLambda()
+    DIM made AS ARRAY = SELECT(LAMBDA i -> MakeNode(i), [22, 23])
+    DIM how AS INTEGER
+    FOR how = 0 TO 2
+        DIM lit AS ARRAY = [made[1], 1]
+        AxisCells(lit, 23, how, "cell of a SELECT answer of a LAMBDA, array literal")
+        DIM st AS ARRAY = [0, 1]
+        st[0] = made[1]
+        AxisCells(st, 23, how, "cell of a SELECT answer of a LAMBDA, cell store")
+        DIM pu AS ARRAY = []
+        PUSH pu, made[1]
+        PUSH pu, 1
+        AxisCells(pu, 23, how, "cell of a SELECT answer of a LAMBDA, PUSH")
+        DIM ap AS ARRAY = []
+        ap = APPEND(ap, made[1])
+        ap = APPEND(ap, 1)
+        AxisCells(ap, 23, how, "cell of a SELECT answer of a LAMBDA, APPEND")
+        DIM mp AS MAP = {}
+        mp{"k"} = made[1]
+        AxisMapField(mp, 23, how, "cell of a SELECT answer of a LAMBDA, map value")
+    NEXT how
+ENDSUB
+
+SUB AxisSelectByName()
+    DIM made AS ARRAY = SELECT(MakeNode@, [28, 29])
+    DIM how AS INTEGER
+    FOR how = 0 TO 2
+        DIM lit AS ARRAY = [made[1], 1]
+        AxisCells(lit, 29, how, "cell of a SELECT answer of a FUNC by name, array literal")
+        DIM st AS ARRAY = [0, 1]
+        st[0] = made[1]
+        AxisCells(st, 29, how, "cell of a SELECT answer of a FUNC by name, cell store")
+        DIM pu AS ARRAY = []
+        PUSH pu, made[1]
+        PUSH pu, 1
+        AxisCells(pu, 29, how, "cell of a SELECT answer of a FUNC by name, PUSH")
+        DIM ap AS ARRAY = []
+        ap = APPEND(ap, made[1])
+        ap = APPEND(ap, 1)
+        AxisCells(ap, 29, how, "cell of a SELECT answer of a FUNC by name, APPEND")
+        DIM mp AS MAP = {}
+        mp{"k"} = made[1]
+        AxisMapField(mp, 29, how, "cell of a SELECT answer of a FUNC by name, map value")
+    NEXT how
+ENDSUB
+
+SUB AxisFuncref()
+    DIM mk AS VARIANT = MakeNode@
+    DIM how AS INTEGER
+    FOR how = 0 TO 2
+        DIM lit AS ARRAY = [mk(26), 1]
+        AxisCells(lit, 26, how, "call through a function reference, array literal")
+        DIM st AS ARRAY = [0, 1]
+        st[0] = mk(26)
+        AxisCells(st, 26, how, "call through a function reference, cell store")
+        DIM pu AS ARRAY = []
+        PUSH pu, mk(26)
+        PUSH pu, 1
+        AxisCells(pu, 26, how, "call through a function reference, PUSH")
+        DIM ap AS ARRAY = []
+        ap = APPEND(ap, mk(26))
+        ap = APPEND(ap, 1)
+        AxisCells(ap, 26, how, "call through a function reference, APPEND")
+        DIM mp AS MAP = {}
+        mp{"k"} = mk(26)
+        AxisMapField(mp, 26, how, "call through a function reference, map value")
+    NEXT how
+ENDSUB
+
+SUB AxisLambdaCall()
+    DIM lam AS VARIANT = LAMBDA i -> MakeNode(i)
+    DIM how AS INTEGER
+    FOR how = 0 TO 2
+        DIM lit AS ARRAY = [lam(27), 1]
+        AxisCells(lit, 27, how, "call of a LAMBDA in a variable, array literal")
+        DIM st AS ARRAY = [0, 1]
+        st[0] = lam(27)
+        AxisCells(st, 27, how, "call of a LAMBDA in a variable, cell store")
+        DIM pu AS ARRAY = []
+        PUSH pu, lam(27)
+        PUSH pu, 1
+        AxisCells(pu, 27, how, "call of a LAMBDA in a variable, PUSH")
+        DIM ap AS ARRAY = []
+        ap = APPEND(ap, lam(27))
+        ap = APPEND(ap, 1)
+        AxisCells(ap, 27, how, "call of a LAMBDA in a variable, APPEND")
+        DIM mp AS MAP = {}
+        mp{"k"} = lam(27)
+        AxisMapField(mp, 27, how, "call of a LAMBDA in a variable, map value")
+    NEXT how
+ENDSUB
+
+SUB AxisPipe()
+    DIM how AS INTEGER
+    FOR how = 0 TO 2
+        DIM lit AS ARRAY = [(30 |> MakeNode(?)), 1]
+        AxisCells(lit, 30, how, "pipe into a FUNC, array literal")
+        DIM st AS ARRAY = [0, 1]
+        st[0] = (30 |> MakeNode(?))
+        AxisCells(st, 30, how, "pipe into a FUNC, cell store")
+        DIM pu AS ARRAY = []
+        PUSH pu, (30 |> MakeNode(?))
+        PUSH pu, 1
+        AxisCells(pu, 30, how, "pipe into a FUNC, PUSH")
+        DIM ap AS ARRAY = []
+        ap = APPEND(ap, (30 |> MakeNode(?)))
+        ap = APPEND(ap, 1)
+        AxisCells(ap, 30, how, "pipe into a FUNC, APPEND")
+        DIM mp AS MAP = {}
+        mp{"k"} = (30 |> MakeNode(?))
+        AxisMapField(mp, 30, how, "pipe into a FUNC, map value")
+    NEXT how
+ENDSUB
+
+SUB AxisThis()
+    DIM loc AS Node
+    loc.X = 6
+    DIM listed AS ARRAY = loc.Listed()
+    DIM how AS INTEGER
+    FOR how = 0 TO 2
+        DIM lit AS ARRAY = [listed[0], 1]
+        AxisCells(lit, 6, how, "THIS handed out by a method, array literal")
+        DIM st AS ARRAY = [0, 1]
+        st[0] = listed[0]
+        AxisCells(st, 6, how, "THIS handed out by a method, cell store")
+        DIM pu AS ARRAY = []
+        PUSH pu, listed[0]
+        PUSH pu, 1
+        AxisCells(pu, 6, how, "THIS handed out by a method, PUSH")
+        DIM ap AS ARRAY = []
+        ap = APPEND(ap, listed[0])
+        ap = APPEND(ap, 1)
+        AxisCells(ap, 6, how, "THIS handed out by a method, APPEND")
+        DIM mp AS MAP = {}
+        mp{"k"} = listed[0]
+        AxisMapField(mp, 6, how, "THIS handed out by a method, map value")
+    NEXT how
+ENDSUB
+
+SUB AxisThisIndexed()
+    DIM loc AS Node
+    loc.X = 6
+    DIM how AS INTEGER
+    FOR how = 0 TO 2
+        DIM lit AS ARRAY = [loc.Listed()[0], 1]
+        AxisCells(lit, 6, how, "THIS in the array a method answers, read at the call, array literal")
+        DIM st AS ARRAY = [0, 1]
+        st[0] = loc.Listed()[0]
+        AxisCells(st, 6, how, "THIS in the array a method answers, read at the call, cell store")
+        DIM pu AS ARRAY = []
+        PUSH pu, loc.Listed()[0]
+        PUSH pu, 1
+        AxisCells(pu, 6, how, "THIS in the array a method answers, read at the call, PUSH")
+        DIM ap AS ARRAY = []
+        ap = APPEND(ap, loc.Listed()[0])
+        ap = APPEND(ap, 1)
+        AxisCells(ap, 6, how, "THIS in the array a method answers, read at the call, APPEND")
+        DIM mp AS MAP = {}
+        mp{"k"} = loc.Listed()[0]
+        AxisMapField(mp, 6, how, "THIS in the array a method answers, read at the call, map value")
+    NEXT how
+ENDSUB
+
+SUB AxisModuleFunc()
+    DIM how AS INTEGER
+    FOR how = 0 TO 2
+        DIM lit AS ARRAY = [TEST_1911_MOD.MakeShape(21), 1]
+        AxisCells(lit, 21, how, "FUNC of a module AS its TYPE, array literal")
+        DIM st AS ARRAY = [0, 1]
+        st[0] = TEST_1911_MOD.MakeShape(21)
+        AxisCells(st, 21, how, "FUNC of a module AS its TYPE, cell store")
+        DIM pu AS ARRAY = []
+        PUSH pu, TEST_1911_MOD.MakeShape(21)
+        PUSH pu, 1
+        AxisCells(pu, 21, how, "FUNC of a module AS its TYPE, PUSH")
+        DIM ap AS ARRAY = []
+        ap = APPEND(ap, TEST_1911_MOD.MakeShape(21))
+        ap = APPEND(ap, 1)
+        AxisCells(ap, 21, how, "FUNC of a module AS its TYPE, APPEND")
+        DIM mp AS MAP = {}
+        mp{"k"} = TEST_1911_MOD.MakeShape(21)
+        AxisMapField(mp, 21, how, "FUNC of a module AS its TYPE, map value")
+    NEXT how
+ENDSUB
+
+SUB AxisModuleLocal()
+    DIM shp AS TEST_1911_MOD.Shape
+    shp.X = 24
+    DIM how AS INTEGER
+    FOR how = 0 TO 2
+        DIM lit AS ARRAY = [shp, 1]
+        AxisCells(lit, 24, how, "local AS a TYPE of a module, array literal")
+        DIM st AS ARRAY = [0, 1]
+        st[0] = shp
+        AxisCells(st, 24, how, "local AS a TYPE of a module, cell store")
+        DIM pu AS ARRAY = []
+        PUSH pu, shp
+        PUSH pu, 1
+        AxisCells(pu, 24, how, "local AS a TYPE of a module, PUSH")
+        DIM ap AS ARRAY = []
+        ap = APPEND(ap, shp)
+        ap = APPEND(ap, 1)
+        AxisCells(ap, 24, how, "local AS a TYPE of a module, APPEND")
+        DIM mp AS MAP = {}
+        mp{"k"} = shp
+        AxisMapField(mp, 24, how, "local AS a TYPE of a module, map value")
+    NEXT how
+ENDSUB
+
+SUB AxisModuleCtor()
+    DIM how AS INTEGER
+    FOR how = 0 TO 2
+        DIM lit AS ARRAY = [TEST_1911_MOD.Shape(), 1]
+        AxisCells(lit, 0, how, "constructor call of a TYPE of a module, array literal")
+        DIM st AS ARRAY = [0, 1]
+        st[0] = TEST_1911_MOD.Shape()
+        AxisCells(st, 0, how, "constructor call of a TYPE of a module, cell store")
+        DIM pu AS ARRAY = []
+        PUSH pu, TEST_1911_MOD.Shape()
+        PUSH pu, 1
+        AxisCells(pu, 0, how, "constructor call of a TYPE of a module, PUSH")
+        DIM ap AS ARRAY = []
+        ap = APPEND(ap, TEST_1911_MOD.Shape())
+        ap = APPEND(ap, 1)
+        AxisCells(ap, 0, how, "constructor call of a TYPE of a module, APPEND")
+        DIM mp AS MAP = {}
+        mp{"k"} = TEST_1911_MOD.Shape()
+        AxisMapField(mp, 0, how, "constructor call of a TYPE of a module, map value")
+    NEXT how
+ENDSUB
+
+SUB AxisAll()
+    DIM held AS Node
+    held.X = 8
+    AxisFuncTyped()
+    AxisFuncVariant()
+    AxisLocal()
+    AxisGlobal()
+    AxisVariantLocal()
+    AxisParamTyped(held)
+    AxisParamVariant(held)
+    AxisMethodThis()
+    AxisMethodNew()
+    AxisMethodTwin()
+    AxisMethodTwinOnCell()
+    AxisMethodVariant()
+    AxisMethodOnCell()
+    AxisField()
+    AxisFieldOfCell()
+    AxisDimCell()
+    AxisCell()
+    AxisMapRead()
+    AxisCoalesceAbsent()
+    AxisCoalesceCall()
+    AxisPop()
+    AxisForEach()
+    AxisCallIndexed()
+    AxisLambda()
+    AxisSelectByName()
+    AxisFuncref()
+    AxisLambdaCall()
+    AxisPipe()
+    AxisThis()
+    AxisThisIndexed()
+    AxisModuleFunc()
+    AxisModuleLocal()
+    ' The interpreter has no constructor call: Node() is an undefined function there.
+    IF NOT OS.FEATURE("INTERPRETER") THEN
+        AxisCtor()
+        AxisModuleCtor()
+    ENDIF
+ENDSUB
+AxisAll()
+
+' IIF over two typed instances stands in the main program: inside a SUB the
+' compiler types them as maps and refuses the call.
+DIM iif_how AS INTEGER
+FOR iif_how = 0 TO 2
+    DIM iif_lit AS ARRAY = [IIF(iif_how < 9, gnode2, gnode), 1]
+    AxisCells(iif_lit, 2, iif_how, "IIF over two instances, array literal")
+    DIM iif_st AS ARRAY = [0, 1]
+    iif_st[0] = IIF(iif_how < 9, gnode2, gnode)
+    AxisCells(iif_st, 2, iif_how, "IIF over two instances, cell store")
+    DIM iif_pu AS ARRAY = []
+    PUSH iif_pu, IIF(iif_how < 9, gnode2, gnode)
+    PUSH iif_pu, 1
+    AxisCells(iif_pu, 2, iif_how, "IIF over two instances, PUSH")
+    DIM iif_ap AS ARRAY = []
+    iif_ap = APPEND(iif_ap, IIF(iif_how < 9, gnode2, gnode))
+    iif_ap = APPEND(iif_ap, 1)
+    AxisCells(iif_ap, 2, iif_how, "IIF over two instances, APPEND")
+    DIM iif_mp AS MAP = {}
+    iif_mp{"k"} = IIF(iif_how < 9, gnode2, gnode)
+    AxisMapField(iif_mp, 2, iif_how, "IIF over two instances, map value")
+NEXT iif_how
+
+' An instance in one arm only: the cell takes the kind of the arm chosen.
+DIM iif_one AS ARRAY = [IIF(passes > 0, gnode, [1, 2]), 1]
+Check(TYPEOF(iif_one[0]) = "OBJECT" ANDALSO iif_one[0].X = 1, "IIF over an instance and an array, the instance chosen")
+DIM iif_other AS ARRAY = [IIF(passes < 0, gnode, [1, 2]), 1]
+Check(TYPEOF(iif_other[0]) = "ARRAY" ANDALSO LEN(iif_other[0]) = 2 ANDALSO iif_other[0][1] = 2, "IIF over an instance and an array, the array chosen")
+iif_one[0] = 5
+iif_other[0] = 5
+Check(iif_one[0] = 5 ANDALSO iif_other[0] = 5 ANDALSO gnode.X = 1, "IIF over an instance and an array: a number written over the cell")
+
+' The method both TYPEs declare, called on the one that answers a number.
+DIM twin_crate AS Crate
+DIM twin_cells AS ARRAY = [twin_crate.Twin(), 1]
+Check(TYPEOF(twin_cells[0]) <> "OBJECT" ANDALSO twin_cells[0] = 2.5 ANDALSO twin_cells[1] = 1, "method that answers a number in one TYPE and an instance in another: the number")
+
+' Open: an instance handed to a FUNC through a function reference.
+IF open_rows THEN
+    DIM by_ref AS VARIANT = NodeX@
+    Check(by_ref(gnode2) = 2, "open: a FUNC with a parameter AS its TYPE called through a function reference")
+    DIM by_select AS ARRAY = SELECT(NodeX@, [gnode, gnode2])
+    Check(LEN(by_select) = 2 ANDALSO by_select[0] = 1 ANDALSO by_select[1] = 2, "open: a FUNC with a parameter AS its TYPE as the callback of SELECT")
+ENDIF
+
+' Open: the axis again and again. An instance a FUNC, a method or a
+' constructor call made for a cell stays when the array goes.
+IF open_rows THEN
+    axis_quiet = TRUE
+    DIM axis_heap AS INTEGER = 0
+    DIM axis_i AS INTEGER
+    FOR axis_i = 1 TO passes / 20
+        IF axis_i = 20 THEN axis_heap = SYS.HEAP()
+        AxisAll()
+    NEXT axis_i
+    axis_quiet = FALSE
+    Check(GETENV$("JDB_RC_POISON") <> "" ORELSE passes < 400 ORELSE SYS.HEAP() - axis_heap < bound, "open: producer axis: the heap stays flat")
+ENDIF
+
+' Open rows, run with T1911_OPEN set: forms the compiled program does not
+' answer as the interpreter does.
+IF open_rows THEN
+    DIM pushed AS ARRAY = []
+    PUSH pushed, MakePt(5)
+    PUSH pushed, MakePt(6)
+    Check(TYPEOF(pushed[1]) = "OBJECT", "open: PUSH of a FUNC result at the main level: TYPEOF of the cell")
+    Check(pushed[1].X = 6, "open: PUSH of a FUNC result at the main level: a member read through the cell")
+    pushed[0].X = 9
+    Check(pushed[0].X = 9, "open: PUSH of a FUNC result at the main level: a member written through the cell")
+ENDIF
+
+' Open: instances of a local DIM array that leave the FUNC in a row copy.
+FUNC OpenRowCopyOfLocalRes() AS ARRAY
+    DIM rs[3] AS Res
+    rs[0].Id = 1
+    RETURN REVERSE(rs)
+ENDFUNC
+
+' Open: what a builtin that runs in the VM answers for an instance cell.
+SUB OpenVmAnswer(vm_rows AS ARRAY, row AS STRING)
+    DIM vm_cell AS VARIANT = vm_rows[0]
+    IF TYPEOF(vm_cell) = "ARRAY" THEN vm_cell = vm_cell[LEN(vm_cell) - 1]
+    DIM seen AS INTEGER = -1
+    DIM after AS INTEGER = -1
+    TRY
+        seen = CLNG(vm_cell.X)
+        a.X = 77
+        after = CLNG(vm_cell.X)
+    CATCH
+        seen = -2
+    ENDTRY
+    a.X = 1
+    Check(seen = 1, "open: " + row + ": a member read through the answer")
+    Check(after = 77, "open: " + row + ": the answer is the instance, a write to the source shows")
+ENDSUB
+
+IF open_rows THEN
+    Fresh()
+    DIM osrc AS ARRAY = [a, b]
+    OpenVmAnswer(ENUMERATE(osrc), "ENUMERATE")
+    OpenVmAnswer(CHUNK(osrc, 1), "CHUNK")
+    OpenVmAnswer(ZIP(osrc, osrc), "ZIP")
+    OpenVmAnswer(XSORT(osrc), "XSORT")
+    DIM om AS MAP = {"k": a}
+    OpenVmAnswer(MAP.VALUES(om), "MAP.VALUES")
+    Check(INDEXOF(osrc, b) = 1, "open: INDEXOF finds an instance")
+    DIM d0 AS INTEGER = disposed
+    DIM kept AS ARRAY = OpenRowCopyOfLocalRes()
+    Check(disposed = d0, "open: REVERSE of a local DIM array as a FUNC result: no DISPOSE while the answer lives")
+    DIM oh AS INTEGER = 0
+    DIM oi AS INTEGER
+    FOR oi = 1 TO passes
+        IF oi = 200 THEN oh = SYS.HEAP()
+        DIM again AS ARRAY = OpenRowCopyOfLocalRes()
+    NEXT oi
+    Check(GETENV$("JDB_RC_POISON") <> "" ORELSE SYS.HEAP() - oh < bound, "open: REVERSE of a local DIM array as a FUNC result: the heap stays flat")
+    DIM found AS INTEGER = -2
+    TRY
+        found = FIND_IN_ARRAY(osrc, b)
+    CATCH
+        found = -3
+    ENDTRY
+    Check(found = 1, "open: FIND_IN_ARRAY finds an instance")
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

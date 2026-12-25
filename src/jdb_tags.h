@@ -16,6 +16,7 @@
 //   FUNCREF    codegen only                                 (LLVM fn ptr)
 //   VM_HANDLE  codegen, wire, runtime return                (value_store key)
 //   RUNTIME    codegen only                                 (marker for "tag lives in a companion alloca")
+//   OBJ        JdbArray cell, JdbMap field, runtime-tagged value  (JdbObject*, a TYPE instance; not on the bridge wire)
 //
 // Bridge wire = the tags array passed to jdrt_call_typed_*.
 // That array never carries NATIVE_MAP (codegen downgrades to I64) nor
@@ -45,6 +46,12 @@ enum class JdTag : int32_t {
     // containers, because a map field and an array cell have to say
     // DATE too.
     DATE       = 10,
+    // A TYPE instance: the pointer of the instance, with the ABI of ARR. A
+    // cell, a map field and a runtime-tagged value that hold one say OBJ, so
+    // a reader tells an instance from a row by the tag. A value the program
+    // types AS a user type keeps the static tag ARR; the compiler writes OBJ
+    // where such a value enters a cell or a runtime-tagged slot.
+    OBJ        = 11,
 };
 
 constexpr int32_t jd_tag(JdTag t) { return static_cast<int32_t>(t); }
@@ -69,6 +76,8 @@ constexpr int32_t jd_tag(JdTag t) { return static_cast<int32_t>(t); }
 #define JD_TAG_NONE       9
 // A date: epoch seconds, bit-identical to JD_TAG_F64. See JdTag::DATE.
 #define JD_TAG_DATE       10
+// A TYPE instance in a cell, a map field or a runtime-tagged value. See JdTag::OBJ.
+#define JD_TAG_OBJ        11
 // Only in the answer of a compiled FUNC the VM side called (a NODE.SERVE or
 // HTTP handler): the FUNC raised, and the bits point at its message.
 #define JD_TAG_RAISED     64

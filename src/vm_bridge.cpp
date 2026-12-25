@@ -564,6 +564,56 @@ JDRT_API void jdrt_event_writeback(void* map) {
     });
 }
 
+// A TYPE instance of the compiled program, copied into an object with its
+// __TYPE__ and members. The program's runtime names the members; an instance
+// nested past the limit, or met with no walker set, is an empty object. An
+// instance met again within one crossing is the object made for it the
+// first time, so a shared member is copied once; a member that points back
+// to an instance still being copied is an empty object.
+static JdrtInstanceWalk g_instance_walk = nullptr;
+static Value jdbarray_to_value(JdbArrayFwd* arr);
+static Value instance_to_value(const void* inst) {
+    static thread_local int depth = 0;
+    static thread_local std::unordered_map<const void*, Value> seen;
+    static thread_local std::unordered_set<const void*> open;
+    if (inst) {
+        auto met = seen.find(inst);
+        if (met != seen.end()) return met->second;
+    }
+    Value v = Value::make_object();
+    if (!inst || !g_instance_walk || depth > 32 || !open.insert(inst).second) return v;
+    struct Leave { ~Leave() { if (--depth == 0) { seen.clear(); open.clear(); } } } leave;
+    struct Ctx { ObjectObj* obj; std::exception_ptr failed; } ctx{ v.as_object(), nullptr };
+    depth++;
+    g_instance_walk(inst, [](void* c, const char* key, int64_t bits, int32_t tag) {
+        Ctx* ctx = (Ctx*)c;
+        if (ctx->failed) return;
+        try {
+            Value cell;
+            double d;
+            memcpy(&d, &bits, sizeof d);
+            switch (static_cast<JdTag>(tag)) {
+                case JdTag::I64:  cell = Value::make_i64(bits); break;
+                case JdTag::BOOL: cell = Value::make_bool(bits != 0); break;
+                case JdTag::STR:  cell = value_from_native_str((const char*)(intptr_t)bits); break;
+                case JdTag::ARR:  cell = jdbarray_to_value((JdbArrayFwd*)(intptr_t)bits); break;
+                case JdTag::NATIVE_MAP: cell = jdbmap_to_value((JdbMapFwd*)(intptr_t)bits); break;
+                case JdTag::OBJ: cell = instance_to_value((const void*)(intptr_t)bits); break;
+                case JdTag::NONE: cell = Value::make_none(); break;
+                case JdTag::DATE: cell = Value::make_date(d); break;
+                default:          cell = Value::make_f64(d); break;
+            }
+            ctx->obj->set(std::string(key ? key : ""), std::move(cell));
+        } catch (...) {
+            ctx->failed = std::current_exception();
+        }
+    }, &ctx);
+    if (ctx.failed) std::rethrow_exception(ctx.failed);
+    open.erase(inst);
+    seen.emplace(inst, v);
+    return v;
+}
+
 static Value jdbarray_to_value(JdbArrayFwd* arr) {
     check_walk_depth();
     if (!arr) return Value::make_array();
@@ -589,6 +639,8 @@ static Value jdbarray_to_value(JdbArrayFwd* arr) {
             } else if (t == jd_tag(JdTag::ARR)) {
                 JdbArrayFwd* inner = (JdbArrayFwd*)(intptr_t)u.i;
                 out->elements.push_back(inner ? jdbarray_to_value(inner) : Value::make_none());
+            } else if (t == jd_tag(JdTag::OBJ)) {
+                out->elements.push_back(instance_to_value((const void*)(intptr_t)u.i));
             } else if (t == jd_tag(JdTag::BOOL)) {
                 out->elements.push_back(Value::make_bool(d != 0.0));
             } else if (t == jd_tag(JdTag::NATIVE_MAP)) {
@@ -688,6 +740,9 @@ static std::vector<Value> typed_args_to_values(JdRTImpl* rt, const int64_t* args
                 vargs.push_back(jdbmap_to_value((JdbMapFwd*)(intptr_t)args[i]));
                 break;
             }
+            case JdTag::OBJ:
+                vargs.push_back(instance_to_value((const void*)(intptr_t)args[i]));
+                break;
             case JdTag::VM_HANDLE: {
                 if (args[i] == CYCLIC_MAP_HANDLE) throw CyclicMap();
                 if (args[i] == TOO_DEEP_MAP_HANDLE) throw WalkTooDeep();
@@ -1199,6 +1254,7 @@ JDRT_API void jdrt_obj_set_tagged(JdRT handle, int64_t h, const char* key, int64
             case JdTag::STR:  cell = value_from_native_str((const char*)(intptr_t)bits); break;
             case JdTag::ARR:  cell = jdbarray_to_value((JdbArrayFwd*)(intptr_t)bits); break;
             case JdTag::NATIVE_MAP: cell = jdbmap_to_value((JdbMapFwd*)(intptr_t)bits); break;
+            case JdTag::OBJ: cell = instance_to_value((const void*)(intptr_t)bits); break;
             case JdTag::VM_HANDLE: {
                 auto f = rt->value_store.find(bits);
                 cell = f != rt->value_store.end() ? f->second : Value::make_none();
@@ -1425,6 +1481,12 @@ static Value jdbmap_to_value(JdbMapFwd* m) {
                 int64_t bits;
                 memcpy(&bits, &d, sizeof(bits));
                 cell = jdbmap_to_value((JdbMapFwd*)(intptr_t)bits);
+                break;
+            }
+            case JdTag::OBJ: {
+                int64_t bits;
+                memcpy(&bits, &d, sizeof(bits));
+                cell = instance_to_value((const void*)(intptr_t)bits);
                 break;
             }
             case JdTag::VM_HANDLE: {
@@ -1709,6 +1771,9 @@ JDRT_API int64_t jdrt_async_spawn(JdRT handle, void* fn_ptr,
                     }
                     case JD_TAG_NATIVE_MAP:
                         result = jdbmap_to_value((JdbMapFwd*)(intptr_t)bits);
+                        break;
+                    case JD_TAG_OBJ:
+                        result = instance_to_value((const void*)(intptr_t)bits);
                         break;
                     case JD_TAG_VM_HANDLE: {
                         JdRTImpl* rt = current_rt();
@@ -2371,7 +2436,7 @@ JDRT_API int32_t jdrt_tagged_get(JdRT handle, int64_t val_bits, int32_t val_tag,
         *out_val = u.i;
         // Preserve pointer-ish tags and a date; anything else is treated as
         // f64-in-bits.
-        return (t == jd_tag(JdTag::ARR) || t == jd_tag(JdTag::NATIVE_MAP) ||
+        return (t == jd_tag(JdTag::ARR) || t == jd_tag(JdTag::NATIVE_MAP) || t == jd_tag(JdTag::OBJ) ||
                 t == jd_tag(JdTag::VM_HANDLE) || t == jd_tag(JdTag::DATE))
                    ? t : jd_tag(JdTag::F64);
     }, [] { return jd_tag(JdTag::NONE); });
@@ -2471,6 +2536,7 @@ JDRT_API void jdrt_tagged_arr_set(JdRT handle, int64_t val_bits, int32_t val_tag
                 case JdTag::STR:  return value_from_native_str((const char*)(intptr_t)b);
                 case JdTag::ARR:  return jdbarray_to_value((JdbArrayFwd*)(intptr_t)b);
                 case JdTag::NATIVE_MAP: return jdbmap_to_value((JdbMapFwd*)(intptr_t)b);
+                case JdTag::OBJ: return instance_to_value((const void*)(intptr_t)b);
                 case JdTag::VM_HANDLE: {
                     auto f = rt->value_store.find(b);
                     return f != rt->value_store.end() ? f->second : Value::make_none();
@@ -2537,6 +2603,7 @@ JDRT_API void jdrt_tagged_arr_set(JdRT handle, int64_t val_bits, int32_t val_tag
                 case JdTag::STR:  cell = value_from_native_str((const char*)(intptr_t)bits); break;
                 case JdTag::ARR:  cell = jdbarray_to_value((JdbArrayFwd*)(intptr_t)bits); break;
                 case JdTag::NATIVE_MAP: cell = jdbmap_to_value((JdbMapFwd*)(intptr_t)bits); break;
+                case JdTag::OBJ: cell = instance_to_value((const void*)(intptr_t)bits); break;
                 case JdTag::VM_HANDLE: {
                     auto f = rt->value_store.find(bits);
                     cell = f != rt->value_store.end() ? f->second : Value::make_none();
@@ -2938,6 +3005,10 @@ JDRT_API void jdrt_set_host_capture(int depth) {
     std::cout.flush();
     fflush(stdout);
     host_output::capture_depth = depth < 0 ? 0 : depth;
+}
+
+JDRT_API void jdrt_set_instance_walk(JdrtInstanceWalk walk) {
+    g_instance_walk = walk;
 }
 
 JDRT_API void jdrt_set_rc_guest_hooks(void* enter, void* leave) {

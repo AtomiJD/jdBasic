@@ -1,0 +1,14 @@
+' IMPORT helper of test_1911_instances_in_cells.jdb: a module TYPE and a
+' module FUNC that answers an instance of it.
+OPTION "EXPLICIT"
+EXPORT MODULE TEST_1911_MOD
+
+EXPORT TYPE Shape
+    X AS INTEGER
+ENDTYPE
+
+EXPORT FUNC MakeShape(n AS INTEGER) AS Shape
+    DIM s AS Shape
+    s.X = n
+    RETURN s
+ENDFUNC

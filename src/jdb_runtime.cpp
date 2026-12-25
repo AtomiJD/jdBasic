@@ -902,9 +902,10 @@ static void rc_disown_cell(const void* holder, double old);
 
 // JDB_GUESS_REPORT: each place that decides a kind without a tag counts how
 // often it did, and the counts go to stderr when the program ends.
-enum GuessSite { GS_CLASSIFY_SCAN, GS_VAL_PTR, GS_COUNT };
+enum GuessSite { GS_CLASSIFY_SCAN, GS_VAL_PTR, GS_CELL_INSTANCE, GS_COUNT };
 static const char* const g_guess_names[GS_COUNT] = {
-    "classify_elem: cell found by equal bits", "val_ptr: memory probe" };
+    "classify_elem: cell found by equal bits", "val_ptr: memory probe",
+    "cell: instance found among the live ones, not by its tag" };
 static std::atomic<long long> g_guess_counts[GS_COUNT];
 static void guess_report(void) {
     for (int i = 0; i < GS_COUNT; i++) {
@@ -971,7 +972,7 @@ static bool ensure_tags(JdbArray* r) {
 // back one by one.
 static void put_kind(JdbArray* r, int64_t i, double v, int tag) {
     if (!ensure_tags(r)) { r->data[i] = 0.0; return; }
-    if (tag == JD_TAG_STR || tag == JD_TAG_ARR || tag == JD_TAG_NATIVE_MAP) r->flags |= 1;
+    if (tag == JD_TAG_STR || tag == JD_TAG_ARR || tag == JD_TAG_NATIVE_MAP || tag == JD_TAG_OBJ) r->flags |= 1;
     if (tag == JD_TAG_STR) r->flags |= 2;
     r->elem_tags[i] = (int8_t)tag;
     r->data[i] = v;
@@ -1065,6 +1066,7 @@ static void trc_retain_pushed(JdbArray* a, double bits);
 int32_t jdb_array_classify_elem(JdbArray* arr, double d);
 struct JdbMap;
 char* jdb_map_str(JdbMap* m);
+char* jdb_udt_text(struct JdbObject* obj);
 char* jdb_cvdate_num(double epoch_secs);
 
 JdbArray* jdb_array_new(int64_t size) {
@@ -1266,8 +1268,18 @@ static bool udt_is_live(const void* p) {
     std::lock_guard<std::mutex> lk(g_udt_live_mu);
     return g_udt_live && g_udt_live->count(p) > 0;
 }
+// Whether a value is a live TYPE instance. A cell, a map field and a
+// runtime-tagged value say what they are by their tag; a value the compiler
+// types as an array or a map has no such tag. Either is an instance only
+// while it is among the live ones.
+static inline bool is_instance(int64_t bits, int32_t tag) {
+    if (!bits) return false;
+    return (tag == JD_TAG_OBJ || tag == JD_TAG_ARR || tag == JD_TAG_NATIVE_MAP) &&
+           udt_is_live((const void*)(intptr_t)bits);
+}
 // The text of a TYPE instance, when p is a live one.
 static bool udt_text(const void* p, std::string& out);
+static void instance_text(const void* p, std::string& out);
 
 // p is the value of a LAMBDA USE(...), not a plain function pointer.
 static bool closure_is_live(const void* p);
@@ -1276,7 +1288,8 @@ static bool closure_is_live(const void* p);
 static bool rc_knows_array(uintptr_t k);
 static JdbArray* known_row(const JdbArray* arr, int64_t idx) {
     JdbArray* row = rc_cell_row(arr, idx);
-    if (!row || udt_is_live(row)) return nullptr;
+    if (!row) return nullptr;
+    if (udt_is_live(row)) { guess_note(GS_CELL_INSTANCE); return nullptr; }
     if (rc_knows_array((uintptr_t)row)) return row;
     // A cell written as an array carries that tag of its own.
     if (arr_tagged(arr) && arr->elem_tags[idx] == JD_TAG_ARR) return row;
@@ -1745,7 +1758,7 @@ struct RtShape {
     // some cell is a text, as put_kind does.
     static void tag_cell(JdbArray* a, int64_t i, int kind) {
         a->elem_tags[i] = (int8_t)kind;
-        if (kind == JD_TAG_STR || kind == JD_TAG_ARR || kind == JD_TAG_NATIVE_MAP) a->flags |= 1;
+        if (kind == JD_TAG_STR || kind == JD_TAG_ARR || kind == JD_TAG_NATIVE_MAP || kind == JD_TAG_OBJ) a->flags |= 1;
         if (kind == JD_TAG_STR) a->flags |= 2;
     }
     // A number written where a cell moved away: in an array of strings the
@@ -2166,7 +2179,7 @@ static void array_set_tagged(JdbArray* arr, int64_t idx, double val, int32_t tag
         memcmp(&arr->data[idx], &val, sizeof val) == 0 && cell_kept(arr, idx)) return;
     if (write_into_row(arr, idx, val, tag)) return;
     if (!ensure_tags(arr)) return;
-    if (tag == JD_TAG_STR || tag == JD_TAG_ARR || tag == JD_TAG_NATIVE_MAP)
+    if (tag == JD_TAG_STR || tag == JD_TAG_ARR || tag == JD_TAG_NATIVE_MAP || tag == JD_TAG_OBJ)
         arr->flags |= 1;
     if (rc_holds_rows(arr)) rc_implicit_overwrite(arr, idx);
     if (tag == JD_TAG_STR && trc_on()) {
@@ -2359,7 +2372,7 @@ static bool tagged_arr_put(int64_t base, int32_t base_tag, int64_t idx, int64_t 
         arr->data[idx] = keep_vm_handle(d, tag);
         if (!ensure_tags(arr)) return kept;
         int32_t kind = int_bits ? JD_TAG_I64 : tag == JD_TAG_I64 ? JD_TAG_F64 : tag;
-        if (kind == JD_TAG_STR || kind == JD_TAG_ARR || kind == JD_TAG_NATIVE_MAP) arr->flags |= 1;
+        if (kind == JD_TAG_STR || kind == JD_TAG_ARR || kind == JD_TAG_NATIVE_MAP || kind == JD_TAG_OBJ) arr->flags |= 1;
         if (kind == JD_TAG_STR) arr->flags |= 2;
         arr->elem_tags[idx] = (int8_t)kind;
         return kept;
@@ -2845,7 +2858,7 @@ JdbArray* jdb_array_append_arr(JdbArray* a, JdbArray* b) {
         double d;
         int64_t bits = (int64_t)(intptr_t)b;
         memcpy(&d, &bits, sizeof d);
-        return jdb_array_append_tagged(a, d, JD_TAG_ARR);
+        return jdb_array_append_tagged(a, d, JD_TAG_OBJ);
     }
     // So is a closure that arrives where an array is expected: its pointer
     // becomes one cell.
@@ -6173,7 +6186,8 @@ extern "C" void* jdb_rc_new_flat(void* p) {
             continue;
         }
         JdbArray* row = rc_cell_row(a, i);
-        if (!row || udt_is_live(row)) continue;
+        if (!row) continue;
+        if (udt_is_live(row)) { guess_note(GS_CELL_INSTANCE); continue; }
         if ((row->flags & JDB_ARR_IMPLICIT_ROW) && row->parent != a) rc_row_out(row);
         if (RcEntry* held = rc_find((uintptr_t)row)) rc_hold(held, key, gen);
     }
@@ -6283,7 +6297,8 @@ extern "C" void jdb_rc_pin_cells(void* p) {
             continue;
         }
         JdbArray* row = rc_cell_row(a, i);
-        if (!row || udt_is_live(row)) continue;
+        if (!row) continue;
+        if (udt_is_live(row)) { guess_note(GS_CELL_INSTANCE); continue; }
         if ((row->flags & JDB_ARR_IMPLICIT_ROW) && row->parent != a) rc_row_out(row);
         if (RcEntry* held = rc_find((uintptr_t)row)) rc_keep(held);
     }
@@ -6942,7 +6957,7 @@ int32_t jdb_map_get_tagged(JdbMap* m, const char* key, int64_t* out_val) {
     // A date is epoch seconds like any f64, but it has to keep saying so or
     // the read renders the number.
     return (t == JD_TAG_ARR || t == JD_TAG_NATIVE_MAP || t == JD_TAG_VM_HANDLE ||
-            t == JD_TAG_DATE) ? t : JD_TAG_F64;
+            t == JD_TAG_DATE || t == JD_TAG_OBJ) ? t : JD_TAG_F64;
 }
 
 // String - String → remove all occurrences: "abcabc" - "bc" → "aa"
@@ -7137,7 +7152,15 @@ void jdb_print_array_elem(JdbArray* arr, int64_t idx) {
     {
         union { double d; int64_t i; } u; u.d = val;
         std::string text;
-        if (u.i && udt_text((const void*)(intptr_t)u.i, text)) {
+        bool shown = false;
+        if (cell_kind(arr, idx) == JD_TAG_OBJ) {
+            instance_text((const void*)(intptr_t)u.i, text);
+            shown = true;
+        } else if (u.i) {
+            shown = udt_text((const void*)(intptr_t)u.i, text);
+            if (shown) guess_note(GS_CELL_INSTANCE);
+        }
+        if (shown) {
             jdb_print_str(text.c_str());
             return;
         }
@@ -7173,6 +7196,13 @@ void jdb_print_array_elem(JdbArray* arr, int64_t idx) {
             if (!m) return;
             char* s = jdb_map_str(m);
             if (s) { fputs(s, stdout); free(s); }
+            return;
+        }
+        if (t == JD_TAG_OBJ) {
+            union { double d; int64_t i; } u; u.d = val;
+            std::string inst;
+            instance_text((const void*)(intptr_t)u.i, inst);
+            jdb_print_str(inst.c_str());
             return;
         }
         if (t == JD_TAG_I64) {
@@ -7939,10 +7969,17 @@ extern "C"
 __declspec(dllimport)
 #endif
 void jdrt_set_output_write_hook(void (*write)(const char* text, size_t len));
+static void instance_walk(const void* p, void (*sink)(void*, const char*, int64_t, int32_t), void* ctx);
+extern "C"
+#ifdef _WIN32
+__declspec(dllimport)
+#endif
+void jdrt_set_instance_walk(void (*walk)(const void*, void (*)(void*, const char*, int64_t, int32_t), void*));
 extern "C" void jdb_runtime_set_handle(void* h) {
     g_jdrt_handle = h;
     jdrt_set_output_flush_hook(flush_program_output);
     jdrt_set_output_write_hook(write_program_output);
+    jdrt_set_instance_walk(instance_walk);
 }
 
 // types[i] is 'd' for an f64 bit pun, 'i' for a whole number, 's' for a
@@ -8165,6 +8202,7 @@ JdbArray* jdb_array_str(JdbArray* arr) {
             union { double d; int64_t i; } u; u.d = arr->data[i];
             char* s = k == JD_TAG_STR ? jdb_str_dup_binary(decode_str(arr->data[i]))
                     : k == JD_TAG_NATIVE_MAP ? jdb_map_str((JdbMap*)(intptr_t)u.i)
+                    : k == JD_TAG_OBJ ? jdb_udt_text((JdbObject*)(intptr_t)u.i)
                     : is_d ? jdb_cvdate_num(arr->data[i])
                     : is_b ? jdb_str_bool(arr->data[i] != 0)
                     : kind_is_num(k) ? jdb_str(arr->data[i])
@@ -8232,6 +8270,9 @@ static void jdb_value_text(std::string& out, double val, int32_t tag) {
         }
         case JD_TAG_NATIVE_MAP:
             jdb_map_text((JdbMap*)(intptr_t)u.i, out);
+            return;
+        case JD_TAG_OBJ:
+            instance_text((const void*)(intptr_t)u.i, out);
             return;
         case JD_TAG_BOOL:
             out += val != 0.0 ? "TRUE" : "FALSE";
@@ -9676,6 +9717,7 @@ char* jdb_typeof_tag(int64_t tag) {
         case JdTag::BOOL:       return interned_word("BOOLEAN");
         case JdTag::DATE:       return interned_word("DATE");
         case JdTag::NONE:       return interned_word("NONE");
+        case JdTag::OBJ:        return interned_word("OBJECT");
         case JdTag::RUNTIME:
         default:                return interned_word("UNKNOWN");
     }
@@ -9684,7 +9726,7 @@ char* jdb_typeof_tag(int64_t tag) {
 // TYPEOF of a value whose kind is known only from its tag and bits: a TYPE
 // instance carries the array tag but is an OBJECT.
 char* jdb_typeof_val(int64_t tag, int64_t bits) {
-    if (tag == JD_TAG_ARR && bits && udt_is_live((const void*)(intptr_t)bits))
+    if (tag != JD_TAG_NATIVE_MAP && is_instance(bits, (int32_t)tag))
         return interned_word("OBJECT");
     return jdb_typeof_tag(tag);
 }
@@ -9701,7 +9743,7 @@ int32_t jdb_val_is_array(int64_t bits, int32_t tag) {
 // Whether a value with this tag and these bits is a TYPE instance, which
 // ISMAP answers TRUE for and ISARR FALSE.
 int64_t jdb_val_is_udt(int64_t tag, int64_t bits) {
-    return tag == JD_TAG_ARR && bits && udt_is_live((const void*)(intptr_t)bits) ? 1 : 0;
+    return tag != JD_TAG_NATIVE_MAP && is_instance(bits, (int32_t)tag) ? 1 : 0;
 }
 
 // ── FRMV$ (format array as string) ──────────────────────────
@@ -9746,6 +9788,10 @@ char* jdb_frmv(JdbArray* arr) {
                     char* ms = jdb_map_str((JdbMap*)(intptr_t)u.i);
                     emit(ms ? ms : "{}");
                     free(ms);
+                } else if (t == JD_TAG_OBJ) {
+                    std::string inst;
+                    instance_text((const void*)(intptr_t)u.i, inst);
+                    out += inst;
                 } else if (t == JD_TAG_VM_HANDLE) {
                     const char* vs = g_jdrt_handle
                         ? jdrt_val_to_str(g_jdrt_handle, u.i) : nullptr;
@@ -9822,6 +9868,11 @@ char* jdb_frmv_matrix(JdbArray* arr) {
                 char* ms = jdb_map_str((JdbMap*)(intptr_t)u.i);
                 std::string out = ms ? ms : "{}";
                 free(ms);
+                return out;
+            }
+            if (t == JD_TAG_OBJ) {
+                std::string out;
+                instance_text((const void*)(intptr_t)u.i, out);
                 return out;
             }
             if (t == JD_TAG_DATE) {
@@ -9963,6 +10014,14 @@ struct JdbObject {
 // value, ...}, names in capitals, members in declaration order.
 static bool udt_text(const void* p, std::string& out) {
     if (!p || !udt_is_live(p)) return false;
+    instance_text(p, out);
+    return true;
+}
+
+// The text of the instance at p, which the caller knows to be one by its tag
+// or by the member that holds it.
+static void instance_text(const void* p, std::string& out) {
+    if (!p || !udt_is_live(p)) { out += "{}"; return; }
     // An instance already being written (a member that points back to an
     // owner) and a text past 1 MB are cut off, so shared and circular
     // members cannot multiply the work level by level.
@@ -9970,7 +10029,7 @@ static bool udt_text(const void* p, std::string& out) {
     if (open.size() > 32 || out.size() > (1u << 20) ||
         std::find(open.begin(), open.end(), p) != open.end()) {
         out += "{...}";
-        return true;
+        return;
     }
     struct Deeper {
         const void* p;
@@ -10023,10 +10082,67 @@ static bool udt_text(const void* p, std::string& out) {
         }
     }
     out += '}';
-    return true;
+}
+
+// The members of an instance for the bridge, which copies it into a VM
+// object: __TYPE__ first, then each declared member under its name in
+// capitals with its value as bits and tag, as instance_text orders them. An
+// instance that is no longer live has no members.
+static void instance_walk(const void* p, void (*sink)(void*, const char*, int64_t, int32_t), void* ctx) {
+    const JdbObject* obj = (const JdbObject*)p;
+    if (!obj || !sink || !udt_is_live(p)) return;
+    auto upper = [](std::string s) {
+        for (auto& c : s) if (c >= 'a' && c <= 'z') c = char(c - 'a' + 'A');
+        return s;
+    };
+    std::string tn = upper(obj->type_name ? obj->type_name : "");
+    sink(ctx, "__TYPE__", (int64_t)(intptr_t)tn.c_str(), JD_TAG_STR);
+    for (const char* q = obj->layout; q && *q; ) {
+        const char* eq = strchr(q, '=');
+        if (!eq || !eq[1]) break;
+        std::string name(q, (size_t)(eq - q));
+        char kind = eq[1];
+        q = strchr(eq, ';');
+        if (q) q++;
+        std::string key = upper(name);
+        auto n = obj->num_fields.find(name);
+        union { double d; int64_t i; } u;
+        u.d = n != obj->num_fields.end() ? n->second : 0.0;
+        auto s = obj->str_fields.find(name);
+        auto o = obj->obj_fields.find(name);
+        if (kind == 's' || (kind == 'v' && s != obj->str_fields.end())) {
+            const char* text = s != obj->str_fields.end() && s->second ? s->second : "";
+            sink(ctx, key.c_str(), (int64_t)(intptr_t)text, JD_TAG_STR);
+        } else if (kind == 'o' || (kind == 'v' && o != obj->obj_fields.end())) {
+            const JdbObject* member = o != obj->obj_fields.end() ? o->second : nullptr;
+            if (member) sink(ctx, key.c_str(), (int64_t)(intptr_t)member, JD_TAG_OBJ);
+            else sink(ctx, key.c_str(), 0, JD_TAG_NONE);
+        } else if (kind == 'm') {
+            sink(ctx, key.c_str(), u.i, u.i ? JD_TAG_NATIVE_MAP : JD_TAG_NONE);
+        } else if (kind == 'a') {
+            sink(ctx, key.c_str(), u.i, JD_TAG_ARR);
+        } else if (kind == 'b') {
+            sink(ctx, key.c_str(), u.d != 0.0 ? 1 : 0, JD_TAG_BOOL);
+        } else if (kind == 'i') {
+            auto w = obj->int_fields.find(name);
+            sink(ctx, key.c_str(), w != obj->int_fields.end() ? w->second : (int64_t)u.d, JD_TAG_I64);
+        } else {
+            sink(ctx, key.c_str(), u.i, JD_TAG_F64);
+        }
+    }
 }
 
 extern "C" {
+
+// The text of an instance the caller knows to be one, as PRINT shows it; the
+// caller owns the text.
+char* jdb_udt_text(JdbObject* obj) {
+    return jdb_guard([&]() -> char* {
+        std::string out;
+        instance_text(obj, out);
+        return text_out(out);
+    }, [] { return _strdup(""); });
+}
 
 JdbObject* jdb_udt_new(const char* type_name) {
     return jdb_guard([&]() -> JdbObject* {
@@ -10186,16 +10302,14 @@ static char udt_kind_in(const char* table, const JdbObject* obj) {
 // Whether a runtime-tagged value is an instance whose TYPE declares the
 // member kinds is the table of.
 int32_t jdb_udt_has_member(int64_t bits, int32_t tag, const char* kinds) {
-    if (tag != JD_TAG_ARR && tag != JD_TAG_NATIVE_MAP) return 0;
     const JdbObject* obj = (const JdbObject*)(intptr_t)bits;
-    return obj && udt_is_live(obj) && udt_kind_in(kinds, obj) ? 1 : 0;
+    return is_instance(bits, tag) && udt_kind_in(kinds, obj) ? 1 : 0;
 }
 
 // Whether a runtime-tagged value is an instance of a TYPE.
 int32_t jdb_udt_is_instance(int64_t bits, int32_t tag) {
-    if (tag != JD_TAG_ARR && tag != JD_TAG_NATIVE_MAP) return 0;
     const JdbObject* obj = (const JdbObject*)(intptr_t)bits;
-    return obj && udt_is_live(obj) && obj->type_name && *obj->type_name ? 1 : 0;
+    return is_instance(bits, tag) && obj->type_name && *obj->type_name ? 1 : 0;
 }
 
 // A member declared AS MAP: one never assigned gets its empty map on the
@@ -10236,14 +10350,11 @@ void* jdb_udt_get_arr(JdbObject* obj, const char* field) {
 int32_t jdb_udt_get_tagged(int64_t bits, int32_t tag, const char* field,
                            const char* kinds, int32_t optional, int64_t* out) {
     *out = 0;
-    if (tag == JD_TAG_NATIVE_MAP) {
-        // A value typed as a map at compile time may be an instance.
-        if (!bits || !udt_is_live((const void*)(intptr_t)bits)) return JD_TAG_NONE;
-        tag = JD_TAG_ARR;
-    }
+    // A value typed as a map at compile time may be an instance.
+    if (tag == JD_TAG_NATIVE_MAP && !is_instance(bits, tag)) return JD_TAG_NONE;
     if (optional && tag == JD_TAG_NONE) return JD_TAG_NONE;
     JdbObject* obj = (JdbObject*)(intptr_t)bits;
-    if (tag != JD_TAG_ARR || !obj || !udt_is_live(obj)) {
+    if (!is_instance(bits, tag)) {
         jdb_err_set("Cannot access field on non-object", 1);
         return JD_TAG_NONE;
     }
@@ -10262,7 +10373,7 @@ int32_t jdb_udt_get_tagged(int64_t bits, int32_t tag, const char* field,
     if (k == 'o' || (!k && o != obj->obj_fields.end())) {
         JdbObject* v = o != obj->obj_fields.end() ? o->second : nullptr;
         *out = (int64_t)(intptr_t)v;
-        return v ? JD_TAG_ARR : JD_TAG_NONE;
+        return v ? JD_TAG_OBJ : JD_TAG_NONE;
     }
     auto n = obj->num_fields.find(field);
     double d = n != obj->num_fields.end() ? n->second : 0.0;
@@ -10307,20 +10418,19 @@ void jdb_udt_set_tagged(int64_t bits, int32_t tag, const char* field,
     u.i = vbits;
     double num = (vtag == JD_TAG_I64 || vtag == JD_TAG_BOOL) ? (double)vbits : u.d;
     // A value typed as a map at compile time may be an instance.
-    if (tag == JD_TAG_NATIVE_MAP && bits && udt_is_live((const void*)(intptr_t)bits))
-        tag = JD_TAG_ARR;
-    if (tag == JD_TAG_NATIVE_MAP && bits) {
+    const bool instance = is_instance(bits, tag);
+    if (tag == JD_TAG_NATIVE_MAP && bits && !instance) {
         jdb_map_set_bits((JdbMap*)(intptr_t)bits, field, vbits, vtag);
         return;
     }
     JdbObject* obj = (JdbObject*)(intptr_t)bits;
-    if (tag != JD_TAG_ARR || !obj || !udt_is_live(obj)) {
+    if (!instance) {
         jdb_err_set("Cannot index-assign into this type", 1);
         return;
     }
     if (!field) return;
     char k = udt_kind_in(kinds, obj);
-    if (!k) k = vtag == JD_TAG_STR ? 's' : vtag == JD_TAG_ARR && udt_is_live((void*)(intptr_t)vbits) ? 'o' : 'n';
+    if (!k) k = vtag == JD_TAG_STR ? 's' : vtag != JD_TAG_NATIVE_MAP && is_instance(vbits, vtag) ? 'o' : 'n';
     if (k == 's') {
         if (vtag == JD_TAG_STR) {
             jdb_udt_set_str(obj, field, (const char*)(intptr_t)vbits);
@@ -10331,13 +10441,13 @@ void jdb_udt_set_tagged(int64_t bits, int32_t tag, const char* field,
         }
     } else if (k == 'o') {
         void* v = (void*)(intptr_t)vbits;
-        jdb_udt_set_obj(obj, field, vtag == JD_TAG_ARR && udt_is_live(v) ? (JdbObject*)v : nullptr);
+        jdb_udt_set_obj(obj, field, vtag != JD_TAG_NATIVE_MAP && is_instance(vbits, vtag) ? (JdbObject*)v : nullptr);
     } else if (k == 'b') {
         jdb_udt_set_f64(obj, field, vtag == JD_TAG_STR ? 0.0 : (num != 0.0 ? 1.0 : 0.0));
     } else if (k == 'm') {
         // The slot is read back as a JdbMap*: only a map goes in, a VM map
         // as a native copy.
-        if (vtag == JD_TAG_NATIVE_MAP && vbits && !udt_is_live((void*)(intptr_t)vbits)) {
+        if (vtag == JD_TAG_NATIVE_MAP && vbits && !is_instance(vbits, vtag)) {
             jdb_udt_set_container(obj, field, vbits);
         } else if (vtag == JD_TAG_VM_HANDLE && g_jdrt_handle) {
             JdbMap* m = jdb_map_new();
@@ -10350,7 +10460,7 @@ void jdb_udt_set_tagged(int64_t bits, int32_t tag, const char* field,
     } else if (k == 'a') {
         // The slot is read back as a JdbArray*: only an array goes in, a VM
         // array as a native copy, NONE as an empty member.
-        if (vtag == JD_TAG_ARR && !udt_is_live((void*)(intptr_t)vbits)) {
+        if (vtag == JD_TAG_ARR && !is_instance(vbits, vtag)) {
             jdb_udt_set_container(obj, field, vbits);
         } else if (vtag == JD_TAG_VM_HANDLE && g_jdrt_handle) {
             union { double d; int64_t i; } w;
@@ -10374,7 +10484,7 @@ int32_t jdb_udt_method_of(int64_t bits, int32_t tag, const char* method, const c
     std::string up = method ? method : "";
     for (auto& c : up) if (c >= 'a' && c <= 'z') c = char(c - 'a' + 'A');
     // A value typed as a map at compile time may be an instance.
-    if ((tag != JD_TAG_ARR && tag != JD_TAG_NATIVE_MAP) || !obj || !udt_is_live(obj)) {
+    if (!is_instance(bits, tag)) {
         jdb_err_set(("Cannot call method '" + up + "' on value").c_str(), 1);
         return -1;
     }
@@ -10640,7 +10750,7 @@ static void hof_tag_cells(JdbArray* r, const std::vector<int8_t>& tags) {
     for (int64_t i = 0; i < r->length; i++) {
         r->elem_tags[i] = tags[(size_t)i];
         int t = tags[(size_t)i];
-        if (t == JD_TAG_STR || t == JD_TAG_ARR || t == JD_TAG_NATIVE_MAP) ptr = true;
+        if (t == JD_TAG_STR || t == JD_TAG_ARR || t == JD_TAG_NATIVE_MAP || t == JD_TAG_OBJ) ptr = true;
         if (t != JD_TAG_STR) all_str = false;
     }
     r->flags |= 8;
