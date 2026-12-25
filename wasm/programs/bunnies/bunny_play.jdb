@@ -763,6 +763,7 @@ EXPORT SUB USENEAR(near)
             ELSE
                 BUNNY_SOUND.SFX("search", 0.5, 1.4)
                 DIM lit = BUNNY_RULES.EFFECT("flag " + near{"name"})
+                lit = BUNNY_RULES.EFFECT("flag clear_" + near{"name"})
                 lit = BUNNY_RULES.EFFECT("add lamps")
             ENDIF
         CASE "sign"

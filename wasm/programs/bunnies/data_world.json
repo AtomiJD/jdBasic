@@ -66,7 +66,7 @@
 {"map":"map_bay","when":"!flag.chapter3","scene":"bay_in"},
 {"map":"map_vault","when":"!flag.crossed","scene":"vault_in"},
 {"map":"map_vault","area":"area_lamp_hall","when":"!flag.saw_lamp_hall","scene":"lamp_hall"},
-{"map":"map_vault","near":["buffer_home",48],"when":"!flag.bat_home","scene":"bat_home"},
+{"map":"map_vault","when":"cart.map_vault/cart_bat=buffer_home & !flag.bat_home","scene":"bat_home"},
 {"map":"map_vault","area":"area_deep","when":"!flag.saw_golem & !beaten.golem","scene":"golem_meet"},
 {"map":"map_vault","when":"beaten.golem & !flag.golem_done","scene":"golem_done"},
 {"map":"map_bay","area":"area_buoy1","when":"flag.exam_passed & !flag.buoy1 & flag.sailing","scene":"buoy1"},

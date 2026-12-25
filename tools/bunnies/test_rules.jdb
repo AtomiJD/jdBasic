@@ -415,6 +415,10 @@ FOR flood_try = 1 TO 6
 NEXT flood_try
 Check("without the purser on her feet nobody is buried", ANY(SELECT(LAMBDA u -> MAP.EXISTS(u{"states"}, "buried"), TAKE(3, paper{"units"}))), FALSE)
 Check("and that fight goes on", BUNNY_RULES.CHECKOVER$(paper), "")
+Fresh()
+Check("a cart that never rode stands nowhere by name", BUNNY_RULES.HOLDS("cart.map_vault/cart_bat=buffer_home"), FALSE)
+BUNNY_RULES.S{"track"} = {"map_vault/cart_bat": "buffer_home"}
+Check("a condition asks at which buffer a cart stands", BUNNY_RULES.HOLDS("cart.map_vault/cart_bat=buffer_home & !cart.map_vault/cart_bat=buffer_bat"), TRUE)
 better = TRUE
 times = 200
 DIM golem_low = Weigh("paper golem, three at 10", all3, 10, [["golem", 13]])

@@ -428,6 +428,9 @@ EXPORT FUNC VALUEOF(key$)
             RETURN S{"beaten"}{id$} ?? 0
         CASE "spared"
             RETURN S{"spared"}{id$} ?? 0
+        CASE "cart"
+            ' The buffer a cart was last brought to, by map/cart; "" before its first ride.
+            RETURN (S{"track"} ?? {}){id$} ?? ""
         CASE "quest"
             RETURN (S{"quests"}{id$} ?? {"state": "none"}){"state"}
         CASE "step"
