@@ -131,6 +131,9 @@ Check("the bell turns low water to high", BUNNY_RULES.HOLDS("tide.high"))
 ' ---- the boat ----
 Stand(8, 5, "right")
 BUNNY_PLAY.USENEAR(BUNNY_WORLD.NEARBY())
+Check("without the permit the boat stays chained", NOT BUNNY_WORLD.SAILING())
+BUNNY_RULES.S{"flags"}{"boat_ok"} = 1
+BUNNY_PLAY.USENEAR(BUNNY_WORLD.NEARBY())
 DIM p = BUNNY_WORLD.PLAYER
 Check("the party boards at the pier at high water", BUNNY_WORLD.SAILING() ANDALSO p{"x"} > SHORE)
 Check("the others sit in the boat and are not drawn", LEN(FILTER(LAMBDA q -> q{"kind"} = "hero" ANDALSO NOT q{"hidden"}, BUNNY_WORLD.ACTORS)) = 1)

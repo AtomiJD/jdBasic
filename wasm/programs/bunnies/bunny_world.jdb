@@ -778,6 +778,18 @@ SUB MakeActors(at$)
         PUSH(ACTORS, a)
         k = k + 1
     NEXT h
+    ' Who comes along for good walks behind the party on every map.
+    DIM friend = NONE
+    FOR EACH friend IN W{"companions"} ?? []
+        IF BUNNY_RULES.HOLDS(friend[1]) THEN
+            DIM fa = NewActor("with_" + friend[0], "person", friend[0], "npc_" + friend[0], free[0], free[1])
+            fa{"follows"} = TRUE
+            fa{"solid"} = FALSE
+            fa{"order"} = 0
+            fa{"props"} = {"talk": friend[2]}
+            PUSH(ACTORS, fa)
+        ENDIF
+    NEXT friend
     DIM c = CLAMP(INT(free[0] / TILE), 0, cols_n - 1)
     DIM r = CLAMP(INT(free[1] / TILE), 0, rows_n - 1)
     DIM box = BoxOf(parts, parts[r][c])

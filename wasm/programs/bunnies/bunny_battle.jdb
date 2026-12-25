@@ -912,6 +912,11 @@ EXPORT FUNC FIGHTNOW$(foes, surprise$)
     BUNNY_SOUND.SFX("reveal", 0.5, 0.5)
     Curtained(0, 1, 380)
     stage$ = BUNNY_WORLD.MAPDATA(){"fight"}
+    ' A boss may bring a ground of its own.
+    DIM foe_in = NONE
+    FOR EACH foe_in IN foes
+        stage$ = (B{"bosses"}{foe_in[0]} ?? {}){"stage"} ?? stage$
+    NEXT foe_in
     cut = NONE
     backdrop = GroundPicture(stage$)
     fight = BUNNY_RULES.NEWFIGHT(foes, surprise$)

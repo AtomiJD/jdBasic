@@ -345,13 +345,15 @@ FUNC DoStep$(text$)
         CASE "fib"
             ' Caught at something silly: a whistle, a look away, then the line.
             DIM fib = BUNNY_RULES.D{"world"}{"fib"}
-            a = Who(w[1])
-            a{"face"} = fib{"face"}
-            a{"emote"} = fib{"emote"}
-            a{"emote_ms"} = BUNNY_CORE.NOW_MS
+            a = BUNNY_WORLD.ACTOR(w[1])
+            IF NOT ISNONE(a) THEN
+                a{"face"} = fib{"face"}
+                a{"emote"} = fib{"emote"}
+                a{"emote_ms"} = BUNNY_CORE.NOW_MS
+            ENDIF
             BUNNY_SOUND.SFX(fib{"sound"}, 0.5, 1)
             WAITFOR(fib{"wait"})
-            SAYTEXT(w[1], fib{"mood"}, BUNNY_CORE.T$(w[2]))
+            SAYTEXT(w[1], IIF(BUNNY_CORE.HASCLIP("face_" + w[1], fib{"mood"}), fib{"mood"}, "neutral"), BUNNY_CORE.T$(w[2]))
         CASE "tell"
             SAYTEXT("", "", BUNNY_CORE.T$(w[1]))
         CASE "ask"
@@ -647,6 +649,8 @@ EXPORT SUB USENEAR(near)
             IF BUNNY_WORLD.SAILING() THEN
                 BUNNY_SOUND.SFX("splash_boat", 0.5, 1)
                 BUNNY_WORLD.LAND(near{"name"})
+            ELSEIF NOT BUNNY_RULES.HOLDS(BUNNY_RULES.D{"world"}{"boat_when"} ?? "") THEN
+                RUNSTEPS(["tell boat.locked"], "")
             ELSEIF BUNNY_WORLD.BOATAT$() <> near{"name"} THEN
                 RUNSTEPS(["tell boat.away"], "")
             ELSEIF BUNNY_WORLD.BOARD(near{"name"}) THEN
