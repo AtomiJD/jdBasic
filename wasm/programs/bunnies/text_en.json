@@ -401,4 +401,8 @@
 "fight.kraki.hug":"Kraki hugs eight times over! Whoever is hugged like that does not move.",
 "fight.kraki.ink":"Kraki squirts ink! The foes see black.",
 "fight.kraki.cuddle":"Kraki hugs eight times over. Mmpf. Air. But it does help.",
-"name.kraki":"Kraki"}
+"name.kraki":"Kraki",
+"search.sea_glass":"A piece of sea glass, ground round by the sand. Under it lie a few coins somebody lost at high water.",
+"search.anchor":"An anchor without a ship. It holds the harbour floor down, in case that wants to leave as well.",
+"search.wreck":"A wreck. On one plank it says: \"Do not touch. Back soon. Signed, the sea.\"",
+"search.tide_table":"The tide table. High water: \"soon\". Somebody has crossed out \"soon\" and written \"allegedly\" above it."}

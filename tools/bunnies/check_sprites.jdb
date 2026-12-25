@@ -4,7 +4,7 @@
 ' no figure is cut off or jumps between the frames of a walk.
 ' Every id the data files and the maps ask for has its picture and its clip.
 '   jdBasic tools/bunnies/check_sprites.jdb [folder] [what,what]
-' what is hero_ face_ npc_ animal_ foe_ icon_ fx_ prop_ or ids; without it all.
+' what is hero_ face_ npc_ ally_ animal_ foe_ icon_ fx_ prop_ or ids; without it all.
 ' Run from the root of the worktree. Copies go to tmp/bunnies/spr_check.
 OPTION "EXPLICIT"
 IMPORT COLORS
@@ -214,13 +214,16 @@ DIM boss_table$ AS STRING = ""
 
 SUB CheckBossPart(name$, id$, stored)
     DIM is_head AS BOOLEAN = RIGHT$(id$, 5) = "_head"
-    DIM is_foot AS BOOLEAN = RIGHT$(id$, 7) = "_body_b"
+    DIM is_claw AS BOOLEAN = INSTR(id$, "_claw_") >= 0
+    DIM is_foot AS BOOLEAN = is_claw ORELSE RIGHT$(id$, 7) = "_body_b"
     IF is_head THEN
         CheckClips(name$, stored, FLATTEN([part_names, ["closed", "turn", "tired"]]), FLATTEN([part_sizes, [2, 6, 3]]))
+    ELSEIF is_claw THEN
+        CheckClips(name$, stored, FLATTEN([part_names, ["hold", "open"]]), FLATTEN([part_sizes, [4, 3]]))
     ELSE
         CheckClips(name$, stored, part_names, part_sizes)
     ENDIF
-    CheckLoops(name$, stored, ["idle", "closed", "tired"])
+    CheckLoops(name$, stored, ["idle", "closed", "tired", "hold"])
     CheckFeet(name$, stored, 64, IIF(is_foot, 59, 63), IIF(is_foot, ["idle", "attack", "special", "hurt", "down"], []), 1)
     Check(name$ + " strikes as the blow lands", ShownAt(stored, "attack", 0.4) = 2 ANDALSO ShownAt(stored, "attack", 0.45) = 2)
     Check(name$ + " special is over in time", LengthMs(stored, "special") <= 700)
@@ -305,6 +308,37 @@ SUB CheckJoints(id$)
     NEXT wing$
 ENDSUB
 
+' The Giant Crab keeps its parts in step, so picture is held against picture,
+' also when the shell lies one pixel off: the roots of arms and legs are behind
+' the shell, the feet of the stalks on it, and the rider sits on it.
+SUB CheckCrab()
+    DIM places AS MAP = JSON.PARSE(TXTREADER$("tools/bunnies/bigcrab_parts.json")){"bigcrab"}
+    DIM parts AS MAP = {}
+    DIM part AS ARRAY
+    DIM k AS INTEGER
+    DIM y AS ARRAY = INT(IOTA(40000, 0) / 200) - 170
+    DIM x AS ARRAY = IOTA(40000, 0) MOD 200 - 100
+    DIM bare AS ARRAY = [0, 0, 0, 0]
+    FOR EACH part IN places{"parts"}
+        parts{part[0]} = PartTables("bigcrab", part)
+    NEXT part
+    DIM rider AS ARRAY = PartTables("toni", ["rider", places{"rider"}[1], places{"rider"}[2]])
+    FOR k = 0 TO SUM(part_sizes) - 1
+        DIM shell AS ARRAY = Always([parts{"body"}[k]])
+        DIM low AS ARRAY = Ever([rider[k]])
+        bare = bare + [SUM(parts{"claw_l"}[k] * (x > -16) * (1 - shell)), SUM(parts{"claw_r"}[k] * (x < 15) * (1 - shell)), 0, 0]
+        DIM stalks AS ARRAY = parts{"eyes"}[k]
+        DIM foot AS DOUBLE = MAX(stalks * (y + 200)) - 200
+        bare = bare + [0, 0, SUM(stalks * (y > foot - 6) * (1 - shell)), 0]
+        foot = MAX(low * (y + 200)) - 200
+        bare = bare + [0, 0, 0, SUM(low * (y > foot - 5) * (1 - shell))]
+    NEXT k
+    Check("bigcrab: the left arm and legs begin behind the shell", bare[0] = 0, STR$(bare[0]))
+    Check("bigcrab: the right arm and legs begin behind the shell", bare[1] = 0, STR$(bare[1]))
+    Check("bigcrab: the eyes stand on the shell", bare[2] = 0, STR$(bare[2]))
+    Check("bigcrab: the rider sits on the shell", bare[3] = 0, STR$(bare[3]))
+ENDSUB
+
 SUB CheckKind(starts$, name$, stored)
     DIM id$ AS STRING = REPLACE$(MID$(name$, LEN(starts$)), ".png", "")
     DIM c AS MAP
@@ -316,13 +350,22 @@ SUB CheckKind(starts$, name$, stored)
                 CheckFeet(name$, stored, 48, 43, ["sleep"], 1)
                 EXITSUB
             ENDIF
-            CheckClips(name$, stored, ["idle_down", "walk_down", "walk_up", "walk_left", "walk_right", "work", "talk", "idle_up", "idle_left", "idle_right"], [4, 4, 4, 4, 4, 5, 4, 1, 1, 1])
+            IF id$ = "kraki" THEN
+                CheckClips(name$, stored, ["idle_down", "walk_down", "walk_up", "walk_left", "walk_right", "work", "talk", "idle_up", "idle_left", "idle_right", "hug", "caged"], [4, 4, 4, 4, 4, 5, 4, 1, 1, 1, 5, 4])
+                Check(name$ + " hugs once and is caged on and on", NOT ClipNamed(stored, "hug"){"loop"} ANDALSO ClipNamed(stored, "caged"){"loop"})
+            ELSE
+                CheckClips(name$, stored, ["idle_down", "walk_down", "walk_up", "walk_left", "walk_right", "work", "talk", "idle_up", "idle_left", "idle_right"], [4, 4, 4, 4, 4, 5, 4, 1, 1, 1])
+            ENDIF
             CheckFeet(name$, stored, 48, 43, IIF(FIND_IN_ARRAY(floats, id$) >= 0, [], ["idle_down", "walk_down", "walk_up", "walk_left", "walk_right", "talk", "idle_up", "idle_left", "idle_right"]), 1)
+        CASE "ally_"
+            CheckClips(name$, stored, ["idle", "hug", "ink", "cheer"], [4, 6, 5, 4])
+            CheckLoops(name$, stored, ["idle", "cheer"])
+            CheckFeet(name$, stored, 64, 59, ["idle", "ink"], 1)
         CASE "animal_"
             CheckClips(name$, stored, ["idle", "move", "special"], [6, 6, 6])
             CheckFeet(name$, stored, 32, IIF(id$ = "butterfly", 31, 27), IIF(id$ = "butterfly" ORELSE FIND_IN_ARRAY(flyers, id$) >= 0, [], ["idle"]), 1)
         CASE "foe_"
-            IF LEFT$(id$, 4) = "owl_" THEN
+            IF LEFT$(id$, 4) = "owl_" ORELSE LEFT$(id$, 8) = "bigcrab_" ORELSE id$ = "toni_rider" THEN
                 CheckBossPart(name$, id$, stored)
                 EXITSUB
             ENDIF
@@ -454,7 +497,7 @@ DIM filled AS ARRAY = ["face_king.png", "face_farmer.png", "face_miller.png"]
 DIM cli AS ARRAY = OS.ARGS()
 DIM folder$ AS STRING = "wasm/programs/bunnies"
 IF LEN(cli) > 1 THEN folder$ = cli[1]
-DIM wanted$ AS STRING = "hero_,face_,npc_,animal_,foe_,icon_,fx_,prop_,ids"
+DIM wanted$ AS STRING = "hero_,face_,npc_,ally_,animal_,foe_,icon_,fx_,prop_,ids"
 IF LEN(cli) > 2 THEN wanted$ = cli[2]
 IF NOT FILE.EXISTS("tmp/bunnies/spr_check") THEN MKDIR "tmp/bunnies/spr_check"
 DIM sheet_file$ AS STRING
@@ -485,5 +528,6 @@ FOR EACH starts$ IN FILTER(LAMBDA s$ -> s$ <> "ids", SPLIT(wanted$, ","))
     NEXT sheet_file$
 NEXT starts$
 IF FIND_IN_ARRAY(SPLIT(wanted$, ","), "foe_") >= 0 ANDALSO FILE.EXISTS(folder$ + "/foe_owl_head.png") THEN CheckJoints("owl")
+IF FIND_IN_ARRAY(SPLIT(wanted$, ","), "foe_") >= 0 ANDALSO FILE.EXISTS(folder$ + "/foe_bigcrab_body.png") THEN CheckCrab()
 IF FIND_IN_ARRAY(SPLIT(wanted$, ","), "ids") >= 0 THEN CheckIds()
 PRINT "RESULTS: "; passed; " passed, "; failed; " failed"

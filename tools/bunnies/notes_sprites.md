@@ -213,3 +213,83 @@ pool and one warm star.
 | `gen_sprites_figures_all.jdb` | `tmp/bunnies/samples/figures_all.png` from the finished files |
 | `sprite_plume.jdb` | module: rows of feathers, round shading, long feathers |
 | `sprite_stage.jdb` | module: puts finished sheets together on one picture |
+
+# Notes on the figures of chapter 3
+
+First samples: Kraki, Tentacle Toni and the Giant Crab.
+
+## Kraki
+
+`npc_kraki` has the clips of all persons and `hug` (5, plays once, 1 2 1 5 2
+steps at 5 a second) and `caged` (4, runs on). The sprite editor holds 32
+pictures, so clips share some: a walk is three pictures there and back, she
+stands as in the middle of a walk, `talk` has two pictures of `idle_down`.
+`face_kraki` has `neutral happy angry surprised sad`. `ally_kraki` (64, facing
+left) has `idle` 4, `hug` 6, `ink` 5, `cheer` 4; `idle` and `cheer` run on.
+
+- **hug**: the arms fly open in the second picture, close in the third and hold
+  in the fourth (in `ally_kraki` in the fifth). Who is hugged is drawn before
+  her at the same x, in the map 12 pixels higher, in battle 10, so that the face
+  looks over her head and the arms lie round both sides.
+- **caged**: she holds on to two bars, 14 pixels to the left and 15 to the right
+  of her middle, at the height of her cheeks. The cage is not in the picture.
+- **ink** leaves her mouth in the third picture and flies to the left.
+
+Touches: two fins that hang like bunches of hair and lift when she is happy, a
+gold starfish that holds one of them, lashes, freckles, light spots on the
+crown, a hem like a skirt where the arms begin, a bracelet, bubbles when she
+talks, three shells she juggles in `work`, bunches of weed in `cheer`.
+
+## Tentacle Toni
+
+`npc_toni` as all persons, `face_toni` with `neutral happy angry sad`. Whatever
+he owns is tied to him: the skipper's cap has a cord under the chin, the
+strongbox one to his belt. The life ring never comes off. Lids and brows hang
+with worry, the moustache is two small tentacles. In `work` he holds out a
+fish, cannot part with it and hugs it.
+
+## The Giant Crab
+
+Four parts and a rider, back to front, as the engine reads them (the same line
+stands in `bigcrab_parts.json`):
+
+```json
+"bigcrab":{"parts":[["claw_l",-76,-59],["claw_r",12,-59],["body",-32,-62],["eyes",-32,-94]],"rider":["foe_toni_rider",-30,-100],"held":[54,-14],"half":60,"high":84}
+```
+
+- `parts` as with the owl: upper left corner of the 64 x 64 frame, seen from the
+  middle of the feet. The feet stand on row 59 of the claws, which bring the
+  three legs of their side.
+- `rider`: sheet and place of Toni. He is drawn after `body` and before `eyes`,
+  from the second part of the battle on. With him the boss is 100 high, without
+  him 84.
+- `held`: where the middle of the feet of a heroine lies whom `claw_r` holds,
+  playing her clip `hurt`. She is drawn after `claw_l` and before `claw_r`.
+
+| Clip | Pictures | Rate | Plays | Parts |
+|---|---|---|---|---|
+| `idle` | 4, held 4 2 4 1 steps | 4 | on and on | all |
+| `attack` | 5, the blow is picture 2 | 9 | once | all |
+| `special` | 6, claws and net come down in picture 3 | 9 | once | all |
+| `hurt` | 2, held 1 2 steps | 8 | once | all |
+| `down` | 4, held 1 1 1 2 steps | 6 | once, stays on the last | all |
+| `hold` | 4, held 2 1 2 1 steps | 4 | on and on | claws |
+| `open` | 3, held 1 2 1 steps | 8 | once, lets go | claws |
+
+The parts sink and rise together, so all of them play the same clip from the
+same moment; only a claw in `hold` or `open` goes with `idle` of the others.
+`check_sprites.jdb` tests picture by picture, also one pixel off, that arms and
+legs begin behind the shell, the stalks stand on it and the rider sits on it.
+
+Touches: one claw is larger, the small one has a bandage; a rope round the shell
+with an anchor, because Toni ties up what he does not want to lose; barnacles,
+weed that swings, a crack mended with a plank; eyes that do not always agree; a
+sulking mouth, foam in `special`, crosses in the eyes at the end. The rider
+wears the tile of the bay on a cord and holds on to it when he is beaten.
+
+| Program | Makes |
+|---|---|
+| `gen_sprites_bay_kraki.jdb` | `npc_kraki`, `face_kraki`, `ally_kraki` |
+| `gen_sprites_bay_toni.jdb` | `npc_toni`, `face_toni`, `foe_toni_rider` |
+| `gen_sprites_bay_crab.jdb` | the four parts |
+| `gen_sprites_bay.jdb` | `tmp/bunnies/samples/bay_figures.png` from the finished files |

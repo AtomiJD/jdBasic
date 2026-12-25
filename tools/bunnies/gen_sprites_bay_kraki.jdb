@@ -1,0 +1,608 @@
+' Draws Kraki, the small squid who hugs with all eight arms: the person on the
+' map, the portraits and the helper in battle.
+'   jdBasic tools/bunnies/gen_sprites_bay_kraki.jdb look <npc or ally or face> [clips] [zoom] [per row] [picture]
+'   jdBasic tools/bunnies/gen_sprites_bay_kraki.jdb make <npc or ally or face> [folder]
+' Run from the root of the worktree. All sizes are drawn from the measures of
+' the figure on the map, 48 x 48, she looks to the left when she turns.
+OPTION "EXPLICIT"
+IMPORT SPRITE_KIT
+IMPORT SPR
+
+CONST BODY = 0
+CONST CLOTHES = 1
+CONST FACE = 2
+CONST GEAR = 3
+CONST AXIS = 23.5
+CONST GROUND = 43
+CONST SKIN = "coral"
+
+DIM s AS DOUBLE = 1             ' how much larger than on the map
+DIM ox AS DOUBLE = 0
+DIM oy AS DOUBLE = 0
+DIM p AS MAP = {}               ' the pose, see Rest
+
+FUNC PX(x) AS INTEGER
+    RETURN ROUND(ox + s * x)
+ENDFUNC
+FUNC PY(y) AS INTEGER
+    RETURN ROUND(oy + s * y)
+ENDFUNC
+
+' bob moves the head down, lean its tip to the right, tall stretches it, look
+' is -1 to the left and 0 to the viewer, flap lifts the fins, step moves the
+' arms she stands on, wind trails them. arms holds the curves of arms that do
+' something else, number -> points; over the numbers of those before the face.
+FUNC Rest() AS MAP
+    RETURN {"bob": 0, "lean": 0, "tall": 1, "look": 0, "back": FALSE, "flap": 0, "step": 0, "wind": 0, "arms": {}, "over": [], "eyes": "open", "mouth": "smile", "rise": 0, "brows": "", "small": 0}
+ENDFUNC
+
+' A place on the head after leaning and stretching.
+FUNC At(x, y) AS ARRAY
+    DIM up AS DOUBLE = 31 - y
+    RETURN [AXIS + (x - AXIS) * (1.12 - 0.12 * p{"tall"}) + p{"lean"} * up / 21, 31 - up * p{"tall"} + p{"bob"} - p{"rise"}]
+ENDFUNC
+FUNC Placed(points AS ARRAY) AS ARRAY
+    RETURN SELECT(LAMBDA q -> At(q[0], q[1]), points)
+ENDFUNC
+' A round spot on the head.
+FUNC Spot(x, y, rx, ry) AS ARRAY
+    DIM a AS ARRAY = At(x, y)
+    RETURN SPR.OV(a[0], a[1], rx, ry)
+ENDFUNC
+
+' ---- arms ----
+
+' Suckers along the inner side of a curve of three or four points.
+SUB Suckers(points AS ARRAY, side)
+    DIM k AS INTEGER
+    DIM j AS INTEGER
+    DIM r AS INTEGER
+    FOR k = IIF(s < 1.2, 5, 3) TO 7
+        DIM t AS DOUBLE = k / 8
+        DIM xs AS ARRAY = SELECT(LAMBDA q -> q + 0, points)
+        FOR r = LEN(points) - 1 TO 1 STEP -1
+            FOR j = 0 TO r - 1
+                xs[j] = xs[j] * (1 - t) + xs[j + 1] * t
+            NEXT j
+        NEXT r
+        IF s < 1.2 THEN
+            IF k MOD 2 = 1 THEN SPR.OVER(BODY, SPR.OV(xs[0][0], xs[0][1], 0.8, 0.8), "coral", 5)
+        ELSE
+            SPR.OVER(BODY, SPR.OV(xs[0][0] - side * 0.3, xs[0][1], 0.75, 0.75), "coral", 5)
+        ENDIF
+    NEXT k
+ENDSUB
+
+' Arm k of eight, 0 the outermost on the left. The four in the second row are
+' 1 3 4 6 and a tone darker.
+SUB OneArm(k)
+    DIM j AS INTEGER = IIF(k < 4, -1, 1)
+    DIM n AS INTEGER = IIF(k < 4, 3 - k, k - 4)
+    DIM behind AS BOOLEAN = n = 1
+    DIM name$ AS STRING = STR$(k)
+    IF MAP.EXISTS(p{"arms"}, name$) THEN
+        DIM points AS ARRAY = p{"arms"}{name$}
+        SPR.ADD(BODY, SPR.LI(points), SKIN, 3, IIF(s > 1.5, 3, 1))
+        Suckers(points, j)
+        EXITSUB
+    ENDIF
+    ' standing: tips on the ground, the outermost curl up
+    DIM root AS DOUBLE = AXIS + j * [1.8, 4.6, 7.2, 8.8][n]
+    DIM foot AS DOUBLE = AXIS + j * [2.4, 6.8, 11, 15.6][n] + p{"wind"} * [0.6, 0.8, 1, 1.2][n]
+    DIM lift AS DOUBLE = MAX([0, p{"step"} * IIF(k MOD 2 = 0, 1, -1)]) * 2.6
+    foot = foot + p{"step"} * IIF(k MOD 2 = 0, 1, -1) * 0.8
+    DIM m AS ARRAY = []
+    IF n = 3 THEN
+        m = SPR.LI([[root, 30, 2.6], [root + j * 1.4, 43, 2.7], [foot, 44 - lift, 2.2], [foot + j * 1.2, 37.4 - lift, 1.3]])
+    ELSE
+        m = SPR.LI([[root, 30, 2.7], [root + j * 0.4, 38, 2.6], [foot, GROUND - 1.5 - lift, 2]])
+    ENDIF
+    SPR.ADD(BODY, m * SPR.BX(0, 0, 47, GROUND), SKIN, IIF(behind, 2, 3), 1)
+    ' a bracelet of shells on one arm
+    IF k = 6 THEN SPR.OVER(BODY, SPR.BX(root - 4, 37.4 - lift, root + 6, 38.4 - lift), "sea", 4)
+ENDSUB
+
+' ---- head ----
+
+' The two fins hang like bunches of hair.
+SUB Fin(j)
+    DIM f AS DOUBLE = p{"flap"}
+    DIM far AS DOUBLE = IIF(p{"look"} * j > 0, 0.72, 1)
+    DIM out AS ARRAY = Placed([[AXIS + j * 5.4, 12.6], [AXIS + j * (6 + 6 * far), 9 - f], [AXIS + j * (6 + 11 * far), 12.6 - f * 1.3], [AXIS + j * (6 + 11.4 * far), 19 - f], [AXIS + j * (6 + 7.4 * far), 22.6 - f * 0.6], [AXIS + j * 9, 18]])
+    SPR.ADD(BODY, SPR.RO(out), SKIN, 3, IIF(s > 1.5, 4, 2))
+    DIM ridge AS ARRAY = Placed([[AXIS + j * 9, 14.4], [AXIS + j * (6 + 7.6 * far), 14.4 - f], [AXIS + j * (6 + 9 * far), 18.6 - f]])
+    SPR.OVER(BODY, SPR.LI([[ridge[0][0], ridge[0][1], 0.7], [ridge[1][0], ridge[1][1], 0.8], [ridge[2][0], ridge[2][1], 0.6]]), SKIN, 4)
+ENDSUB
+
+' A starfish holds the fin on her left like a clip holds hair.
+SUB Star(x, y)
+    DIM a AS ARRAY = At(x, y)
+    IF s < 1.2 THEN
+        SPR.ART(CLOTHES, ROUND(a[0]) - 3, ROUND(a[1]) - 3, ["...O...", "..OyO..", "OOyygOO", "OygggGO", ".OgggO.", "OggOgGO", "OOO.OOO"])
+        EXITSUB
+    ENDIF
+    DIM k AS INTEGER
+    DIM rays AS ARRAY = []
+    DIM thin AS ARRAY = []
+    FOR k = 0 TO 4
+        DIM w AS DOUBLE = (k * 72 - 100) * 0.0174533
+        PUSH(rays, SPR.LI([[a[0], a[1], 1.9], [a[0] + COS(w) * 3.4, a[1] + SIN(w) * 3.4, 1.1]]))
+        PUSH(thin, SPR.LI([[a[0], a[1], 0.4], [a[0] + COS(w) * 2.4, a[1] + SIN(w) * 2.4, 0.4]]))
+    NEXT k
+    SPR.ADD(CLOTHES, SPR.ANYOF(rays), "gold", 3, IIF(s > 1.5, 2, 1))
+    IF s > 1.5 THEN SPR.OVER(CLOTHES, SPR.ANYOF(thin), "gold", 4)
+ENDSUB
+
+' A thin line bent by the pull of its points [x, y], fat pixels wide.
+SUB Curve(points AS ARRAY, ramp$, tone, fat = 0)
+    DIM k AS INTEGER
+    DIM j AS INTEGER
+    DIM r AS INTEGER
+    DIM n AS INTEGER = IIF(fat > 0, fat, IIF(s > 1.5, 2, 1))
+    FOR k = 0 TO 24
+        DIM t AS DOUBLE = k / 24
+        DIM xs AS ARRAY = SELECT(LAMBDA q -> [q[0], q[1]], points)
+        FOR r = LEN(points) - 1 TO 1 STEP -1
+            FOR j = 0 TO r - 1
+                xs[j] = xs[j] * (1 - t) + xs[j + 1] * t
+            NEXT j
+        NEXT r
+        SPR.DOT(FACE, PX(xs[0][0]), PY(xs[0][1]), ramp$, tone, n, n)
+    NEXT k
+ENDSUB
+
+SUB Eye(x, y, j)
+    DIM a AS ARRAY = At(x, y)
+    DIM cx AS INTEGER = PX(a[0])
+    DIM cy AS INTEGER = PY(a[1])
+    DIM k AS INTEGER
+    DIM now$ AS STRING = p{"eyes"}
+    IF s < 1.2 THEN
+        SWITCH now$
+            CASE "open"
+                SPR.ART(FACE, cx - 3, cy - 3, IIF(j < 0, ["k.kkk..", ".kwwkk.", "kkwwkk.", ".kkkkk.", ".k22wk.", "..343.."], ["..kkk.k", ".kwwkk.", ".kwwkkk", ".kkkkk.", ".k22wk.", "..343.."]), "sea")
+            CASE "wide"
+                SPR.ART(FACE, cx - 3, cy - 4, IIF(j < 0, ["k.kkk..", ".kwwkk.", "kkwwkk.", ".kkkkk.", ".kkkwk.", ".k222k.", "..343.."], ["..kkk.k", ".kwwkk.", ".kwwkkk", ".kkkkk.", ".kkkwk.", ".k222k.", "..343.."]), "sea")
+            CASE "sad"
+                SPR.ART(FACE, cx - 3, cy - 5, IIF(j < 0, ["...MM..", ".MM....", ".......", "..kkk..", ".kwwkk.", "kkwwkk.", ".k22kk.", ".wcwwk.", "..www.."], ["..MM...", "....MM.", ".......", "..kkk..", ".kwwkk.", ".kwwkkk", ".kk22k.", ".kwcww.", "..www.."]), "sea")
+            CASE "joy"
+                SPR.ART(FACE, cx - 3, cy - 1, IIF(j < 0, ["..kkk..", "kk...k.", ".k...k."], ["..kkk..", ".k...kk", ".k...k."]))
+            DEFAULT
+                SPR.ART(FACE, cx - 3, cy, IIF(j < 0, [".k...k.", "k.kkk..", ".k....."], [".k...k.", "..kkk.k", ".....k."]))
+        ENDSWITCH
+        EXITSUB
+    ENDIF
+    DIM big AS DOUBLE = IIF(s > 1.5, 1, 1.05)
+    DIM ex AS DOUBLE = a[0]
+    DIM ey AS DOUBLE = a[1]
+    ' lashes at the outer corner
+    Lashes(ex, ey, j, now$)
+    IF now$ = "joy" THEN
+        Curve([[ex - 3, ey + 1], [ex, ey - 4], [ex + 3, ey + 1]], "night", 0)
+        EXITSUB
+    ENDIF
+    IF now$ = "shut" THEN
+        Curve([[ex - 3, ey], [ex, ey + 4], [ex + 3, ey]], "night", 0)
+        EXITSUB
+    ENDIF
+    DIM ry AS DOUBLE = IIF(now$ = "wide", 4, 3.5) * big
+    DIM ball AS ARRAY = SPR.OV(ex, ey, 2.75 * big, ry)
+    SPR.FLAT(FACE, ball, "night", 0)
+    DIM glow AS ARRAY = SPR.OV(ex, ey + ry * 0.55, 1.9 * big, ry * 0.42) * ball
+    SPR.FLAT(FACE, glow, "sea", 2)
+    SPR.FLAT(FACE, SPR.OV(ex, ey + ry * 0.7, 1.4 * big, ry * 0.24) * ball, "sea", 4)
+    IF now$ = "sad" THEN SPR.FLAT(FACE, SPR.OV(ex, ey + ry * 0.75, 1.9 * big, ry * 0.26) * ball, "snow", 3)
+    SPR.FLAT(FACE, SPR.OV(ex - 0.8, ey - ry * 0.36, 1.05 * big, 1.2 * big), "snow", 5)
+    SPR.FLAT(FACE, SPR.OV(ex + 1.2, ey + ry * 0.24, 0.55, 0.55), "snow", 5)
+    ' lids and brows
+    IF now$ = "angry" THEN
+        SPR.FLAT(FACE, ball * SPRITE_KIT.ABOVE(ey - 1.8 + j * ex * 0.5, -j * 0.5), SKIN, 2)
+        Curve([[ex - j * 3, ey - 1.2], [ex + j * 3.2, ey - 4.2]], "night", 0)
+    ENDIF
+    IF now$ = "sad" THEN Curve([[ex - j * 1.6, ey - 6.4], [ex + j * 2.8, ey - 4.8]], SKIN, 0)
+    IF now$ = "wide" THEN Curve([[ex - 2, ey - 6], [ex, ey - 7], [ex + 2, ey - 6]], SKIN, 1)
+ENDSUB
+
+SUB Lashes(ex, ey, j, now$)
+    DIM y AS DOUBLE = ey + IIF(now$ = "joy", 0.6, IIF(now$ = "shut", 0.6, -1.4))
+    Curve([[ex + j * 2, y], [ex + j * 4.4, y - IIF(now$ = "shut", -1.4, 1.8)]], "night", 0, 1)
+    Curve([[ex + j * 2, y + 1.6], [ex + j * 4.5, y + IIF(now$ = "shut", 2.6, 0.8)]], "night", 0, 1)
+ENDSUB
+
+SUB Mouth(x, y)
+    DIM a AS ARRAY = At(x, y)
+    DIM cx AS INTEGER = PX(a[0])
+    DIM cy AS INTEGER = PY(a[1])
+    DIM now$ AS STRING = p{"mouth"}
+    IF s < 1.2 THEN
+        SWITCH now$
+            CASE "open"
+                SPR.ART(FACE, cx - 1, cy, ["0000", "0qq0", ".00."], SKIN)
+            CASE "laugh"
+                SPR.ART(FACE, cx - 2, cy - 1, ["000000", "0NNNN0", ".0qq0.", "..00.."], SKIN)
+            CASE "sad"
+                SPR.ART(FACE, cx - 1, cy + 1, [".00.", "0..0"], SKIN)
+            CASE "pout"
+                SPR.ART(FACE, cx - 1, cy, [".00.", "0NN0", ".00."], SKIN)
+            DEFAULT
+                SPR.ART(FACE, cx - 1, cy, ["0..0", ".00."], SKIN)
+        ENDSWITCH
+        EXITSUB
+    ENDIF
+    SWITCH now$
+        CASE "open", "laugh"
+            DIM hw AS DOUBLE = IIF(now$ = "open", 1.7, 2.9)
+            DIM hole AS ARRAY = SPR.OV(a[0], a[1], hw, IIF(now$ = "open", 1.9, 2.9)) * SPR.BX(0, a[1] - 0.4, 63, 63)
+            SPR.ADD(FACE, hole, SKIN, 1, 0)
+            SPR.OVER(FACE, hole, "red", 0)
+            SPR.OVER(FACE, SPR.OV(a[0], a[1] + 2.4, hw * 0.7, 1.2), "pink", 3)
+        CASE "sad"
+            Curve([[a[0] - 1.8, a[1] + 1.6], [a[0], a[1] - 0.8], [a[0] + 1.8, a[1] + 1.6]], SKIN, 0)
+        CASE "pout"
+            SPR.ADD(FACE, SPR.OV(a[0], a[1] + 0.6, 1.6, 1.5), SKIN, 4, 0)
+            SPR.FLAT(FACE, SPR.OV(a[0], a[1] + 0.6, 0.7, 0.7), "red", 0)
+        CASE "angry"
+            Curve([[a[0] - 2.2, a[1] + 1.4], [a[0] - 0.6, a[1] - 0.8], [a[0] + 0.6, a[1] + 1.8], [a[0] + 2.2, a[1]]], SKIN, 0)
+        DEFAULT
+            Curve([[a[0] - 2.2, a[1] - 0.4], [a[0], a[1] + 2.2], [a[0] + 2.2, a[1] - 0.4]], SKIN, 0)
+    ENDSWITCH
+ENDSUB
+
+SUB Head()
+    DIM k AS INTEGER
+    DIM j AS INTEGER
+    DIM q AS ARRAY
+    DIM puff AS DOUBLE = IIF(p{"mouth"} = "pout", 1.2, 0)
+    DIM dome AS ARRAY = SPR.RO(Placed([[AXIS, 7], [AXIS + 5.4, 11], [AXIS + 10.4, 17.4], [AXIS + 12 + puff, 24.6], [AXIS + 9.6 + puff, 31], [AXIS, 33.4], [AXIS - 9.6 - puff, 31], [AXIS - 12 - puff, 24.6], [AXIS - 10.4, 17.4], [AXIS - 5.4, 11]]))
+    SPR.ADD(BODY, dome, SKIN, 3, IIF(s > 1.5, 5, 3))
+    ' light spots on the crown, and a shine
+    DIM turn AS DOUBLE = p{"look"} * 3
+    FOR EACH q IN IIF(p{"back"}, [[-3, 13, 1.6], [3.4, 15, 1.3], [-6, 19, 1.4], [0.6, 19.4, 2], [6.4, 21.4, 1.5], [-3, 25, 1.4], [3, 26, 1.2]], [[1.6, 12.4, 1.5], [5.4, 15, 1.2], [1.4, 16.4, 1]])
+        SPR.OVER(BODY, Spot(AXIS + q[0] + turn, q[1], q[2], q[2] * 0.9), SKIN, 4)
+    NEXT q
+    ' the hem from which the arms come, like the hem of a skirt
+    FOR k = -3 TO 3
+        SPR.OVER(BODY, Spot(AXIS + k * 3.3, 32.2 - ABS(k) * 0.55, 1.5, 1.2), SKIN, 4)
+    NEXT k
+    IF NOT p{"back"} THEN
+        DIM dx AS DOUBLE = p{"look"} * 3
+        FOR j = -1 TO 1 STEP 2
+            DIM gap AS DOUBLE = IIF(p{"look"} * j > 0, 6, 6.5)
+            IF s < 1.2 THEN
+                SPR.FLAT(FACE, Spot(AXIS + dx + j * (gap + 3), 27.2, 1.6, 1.1) * dome, "coral", 2)
+            ELSE
+                SPR.FLAT(FACE, Spot(AXIS + dx + j * (gap + 2.6), 27.6, 2, 1.25) * dome, "coral", 2)
+            ENDIF
+            Eye(AXIS + dx + j * gap, 22.4, j)
+        NEXT j
+        Mouth(AXIS + dx, 27)
+        ' freckles
+        IF s > 1.5 THEN
+            FOR EACH q IN [[-2.6, 24.4], [-1.2, 25.2], [1.4, 25.2], [2.8, 24.4]]
+                SPR.FLAT(FACE, Spot(AXIS + dx + q[0], q[1], 0.45, 0.45), SKIN, 2)
+            NEXT q
+        ENDIF
+    ENDIF
+    Star(IIF(p{"back"}, AXIS + 7.4, AXIS - 7.4), 12.6)
+ENDSUB
+
+SUB Kraki()
+    DIM k AS INTEGER
+    Fin(-1)
+    Fin(1)
+    FOR EACH k IN [1, 6, 2, 5, 0, 7, 3, 4]
+        IF FIND_IN_ARRAY(p{"over"}, k) < 0 THEN OneArm(k)
+    NEXT k
+    Head()
+    FOR EACH k IN p{"over"}
+        OneArm(k)
+    NEXT k
+ENDSUB
+
+' ---- small things ----
+
+SUB Heart(x, y, n)
+    SPR.ART(GEAR, PX(x) - 2, PY(y) - 2, IIF(n = 0, ["P.P", "PPP", ".P."], [".PP.PP.", "PqpPPPD", "PpPPPPD", ".PPPPD.", "..PPD..", "...D..."]))
+ENDSUB
+SUB Bubble(x, y, r)
+    DIM ring AS ARRAY = SPR.OV(x, y, r, r)
+    IF r < 1.4 THEN
+        SPR.FLAT(GEAR, ring, "water", 5)
+    ELSE
+        SPR.FLAT(GEAR, ring - SPRITE_KIT.CORE(ring), "water", 4)
+        SPR.DOT(GEAR, PX(x - r * 0.4), PY(y - r * 0.4), "snow", 5)
+    ENDIF
+ENDSUB
+SUB Shell(x, y, ramp$)
+    SPR.ART(GEAR, PX(x) - 2, PY(y) - 2, [".040.", "04550", "45454", "04540", "..0.."], ramp$)
+ENDSUB
+
+' The eight arms flung out: reach from 0 to 1, up turns them upwards, close
+' bends the tips back in over whoever stands behind her.
+FUNC Fan(reach, up, close) AS MAP
+    DIM out AS MAP = {}
+    DIM k AS INTEGER
+    FOR k = 0 TO 7
+        DIM j AS INTEGER = IIF(k < 4, -1, 1)
+        DIM n AS INTEGER = IIF(k < 4, 3 - k, k - 4)
+        ' 0 is the lowest arm, 3 the highest
+        DIM a AS DOUBLE = ([-76, -40, -4, 34][n] + up) * 0.0174533
+        DIM far AS DOUBLE = 20.6 * reach
+        DIM tx AS DOUBLE = MIN([COS(a) * far * 1.25, 20.4])
+        DIM ty AS DOUBLE = MIN([29.4 - p{"rise"} - SIN(a) * far, GROUND - 1.9])
+        DIM bow AS DOUBLE = [3, 3, 4, 5][n]
+        DIM tip AS ARRAY = [tx - 1, ty - 3.4 * (1 - close)]
+        IF close > 0 THEN tip = [tx * (1 - close) + [8, 11, 12, 9][n] * close, ty - [0.4, 0.6, 1, 3][n] * close]
+        out{STR$(k)} = [[AXIS + j * [3, 6, 8, 8.4][n], 30.6 - p{"rise"}, 2.5], [AXIS + j * (tx * 0.62 + 4), ty * 0.4 + 18.6 - p{"rise"} * 0.6 + bow, 2.4], [AXIS + j * MIN([tx * 1.12 + 1, 23]), ty + bow * 0.5, 2.1], [AXIS + j * tip[0], tip[1], 1.4]]
+    NEXT k
+    RETURN out
+ENDFUNC
+
+' ---- poses ----
+
+SUB NpcPose(clip$, f)
+    DIM way$ AS STRING = "down"
+    p = Rest()
+    IF INSTR(clip$, "_") >= 0 THEN way$ = SPLIT(clip$, "_")[1]
+    p{"back"} = way$ = "up"
+    IF way$ = "left" ORELSE way$ = "right" THEN
+        p{"look"} = -1
+        p{"wind"} = 1.6
+        p{"lean"} = 1.6
+    ENDIF
+    IF LEFT$(clip$, 4) = "walk" THEN
+        p{"step"} = [-1, 0, 1][f]
+        p{"bob"} = [0.6, -1, 0.6][f]
+        p{"flap"} = [-1, 1.6, -1][f]
+        IF way$ = "down" ORELSE way$ = "up" THEN p{"lean"} = [-1, 0, 1][f]
+        EXITSUB
+    ENDIF
+    SWITCH clip$
+        CASE "idle_down"
+            p{"bob"} = [0, 0.7, 1, 0.3][f]
+            p{"flap"} = [0, -0.6, 0, 1][f]
+            IF f = 3 THEN p{"eyes"} = "shut"
+        CASE "talk"
+            p{"mouth"} = "open"
+            p{"flap"} = 1.6
+            p{"bob"} = -0.6
+            p{"arms"} = {"7": [[31, 30, 2.5], [38, 36, 2.4], [42, 31, 2.1], [39 + f * 3, 24.6, 1.4]]}
+        CASE "work"
+            ' three shells in the air, and arms enough for them
+            p{"look"} = 0
+            p{"bob"} = [0, -0.6, 0, -0.6, 0][f]
+            p{"eyes"} = IIF(f MOD 2 = 0, "wide", "open")
+            p{"flap"} = [0, 1, 0, 1, 0][f]
+            DIM h AS DOUBLE = [0, -3, 0, 2, 0][f]
+            p{"arms"} = {"0": [[15, 30, 2.5], [8, 37, 2.4], [5, 31, 2.1], [5.4, 26 + h, 1.4]], "7": [[32, 30, 2.5], [39, 37, 2.4], [42, 31, 2.1], [41.6, 26 - h, 1.4]]}
+        CASE "hug"
+            p{"eyes"} = ["wide", "joy", "joy", "joy", "joy"][f]
+            p{"mouth"} = ["laugh", "laugh", "smile", "smile", "laugh"][f]
+            p{"rise"} = [0, 4, 2, 1, 2][f]
+            p{"bob"} = [2, 0, 0, 0.6, 0][f]
+            p{"tall"} = [0.9, 1.04, 0.98, 0.94, 1][f]
+            p{"flap"} = [-2, 0.6, -1, -1.6, 0][f]
+            p{"arms"} = Fan([0.62, 1, 1, 0.96, 1][f], [-14, 4, 6, 4, 0][f], [0, 0, 0.8, 1, 0.1][f])
+            IF f = 2 ORELSE f = 3 THEN p{"over"} = [0, 7, 1, 6, 2, 5]
+        CASE "caged"
+            ' she holds on to two bars at x 9 and 38
+            p{"bob"} = [2.4, 3, 3, 2.4][f]
+            p{"tall"} = 0.95
+            p{"flap"} = [-3, -3.4, -3.4, -2.6][f]
+            p{"eyes"} = ["sad", "sad", "shut", "sad"][f]
+            p{"mouth"} = "sad"
+            p{"look"} = [0, 0, 0, -0.6][f]
+            p{"arms"} = {"0": [[15, 31, 2.5], [5, 37, 2.4], [6, 25, 2.1], [11, 25.4, 1.4]], "7": [[32, 31, 2.5], [42, 37, 2.4], [41, 25, 2.1], [36, 25.4, 1.4]]}
+            p{"over"} = [0, 7]
+    ENDSWITCH
+ENDSUB
+
+SUB NpcExtras(clip$, f)
+    DIM k AS INTEGER
+    SWITCH clip$
+        CASE "talk"
+            Bubble(33 + f * 2, 12 - f * 4, 1.8 + f * 0.6)
+            IF f = 1 THEN Bubble(36, 15, 1)
+        CASE "work"
+            DIM ring AS ARRAY = [[6, 21], [10, 10], [23.5, 4], [37, 10], [41, 21]]
+            FOR k = 0 TO 2
+                DIM a AS ARRAY = ring[(f + k * 2) MOD 5]
+                Shell(a[0], a[1], ["blossom", "sea", "cream"][k])
+            NEXT k
+        CASE "hug"
+            IF f = 3 THEN Heart(23.5, 4, 1)
+            IF f = 2 THEN Heart(30, 6, 0)
+            IF f = 4 THEN Heart(27, 3, 0)
+        CASE "caged"
+            IF f = 3 THEN Bubble(30, 7, 1.6)
+    ENDSWITCH
+ENDSUB
+
+SUB AllyPose(clip$, f)
+    p = Rest()
+    p{"look"} = -1
+    SWITCH clip$
+        CASE "idle"
+            p{"bob"} = [0, 0.8, 1.2, 0.4][f]
+            p{"flap"} = [0, -0.8, 0, 1.2][f]
+            p{"lean"} = [0.6, 0.6, 1, 1][f]
+            IF f = 3 THEN p{"eyes"} = "shut"
+            p{"arms"} = {"0": [[15, 30, 2.5], [7, 38, 2.4], [3.6, 32, 2.1], [6.4, 27 - [0, 1.6, 2, 1][f], 1.4]]}
+        CASE "hug"
+            p{"eyes"} = ["open", "wide", "joy", "joy", "joy", "joy"][f]
+            p{"mouth"} = ["smile", "laugh", "laugh", "smile", "smile", "laugh"][f]
+            p{"rise"} = [0, 4, 3, 2, 1, 2][f]
+            p{"bob"} = [3, 0, 0, 0, 0.8, 0][f]
+            p{"tall"} = [0.86, 1.05, 1, 0.97, 0.93, 1][f]
+            p{"flap"} = [-2, 0.6, 0, -1, -1.6, 0][f]
+            p{"look"} = [-1, -0.6, 0, 0, 0, -0.5][f]
+            p{"arms"} = Fan([0.55, 1, 1, 1, 0.96, 1][f], [-16, 4, 5, 6, 4, 0][f], [0, 0, 0.4, 0.85, 1, 0.1][f])
+            IF f >= 2 ANDALSO f <= 4 THEN p{"over"} = [0, 7, 1, 6, 2, 5]
+        CASE "ink"
+            p{"mouth"} = ["pout", "pout", "open", "open", "smile"][f]
+            p{"eyes"} = ["open", "shut", "wide", "open", "joy"][f]
+            p{"bob"} = [1, 2.4, -0.6, 0, 0][f]
+            p{"tall"} = [0.96, 0.88, 1.05, 1, 1][f]
+            p{"lean"} = [1, 1.6, -2.4, -1, 0][f]
+            p{"flap"} = [0, 1, -2, -1, 0][f]
+            p{"wind"} = [0, 0, 0.8, 0.4, 0][f]
+        CASE "cheer"
+            DIM h AS DOUBLE = [0, 2, 0, -2][f]
+            p{"rise"} = [0, 3, 0, 3][f]
+            p{"bob"} = [1, 0, 1, 0][f]
+            p{"eyes"} = "joy"
+            p{"mouth"} = "laugh"
+            p{"look"} = -0.6
+            p{"flap"} = [-1, 2.4, -1, 2.4][f]
+            p{"arms"} = {"0": [[15, 29, 2.5], [5, 33, 2.4], [3, 20, 2.1], [6 + h, 9, 1.4]], "7": [[32, 29, 2.5], [42, 33, 2.4], [44, 20, 2.1], [41 + h, 9, 1.4]]}
+    ENDSWITCH
+ENDSUB
+
+' A cloud of ink from blots [x, y, radius].
+SUB Ink(blots AS ARRAY)
+    SPR.ADD(GEAR, SPR.ANYOF(SELECT(LAMBDA q -> SPR.OV(q[0], q[1], q[2], q[2] * 0.9), blots)), "violet", 1, 2)
+ENDSUB
+
+SUB AllyExtras(clip$, f)
+    DIM j AS INTEGER
+    DIM k AS INTEGER
+    SWITCH clip$
+        CASE "hug"
+            IF f = 3 THEN Heart(31, 5, 0)
+            IF f = 4 THEN Heart(23.5, 3.6, 1)
+            IF f = 5 THEN Heart(28, 3, 0)
+        CASE "ink"
+            IF f = 2 THEN Ink([[12, 29, 1.4], [8, 29, 2.2], [3, 28, 3.4]])
+            IF f = 3 THEN Ink([[9, 28.6, 1.2], [4.4, 25, 4], [2, 30, 3.4], [1, 21, 3], [6, 32, 2]])
+            IF f = 4 THEN Ink([[3, 24, 2.2], [0, 18, 1.6], [6, 30, 1.4], [0, 31, 1.6]])
+        CASE "cheer"
+            ' bunches of weed
+            FOR j = -1 TO 1 STEP 2
+                DIM a AS ARRAY = p{"arms"}{IIF(j < 0, "0", "7")}[3]
+                DIM tufts AS ARRAY = []
+                FOR k = 0 TO 6
+                    DIM w AS DOUBLE = k * 0.8976 + f * 0.45
+                    PUSH(tufts, SPR.LI([[a[0], a[1] - 2, 1.2], [a[0] + COS(w) * 3.4, a[1] - 2 + SIN(w) * 3.4, 0.9]]))
+                NEXT k
+                SPR.ADD(GEAR, SPR.ANYOF(tufts), "kelp", 4, 1)
+            NEXT j
+    ENDSWITCH
+ENDSUB
+
+DIM ally_counts AS MAP = {"idle": 4, "hug": 6, "ink": 5, "cheer": 4}
+DIM npc_counts AS MAP = {"idle_down": 4, "walk_down": 3, "walk_up": 3, "walk_left": 3, "walk_right": 3, "work": 5, "talk": 2, "hug": 5, "caged": 4}
+
+SUB Size(what$)
+    SPR.OPEN(IIF(what$ = "npc", 48, 64), IIF(what$ = "npc", 48, 64))
+    s = 1
+    ox = 0
+    oy = 0
+    IF what$ = "ally" THEN
+        s = 1.3
+        ox = 31.5 - s * AXIS
+        oy = 59.4 - s * 43.5
+    ELSEIF what$ = "face" THEN
+        s = 1.74
+        ox = 31.5 - s * AXIS
+        oy = -8.6
+    ENDIF
+    IF s <> 1 THEN SPRITE_KIT.SCALE(s, ox, oy)
+ENDSUB
+
+DIM feels AS MAP = {"neutral": ["open", "smile", 0, 0], "happy": ["joy", "laugh", 1, 0], "angry": ["angry", "angry", 2.6, 0], "surprised": ["wide", "open", 2.4, -0.4], "sad": ["sad", "sad", -2, 0.6]}
+
+FUNC FaceFrame(mood$) AS ARRAY
+    p = Rest()
+    DIM q AS ARRAY = feels{mood$}
+    p{"eyes"} = q[0]
+    p{"mouth"} = q[1]
+    p{"flap"} = q[2]
+    p{"bob"} = q[3]
+    IF mood$ = "happy" THEN p{"arms"} = {"0": [[15, 31, 2.5], [6, 37, 2.4], [8, 30, 2.2], [12.6, 29.4, 1.6]], "7": [[32, 31, 2.5], [41, 37, 2.4], [39, 30, 2.2], [34.4, 29.4, 1.6]]}
+    IF mood$ = "happy" THEN p{"over"} = [0, 7]
+    IF mood$ = "surprised" THEN p{"arms"} = {"7": [[32, 31, 2.5], [40, 38, 2.4], [38, 31, 2.2], [32, 29.6, 1.6]]}
+    IF mood$ = "surprised" THEN p{"over"} = [7]
+    Kraki()
+    IF mood$ = "sad" THEN SPR.ART(GEAR, PX(AXIS + 10), PY(26.4), [".c.", "ccc", "cwb", ".b."])
+    IF mood$ = "neutral" THEN Bubble(AXIS + 15, 8, 1.8)
+    RETURN SPR.TAKEN()
+ENDFUNC
+
+FUNC Frames(what$, clip$) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM f AS INTEGER
+    IF what$ = "face" THEN RETURN [FaceFrame(clip$)]
+    FOR f = 0 TO IIF(what$ = "npc", npc_counts, ally_counts){clip$} - 1
+        IF what$ = "npc" THEN
+            NpcPose(clip$, f)
+            SPRITE_KIT.MIRROR(clip$ = "walk_right")
+            Kraki()
+            SPRITE_KIT.MIRROR(FALSE)
+            NpcExtras(clip$, f)
+        ELSE
+            IF clip$ = "ink" THEN SPRITE_KIT.SCALE(s, ox + 5, oy)
+            IF clip$ = "ink" THEN ox = ox + 5
+            AllyPose(clip$, f)
+            Kraki()
+            AllyExtras(clip$, f)
+        ENDIF
+        PUSH(out, SPR.TAKEN())
+        IF clip$ = "ink" THEN Size("ally")
+    NEXT f
+    RETURN out
+ENDFUNC
+
+DIM clip_names AS MAP = {"npc": ["idle_down", "walk_down", "walk_up", "walk_left", "walk_right", "work", "talk", "hug", "caged"], "ally": ["idle", "hug", "ink", "cheer"], "face": ["neutral", "happy", "angry", "surprised", "sad"]}
+
+DIM sheet_clips AS MAP = {"npc": ["idle_down", "walk_down", "walk_up", "walk_left", "walk_right", "work", "talk", "idle_up", "idle_left", "idle_right", "hug", "caged"], "ally": ["idle", "hug", "ink", "cheer"], "face": ["neutral", "happy", "angry", "surprised", "sad"]}
+DIM speeds AS MAP = {"npc": {"idle": 3, "walk": 7, "work": 6, "talk": 6, "hug": 5, "cage": 2}, "ally": {"idle": 4, "hug": 8, "ink": 8, "chee": 6}, "face": {"neut": 1, "happ": 1, "angr": 1, "surp": 1, "sad": 1}}
+DIM once AS MAP = {"npc": ["hug"], "ally": ["hug", "ink"], "face": []}
+' How many steps a picture stays.
+DIM stays AS MAP = {"npchug": [1, 2, 1, 5, 2], "npccaged": [3, 2, 1, 4], "allyhug": [1, 1, 1, 1, 4, 1]}
+DIM stands AS MAP = {"idle_up": "walk_up", "idle_left": "walk_left", "idle_right": "walk_right"}
+
+' The sheet of the map has 32 pictures for ten clips and two more: a walk goes
+' there and back over three, and she stands as in the middle of a walk.
+SUB Make(what$, folder$)
+    DIM pictures AS ARRAY = []
+    DIM clips AS ARRAY = []
+    DIM starts AS MAP = {}
+    DIM clip$ AS STRING
+    DIM one AS ARRAY
+    FOR EACH clip$ IN sheet_clips{what$}
+        DIM first AS INTEGER = LEN(pictures)
+        starts{clip$} = first
+        IF FIND_IN_ARRAY(clip_names{what$}, clip$) >= 0 THEN
+            FOR EACH one IN Frames(what$, clip$)
+                PUSH(pictures, one)
+            NEXT one
+        ENDIF
+        DIM c AS MAP = SPR.CLIP(clip$, LEN(pictures) - first, speeds{what$}{LEFT$(clip$, 4)}, FIND_IN_ARRAY(once{what$}, clip$) < 0)
+        IF MAP.EXISTS(stays, what$ + clip$) THEN c{"times"} = stays{what$ + clip$}
+        IF LEFT$(clip$, 4) = "walk" THEN c{"plays"} = [first, first + 1, first + 2, first + 1]
+        IF clip$ = "talk" THEN c{"plays"} = [first, 0, first + 1, 1]
+        IF MAP.EXISTS(stands, clip$) THEN c{"plays"} = [starts{stands{clip$}} + 1]
+        PUSH(clips, c)
+    NEXT clip$
+    SPR.SAVE(folder$ + "/" + what$ + "_kraki.png", IIF(what$ = "npc", 48, 64), ["body", "clothes", "face", "tool"], pictures, clips)
+ENDSUB
+
+DIM what$ AS STRING = SPR.WORD$(2, "npc")
+SPR.FRESH()
+Size(what$)
+IF SPR.WORD$(1, "") = "look" THEN
+    DIM id$ AS STRING
+    DIM shown AS ARRAY = []
+    DIM one AS ARRAY
+    DIM side AS INTEGER = IIF(what$ = "npc", 48, 64)
+    FOR EACH id$ IN IIF(SPR.WORD$(3, "all") = "all", clip_names{what$}, SPLIT(SPR.WORD$(3, ""), ","))
+        FOR EACH one IN Frames(what$, id$)
+            PUSH(shown, one)
+        NEXT one
+    NEXT id$
+    SPR.LOOK(SPR.WORD$(6, "tmp/bunnies/look_kraki.png"), shown, side, side, VAL(SPR.WORD$(4, "4")), VAL(SPR.WORD$(5, "8")), "sand", 3)
+ELSEIF SPR.WORD$(1, "") = "make" THEN
+    Make(what$, SPR.WORD$(3, "wasm/programs/bunnies"))
+ELSE
+    PRINT "look <npc or ally or face> [clips] [zoom] [per row] [picture]  or  make <npc or ally or face> [folder]"
+ENDIF

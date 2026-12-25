@@ -46,6 +46,7 @@ DIM tide_cells = []              ' 1 where the layer "tide" has a tile
 DIM tide_high = FALSE
 DIM walls_low = []
 DIM sea = []                     ' 1 where a boat floats
+DIM sea_high = []                ' the same at high water, whatever the water is now
 DIM sailing = FALSE
 DIM ground_low = []
 DIM shown = []
@@ -557,7 +558,12 @@ SUB ApplyTide()
     ENDIF
     ' A boat floats on water, but not over a thing that stands on the floor.
     sea = RESHAPE(IIF(ground_kind = WATERY, 1, 0), [rows_n, cols_n])
-    IF LEN(tide_cells) > 0 THEN sea = sea * (1 - tide_cells * IIF(walls_low > 0, 1, 0) * RESHAPE(IIF(ground_low = WATERY, 0, 1), [rows_n, cols_n]))
+    sea_high = sea
+    IF LEN(tide_cells) > 0 THEN
+        DIM floor_things = tide_cells * IIF(walls_low > 0, 1, 0) * RESHAPE(IIF(ground_low = WATERY, 0, 1), [rows_n, cols_n])
+        sea = sea * (1 - floor_things)
+        sea_high = IIF(sea + tide_cells > 0, 1, 0) * (1 - floor_things)
+    ENDIF
 ENDSUB
 
 FUNC SeaAt(px, py) AS BOOLEAN
@@ -568,16 +574,38 @@ ENDFUNC
 ' What stops the player: walls on foot, everything but water in the boat.
 FUNC Blocked(x, y) AS BOOLEAN
     IF NOT sailing THEN RETURN STUCK(x, y)
-    RETURN NOT (SeaAt(x - 9, y - 9) ANDALSO SeaAt(x + 9, y - 9) ANDALSO SeaAt(x - 9, y) ANDALSO SeaAt(x + 9, y))
+    RETURN NOT FloatsAt(sea, x, y)
 ENDFUNC
 
-' Where a boat lies at a pier: in the water before the side the pier faces.
+' Where a boat lies at a pier: the first place the way the pier faces where
+' it floats at high water.
 FUNC BerthOf(o)
     DIM ways = {"down": [0, 1], "up": [0, -1], "left": [-1, 0], "right": [1, 0]}
     DIM way = ways{Props(o){"face"} ?? "down"}
-    DIM half_w = (o{"w"} ?? 0) / 2
-    DIM half_h = (o{"h"} ?? 0) / 2
-    RETURN [o{"x"} + half_w + way[0] * (half_w + 12), o{"y"} + half_h + way[1] * (half_h + 12) + 5]
+    DIM mid_x = o{"x"} + (o{"w"} ?? 0) / 2
+    DIM mid_y = o{"y"} + (o{"h"} ?? 0) / 2
+    DIM far = 0
+    FOR far = 12 TO 120 STEP 4
+        DIM x = mid_x + way[0] * far
+        DIM y = mid_y + way[1] * far + 5
+        IF FloatsAt(sea_high, x, y) THEN RETURN [x, y]
+    NEXT far
+    RETURN [mid_x + way[0] * 12, mid_y + way[1] * 12 + 5]
+ENDFUNC
+
+' Whether the hull of a boat with its middle at x, y lies on water of a grid.
+FUNC FloatsAt(grid, x, y) AS BOOLEAN
+    DIM dx = 0
+    DIM dy = 0
+    FOR EACH dx IN [-9, 9]
+        FOR EACH dy IN [-9, 0]
+            DIM c = INT((x + dx) / TILE)
+            DIM r = INT((y + dy) / TILE)
+            IF c < 0 ORELSE r < 0 ORELSE c >= cols_n ORELSE r >= rows_n THEN RETURN FALSE
+            IF grid[r][c] = 0 THEN RETURN FALSE
+        NEXT dy
+    NEXT dx
+    RETURN TRUE
 ENDFUNC
 
 ' The pier the boat of this map lies at: where it was left, else the pier
@@ -599,7 +627,7 @@ ENDFUNC
 ' The party gets into the boat at a pier. FALSE when no water is there.
 EXPORT FUNC BOARD(name$) AS BOOLEAN
     DIM berth = BerthOf(by_name{name$})
-    IF NOT SeaAt(berth[0], berth[1] - 4) THEN RETURN FALSE
+    IF NOT FloatsAt(sea, berth[0], berth[1]) THEN RETURN FALSE
     DIM face$ = PLAYER{"face"}
     BUNNY_RULES.S{"flags"}{"sailing"} = 1
     MakeActors(BUNNY_RULES.S{"at"})
@@ -810,6 +838,8 @@ SUB MakeOne(o)
                     a{"lit"} = 1E15
                 ENDIF
             ENDIF
+        CASE "bell"
+            a = NewActor(o{"name"}, "prop", id$, "prop_" + id$, mid_x, foot_y)
         CASE "pier"
             IF NOT sailing ANDALSO o{"name"} = BOATAT$() THEN
                 DIM berth = BerthOf(o)

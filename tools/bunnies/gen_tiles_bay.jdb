@@ -1,0 +1,17 @@
+' Draws set_bay: the harbour of Shell Bay, and its grey twin.
+'   jdBasic tools/bunnies/gen_tiles_bay.jdb       (from the root of the worktree)
+' The pictures are in the modules tkbay*.jdb beside this file.
+OPTION "EXPLICIT"
+IMPORT TK, TKBAY, TKBAYTHINGS, TKBAYPLACES
+
+TK.NEWSHEET()
+TKBAY.GROUNDS
+DIM from_tile AS INTEGER = TK.NEXTTILE()
+TKBAY.TERRAINS
+TK.GROUP("Terrain pieces", from_tile)
+TKBAY.QUAYWALL
+TKBAYTHINGS.THINGS
+TKBAYPLACES.PLACES
+TK.PLACESTAMPS("Quay, floor and houses")
+TKBAYPLACES.CHANGES
+TK.WRITESHEET("wasm/programs/bunnies", "set_bay", TRUE)

@@ -10,7 +10,7 @@ CONST FOLDER$ = "wasm/programs/bunnies/"
 DIM plan AS MAP = JSON.PARSE(TXTREADER$("tools/bunnies/plan_" + cli[1] + ".json"))
 DIM set$ AS STRING = plan{"set"}
 DIM kit AS MAP = JSON.PARSE(TXTREADER$(FOLDER$ + set$ + ".json"))
-DIM houses AS MAP = JSON.PARSE(TXTREADER$("tools/bunnies/plan_houses.json"))
+DIM houses AS MAP = plan{"houses"} ?? JSON.PARSE(TXTREADER$("tools/bunnies/plan_houses.json"))
 DIM cols AS INTEGER = plan{"cols"}
 DIM rows AS INTEGER = plan{"rows"}
 DIM seed AS INTEGER = plan{"seed"} ?? 1
@@ -29,6 +29,11 @@ DIM roof AS ARRAY = Grid()
 DIM wooded AS ARRAY = Grid()
 DIM high_land AS ARRAY = Grid()
 DIM shadows AS ARRAY = Grid()
+DIM tide AS ARRAY = Grid()           ' the tiles of high water
+DIM tide_cells AS ARRAY = Grid()     ' where high water reaches
+DIM tide_name$ AS STRING = ""        ' its terrain, "" on a map without a tide
+DIM wall_top AS ARRAY = Grid()       ' the upper row of the walls under high land
+DIM hard AS ARRAY = Grid()           ' cells the water meets without a shore
 DIM objects AS ARRAY = []
 DIM names AS MAP = {}
 DIM terrain_no AS MAP = {}
@@ -106,6 +111,12 @@ ENDSUB
 FUNC TerrainNo(name$) AS INTEGER
     IF NOT MAP.EXISTS(terrain_no, name$) THEN THROW "no terrain " + name$
     RETURN terrain_no{name$}
+ENDFUNC
+
+' The cells of a terrain; "Tide" is what lies under high water.
+FUNC RegionOf(name$) AS ARRAY
+    IF name$ = "Tide" THEN RETURN tide_cells
+    RETURN regions[TerrainNo(name$)]
 ENDFUNC
 
 FUNC StampOf(name$) AS MAP
@@ -482,6 +493,7 @@ SUB Cliffs(gaps)
                                 things[r + 1 + k][c] = wall{"tiles"}[k * 6 + c MOD 6]
                             ENDIF
                             solid[r + 1 + k][c] = 1
+                            IF k = 0 THEN wall_top[r + 1][c] = 1
                         ENDIF
                     NEXT k
                     IF r + 4 < rows THEN shadows[r + 4][c] = 1
@@ -793,12 +805,55 @@ SUB LayRegions()
                             NEXT below
                         ENDIF
                         detail[r][c] = first + pieces[r][c]
+                        IF pieces[r][c] = 46 ANDALSO MAP.EXISTS(mix_no, name$ + ", open") THEN detail[r][c] = MixTile(name$ + ", open")
                         IF pieces[r][c] = 46 ANDALSO mix$ <> "" ANDALSO things[r][c] = 0 ANDALSO Chance() < 0.3 THEN things[r][c] = MixTile(mix$)
                     ENDIF
                 ENDIF
             NEXT c
         NEXT r
     NEXT
+ENDSUB
+
+' Which of the 47 pieces the sea at high water takes in each cell, -1 where it
+' does not reach. It is one water with the sea of low water. It meets high land,
+' the sides of a wall and hard cells without a shore; towards a wall above it
+' and towards the beach it has one.
+FUNC TidePieces(sea_cells) AS ARRAY
+    DIM shifts AS ARRAY = [[1, 0], [1, -1], [0, -1], [-1, -1], [-1, 0], [-1, 1], [0, 1], [1, 1]]
+    DIM wet AS ARRAY = IIF(tide_cells + sea_cells > 0, 1, 0)
+    DIM below AS ARRAY = IIF(wet + high_land + hard > 0, 1, 0)
+    DIM beside AS ARRAY = IIF(below + wall_top > 0, 1, 0)
+    DIM total AS ARRAY = Grid()
+    DIM b AS INTEGER
+    FOR b = 0 TO 7
+        IF b = 0 ORELSE b = 1 ORELSE b = 7 THEN total = total + SHIFT(below, shifts[b], 1) * (2 ^ b) ELSE total = total + SHIFT(beside, shifts[b], 1) * (2 ^ b)
+    NEXT b
+    RETURN IIF(wet > 0, piece_of[total], -1)
+ENDFUNC
+
+' The layer of high water. High land, the upper row of its wall and hard cells
+' stay out of it. Where the sea of low water has its shore it is laid as well,
+' so that no shore runs through open water.
+SUB LayTide()
+    DIM k AS INTEGER = TerrainNo(tide_name$)
+    DIM first AS INTEGER = kit{"terrains"}[k]{"first"}
+    DIM shore AS ARRAY = PiecesOf(regions[k])
+    tide_cells = IIF(high_land + wall_top + hard + IIF(regions[k] > 0, 1, 0) > 0, 0, tide_cells)
+    DIM pieces AS ARRAY = TidePieces(regions[k])
+    DIM r AS INTEGER
+    DIM c AS INTEGER
+    FOR r = 0 TO rows - 1
+        FOR c = 0 TO cols - 1
+            IF tide_cells[r][c] > 0 ORELSE (shore[r][c] >= 0 ANDALSO shore[r][c] < 46) THEN
+                tide[r][c] = first + pieces[r][c]
+                IF pieces[r][c] = 46 ANDALSO MAP.EXISTS(mix_no, tide_name$ + ", open") THEN tide[r][c] = MixTile(tide_name$ + ", open")
+                ' the upper part of a thing that stands on the floor shows over the water
+                IF r > 0 ANDALSO pieces[r][c] = 46 ANDALSO blocked[things[r][c]] = 1 ANDALSO MAP.EXISTS(mix_no, tide_name$ + ", at a thing") THEN
+                    IF above[r - 1][c] + roof[r - 1][c] + hard[r - 1][c] > 0 THEN tide[r][c] = MixTile(tide_name$ + ", at a thing")
+                ENDIF
+            ENDIF
+        NEXT c
+    NEXT r
 ENDSUB
 
 SUB DoStep(text$)
@@ -830,7 +885,18 @@ SUB DoStep(text$)
         CASE "blob", "box", "cut", "hole"
             FOR EACH word$ IN words
                 p = Numbers(word$)
-                IF verb$ = "blob" ORELSE verb$ = "hole" THEN Blob(regions[TerrainNo(what$)], p[0], p[1], p[2], p[3], IIF(verb$ = "blob", 1, 0)) ELSE Box(regions[TerrainNo(what$)], p[0], p[1], p[2], p[3], IIF(verb$ = "box", 1, 0))
+                IF verb$ = "blob" ORELSE verb$ = "hole" THEN Blob(RegionOf(what$), p[0], p[1], p[2], p[3], IIF(verb$ = "blob", 1, 0)) ELSE Box(RegionOf(what$), p[0], p[1], p[2], p[3], IIF(verb$ = "box", 1, 0))
+            NEXT
+        CASE "tide"
+            tide_name$ = what$
+            FOR EACH word$ IN words
+                p = Numbers(word$)
+                Box(tide_cells, p[0], p[1], p[2], p[3], 1)
+            NEXT
+        CASE "hard"
+            FOR EACH word$ IN words
+                p = Numbers(word$)
+                Box(hard, p[0], p[1], p[2], p[3], 1)
             NEXT
         CASE "way"
             DIM name$ AS STRING = LEFT$(what$, LEN(what$) - 2)
@@ -992,7 +1058,9 @@ IF bundled THEN Bundle
 DIM layers AS ARRAY = []
 DIM grids AS ARRAY = [ground, detail, things, shade, solid, above, roof]
 DIM k AS INTEGER
+IF tide_name$ <> "" THEN LayTide
 FOR k = 0 TO 6
+    IF k = 4 ANDALSO tide_name$ <> "" THEN PUSH(layers, {"name": "tide", "data": tide, "alpha": 255, "above": FALSE})
     PUSH(layers, {"name": ["ground", "detail", "things", "shade", "solid", "above", "roof"][k], "data": grids[k], "alpha": [255, 255, 255, 110, 0, 255, 255][k], "above": k > 4})
 NEXT k
 IF MAX(FLATTEN(pieces_of_roof)) > 0 THEN PUSH(layers, {"name": "pieces", "data": pieces_of_roof, "alpha": 0, "above": TRUE})

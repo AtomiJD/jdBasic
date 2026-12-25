@@ -1,0 +1,587 @@
+' Draws Tentacle Toni, the fish dealer who is afraid of losing things: the
+' person on the map, the portraits and the rider on the Giant Crab. Whatever he
+' owns is tied to him with a cord, and he never takes the life ring off.
+'   jdBasic tools/bunnies/gen_sprites_bay_toni.jdb look <npc or rider or face> [clips] [zoom] [per row] [picture]
+'   jdBasic tools/bunnies/gen_sprites_bay_toni.jdb make <npc or rider or face> [folder]
+' Run from the root of the worktree. All sizes are drawn from the measures of
+' the figure on the map, 48 x 48.
+OPTION "EXPLICIT"
+IMPORT SPRITE_KIT
+IMPORT SPR
+
+CONST BODY = 0
+CONST CLOTHES = 1
+CONST FACE = 2
+CONST GEAR = 3
+CONST AXIS = 23.5
+CONST GROUND = 43
+CONST SKIN = "violet"
+
+DIM s AS DOUBLE = 1
+DIM ox AS DOUBLE = 0
+DIM oy AS DOUBLE = 0
+DIM p AS MAP = {}
+
+FUNC PX(x) AS INTEGER
+    RETURN ROUND(ox + s * x)
+ENDFUNC
+FUNC PY(y) AS INTEGER
+    RETURN ROUND(oy + s * y)
+ENDFUNC
+
+' bob moves body and head down, nod the head alone; look is -1 to the left, 1
+' to the right; ha is the curve of the arm on the left of the picture, hb the
+' one on the right, hc and hd those behind them; feet are four pairs
+' [sideways, up]; load is what the arms carry.
+FUNC Rest() AS MAP
+    RETURN {"bob": 0, "nod": 0, "look": 0, "back": FALSE, "eyes": "open", "mouth": "shut", "sway": 0, "ha": NONE, "hb": NONE, "hc": NONE, "hd": NONE, "feet": [[0, 0], [0, 0], [0, 0], [0, 0]], "sits": FALSE, "tile": FALSE, "box": TRUE, "keys": TRUE, "boxx": 0, "fish": NONE, "cap": 0, "tilt": 0}
+ENDFUNC
+
+FUNC Wide() AS INTEGER
+    RETURN IIF(s > 1.5, 4, 2)
+ENDFUNC
+
+' A thin line bent by the pull of its points [x, y].
+SUB Curve(layer, points AS ARRAY, ramp$, tone, fat = 0)
+    DIM k AS INTEGER
+    DIM j AS INTEGER
+    DIM r AS INTEGER
+    DIM n AS INTEGER = IIF(fat > 0, fat, IIF(s > 1.5, 2, 1))
+    FOR k = 0 TO 24
+        DIM t AS DOUBLE = k / 24
+        DIM xs AS ARRAY = SELECT(LAMBDA q -> [q[0], q[1]], points)
+        FOR r = LEN(points) - 1 TO 1 STEP -1
+            FOR j = 0 TO r - 1
+                xs[j] = xs[j] * (1 - t) + xs[j + 1] * t
+            NEXT j
+        NEXT r
+        SPR.DOT(layer, PX(xs[0][0]), PY(xs[0][1]), ramp$, tone, n, n)
+    NEXT k
+ENDSUB
+
+' ---- arms and legs ----
+
+' A tentacle that ends in a curl, with suckers along the side it shows.
+SUB Tentacle(layer, points AS ARRAY, tone, side)
+    DIM k AS INTEGER
+    DIM j AS INTEGER
+    DIM r AS INTEGER
+    SPR.ADD(layer, SPR.LI(points), SKIN, tone, Wide())
+    FOR k = 4 TO 7
+        IF s < 1.1 ANDALSO k MOD 2 = 0 THEN CONTINUEFOR
+        DIM t AS DOUBLE = k / 8
+        DIM xs AS ARRAY = SELECT(LAMBDA q -> q + 0, points)
+        FOR r = LEN(points) - 1 TO 1 STEP -1
+            FOR j = 0 TO r - 1
+                xs[j] = xs[j] * (1 - t) + xs[j + 1] * t
+            NEXT j
+        NEXT r
+        SPR.OVER(layer, SPR.OV(xs[0][0] + side * 0.5, xs[0][1] + 0.5, 0.7, 0.7), SKIN, 5)
+    NEXT k
+ENDSUB
+
+SUB Legs()
+    DIM k AS INTEGER
+    DIM b AS DOUBLE = p{"bob"}
+    FOR EACH k IN [1, 2, 0, 3]
+        DIM j AS INTEGER = IIF(k < 2, -1, 1)
+        DIM at_side AS BOOLEAN = k = 0 ORELSE k = 3
+        DIM at AS ARRAY = p{"feet"}[k]
+        IF p{"sits"} THEN
+            ' thrown over the shell he sits on
+            DIM fx AS DOUBLE = AXIS + j * IIF(at_side, 15, 7) + at[0]
+            Tentacle(BODY, [[AXIS + j * IIF(at_side, 6, 3), 35 + b, 3.4], [AXIS + j * IIF(at_side, 13, 7), 35 + b, 3.4], [fx, 45 - at[1], 2.8], [fx + j * IIF(at_side, 2, -1), 47 - at[1], 1.6]], IIF(at_side, 3, 2), j)
+        ELSE
+            DIM gx AS DOUBLE = AXIS + j * IIF(at_side, 10.4, 4) + at[0]
+            DIM m AS ARRAY = SPR.LI([[AXIS + j * IIF(at_side, 6, 3), 34 + b, 3.6], [AXIS + j * IIF(at_side, 7, 3.4), 41, 3.4], [gx, GROUND - 1.8 - at[1], 2.4]])
+            IF at_side THEN m = SPR.ANYOF([m, SPR.LI([[gx, GROUND - 1.8 - at[1], 2.3], [gx + j * 3.6, GROUND - 1.4 - at[1], 2], [gx + j * 3, GROUND - 5 - at[1], 1.2]])])
+            SPR.ADD(BODY, m * SPR.BX(0, 0, 47, GROUND), SKIN, IIF(at_side, 3, 2), 1)
+        ENDIF
+    NEXT k
+ENDSUB
+
+' The points of an arm: what the pose says, or hanging at the side.
+FUNC ArmOf(name$, j) AS ARRAY
+    DIM b AS DOUBLE = p{"bob"}
+    DIM given = p{name$}
+    IF name$ = "hc" ORELSE name$ = "hd" THEN RETURN given ?? [[AXIS + j * 6, 26 + b, 2.6], [AXIS + j * 15, 30 + b, 2.6], [AXIS + j * 18, 20 + b, 2.1], [AXIS + j * 13.6, 17.4 + b, 1.3]]
+    RETURN given ?? [[AXIS + j * 7, 26 + b, 3], [AXIS + j * 14.6, 28 + b, 2.8], [AXIS + j * 14.6, 35 + b, 2.4], [AXIS + j * 11, 36 + b, 1.5]]
+ENDFUNC
+
+' ---- what he carries ----
+
+FUNC EndOf(name$, j) AS ARRAY
+    DIM curve_at AS ARRAY = ArmOf(name$, j)
+    RETURN curve_at[LEN(curve_at) - 1]
+ENDFUNC
+
+' The strongbox with its padlock, its middle at x, y.
+SUB Box(x, y)
+    SPR.ADD(GEAR, SPR.BX(x - 5, y - 4, x + 5, y + 4), "drift", 2, Wide())
+    SPR.OVER(GEAR, SPR.BX(x - 5, y - 1.4, x + 5, y - 0.6), "drift", 0)
+    SPR.OVER(GEAR, SPR.BX(x - 3.4, y - 4, x - 2.6, y + 4), "stone", 3)
+    SPR.OVER(GEAR, SPR.BX(x + 2.6, y - 4, x + 3.4, y + 4), "stone", 3)
+    SPR.ADD(GEAR, SPR.OV(x, y + 0.6, 1.7, 1.7), "stone", 5, 0)
+ENDSUB
+
+' A ring of keys, most of them for doors that are gone.
+SUB Keys(x, y, swing)
+    DIM side AS INTEGER = IIF(swing < 0, 1, 0)
+    SPR.ART(GEAR, PX(x) - 2, PY(y) - 2, [".000.", "05430", "04040", "04430", ".000."], "stone")
+    SPR.ART(GEAR, PX(x) - 2 - side, PY(y) + 2, ["000..", "050..", "0500.", "05550", "0500.", "05550", "00000"], "stone")
+ENDSUB
+
+' A fish, its head up when stands.
+SUB Fish(x, y, lies AS BOOLEAN)
+    IF lies THEN
+        SPR.ADD(GEAR, SPR.ANYOF([SPR.OV(x, y, 5, 2.7), SPR.SH([[x + 3.4, y], [x + 8, y - 3.4], [x + 7, y], [x + 8, y + 3.4]])]), "sea", 4, 1)
+        SPR.DOT(GEAR, PX(x - 3), PY(y - 0.6), "night", 0)
+        SPR.OVER(GEAR, SPR.BX(x - 1, y - 2, x - 0.6, y + 2), "sea", 2)
+    ELSE
+        SPR.ADD(GEAR, SPR.ANYOF([SPR.OV(x, y, 2.7, 5), SPR.SH([[x, y + 3.4], [x - 3.4, y + 8], [x, y + 7], [x + 3.4, y + 8]])]), "sea", 4, 1)
+        SPR.DOT(GEAR, PX(x - 0.6), PY(y - 3), "night", 0)
+        SPR.OVER(GEAR, SPR.BX(x - 2, y - 1, x + 2, y - 0.6), "sea", 2)
+    ENDIF
+ENDSUB
+
+' The tile of the bay in its frame: a wave under a small white sail.
+SUB BayTile(x, y)
+    DIM cx AS INTEGER = PX(x)
+    DIM cy AS INTEGER = PY(y)
+    SPR.ART(GEAR, cx - 6, cy - 6, ["0000000000000", "0555555555530", "0511111111130", "0511115111130", "0511155111130", "0511555111130", "0511115111130", "0542222224230", "0524422442230", "0522244222230", "0522222222230", "0533333333330", "0000000000000"], "sea")
+ENDSUB
+
+' ---- body ----
+
+SUB Trunk()
+    DIM k AS INTEGER
+    DIM b AS DOUBLE = p{"bob"}
+    DIM turn AS DOUBLE = p{"look"} * 1.6
+    ' a striped jersey
+    SPR.ADD(CLOTHES, SPR.RO([[AXIS - 7, 21 + b], [AXIS + 7, 21 + b], [AXIS + 9.6, 27 + b], [AXIS + 10, 37 + b], [AXIS, 39.4 + b], [AXIS - 10, 37 + b], [AXIS - 9.6, 27 + b]]), "snow", 4, Wide())
+    FOR k = 0 TO 5
+        SPR.OVER(CLOTHES, SPR.BX(0, 22 + b + k * 3, 47, 22.6 + b + k * 3), "blue", 2)
+    NEXT k
+    IF p{"back"} THEN
+        SPR.OVER(CLOTHES, SPR.ANYOF([SPR.LI([[AXIS - 6, 22 + b, 1], [AXIS + 6, 31 + b, 1]]), SPR.LI([[AXIS + 6, 22 + b, 1], [AXIS - 6, 31 + b, 1]])]), "kelp", 2)
+    ELSE
+        ' the apron of the fish market, with a stain or two
+        SPR.ADD(CLOTHES, SPR.RO([[AXIS + turn - 4.6, 24 + b], [AXIS + turn + 4.6, 24 + b], [AXIS + turn + 7, 32 + b], [AXIS + turn + 7, 39 + b], [AXIS + turn, 40.6 + b], [AXIS + turn - 7, 39 + b], [AXIS + turn - 7, 32 + b]]), "kelp", 2, Wide())
+        SPR.OVER(CLOTHES, SPR.OV(AXIS + turn + 3.4, 37.6 + b, 1.6, 1), "kelp", 1)
+        SPR.OVER(CLOTHES, SPR.OV(AXIS + turn - 2, 27 + b, 1, 0.8), "sea", 4)
+    ENDIF
+    ' the life ring
+    DIM ring AS ARRAY = SPR.RO([[AXIS - 12.6, 29.6 + b], [AXIS - 6, 31 + b], [AXIS + 6, 31 + b], [AXIS + 12.6, 29.6 + b], [AXIS + 13.4, 33 + b], [AXIS + 6, 36.4 + b], [AXIS - 6, 36.4 + b], [AXIS - 13.4, 33 + b]])
+    SPR.ADD(CLOTHES, ring, "snow", 4, Wide())
+    FOR EACH k IN [-1, 0, 1]
+        DIM at AS DOUBLE = AXIS + k * 9.6 + turn
+        SPR.OVER(CLOTHES, SPR.BX(at - 2, 0, at + 2, 47), "red", 3)
+        SPR.OVER(CLOTHES, SPR.BX(at - 2, 34.4 + b, at + 2, 47), "red", 2)
+    NEXT k
+ENDSUB
+
+' ---- head ----
+
+' For each look: how far the lid hangs, its slant, how high the inner end of the
+' brow is, and how low the tips of the moustache hang.
+DIM lids AS MAP = {"open": [0.36, -0.14, 1.2, 0], "wide": [0, 0, 1.8, -1], "joy": [0, 0, 0.4, -0.7], "shut": [0, 0, 1, 0.4], "angry": [0.34, 0.42, -1.6, -0.6], "sad": [0.4, -0.42, 2.2, 1.2]}
+
+SUB Eye(x, y, j)
+    DIM now$ AS STRING = p{"eyes"}
+    DIM cx AS INTEGER = PX(x)
+    DIM cy AS INTEGER = PY(y)
+    IF s < 1.1 THEN
+        SWITCH now$
+            CASE "shut"
+                SPR.ART(FACE, cx - 2, cy, ["2...2", "k222k", ".kkk."], SKIN)
+            CASE "wide"
+                SPR.ART(FACE, cx - 2, cy - 2, [".000.", "0www0", "wkkkw", "wkkkw", "zwwwz", ".000."], SKIN)
+            DEFAULT
+                SPR.ART(FACE, cx - 2, cy - 2, [".222.", "22222", "00000", "wkkkw", "wkkkw", ".www."], SKIN)
+        ENDSWITCH
+        SPR.ART(FACE, cx - 2, cy - IIF(now$ = "wide", 5, 4), IIF(j < 0, ["...00", ".00..", "0...."], ["00...", "..00.", "....0"]), SKIN)
+        EXITSUB
+    ENDIF
+    DIM r AS DOUBLE = IIF(now$ = "wide", 3.5, 3)
+    DIM ball AS ARRAY = SPR.OV(x, y, 3.3, r)
+    IF now$ = "joy" ORELSE now$ = "shut" THEN
+        Curve(FACE, [[x - 2.8, y + 0.4], [x, y + IIF(now$ = "joy", -4, 4)], [x + 2.8, y + 0.4]], "night", 0)
+    ELSE
+        SPR.ADD(FACE, ball, "snow", 5, 0, 0)
+        SPR.FLAT(FACE, ball - SPRITE_KIT.CORE(ball), SKIN, 0)
+        ' the pupil of an octopus lies on its side
+        SPR.FLAT(FACE, SPR.OV(x + p{"look"} * 0.8, y + 0.7, IIF(now$ = "wide", 1.5, 2), IIF(now$ = "wide", 1.2, 1.4)) * SPRITE_KIT.CORE(ball), "night", 0)
+        SPR.DOT(FACE, PX(x + p{"look"} * 0.8) - 1, PY(y + 0.3), "snow", 5)
+        DIM lid AS DOUBLE = lids{now$}[0]
+        DIM slant AS DOUBLE = -j * lids{now$}[1]
+        DIM flap AS ARRAY = ball * SPRITE_KIT.ABOVE(y - r + 2 * r * lid - slant * x, slant)
+        IF lid > 0 THEN
+            SPR.FLAT(FACE, flap, SKIN, 2)
+            SPR.FLAT(FACE, flap * (1 - SPR.MOVED(flap, 0, -1)), SKIN, 0)
+        ENDIF
+        ' rings under the eyes
+        IF s > 1.5 THEN Curve(FACE, [[x - 2, y + 4], [x, y + 5], [x + 2, y + 4]], SKIN, 2, 1)
+    ENDIF
+    ' brows: raised in the middle by worry, in anger too
+    DIM up AS DOUBLE = lids{now$}[2]
+    DIM by AS DOUBLE = y - IIF(now$ = "wide" ORELSE now$ = "joy", 5.6, 4.4)
+    Curve(FACE, [[x - j * 2.6, by - up * 0.7], [x + j * 0.4, by - 1], [x + j * 3.4, by + up * 0.7]], SKIN, 0)
+ENDSUB
+
+SUB Head()
+    DIM j AS INTEGER
+    DIM y AS DOUBLE = 14.6 + p{"bob"} + p{"nod"}
+    DIM dx AS DOUBLE = p{"look"} * 2.4
+    DIM lean AS DOUBLE = -p{"look"} * 1.4
+    DIM q AS DOUBLE = p{"sway"}
+    ' the bag of an octopus hangs back over his neck
+    DIM dome AS ARRAY = SPR.RO([[AXIS + lean, y - 10.4], [AXIS + lean + 7.6, y - 8.4], [AXIS + lean * 0.6 + 11.4, y - 2], [AXIS + 9.8, y + 4.6], [AXIS + 8, y + 9], [AXIS, y + 10.6], [AXIS - 8, y + 9], [AXIS - 9.8, y + 4.6], [AXIS + lean * 0.6 - 11.4, y - 2], [AXIS + lean - 7.6, y - 8.4]])
+    SPR.ADD(BODY, dome, SKIN, 3, IIF(s > 1.5, 5, 3))
+    DIM m AS ARRAY
+    FOR EACH m IN IIF(p{"back"}, [[-5, -1, 1.8], [4, 1, 2.2], [-1, 5, 1.6], [7, -4, 1.4]], [[-8.6, -3.4, 1.3], [8.4, -4.4, 1.5], [9.4, -0.6, 0.9]])
+        SPR.OVER(BODY, SPR.OV(AXIS + lean + m[0], y + m[1], m[2], m[2] * 0.9), SKIN, 4)
+    NEXT m
+    IF NOT p{"back"} THEN
+        FOR j = -1 TO 1 STEP 2
+            SPR.FLAT(FACE, SPR.OV(AXIS + dx + j * 7.4, y + 5, 1.7, 1.1) * SPRITE_KIT.CORE(dome), "blossom", 2)
+            Eye(AXIS + dx + j * 4.9, y + 0.6, j)
+        NEXT j
+        ' the mouth, and a moustache of two small tentacles
+        DIM mx AS DOUBLE = AXIS + dx
+        IF p{"mouth"} = "open" ORELSE p{"mouth"} = "laugh" THEN
+            SPR.ADD(FACE, SPR.OV(mx, y + 7.6, IIF(p{"mouth"} = "open", 1.9, 3), 1.9), "red", 1, 0)
+            SPR.OVER(FACE, SPR.OV(mx, y + 8.6, 1.6, 0.8), "pink", 3)
+        ELSEIF p{"mouth"} = "sad" THEN
+            Curve(FACE, [[mx - 2, y + 9], [mx, y + 6.6], [mx + 2, y + 9]], SKIN, 0)
+        ELSEIF p{"mouth"} = "teeth" THEN
+            SPR.ADD(FACE, SPR.OV(mx, y + 7.8, 3, 1.6), "snow", 5, 0)
+            SPR.OVER(FACE, SPR.BX(mx - 0.3, y + 5, mx + 0.3, y + 10), "ash", 2)
+        ELSE
+            Curve(FACE, [[mx - 1.4, y + 8], [mx + 1.4, y + 8]], SKIN, 0)
+        ENDIF
+        FOR j = -1 TO 1 STEP 2
+            DIM tip AS DOUBLE = lids{p{"eyes"}}[3] + q * 0.5
+            SPR.ADD(FACE, SPR.LI([[mx + j * 0.8, y + 5.4, 1.5], [mx + j * 5, y + 8.4, 1.7], [mx + j * 9, y + 6.4 + tip, 1.2], [mx + j * 7, y + 3.6 + tip, 0.9]]), SKIN, 4, IIF(s > 1.5, 2, 1))
+        NEXT j
+    ENDIF
+    ' a skipper's cap, too small, tied on so that no wind can have it
+    DIM cx AS DOUBLE = AXIS + lean * 0.6 + p{"tilt"}
+    DIM cy AS DOUBLE = y - 8 - p{"cap"}
+    IF NOT p{"back"} THEN Curve(GEAR, [[AXIS + dx + 8, y - 6], [AXIS + dx + 10.6, y + 4], [AXIS + dx + 5, y + 10.2]], "cream", 2, 1)
+    SPR.ADD(CLOTHES, SPR.RO([[cx - 7.4, cy], [cx - 8.6, cy - 4], [cx - 3, cy - 5.8], [cx + 4, cy - 5.2], [cx + 8.6, cy - 3.4], [cx + 7.4, cy]]), "snow", 4, Wide())
+    SPR.ADD(CLOTHES, SPR.RO([[cx - 7.6, cy - 1.6], [cx, cy - 2.4], [cx + 7.6, cy - 1.6], [cx + 7.4, cy + 1.6], [cx, cy + 1.4], [cx - 7.4, cy + 1.6]]), "blue", 2, 1)
+    IF NOT p{"back"} THEN
+        SPR.ADD(CLOTHES, SPR.RO([[cx + dx * 0.6 - 6.4, cy + 1], [cx + dx * 0.6, cy + 0.4], [cx + dx * 0.6 + 6.4, cy + 1], [cx + dx * 0.6 + 4, cy + 3.4], [cx + dx * 0.6 - 4, cy + 3.4]]), "night", 2, 1)
+        ' a small silver fish as badge
+        SPR.FLAT(CLOTHES, SPR.OV(cx + dx * 0.6, cy - 2.4, 1.7, 1.1), "stone", 5)
+        SPR.DOT(CLOTHES, PX(cx + dx * 0.6 + 2), PY(cy - 2.4), "stone", 4, 1, 1)
+    ENDIF
+ENDSUB
+
+SUB Toni()
+    DIM b AS DOUBLE = p{"bob"}
+    DIM d_end AS ARRAY = EndOf("hd", 1)
+    DIM bx AS DOUBLE = p{"boxx"}
+    Tentacle(BODY, ArmOf("hc", -1), 2, 1)
+    Tentacle(BODY, ArmOf("hd", 1), 2, -1)
+    Legs()
+    IF p{"back"} THEN
+        Tentacle(BODY, ArmOf("ha", -1), 3, 1)
+        Tentacle(BODY, ArmOf("hb", 1), 3, -1)
+    ENDIF
+    Trunk()
+    Head()
+    IF p{"tile"} THEN
+        Curve(GEAR, [[AXIS - 5, 23 + b], [AXIS + p{"look"} * 2, 27 + b]], "cream", 3, 1)
+        Curve(GEAR, [[AXIS + 7, 23 + b], [AXIS + p{"look"} * 2 + 2, 27 + b]], "cream", 3, 1)
+        BayTile(AXIS + p{"look"} * 2 + 0.6 + p{"sway"} * 0.4, 30.6 + b)
+    ENDIF
+    IF p{"back"} THEN EXITSUB
+    IF p{"keys"} THEN
+        Keys(d_end[0] + 1.4, d_end[1] + 1.4, p{"sway"} * 0.6)
+        SPR.ADD(BODY, SPR.OV(d_end[0], d_end[1], 1.6, 1.5), SKIN, 2, 0)
+    ENDIF
+    Tentacle(GEAR, ArmOf("ha", -1), 3, 1)
+    IF p{"box"} THEN
+        ' the cord from the box to his belt, and the tip of the arm around it
+        Curve(GEAR, [[AXIS - 10 + bx, 28 + b], [AXIS - 6, 33 + b], [AXIS - 3, 30 + b]], "cream", 2, 1)
+        Box(AXIS - 13.4 + bx, 26 + b)
+        SPR.ADD(GEAR, SPR.LI([[AXIS - 19.4 + bx, 28 + b, 1.8], [AXIS - 17 + bx, 31.4 + b, 2.2], [AXIS - 11 + bx, 30.6 + b, 2], [AXIS - 9.4 + bx, 27.4 + b, 1.2]]), SKIN, 3, 1)
+    ENDIF
+    IF NOT ISNONE(p{"fish"}) THEN Fish(p{"fish"}[0], p{"fish"}[1], FALSE)
+    Tentacle(GEAR, ArmOf("hb", 1), 3, -1)
+ENDSUB
+
+' ---- the person ----
+
+SUB NpcPose(clip$, f)
+    DIM way$ AS STRING = "down"
+    DIM b AS DOUBLE
+    DIM k AS INTEGER
+    p = Rest()
+    IF INSTR(clip$, "_") >= 0 THEN way$ = SPLIT(clip$, "_")[1]
+    p{"back"} = way$ = "up"
+    IF way$ = "left" ORELSE way$ = "right" THEN p{"look"} = -1
+    IF LEFT$(clip$, 4) = "walk" THEN
+        DIM w AS ARRAY = [[1, 0, -1, 0], [0, 1.8, 0, 1.8]]
+        p{"bob"} = [0.6, -0.4, 0.6, -0.4][f]
+        p{"nod"} = [0.4, 0, 0.4, 0][f]
+        p{"sway"} = [1, 0, -1, 0][f]
+        DIM feet AS ARRAY = []
+        FOR k = 0 TO 3
+            DIM g AS INTEGER = (f + k * 2 + IIF(k > 1, 1, 0) * 2) MOD 4
+            PUSH(feet, [IIF(way$ = "left" ORELSE way$ = "right", [-2.6, 0, 2.6, 0][g], 0), [0, 2.6, 0, 0][g]])
+        NEXT k
+        p{"feet"} = feet
+    ENDIF
+    b = p{"bob"}
+    ' the box is under his arm, always
+    p{"ha"} = [[AXIS - 7, 26 + b, 3], [AXIS - 14, 24 + b, 2.8], [AXIS - 18, 28 + b, 2.4], [AXIS - 17, 30.4 + b, 1.8]]
+    IF p{"back"} THEN p{"ha"} = NONE
+    SWITCH clip$
+        CASE "idle_down"
+            p{"bob"} = [0, 0.6, 0.6, 0][f]
+            p{"nod"} = [0, 0, 0.6, 0][f]
+            p{"sway"} = [0, 1, 0, -1][f]
+            ' he looks round for what might be missing
+            p{"look"} = [0, 0, 0, 0.7][f]
+            IF f = 2 THEN p{"eyes"} = "shut"
+        CASE "talk"
+            p{"mouth"} = ["open", "shut", "open", "shut"][f]
+            p{"nod"} = [0, 0.6, 0, 0.4][f]
+            p{"sway"} = [0, 1, 0, -1][f]
+            p{"hb"} = [[AXIS + 7, 26, 3], [AXIS + 16, 31, 2.8], [AXIS + 18.4, 24 - (f MOD 2) * 2, 2.4], [AXIS + 14 + (f MOD 2) * 2, 20 - f * 0.6, 1.5]]
+        CASE "work"
+            ' he holds out a fish, cannot part with it and takes it back
+            p{"eyes"} = ["open", "open", "wide", "shut", "shut"][f]
+            p{"nod"} = [0, 0, -0.6, 1, 0.6][f]
+            p{"look"} = [0.8, 0.8, 0.6, 0.4, 0][f]
+            p{"sway"} = [0, 0, 1, -1, 0][f]
+            DIM hx AS DOUBLE = [15, 17, 14, 11.4, 11][f]
+            DIM hy AS DOUBLE = [27, 25.4, 25, 26, 26.6][f]
+            p{"fish"} = [AXIS + hx, hy - 4.6]
+            p{"hb"} = [[AXIS + 7, 26, 3], [AXIS + 12, 34, 2.8], [AXIS + hx + 3, hy + 8, 2.4], [AXIS + hx - 1, hy + 2, 1.8]]
+    ENDSWITCH
+ENDSUB
+
+SUB NpcExtras(clip$, f)
+    IF clip$ = "work" THEN
+        IF f = 2 THEN SPR.ART(GEAR, 10, 5, ["c.", "cc", "bb"])
+    ENDIF
+ENDSUB
+
+' ---- the rider ----
+
+' The net: a bundle in a hand, or open in the air with weights at its rim.
+SUB Net(x, y, r, flat_by)
+    DIM m AS ARRAY = SPR.OV(x, y, r, r * flat_by)
+    DIM k AS INTEGER
+    DIM px AS ARRAY = IOTA(4096, 0) MOD 64
+    DIM py AS ARRAY = INT(IOTA(4096, 0) / 64)
+    DIM mesh AS ARRAY = ((px + py) MOD 5 = 0) + ((px - py + 65) MOD 5 = 0) > 0
+    IF r <= 5 THEN
+        SPR.ADD(GEAR, m, "drift", 4, 1)
+        SPR.OVER(GEAR, mesh * 1, "drift", 2)
+        EXITSUB
+    ENDIF
+    SPR.FLAT(GEAR, m * mesh, "drift", 5)
+    DIM rim AS ARRAY = m - SPRITE_KIT.CORE(m)
+    SPR.FLAT(GEAR, rim, "drift", 3)
+    SPR.FLAT(GEAR, rim * SPR.BX(0, y, 63, 63), "drift", 1)
+    FOR k = 0 TO 7
+        SPR.FLAT(GEAR, SPR.OV(x + COS(k * 0.785) * r, y + SIN(k * 0.785) * r * flat_by, 1.2, 1.2), "stone", 1)
+    NEXT k
+ENDSUB
+
+FUNC Raised(j, x, y) AS ARRAY
+    RETURN [[AXIS + j * 7, 26 + p{"bob"}, 3], [AXIS + j * 17, 30 + p{"bob"}, 2.8], [AXIS + x * 1.1, y + 7, 2.4], [AXIS + x, y, 1.6]]
+ENDFUNC
+
+SUB RiderPose(clip$, f)
+    p = Rest()
+    p{"sits"} = TRUE
+    p{"tile"} = TRUE
+    p{"box"} = FALSE
+    p{"look"} = 1
+    DIM hand AS ARRAY = [14, 20]
+    SWITCH clip$
+        CASE "idle"
+            p{"bob"} = [0, 0.6, 1.2, 0.6][f]
+            p{"sway"} = [0, 1, 0, -1][f]
+            IF f = 3 THEN p{"eyes"} = "shut"
+            hand = [15, 20 + p{"bob"}]
+        CASE "attack"
+            p{"eyes"} = "angry"
+            p{"mouth"} = ["shut", "teeth", "open", "open", "shut"][f]
+            p{"bob"} = [1, -1, 1.4, 1, 0][f]
+            p{"sway"} = [-1, -2, 3, 1, 0][f]
+            hand = [[14, 12], [13, 5], [18, 18], [17, 22], [15, 20]][f]
+        CASE "special"
+            p{"eyes"} = ["angry", "angry", "angry", "wide", "wide", "open"][f]
+            p{"mouth"} = ["shut", "teeth", "teeth", "open", "open", "shut"][f]
+            p{"bob"} = [1.4, 0, 0, 1.6, 1, 0][f]
+            p{"sway"} = [0, -2, 2, 3, -1, 0][f]
+            p{"look"} = [1, 0, -0.6, 1, 1, 1][f]
+            hand = [[12, 14], [9, 4], [14, 5], [18, 14], [18, 20], [15, 20]][f]
+        CASE "hurt"
+            p{"eyes"} = "shut"
+            p{"mouth"} = "teeth"
+            p{"look"} = [-0.4, 0.3][f]
+            p{"cap"} = [2.4, 1][f]
+            p{"tilt"} = [-2, -1][f]
+            p{"sway"} = [-3, 2][f]
+            p{"nod"} = [-1, 0][f]
+            hand = [[17, 26], [16, 23]][f]
+        CASE "down"
+            ' he holds on to the tile with both arms
+            p{"eyes"} = ["wide", "sad", "sad", "sad"][f]
+            p{"mouth"} = ["open", "sad", "sad", "sad"][f]
+            p{"bob"} = [1, 2.4, 3, 3][f]
+            p{"nod"} = [0, 1, 1.6, 2][f]
+            p{"look"} = [1, 0.4, 0, 0][f]
+            p{"cap"} = [2, 0, 0, 0][f]
+            p{"tilt"} = [2, 3, 3, 3][f]
+            hand = [[14, 26], [8, 33], [5, 34], [5, 34]][f]
+    ENDSWITCH
+    p{"hb"} = Raised(1, hand[0], hand[1])
+    p{"ha"} = [[AXIS - 7, 26 + p{"bob"}, 3], [AXIS - 15, 27 + p{"bob"}, 2.8], [AXIS - 13, 37 + p{"bob"}, 2.4], [AXIS - 5, 34 + p{"bob"}, 1.6]]
+    IF clip$ = "special" ANDALSO f > 0 ANDALSO f < 5 THEN p{"ha"} = Raised(-1, [0, -9, -14, -4, -12, 0][f], [0, 6, 7, 14, 20, 0][f])
+    IF clip$ = "hurt" THEN p{"ha"} = Raised(-1, -16, 18)
+    p{"net"} = hand
+ENDSUB
+
+SUB RiderExtras(clip$, f)
+    DIM at AS ARRAY = p{"net"}
+    DIM hx AS DOUBLE = AXIS + at[0]
+    SWITCH clip$
+        CASE "idle"
+            Net(hx + 0.4, at[1] + 6, 3.4, 1.7)
+        CASE "attack"
+            IF f < 2 THEN Net(hx + [1, 3][f], at[1] + [4, 1][f], [3.6, 5][f], [1.5, 0.7][f])
+            IF f = 2 THEN Net(AXIS + 19, 12, 7, 1.2)
+            IF f = 4 THEN Net(hx + 0.4, at[1] + 6, 3, 1.6)
+        CASE "special"
+            IF f = 0 THEN Net(hx, at[1] + 4, 4, 1.4)
+            IF f = 1 ORELSE f = 2 THEN Net(AXIS + [0, 0, -1][f], 3.6, [0, 14, 16][f], 0.2)
+            IF f = 3 THEN Net(AXIS + 17, 11, 9, 1.1)
+            IF f = 5 THEN Net(hx + 0.4, at[1] + 6, 3, 1.6)
+        CASE "hurt"
+            Net(hx + 1, at[1] + 7, 3.6, 1.7)
+            SPR.ART(GEAR, PX(AXIS - 16), PY(4), ["c.c", ".c.", "c.c"])
+        CASE "down"
+            IF f = 0 THEN Net(hx + 2, at[1] + 8, 4, 1.4)
+            IF f >= 2 THEN SPR.ART(GEAR, PX(AXIS + 8), PY(18 + f * 1.6), [".c.", "ccc", "cwb", ".b."])
+    ENDSWITCH
+ENDSUB
+
+' ---- frames and files ----
+
+DIM clip_names AS MAP = {"npc": ["idle_down", "walk_down", "walk_up", "walk_left", "walk_right", "work", "talk", "idle_up", "idle_left", "idle_right"], "rider": ["idle", "attack", "special", "hurt", "down"], "face": ["neutral", "happy", "angry", "sad"]}
+DIM counts AS MAP = {"idle_down": 4, "walk_down": 4, "walk_up": 4, "walk_left": 4, "walk_right": 4, "work": 5, "talk": 4, "idle_up": 1, "idle_left": 1, "idle_right": 1, "idle": 4, "attack": 5, "special": 6, "hurt": 2, "down": 4, "neutral": 1, "happy": 1, "angry": 1, "sad": 1}
+DIM speeds AS MAP = {"idle_down": 3, "idle_up": 3, "idle_left": 3, "idle_right": 3, "walk_down": 7, "walk_up": 7, "walk_left": 7, "walk_right": 7, "work": 4, "talk": 6, "idle": 4, "attack": 9, "special": 9, "hurt": 8, "down": 6, "neutral": 1, "happy": 1, "angry": 1, "sad": 1}
+' How far he sinks with the shell he sits on.
+DIM sinks AS MAP = {"idle": [0, 1, 1, 0], "attack": [2, 0, 1, 2, 0], "special": [3, 5, -1, 4, 2, 0], "hurt": [2, 1], "down": [3, 6, 8, 8]}
+' All parts of the crab and its rider keep the same time.
+DIM holds AS MAP = {"idle": [4, 2, 4, 1], "attack": [1, 1, 1, 1, 1], "special": [1, 1, 1, 1, 1, 1], "hurt": [1, 2], "down": [1, 1, 1, 2]}
+
+SUB Size(what$)
+    SPR.OPEN(IIF(what$ = "npc", 48, 64), IIF(what$ = "npc", 48, 64))
+    s = 1
+    ox = 0
+    oy = 0
+    IF what$ = "rider" THEN
+        s = 1.16
+        ox = 30 - s * AXIS
+        oy = 2
+    ELSEIF what$ = "face" THEN
+        s = 1.86
+        ox = 31.5 - s * AXIS
+        oy = 4
+    ENDIF
+    IF s <> 1 THEN SPRITE_KIT.SCALE(s, ox, oy)
+ENDSUB
+
+DIM feels AS MAP = {"neutral": ["open", "shut", 0], "happy": ["joy", "laugh", -1], "angry": ["angry", "teeth", 0], "sad": ["sad", "sad", 1]}
+
+SUB Portrait(mood$)
+    p = Rest()
+    p{"eyes"} = feels{mood$}[0]
+    p{"mouth"} = feels{mood$}[1]
+    p{"sway"} = feels{mood$}[2]
+    p{"keys"} = FALSE
+    p{"boxx"} = 4.8
+    p{"box"} = mood$ <> "sad"
+    ' he clasps the box more tightly the worse he feels
+    IF mood$ = "sad" THEN
+        p{"ha"} = [[AXIS - 7, 26, 3], [AXIS - 15, 28, 2.8], [AXIS - 10, 34, 2.4], [AXIS - 1, 27, 1.6]]
+        p{"hb"} = [[AXIS + 7, 26, 3], [AXIS + 15, 28, 2.8], [AXIS + 10, 34, 2.4], [AXIS + 1, 29, 1.6]]
+    ELSE
+        p{"ha"} = [[AXIS - 7, 26, 3], [AXIS - 11, 26, 2.8], [AXIS - 13, 30, 2.4]]
+    ENDIF
+    p{"hc"} = [[AXIS - 6, 27, 2.4], [AXIS - 13, 30, 2.4], [AXIS - 13, 33, 2], [AXIS - 12, 36, 2]]
+    p{"hd"} = [[AXIS + 6, 27, 2.4], [AXIS + 13, 30, 2.4], [AXIS + 13, 33, 2], [AXIS + 12, 36, 2]]
+    IF mood$ = "angry" THEN p{"hb"} = [[AXIS + 7, 26, 3], [AXIS + 14, 30, 2.8], [AXIS + 4, 34, 2.4], [AXIS - 7, 27, 1.8]]
+    Toni()
+    IF mood$ = "sad" THEN SPR.ART(GEAR, PX(AXIS + 8.4), PY(18), [".c.", "ccc", "cwb", ".b."])
+ENDSUB
+
+FUNC Frames(what$, clip$) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM f AS INTEGER
+    FOR f = 0 TO counts{clip$} - 1
+        SWITCH what$
+            CASE "npc"
+                NpcPose(clip$, f)
+                SPRITE_KIT.MIRROR(RIGHT$(clip$, 6) = "_right")
+                Toni()
+                NpcExtras(clip$, f)
+                SPRITE_KIT.MIRROR(FALSE)
+            CASE "rider"
+                oy = 2 + sinks{clip$}[f]
+                SPRITE_KIT.SCALE(s, ox, oy)
+                RiderPose(clip$, f)
+                Toni()
+                RiderExtras(clip$, f)
+            CASE "face"
+                Portrait(clip$)
+        ENDSWITCH
+        PUSH(out, SPR.TAKEN())
+    NEXT f
+    RETURN out
+ENDFUNC
+
+SUB Make(what$, folder$)
+    DIM pictures AS ARRAY = []
+    DIM clips AS ARRAY = []
+    DIM clip$ AS STRING
+    DIM one AS ARRAY
+    FOR EACH clip$ IN clip_names{what$}
+        FOR EACH one IN Frames(what$, clip$)
+            PUSH(pictures, one)
+        NEXT one
+        DIM c AS MAP = SPR.CLIP(clip$, counts{clip$}, speeds{clip$}, what$ <> "rider" ORELSE clip$ = "idle")
+        IF what$ = "rider" THEN c{"times"} = holds{clip$}
+        PUSH(clips, c)
+    NEXT clip$
+    SPR.SAVE(folder$ + "/" + IIF(what$ = "rider", "foe_toni_rider", what$ + "_toni") + ".png", IIF(what$ = "npc", 48, 64), ["body", "clothes", "face", "tool"], pictures, clips)
+ENDSUB
+
+DIM what$ AS STRING = SPR.WORD$(2, "npc")
+SPR.FRESH()
+Size(what$)
+IF SPR.WORD$(1, "") = "look" THEN
+    DIM id$ AS STRING
+    DIM shown AS ARRAY = []
+    DIM one AS ARRAY
+    DIM side AS INTEGER = IIF(what$ = "npc", 48, 64)
+    FOR EACH id$ IN IIF(SPR.WORD$(3, "all") = "all", clip_names{what$}, SPLIT(SPR.WORD$(3, ""), ","))
+        FOR EACH one IN Frames(what$, id$)
+            PUSH(shown, one)
+        NEXT one
+    NEXT id$
+    SPR.LOOK(SPR.WORD$(6, "tmp/bunnies/look_toni.png"), shown, side, side, VAL(SPR.WORD$(4, "4")), VAL(SPR.WORD$(5, "8")), "sand", 3)
+ELSEIF SPR.WORD$(1, "") = "make" THEN
+    Make(what$, SPR.WORD$(3, "wasm/programs/bunnies"))
+ELSE
+    PRINT "look <npc or rider or face> [clips] [zoom] [per row] [picture]  or  make <npc or rider or face> [folder]"
+ENDIF

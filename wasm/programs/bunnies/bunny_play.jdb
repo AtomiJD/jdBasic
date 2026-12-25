@@ -344,7 +344,7 @@ FUNC DoStep$(text$)
             SAYTEXT(w[1], w[2], BUNNY_CORE.T$(w[3]))
         CASE "fib"
             ' Caught at something silly: a whistle, a look away, then the line.
-            DIM fib = BUNNY_WORLD.W{"fib"}
+            DIM fib = BUNNY_RULES.D{"world"}{"fib"}
             a = Who(w[1])
             a{"face"} = fib{"face"}
             a{"emote"} = fib{"emote"}
