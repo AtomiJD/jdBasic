@@ -137,7 +137,10 @@ SUB DrawFlood()
     DIM age = (BUNNY_CORE.NOW_MS - flood_since) / 1000
     DIM top = 300 - MIN([ph{"flood"}, age * 9]) + SIN(BUNNY_CORE.NOW_MS / 600) * 2
     IF BUNNY_CORE.THERE("fx_flood.png") THEN
-        BUNNY_CORE.DRAWCLIP("fx_flood", "play", BUNNY_CORE.NOW_MS, 0, top - 8)
+        DIM piece = 0
+        FOR piece = 0 TO 9
+            BUNNY_CORE.DRAWCLIP("fx_flood", "play", BUNNY_CORE.NOW_MS, piece * 64, top - 8)
+        NEXT piece
     ELSE
         BUNNY_CORE.GLASS(0, top - 2, 640, 3, [210, 246, 234], 200)
     ENDIF

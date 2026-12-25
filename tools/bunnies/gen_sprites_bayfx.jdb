@@ -1,0 +1,422 @@
+' Draws the effects of Shell Bay, 64 x 64: ink, hug, wave and net are laid over
+' a body with its middle at 32, 33 and its feet on row 59, one clip play, once.
+' flood is the edge of the rising sea: it goes on without a seam at its sides,
+' the water stands at row 8, and below it only glints are drawn. swept is the
+' sheet hero_swept, a heroine carried off her feet; it needs the battle sheets.
+'   jdBasic tools/bunnies/gen_sprites_bayfx.jdb look <ids|all> [zoom] [per row] [picture] [ramp] [tone]
+'   jdBasic tools/bunnies/gen_sprites_bayfx.jdb make <ids|all> [folder]
+' Run from the root of the worktree.
+OPTION "EXPLICIT"
+IMPORT COLORS
+IMPORT SPRITE_KIT
+IMPORT SPRITE_STORE
+IMPORT SPR
+
+CONST BACK = 0
+CONST MIDDLE = 1
+CONST FRONT = 2
+CONST GLOW = 3
+CONST PI2 = 6.28318
+CONST GAME = "wasm/programs/bunnies"
+
+DIM all_ids AS ARRAY = ["ink", "hug", "wave", "net", "flood", "swept"]
+DIM counts AS MAP = {"ink": 11, "hug": 12, "wave": 12, "net": 11, "flood": 8, "swept": 12}
+DIM speeds AS MAP = {"ink": 13, "hug": 12, "wave": 13, "net": 12, "flood": 7, "swept": 6}
+
+' A number between 0 and 1 for a particle, the same in every frame.
+FUNC Luck(k, salt) AS DOUBLE
+    DIM v AS DOUBLE = ABS(SIN(k * 12.9898 + salt * 78.233) * 437.585)
+    RETURN v - INT(v)
+ENDFUNC
+
+' A thin line through points, one pixel wide, without gaps.
+FUNC Cord(points AS ARRAY) AS ARRAY
+    DIM out AS ARRAY = ZEROS(4096)
+    DIM p AS INTEGER
+    DIM k AS INTEGER
+    FOR p = 1 TO LEN(points) - 1
+        DIM a AS ARRAY = points[p - 1]
+        DIM b AS ARRAY = points[p]
+        DIM n AS INTEGER = MAX([CEIL(ABS(b[0] - a[0])), CEIL(ABS(b[1] - a[1])), 1])
+        FOR k = 0 TO n
+            DIM x AS INTEGER = ROUND(a[0] + (b[0] - a[0]) * k / n)
+            DIM y AS INTEGER = ROUND(a[1] + (b[1] - a[1]) * k / n)
+            IF x >= 0 ANDALSO x < 64 ANDALSO y >= 0 ANDALSO y < 64 THEN out[y * 64 + x] = 1
+        NEXT k
+    NEXT p
+    RETURN out
+ENDFUNC
+
+FUNC HeartShape(cx, cy, r) AS ARRAY
+    RETURN SPR.ANYOF([SPR.OV(cx - r * 0.48, cy - r * 0.25, r * 0.58, r * 0.58), SPR.OV(cx + r * 0.48, cy - r * 0.25, r * 0.58, r * 0.58), SPR.SH([[cx - r * 1.02, cy - r * 0.02], [cx, cy - r * 0.4], [cx + r * 1.02, cy - r * 0.02], [cx, cy + r * 1.05]])])
+ENDFUNC
+
+' ---- ink: it splashes, spreads and runs down ----
+
+SUB InkCloud(f)
+    DIM k AS INTEGER
+    IF f = 0 THEN
+        ' three drops on their way
+        FOR k = 0 TO 2
+            SPR.ADD(MIDDLE, SPR.LI([[50 - k * 7, 30 - k * 5, 3.6], [57 - k * 6, 26 - k * 5, 1.6]]), "violet", 1, 1)
+        NEXT k
+        EXITSUB
+    ENDIF
+    DIM r AS DOUBLE = [0, 10, 17, 20, 21, 21, 20, 18, 15, 11, 7][f]
+    DIM masks AS ARRAY = [SPR.OV(32, 32, r, r * 0.9)]
+    FOR k = 0 TO 8
+        DIM a AS DOUBLE = PI2 * k / 9 + 0.3
+        DIM s AS DOUBLE = r * (0.34 + 0.2 * Luck(k, 2))
+        PUSH(masks, SPR.OV(32 + COS(a) * r * 0.95, 32 + SIN(a) * r * 0.8, s, s))
+    NEXT k
+    DIM cloud AS ARRAY = SPR.ANYOF(masks)
+    IF f >= 7 THEN cloud = cloud * SPRITE_KIT.DITHER(f)
+    SPR.FLAT(BACK, cloud, "violet", 0)
+    SPR.FLAT(MIDDLE, SPR.OV(30, 29, r * 0.8, r * 0.62) * IIF(f >= 6, SPRITE_KIT.DITHER(f), 1), "violet", 1)
+    IF f < 7 THEN
+        SPR.FLAT(FRONT, SPR.OV(26, 24, r * 0.36, r * 0.2), "violet", 3)
+        SPR.FLAT(FRONT, SPR.OV(24, 23, r * 0.14, r * 0.09), "snow", 5)
+    ENDIF
+    ' tongues of it run down, each at its own pace
+    FOR k = 0 TO 4
+        DIM x AS DOUBLE = 16 + k * 8
+        DIM y1 AS DOUBLE = MIN([34 + f * (2 + Luck(k, 5) * 2.4), 57])
+        DIM y0 AS DOUBLE = IIF(f < 6, 32, 32 + (f - 5) * 5)
+        IF f >= 2 ANDALSO y1 > y0 THEN
+            SPR.FLAT(BACK, SPR.LI([[x, y0, 1.6], [x, y1 - 2, 1.4], [x, y1, 2.2]]), "violet", 0)
+            SPR.DOT(FRONT, ROUND(x - 1), ROUND(y1 - 1), "violet", 4, 1, 2)
+        ENDIF
+    NEXT k
+    ' splashes, and the puddle
+    FOR k = 0 TO 9
+        DIM b AS DOUBLE = PI2 * k / 10
+        DIM d AS DOUBLE = 12 + f * (3.6 + Luck(k, 7) * 2)
+        IF f < 6 THEN SPR.FLAT(MIDDLE, SPR.OV(CLAMP(32 + COS(b) * d, 3, 60), CLAMP(32 + SIN(b) * d * 0.8 + f * f * 0.4, 3, 58), 2.2 - f * 0.25, 2.2 - f * 0.25), "violet", IIF(k MOD 3 = 0, 2, 0))
+    NEXT k
+    IF f >= 4 THEN SPR.FLAT(BACK, SPR.OV(32, 58, MIN([6 + f * 2, 22]), 2.4) * IIF(f > 8, SPRITE_KIT.DITHER(f), 1), "violet", IIF(f > 8, 2, 0))
+ENDSUB
+
+' ---- hug: eight arms close ----
+
+' Arm number k, 0 to 7, from the edge towards the middle; near is how closed it
+' is, 0 to 1. All tips curl the same way round.
+SUB HugArm(k, near, layer_no)
+    DIM a AS DOUBLE = PI2 * (k + 0.5) / 8
+    DIM way AS ARRAY = []
+    DIM q AS INTEGER
+    DIM reach AS DOUBLE = 29 - near * 17
+    FOR q = 0 TO 7
+        DIM share AS DOUBLE = q / 7
+        DIM r AS DOUBLE = 29 - (29 - reach) * share
+        DIM turn AS DOUBLE = a + near * (share * share * 2.1 - 0.45)
+        PUSH(way, [32 + COS(turn) * r, 33 + SIN(turn) * r * 0.9, 5 - share * 3.2])
+    NEXT q
+    SPR.ADD(layer_no, SPR.LI(way) * SPR.BX(1, 1, 62, 60), "coral", IIF(k MOD 2 = 0, 3, 4), 2)
+    ' suckers on the inner side
+    IF near > 0.4 THEN
+        FOR q = 2 TO 6
+            SPR.FLAT(layer_no, SPR.OV(way[q][0] + COS(a + 1.8) * 1.2, way[q][1] + SIN(a + 1.8) * 1.2, 0.8, 0.8), "coral", 5)
+        NEXT q
+    ENDIF
+ENDSUB
+
+SUB HugClosing(f)
+    DIM k AS INTEGER
+    DIM near AS DOUBLE = [0.12, 0.4, 0.75, 1, 1.08, 1, 1.08, 1, 1.02, 0.7, 0.4, 0.12][f]
+    FOR k = 0 TO 7
+        HugArm(k, near, IIF(k MOD 2 = 0, MIDDLE, BACK))
+    NEXT k
+    IF f >= 3 ANDALSO f < 10 THEN
+        ' a heart in the middle that is pressed twice
+        SPR.ADD(FRONT, HeartShape(32, 33, [0, 0, 0, 5, 8.6, 7.4, 8.6, 7.4, 7, 5][f]), "red", 3, 2)
+        SPR.DOT(FRONT, 28, 30, "snow", 5, 2, 2)
+    ENDIF
+    FOR k = 0 TO 4
+        DIM age AS DOUBLE = f - 4 - k * 0.9
+        IF age >= 0 ANDALSO age < 6 THEN
+            DIM hx AS DOUBLE = 32 + [0, -15, 14, -8, 8][k] + SIN(age + k) * 1.6
+            DIM hy AS DOUBLE = MAX([20 - age * 2.6, 6])
+            SPR.ADD(GLOW, HeartShape(hx, hy, IIF(age < 1 ORELSE age > 4.6, 2.6, 3.8)), "pink", 3, 1)
+        ENDIF
+    NEXT k
+ENDSUB
+
+' ---- wave: a wall of water from the right ----
+
+SUB WaveWall(f)
+    DIM k AS INTEGER
+    DIM x AS INTEGER
+    ' the column of the front, and how high the wall still is
+    DIM front AS DOUBLE = [54, 42, 28, 14, 4, -4, -10, -18, -26, -34, -42, -50][f]
+    DIM high AS DOUBLE = [30, 42, 50, 52, 48, 40, 30, 21, 13, 7, 4, 2][f]
+    DIM rows_of AS ARRAY = []
+    ' the body of the wave, column by column
+    DIM water AS ARRAY = ZEROS(4096)
+    DIM bright AS ARRAY = ZEROS(4096)
+    DIM foam AS ARRAY = ZEROS(4096)
+    FOR x = 0 TO 63
+        DIM in_by AS DOUBLE = x - front
+        IF in_by >= 0 THEN
+            DIM h AS DOUBLE = high * (1 - EXP(-(in_by + 3) / 7)) + SIN((x + f * 5) / 6) * 1.4
+            IF f >= 5 THEN h = high * (0.72 + 0.28 * SIN((x + f * 7) / 11))
+            DIM y AS INTEGER = CLAMP(ROUND(59 - h), 4, 59)
+            water = water + SPR.BX(x, y, x, 59)
+            foam = foam + SPR.BX(x, y, x, MIN([y + 2 + INT(Luck(x, f) * 3), 59]))
+            bright = bright + SPR.BX(x, MIN([y + 6 + INT(3 * SIN(x / 4 + f)), 59]), x, MIN([y + 9 + INT(3 * SIN(x / 4 + f)), 59]))
+        ENDIF
+    NEXT x
+    IF MAX(water) > 0 THEN
+        DIM thin AS ARRAY = IIF(f >= 8, SPRITE_KIT.DITHER(f), ZEROS(4096) + 1)
+        SPR.FLAT(BACK, water * thin, "sea", 2)
+        SPR.OVER(BACK, SPR.BX(0, 44, 63, 59) * SPRITE_KIT.DITHER(0), "sea", 1)
+        SPR.FLAT(BACK, bright * water * thin, "sea", 4)
+        SPR.FLAT(MIDDLE, foam * water, "snow", 5)
+    ENDIF
+    ' the crest that curls over to the left
+    IF f <= 4 THEN
+        DIM top AS DOUBLE = 59 - high + 5
+        DIM cx AS DOUBLE = front + 9
+        SPR.ADD(MIDDLE, SPR.LI([[cx + 12, top + 1, 5], [cx + 2, top - 1, 4.6], [cx - 6, top + 3, 3.6], [cx - 9, top + 9, 2]]), "sea", 4, 2)
+        SPR.FLAT(FRONT, SPR.LI([[cx + 10, top - 3, 1.8], [cx, top - 4.6, 2], [cx - 8, top + 0.6, 2], [cx - 11, top + 8, 1.6], [cx - 9, top + 12, 1.2]]), "snow", 5)
+        FOR k = 0 TO 5
+            DIM dx AS DOUBLE = cx - 12 - Luck(k, f) * 9
+            DIM dy AS DOUBLE = top + Luck(k, f + 9) * 20
+            IF dx > 2 THEN SPR.FLAT(GLOW, SPR.OV(dx, dy, 1.2, 1.2), IIF(k MOD 2 = 0, "snow", "sea"), 5)
+        NEXT k
+    ENDIF
+    ' a fish that is as surprised as anybody
+    IF f >= 2 ANDALSO f <= 6 THEN
+        SPR.ART(GLOW, ROUND(44 - (f - 2) * 4), ROUND([24, 20, 22, 30, 40][f - 2]), [".rrr..r", "rwkrrrr", "rrrrrr.", ".rrr..r"])
+    ENDIF
+    ' drops that fall when it is gone
+    IF f >= 6 THEN
+        FOR k = 0 TO 7
+            DIM fall AS DOUBLE = 18 + Luck(k, 3) * 16 + (f - 6) * 6
+            IF fall < 58 THEN SPR.FLAT(GLOW, SPR.LI([[6 + k * 7.4, fall - 2, 0.6], [6 + k * 7.4, fall, 1.2]]), "sea", 5)
+        NEXT k
+    ENDIF
+ENDSUB
+
+' ---- net: it opens in the air, falls and is drawn tight ----
+
+SUB NetFalls(f)
+    DIM k AS INTEGER
+    DIM q AS INTEGER
+    ' top, lower edge, half width above and below
+    DIM at AS ARRAY = [[3, 9, 4, 6], [4, 16, 9, 17], [6, 27, 13, 26], [9, 42, 13, 28], [11, 56, 13, 27], [13, 58, 12, 22], [15, 58, 11, 18], [14, 58, 11, 19], [15, 58, 11, 18], [15, 58, 11, 18], [15, 58, 11, 18]][f]
+    DIM thin AS BOOLEAN = f >= 9
+    DIM cords AS ARRAY = []
+    ' cords from the crown to the edge
+    FOR k = -4 TO 4
+        PUSH(cords, Cord([[32 + k * at[2] / 7, at[0]], [32 + k * (at[2] + (at[3] - at[2]) * 0.55) / 4, (at[0] + at[1]) / 2], [32 + k * at[3] / 4, at[1] - ABS(k) * 0.5]]))
+    NEXT k
+    DIM rungs AS INTEGER = MAX([INT((at[1] - at[0]) / 7), 1])
+    FOR q = 1 TO rungs
+        DIM share AS DOUBLE = q / rungs
+        DIM half AS DOUBLE = at[2] + (at[3] - at[2]) * share
+        DIM y AS DOUBLE = at[0] + (at[1] - at[0]) * share
+        PUSH(cords, Cord([[32 - half, y - 2], [32 - half * 0.5, y + 0.6], [32, y + 1.2], [32 + half * 0.5, y + 0.6], [32 + half, y - 2]]))
+    NEXT q
+    DIM mesh AS ARRAY = SPR.ANYOF(cords) * SPR.BX(2, 2, 61, 59)
+    IF thin THEN mesh = mesh * SPRITE_KIT.DITHER(f)
+    SPR.FLAT(BACK, SPR.MOVED(mesh, 1, 1) * SPR.BX(2, 2, 61, 59), "kelp", 0)
+    SPR.FLAT(MIDDLE, mesh, "cream", IIF(thin, 3, 4))
+    ' the rope at the edge with its floats
+    IF NOT thin THEN
+        FOR k = -2 TO 2
+            DIM fx AS DOUBLE = CLAMP(32 + k * at[3] / 2, 5, 58)
+            DIM fy AS DOUBLE = MIN([at[1] - ABS(k) * 0.8, 57])
+            SPR.ADD(FRONT, SPR.OV(fx, fy, 2.4, 2), IIF(k MOD 2 = 0, "red", "drift"), IIF(k MOD 2 = 0, 3, 4), 1)
+        NEXT k
+    ENDIF
+    ' drawn tight: a knot at the top and jerks at both sides
+    IF f >= 5 ANDALSO NOT thin THEN
+        SPR.ADD(FRONT, SPR.OV(32, at[0], 3, 2.6), "cream", 3, 1)
+        SPR.FLAT(FRONT, SPR.LI([[32, at[0] - 2, 0.9], [36, MAX([at[0] - 8, 3]), 0.9], [41, 3, 0.9]]), "cream", 4)
+    ENDIF
+    IF f = 6 ORELSE f = 8 THEN
+        SPR.ART(GLOW, 5, 30, ["w..", ".w.", "...", "www"])
+        SPR.ART(GLOW, 56, 30, ["..w", ".w.", "...", "www"])
+    ENDIF
+ENDSUB
+
+' ---- flood: the edge of the sea, seamless to both sides ----
+
+SUB FloodEdge(f)
+    DIM x AS INTEGER
+    DIM k AS INTEGER
+    DIM t AS DOUBLE = f / 8 * PI2
+    DIM wet AS ARRAY = ZEROS(4096)
+    DIM foam AS ARRAY = ZEROS(4096)
+    DIM low AS ARRAY = ZEROS(4096)
+    DIM lace AS ARRAY = ZEROS(4096)
+    FOR x = 0 TO 63
+        ' whole waves in 64 pixels and in 8 pictures, so that nothing jumps
+        DIM a AS DOUBLE = x / 64 * PI2
+        DIM y AS DOUBLE = 7 + SIN(a * 2 - t) * 2.2 + SIN(a * 3 + t) * 1.1
+        DIM steep AS DOUBLE = COS(a * 2 - t)
+        DIM top AS INTEGER = ROUND(y)
+        DIM thick AS INTEGER = 2 + ROUND(1.4 + steep * 1.4)
+        wet = wet + SPR.BX(x, top, x, 14)
+        low = low + SPR.BX(x, 15, x, ROUND(16.5 + SIN(a * 4 + t) * 1.4))
+        foam = foam + SPR.BX(x, top, x, top + thick - 1)
+        DIM ly AS INTEGER = ROUND(y + 6 + SIN(a * 5 - t * 2) * 1.4)
+        IF SIN(a * 4 - t) > -0.35 THEN lace = lace + SPR.BX(x, ly, x, ly)
+    NEXT x
+    SPR.FLAT(BACK, wet, "sea", 3)
+    SPR.FLAT(BACK, low * SPRITE_KIT.DITHER(0), "sea", 3)
+    SPR.FLAT(MIDDLE, lace, "sea", 5)
+    SPR.FLAT(FRONT, foam, "snow", 5)
+    ' the shadow side of the foam, bubbles that jump
+    SPR.OVER(FRONT, SPR.MOVED(foam, 0, 2) * SPRITE_KIT.DITHER(f), "sea", 5)
+    FOR k = 0 TO 4
+        DIM jump AS INTEGER = (f + k * 3) MOD 8
+        IF jump < 4 THEN SPR.DOT(GLOW, (7 + k * 13) MOD 62, 3 - [0, 1, 1, 0][jump], "snow", 5, 1 + k MOD 2, 1)
+    NEXT k
+    ' glints in the deep, the farther down the fewer
+    FOR k = 0 TO 13
+        DIM gx AS INTEGER = INT(Luck(k, 4) * 52)
+        DIM gy AS INTEGER = 21 + k * 3
+        DIM on_for AS INTEGER = (f + k * 5) MOD 8
+        IF on_for < 5 THEN SPR.DOT(GLOW, gx + on_for, gy, "sea", IIF(on_for = 2, 5, 4), [3, 6, 8, 6, 3][on_for], 1)
+    NEXT k
+ENDSUB
+
+' ---- swept: a heroine in the water ----
+
+DIM ink_of AS MAP = {}
+DIM ramp$ AS STRING
+DIM ramp_tone AS INTEGER
+FOR EACH ramp$ IN COLORS.NAMES()
+    FOR ramp_tone = 0 TO 5
+        IF NOT MAP.EXISTS(ink_of, FRMV$(COLORS.RAMP(ramp$)[ramp_tone])) THEN ink_of{FRMV$(COLORS.RAMP(ramp$)[ramp_tone])} = [ramp$, ramp_tone]
+    NEXT ramp_tone
+NEXT ramp$
+
+DIM battle AS MAP = {}
+
+' The battle sheet of a heroine, opened by the sprite editor.
+SUB OpenBattle(who$)
+    DIM trouble$ AS STRING
+    IF MAP.EXISTS(battle, who$) THEN EXITSUB
+    trouble$ = SPRITE_STORE.SAME$(GAME + "/hero_" + who$ + "_battle.png", "tmp/bunnies/swept_" + who$ + ".png")
+    IF trouble$ <> "" THEN THROW who$ + ": " + trouble$
+    battle{who$} = SPRITE_STORE.OPENED()
+ENDSUB
+
+' Lays picture n of a clip on the canvas, each layer on its own.
+SUB Lay(who$, clip$, n)
+    DIM stored AS MAP = battle{who$}
+    DIM c AS MAP
+    DIM f AS INTEGER = 0
+    DIM k AS INTEGER
+    DIM v AS INTEGER
+    FOR EACH c IN stored{"clips"}
+        IF c{"name"} = clip$ THEN f = c{"frames"}[n]
+    NEXT c
+    FOR k = 0 TO LEN(stored{"layers"}) - 1
+        DIM px AS ARRAY = stored{"layers"}[k]{"cels"}[f]
+        DIM at AS INTEGER = FIND_IN_ARRAY(["body", "clothes", "face", "tool"], stored{"layers"}[k]{"name"})
+        FOR EACH v IN UNIQUE(px)
+            IF v > 0 THEN
+                DIM known AS ARRAY = ink_of{FRMV$(stored{"pal"}[v])}
+                SPR.FLAT(at, (px = v) * 1, known[0], known[1])
+            ENDIF
+        NEXT v
+    NEXT k
+ENDSUB
+
+SUB Swept(f)
+    DIM who$ AS STRING = IIF(f < 6, "vally", "moehrchen")
+    DIM n AS INTEGER = f MOD 6
+    DIM a AS DOUBLE = n / 6 * PI2
+    DIM x AS INTEGER
+    DIM k AS INTEGER
+    DIM up AS DOUBLE = ROUND(SIN(a) * 2)
+    OpenBattle(who$)
+    SPRITE_KIT.ASIDE()
+    Lay(who$, "hurt", 1)
+    ' she lies back in the water, first more, then less
+    SPRITE_KIT.BACK(IIF(who$ = "vally", -2, -3), 9 - up, 0.24 + COS(a) * 0.05, 59)
+    ' below the water line nothing of her is seen
+    DIM level AS DOUBLE = 50
+    DIM hidden AS ARRAY = ZEROS(4096)
+    DIM edge AS ARRAY = ZEROS(4096)
+    FOR x = 3 TO 60
+        DIM y AS INTEGER = ROUND(level + SIN(x / 9 - a) * 1.3 + ABS(x - 32) * 0.09)
+        hidden = hidden + SPR.BX(x, y, x, 63)
+        IF ABS(x - 32) < 25 THEN edge = edge + SPR.BX(x, y - 1, x, y + IIF((x + n) MOD 7 < 4, 1, 0))
+    NEXT x
+    SPR.CLEAR((hidden + SPR.BX(0, 50, 2, 63) + SPR.BX(61, 50, 63, 63) > 0) * 1)
+    DIM pool AS ARRAY = hidden * SPR.OV(32, 52, 28, 7)
+    SPR.FLAT(GLOW, pool, "sea", 3)
+    SPR.FLAT(GLOW, SPR.OV(32, 56, 17, 1.6) * SPRITE_KIT.DITHER(n), "sea", 4)
+    SPR.FLAT(GLOW, edge, "snow", 5)
+    ' her feet come up on the other side
+    DIM kick AS DOUBLE = SIN(a + 2) * 1.6
+    DIM sole$ AS STRING = IIF(who$ = "vally", "cream", "pink")
+    SPR.ADD(GLOW, SPR.LI([[11, 49, 2.6], [8, 44 + kick, 3.3]]), sole$, 4, 1)
+    SPR.FLAT(GLOW, SPR.OV(7.6, 43.6 + kick, 1.3, 1.5), "blossom", 3)
+    SPR.ADD(GLOW, SPR.LI([[18, 50, 2.4], [17, 46 - kick, 3.1]]), sole$, 4, 1)
+    SPR.FLAT(GLOW, SPR.OV(16.8, 45.6 - kick, 1.3, 1.5), "blossom", 3)
+    SPR.FLAT(GLOW, SPR.LI([[5, 51, 1.3], [12, 50.4, 1.5], [21, 51.4, 1.3]]), "snow", 5)
+    ' splashes
+    FOR k = 0 TO 3
+        DIM jump AS INTEGER = (n + k * 2) MOD 6
+        IF jump < 4 THEN SPR.DOT(GLOW, [4, 24, 53, 58][k], 46 - [0, 4, 5, 2][jump], IIF(k MOD 2 = 0, "snow", "sea"), 5, 1 + k MOD 2, 2)
+    NEXT k
+    FOR k = 0 TO 1
+        SPR.DOT(GLOW, CLAMP([2, 55][k] + (n MOD 3) * 2, 1, 57), 59 - k, "snow", 5, 4, 1)
+    NEXT k
+ENDSUB
+
+SUB Draw(id$, f)
+    SWITCH id$
+        CASE "ink"
+            InkCloud(f)
+        CASE "hug"
+            HugClosing(f)
+        CASE "wave"
+            WaveWall(f)
+        CASE "net"
+            NetFalls(f)
+        CASE "flood"
+            FloodEdge(f)
+        CASE "swept"
+            Swept(f)
+    ENDSWITCH
+ENDSUB
+
+FUNC Frames(id$) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM f AS INTEGER
+    FOR f = 0 TO counts{id$} - 1
+        Draw(id$, f)
+        PUSH(out, SPR.TAKEN())
+    NEXT f
+    RETURN out
+ENDFUNC
+
+SPR.OPEN(64, 64)
+SPR.FRESH()
+DIM id$ AS STRING
+DIM shown AS ARRAY = []
+DIM one AS ARRAY
+FOR EACH id$ IN IIF(SPR.WORD$(2, "all") = "all", all_ids, SPLIT(SPR.WORD$(2, "all"), ","))
+    IF SPR.WORD$(1, "") = "make" THEN
+        SPR.FRESH()
+        IF id$ = "swept" THEN
+            SPR.SAVE(SPR.WORD$(3, GAME) + "/hero_swept.png", 64, ["body", "clothes", "face", "tool"], Frames(id$), [SPR.CLIP("vally", 6, speeds{id$}, TRUE), SPR.CLIP("moehrchen", 6, speeds{id$}, TRUE)])
+        ELSE
+            SPR.SAVE(SPR.WORD$(3, GAME) + "/fx_" + id$ + ".png", 64, ["body", "clothes", "face", "tool"], Frames(id$), [SPR.CLIP("play", counts{id$}, speeds{id$}, id$ = "flood")])
+        ENDIF
+    ELSE
+        FOR EACH one IN Frames(id$)
+            PUSH(shown, one)
+        NEXT one
+        DO WHILE LEN(shown) MOD VAL(SPR.WORD$(4, "12")) <> 0
+            PUSH(shown, SPR.TAKEN())
+        LOOP
+    ENDIF
+NEXT id$
+IF SPR.WORD$(1, "") <> "make" THEN SPR.LOOK(SPR.WORD$(5, "tmp/bunnies/look_bayfx.png"), shown, 64, 64, VAL(SPR.WORD$(3, "2")), VAL(SPR.WORD$(4, "12")), SPR.WORD$(6, "stone"), VAL(SPR.WORD$(7, "1")))

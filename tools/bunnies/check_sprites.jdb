@@ -186,13 +186,15 @@ ENDSUB
 DIM states AS ARRAY = SPLIT("strong firm weak soft slow poison regen sleep guard bubble mirror thrift grey charged", " ")
 ' The things of Whisper Wood have a sheet of their own.
 DIM wood_ids AS ARRAY = SPLIT("lantern felt_slippers bass_horn owl_feather shark_tooth rum mushroom_blue mushroom_red mushroom_poison soup letter dish_1 dish_2 dish_3 dish_4 dish_5 dish_6 dish_7 dish_8 second_tile", " ")
-DIM item_ids AS ARRAY = FILTER(LAMBDA USE(wood_ids) k$ -> FIND_IN_ARRAY(wood_ids, k$) < 0, MAP.KEYS(JSON.PARSE(TXTREADER$("wasm/programs/bunnies/data_items.json"))))
+' And those of Shell Bay.
+DIM bay_ids AS ARRAY = SPLIT("beer ice shell crab_shell sea_glass spyglass sea_boots ship_bell kraki_ink licence key_cage key_warehouse bottle_letter shell_blade coral_wand tide_stamp crab_vest net_vest pearl_ring rum_cake fish_soup bay_tile", " ")
+DIM item_ids AS ARRAY = FILTER(LAMBDA USE(wood_ids, bay_ids) k$ -> FIND_IN_ARRAY(wood_ids, k$) < 0 ANDALSO FIND_IN_ARRAY(bay_ids, k$) < 0, MAP.KEYS(JSON.PARSE(TXTREADER$("wasm/programs/bunnies/data_items.json"))))
 DIM ui_ids AS ARRAY = SPLIT("coin heart star attack defence speed magic up down left right quest quest_done bag shield book gear save sun moon cloud cursor lock check cross clock", " ")
 DIM emote_ids AS ARRAY = SPLIT("alert question heart music sleep angry dots idea sweat star", " ")
 ' Persons that never touch the ground.
 DIM floats AS ARRAY = ["glimmer"]
 ' Foes and animals that fly, and the clip that only one foe has.
-DIM flyers AS ARRAY = ["papermoth", "wisp", "moth", "bat"]
+DIM flyers AS ARRAY = ["papermoth", "wisp", "moth", "bat", "jelly"]
 DIM own_clip AS MAP = {"wisp": "dim", "morel": "sleep", "owlet": "sleep", "bramble": "hold"}
 DIM king_table$ AS STRING = ""
 
@@ -205,6 +207,25 @@ SUB CheckIcons(name$, stored, wanted AS ARRAY, side)
         Check(name$ + " shows " + id$, MAP.EXISTS(c, "frames"))
         IF MAP.EXISTS(c, "frames") THEN Check(name$ + " " + id$ + " is drawn", LEN(Bounds(stored, c{"frames"}[0])) = 4)
     NEXT id$
+ENDSUB
+
+' The edge of the sea: it goes on and on, the wave runs without a step from the
+' last column to the first of the next piece, and the heads stay above it.
+SUB CheckFlood(name$, stored)
+    DIM f AS INTEGER
+    DIM k AS INTEGER
+    CheckClips(name$, stored, ["play"], [8])
+    CheckLoops(name$, stored, ["play"])
+    FOR f = 0 TO LEN(stored{"frames"}) - 1
+        DIM table AS ARRAY = RESHAPE(stored{"frames"}[f], [64, 64])
+        DIM tops AS ARRAY = []
+        FOR k = 0 TO 63
+            DIM filled_rows AS ARRAY = FILTER(LAMBDA USE(table, k) y -> table[y, k] > 0 ANDALSO table[y + 1, k] > 0 ANDALSO table[y + 2, k] > 0, IOTA(40, 0))
+            PUSH(tops, IIF(LEN(filled_rows) > 0, MIN(filled_rows), 99))
+        NEXT k
+        Check(name$ + " frame " + STR$(f) + " has no seam", ABS(tops[63] - tops[0]) <= 1, STR$(tops[63]) + " " + STR$(tops[0]))
+        Check(name$ + " frame " + STR$(f) + " stands at row 8", MIN(tops) >= 2 ANDALSO MAX(tops) <= 13, STR$(MIN(tops)) + " " + STR$(MAX(tops)))
+    NEXT f
 ENDSUB
 
 ' The clips of a boss of parts; its head has some of its own.
@@ -398,9 +419,14 @@ SUB CheckKind(starts$, name$, stored)
         CASE "icon_"
             IF id$ = "items" THEN CheckIcons(name$, stored, item_ids, 24)
             IF id$ = "wood" THEN CheckIcons(name$, stored, wood_ids, 24)
+            IF id$ = "bay" THEN CheckIcons(name$, stored, bay_ids, 24)
             IF id$ = "ui" THEN CheckIcons(name$, stored, ui_ids, 16)
             IF id$ = "emotes" THEN CheckIcons(name$, stored, emote_ids, 16)
         CASE "fx_"
+            IF id$ = "flood" THEN
+                CheckFlood(name$, stored)
+                EXITSUB
+            ENDIF
             c = ClipNamed(stored, "play")
             Check(name$ + " is 64 wide", stored{"w"} = 64)
             Check(name$ + " plays once", LEN(stored{"clips"}) = 1 ANDALSO MAP.EXISTS(c, "frames") ANDALSO NOT c{"loop"})
@@ -412,6 +438,11 @@ SUB CheckKind(starts$, name$, stored)
             IF id$ = "scarecrow" THEN Check(name$ + " wakes up", MAP.EXISTS(ClipNamed(stored, "on"), "frames") ANDALSO ClipNamed(stored, "on"){"loop"})
             IF id$ = "glowcap" ORELSE id$ = "bouncecap" THEN Check(name$ + " answers to steps", MAP.EXISTS(ClipNamed(stored, "on"), "frames") ANDALSO ClipNamed(stored, "on"){"loop"})
             IF id$ = "tidebell" THEN CheckClips(name$, stored, ["idle", "on"], [8, 8])
+            IF id$ = "buoy" THEN CheckClips(name$, stored, ["idle"], [8])
+            IF id$ = "cage" THEN
+                CheckClips(name$, stored, ["idle", "open"], [8, 5])
+                Check(name$ + " stays open", NOT ClipNamed(stored, "open"){"loop"})
+            ENDIF
             IF id$ = "boat" THEN
                 CheckClips(name$, stored, ["idle", "sail"], [8, 8])
                 CheckBoat(name$, stored)
@@ -420,7 +451,7 @@ SUB CheckKind(starts$, name$, stored)
                 CheckFeet(name$, stored, 64, 59, ["idle", IIF(id$ = "boat", "sail", "on")], 1)
                 Check(name$ + " goes round in its second clip", stored{"clips"}[1]{"loop"})
             ENDIF
-            IF FIND_IN_ARRAY(["chest", "scarecrow", "glowcap", "bouncecap", "lantern"], id$) >= 0 THEN CheckFeet(name$, stored, stored{"w"}, stored{"h"} - 5, ["idle"], 1)
+            IF FIND_IN_ARRAY(["chest", "scarecrow", "glowcap", "bouncecap", "lantern", "buoy", "cage"], id$) >= 0 THEN CheckFeet(name$, stored, stored{"w"}, stored{"h"} - 5, ["idle"], 1)
     ENDSWITCH
 ENDSUB
 
@@ -461,15 +492,15 @@ SUB CheckIds()
         HasSheet("hero_" + id$ + "_battle", "heroine")
         HasSheet("face_" + id$, "heroine")
     NEXT id$
-    FOR EACH map_id$ IN FILTER(LAMBDA m$ -> FILE.EXISTS("wasm/programs/bunnies/map_" + m$ + ".json"), ["vale", "rooms", "wood", "hollow", "fight_wood", "fight_owl"])
+    FOR EACH map_id$ IN FILTER(LAMBDA m$ -> FILE.EXISTS("wasm/programs/bunnies/map_" + m$ + ".json"), ["vale", "rooms", "wood", "hollow", "fight_wood", "fight_owl", "bay", "bay_rooms", "fight_bay", "fight_floor"])
         FOR EACH o IN JSON.PARSE(TXTREADER$("wasm/programs/bunnies/map_" + map_id$ + ".json")){"objects"}
             IF MAP.EXISTS(o, "props") ANDALSO MAP.EXISTS(o{"props"}, "type") THEN
                 DIM p AS MAP = o{"props"}
                 IF p{"type"} = "person" THEN HasSheet(IIF(FIND_IN_ARRAY(heroes, p{"id"}) >= 0, "hero_" + p{"id"} + "_walk", "npc_" + p{"id"}), map_id$)
                 IF p{"type"} = "animal" THEN HasSheet("animal_" + p{"id"}, map_id$)
-                IF p{"type"} = "foe" ANDALSO MAP.EXISTS(p, "id") THEN HasSheet("foe_" + p{"id"} + IIF(p{"id"} = "king", "_tl", IIF(p{"id"} = "owl", "_head", "")), map_id$)
+                IF p{"type"} = "foe" ANDALSO MAP.EXISTS(p, "id") THEN HasSheet("foe_" + p{"id"} + IIF(p{"id"} = "king", "_tl", IIF(p{"id"} = "owl", "_head", IIF(p{"id"} = "bigcrab", "_body", ""))), map_id$)
                 IF p{"type"} = "prop" THEN HasSheet("prop_" + p{"id"}, map_id$)
-                IF p{"type"} = "chest" THEN Check("chest of " + map_id$ + " holds a known thing", FIND_IN_ARRAY(item_ids, p{"item"}) >= 0 ORELSE FIND_IN_ARRAY(wood_ids, p{"item"}) >= 0, p{"item"})
+                IF p{"type"} = "chest" THEN Check("chest of " + map_id$ + " holds a known thing", FIND_IN_ARRAY(item_ids, p{"item"}) >= 0 ORELSE FIND_IN_ARRAY(wood_ids, p{"item"}) >= 0 ORELSE FIND_IN_ARRAY(bay_ids, p{"item"}) >= 0, p{"item"})
             ENDIF
         NEXT o
     NEXT map_id$
@@ -479,6 +510,11 @@ SUB CheckIds()
             FOR EACH part IN JSON.PARSE(TXTREADER$("tools/bunnies/owl_parts.json")){id$}{"parts"}
                 HasSheet("foe_owl_" + part[0], "foes")
             NEXT part
+        ELSEIF id$ = "bigcrab" THEN
+            FOR EACH part IN JSON.PARSE(TXTREADER$("tools/bunnies/bigcrab_parts.json")){id$}{"parts"}
+                HasSheet("foe_bigcrab_" + part[0], "foes")
+            NEXT part
+            HasSheet("foe_toni_rider", "foes")
         ELSEIF id$ = "king" THEN
             HasSheet("foe_king_tl", "foes")
             HasSheet("foe_king_tr", "foes")
@@ -552,6 +588,11 @@ FOR EACH starts$ IN FILTER(LAMBDA s$ -> s$ <> "ids", SPLIT(wanted$, ","))
         IF RIGHT$(sheet_file$, 9) = "_walk.png" THEN CheckWalk(sheet_file$, stored)
         IF RIGHT$(sheet_file$, 8) = "_act.png" THEN CheckAct(sheet_file$, stored)
         IF RIGHT$(sheet_file$, 11) = "_battle.png" THEN CheckFight(sheet_file$, stored)
+        IF sheet_file$ = "hero_swept.png" THEN
+            CheckClips(sheet_file$, stored, ["vally", "moehrchen"], [6, 6])
+            CheckLoops(sheet_file$, stored, ["vally", "moehrchen"])
+            CheckFeet(sheet_file$, stored, 64, 59, ["vally", "moehrchen"], 1)
+        ENDIF
         IF starts$ = "face_" THEN CheckStill(sheet_file$, stored, moods, FIND_IN_ARRAY(filled, sheet_file$) < 0)
         IF starts$ = "face_" ANDALSO FIND_IN_ARRAY(heroes, REPLACE$(MID$(sheet_file$, 5), ".png", "")) >= 0 THEN CheckClips(sheet_file$, stored, moods, [1, 1, 1, 1, 1, 1])
         CheckKind(starts$, sheet_file$, stored)

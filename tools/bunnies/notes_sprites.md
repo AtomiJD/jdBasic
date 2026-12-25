@@ -296,7 +296,7 @@ wears the tile of the bay on a cord and holds on to it when he is beaten.
 
 ## Things of the bay
 
-Both are 64 x 64, the foot on row 59, all clips run on.
+All are 64 x 64, the foot on row 59; all clips but `open` run on.
 
 | Sheet | Clip | Pictures | Rate |
 |---|---|---|---|
@@ -317,5 +317,81 @@ barnacles, a patch on the sail, a pennant; painted bands on the post that show
 how high the water came, weed up to there, green salt on the brass, a gull that
 is startled when the bell rings, a shell.
 
-`gen_sprites_bay_props.jdb` makes both sheets and, with `show`,
+`gen_sprites_bay_props.jdb` makes the sheets of the things and, with `show`,
 `tmp/bunnies/samples/bay_props.png`.
+
+- **Buoy** (`prop_buoy`, `idle`, 8 pictures at 5): it bobs with its foam
+  around it; the lamp shines in the first two pictures, the bell inside hangs
+  straight.
+- **Cage** (`prop_cage`, `idle` 8 at 5 with the door shut, `open` 5 at 8, once,
+  stays open): the gaps between the bars are empty. Whoever sits inside is
+  drawn first, at the same column and 4 pixels higher.
+
+## Persons of the bay
+
+`gen_sprites_bayfolk.jdb`; `npc_` with the clips of all persons, `face_` with
+`neutral happy angry sad`.
+
+| Id | Who | `work` |
+|---|---|---|
+| `britta` | heron, captain's cap, monocle, a list | puts red crosses on the list |
+| `gerda` | walrus, two braids, three mugs in each hand | swings the mugs |
+| `heinz` | hammerhead shark, leather apron with a flower | forges a horseshoe |
+| `sailor_a` | tall otter, white beard, pipe | splices a rope |
+| `sailor_b` | small tortoise, patch over one eye | plays the concertina |
+| `sailor_c` | puffin under a yellow sou'wester | fishes a boot |
+| `shellman` | raccoon, bowler, a tray with three shells | shuffles; a pearl shows in the first picture |
+| `keeper_light` | anglerfish in a nightshirt, his own lamp is out | the lamp burns for one picture |
+
+The three sailors sit in `idle_down` and `talk`, and `sailor_c` also shows his
+legs hanging in `work`: the edge of the wall is 7 pixels above their soles, so
+the feet of the object lie 7 pixels below the edge. All other clips stand.
+
+## Foes of the bay
+
+`gen_sprites_bayfoes.jdb`; the clips of all foes, blow in the third picture.
+
+| Id | `special` |
+|---|---|
+| `crab` | takes the scallop from its back and holds it up as a shield |
+| `jelly` | glows and gives shocks; it hovers in all clips |
+| `gull` | takes a sack and flies up with it |
+| `barnacle` | jumps and closes its feathers round somebody |
+| `greysailor` | salutes; rings of grey go out |
+
+The grey sailor stays on one picture nearly all the time; rows of him slip for
+one step. He holds the lifted arm for a moment before he strikes.
+
+## Animals of the bay
+
+`gen_sprites_bayanimals.jdb`; clips `idle move special`, 6 each.
+
+| Id | `special` |
+|---|---|
+| `gull` | cries and beats its wings |
+| `crabling` | hides below its hat, the cap of a bottle |
+| `seal` | balances a ball |
+| `pelican` | a fish looks out of its pouch |
+| `starfish` | waves and winks; in `idle` it opens one eye at the end |
+| `fishcat` | eats the fish down to its bones |
+
+## Effects and the flood
+
+`gen_sprites_bayfx.jdb`. `fx_ink`, `fx_hug`, `fx_wave`, `fx_net` play once over
+a body as all effects do.
+
+- **`fx_flood`** is one piece of 64 columns, drawn ten times side by side with
+  the same time. `play` goes on and on, 8 pictures at 7. The water stands at row
+  8. Below the foam only glints are drawn; the colour of the deep is laid by the
+  game.
+- **`hero_swept`**, clips `vally` and `moehrchen`, 6 pictures at 6: the heroine
+  lies in the water with her feet up, foot row 59, water line at row 50. She is
+  made from `hurt` of the battle sheet; when that changes, make it again.
+
+## Icons of the bay
+
+`icon_bay`, 24, one clip for each of the 22 things of the chapter, made by
+`gen_sprites_bayicons.jdb`.
+
+`gen_sprites_bay_all.jdb cast` and `foes` put the finished files together as
+`tmp/bunnies/samples/bay_cast.png` and `bay_foes.png`.

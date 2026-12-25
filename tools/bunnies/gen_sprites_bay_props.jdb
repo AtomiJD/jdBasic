@@ -1,5 +1,5 @@
-' Draws the things of Shell Bay: the harbour boat and the tide bell. Their foot
-' is 5 rows above the lower edge.
+' Draws the things of Shell Bay: the harbour boat, the tide bell, the buoy and
+' the cage. Their foot is 5 rows above the lower edge.
 '   jdBasic tools/bunnies/gen_sprites_bay_props.jdb look <id|all> [zoom] [per row] [picture, @ is the id]
 '   jdBasic tools/bunnies/gen_sprites_bay_props.jdb make <ids|all> [folder]
 '   jdBasic tools/bunnies/gen_sprites_bay_props.jdb show [picture]
@@ -21,6 +21,8 @@ CONST SIDE = 64
 DIM clips_of AS MAP = {}
 clips_of{"boat"} = [["idle", 8, 5, TRUE], ["sail", 8, 8, TRUE]]
 clips_of{"tidebell"} = [["idle", 8, 5, TRUE], ["on", 8, 10, TRUE]]
+clips_of{"buoy"} = [["idle", 8, 5, TRUE]]
+clips_of{"cage"} = [["idle", 8, 5, TRUE], ["open", 5, 8, FALSE]]
 
 ' ---- the boat ----
 
@@ -197,9 +199,116 @@ SUB TideBell(clip$, f)
     ENDIF
 ENDSUB
 
+' ---- the buoy ----
+
+SUB Buoy(f)
+    DIM a AS DOUBLE = f / 8 * PI2
+    DIM up AS DOUBLE = SIN(a) * 1.6
+    DIM lean AS DOUBLE = COS(a) * 0.05
+    DIM k AS INTEGER
+    SPRITE_KIT.ASIDE()
+    ' a red drum with a white band, a frame of irons, a lamp
+    SPR.ADD(BACK, SPR.LI([[26, 40, 1.1], [30, 19, 1.1]]), "stone", 3, 1)
+    SPR.ADD(BACK, SPR.LI([[38, 40, 1.1], [34, 19, 1.1]]), "stone", 2, 1)
+    SPR.ADD(BACK, SPR.LI([[27, 33, 0.9], [37, 29, 0.9]]), "stone", 3, 0)
+    SPR.ADD(BACK, SPR.LI([[37, 33, 0.9], [27, 29, 0.9]]), "stone", 3, 0)
+    ' the bell inside, that hangs straight
+    SPR.ADD(MIDDLE, SPR.RO([[30.6 - COS(a) * 1.4, 28], [33.4 - COS(a) * 1.4, 28], [36 - COS(a) * 2, 35], [28 - COS(a) * 2, 35]]), "gold", 3, 1)
+    SPR.ADD(MIDDLE, SPR.RO([[17, 43], [21, 39], [43, 39], [47, 43], [45, 56], [32, 60], [19, 56]]), "red", 3, 3)
+    SPR.OVER(MIDDLE, SPR.LI([[16, 46, 1.9], [32, 48.4, 1.9], [48, 46, 1.9]]), "snow", 5)
+    SPR.OVER(MIDDLE, SPR.LI([[21, 42, 0.8], [21, 52, 0.8]]), "red", 5)
+    SPR.ADD(MIDDLE, SPR.OV(32, 40, 10.6, 2.2), "red", 4, 0)
+    FOR k = 0 TO 3
+        SPR.DOT(MIDDLE, 22 + k * 6, 43 + [0, 1, 1, 0][k], "red", 1)
+    NEXT k
+    SPR.ADD(FRONT, SPR.BX(28, 17, 36, 19), "stone", 3, 0)
+    SPR.ADD(FRONT, SPR.RO([[29, 16], [29.4, 11], [32, 9], [34.6, 11], [35, 16]]), "teal", IIF(f < 2, 5, 3), 1)
+    IF f < 2 THEN SPR.OVER(FRONT, SPR.OV(32, 13, 1.7, 2), "snow", 5)
+    ' weed and barnacles where the water reaches
+    SPR.ART(FRONT, 40, 50, ["zZ.", "Zaz"])
+    SPR.ART(FRONT, 21, 51, ["3.4", "43.", ".3."], "kelp")
+    SPRITE_KIT.BACK(0, ROUND(-up), lean, 52)
+    ' the sea before it, open below, and rings that run out
+    DIM level AS DOUBLE = 53
+    SPR.CLEAR(SPR.BX(0, ROUND(level + 3), 63, 63))
+    FOR k = 0 TO 1
+        DIM r AS DOUBLE = 17 + ((f + k * 4) MOD 8) * 1.4
+        DIM ring AS ARRAY = (SPR.OV(32, level, r, r * 0.3) - SPR.OV(32, level, r - 1.2, (r - 1.2) * 0.27) > 0) * SPR.BX(0, ROUND(level), 63, 58)
+        SPR.FLAT(GLOW, IIF(r > 24, ring * SPRITE_KIT.DITHER(f), ring), "snow", IIF(r > 23, 3, 5))
+    NEXT k
+    SPR.FLAT(GLOW, SPR.LI([[17, level + 1, 1], [24, level + 3.4, 1.2], [32, level + 4, 1.3], [40, level + 3.4, 1.2], [47, level + 1, 1]]), "snow", 5)
+    SPR.FLAT(GLOW, SPR.BX(28, 59, 36, 59), "sea", 4)
+ENDSUB
+
+' ---- the cage ----
+
+' Bars from the roof to the floor. The gaps stay empty, so that somebody who is
+' drawn before the cage is seen behind the bars. swing is 0 for a shut door.
+SUB Cage(clip$, f)
+    DIM swing AS DOUBLE = 0
+    DIM k AS INTEGER
+    DIM glint AS INTEGER = -1
+    IF clip$ = "open" THEN
+        swing = [0, 0.15, 0.6, 1, 0.9][f]
+    ELSE
+        glint = IIF(f >= 2 ANDALSO f <= 5, f - 2, -1)
+    ENDIF
+    ' ring, roof like a lid, floor
+    SPR.ADD(BACK, SPR.OV(32, 5.6, 3.6, 3.6), "stone", 3, 0)
+    SPR.CLEAR(SPR.OV(32, 5.6, 1.6, 1.6))
+    SPR.ADD(BACK, SPR.RO([[6, 17], [12, 11], [26, 8.4], [38, 8.4], [52, 11], [58, 17]]), "stone", 2, 2)
+    SPR.OVER(BACK, SPR.LI([[13, 13, 0.7], [27, 10, 0.7]]), "stone", 5)
+    SPR.OVER(BACK, SPR.ANYOF([SPR.OV(44, 13, 3, 1.2), SPR.OV(20, 15, 2, 1)]), "wood", 3)
+    SPR.ADD(BACK, SPR.BX(6, 16, 57, 18), "stone", 3, 0)
+    SPR.ADD(BACK, SPR.BX(5, 55, 58, 59), "wood", 2, 1)
+    SPR.OVER(BACK, SPR.BX(0, 57, 63, 57), "wood", 1)
+    ' straw that hangs out
+    SPR.ART(BACK, 8, 54, ["y.g..", "gyGgy"])
+    SPR.ART(BACK, 47, 54, ["..y.g.", "gGygyG"])
+    ' bars beside the door; the door is 24 wide
+    FOR EACH k IN [8, 14, 49, 55]
+        SPR.ADD(MIDDLE, SPR.BX(k, 19, k + 1, 54), "stone", 3, 0)
+        SPR.DOT(MIDDLE, k, 20, "stone", 5, 1, 34)
+    NEXT k
+    IF swing < 0.1 THEN
+        FOR EACH k IN [20, 26, 32, 38, 43]
+            SPR.ADD(MIDDLE, SPR.BX(k, 20, k + 1, 53), "stone", 4, 0)
+            SPR.DOT(MIDDLE, k, 21, "stone", 5, 1, 32)
+        NEXT k
+        SPR.ADD(MIDDLE, SPR.BX(19, 19, 45, 21), "stone", 4, 0)
+        SPR.ADD(MIDDLE, SPR.BX(19, 52, 45, 54), "stone", 4, 0)
+        DIM hang AS DOUBLE = IIF(clip$ = "idle", SIN(f / 8 * PI2) * 0.8, 0)
+        ' the lock with its keyhole
+        SPR.FLAT(FRONT, SPR.LI([[43, 37, 1], [43, 34, 1], [47, 34, 1], [47, 37, 1]]), "gold", 1)
+        SPR.ADD(FRONT, SPR.BX(ROUND(41 + hang), 37, ROUND(48 + hang), 44), "gold", 3, 1)
+        SPR.ART(FRONT, ROUND(43 + hang), 39, [".kk.", ".kk.", ".kk.", "kkkk"])
+    ELSE
+        ' the door turns on the left hinge towards us
+        DIM broad AS DOUBLE = 26 * (1 - swing) + 9 * swing
+        DIM way AS DOUBLE = IIF(swing > 0.5, -1, 1)
+        DIM low AS DOUBLE = swing * 3
+        FOR k = 0 TO 4
+            DIM x AS DOUBLE = 20 + way * broad * k / 4
+            SPR.ADD(MIDDLE, SPR.BX(ROUND(x), 20, ROUND(x) + IIF(swing > 0.5, 0, 1), ROUND(53 + low * k / 4)) * SPR.BX(0, 0, 63, 59), "stone", 4, 0)
+        NEXT k
+        SPR.ADD(MIDDLE, SPR.LI([[20, 20, 1.3], [20 + way * broad, 20 - low * 0.4, 1.3]]), "stone", 4, 0)
+        SPR.ADD(MIDDLE, SPR.LI([[20, 53, 1.3], [20 + way * broad, 53 + low, 1.3]]), "stone", 4, 0)
+        ' the lock on the floor, open
+        SPR.FLAT(FRONT, SPR.LI([[42, 50 - (1 - swing) * 8, 0.9], [44, 47 - (1 - swing) * 8, 0.9], [47, 48 - (1 - swing) * 8, 0.9]]), "gold", 1)
+        SPR.ADD(FRONT, SPR.BX(39, ROUND(51 - (1 - swing) * 8), 46, ROUND(57 - (1 - swing) * 8)), "gold", 3, 1)
+        IF f = 1 ORELSE f = 2 THEN
+            SPR.ART(GLOW, 50, 34, ["..w", ".w.", "w..", "...", "www"])
+            SPR.ART(GLOW, 36, 31, ["w..", ".w.", "..w"])
+        ENDIF
+    ENDIF
+    IF glint >= 0 THEN SPR.DOT(GLOW, 8, 22 + glint * 8, "snow", 5, 1, 4)
+ENDSUB
+
 SUB Draw(id$, clip$, f)
     IF id$ = "boat" THEN Boat(clip$, f)
     IF id$ = "tidebell" THEN TideBell(clip$, f)
+    IF id$ = "buoy" THEN Buoy(f)
+    IF id$ = "cage" THEN Cage(clip$, f)
 ENDSUB
 
 ' ---- the presentation picture ----
