@@ -520,6 +520,8 @@ EXPORT FUNC PLAYGAME(id$) AS BOOLEAN
             RETURN SortGame(g)
         CASE "notes"
             RETURN NotesGame(g)
+        CASE "audit"
+            RETURN AuditGame(g)
     ENDSWITCH
     THROW "unknown kind of game " + g{"kind"}
 ENDFUNC
@@ -615,6 +617,57 @@ FUNC NotesGame(g) AS BOOLEAN
             IF MIN(IIF(played = g{"answer"}, 1, 0)) = 1 THEN RETURN TRUE
             BUNNY_SOUND.SFX("miss", 0.5, 0.8)
             RETURN FALSE
+        ENDIF
+    LOOP
+    RETURN FALSE
+ENDFUNC
+
+EXPORT DIM INVOICE_NOW = NONE     ' the invoice that lies on the table
+
+' An invoice with one wrong sum. The stamp on that row wins; on another row it
+' brings a new invoice.
+FUNC AuditGame(g) AS BOOLEAN
+    DIM at = 0
+    DIM k = 0
+    DIM wrong_ms = -9999
+    DIM note$ = BUNNY_CORE.T$("game.audit.hint")
+    INVOICE_NOW = BUNNY_RULES.INVOICE(g)
+    DO WHILE NOT Over()
+        BEGINFRAME
+        DIM rows = INVOICE_NOW{"rows"}
+        DIM off = 0
+        DIM pick = -1
+        IF BUNNY_CORE.NOW_MS - wrong_ms < 320 THEN off = SIN((BUNNY_CORE.NOW_MS - wrong_ms) / 18) * 5
+        BUNNY_CORE.GLASS(0, 0, 640, 360, [20, 14, 30], 150)
+        BUNNY_CORE.SAYMID(320, 34, BUNNY_CORE.T$(g{"title"}), BUNNY_CORE.COLOR_OF("gold"))
+        BUNNY_CORE.PANEL("paper", 150 + off, 70, 340, 40 + LEN(rows) * 30)
+        at = MOVEDCHOICE(at, LEN(rows))
+        FOR k = 0 TO LEN(rows) - 1
+            DIM y = 94 + k * 30
+            IF k = at THEN BUNNY_CORE.PANEL("button on", 162 + off, y - 8, 316, 26)
+            BUNNY_CORE.SAY(176 + off, y, BUNNY_CORE.T$("game.audit.line", rows[k][1], BUNNY_CORE.T$(rows[k][0])), Ink())
+            BUNNY_CORE.SAY(322 + off, y, BUNNY_CORE.T$("game.audit.each", rows[k][2]), Ink())
+            BUNNY_CORE.SAY(436 + off, y, STR$(rows[k][3]), Ink())
+            IF NOT ISNONE(BUNNY_CORE.CLICKED) THEN
+                IF BUNNY_CORE.CLICKED[0] > 162 ANDALSO BUNNY_CORE.CLICKED[0] < 478 ANDALSO BUNNY_CORE.CLICKED[1] >= y - 8 ANDALSO BUNNY_CORE.CLICKED[1] < y + 18 THEN pick = k
+            ENDIF
+        NEXT k
+        IF BUNNY_CORE.HIT("ok") THEN pick = at
+        BUNNY_CORE.SAYMID(320, 130 + LEN(rows) * 30, note$, BUNNY_CORE.COLOR_OF("text"))
+        DIM closing = BUNNY_CORE.HIT("back")
+        FINISHFRAME
+        IF closing THEN RETURN FALSE
+        IF pick = INVOICE_NOW{"wrong"} THEN
+            BUNNY_SOUND.SFX("quest_done", 0.5, 0.8)
+            WAITFOR(400)
+            RETURN NOT Over()
+        ENDIF
+        IF pick >= 0 THEN
+            wrong_ms = BUNNY_CORE.NOW_MS
+            BUNNY_SOUND.SFX("miss", 0.5, 0.8)
+            note$ = BUNNY_CORE.T$("game.audit.wrong" + STR$(1 + INT(RND() * 3)))
+            INVOICE_NOW = BUNNY_RULES.INVOICE(g)
+            at = 0
         ENDIF
     LOOP
     RETURN FALSE

@@ -213,6 +213,23 @@ EXPORT FUNC DISHOF$(one$, two$)
     RETURN ""
 ENDFUNC
 
+' An invoice of the audit game g: rows of [thing, amount, price, sum shown] and
+' the number of the one row whose sum is wrong.
+EXPORT FUNC INVOICE(g)
+    DIM rows = []
+    DIM k = 0
+    DIM goods = TAKE(g{"lines"}, SHUFFLE(g{"goods"}))
+    DIM wrong = INT(RND() * LEN(goods))
+    FOR k = 0 TO LEN(goods) - 1
+        DIM amount = g{"amount"}[0] + INT(RND() * (g{"amount"}[1] - g{"amount"}[0] + 1))
+        DIM price = g{"price"}[0] + INT(RND() * (g{"price"}[1] - g{"price"}[0] + 1))
+        DIM shown = amount * price
+        IF k = wrong THEN shown = shown + g{"off"}[INT(RND() * LEN(g{"off"}))] * IIF(RND() < 0.5, -1, 1)
+        PUSH(rows, [goods[k], amount, price, shown])
+    NEXT k
+    RETURN {"rows": rows, "wrong": wrong}
+ENDFUNC
+
 ' Cooks two things; a recipe that worked is remembered. Answers what came out,
 ' "" when something is missing.
 EXPORT FUNC COOK$(one$, two$)
