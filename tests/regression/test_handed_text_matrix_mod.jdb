@@ -1,0 +1,7 @@
+' IMPORT helper of test_handed_text_matrix.jdb: a module FUNC AS STRING
+' that makes its text.
+EXPORT MODULE TEST_HANDED_TEXT_MATRIX_MOD
+
+EXPORT FUNC ModMade(k AS INTEGER) AS STRING
+    RETURN REPEAT$("module--", 15) + STR$(k)
+ENDFUNC

@@ -1,0 +1,262 @@
+' Texts written into array cells in a program that has an ASYNC FUNC. Such a
+' program keeps its containers on more than one thread, so the rows of
+' test_container_text_matrix.jdb that an ASYNC FUNC would change are here.
+' A row is one call that makes its passes in a loop of its own: an ASYNC
+' FUNC writing the cells of a local array, one writing the cells of an array
+' it is handed, one that builds the same texts and writes no cell, and five
+' forms that run on the main thread only.
+'
+'   status "flat"    flat compiled as it is
+'   status "counts"  flat when compiled and run with JDB_TEXT_RC
+'   status "open"    grows; held to the bound only when check_open is set
+'
+' Without arguments every row runs and is checked. With two arguments one
+' row runs alone and prints its heap readings:
+'
+'   jdBasic test_container_text_matrix_async.jdb <row> <passes>
+'
+' prints  ROW <row> passes=<n> ok=<good passes>/<all passes> heap <h0> <h1> <h2>
+' where h0 is read after a call of 200 passes, h1 after a call of <passes>
+' and h2 after one more call of <passes>.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+DIM check_open AS BOOLEAN = FALSE
+
+DIM q AS STRING = CHR$(34)
+DIM stem AS STRING = REPEAT$("abcdefgh", 8)
+DIM gv_main AS ARRAY = []
+DIM grid_main AS ARRAY = []
+DIM handed AS ARRAY = ["p", "q"]
+DIM board AS ARRAY = ["x", "y", "z"]
+DIM spread AS ARRAY = ["p", "q", "r"]
+DIM own AS ARRAY = ["x", "y", "z"]
+DIM beat AS INTEGER = 0
+
+FUNC Grid(k AS INTEGER) AS ARRAY
+    RETURN JSON.PARSE("[[" + q + stem + STR$(k) + q + "," + q + "b" + q + "],[" + q + "c" + q + "," + q + stem + "d" + STR$(k) + q + "]]")
+ENDFUNC
+
+ASYNC FUNC AsyncLocalCells(base AS STRING, n AS INTEGER) AS INTEGER
+    DIM cells AS ARRAY = ["", ""]
+    DIM good AS INTEGER = 0
+    DIM k AS INTEGER
+    FOR k = 1 TO n
+        cells[k MOD 2] = base + STR$(k)
+        IF cells[k MOD 2] = base + STR$(k) THEN good = good + 1
+    NEXT k
+    RETURN good
+ENDFUNC
+
+ASYNC FUNC AsyncHandedCells(cells AS ARRAY, base AS STRING, n AS INTEGER) AS INTEGER
+    DIM good AS INTEGER = 0
+    DIM k AS INTEGER
+    FOR k = 1 TO n
+        cells[k MOD 2] = base + STR$(k)
+        IF cells[k MOD 2] = base + STR$(k) THEN good = good + 1
+    NEXT k
+    RETURN good
+ENDFUNC
+
+ASYNC FUNC AsyncVariantCells(base AS STRING, n AS INTEGER) AS INTEGER
+    DIM cells AS VARIANT = ["", ""]
+    DIM good AS INTEGER = 0
+    DIM k AS INTEGER
+    FOR k = 1 TO n
+        cells[k MOD 2] = base + STR$(k)
+        IF cells[k MOD 2] = base + STR$(k) THEN good = good + 1
+    NEXT k
+    RETURN good
+ENDFUNC
+
+ASYNC FUNC AsyncNoCells(base AS STRING, n AS INTEGER) AS INTEGER
+    DIM good AS INTEGER = 0
+    DIM k AS INTEGER
+    DIM last AS STRING = ""
+    FOR k = 1 TO n
+        last = base + STR$(k)
+        IF last = base + STR$(k) THEN good = good + 1
+    NEXT k
+    RETURN good
+ENDFUNC
+
+FUNC MainLiteral(n AS INTEGER) AS INTEGER
+    DIM good AS INTEGER = 0
+    DIM k AS INTEGER
+    FOR k = 1 TO n
+        gv_main = [stem + STR$(k), stem + "b" + STR$(k), "c"]
+        IF gv_main[0] = stem + STR$(k) ANDALSO LEN(gv_main) = 3 THEN good = good + 1
+    NEXT k
+    RETURN good
+ENDFUNC
+
+FUNC MainJson(n AS INTEGER) AS INTEGER
+    DIM good AS INTEGER = 0
+    DIM k AS INTEGER
+    FOR k = 1 TO n
+        grid_main = Grid(k)
+        IF grid_main[0][0] = stem + STR$(k) ANDALSO grid_main[1][1] = stem + "d" + STR$(k) THEN good = good + 1
+    NEXT k
+    RETURN good
+ENDFUNC
+
+SUB PutText(cells AS ARRAY, at AS INTEGER, t AS STRING)
+    cells[at] = t
+ENDSUB
+
+FUNC MainPutText(n AS INTEGER) AS INTEGER
+    DIM good AS INTEGER = 0
+    DIM k AS INTEGER
+    FOR k = 1 TO n
+        PutText(board, k MOD 3, stem + STR$(k))
+        IF board[k MOD 3] = stem + STR$(k) THEN good = good + 1
+    NEXT k
+    RETURN good
+ENDFUNC
+
+FUNC MainScatter(n AS INTEGER) AS INTEGER
+    DIM good AS INTEGER = 0
+    DIM k AS INTEGER
+    FOR k = 1 TO n
+        spread[[0, 1]] = stem + STR$(k)
+        IF spread[0] = stem + STR$(k) ANDALSO spread[1] = stem + STR$(k) ANDALSO spread[2] = "r" THEN good = good + 1
+    NEXT k
+    RETURN good
+ENDFUNC
+
+SUB OnOwningExpr(info AS ARRAY)
+    own[beat MOD 3] = stem + "e" + STR$(beat)
+ENDSUB
+
+ON "CTMA_EXPR" CALL OnOwningExpr@
+
+FUNC MainEvent(n AS INTEGER) AS INTEGER
+    DIM good AS INTEGER = 0
+    DIM k AS INTEGER
+    FOR k = 1 TO n
+        beat = k
+        RAISEEVENT "CTMA_EXPR", "x"
+        IF own[k MOD 3] = stem + "e" + STR$(k) THEN good = good + 1
+    NEXT k
+    RETURN good
+ENDFUNC
+
+' ---- the matrix ----
+
+DIM names AS ARRAY = []
+DIM status AS ARRAY = []
+
+SUB Row(name AS STRING, state AS STRING)
+    PUSH names, name
+    PUSH status, state
+ENDSUB
+
+Row("async_local_cell", "open")
+Row("async_handed_cell", "open")
+Row("async_no_cell", "open")
+Row("async_variant_cell", "open")
+Row("async_program_var_literal", "open")
+Row("async_program_var_json", "open")
+Row("async_program_put_text", "open")
+Row("async_program_scatter", "open")
+Row("async_program_event", "open")
+
+FUNC RunRow(which AS INTEGER, n AS INTEGER) AS INTEGER
+    DIM r AS INTEGER = 0
+    DIM task AS VARIANT
+    SWITCH which
+        CASE 0
+            task = AsyncLocalCells(stem, n)
+            r = AWAIT task
+        CASE 1
+            task = AsyncHandedCells(handed, stem, n)
+            r = AWAIT task
+        CASE 2
+            task = AsyncNoCells(stem, n)
+            r = AWAIT task
+        CASE 3
+            task = AsyncVariantCells(stem, n)
+            r = AWAIT task
+        CASE 4 : r = MainLiteral(n)
+        CASE 5 : r = MainJson(n)
+        CASE 6 : r = MainPutText(n)
+        CASE 7 : r = MainScatter(n)
+        CASE 8 : r = MainEvent(n)
+    ENDSWITCH
+    RETURN r
+ENDFUNC
+
+CONST WARM = 200
+CONST QUICK = 40
+CONST BOUND_PASSES = 1500
+CONST HEAP_LIMIT = 65536
+
+DIM cli AS ARRAY = OS.ARGS()
+DIM want AS INTEGER = -1
+DIM rounds AS INTEGER = 0
+DIM w AS INTEGER
+DIM good AS INTEGER = 0
+DIM h0 AS INTEGER = 0
+DIM h1 AS INTEGER = 0
+DIM h2 AS INTEGER = 0
+
+IF LEN(cli) >= 2 THEN
+    FOR w = 0 TO LEN(names) - 1
+        IF names[w] = cli[LEN(cli) - 2] THEN want = w
+    NEXT w
+    IF want >= 0 THEN rounds = CINT(VAL(cli[LEN(cli) - 1]))
+ENDIF
+
+IF want >= 0 ANDALSO rounds > 0 THEN
+    good = RunRow(want, WARM)
+    h0 = SYS.HEAP()
+    good = good + RunRow(want, rounds)
+    h1 = SYS.HEAP()
+    good = good + RunRow(want, rounds)
+    h2 = SYS.HEAP()
+    PRINT "ROW "; names[want]; " passes="; rounds; " ok="; good; "/"; WARM + 2 * rounds; " heap "; h0; " "; h1; " "; h2
+    IF good <> WARM + 2 * rounds THEN END 1
+    END 0
+ENDIF
+
+DIM compiled AS BOOLEAN = NOT OS.FEATURE("INTERPRETER")
+DIM poison AS BOOLEAN = GETENV$("JDB_RC_POISON") <> ""
+DIM counted AS BOOLEAN = GETENV$("JDB_TEXT_RC") <> ""
+DIM bounded AS BOOLEAN = FALSE
+DIM leaks AS BOOLEAN = FALSE
+
+FOR w = 0 TO LEN(names) - 1
+    good = RunRow(w, QUICK)
+    Check(good = QUICK, names[w] + ": values right in " + STR$(good) + " of " + STR$(QUICK) + " passes")
+
+    bounded = compiled ANDALSO NOT poison
+    IF status[w] = "counts" THEN bounded = bounded ANDALSO counted
+    IF status[w] = "open" THEN bounded = bounded ANDALSO check_open
+    leaks = FALSE
+    IF bounded THEN
+        good = RunRow(w, WARM)
+        h0 = SYS.HEAP()
+        good = good + RunRow(w, BOUND_PASSES)
+        h1 = SYS.HEAP()
+        good = good + RunRow(w, BOUND_PASSES)
+        h2 = SYS.HEAP()
+        leaks = h1 - h0 >= HEAP_LIMIT ANDALSO h2 - h1 >= HEAP_LIMIT
+        IF good <> WARM + 2 * BOUND_PASSES THEN leaks = TRUE
+        IF leaks THEN PRINT "  "; names[w]; " grew by "; h1 - h0; " and "; h2 - h1; ", values right in "; good; " passes"
+    ENDIF
+    Check(NOT leaks, names[w] + ": heap flat")
+NEXT w
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

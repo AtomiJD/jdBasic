@@ -1,0 +1,1201 @@
+' Texts held by temporary and shared containers: every row is one form, run
+' pass after pass. Each pass checks the values it reads, and a row whose
+' status says so is held to a flat heap when compiled (not under
+' JDB_RC_POISON, which keeps what it frees).
+'
+'   status "flat"    flat compiled as it is
+'   status "counts"  flat when compiled and run with JDB_TEXT_RC
+'   status "open"    grows; held to the bound only when check_open is set
+'
+' Without arguments every row runs and is checked. With two arguments one
+' row runs alone and prints its heap readings:
+'
+'   jdBasic test_container_text_matrix.jdb <row> <passes>
+'
+' prints  ROW <row> passes=<n> ok=<good passes>/<all passes> heap <h0> <h1> <h2>
+' where h0 is read after a warm-up of 200 passes, h1 after <passes> more and
+' h2 after <passes> more again. The pass loop runs at the top level, so no
+' FUNC frame is open between two passes.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+DIM check_open AS BOOLEAN = FALSE
+
+DIM q AS STRING = CHR$(34)
+DIM stem AS STRING = REPEAT$("abcdefgh", 8)
+DIM board AS ARRAY = ["x", "y", "z"]
+DIM t1 AS STRING = ""
+DIM t2 AS STRING = ""
+DIM ans_hofagg AS ARRAY = []
+DIM ans_hofagggroup AS ARRAY = []
+DIM ans_hofappend AS ARRAY = []
+DIM ans_hoffilter AS ARRAY = []
+DIM ans_hofreverse AS ARRAY = []
+DIM ans_hofselect AS ARRAY = []
+DIM ans_hofselectsame AS ARRAY = []
+DIM ans_hofsort AS ARRAY = []
+DIM ans_hoftake AS ARRAY = []
+DIM ans_hofunique AS ARRAY = []
+DIM ans_ndagg AS ARRAY = []
+DIM ans_ndjsonagg AS ARRAY = []
+DIM ans_ndselect AS ARRAY = []
+DIM ans_vmagg AS ARRAY = []
+DIM ans_vmagggroup AS ARRAY = []
+DIM ans_vmfilter AS ARRAY = []
+DIM ans_vmouter AS ARRAY = []
+DIM ans_vmragg AS ARRAY = []
+DIM ans_vmreverse AS ARRAY = []
+DIM ans_vmrselect AS ARRAY = []
+DIM ans_vmselect AS ARRAY = []
+DIM ans_vmselectfunc AS ARRAY = []
+DIM ans_vmtake AS ARRAY = []
+DIM ans_vtfilter AS ARRAY = []
+DIM ans_vtselect AS ARRAY = []
+DIM ans_vtsort AS ARRAY = []
+DIM ans_vtunique AS ARRAY = []
+DIM docs_vmagg AS VARIANT = JSON.PARSE(DocsJson$(0))
+DIM docs_vmagggroup AS VARIANT = JSON.PARSE(DocsJson$(0))
+DIM docs_vmfilter AS VARIANT = JSON.PARSE(DocsJson$(0))
+DIM docs_vmouter AS VARIANT = JSON.PARSE(DocsJson$(0))
+DIM docs_vmreduce AS VARIANT = JSON.PARSE(DocsJson$(0))
+DIM docs_vmreverse AS VARIANT = JSON.PARSE(DocsJson$(0))
+DIM docs_vmselect AS VARIANT = JSON.PARSE(DocsJson$(0))
+DIM docs_vmselectfunc AS VARIANT = JSON.PARSE(DocsJson$(0))
+DIM docs_vmtake AS VARIANT = JSON.PARSE(DocsJson$(0))
+DIM docsr_vmragg AS VARIANT = JSON.PARSE(DocsJson$(0))
+DIM docsr_vmrselect AS VARIANT = JSON.PARSE(DocsJson$(0))
+DIM gm_heldmap AS MAP = {}
+DIM gm_shareinmap AS MAP = {}
+DIM gm_treeheld AS MAP = {}
+DIM gm_treeliteral AS MAP = {}
+DIM gm_treeparse AS MAP = {}
+DIM grid_varfuncjson AS ARRAY = []
+DIM gv_heldarray AS ARRAY = []
+DIM gv_heldfuncslot AS ARRAY = []
+DIM gv_heldjsonslot AS ARRAY = []
+DIM gv_heldmap AS ARRAY = []
+DIM gv_heldslot AS ARRAY = []
+DIM gv_heldsplitslot AS ARRAY = []
+DIM gv_sharedeep AS ARRAY = []
+DIM gv_shareinarray AS ARRAY = []
+DIM gv_shareinmap AS ARRAY = []
+DIM gv_sharesub AS ARRAY = []
+DIM gv_sharesubjson AS ARRAY = []
+DIM gv_sharesubsplit AS ARRAY = []
+DIM gv_varfunc AS ARRAY = []
+DIM gv_varjson AS ARRAY = []
+DIM gv_varliteral AS ARRAY = []
+DIM gv_varliteralmixed AS ARRAY = []
+DIM gv_varsplit AS ARRAY = []
+DIM held_heldfuncslot AS STRING = ""
+DIM held_heldjsonslot AS STRING = ""
+DIM held_heldslot AS STRING = ""
+DIM held_heldsplitslot AS STRING = ""
+DIM held_treeheld AS STRING = ""
+DIM keep_heldarray AS ARRAY = []
+DIM nd_ndagg AS ARRAY = []
+DIM nd_ndjsonagg AS ARRAY = []
+DIM nd_ndselect AS ARRAY = []
+DIM outer_box_shareinarray AS ARRAY = []
+DIM parsed_any_treedirect AS VARIANT = JSON.PARSE(TreeJson$(7))
+DIM parsed_any_treehandler AS VARIANT = JSON.PARSE(TreeJson$(7))
+DIM red_hofreduce AS STRING = ""
+DIM src_hofagg AS ARRAY = []
+DIM src_hofagggroup AS ARRAY = []
+DIM src_hofappend AS ARRAY = []
+DIM src_hoffilter AS ARRAY = []
+DIM src_hofreduce AS ARRAY = []
+DIM src_hofreverse AS ARRAY = []
+DIM src_hofselect AS ARRAY = []
+DIM src_hofselectsame AS ARRAY = []
+DIM src_hofsort AS ARRAY = []
+DIM src_hoftake AS ARRAY = []
+DIM src_hofunique AS ARRAY = []
+DIM tv_treeparsevariant AS VARIANT = JSON.PARSE(TreeJson$(0))
+DIM vtexts_vtfilter AS VARIANT = JSON.PARSE(ListJson$(0))
+DIM vtexts_vtselect AS VARIANT = JSON.PARSE(ListJson$(0))
+DIM vtexts_vtsort AS VARIANT = JSON.PARSE(ListJson$(0))
+DIM vtexts_vtunique AS VARIANT = JSON.PARSE(ListJson$(0))
+DIM handler AS VARIANT = TagOf$@
+DIM ta AS ARRAY = ["p", "q", "r"]
+DIM ta2 AS ARRAY = ["p", "q", "r"]
+DIM na AS ARRAY = [1, 2, 3]
+DIM fresh_handler AS VARIANT = TagOf$@
+DIM own_a AS ARRAY = ["x", "y", "z"]
+DIM own_b AS ARRAY = ["x", "y", "z"]
+DIM beat AS INTEGER = 0
+DIM got AS STRING = ""
+DIM cs_lit AS ARRAY = []
+DIM keep_lit AS ARRAY = []
+DIM cs_map AS ARRAY = []
+DIM m_cnt AS MAP = {}
+DIM cs_push AS ARRAY = []
+DIM shelf_push AS ARRAY = []
+DIM cs_filter AS ARRAY = []
+DIM ans_cfilter AS ARRAY = []
+DIM cs_sort AS ARRAY = []
+DIM ans_csort AS ARRAY = []
+DIM cs_reverse AS ARRAY = []
+DIM ans_creverse AS ARRAY = []
+DIM cs_take AS ARRAY = []
+DIM ans_ctake AS ARRAY = []
+DIM cs_unique AS ARRAY = []
+DIM ans_cunique AS ARRAY = []
+DIM cs_append AS ARRAY = []
+DIM ans_cappend AS ARRAY = []
+DIM cs_same AS ARRAY = []
+DIM ans_csame AS ARRAY = []
+DIM cs_group AS ARRAY = []
+DIM ans_cgroup AS ARRAY = []
+DIM cs_reduce AS ARRAY = []
+DIM red_creduce AS STRING = ""
+DIM cs_each AS ARRAY = []
+DIM cs_destr AS ARRAY = []
+DIM d1 AS STRING = ""
+DIM d2 AS STRING = ""
+DIM d3 AS STRING = ""
+DIM cs_scatter AS ARRAY = []
+DIM into_scatter AS ARRAY = ["p", "q", "r"]
+DIM cs_fcell AS ARRAY = []
+DIM held_fcell AS STRING = ""
+DIM held_flocal AS STRING = ""
+DIM cs_capture AS ARRAY = []
+DIM ans_capture AS ARRAY = []
+DIM cs_lcell AS ARRAY = []
+DIM ans_lcell AS ARRAY = []
+DIM plain_direct AS VARIANT = JSON.PARSE(DocJson$(stem + "plain", 1))
+DIM plain_handled AS VARIANT = JSON.PARSE(DocJson$(stem + "plain", 1))
+DIM plain_handler AS VARIANT = NameOf$@
+
+FUNC Bit(ok AS BOOLEAN) AS INTEGER
+    IF ok THEN RETURN 1
+    RETURN 0
+ENDFUNC
+
+' ---- sources ----
+
+FUNC CsvOf$(i AS INTEGER) AS STRING
+    RETURN stem + STR$(i) + "," + stem + "b" + STR$(i) + "," + stem + "c"
+ENDFUNC
+
+FUNC ListJson$(i AS INTEGER) AS STRING
+    RETURN "[" + q + stem + STR$(i) + q + "," + q + stem + "b" + STR$(i) + q + "," + q + stem + "b" + STR$(i) + q + "]"
+ENDFUNC
+
+FUNC GridJson$(i AS INTEGER) AS STRING
+    RETURN "[[" + q + stem + STR$(i) + q + "," + q + "b" + q + "],[" + q + "c" + q + "," + q + stem + "d" + STR$(i) + q + "]]"
+ENDFUNC
+
+FUNC DocJson$(name AS STRING, v AS INTEGER) AS STRING
+    RETURN "{" + q + "name" + q + ":" + q + name + q + "," + q + "v" + q + ":" + STR$(v) + "}"
+ENDFUNC
+
+FUNC DocsJson$(i AS INTEGER) AS STRING
+    RETURN "[" + DocJson$(stem + "n1-" + STR$(i), 1) + "," + DocJson$(stem + "n2-" + STR$(i), 2) + "," + DocJson$(stem + "n3-" + STR$(i), 5) + "]"
+ENDFUNC
+
+FUNC TreeJson$(i AS INTEGER) AS STRING
+    DIM tags AS STRING = "[" + q + stem + "t" + STR$(i) + q + "," + q + stem + "u" + q + "]"
+    DIM row AS STRING = "{" + q + "n" + q + ":" + q + stem + "r" + STR$(i) + q + "," + q + "xs" + q + ":[" + q + "a" + STR$(i) + q + "," + q + "b" + q + "]}"
+    RETURN "{" + q + "name" + q + ":" + q + stem + STR$(i) + q + "," + q + "tags" + q + ":" + tags + "," + q + "rows" + q + ":[" + row + "]}"
+ENDFUNC
+
+FUNC MadeTexts(i AS INTEGER) AS ARRAY
+    RETURN [stem + STR$(i), stem + "b" + STR$(i), "c"]
+ENDFUNC
+
+FUNC Grid(i AS INTEGER) AS ARRAY
+    RETURN JSON.PARSE(GridJson$(i))
+ENDFUNC
+
+FUNC CountChars(a AS ARRAY) AS INTEGER
+    DIM total AS INTEGER = 0
+    DIM k AS INTEGER
+    FOR k = 0 TO LEN(a) - 1
+        total = total + LEN(a[k])
+    NEXT k
+    RETURN total
+ENDFUNC
+
+SUB PutText(cells AS ARRAY, at AS INTEGER, t AS STRING)
+    cells[at] = t
+ENDSUB
+
+FUNC TagOf$(req AS MAP) AS STRING
+    RETURN req{"tags"}[0]
+ENDFUNC
+
+FUNC NameOf$(doc AS MAP) AS STRING
+    RETURN doc{"name"}
+ENDFUNC
+
+' ---- a temporary array used once ----
+
+FUNC TmpSplitLen(i AS INTEGER) AS INTEGER
+    DIM n AS INTEGER = LEN(SPLIT(CsvOf$(i), ","))
+    RETURN Bit(n = 3)
+ENDFUNC
+
+FUNC TmpSplitCell(i AS INTEGER) AS INTEGER
+    RETURN Bit(SPLIT(CsvOf$(i), ",")[1] = stem + "b" + STR$(i))
+ENDFUNC
+
+FUNC TmpSplitJoin(i AS INTEGER) AS INTEGER
+    RETURN Bit(JOIN(SPLIT(CsvOf$(i), ","), ",") = CsvOf$(i))
+ENDFUNC
+
+FUNC TmpLiteralLen(i AS INTEGER) AS INTEGER
+    DIM n AS INTEGER = LEN([stem + STR$(i), stem + "b", i])
+    RETURN Bit(n = 3)
+ENDFUNC
+
+FUNC TmpLiteralJoin(i AS INTEGER) AS INTEGER
+    RETURN Bit(JOIN([stem + STR$(i), "b"], "-") = stem + STR$(i) + "-b")
+ENDFUNC
+
+FUNC TmpBuiltinJoin(i AS INTEGER) AS INTEGER
+    RETURN Bit(JOIN(STR$([i, i + 1]), ",") = STR$(i) + "," + STR$(i + 1))
+ENDFUNC
+
+FUNC TmpReverseSplit(i AS INTEGER) AS INTEGER
+    RETURN Bit(JOIN(REVERSE(SPLIT(CsvOf$(i), ",")), ",") = stem + "c," + stem + "b" + STR$(i) + "," + stem + STR$(i))
+ENDFUNC
+
+FUNC TmpFuncLen(i AS INTEGER) AS INTEGER
+    DIM n AS INTEGER = LEN(MadeTexts(i))
+    RETURN Bit(n = 3)
+ENDFUNC
+
+FUNC TmpFuncCell(i AS INTEGER) AS INTEGER
+    RETURN Bit(MadeTexts(i)[1] = stem + "b" + STR$(i))
+ENDFUNC
+
+FUNC TmpJsonLen(i AS INTEGER) AS INTEGER
+    DIM n AS INTEGER = LEN(JSON.PARSE(ListJson$(i)))
+    RETURN Bit(n = 3)
+ENDFUNC
+
+' ---- FOR EACH over a temporary ----
+
+FUNC EachSplit(i AS INTEGER) AS INTEGER
+    DIM total AS INTEGER = 0
+    FOR EACH part IN SPLIT(CsvOf$(i), ",")
+        total = total + LEN(part)
+    NEXT
+    RETURN Bit(total = LEN(CsvOf$(i)) - 2)
+ENDFUNC
+
+FUNC EachSplitKept(i AS INTEGER) AS INTEGER
+    DIM last AS STRING = ""
+    DIM first AS STRING = ""
+    FOR EACH part IN SPLIT(CsvOf$(i), ",")
+        IF first = "" THEN first = part
+        last = part
+    NEXT
+    RETURN Bit(first = stem + STR$(i) ANDALSO last = stem + "c")
+ENDFUNC
+
+FUNC EachLiteral(i AS INTEGER) AS INTEGER
+    DIM total AS INTEGER = 0
+    FOR EACH part IN [stem + STR$(i), "q", "r"]
+        total = total + LEN(part)
+    NEXT
+    RETURN Bit(total = LEN(stem) + LEN(STR$(i)) + 2)
+ENDFUNC
+
+FUNC EachMixed(i AS INTEGER) AS INTEGER
+    DIM seen AS INTEGER = 0
+    FOR EACH part IN [1, "two" + STR$(i), 3.5, [4, 5, i], {"a": i}]
+        seen = seen + 1
+    NEXT
+    RETURN Bit(seen = 5)
+ENDFUNC
+
+FUNC EachFunc(i AS INTEGER) AS INTEGER
+    DIM total AS INTEGER = 0
+    FOR EACH part IN MadeTexts(i)
+        total = total + LEN(part)
+    NEXT
+    RETURN Bit(total = 2 * LEN(stem) + 2 * LEN(STR$(i)) + 2)
+ENDFUNC
+
+FUNC EachJson(i AS INTEGER) AS INTEGER
+    DIM total AS INTEGER = 0
+    FOR EACH part IN JSON.PARSE(ListJson$(i))
+        total = total + LEN(part)
+    NEXT
+    RETURN Bit(total = 3 * LEN(stem) + 3 * LEN(STR$(i)) + 2)
+ENDFUNC
+
+' ---- an array variable given a new array every pass ----
+
+FUNC VarLiteral(i AS INTEGER) AS INTEGER
+    gv_varliteral = [stem + STR$(i), stem + "b" + STR$(i), "c"]
+    RETURN Bit(gv_varliteral[0] = stem + STR$(i) ANDALSO gv_varliteral[1] = stem + "b" + STR$(i) ANDALSO LEN(gv_varliteral) = 3)
+ENDFUNC
+
+FUNC VarLiteralMixed(i AS INTEGER) AS INTEGER
+    gv_varliteralmixed = [i, i, i, stem + STR$(i)]
+    RETURN Bit(gv_varliteralmixed[3] = stem + STR$(i) ANDALSO gv_varliteralmixed[0] = i)
+ENDFUNC
+
+FUNC VarSplit(i AS INTEGER) AS INTEGER
+    gv_varsplit = SPLIT(CsvOf$(i), ",")
+    RETURN Bit(gv_varsplit[0] = stem + STR$(i) ANDALSO gv_varsplit[2] = stem + "c")
+ENDFUNC
+
+FUNC VarJson(i AS INTEGER) AS INTEGER
+    gv_varjson = JSON.PARSE(ListJson$(i))
+    RETURN Bit(gv_varjson[0] = stem + STR$(i) ANDALSO gv_varjson[2] = stem + "b" + STR$(i))
+ENDFUNC
+
+FUNC VarFunc(i AS INTEGER) AS INTEGER
+    gv_varfunc = MadeTexts(i)
+    RETURN Bit(gv_varfunc[1] = stem + "b" + STR$(i) ANDALSO gv_varfunc[2] = "c")
+ENDFUNC
+
+FUNC VarFuncJson(i AS INTEGER) AS INTEGER
+    grid_varfuncjson = Grid(i)
+    RETURN Bit(grid_varfuncjson[0][0] = stem + STR$(i) ANDALSO grid_varfuncjson[1][1] = stem + "d" + STR$(i))
+ENDFUNC
+
+FUNC VarDestructure(i AS INTEGER) AS INTEGER
+    [t1, t2] = SPLIT(stem + STR$(i) + "," + stem + "b", ",")
+    RETURN Bit(t1 = stem + STR$(i) ANDALSO t2 = stem + "b")
+ENDFUNC
+
+FUNC VarLocal(i AS INTEGER) AS INTEGER
+    DIM loc AS ARRAY = [stem + STR$(i), stem + "b" + STR$(i), "c"]
+    RETURN Bit(loc[1] = stem + "b" + STR$(i))
+ENDFUNC
+
+FUNC VarLocalSplit(i AS INTEGER) AS INTEGER
+    DIM loc AS ARRAY = SPLIT(CsvOf$(i), ",")
+    RETURN Bit(loc[1] = stem + "b" + STR$(i))
+ENDFUNC
+
+' ---- the array is handed on ----
+
+FUNC ShareSub(i AS INTEGER) AS INTEGER
+    gv_sharesub = [stem + STR$(i), stem + "b" + STR$(i), "c"]
+    RETURN Bit(CountChars(gv_sharesub) = 2 * LEN(stem) + 2 * LEN(STR$(i)) + 2)
+ENDFUNC
+
+FUNC ShareSubSplit(i AS INTEGER) AS INTEGER
+    gv_sharesubsplit = SPLIT(CsvOf$(i), ",")
+    RETURN Bit(CountChars(gv_sharesubsplit) = LEN(CsvOf$(i)) - 2)
+ENDFUNC
+
+FUNC ShareSubJson(i AS INTEGER) AS INTEGER
+    gv_sharesubjson = JSON.PARSE(ListJson$(i))
+    RETURN Bit(CountChars(gv_sharesubjson) = 3 * LEN(stem) + 3 * LEN(STR$(i)) + 2)
+ENDFUNC
+
+FUNC ShareSubWrite(i AS INTEGER) AS INTEGER
+    PutText(board, i MOD 3, stem + STR$(i))
+    RETURN Bit(board[i MOD 3] = stem + STR$(i))
+ENDFUNC
+
+FUNC ShareInArray(i AS INTEGER) AS INTEGER
+    gv_shareinarray = [stem + STR$(i), stem + "b" + STR$(i), "c"]
+    outer_box_shareinarray = [gv_shareinarray, [i]]
+    RETURN Bit(outer_box_shareinarray[0][1] = stem + "b" + STR$(i) ANDALSO outer_box_shareinarray[1][0] = i)
+ENDFUNC
+
+FUNC ShareInMap(i AS INTEGER) AS INTEGER
+    gv_shareinmap = [stem + STR$(i), stem + "b" + STR$(i), "c"]
+    gm_shareinmap{"rows"} = gv_shareinmap
+    RETURN Bit(gm_shareinmap{"rows"}[1] = stem + "b" + STR$(i))
+ENDFUNC
+
+FUNC ShareDeep(i AS INTEGER) AS INTEGER
+    gv_sharedeep = [[stem + STR$(i), "b"], [stem + "c" + STR$(i), "d"]]
+    RETURN Bit(gv_sharedeep[1][0] = stem + "c" + STR$(i) ANDALSO gv_sharedeep[0][0] = stem + STR$(i))
+ENDFUNC
+
+' ---- a text leaves the array, then the array is replaced ----
+
+FUNC HeldSlot(i AS INTEGER) AS INTEGER
+    gv_heldslot = [stem + STR$(i), stem + "b" + STR$(i), "c"]
+    held_heldslot = gv_heldslot[1]
+    gv_heldslot = ["r" + STR$(i), "s", "t"]
+    RETURN Bit(held_heldslot = stem + "b" + STR$(i) ANDALSO gv_heldslot[0] = "r" + STR$(i))
+ENDFUNC
+
+FUNC HeldArray(i AS INTEGER) AS INTEGER
+    gv_heldarray = [stem + STR$(i), stem + "b" + STR$(i), "c"]
+    keep_heldarray = [gv_heldarray[0], "z"]
+    gv_heldarray = ["r" + STR$(i), "s", "t"]
+    RETURN Bit(keep_heldarray[0] = stem + STR$(i))
+ENDFUNC
+
+FUNC HeldMap(i AS INTEGER) AS INTEGER
+    gv_heldmap = [stem + STR$(i), stem + "b" + STR$(i), "c"]
+    gm_heldmap{"k"} = gv_heldmap[0]
+    gv_heldmap = ["r" + STR$(i), "s", "t"]
+    RETURN Bit(gm_heldmap{"k"} = stem + STR$(i))
+ENDFUNC
+
+FUNC HeldSplitSlot(i AS INTEGER) AS INTEGER
+    gv_heldsplitslot = SPLIT(CsvOf$(i), ",")
+    held_heldsplitslot = gv_heldsplitslot[1]
+    gv_heldsplitslot = SPLIT("r,s,t", ",")
+    RETURN Bit(held_heldsplitslot = stem + "b" + STR$(i) ANDALSO gv_heldsplitslot[2] = "t")
+ENDFUNC
+
+FUNC HeldJsonSlot(i AS INTEGER) AS INTEGER
+    gv_heldjsonslot = JSON.PARSE(ListJson$(i))
+    held_heldjsonslot = gv_heldjsonslot[1]
+    gv_heldjsonslot = JSON.PARSE(ListJson$(i + 1))
+    RETURN Bit(held_heldjsonslot = stem + "b" + STR$(i) ANDALSO gv_heldjsonslot[0] = stem + STR$(i + 1))
+ENDFUNC
+
+FUNC HeldFuncSlot(i AS INTEGER) AS INTEGER
+    gv_heldfuncslot = MadeTexts(i)
+    held_heldfuncslot = gv_heldfuncslot[1]
+    gv_heldfuncslot = MadeTexts(i + 1)
+    RETURN Bit(held_heldfuncslot = stem + "b" + STR$(i) ANDALSO gv_heldfuncslot[0] = stem + STR$(i + 1))
+ENDFUNC
+
+' ---- higher-order answers over an array of texts ----
+
+FUNC HofSelect(i AS INTEGER) AS INTEGER
+    src_hofselect = [stem + STR$(i), stem + "b" + STR$(i), "c"]
+    ans_hofselect = SELECT(LAMBDA s -> s + "!", src_hofselect)
+    src_hofselect = ["r" + STR$(i), "s"]
+    RETURN Bit(ans_hofselect[0] = stem + STR$(i) + "!" ANDALSO LEN(ans_hofselect) = 3)
+ENDFUNC
+
+FUNC HofSelectSame(i AS INTEGER) AS INTEGER
+    src_hofselectsame = [stem + STR$(i), stem + "b" + STR$(i), "c"]
+    ans_hofselectsame = SELECT(LAMBDA s -> s, src_hofselectsame)
+    src_hofselectsame = ["r" + STR$(i), "s"]
+    RETURN Bit(ans_hofselectsame[1] = stem + "b" + STR$(i) ANDALSO LEN(ans_hofselectsame) = 3)
+ENDFUNC
+
+FUNC HofFilter(i AS INTEGER) AS INTEGER
+    src_hoffilter = [stem + STR$(i), stem + "b" + STR$(i), "c"]
+    ans_hoffilter = FILTER(LAMBDA s -> LEN(s) > 3, src_hoffilter)
+    src_hoffilter = ["r" + STR$(i), "s"]
+    RETURN Bit(ans_hoffilter[1] = stem + "b" + STR$(i) ANDALSO LEN(ans_hoffilter) = 2)
+ENDFUNC
+
+FUNC HofReduce(i AS INTEGER) AS INTEGER
+    src_hofreduce = [stem + STR$(i), stem + "b" + STR$(i), "c"]
+    red_hofreduce = REDUCE(LAMBDA a, b -> a + b, src_hofreduce, "")
+    src_hofreduce = ["r" + STR$(i), "s"]
+    RETURN Bit(red_hofreduce = stem + STR$(i) + stem + "b" + STR$(i) + "c")
+ENDFUNC
+
+FUNC HofAgg(i AS INTEGER) AS INTEGER
+    src_hofagg = [stem + STR$(i), stem + "b" + STR$(i), "c"]
+    ans_hofagg = AGG([1, 2, 1], src_hofagg, LAMBDA g -> LEN(g))
+    src_hofagg = ["r" + STR$(i), "s"]
+    RETURN Bit(ans_hofagg[0][1] = 2 ANDALSO ans_hofagg[1][1] = 1)
+ENDFUNC
+
+FUNC HofAggGroup(i AS INTEGER) AS INTEGER
+    src_hofagggroup = [stem + STR$(i), stem + "b" + STR$(i), "c"]
+    ans_hofagggroup = AGG([1, 2, 1], src_hofagggroup, LAMBDA g -> g)
+    src_hofagggroup = ["r" + STR$(i), "s"]
+    RETURN Bit(ans_hofagggroup[0][1][0] = stem + STR$(i) ANDALSO ans_hofagggroup[1][1][0] = stem + "b" + STR$(i))
+ENDFUNC
+
+FUNC HofAppend(i AS INTEGER) AS INTEGER
+    src_hofappend = [stem + STR$(i), stem + "b" + STR$(i), "c"]
+    ans_hofappend = APPEND(src_hofappend, stem + "z" + STR$(i))
+    src_hofappend = ["r" + STR$(i), "s"]
+    RETURN Bit(ans_hofappend[3] = stem + "z" + STR$(i) ANDALSO ans_hofappend[1] = stem + "b" + STR$(i) ANDALSO LEN(ans_hofappend) = 4)
+ENDFUNC
+
+FUNC HofSort(i AS INTEGER) AS INTEGER
+    src_hofsort = [stem + "b" + STR$(i), "c", stem + STR$(i)]
+    ans_hofsort = SORT(src_hofsort)
+    src_hofsort = ["r" + STR$(i), "s"]
+    RETURN Bit(ans_hofsort[0] = stem + STR$(i) ANDALSO ans_hofsort[2] = "c")
+ENDFUNC
+
+FUNC HofReverse(i AS INTEGER) AS INTEGER
+    src_hofreverse = [stem + STR$(i), stem + "b" + STR$(i), "c"]
+    ans_hofreverse = REVERSE(src_hofreverse)
+    src_hofreverse = ["r" + STR$(i), "s"]
+    RETURN Bit(ans_hofreverse[2] = stem + STR$(i) ANDALSO ans_hofreverse[0] = "c")
+ENDFUNC
+
+FUNC HofTake(i AS INTEGER) AS INTEGER
+    src_hoftake = [stem + STR$(i), stem + "b" + STR$(i), "c"]
+    ans_hoftake = TAKE(2, src_hoftake)
+    src_hoftake = ["r" + STR$(i), "s"]
+    RETURN Bit(ans_hoftake[1] = stem + "b" + STR$(i) ANDALSO LEN(ans_hoftake) = 2)
+ENDFUNC
+
+FUNC HofUnique(i AS INTEGER) AS INTEGER
+    src_hofunique = [stem + STR$(i), stem + STR$(i), "c"]
+    ans_hofunique = UNIQUE(src_hofunique)
+    src_hofunique = ["r" + STR$(i), "s"]
+    RETURN Bit(ans_hofunique[0] = stem + STR$(i) ANDALSO LEN(ans_hofunique) = 2)
+ENDFUNC
+
+' ---- higher-order answers over a VARIANT that holds parsed values ----
+
+FUNC VmSelect(i AS INTEGER) AS INTEGER
+    ans_vmselect = SELECT(LAMBDA d -> d{"name"}, docs_vmselect)
+    RETURN Bit(ans_vmselect[1] = stem + "n2-0" ANDALSO LEN(ans_vmselect) = 3)
+ENDFUNC
+
+FUNC VmSelectFunc(i AS INTEGER) AS INTEGER
+    ans_vmselectfunc = SELECT(NameOf$@, docs_vmselectfunc)
+    RETURN Bit(ans_vmselectfunc[2] = stem + "n3-0" ANDALSO LEN(ans_vmselectfunc) = 3)
+ENDFUNC
+
+FUNC VmFilter(i AS INTEGER) AS INTEGER
+    ans_vmfilter = FILTER(LAMBDA d -> d{"v"} > 1, docs_vmfilter)
+    RETURN Bit(LEN(ans_vmfilter) = 2 ANDALSO ans_vmfilter[0]{"name"} = stem + "n2-0")
+ENDFUNC
+
+FUNC VmReduce(i AS INTEGER) AS INTEGER
+    DIM total AS DOUBLE = REDUCE(LAMBDA a, d -> a + d{"v"}, docs_vmreduce, 0)
+    RETURN Bit(total = 8)
+ENDFUNC
+
+FUNC VmAgg(i AS INTEGER) AS INTEGER
+    ans_vmagg = AGG([1, 2, 1], docs_vmagg, LAMBDA g -> LEN(g))
+    RETURN Bit(ans_vmagg[0][1] = 2 ANDALSO ans_vmagg[1][1] = 1)
+ENDFUNC
+
+FUNC VmAggGroup(i AS INTEGER) AS INTEGER
+    ans_vmagggroup = AGG([1, 2, 1], docs_vmagggroup, LAMBDA g -> g)
+    RETURN Bit(LEN(ans_vmagggroup) = 2 ANDALSO ans_vmagggroup[0][1][1]{"name"} = stem + "n3-0")
+ENDFUNC
+
+FUNC VmOuter(i AS INTEGER) AS INTEGER
+    ans_vmouter = OUTER(docs_vmouter, [1, 2], LAMBDA d, n -> d{"v"} * n)
+    RETURN Bit(ans_vmouter[2][1] = 10 ANDALSO ans_vmouter[0][0] = 1)
+ENDFUNC
+
+FUNC VmReverse(i AS INTEGER) AS INTEGER
+    ans_vmreverse = REVERSE(docs_vmreverse)
+    RETURN Bit(ans_vmreverse[0]{"name"} = stem + "n3-0" ANDALSO LEN(ans_vmreverse) = 3)
+ENDFUNC
+
+FUNC VmTake(i AS INTEGER) AS INTEGER
+    ans_vmtake = TAKE(2, docs_vmtake)
+    RETURN Bit(ans_vmtake[1]{"name"} = stem + "n2-0" ANDALSO LEN(ans_vmtake) = 2)
+ENDFUNC
+
+FUNC VtSelect(i AS INTEGER) AS INTEGER
+    ans_vtselect = SELECT(LAMBDA s -> s + "!", vtexts_vtselect)
+    RETURN Bit(ans_vtselect[0] = stem + "0!" ANDALSO LEN(ans_vtselect) = 3)
+ENDFUNC
+
+FUNC VtFilter(i AS INTEGER) AS INTEGER
+    ans_vtfilter = FILTER(LAMBDA s -> LEN(s) > LEN(stem) + 1, vtexts_vtfilter)
+    RETURN Bit(LEN(ans_vtfilter) = 2 ANDALSO ans_vtfilter[0] = stem + "b0")
+ENDFUNC
+
+FUNC VtSort(i AS INTEGER) AS INTEGER
+    ans_vtsort = SORT(vtexts_vtsort)
+    RETURN Bit(ans_vtsort[0] = stem + "0" ANDALSO ans_vtsort[2] = stem + "b0")
+ENDFUNC
+
+FUNC VtUnique(i AS INTEGER) AS INTEGER
+    ans_vtunique = UNIQUE(vtexts_vtunique)
+    RETURN Bit(LEN(ans_vtunique) = 2 ANDALSO ans_vtunique[1] = stem + "b0")
+ENDFUNC
+
+FUNC VmrSelect(i AS INTEGER) AS INTEGER
+    docsr_vmrselect = JSON.PARSE(DocsJson$(i))
+    ans_vmrselect = SELECT(LAMBDA d -> d{"name"}, docsr_vmrselect)
+    RETURN Bit(ans_vmrselect[1] = stem + "n2-" + STR$(i))
+ENDFUNC
+
+FUNC VmrAgg(i AS INTEGER) AS INTEGER
+    docsr_vmragg = JSON.PARSE(DocsJson$(i))
+    ans_vmragg = AGG([1, 2, 1], docsr_vmragg, LAMBDA g -> LEN(g))
+    RETURN Bit(ans_vmragg[0][1] = 2)
+ENDFUNC
+
+FUNC NdSelect(i AS INTEGER) AS INTEGER
+    nd_ndselect = [{"name": stem + "n1-" + STR$(i), "v": 1}, {"name": stem + "n2-" + STR$(i), "v": 2}]
+    ans_ndselect = SELECT(LAMBDA d -> d{"name"}, nd_ndselect)
+    RETURN Bit(ans_ndselect[1] = stem + "n2-" + STR$(i))
+ENDFUNC
+
+FUNC NdAgg(i AS INTEGER) AS INTEGER
+    nd_ndagg = [{"name": stem + "n1-" + STR$(i), "v": 1}, {"name": stem + "n2-" + STR$(i), "v": 2}]
+    ans_ndagg = AGG([1, 2], nd_ndagg, LAMBDA g -> LEN(g))
+    RETURN Bit(ans_ndagg[1][1] = 1)
+ENDFUNC
+
+FUNC NdJsonAgg(i AS INTEGER) AS INTEGER
+    nd_ndjsonagg = JSON.PARSE(DocsJson$(i))
+    ans_ndjsonagg = AGG([1, 2, 1], nd_ndjsonagg, LAMBDA g -> LEN(g))
+    RETURN Bit(ans_ndjsonagg[0][1] = 2 ANDALSO nd_ndjsonagg[2]{"name"} = stem + "n3-" + STR$(i))
+ENDFUNC
+
+' ---- a map tree with arrays of texts inside ----
+
+FUNC TreeParse(i AS INTEGER) AS INTEGER
+    gm_treeparse = JSON.PARSE(TreeJson$(i))
+    RETURN Bit(gm_treeparse{"tags"}[0] = stem + "t" + STR$(i) ANDALSO gm_treeparse{"rows"}[0]{"xs"}[0] = "a" + STR$(i) ANDALSO gm_treeparse{"name"} = stem + STR$(i))
+ENDFUNC
+
+FUNC TreeParseVariant(i AS INTEGER) AS INTEGER
+    tv_treeparsevariant = JSON.PARSE(TreeJson$(i))
+    RETURN Bit(tv_treeparsevariant{"tags"}[0] = stem + "t" + STR$(i) ANDALSO tv_treeparsevariant{"rows"}[0]{"n"} = stem + "r" + STR$(i))
+ENDFUNC
+
+FUNC TreeLiteral(i AS INTEGER) AS INTEGER
+    gm_treeliteral = {"name": stem + STR$(i), "tags": [stem + "t" + STR$(i), stem + "u"]}
+    RETURN Bit(gm_treeliteral{"tags"}[0] = stem + "t" + STR$(i) ANDALSO gm_treeliteral{"name"} = stem + STR$(i))
+ENDFUNC
+
+FUNC TreeHeld(i AS INTEGER) AS INTEGER
+    gm_treeheld = JSON.PARSE(TreeJson$(i))
+    held_treeheld = gm_treeheld{"tags"}[0]
+    gm_treeheld = JSON.PARSE(TreeJson$(i + 1))
+    RETURN Bit(held_treeheld = stem + "t" + STR$(i) ANDALSO gm_treeheld{"tags"}[0] = stem + "t" + STR$(i + 1))
+ENDFUNC
+
+FUNC TreeDirect(i AS INTEGER) AS INTEGER
+    RETURN Bit(TagOf$(parsed_any_treedirect) = stem + "t7")
+ENDFUNC
+
+FUNC TreeHandler(i AS INTEGER) AS INTEGER
+    RETURN Bit(handler(parsed_any_treehandler) = stem + "t7")
+ENDFUNC
+
+FUNC TreeHandlerFresh(i AS INTEGER) AS INTEGER
+    RETURN Bit(fresh_handler(JSON.PARSE(TreeJson$(i))) = stem + "t" + STR$(i))
+ENDFUNC
+
+' ---- scatter into an array ----
+
+FUNC ScatterText(i AS INTEGER) AS INTEGER
+    ta[[0, 1]] = stem + STR$(i)
+    RETURN Bit(ta[0] = stem + STR$(i) ANDALSO ta[1] = stem + STR$(i) ANDALSO ta[2] = "r")
+ENDFUNC
+
+FUNC ScatterArray(i AS INTEGER) AS INTEGER
+    DIM b AS ARRAY = [stem + STR$(i), stem + "y" + STR$(i)]
+    na[[0, 1]] = b
+    RETURN Bit(na[0] = stem + STR$(i) ANDALSO na[1] = stem + "y" + STR$(i) ANDALSO na[2] = 3)
+ENDFUNC
+
+FUNC ScatterSpots(i AS INTEGER) AS INTEGER
+    DIM spots AS ARRAY = [i MOD 3, (i + 1) MOD 3]
+    ta2[spots] = stem + STR$(i)
+    RETURN Bit(ta2[i MOD 3] = stem + STR$(i) ANDALSO ta2[(i + 1) MOD 3] = stem + STR$(i))
+ENDFUNC
+
+' ---- an event handler writes a text cell ----
+
+SUB OnOwnCell(info AS ARRAY)
+    DIM mine AS STRING = stem + STR$(beat)
+    info[0] = mine
+    got = info[0]
+ENDSUB
+
+SUB OnOwningArray(info AS ARRAY)
+    DIM mine AS STRING = stem + STR$(beat)
+    own_a[beat MOD 3] = mine
+ENDSUB
+
+SUB OnOwningExpr(info AS ARRAY)
+    own_b[beat MOD 3] = stem + "e" + STR$(beat)
+ENDSUB
+
+ON "CTM_CELL" CALL OnOwnCell@
+ON "CTM_OWNING" CALL OnOwningArray@
+ON "CTM_EXPR" CALL OnOwningExpr@
+
+FUNC EventCell(i AS INTEGER) AS INTEGER
+    beat = i
+    RAISEEVENT "CTM_CELL", "x"
+    RETURN Bit(got = stem + STR$(i))
+ENDFUNC
+
+FUNC EventOwning(i AS INTEGER) AS INTEGER
+    beat = i
+    RAISEEVENT "CTM_OWNING", "x"
+    RETURN Bit(own_a[i MOD 3] = stem + STR$(i))
+ENDFUNC
+
+FUNC EventOwningExpr(i AS INTEGER) AS INTEGER
+    beat = i
+    RAISEEVENT "CTM_EXPR", "x"
+    RETURN Bit(own_b[i MOD 3] = stem + "e" + STR$(i))
+ENDFUNC
+
+' ---- a text leaves an array whose texts are counted, then the array is replaced ----
+' The source is parsed into a variable AS ARRAY, so with JDB_TEXT_RC its
+' texts are entered and replacing it frees them.
+
+FUNC CntLiteral(i AS INTEGER) AS INTEGER
+    cs_lit = JSON.PARSE(ListJson$(i))
+    keep_lit = [cs_lit[0], "z"]
+    cs_lit = JSON.PARSE(ListJson$(i + 1))
+    RETURN Bit(keep_lit[0] = stem + STR$(i) ANDALSO cs_lit[0] = stem + STR$(i + 1))
+ENDFUNC
+
+FUNC CntMap(i AS INTEGER) AS INTEGER
+    cs_map = JSON.PARSE(ListJson$(i))
+    m_cnt{"k"} = cs_map[1]
+    cs_map = JSON.PARSE(ListJson$(i + 1))
+    RETURN Bit(m_cnt{"k"} = stem + "b" + STR$(i))
+ENDFUNC
+
+FUNC CntPush(i AS INTEGER) AS INTEGER
+    cs_push = JSON.PARSE(ListJson$(i))
+    shelf_push = []
+    PUSH shelf_push, cs_push[1]
+    cs_push = JSON.PARSE(ListJson$(i + 1))
+    RETURN Bit(shelf_push[0] = stem + "b" + STR$(i) ANDALSO LEN(shelf_push) = 1)
+ENDFUNC
+
+FUNC CntFilter(i AS INTEGER) AS INTEGER
+    cs_filter = JSON.PARSE(ListJson$(i))
+    ans_cfilter = FILTER(LAMBDA s -> LEN(s) > 3, cs_filter)
+    cs_filter = JSON.PARSE(ListJson$(i + 1))
+    RETURN Bit(ans_cfilter[0] = stem + STR$(i) ANDALSO ans_cfilter[2] = stem + "b" + STR$(i))
+ENDFUNC
+
+FUNC CntSort(i AS INTEGER) AS INTEGER
+    cs_sort = JSON.PARSE(ListJson$(i))
+    ans_csort = SORT(cs_sort)
+    cs_sort = JSON.PARSE(ListJson$(i + 1))
+    RETURN Bit(ans_csort[0] = stem + STR$(i) ANDALSO ans_csort[2] = stem + "b" + STR$(i))
+ENDFUNC
+
+FUNC CntReverse(i AS INTEGER) AS INTEGER
+    cs_reverse = JSON.PARSE(ListJson$(i))
+    ans_creverse = REVERSE(cs_reverse)
+    cs_reverse = JSON.PARSE(ListJson$(i + 1))
+    RETURN Bit(ans_creverse[2] = stem + STR$(i) ANDALSO ans_creverse[0] = stem + "b" + STR$(i))
+ENDFUNC
+
+FUNC CntTake(i AS INTEGER) AS INTEGER
+    cs_take = JSON.PARSE(ListJson$(i))
+    ans_ctake = TAKE(2, cs_take)
+    cs_take = JSON.PARSE(ListJson$(i + 1))
+    RETURN Bit(ans_ctake[0] = stem + STR$(i) ANDALSO ans_ctake[1] = stem + "b" + STR$(i))
+ENDFUNC
+
+FUNC CntUnique(i AS INTEGER) AS INTEGER
+    cs_unique = JSON.PARSE(ListJson$(i))
+    ans_cunique = UNIQUE(cs_unique)
+    cs_unique = JSON.PARSE(ListJson$(i + 1))
+    RETURN Bit(LEN(ans_cunique) = 2 ANDALSO ans_cunique[1] = stem + "b" + STR$(i))
+ENDFUNC
+
+FUNC CntAppend(i AS INTEGER) AS INTEGER
+    cs_append = JSON.PARSE(ListJson$(i))
+    ans_cappend = APPEND(cs_append, stem + "z" + STR$(i))
+    cs_append = JSON.PARSE(ListJson$(i + 1))
+    RETURN Bit(ans_cappend[1] = stem + "b" + STR$(i) ANDALSO ans_cappend[3] = stem + "z" + STR$(i))
+ENDFUNC
+
+FUNC CntSelectSame(i AS INTEGER) AS INTEGER
+    cs_same = JSON.PARSE(ListJson$(i))
+    ans_csame = SELECT(LAMBDA s -> s, cs_same)
+    cs_same = JSON.PARSE(ListJson$(i + 1))
+    RETURN Bit(ans_csame[0] = stem + STR$(i) ANDALSO ans_csame[2] = stem + "b" + STR$(i))
+ENDFUNC
+
+FUNC CntAggGroup(i AS INTEGER) AS INTEGER
+    cs_group = JSON.PARSE(ListJson$(i))
+    ans_cgroup = AGG([1, 2, 1], cs_group, LAMBDA g -> g)
+    cs_group = JSON.PARSE(ListJson$(i + 1))
+    RETURN Bit(ans_cgroup[0][1][0] = stem + STR$(i) ANDALSO ans_cgroup[1][1][0] = stem + "b" + STR$(i))
+ENDFUNC
+
+FUNC CntReduce(i AS INTEGER) AS INTEGER
+    cs_reduce = JSON.PARSE(ListJson$(i))
+    red_creduce = REDUCE(LAMBDA a, b -> b, cs_reduce, "")
+    cs_reduce = JSON.PARSE(ListJson$(i + 1))
+    RETURN Bit(red_creduce = stem + "b" + STR$(i))
+ENDFUNC
+
+FUNC CntEachKept(i AS INTEGER) AS INTEGER
+    DIM first AS STRING = ""
+    DIM last AS STRING = ""
+    cs_each = JSON.PARSE(ListJson$(i))
+    FOR EACH part IN cs_each
+        IF first = "" THEN first = part
+        last = part
+    NEXT
+    cs_each = JSON.PARSE(ListJson$(i + 1))
+    RETURN Bit(first = stem + STR$(i) ANDALSO last = stem + "b" + STR$(i))
+ENDFUNC
+
+FUNC CntDestructure(i AS INTEGER) AS INTEGER
+    cs_destr = JSON.PARSE(ListJson$(i))
+    [d1, d2, d3] = cs_destr
+    cs_destr = JSON.PARSE(ListJson$(i + 1))
+    RETURN Bit(d1 = stem + STR$(i) ANDALSO d3 = stem + "b" + STR$(i))
+ENDFUNC
+
+FUNC CntScatter(i AS INTEGER) AS INTEGER
+    cs_scatter = JSON.PARSE(ListJson$(i))
+    into_scatter[[0, 1]] = cs_scatter
+    cs_scatter = JSON.PARSE(ListJson$(i + 1))
+    RETURN Bit(into_scatter[0] = stem + STR$(i) ANDALSO into_scatter[1] = stem + "b" + STR$(i) ANDALSO into_scatter[2] = "r")
+ENDFUNC
+
+FUNC CellOf$(a AS ARRAY, at AS INTEGER) AS STRING
+    RETURN a[at]
+ENDFUNC
+
+FUNC CntFuncCell(i AS INTEGER) AS INTEGER
+    cs_fcell = JSON.PARSE(ListJson$(i))
+    held_fcell = CellOf$(cs_fcell, 1)
+    cs_fcell = JSON.PARSE(ListJson$(i + 1))
+    RETURN Bit(held_fcell = stem + "b" + STR$(i))
+ENDFUNC
+
+FUNC LocalCell$(i AS INTEGER) AS STRING
+    DIM loc AS ARRAY = JSON.PARSE(ListJson$(i))
+    RETURN loc[1]
+ENDFUNC
+
+FUNC CntFuncLocalCell(i AS INTEGER) AS INTEGER
+    held_flocal = LocalCell$(i)
+    RETURN Bit(held_flocal = stem + "b" + STR$(i) ANDALSO LocalCell$(i + 1) + "!" = stem + "b" + STR$(i + 1) + "!")
+ENDFUNC
+
+FUNC CntLambdaCapture(i AS INTEGER) AS INTEGER
+    cs_capture = JSON.PARSE(ListJson$(i))
+    DIM cap AS STRING = cs_capture[1]
+    cs_capture = JSON.PARSE(ListJson$(i + 1))
+    ans_capture = SELECT(LAMBDA USE(cap) s -> cap + s, ["!", "?"])
+    RETURN Bit(ans_capture[0] = stem + "b" + STR$(i) + "!" ANDALSO ans_capture[1] = stem + "b" + STR$(i) + "?")
+ENDFUNC
+
+FUNC CntLambdaCell(i AS INTEGER) AS INTEGER
+    cs_lcell = JSON.PARSE(ListJson$(i))
+    ans_lcell = SELECT(LAMBDA k -> cs_lcell[k], [0, 1])
+    cs_lcell = JSON.PARSE(ListJson$(i + 1))
+    RETURN Bit(ans_lcell[0] = stem + STR$(i) ANDALSO ans_lcell[1] = stem + "b" + STR$(i))
+ENDFUNC
+
+' ---- a parsed map without arrays handed to a FUNC with a parameter AS MAP ----
+
+FUNC TreePlainDirect(i AS INTEGER) AS INTEGER
+    RETURN Bit(NameOf$(plain_direct) = stem + "plain")
+ENDFUNC
+
+FUNC TreePlainHandler(i AS INTEGER) AS INTEGER
+    RETURN Bit(plain_handler(plain_handled) = stem + "plain")
+ENDFUNC
+
+' ---- the matrix ----
+
+DIM names AS ARRAY = []
+DIM status AS ARRAY = []
+
+SUB Row(name AS STRING, state AS STRING)
+    PUSH names, name
+    PUSH status, state
+ENDSUB
+
+Row("tmp_split_len", "flat")
+Row("tmp_split_cell", "open")
+Row("tmp_split_join", "flat")
+Row("tmp_literal_len", "open")
+Row("tmp_literal_join", "open")
+Row("tmp_builtin_join", "flat")
+Row("tmp_reverse_split", "open")
+Row("tmp_func_len", "open")
+Row("tmp_func_cell", "open")
+Row("tmp_json_len", "flat")
+Row("each_split", "open")
+Row("each_split_kept", "open")
+Row("each_literal", "open")
+Row("each_mixed", "open")
+Row("each_func", "open")
+Row("each_json", "flat")
+Row("var_literal", "flat")
+Row("var_literal_mixed", "flat")
+Row("var_split", "flat")
+Row("var_json", "flat")
+Row("var_func", "open")
+Row("var_func_json", "counts")
+Row("var_destructure", "open")
+Row("var_local", "flat")
+Row("var_local_split", "flat")
+Row("share_sub", "open")
+Row("share_sub_split", "open")
+Row("share_sub_json", "counts")
+Row("share_sub_write", "open")
+Row("share_in_array", "open")
+Row("share_in_map", "open")
+Row("share_deep", "open")
+Row("held_slot", "open")
+Row("held_array", "open")
+Row("held_map", "open")
+Row("held_split_slot", "open")
+Row("held_json_slot", "counts")
+Row("held_func_slot", "open")
+Row("hof_select", "open")
+Row("hof_select_same", "open")
+Row("hof_filter", "open")
+Row("hof_reduce", "open")
+Row("hof_agg", "open")
+Row("hof_agg_group", "open")
+Row("hof_append", "open")
+Row("hof_sort", "open")
+Row("hof_reverse", "open")
+Row("hof_take", "open")
+Row("hof_unique", "open")
+Row("vm_select", "open")
+Row("vm_select_func", "open")
+Row("vm_filter", "open")
+Row("vm_reduce", "open")
+Row("vm_agg", "open")
+Row("vm_agg_group", "open")
+Row("vm_outer", "open")
+Row("vm_reverse", "open")
+Row("vm_take", "open")
+Row("vt_select", "open")
+Row("vt_filter", "open")
+Row("vt_sort", "open")
+Row("vt_unique", "open")
+Row("vmr_select", "open")
+Row("vmr_agg", "open")
+Row("nd_select", "open")
+Row("nd_agg", "open")
+Row("nd_json_agg", "open")
+Row("tree_parse", "counts")
+Row("tree_parse_variant", "flat")
+Row("tree_literal", "open")
+Row("tree_held", "counts")
+Row("tree_direct", "open")
+Row("tree_handler", "open")
+Row("tree_handler_fresh", "open")
+Row("scatter_text", "flat")
+Row("scatter_array", "open")
+Row("scatter_spots", "flat")
+Row("event_cell", "open")
+Row("event_owning", "open")
+Row("event_owning_expr", "flat")
+Row("cnt_literal", "open")
+Row("cnt_map", "open")
+Row("cnt_push", "open")
+Row("cnt_filter", "open")
+Row("cnt_sort", "counts")
+Row("cnt_reverse", "counts")
+Row("cnt_take", "counts")
+Row("cnt_unique", "counts")
+Row("cnt_append", "open")
+Row("cnt_select_same", "open")
+Row("cnt_agg_group", "open")
+Row("cnt_reduce", "open")
+Row("cnt_each_kept", "counts")
+Row("cnt_destructure", "counts")
+Row("cnt_scatter", "counts")
+Row("cnt_func_cell", "counts")
+Row("cnt_func_local_cell", "counts")
+Row("cnt_lambda_capture", "counts")
+Row("cnt_lambda_cell", "counts")
+Row("tree_plain_direct", "flat")
+Row("tree_plain_handler", "open")
+
+FUNC RunRow(which AS INTEGER, i AS INTEGER) AS INTEGER
+    DIM r AS INTEGER = 0
+    SWITCH which
+        CASE 0 : r = TmpSplitLen(i)
+        CASE 1 : r = TmpSplitCell(i)
+        CASE 2 : r = TmpSplitJoin(i)
+        CASE 3 : r = TmpLiteralLen(i)
+        CASE 4 : r = TmpLiteralJoin(i)
+        CASE 5 : r = TmpBuiltinJoin(i)
+        CASE 6 : r = TmpReverseSplit(i)
+        CASE 7 : r = TmpFuncLen(i)
+        CASE 8 : r = TmpFuncCell(i)
+        CASE 9 : r = TmpJsonLen(i)
+        CASE 10 : r = EachSplit(i)
+        CASE 11 : r = EachSplitKept(i)
+        CASE 12 : r = EachLiteral(i)
+        CASE 13 : r = EachMixed(i)
+        CASE 14 : r = EachFunc(i)
+        CASE 15 : r = EachJson(i)
+        CASE 16 : r = VarLiteral(i)
+        CASE 17 : r = VarLiteralMixed(i)
+        CASE 18 : r = VarSplit(i)
+        CASE 19 : r = VarJson(i)
+        CASE 20 : r = VarFunc(i)
+        CASE 21 : r = VarFuncJson(i)
+        CASE 22 : r = VarDestructure(i)
+        CASE 23 : r = VarLocal(i)
+        CASE 24 : r = VarLocalSplit(i)
+        CASE 25 : r = ShareSub(i)
+        CASE 26 : r = ShareSubSplit(i)
+        CASE 27 : r = ShareSubJson(i)
+        CASE 28 : r = ShareSubWrite(i)
+        CASE 29 : r = ShareInArray(i)
+        CASE 30 : r = ShareInMap(i)
+        CASE 31 : r = ShareDeep(i)
+        CASE 32 : r = HeldSlot(i)
+        CASE 33 : r = HeldArray(i)
+        CASE 34 : r = HeldMap(i)
+        CASE 35 : r = HeldSplitSlot(i)
+        CASE 36 : r = HeldJsonSlot(i)
+        CASE 37 : r = HeldFuncSlot(i)
+        CASE 38 : r = HofSelect(i)
+        CASE 39 : r = HofSelectSame(i)
+        CASE 40 : r = HofFilter(i)
+        CASE 41 : r = HofReduce(i)
+        CASE 42 : r = HofAgg(i)
+        CASE 43 : r = HofAggGroup(i)
+        CASE 44 : r = HofAppend(i)
+        CASE 45 : r = HofSort(i)
+        CASE 46 : r = HofReverse(i)
+        CASE 47 : r = HofTake(i)
+        CASE 48 : r = HofUnique(i)
+        CASE 49 : r = VmSelect(i)
+        CASE 50 : r = VmSelectFunc(i)
+        CASE 51 : r = VmFilter(i)
+        CASE 52 : r = VmReduce(i)
+        CASE 53 : r = VmAgg(i)
+        CASE 54 : r = VmAggGroup(i)
+        CASE 55 : r = VmOuter(i)
+        CASE 56 : r = VmReverse(i)
+        CASE 57 : r = VmTake(i)
+        CASE 58 : r = VtSelect(i)
+        CASE 59 : r = VtFilter(i)
+        CASE 60 : r = VtSort(i)
+        CASE 61 : r = VtUnique(i)
+        CASE 62 : r = VmrSelect(i)
+        CASE 63 : r = VmrAgg(i)
+        CASE 64 : r = NdSelect(i)
+        CASE 65 : r = NdAgg(i)
+        CASE 66 : r = NdJsonAgg(i)
+        CASE 67 : r = TreeParse(i)
+        CASE 68 : r = TreeParseVariant(i)
+        CASE 69 : r = TreeLiteral(i)
+        CASE 70 : r = TreeHeld(i)
+        CASE 71 : r = TreeDirect(i)
+        CASE 72 : r = TreeHandler(i)
+        CASE 73 : r = TreeHandlerFresh(i)
+        CASE 74 : r = ScatterText(i)
+        CASE 75 : r = ScatterArray(i)
+        CASE 76 : r = ScatterSpots(i)
+        CASE 77 : r = EventCell(i)
+        CASE 78 : r = EventOwning(i)
+        CASE 79 : r = EventOwningExpr(i)
+        CASE 80 : r = CntLiteral(i)
+        CASE 81 : r = CntMap(i)
+        CASE 82 : r = CntPush(i)
+        CASE 83 : r = CntFilter(i)
+        CASE 84 : r = CntSort(i)
+        CASE 85 : r = CntReverse(i)
+        CASE 86 : r = CntTake(i)
+        CASE 87 : r = CntUnique(i)
+        CASE 88 : r = CntAppend(i)
+        CASE 89 : r = CntSelectSame(i)
+        CASE 90 : r = CntAggGroup(i)
+        CASE 91 : r = CntReduce(i)
+        CASE 92 : r = CntEachKept(i)
+        CASE 93 : r = CntDestructure(i)
+        CASE 94 : r = CntScatter(i)
+        CASE 95 : r = CntFuncCell(i)
+        CASE 96 : r = CntFuncLocalCell(i)
+        CASE 97 : r = CntLambdaCapture(i)
+        CASE 98 : r = CntLambdaCell(i)
+        CASE 99 : r = TreePlainDirect(i)
+        CASE 100 : r = TreePlainHandler(i)
+    ENDSWITCH
+    RETURN r
+ENDFUNC
+
+CONST WARM = 200
+CONST QUICK = 40
+CONST BOUND_PASSES = 1500
+CONST HEAP_LIMIT = 65536
+
+DIM cli AS ARRAY = OS.ARGS()
+DIM want AS INTEGER = -1
+DIM rounds AS INTEGER = 0
+DIM w AS INTEGER
+DIM i AS INTEGER
+DIM good AS INTEGER = 0
+DIM h0 AS INTEGER = 0
+DIM h1 AS INTEGER = 0
+DIM h2 AS INTEGER = 0
+
+IF LEN(cli) >= 2 THEN
+    FOR w = 0 TO LEN(names) - 1
+        IF names[w] = cli[LEN(cli) - 2] THEN want = w
+    NEXT w
+    IF want >= 0 THEN rounds = CINT(VAL(cli[LEN(cli) - 1]))
+ENDIF
+
+IF want >= 0 ANDALSO rounds > 0 THEN
+    FOR i = 1 TO WARM
+        good = good + RunRow(want, i)
+    NEXT i
+    h0 = SYS.HEAP()
+    FOR i = WARM + 1 TO WARM + rounds
+        good = good + RunRow(want, i)
+    NEXT i
+    h1 = SYS.HEAP()
+    FOR i = WARM + rounds + 1 TO WARM + 2 * rounds
+        good = good + RunRow(want, i)
+    NEXT i
+    h2 = SYS.HEAP()
+    PRINT "ROW "; names[want]; " passes="; rounds; " ok="; good; "/"; WARM + 2 * rounds; " heap "; h0; " "; h1; " "; h2
+    IF good <> WARM + 2 * rounds THEN END 1
+    END 0
+ENDIF
+
+DIM compiled AS BOOLEAN = NOT OS.FEATURE("INTERPRETER")
+DIM poison AS BOOLEAN = GETENV$("JDB_RC_POISON") <> ""
+DIM counted AS BOOLEAN = GETENV$("JDB_TEXT_RC") <> ""
+DIM bounded AS BOOLEAN = FALSE
+DIM leaks AS BOOLEAN = FALSE
+
+FOR w = 0 TO LEN(names) - 1
+    good = 0
+    FOR i = 1 TO QUICK
+        good = good + RunRow(w, i)
+    NEXT i
+    Check(good = QUICK, names[w] + ": values right in " + STR$(good) + " of " + STR$(QUICK) + " passes")
+
+    bounded = compiled ANDALSO NOT poison
+    IF status[w] = "counts" THEN bounded = bounded ANDALSO counted
+    IF status[w] = "open" THEN bounded = bounded ANDALSO check_open
+    leaks = FALSE
+    IF bounded THEN
+        good = 0
+        FOR i = 1 TO WARM
+            good = good + RunRow(w, i)
+        NEXT i
+        h0 = SYS.HEAP()
+        FOR i = WARM + 1 TO WARM + BOUND_PASSES
+            good = good + RunRow(w, i)
+        NEXT i
+        h1 = SYS.HEAP()
+        FOR i = WARM + BOUND_PASSES + 1 TO WARM + 2 * BOUND_PASSES
+            good = good + RunRow(w, i)
+        NEXT i
+        h2 = SYS.HEAP()
+        leaks = h1 - h0 >= HEAP_LIMIT ANDALSO h2 - h1 >= HEAP_LIMIT
+        IF good <> WARM + 2 * BOUND_PASSES THEN leaks = TRUE
+        IF leaks THEN PRINT "  "; names[w]; " grew by "; h1 - h0; " and "; h2 - h1; ", values right in "; good; " passes"
+    ENDIF
+    Check(NOT leaks, names[w] + ": heap flat")
+NEXT w
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
