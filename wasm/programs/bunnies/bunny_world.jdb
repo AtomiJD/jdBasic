@@ -140,6 +140,9 @@ SUB FreePictures()
         GFX.FREEIMAGE(one{"img"})
     NEXT one
     carts = {}
+    IF gloom_img >= 0 THEN GFX.FREEIMAGE(gloom_img)
+    gloom_img = -1
+    gloom_sign$ = ""
     DIM cut = 0
     FOR EACH one IN greys
         FOR EACH cut IN MAP.VALUES(one{"cuts"})
@@ -1052,7 +1055,8 @@ SUB MakeOne(o)
     DIM a = NONE
     DIM mid_x = o{"x"} + (o{"w"} ?? 0) / 2
     DIM foot_y = o{"y"} + (o{"h"} ?? 0)
-    IF NOT BUNNY_RULES.HOLDS(p{"when"} ?? "") THEN EXITSUB
+    ' A light with a condition is kept: it burns while the condition holds.
+    IF (p{"type"} ?? "") <> "light" ANDALSO NOT BUNNY_RULES.HOLDS(p{"when"} ?? "") THEN EXITSUB
     SWITCH p{"type"} ?? ""
         CASE "person"
             IF NOT ISNONE(BUNNY_RULES.MEMBER(id$)) THEN EXITSUB
@@ -1114,7 +1118,7 @@ SUB MakeOne(o)
             a = NewActor(o{"name"}, "push", id$, "", mid_x, foot_y)
             a{"solid"} = TRUE
         CASE "light"
-            PUSH(lights, {"x": o{"x"}, "y": o{"y"}, "color": p{"color"} ?? "warm", "size": p{"size"} ?? 90, "flicker": p{"flicker"} ?? 0, "breathe": p{"breathe"} ?? 0, "night": p{"night"} ?? 0, "moths": p{"moths"} ?? 0, "mirror": p{"mirror"} ?? 0})
+            PUSH(lights, {"x": o{"x"}, "y": o{"y"}, "color": p{"color"} ?? "warm", "size": p{"size"} ?? 90, "flicker": p{"flicker"} ?? 0, "breathe": p{"breathe"} ?? 0, "night": p{"night"} ?? 0, "moths": p{"moths"} ?? 0, "mirror": p{"mirror"} ?? 0, "when": p{"when"} ?? ""})
         CASE "sound"
             PUSH(sounds, {"id": id$, "x": o{"x"}, "y": o{"y"}, "size": p{"size"} ?? 160})
     ENDSWITCH
@@ -2339,6 +2343,72 @@ SUB DrawMoths(l, cam_x, cam_y)
     DRAWCOLOR 255, 255, 255, 255
 ENDSUB
 
+' ---- the dark of a map ----
+
+' A map whose entry in data_world.json has "gloom" lies in the dark until its
+' condition "until" holds: {"color": [r, g, b], "alpha": 0-255, "until": ...}.
+' The dark is one picture of the whole map with a hole at every light that
+' burns. Which lights burn is asked a few times a second, and the picture is
+' drawn again only when the answer changes.
+DIM gloom_img = -1
+DIM gloom_asked = -1000
+DIM gloom_sign$ = ""
+
+EXPORT FUNC INGLOOM() AS BOOLEAN
+    IF NOT MAP.EXISTS(here, "gloom") THEN RETURN FALSE
+    DIM till$ = here{"gloom"}{"until"} ?? ""
+    RETURN till$ = "" ORELSE NOT BUNNY_RULES.HOLDS(till$)
+ENDFUNC
+
+FUNC Burns(l) AS BOOLEAN
+    RETURN l{"when"} = "" ORELSE BUNNY_RULES.HOLDS(l{"when"})
+ENDFUNC
+
+' The dark with its holes, from the rim of every light inwards: a ring that is
+' drawn later is brighter and lies over the darker rings of the lights beside it.
+SUB MakeGloom(burning)
+    DIM g = here{"gloom"}
+    DIM c = g{"color"}
+    DIM fine = g{"fine"} ?? 2
+    DIM rings_n = g{"rings"} ?? 24
+    DIM wide = INT(cols_n * TILE / fine)
+    DIM high = INT(rows_n * TILE / fine)
+    DIM l = NONE
+    DIM k = 0
+    IF gloom_img < 0 THEN gloom_img = GFX.NEWTARGET(wide, high, TRUE)
+    GFX.TARGET gloom_img, TRUE
+    GFX.BLEND "NONE"
+    DRAWCOLOR c[0], c[1], c[2], g{"alpha"}
+    RECT 0, 0, wide, high, TRUE
+    FOR k = rings_n TO 1 STEP -1
+        DRAWCOLOR c[0], c[1], c[2], INT(g{"alpha"} * ((k - 1) / rings_n) ^ 1.5)
+        FOR EACH l IN burning
+            DIM reach = l{"size"} * 0.8 * k / rings_n / fine
+            ELLIPSE l{"x"} / fine, l{"y"} / fine, reach, reach, TRUE
+        NEXT l
+    NEXT k
+    DRAWCOLOR 255, 255, 255, 255
+    GFX.TARGET BUNNY_CORE.VIEWIMAGE()
+ENDSUB
+
+SUB DrawGloom(cam_x, cam_y)
+    IF NOT INGLOOM() THEN EXITSUB
+    IF gloom_img < 0 ORELSE BUNNY_CORE.NOW_MS - gloom_asked > 200 THEN AskGloom
+    DIM wide = cols_n * TILE
+    DIM high = rows_n * TILE
+    GFX.DRAWQUAD(gloom_img, [-cam_x, wide - cam_x, wide - cam_x, -cam_x], [-cam_y, -cam_y, high - cam_y, high - cam_y], 255, "BLEND", 1)
+ENDSUB
+
+SUB AskGloom()
+    gloom_asked = BUNNY_CORE.NOW_MS
+    DIM burning = FILTER(LAMBDA l -> l{"night"} = 0 ANDALSO Burns(l), lights)
+    DIM sign$ = map_name$ + " " + JOIN(SELECT(LAMBDA l -> STR$(l{"x"}) + "," + STR$(l{"y"}), burning), " ")
+    IF sign$ <> gloom_sign$ THEN
+        MakeGloom(burning)
+        gloom_sign$ = sign$
+    ENDIF
+ENDSUB
+
 SUB DrawLight(cam_x, cam_y)
     DIM sky = SKYNOW()
     DIM l = NONE
@@ -2346,8 +2416,9 @@ SUB DrawLight(cam_x, cam_y)
     IF sky[3] > 0 THEN BUNNY_CORE.GLASS(0, 0, VIEW_W, VIEW_H, INT(TAKE(3, sky)), sky[3])
     DrawRays(cam_x, cam_y)
     BUNNY_WEATHER.DRAWWEATHER(cam_x, cam_y)
+    DrawGloom(cam_x, cam_y)
     FOR EACH l IN near_lights
-        IF night ORELSE l{"night"} = 0 THEN
+        IF (night ORELSE l{"night"} = 0) ANDALSO Burns(l) THEN
             DIM strength = IIF(night, 150, 60)
             IF l{"flicker"} = 1 THEN strength = strength * (0.88 + 0.12 * SIN(BUNNY_CORE.NOW_MS / 90 + l{"x"}) * SIN(BUNNY_CORE.NOW_MS / 37))
             IF l{"breathe"} = 1 THEN strength = strength * (0.78 + 0.22 * SIN(BUNNY_CORE.NOW_MS / 1100 + l{"x"} * 0.7))
@@ -2363,7 +2434,7 @@ SUB DrawLight(cam_x, cam_y)
     FOR EACH cap IN caps
         IF cap{"id"} = "glowcap" ANDALSO cap{"clip"} = "on" ANDALSO InView(cap{"x"}, cap{"y"}) THEN GLOW("glow", cap{"x"} - cam_x, cap{"y"} - 12 - cam_y, 170, 190 * CLAMP(((cap{"lit"} ?? 0) - BUNNY_CORE.NOW_MS) / 700, 0, 1))
     NEXT cap
-    IF (spot_info{"lamp"} ?? FALSE) ORELSE ((here{"dark"} ?? FALSE) ANDALSO BUNNY_RULES.AMOUNT(W{"lamp"}{"carried"}) > 0) THEN GLOW(W{"lamp"}{"color"}, PLAYER{"x"} - cam_x, PLAYER{"y"} - 14 - cam_y, W{"lamp"}{"size"} * 1.6, W{"lamp"}{"strength"})
+    IF (spot_info{"lamp"} ?? FALSE) ORELSE INGLOOM() ORELSE ((here{"dark"} ?? FALSE) ANDALSO BUNNY_RULES.AMOUNT(W{"lamp"}{"carried"}) > 0) THEN GLOW(W{"lamp"}{"color"}, PLAYER{"x"} - cam_x, PLAYER{"y"} - 14 - cam_y, W{"lamp"}{"size"} * 1.6, W{"lamp"}{"strength"})
 ENDSUB
 
 SUB HearPlaces()
