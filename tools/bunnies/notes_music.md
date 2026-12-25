@@ -235,6 +235,27 @@ that tap on masts). Sounds: `tide_bell gull bubbles hug fib_whistle splash_boat
 hull wave_in crab_click net_throw cage_open beer stamp_paper`. Kraki's voice
 bubbles upwards; the other persons of the bay have voices made from their names.
 
+## The Audit Vaults
+
+Written in `gen_songs_vault.jdb`. The song is not in `early`: it is read when it
+is first asked for.
+
+| Id | Key | Tempo | Length | Form (numbers are patterns) |
+|---|---|---|---|---|
+| vault | F dorian | 96 | 70 s | tune 0 1, deeper 2, tune varied 3, Moehrchen counts 4, link 5, carts 6 7 6 8, tune below 9 1, ledgers 10, turn 11 |
+
+### Motifs and touches
+
+| Piece | Touch |
+|---|---|
+| vault | tune c5 ab4 bb4 c5 f5 d5; Moehrchen on the wooden bars c6 c6 c6 b5 c6 f6 ab6 |
+| vault | the beads of an abacus tick on track 0 in place of drums; a second row of beads with a pitch is on track 7 |
+| vault | the harp plucks the chords after the beat and the dark strings break them, so the grey form has no rest of its own |
+| vault | carts: the bass runs in eighths over B flat, the harp moves onto the beat, the strings play every eighth |
+| vault | tune below: the plucked voice has the tune an octave lower and the mandolin answers above it |
+| vault | ledgers: D half diminished, a held bass, every second bead; the tune breaks off and Moehrchen counts without the leap at the end |
+| vault | turn: the mandolin climbs c5 d5 eb5 d5 into the first note of the tune, the beads fill the last beat |
+
 ## Plan, section 6: Music
 
 | # | Asked for | State |

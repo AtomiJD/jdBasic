@@ -11,7 +11,7 @@ IMPORT BUNNY_SOUND
 CONST FOLDER = "wasm/programs/bunnies/"
 DIM passed AS INTEGER = 0
 DIM failed AS INTEGER = 0
-DIM long_songs AS ARRAY = ["title", "vale_day", "vale_night", "rooms", "battle", "king", "wood", "wood_library", "wood_fight", "owl", "bay", "bay_tavern", "bay_fight", "toni"]
+DIM long_songs AS ARRAY = ["title", "vale_day", "vale_night", "rooms", "battle", "king", "wood", "wood_library", "wood_fight", "owl", "bay", "bay_tavern", "bay_fight", "toni", "vault"]
 DIM short_songs AS ARRAY = ["j_level", "j_find", "j_rest", "j_down", "j_win", "j_wood_saved", "j_choir", "j_choir_bass", "j_bay_saved", "j_licence"]
 DIM parts AS ARRAY = DROP(1, OS.ARGS())
 DIM id$ AS STRING = ""
