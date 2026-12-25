@@ -1,7 +1,7 @@
 ' Plays Three Bunnies from the title to the end of chapter 2 without a player,
 ' and chapter 3 from the state in which chapter 2 ends.
 ' It goes only where a way on foot leads, so it checks the maps too.
-'   jdBasic tools/bunnies/test_story.jdb [folder with own files] [folder for pictures | -] [vale | wood | bay]
+'   jdBasic tools/bunnies/test_story.jdb [folder with own files] [folder for pictures | -] [vale | wood | bay | baysave]
 ' The last word plays only one chapter, so both can run at the same time, each
 ' with a folder of its own.
 OPTION "EXPLICIT"
@@ -150,7 +150,8 @@ SUB StepOn(name$)
     IF NOT StandAt(name$, 34) THEN EXITSUB
     DIM a = BUNNY_WORLD.ACTOR(name$) ?? BUNNY_WORLD.MAPOBJECT(name$)
     Frames(3)
-    BUNNY_WORLD.PUTPARTY(a{"x"} + (a{"w"} ?? 0) / 2, a{"y"} + (a{"h"} ?? 0) / 2, BUNNY_WORLD.PLAYER{"face"})
+    ' A cap that is close enough has thrown the party already.
+    IF NOT BUNNY_WORLD.HOPPING() THEN BUNNY_WORLD.PUTPARTY(a{"x"} + (a{"w"} ?? 0) / 2, a{"y"} + (a{"h"} ?? 0) / 2, BUNNY_WORLD.PLAYER{"face"})
     DIM j = 0
     IF (a{"props"}{"type"} ?? "") = "door" THEN BUNNY_GAME.USEDOOR(a)
     Frames(3)
@@ -361,6 +362,9 @@ ENDSUB
 SUB PlayBay()
     DIM did = FALSE
     DIM n = 0
+    ' Who stands north of the brook hops back over it first.
+    DIM post = BUNNY_WORLD.MAPOBJECT("way_bay")
+    IF WayTo(post{"x"}, post{"y"})[2] > 34 THEN StepOn("cap_brook_n")
     Visit("way_bay")
     Check("the signpost tells the way to the bay", Holds("flag.read_way_bay"))
     Through("door_bay")
@@ -421,6 +425,12 @@ SUB PlayBay()
         Frames(3)
     NEXT n
     Check("three buoys rounded", Holds("flag.buoys>=3 & step.bay=licence"))
+    ' A game saved in the boat comes back in the boat, on the water.
+    DIM at_sea = [BUNNY_WORLD.PLAYER{"x"}, BUNNY_WORLD.PLAYER{"y"}]
+    BUNNY_MENU.SAVEGAME(3)
+    BUNNY_GAME.BEGINSAVED(BUNNY_MENU.SAVED(3))
+    Frames(3)
+    Check("a game saved while sailing is loaded sailing at the same place", BUNNY_WORLD.SAILING() ANDALSO ABS(BUNNY_WORLD.PLAYER{"x"} - at_sea[0]) < 2 ANDALSO ABS(BUNNY_WORLD.PLAYER{"y"} - at_sea[1]) < 2 ANDALSO NOT BUNNY_WORLD.BLOCKEDAT(at_sea[0], at_sea[1]) ANDALSO Holds("tide.high"))
     Shot("bay_boat")
     Pier("pier_nest")
     Visit("nest")
@@ -516,6 +526,15 @@ IF only$ = "wood" THEN
 ENDIF
 IF only$ = "bay" THEN
     AsAfterWood
+    PlayBay
+    THROW "done"
+ENDIF
+' From a game saved at the end of chapter 2: the second place of the own folder.
+IF only$ = "baysave" THEN
+    BUNNY_WORLD.FROZEN = FALSE
+    BUNNY_GAME.BEGINSAVED(BUNNY_MENU.SAVED(2))
+    Frames(5)
+    Check("the saved game stands in the wood after its end", Holds("flag.wood_saved & map=map_wood"))
     PlayBay
     THROW "done"
 ENDIF
