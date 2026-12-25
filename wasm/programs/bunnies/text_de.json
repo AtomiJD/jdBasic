@@ -391,4 +391,10 @@
 "door.wood_shut":"Zwischen den Runensteinen hängt grauer Nebel. Er lässt niemanden durch, solange das Möhrental grau ist.",
 "sign.to_wood":"*Flüsterwald:* rechts am Kaufladen vorbei, die Treppe hinauf, dann links zu den Runensteinen. Jemand hat »lieber nicht« durchgestrichen.",
 "sign.runes":"*Flüsterwald:* zwischen den Runensteinen hindurch. Kichern ist normal.",
-"fight.muddle":"Das Geflüster vertauscht die Wörter! Trau den *Symbolen*."}
+"fight.muddle":"Das Geflüster vertauscht die Wörter! Trau den *Symbolen*.",
+"boat.away":"Kein Boot an diesem Steg. Es liegt dort, wo ihr es gelassen habt.",
+"boat.dry":"Das Boot liegt auf dem Trockenen. Ohne Wasser ist es nur eine sehr unbequeme Bank.",
+"tide.bell.rise":"Die Glocke schlägt. Weit draußen antwortet das Meer, und dann kommt es.",
+"tide.bell.fall":"Die Glocke schlägt. Das Wasser zieht sich zurück wie ein Tischtuch.",
+"tide.caught":"Platsch. Drei nasse Hasen sitzen auf dem Kai. Keine von ihnen war das.",
+"place.bay":"Muschelbucht"}

@@ -633,6 +633,17 @@ EXPORT SUB USENEAR(near)
             TALK(IIF(MAP.EXISTS(p, "talk"), p{"talk"}, near{"name"}), p{"id"} ?? "")
         CASE "bell"
             TALK(p{"talk"} ?? "tide_bell", "")
+        CASE "pier"
+            IF BUNNY_WORLD.SAILING() THEN
+                BUNNY_SOUND.SFX("splash_boat", 0.5, 1)
+                BUNNY_WORLD.LAND(near{"name"})
+            ELSEIF BUNNY_WORLD.BOATAT$() <> near{"name"} THEN
+                RUNSTEPS(["tell boat.away"], "")
+            ELSEIF BUNNY_WORLD.BOARD(near{"name"}) THEN
+                BUNNY_SOUND.SFX("splash_boat", 0.5, 1)
+            ELSE
+                RUNSTEPS(["tell boat.dry"], "")
+            ENDIF
         CASE "sign"
             IF MAP.EXISTS(BUNNY_RULES.D{"talk"}, near{"name"}) THEN
                 TALK(near{"name"}, "")

@@ -104,6 +104,9 @@
 "way_square":[
  {"when":"flag.vale_saved","do":["sound page","tell sign.to_wood","flag read_way"]},
  {"do":["sound page","tell sign.square"]}],
+"tide_bell":[
+ {"when":"tide.low","do":["sound tide_bell","tell tide.bell.rise","fade out","tide high","wait 300","fade in"]},
+ {"do":["sound tide_bell","tell tide.bell.fall","fade out","tide low","wait 300","fade in"]}],
 "way_west":[
  {"when":"flag.vale_saved","do":["sound page","tell sign.to_wood","flag read_way"]},
  {"do":["sound page","tell sign.square"]}],

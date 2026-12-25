@@ -391,4 +391,10 @@
 "door.wood_shut":"Grey mist hangs between the rune stones. It lets nobody through while Carrot Vale is grey.",
 "sign.to_wood":"*Whisper Wood:* past the shop on its right, up the stairs, then left to the rune stones. Somebody has crossed out \"better not\".",
 "sign.runes":"*Whisper Wood:* between the rune stones. Giggling is normal.",
-"fight.muddle":"The whispers swap the words! Trust the *icons*."}
+"fight.muddle":"The whispers swap the words! Trust the *icons*.",
+"boat.away":"No boat at this pier. It lies where you left it.",
+"boat.dry":"The boat lies high and dry. Without water it is just a very uncomfortable bench.",
+"tide.bell.rise":"The bell rings. Far out the sea answers, and then it comes.",
+"tide.bell.fall":"The bell rings. The water pulls back like a tablecloth.",
+"tide.caught":"Splash. Three wet bunnies sit on the quay. None of them did it.",
+"place.bay":"Shell Bay"}

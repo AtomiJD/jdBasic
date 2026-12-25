@@ -15,6 +15,7 @@
  "marks":[["out_vale","place.vale","chapter2"],["door_post","place.post","hasi_letter"],["door_unke","place.unke","met_unke"],["door_shop","place.night_shop","met_badger"],["door_library","place.library","saw_owl_tree"],["quabbel","place.frogs","met_quabbel"]],
  "sky":false,"hour":23,"climate":"wood","rays":{"color":"moon","from":0,"to":24,"count":4,"strength":20},"grey":"set_wood_grey.png","song":"wood","weather":["spores","leaves"],"ambient":[["wind",0.2,"all"],["whisper",0.25,"all"]],"steps":"step_grass","fight":"map_fight_wood","text":"place.wood"},
 "map_hollow":{"shelves":[{"shop":"badger","spots":"goods","count":8}],"sky":false,"hour":23,"song":"rooms","weather":["motes"],"ambient":[],"steps":"step_wood","fight":"map_fight_owl","text":"place.hollow"},
+"map_bay_sample":{"sky":true,"song":"vale","weather":[],"ambient":[],"steps":"step_grass","fight":"map_fight_vale","text":"place.bay"},
 "map_wood_sample":{"tracks":{"list":[0,1,2,3,4,5,6],"until":"flag.frogs_sing"},"sky":false,"hour":23,"climate":"wood","rays":{"color":"moon","from":0,"to":24,"count":4,"strength":20},"grey":"set_wood_grey.png","song":"wood","weather":["spores","leaves"],"ambient":[["wind",0.2,"all"],["whisper",0.25,"all"]],"steps":"step_grass","fight":"map_fight_vale","text":"place.wood"},
 "map_rooms":{"shelves":[{"shop":"keeper","spots":"slot","count":8}],"sky":false,"song":"rooms","weather":["motes"],"ambient":[],"steps":"step_wood","fight":"map_fight_cellar","text":"place.rooms"}},
 "places":{
@@ -42,7 +43,7 @@
 "clouds":{"when":"day","carry":0.4,"shadows":5,"vx":9}},
 "caps":{"touch":14,"near":30,"glow_ms":5200,"hop_ms":620,"high":46,"wave":2.2,"wave_ms":3400},
 "quiet":{"wakes":96,"calls":150,"yawn_ms":700,"hushed_by":"felt_slippers","callers":["owlet"]},
-"walk":{"speed":88,"run":148,"foe_speed":46,"foe_chase":84,"see":84,"notice":46,"follow":18},
+"walk":{"speed":88,"run":148,"sail":104,"foe_speed":46,"foe_chase":84,"see":84,"notice":46,"follow":18},
 "triggers":[
 {"map":"map_wood","when":"!flag.chapter2","scene":"wood_in"},
 {"map":"map_wood","area":"area_fork","when":"!flag.saw_fork","scene":"fork"},
