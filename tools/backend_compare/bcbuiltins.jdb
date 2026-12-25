@@ -1,0 +1,58 @@
+' bcbuiltins.jdb - family builtins: the element-wise and the reducing
+' builtins over value forms. builtins.json names each call and the kinds it
+' is documented for; a case is one call on one form.
+
+EXPORT MODULE BCBUILTINS
+OPTION "EXPLICIT"
+IMPORT BCFORMS
+
+DIM table AS VARIANT
+DIM row_fn AS ARRAY = []
+DIM row_sem AS ARRAY = []
+DIM total_cases AS INTEGER = 0
+
+EXPORT SUB READ_TABLES(folder$)
+    table = JSON.PARSE(TXTREADER$(folder$ + "/builtins.json"))
+    DIM i AS INTEGER
+    DIM k AS INTEGER
+    FOR i = 0 TO LEN(table{"builtins"}) - 1
+        DIM sems AS ARRAY = BCFORMS.SEMS_OF(table{"builtins"}[i]{"sems"})
+        FOR k = 0 TO LEN(sems) - 1
+            row_fn = APPEND(row_fn, i)
+            row_sem = APPEND(row_sem, sems[k])
+        NEXT k
+    NEXT i
+    total_cases = LEN(row_fn) * BCFORMS.CARRIER_COUNT()
+ENDSUB
+
+EXPORT FUNC TOTAL() AS INTEGER
+    RETURN total_cases
+ENDFUNC
+
+EXPORT FUNC CASE_AT(index AS INTEGER, seed AS INTEGER) AS MAP
+    DIM nc AS INTEGER = BCFORMS.CARRIER_COUNT()
+    DIM r AS INTEGER = index \ nc
+    DIM car AS INTEGER = index MOD nc
+    DIM fn AS VARIANT = table{"builtins"}[row_fn[r]]
+    DIM fname$ AS STRING = fn{"name"}
+    DIM fclass$ AS STRING = fn{"class"}
+    DIM shape$ AS STRING = fn{"expr"}
+    DIM sem$ AS STRING = row_sem[r]
+    DIM id$ AS STRING = BCFORMS.CASE_ID$("B", index)
+    DIM c AS MAP = BCFORMS.NEW_CASE(id$, "builtins", fname$, fclass$)
+    DIM pick AS INTEGER = BCFORMS.DRAW(seed, 2, index, 1, 0, BCFORMS.VALUE_COUNT(sem$) - 1)
+    DIM arg AS MAP = BCFORMS.OPERAND(sem$, car, pick, "opx")
+    DIM expr$ AS STRING = REPLACE$(shape$, "{X}", arg{"expr"})
+    DIM body AS ARRAY = arg{"setup"}
+    body = APPEND(body, BCFORMS.PRINT_LINE$(id$, expr$))
+    c{"sems"} = [sem$]
+    c{"carriers"} = [arg{"carrier"}]
+    c{"expr"} = expr$
+    c{"body"} = body
+    RETURN c
+ENDFUNC
+
+' The case number each row starts at; a row is one builtin on one kind.
+EXPORT FUNC ROW_STARTS() AS ARRAY
+    RETURN IOTA(LEN(row_fn), 0) * BCFORMS.CARRIER_COUNT()
+ENDFUNC

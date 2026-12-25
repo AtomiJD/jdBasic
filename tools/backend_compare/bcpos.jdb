@@ -1,0 +1,171 @@
+' bcpos.jdb - family positions: the places a value can sit in (expression,
+' local, global, parameter and RETURN of each declared kind, TYPE member,
+' array cell, map value, FOR EACH variable, module FUNC). positions.json
+' names each position and the probes applied to the value read back from it.
+
+EXPORT MODULE BCPOS
+OPTION "EXPLICIT"
+IMPORT BCFORMS
+
+DIM table AS VARIANT
+' One row per position, declared type and kind.
+DIM row_pos AS ARRAY = []
+DIM row_type AS ARRAY = []
+DIM row_sem AS ARRAY = []
+DIM row_first AS ARRAY = []
+DIM total_cases AS INTEGER = 0
+
+' The carriers a position is generated with for one declared type and one
+' kind, as indexes into the form table: the position's own list or every
+' carrier, without those a "skip" entry of the position rules out.
+FUNC CARRIERS_OF(pos AS VARIANT, tname$, sem$) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM names AS ARRAY = []
+    DIM i AS INTEGER
+    DIM k AS INTEGER
+    IF MAP.EXISTS(pos, "carriers") THEN
+        FOR i = 0 TO LEN(pos{"carriers"}) - 1
+            DIM listed$ AS STRING = pos{"carriers"}[i]
+            names = APPEND(names, listed$)
+        NEXT i
+    ELSE
+        FOR i = 0 TO BCFORMS.CARRIER_COUNT() - 1
+            names = APPEND(names, BCFORMS.CARRIER_NAME$(i))
+        NEXT i
+    ENDIF
+    FOR i = 0 TO LEN(names) - 1
+        DIM nm$ AS STRING = names[i]
+        DIM skipped AS BOOLEAN = FALSE
+        IF MAP.EXISTS(pos, "skip") THEN
+            FOR k = 0 TO LEN(pos{"skip"}) - 1
+                DIM rule AS VARIANT = pos{"skip"}[k]
+                IF rule{"type"} = tname$ ANDALSO INDEXOF(rule{"sems"}, sem$) >= 0 ANDALSO INDEXOF(rule{"carriers"}, nm$) >= 0 THEN skipped = TRUE
+            NEXT k
+        ENDIF
+        IF NOT skipped THEN out = APPEND(out, BCFORMS.CARRIER_INDEX(nm$))
+    NEXT i
+    RETURN out
+ENDFUNC
+
+' The kind whose probes a position applies: the element's for a loop over
+' the value itself, the value's own otherwise.
+FUNC PROBED$(pos AS VARIANT, sem$)
+    IF MAP.EXISTS(pos, "element") THEN RETURN table{"element"}{sem$}
+    RETURN sem$
+ENDFUNC
+
+EXPORT SUB READ_TABLES(folder$)
+    table = JSON.PARSE(TXTREADER$(folder$ + "/positions.json"))
+    DIM every AS ARRAY = BCFORMS.SEMS_OF(["ALL"])
+    DIM i AS INTEGER
+    DIM t AS INTEGER
+    DIM k AS INTEGER
+    FOR i = 0 TO LEN(table{"positions"}) - 1
+        DIM pos AS VARIANT = table{"positions"}[i]
+        DIM sems AS ARRAY = every
+        IF MAP.EXISTS(pos, "sems") THEN sems = BCFORMS.SEMS_OF(pos{"sems"})
+        FOR t = 0 TO LEN(pos{"types"}) - 1
+            DIM tname$ AS STRING = pos{"types"}[t]
+            FOR k = 0 TO LEN(sems) - 1
+                DIM sem$ AS STRING = sems[k]
+                IF tname$ = "DYNAMIC" ANDALSO INDEXOF(table{"dynamic_sems"}, sem$) < 0 THEN CONTINUEFOR
+                row_pos = APPEND(row_pos, i)
+                row_type = APPEND(row_type, tname$)
+                row_sem = APPEND(row_sem, sem$)
+                row_first = APPEND(row_first, total_cases)
+                total_cases = total_cases + LEN(CARRIERS_OF(pos, tname$, sem$)) * LEN(table{"probes"}{PROBED$(pos, sem$)})
+            NEXT k
+        NEXT t
+    NEXT i
+ENDSUB
+
+EXPORT FUNC TOTAL() AS INTEGER
+    RETURN total_cases
+ENDFUNC
+
+' The lines of the module the module position calls into.
+EXPORT FUNC MODULE_LINES() AS ARRAY
+    DIM out AS ARRAY = []
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(table{"module"}) - 1
+        DIM ln$ AS STRING = table{"module"}[i]
+        out = APPEND(out, ln$)
+    NEXT i
+    RETURN out
+ENDFUNC
+
+FUNC PROBE_CLASS$(probe$)
+    IF probe$ = "{S}" THEN RETURN "identity"
+    IF INSTR(probe$, "(") >= 0 THEN RETURN "builtin"
+    RETURN "operator"
+ENDFUNC
+
+EXPORT FUNC CASE_AT(index AS INTEGER, seed AS INTEGER) AS MAP
+    DIM r AS INTEGER = LEN(row_first) - 1
+    DO WHILE row_first[r] > index
+        r = r - 1
+    LOOP
+    DIM within AS INTEGER = index - row_first[r]
+    DIM pos AS VARIANT = table{"positions"}[row_pos[r]]
+    DIM pname$ AS STRING = pos{"name"}
+    DIM tname$ AS STRING = row_type[r]
+    DIM sem$ AS STRING = row_sem[r]
+    DIM probes AS VARIANT = table{"probes"}{PROBED$(pos, sem$)}
+    DIM cars AS ARRAY = CARRIERS_OF(pos, tname$, sem$)
+    DIM car AS INTEGER = cars[within \ LEN(probes)]
+    DIM probe$ AS STRING = probes[within MOD LEN(probes)]
+    DIM id$ AS STRING = BCFORMS.CASE_ID$("P", index)
+    DIM c AS MAP = BCFORMS.NEW_CASE(id$, "positions", pname$, tname$)
+    DIM pick AS INTEGER = BCFORMS.DRAW(seed, 3, index, 1, 0, BCFORMS.VALUE_COUNT(sem$) - 1)
+    DIM arg AS MAP = BCFORMS.OPERAND(sem$, car, pick, "opx")
+    DIM decl$ AS STRING = tname$
+    IF tname$ = "own" THEN decl$ = BCFORMS.DECL$(sem$)
+    DIM slot$ AS STRING = pos{"slot"}
+    slot$ = PLACED$(slot$, id$, decl$, arg)
+    DIM shown$ AS STRING = REPLACE$(probe$, "{S}", slot$)
+    DIM print$ AS STRING = BCFORMS.PRINT_LINE$(id$, shown$)
+    DIM setup_used AS BOOLEAN = FALSE
+    DIM top AS ARRAY = []
+    DIM body AS ARRAY = []
+    DIM i AS INTEGER
+    DIM k AS INTEGER
+    FOR i = 0 TO LEN(pos{"top"}) - 1
+        DIM tl$ AS STRING = pos{"top"}[i]
+        IF TRIM$(tl$) = "@SETUP" THEN
+            setup_used = TRUE
+            FOR k = 0 TO LEN(arg{"setup"}) - 1
+                DIM sl$ AS STRING = arg{"setup"}[k]
+                top = APPEND(top, "    " + sl$)
+            NEXT k
+        ELSE
+            top = APPEND(top, PLACED$(REPLACE$(tl$, "@PRINT", print$), id$, decl$, arg))
+        ENDIF
+    NEXT i
+    IF NOT setup_used THEN body = APPEND(body, arg{"setup"})
+    FOR i = 0 TO LEN(pos{"body"}) - 1
+        DIM bl$ AS STRING = pos{"body"}[i]
+        body = APPEND(body, PLACED$(REPLACE$(bl$, "@PRINT", print$), id$, decl$, arg))
+    NEXT i
+    c{"sems"} = [sem$]
+    c{"carriers"} = [arg{"carrier"}]
+    c{"expr"} = shown$
+    c{"probeclass"} = PROBE_CLASS$(probe$)
+    c{"top"} = top
+    c{"body"} = body
+    c{"import"} = MAP.EXISTS(pos, "import")
+    RETURN c
+ENDFUNC
+
+FUNC PLACED$(shape$, id$, decl$, arg AS MAP)
+    DIM s$ AS STRING = REPLACE$(shape$, "{ID}", id$)
+    s$ = REPLACE$(s$, "{T}", decl$)
+    s$ = REPLACE$(s$, "{X}", arg{"expr"})
+    s$ = REPLACE$(s$, "{V}", arg{"lit"})
+    RETURN s$
+ENDFUNC
+
+' The case number each row starts at; a row is one position with one
+' declared type and one kind of value.
+EXPORT FUNC ROW_STARTS() AS ARRAY
+    RETURN row_first
+ENDFUNC

@@ -1,0 +1,1074 @@
+' compare.jdb - runs generated programs interpreted and compiled (-c) and
+' reports where the two backends answer differently.
+'
+'   jdBasic tools/backend_compare/compare.jdb <seed> <size> [options]
+'
+'   seed            whole number; the same seed gives the same programs
+'   size            number of expressions over all families, 0 for every one
+'   --jdb path      the jdBasic to test (default build_test, then build)
+'   --out dir       where programs, logs and the result go
+'                   (default tmp/backend_compare/s<seed>_n<size>)
+'   --families a,b  of ops, builtins, positions (default all three)
+'   --modes a,b     of off, rc, poison (default off). rc compiles with
+'                   JDB_TEXT_RC=1, poison runs those programs under
+'                   JDB_RC_POISON=1 as well
+'   --chunk n           expressions per generated program (default 200)
+'   --timeout s     seconds one program may run (default 60)
+'   --only id,id    generate just these cases (ids as the result names them)
+'   --names a,b     of the chosen cases, keep those of these operators, builtins
+'                   or positions (with size 0: every case of them)
+'   --compile-timeout s   seconds one compile may take (default 10)
+'
+' Each expression is one SUB that prints `id|value|~`, or `id|ERR|message`
+' when it raises. A compiled program that dies or prints no end marker is
+' cut down to the expressions that kill it. The result is result.md in the
+' output directory, with every divergence in findings.tsv beside it.
+' Exit code 0 when the run completed, 2 on a usage or setup error.
+
+OPTION "EXPLICIT"
+IMPORT BCFORMS, BCOPS, BCBUILTINS, BCPOS
+
+IF NOT OS.FEATURE("INTERPRETER") THEN
+    PRINT "compare.jdb runs interpreted only"
+    END 2
+ENDIF
+
+DIM nl$ AS STRING = CHR$(10)
+DIM tab$ AS STRING = CHR$(9)
+
+' ---- arguments ---------------------------------------------------------
+
+DIM cli AS ARRAY = OS.ARGS()
+DIM seed AS INTEGER = 1
+DIM size AS INTEGER = 300
+DIM jdb$ AS STRING = ""
+DIM out_dir$ AS STRING = ""
+DIM families AS ARRAY = ["ops", "builtins", "positions"]
+DIM modes AS ARRAY = ["off"]
+DIM per_program AS INTEGER = 200
+DIM run_timeout AS INTEGER = 60
+DIM compile_timeout AS INTEGER = 10
+DIM only AS ARRAY = []
+DIM names AS ARRAY = []
+DIM positional AS INTEGER = 0
+DIM ai AS INTEGER = 1
+DO WHILE ai < LEN(cli)
+    DIM arg$ AS STRING = cli[ai]
+    DIM nxt$ AS STRING = ""
+    IF ai + 1 < LEN(cli) THEN nxt$ = cli[ai + 1]
+    IF arg$ = "--jdb" THEN
+        jdb$ = nxt$
+        ai = ai + 1
+    ELSEIF arg$ = "--out" THEN
+        out_dir$ = nxt$
+        ai = ai + 1
+    ELSEIF arg$ = "--families" THEN
+        families = SPLIT(nxt$, ",")
+        ai = ai + 1
+    ELSEIF arg$ = "--modes" THEN
+        modes = SPLIT(nxt$, ",")
+        ai = ai + 1
+    ELSEIF arg$ = "--chunk" THEN
+        per_program = VAL(nxt$)
+        IF per_program < 1 THEN per_program = 1
+        ai = ai + 1
+    ELSEIF arg$ = "--timeout" THEN
+        run_timeout = VAL(nxt$)
+        ai = ai + 1
+    ELSEIF arg$ = "--compile-timeout" THEN
+        compile_timeout = VAL(nxt$)
+        ai = ai + 1
+    ELSEIF arg$ = "--names" THEN
+        names = SPLIT(nxt$, ",")
+        ai = ai + 1
+    ELSEIF arg$ = "--only" THEN
+        only = SPLIT(nxt$, ",")
+        ai = ai + 1
+    ELSEIF positional = 0 THEN
+        seed = VAL(arg$)
+        positional = 1
+    ELSEIF positional = 1 THEN
+        size = VAL(arg$)
+        positional = 2
+    ELSE
+        PRINT "unknown argument: "; arg$
+        END 2
+    ENDIF
+    ai = ai + 1
+LOOP
+IF positional < 2 ANDALSO LEN(only) = 0 THEN
+    PRINT "usage: jdBasic tools/backend_compare/compare.jdb <seed> <size> [--jdb path] [--out dir]"
+    PRINT "       [--families ops,builtins,positions] [--modes off,rc,poison] [--chunk n] [--timeout s]"
+    PRINT "       [--compile-timeout s] [--names a,b] [--only id,id]"
+    END 2
+ENDIF
+IF jdb$ = "" THEN
+    jdb$ = "build_test/jdBasic.exe"
+    IF NOT FILE.EXISTS(jdb$) THEN jdb$ = "build/jdBasic.exe"
+    IF NOT FILE.EXISTS(jdb$) THEN jdb$ = "build/jdbasic"
+ENDIF
+IF NOT FILE.EXISTS(jdb$) THEN
+    PRINT "no jdBasic at "; jdb$; " - name one with --jdb"
+    END 2
+ENDIF
+jdb$ = PATH.ABS$(jdb$)
+IF out_dir$ = "" THEN out_dir$ = "tmp/backend_compare/s" + STR$(seed) + "_n" + STR$(size)
+out_dir$ = REPLACE$(PATH.ABS$(out_dir$), "\", "/")
+DIM tool_dir$ AS STRING = REPLACE$(PATH.DIRNAME$(PATH.ABS$(cli[0])), "\", "/")
+
+SUB MAKE_DIRS(path$)
+    DIM parts AS ARRAY = SPLIT(path$, "/")
+    DIM at$ AS STRING = parts[0]
+    DIM i AS INTEGER
+    FOR i = 1 TO LEN(parts) - 1
+        at$ = at$ + "/" + parts[i]
+        IF NOT FILE.EXISTS(at$) THEN MKDIR at$
+    NEXT i
+ENDSUB
+
+MAKE_DIRS(out_dir$ + "/prog")
+
+BCFORMS.READ_TABLES(tool_dir$)
+BCOPS.READ_TABLES(tool_dir$)
+BCBUILTINS.READ_TABLES(tool_dir$)
+BCPOS.READ_TABLES(tool_dir$)
+DIM known AS VARIANT = JSON.PARSE(TXTREADER$(tool_dir$ + "/known.json"))
+
+' The module of the module position lies beside the generated programs.
+TXTWRITER out_dir$ + "/prog/bcmod.jdb", JOIN(BCPOS.MODULE_LINES(), nl$) + nl$
+
+' ---- choosing the cases ------------------------------------------------
+
+FUNC FAMILY_NO(family$) AS INTEGER
+    IF family$ = "ops" THEN RETURN 1
+    IF family$ = "builtins" THEN RETURN 2
+    RETURN 3
+ENDFUNC
+
+FUNC FAMILY_TOTAL(family$) AS INTEGER
+    IF family$ = "ops" THEN RETURN BCOPS.TOTAL()
+    IF family$ = "builtins" THEN RETURN BCBUILTINS.TOTAL()
+    RETURN BCPOS.TOTAL()
+ENDFUNC
+
+FUNC FAMILY_ROWS(family$) AS ARRAY
+    IF family$ = "ops" THEN RETURN BCOPS.ROW_STARTS()
+    IF family$ = "builtins" THEN RETURN BCBUILTINS.ROW_STARTS()
+    RETURN BCPOS.ROW_STARTS()
+ENDFUNC
+
+FUNC FAMILY_CASE(family$, index AS INTEGER) AS MAP
+    IF family$ = "ops" THEN RETURN BCOPS.CASE_AT(index, seed)
+    IF family$ = "builtins" THEN RETURN BCBUILTINS.CASE_AT(index, seed)
+    RETURN BCPOS.CASE_AT(index, seed)
+ENDFUNC
+
+' `want` case numbers of a family, spread evenly over its rows (a row is one
+' operation on one kind of value): every row gives its first seeded pick
+' before any row gives a second one.
+FUNC CHOOSE(family$, want AS INTEGER) AS ARRAY
+    DIM total AS INTEGER = FAMILY_TOTAL(family$)
+    IF want <= 0 ORELSE want >= total THEN RETURN IOTA(total, 0)
+    DIM starts AS ARRAY = FAMILY_ROWS(family$)
+    DIM gen AS VARIANT = RNG.NEW(seed * 1000003 + FAMILY_NO(family$))
+    DIM orders AS MAP = {}
+    DIM longest AS INTEGER = 0
+    DIM r AS INTEGER
+    DIM i AS INTEGER
+    FOR r = 0 TO LEN(starts) - 1
+        DIM row_end AS INTEGER = total
+        IF r + 1 < LEN(starts) THEN row_end = starts[r + 1]
+        DIM n AS INTEGER = row_end - starts[r]
+        DIM order AS ARRAY = IOTA(n, starts[r])
+        FOR i = 0 TO n - 2
+            DIM j AS INTEGER = RNG.INT(gen, i, n - 1)
+            DIM held AS INTEGER = order[i]
+            order[i] = order[j]
+            order[j] = held
+        NEXT i
+        orders{STR$(r)} = order
+        IF n > longest THEN longest = n
+    NEXT r
+    ' The rows in a seeded order, so a size below the number of rows still
+    ' reaches rows of every operation.
+    DIM nrows AS INTEGER = LEN(starts)
+    DIM row_order AS ARRAY = IOTA(nrows, 0)
+    FOR i = 0 TO nrows - 2
+        DIM swap_with AS INTEGER = RNG.INT(gen, i, nrows - 1)
+        DIM row_held AS INTEGER = row_order[i]
+        row_order[i] = row_order[swap_with]
+        row_order[swap_with] = row_held
+    NEXT i
+    RNG.FREE(gen)
+    DIM picked AS ARRAY = []
+    DIM pass AS INTEGER = 0
+    DIM ri AS INTEGER
+    DO WHILE LEN(picked) < want ANDALSO pass < longest
+        FOR ri = 0 TO nrows - 1
+            r = row_order[ri]
+            IF pass < LEN(orders{STR$(r)}) ANDALSO LEN(picked) < want THEN picked = APPEND(picked, orders{STR$(r)}[pass])
+        NEXT ri
+        pass = pass + 1
+    LOOP
+    RETURN SORT(picked)
+ENDFUNC
+
+' ---- writing and running one program -----------------------------------
+
+DIM run_no AS INTEGER = 0
+DIM programs_compiled AS INTEGER = 0
+DIM programs_run AS INTEGER = 0
+
+' The line each case of the program written last starts at.
+DIM case_first_line AS ARRAY = []
+
+FUNC PROGRAM_TEXT$(cases AS ARRAY)
+    DIM lines AS ARRAY = ["' Generated by tools/backend_compare/compare.jdb, seed " + STR$(seed) + "."]
+    lines = APPEND(lines, "OPTION " + CHR$(34) + "EXPLICIT" + CHR$(34))
+    DIM i AS INTEGER
+    DIM k AS INTEGER
+    DIM needs_module AS BOOLEAN = FALSE
+    case_first_line = []
+    FOR i = 0 TO LEN(cases) - 1
+        IF cases[i]{"import"} THEN needs_module = TRUE
+    NEXT i
+    IF needs_module THEN lines = APPEND(lines, "IMPORT BCMOD")
+    FOR i = 0 TO LEN(cases) - 1
+        DIM c AS MAP = cases[i]
+        DIM id$ AS STRING = c{"id"}
+        lines = APPEND(lines, "")
+        case_first_line = APPEND(case_first_line, LEN(lines) + 1)
+        FOR k = 0 TO LEN(c{"top"}) - 1
+            DIM tl$ AS STRING = c{"top"}[k]
+            lines = APPEND(lines, tl$)
+        NEXT k
+        lines = APPEND(lines, "SUB C_" + id$ + "()")
+        lines = APPEND(lines, "    TRY")
+        FOR k = 0 TO LEN(c{"body"}) - 1
+            DIM bl$ AS STRING = c{"body"}[k]
+            lines = APPEND(lines, "        " + bl$)
+        NEXT k
+        lines = APPEND(lines, "    CATCH")
+        lines = APPEND(lines, "        PRINT " + CHR$(34) + id$ + "|ERR|" + CHR$(34) + "; ERRMSG$")
+        lines = APPEND(lines, "    ENDTRY")
+        lines = APPEND(lines, "ENDSUB")
+    NEXT i
+    lines = APPEND(lines, "")
+    FOR i = 0 TO LEN(cases) - 1
+        DIM call_id$ AS STRING = cases[i]{"id"}
+        lines = APPEND(lines, "C_" + call_id$ + "()")
+    NEXT i
+    lines = APPEND(lines, "PRINT " + CHR$(34) + "END|~" + CHR$(34))
+    RETURN JOIN(lines, nl$) + nl$
+ENDFUNC
+
+' Starts a program, waits for it and answers its exit code and what it
+' wrote. A program still running after the time limit is ended; its code is
+' then the text "timeout".
+FUNC RUN_PROC(program$, args AS ARRAY, env AS MAP, log$, limit_s AS INTEGER) AS MAP
+    DIM opts AS MAP = {}
+    opts{"output"} = log$
+    opts{"hidden"} = TRUE
+    opts{"env"} = env
+    DIM pid AS VARIANT = OS.SPAWN(program$, args, opts)
+    DIM code AS VARIANT = OS.WAIT(pid, limit_s * 1000)
+    DIM answer AS MAP = {}
+    IF TYPEOF(code) = "NONE" THEN
+        DIM ended AS VARIANT = OS.KILL(pid)
+        code = OS.WAIT(pid, 5000)
+        answer{"code"} = "timeout"
+    ELSE
+        answer{"code"} = STR$(code)
+    ENDIF
+    answer{"text"} = ""
+    IF FILE.EXISTS(log$) THEN answer{"text"} = TXTREADER$(log$)
+    RETURN answer
+ENDFUNC
+
+' What a run printed, by case: values, error messages, whether the end
+' marker came, and the TEXTRC line of a program compiled with counts.
+FUNC PARSED(text$, cases AS ARRAY) AS MAP
+    DIM ids AS MAP = {}
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(cases) - 1
+        DIM cid$ AS STRING = cases[i]{"id"}
+        ids{cid$} = i
+    NEXT i
+    DIM vals AS MAP = {}
+    DIM errs AS MAP = {}
+    DIM other AS ARRAY = []
+    DIM ended AS BOOLEAN = FALSE
+    DIM textrc$ AS STRING = ""
+    DIM last AS INTEGER = -1
+    DIM raw AS ARRAY = SPLIT(REPLACE$(text$, CHR$(13), ""), nl$)
+    FOR i = 0 TO LEN(raw) - 1
+        DIM ln$ AS STRING = raw[i]
+        IF ln$ = "" THEN CONTINUEFOR
+        IF ln$ = "END|~" THEN
+            ended = TRUE
+            CONTINUEFOR
+        ENDIF
+        DIM bar AS INTEGER = INSTR(ln$, "|")
+        DIM id$ AS STRING = ""
+        IF bar > 0 THEN id$ = LEFT$(ln$, bar)
+        IF id$ = "" ORELSE NOT MAP.EXISTS(ids, id$) THEN
+            IF STARTSWITH(ln$, "TEXTRC ") THEN
+                textrc$ = ln$
+            ELSE
+                other = APPEND(other, ln$)
+            ENDIF
+            CONTINUEFOR
+        ENDIF
+        DIM seen AS INTEGER = ids{id$}
+        IF seen > last THEN last = seen
+        DIM mark AS INTEGER = INSTR(ln$, id$ + "|ERR|")
+        IF mark >= 0 THEN
+            errs{id$} = MID$(ln$, mark + LEN(id$) + 5)
+        ELSEIF ENDSWITH(ln$, "|~") THEN
+            DIM value$ AS STRING = MID$(ln$, bar + 1, LEN(ln$) - bar - 3)
+            IF MAP.EXISTS(vals, id$) THEN
+                DIM before$ AS STRING = vals{id$}
+                vals{id$} = before$ + " ; " + value$
+            ELSE
+                vals{id$} = value$
+            ENDIF
+        ENDIF
+    NEXT i
+    DIM out AS MAP = {}
+    out{"vals"} = vals
+    out{"errs"} = errs
+    out{"ended"} = ended
+    out{"textrc"} = textrc$
+    out{"other"} = other
+    out{"last"} = last
+    RETURN out
+ENDFUNC
+
+' Runs the cases as one program on one backend. backend$ is "interp" or
+' "native"; mode$ is off, rc (compiled with text counts) or poison (the
+' same, run with freed memory poisoned).
+FUNC BACKEND_RUN(cases AS ARRAY, backend$, mode$) AS MAP
+    run_no = run_no + 1
+    DIM base$ AS STRING = out_dir$ + "/prog/p" + LPAD$(STR$(run_no), 5, "0")
+    DIM src$ AS STRING = base$ + ".jdb"
+    TXTWRITER src$, PROGRAM_TEXT$(cases)
+    DIM env AS MAP = {}
+    DIM done AS MAP = {}
+    IF backend$ = "interp" THEN
+        done = RUN_PROC(jdb$, [src$], env, base$ + ".interp.txt", run_timeout)
+        programs_run = programs_run + 1
+    ELSE
+        DIM exe$ AS STRING = base$ + ".exe"
+        IF mode$ <> "off" THEN env{"JDB_TEXT_RC"} = "1"
+        DIM built AS MAP = RUN_PROC(jdb$, ["-c", "-o", exe$, src$], env, base$ + ".compile.txt", compile_timeout)
+        programs_compiled = programs_compiled + 1
+        IF built{"code"} = "timeout" ORELSE NOT FILE.EXISTS(exe$) THEN
+            DIM refused AS MAP = PARSED("", cases)
+            refused{"refused"} = TRUE
+            refused{"log"} = built{"text"}
+            IF built{"code"} = "timeout" THEN refused{"log"} = "the compiler was still running after " + STR$(compile_timeout) + " s and was ended"
+            refused{"code"} = built{"code"}
+            refused{"src"} = src$
+            RETURN refused
+        ENDIF
+        DIM run_env AS MAP = {}
+        run_env{"JDB_RC_STATS"} = "1"
+        IF mode$ = "poison" THEN run_env{"JDB_RC_POISON"} = "1"
+        DIM run_path$ AS STRING = exe$
+        IF OS.GETOS$() = "WINDOWS" THEN run_path$ = REPLACE$(exe$, "/", "\")
+        done = RUN_PROC(run_path$, [], run_env, base$ + ".native.txt", run_timeout)
+        programs_run = programs_run + 1
+    ENDIF
+    DIM out AS MAP = PARSED(done{"text"}, cases)
+    out{"refused"} = FALSE
+    out{"log"} = ""
+    out{"code"} = done{"code"}
+    out{"src"} = src$
+    RETURN out
+ENDFUNC
+
+' The first line of a compiler log that names an error.
+FUNC FIRST_ERROR$(log$)
+    DIM raw AS ARRAY = SPLIT(REPLACE$(log$, CHR$(13), ""), nl$)
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(raw) - 1
+        DIM ln$ AS STRING = raw[i]
+        IF INSTR(LCASE$(ln$), "error") >= 0 THEN RETURN TRIM$(ln$)
+    NEXT i
+    FOR i = LEN(raw) - 1 TO 0 STEP -1
+        DIM tail$ AS STRING = raw[i]
+        IF TRIM$(tail$) <> "" ANDALSO NOT STARTSWITH(tail$, "[jdbasic -c]") THEN RETURN TRIM$(tail$)
+    NEXT i
+    RETURN "(no message)"
+ENDFUNC
+
+' The position in `cases` of the case a compiler message points at, by the
+' line it names (`error at 627:`) in the program written last, or by a name
+' that carries the case id; -1 when it names neither.
+FUNC NAMED_CASE(log$, cases AS ARRAY) AS INTEGER
+    DIM i AS INTEGER
+    DIM mark AS INTEGER = INSTR(log$, "error at ")
+    IF mark >= 0 THEN
+        DIM line_no AS INTEGER = VAL(MID$(log$, mark + 9, 12))
+        DIM owner AS INTEGER = -1
+        FOR i = 0 TO LEN(case_first_line) - 1
+            IF case_first_line[i] <= line_no THEN owner = i
+        NEXT i
+        IF owner >= 0 ANDALSO owner < LEN(cases) THEN RETURN owner
+    ENDIF
+    FOR i = 0 TO LEN(cases) - 1
+        DIM id$ AS STRING = cases[i]{"id"}
+        IF INSTR(log$, id$) >= 0 THEN RETURN i
+    NEXT i
+    RETURN -1
+ENDFUNC
+
+FUNC WITHOUT(cases AS ARRAY, skip AS INTEGER) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(cases) - 1
+        IF i <> skip THEN out = APPEND(out, [cases[i]])
+    NEXT i
+    RETURN out
+ENDFUNC
+
+FUNC PART(cases AS ARRAY, first AS INTEGER, row_end AS INTEGER) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM i AS INTEGER
+    FOR i = first TO row_end - 1
+        out = APPEND(out, [cases[i]])
+    NEXT i
+    RETURN out
+ENDFUNC
+
+' Cases whose compile did not finish, in any mode so far.
+DIM hang_seen AS MAP = {}
+
+' Compiles the cases at the positions `which` each as a program of its own,
+' six at a time, and answers the positions of those whose compile does not
+' finish in time.
+FUNC HANGING(cases AS ARRAY, which AS ARRAY, mode$) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM env AS MAP = {}
+    IF mode$ <> "off" THEN env{"JDB_TEXT_RC"} = "1"
+    DIM first AS INTEGER = 0
+    DIM k AS INTEGER
+    DO WHILE first < LEN(which)
+        DIM last AS INTEGER = first + 6
+        IF last > LEN(which) THEN last = LEN(which)
+        DIM pids AS ARRAY = []
+        FOR k = first TO last - 1
+            run_no = run_no + 1
+            DIM base$ AS STRING = out_dir$ + "/prog/p" + LPAD$(STR$(run_no), 5, "0")
+            TXTWRITER base$ + ".jdb", PROGRAM_TEXT$([cases[which[k]]])
+            DIM opts AS MAP = {}
+            opts{"output"} = base$ + ".compile.txt"
+            opts{"hidden"} = TRUE
+            opts{"env"} = env
+            pids = APPEND(pids, OS.SPAWN(jdb$, ["-c", "-o", base$ + ".exe", base$ + ".jdb"], opts))
+            programs_compiled = programs_compiled + 1
+        NEXT k
+        DIM started AS DOUBLE = TICK()
+        FOR k = 0 TO LEN(pids) - 1
+            DIM budget AS DOUBLE = compile_timeout * 1000 - (TICK() - started)
+            IF budget < 1 THEN budget = 1
+            DIM code AS VARIANT = OS.WAIT(pids[k], budget)
+            IF TYPEOF(code) = "NONE" THEN
+                DIM ended AS VARIANT = OS.KILL(pids[k])
+                code = OS.WAIT(pids[k], 5000)
+                out = APPEND(out, which[first + k])
+            ENDIF
+        NEXT k
+        first = last
+    LOOP
+    RETURN out
+ENDFUNC
+
+' Runs the cases on one backend and fills `into` with a value, an error, a
+' crash or a refusal for each. A program the compiler refuses, or one that
+' dies or never prints its end marker, is cut down until the cases that
+' cause it stand alone.
+SUB RESOLVE(cases AS ARRAY, backend$, mode$, into AS MAP)
+    IF LEN(cases) = 0 THEN EXITSUB
+    DIM r AS MAP = BACKEND_RUN(cases, backend$, mode$)
+    DIM n AS INTEGER = LEN(cases)
+    DIM i AS INTEGER
+    IF r{"refused"} THEN
+        IF n = 1 THEN
+            DIM rid$ AS STRING = cases[0]{"id"}
+            into{"refused"}{rid$} = FIRST_ERROR$(r{"log"})
+            EXITSUB
+        ENDIF
+        IF r{"code"} = "timeout" THEN
+            ' Cases whose compile did not finish in an earlier mode are tried
+            ' first; when none of them is the cause, every case is.
+            DIM suspects AS ARRAY = []
+            FOR i = 0 TO n - 1
+                DIM sid$ AS STRING = cases[i]{"id"}
+                IF MAP.EXISTS(hang_seen, sid$) THEN suspects = APPEND(suspects, i)
+            NEXT i
+            IF LEN(suspects) = 0 THEN suspects = IOTA(n, 0)
+            DIM hung AS ARRAY = HANGING(cases, suspects, mode$)
+            IF LEN(hung) = 0 ANDALSO LEN(suspects) < n THEN hung = HANGING(cases, IOTA(n, 0), mode$)
+            IF LEN(hung) = 0 THEN
+                RESOLVE(PART(cases, 0, n \ 2), backend$, mode$, into)
+                RESOLVE(PART(cases, n \ 2, n), backend$, mode$, into)
+                EXITSUB
+            ENDIF
+            DIM kept AS ARRAY = []
+            FOR i = 0 TO n - 1
+                IF INDEXOF(hung, i) >= 0 THEN
+                    DIM hid$ AS STRING = cases[i]{"id"}
+                    into{"refused"}{hid$} = r{"log"}
+                    hang_seen{hid$} = TRUE
+                ELSE
+                    kept = APPEND(kept, [cases[i]])
+                ENDIF
+            NEXT i
+            RESOLVE(kept, backend$, mode$, into)
+            EXITSUB
+        ENDIF
+        DIM named AS INTEGER = NAMED_CASE(r{"log"}, cases)
+        IF named >= 0 THEN
+            RESOLVE([cases[named]], backend$, mode$, into)
+            RESOLVE(WITHOUT(cases, named), backend$, mode$, into)
+        ELSE
+            RESOLVE(PART(cases, 0, n \ 2), backend$, mode$, into)
+            RESOLVE(PART(cases, n \ 2, n), backend$, mode$, into)
+        ENDIF
+        EXITSUB
+    ENDIF
+    IF r{"textrc"} <> "" THEN into{"textrc"} = APPEND(into{"textrc"}, r{"textrc"})
+    FOR i = 0 TO n - 1
+        DIM id$ AS STRING = cases[i]{"id"}
+        IF MAP.EXISTS(r{"errs"}, id$) THEN
+            into{"errs"}{id$} = r{"errs"}{id$}
+        ELSEIF MAP.EXISTS(r{"vals"}, id$) THEN
+            into{"vals"}{id$} = r{"vals"}{id$}
+        ENDIF
+    NEXT i
+    IF r{"ended"} THEN EXITSUB
+
+    DIM how$ AS STRING = "exit code " + r{"code"}
+    IF r{"code"} = "timeout" THEN how$ = "still running after " + STR$(run_timeout) + " s"
+    IF n = 1 THEN
+        DIM cid$ AS STRING = cases[0]{"id"}
+        IF MAP.EXISTS(into{"vals"}, cid$) THEN MAP.DELETE(into{"vals"}, cid$)
+        IF MAP.EXISTS(into{"errs"}, cid$) THEN MAP.DELETE(into{"errs"}, cid$)
+        into{"crash"}{cid$} = how$
+        EXITSUB
+    ENDIF
+    ' The last case that printed may be the one that died half way, so the
+    ' search starts there; the one after it is the first suspect.
+    DIM from AS INTEGER = r{"last"}
+    IF from < 0 THEN from = 0
+    DIM rest AS ARRAY = PART(cases, from, n)
+    DIM crashes_before AS INTEGER = MAP.SIZE(into{"crash"})
+    IF LEN(rest) = 1 ORELSE LEN(rest) = n THEN
+        IF LEN(rest) = 1 THEN
+            RESOLVE(rest, backend$, mode$, into)
+        ELSE
+            RESOLVE(PART(cases, 0, n \ 2), backend$, mode$, into)
+            RESOLVE(PART(cases, n \ 2, n), backend$, mode$, into)
+        ENDIF
+    ELSE
+        RESOLVE([rest[1]], backend$, mode$, into)
+        RESOLVE(WITHOUT(rest, 1), backend$, mode$, into)
+    ENDIF
+    IF MAP.SIZE(into{"crash"}) = crashes_before THEN
+        DIM first_id$ AS STRING = cases[0]{"id"}
+        DIM last_id$ AS STRING = cases[n - 1]{"id"}
+        into{"notes"} = APPEND(into{"notes"}, backend$ + " (" + mode$ + "): the program of " + STR$(n) + " cases " + first_id$ + ".." + last_id$ + " ended with " + how$ + ", no single case of it does (" + r{"src"} + ")")
+    ENDIF
+ENDSUB
+
+FUNC NEW_RESULTS() AS MAP
+    DIM m AS MAP = {}
+    m{"vals"} = {}
+    m{"errs"} = {}
+    m{"crash"} = {}
+    m{"refused"} = {}
+    m{"textrc"} = []
+    m{"notes"} = []
+    RETURN m
+ENDFUNC
+
+' ---- comparing ---------------------------------------------------------
+
+' A printed value with every number that has a fraction or an exponent
+' rounded to five significant digits, so the last printed digit of a
+' floating result is no difference.
+FUNC ROUNDED$(text$)
+    DIM out$ AS STRING = ""
+    DIM n AS INTEGER = LEN(text$)
+    DIM i AS INTEGER = 0
+    DO WHILE i < n
+        DIM ch$ AS STRING = MID$(text$, i, 1)
+        IF ch$ >= "0" ANDALSO ch$ <= "9" THEN
+            DIM j AS INTEGER = i
+            DIM is_float AS BOOLEAN = FALSE
+            DO WHILE j < n
+                DIM d$ AS STRING = MID$(text$, j, 1)
+                IF d$ >= "0" ANDALSO d$ <= "9" THEN
+                    j = j + 1
+                ELSEIF d$ = "." ANDALSO j + 1 < n ANDALSO MID$(text$, j + 1, 1) >= "0" ANDALSO MID$(text$, j + 1, 1) <= "9" THEN
+                    is_float = TRUE
+                    j = j + 1
+                ELSEIF (d$ = "e" ORELSE d$ = "E") ANDALSO j + 1 < n ANDALSO INSTR("+-0123456789", MID$(text$, j + 1, 1)) >= 0 THEN
+                    is_float = TRUE
+                    j = j + 2
+                ELSE
+                    EXITDO
+                ENDIF
+            LOOP
+            DIM token$ AS STRING = MID$(text$, i, j - i)
+            IF is_float THEN token$ = FORMAT$("{:.5g}", VAL(token$))
+            out$ = out$ + token$
+            i = j
+        ELSE
+            out$ = out$ + ch$
+            i = i + 1
+        ENDIF
+    LOOP
+    RETURN out$
+ENDFUNC
+
+' What one backend made of one case: [kind, text], kind one of value,
+' raises, crash, refused, nothing.
+FUNC OUTCOME(res AS MAP, id$) AS ARRAY
+    IF MAP.EXISTS(res{"refused"}, id$) THEN RETURN ["refused", res{"refused"}{id$}]
+    IF MAP.EXISTS(res{"crash"}, id$) THEN RETURN ["crash", res{"crash"}{id$}]
+    IF MAP.EXISTS(res{"errs"}, id$) THEN RETURN ["raises", res{"errs"}{id$}]
+    IF MAP.EXISTS(res{"vals"}, id$) THEN RETURN ["value", res{"vals"}{id$}]
+    RETURN ["nothing", ""]
+ENDFUNC
+
+' The kind of divergence between the two outcomes, "" when they agree.
+FUNC DIVERGENCE$(a AS ARRAY, b AS ARRAY)
+    DIM ak$ AS STRING = a[0]
+    DIM bk$ AS STRING = b[0]
+    DIM av$ AS STRING = a[1]
+    DIM bv$ AS STRING = b[1]
+    IF ak$ = "crash" THEN RETURN "interpreter crashes"
+    IF ak$ = "nothing" THEN RETURN "interpreter prints nothing"
+    IF bk$ = "refused" ANDALSO STARTSWITH(bv$, "the compiler was still running") THEN RETURN "compiler does not finish"
+    IF bk$ = "refused" THEN RETURN "compile refused"
+    IF bk$ = "crash" THEN RETURN "compiled crashes"
+    IF bk$ = "nothing" THEN RETURN "compiled prints nothing"
+    IF ak$ = "raises" ANDALSO bk$ = "raises" THEN RETURN ""
+    IF ak$ = "raises" THEN RETURN "interpreter raises, compiled answers"
+    IF bk$ = "raises" THEN RETURN "compiled raises, interpreter answers"
+    IF av$ = bv$ THEN RETURN ""
+    IF ROUNDED$(av$) = ROUNDED$(bv$) THEN RETURN ""
+    RETURN "value differs"
+ENDFUNC
+
+FUNC SHOWN$(o AS ARRAY)
+    DIM kind$ AS STRING = o[0]
+    DIM text$ AS STRING = o[1]
+    IF kind$ = "value" THEN RETURN text$
+    IF kind$ = "raises" THEN RETURN "ERR: " + text$
+    IF kind$ = "nothing" THEN RETURN "(no line)"
+    RETURN "(" + kind$ + ": " + text$ + ")"
+ENDFUNC
+
+' Whether one operand of the finding is held by one of the wanted carriers
+' and is of one of the wanted kinds; a list that is absent accepts any.
+FUNC HAS_OPERAND(w AS VARIANT, f AS MAP) AS BOOLEAN
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(f{"sems"}) - 1
+        DIM held_as$ AS STRING = f{"carriers"}[i]
+        DIM kind_of$ AS STRING = f{"sems"}[i]
+        DIM fits AS BOOLEAN = TRUE
+        IF MAP.EXISTS(w, "carrier") ANDALSO INDEXOF(w{"carrier"}, held_as$) < 0 THEN fits = FALSE
+        IF MAP.EXISTS(w, "sem") ANDALSO INDEXOF(w{"sem"}, kind_of$) < 0 THEN fits = FALSE
+        IF fits THEN RETURN TRUE
+    NEXT i
+    RETURN FALSE
+ENDFUNC
+
+FUNC HAS_ANY(wanted AS VARIANT, have AS ARRAY) AS BOOLEAN
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(have) - 1
+        DIM one$ AS STRING = have[i]
+        IF INDEXOF(wanted, one$) >= 0 THEN RETURN TRUE
+    NEXT i
+    RETURN FALSE
+ENDFUNC
+
+' The bucket of known.json a finding belongs to: a ticket, "documented", or
+' "unfiled" when no entry matches.
+FUNC BUCKET$(f AS MAP)
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(known{"buckets"}) - 1
+        DIM w AS VARIANT = known{"buckets"}[i]{"when"}
+        DIM ok AS BOOLEAN = TRUE
+        IF MAP.EXISTS(w, "family") ANDALSO NOT HAS_ANY(w{"family"}, [f{"family"}]) THEN ok = FALSE
+        IF MAP.EXISTS(w, "kind") ANDALSO NOT HAS_ANY(w{"kind"}, [f{"kind"}]) THEN ok = FALSE
+        IF MAP.EXISTS(w, "name") ANDALSO NOT HAS_ANY(w{"name"}, [f{"name"}]) THEN ok = FALSE
+        IF MAP.EXISTS(w, "class") ANDALSO NOT HAS_ANY(w{"class"}, [f{"class"}]) THEN ok = FALSE
+        IF MAP.EXISTS(w, "probeclass") ANDALSO NOT HAS_ANY(w{"probeclass"}, [f{"probeclass"}]) THEN ok = FALSE
+        IF (MAP.EXISTS(w, "carrier") ORELSE MAP.EXISTS(w, "sem")) ANDALSO NOT HAS_OPERAND(w, f) THEN ok = FALSE
+        IF MAP.EXISTS(w, "interp") ANDALSO NOT HAS_ANY(w{"interp"}, [f{"interp"}]) THEN ok = FALSE
+        IF MAP.EXISTS(w, "native") ANDALSO NOT HAS_ANY(w{"native"}, [f{"native"}]) THEN ok = FALSE
+        IF ok THEN RETURN known{"buckets"}[i]{"bucket"}
+    NEXT i
+    RETURN "unfiled"
+ENDFUNC
+
+' ---- the run -----------------------------------------------------------
+
+DIM all_cases AS ARRAY = []
+DIM fi AS INTEGER
+DIM ci AS INTEGER
+DIM share AS INTEGER = 0
+IF size > 0 THEN share = (size + LEN(families) - 1) \ LEN(families)
+IF LEN(only) > 0 THEN
+    FOR ci = 0 TO LEN(only) - 1
+        DIM want_id$ AS STRING = only[ci]
+        DIM fam$ AS STRING = "positions"
+        IF LEFT$(want_id$, 1) = "O" THEN fam$ = "ops"
+        IF LEFT$(want_id$, 1) = "B" THEN fam$ = "builtins"
+        all_cases = APPEND(all_cases, [FAMILY_CASE(fam$, VAL(MID$(want_id$, 1)))])
+    NEXT ci
+ELSE
+    FOR fi = 0 TO LEN(families) - 1
+        DIM family$ AS STRING = families[fi]
+        DIM chosen AS ARRAY = CHOOSE(family$, share)
+        DIM taken AS INTEGER = 0
+        FOR ci = 0 TO LEN(chosen) - 1
+            DIM made AS MAP = FAMILY_CASE(family$, chosen[ci])
+            IF LEN(names) = 0 ORELSE INDEXOF(names, made{"name"}) >= 0 THEN
+                all_cases = APPEND(all_cases, [made])
+                taken = taken + 1
+            ENDIF
+        NEXT ci
+        PRINT family$; ": "; taken; " of "; FAMILY_TOTAL(family$); " cases"
+    NEXT fi
+ENDIF
+
+DIM case_of AS MAP = {}
+FOR ci = 0 TO LEN(all_cases) - 1
+    DIM known_id$ AS STRING = all_cases[ci]{"id"}
+    case_of{known_id$} = all_cases[ci]
+NEXT ci
+
+DIM interp AS MAP = NEW_RESULTS()
+DIM native AS MAP = {}
+DIM mi AS INTEGER
+FOR mi = 0 TO LEN(modes) - 1
+    DIM mode_name$ AS STRING = modes[mi]
+    native{mode_name$} = NEW_RESULTS()
+NEXT mi
+
+DIM at AS INTEGER = 0
+DO WHILE at < LEN(all_cases)
+    DIM stop_at AS INTEGER = at + per_program
+    IF stop_at > LEN(all_cases) THEN stop_at = LEN(all_cases)
+    ' A program holds cases of one family only.
+    DIM fam_here$ AS STRING = all_cases[at]{"family"}
+    DIM cut AS INTEGER = at
+    DO WHILE cut < stop_at ANDALSO all_cases[cut]{"family"} = fam_here$
+        cut = cut + 1
+    LOOP
+    DIM group AS ARRAY = PART(all_cases, at, cut)
+    RESOLVE(group, "interp", "off", interp)
+    FOR mi = 0 TO LEN(modes) - 1
+        DIM run_mode$ AS STRING = modes[mi]
+        RESOLVE(group, "native", run_mode$, native{run_mode$})
+    NEXT mi
+    PRINT "  "; cut; " of "; LEN(all_cases); " cases done"
+    at = cut
+LOOP
+
+' ---- findings ----------------------------------------------------------
+
+DIM findings AS ARRAY = []
+DIM totals AS MAP = {}
+FOR mi = 0 TO LEN(modes) - 1
+    DIM fm$ AS STRING = modes[mi]
+    DIM counts AS MAP = {}
+    counts{"agree"} = 0
+    counts{"both raise"} = 0
+    FOR ci = 0 TO LEN(all_cases) - 1
+        DIM fc AS MAP = all_cases[ci]
+        DIM fid$ AS STRING = fc{"id"}
+        DIM oa AS ARRAY = OUTCOME(interp, fid$)
+        DIM ob AS ARRAY = OUTCOME(native{fm$}, fid$)
+        DIM kind$ AS STRING = DIVERGENCE$(oa, ob)
+        IF kind$ = "" THEN
+            counts{"agree"} = counts{"agree"} + 1
+            IF oa[0] = "raises" THEN counts{"both raise"} = counts{"both raise"} + 1
+            CONTINUEFOR
+        ENDIF
+        IF NOT MAP.EXISTS(counts, kind$) THEN counts{kind$} = 0
+        counts{kind$} = counts{kind$} + 1
+        DIM f AS MAP = {}
+        f{"mode"} = fm$
+        f{"id"} = fid$
+        f{"family"} = fc{"family"}
+        f{"name"} = fc{"name"}
+        f{"class"} = fc{"class"}
+        f{"probeclass"} = fc{"probeclass"}
+        f{"sems"} = fc{"sems"}
+        f{"carriers"} = fc{"carriers"}
+        f{"expr"} = fc{"expr"}
+        f{"kind"} = kind$
+        f{"interp"} = SHOWN$(oa)
+        f{"native"} = SHOWN$(ob)
+        f{"bucket"} = BUCKET$(f)
+        findings = APPEND(findings, [f])
+    NEXT ci
+    totals{fm$} = counts
+NEXT mi
+
+' ---- the result file ---------------------------------------------------
+
+FUNC CASE_SOURCE$(c AS MAP)
+    DIM lines AS ARRAY = []
+    DIM k AS INTEGER
+    FOR k = 0 TO LEN(c{"top"}) - 1
+        DIM tl$ AS STRING = c{"top"}[k]
+        lines = APPEND(lines, tl$)
+    NEXT k
+    FOR k = 0 TO LEN(c{"body"}) - 1
+        DIM bl$ AS STRING = c{"body"}[k]
+        lines = APPEND(lines, bl$)
+    NEXT k
+    RETURN JOIN(lines, nl$)
+ENDFUNC
+
+' The group a finding is counted in: for operators and builtins the class
+' of the operation, for positions the position.
+FUNC GROUP_KEY$(f AS MAP)
+    DIM what$ AS STRING = f{"class"}
+    IF f{"family"} = "positions" THEN what$ = f{"name"}
+    RETURN f{"where"} + tab$ + f{"family"} + tab$ + f{"kind"} + tab$ + f{"bucket"} + tab$ + what$
+ENDFUNC
+
+FUNC CLIPPED$(text$, width AS INTEGER)
+    DIM flat$ AS STRING = REPLACE$(REPLACE$(text$, nl$, " "), "|", "/")
+    IF LEN(flat$) > width THEN RETURN LEFT$(flat$, width - 3) + "..."
+    RETURN flat$
+ENDFUNC
+
+' A divergence of the same kind in every mode is counted once, under "every
+' mode"; one that a mode changes is counted under the modes it shows in.
+DIM kind_in AS MAP = {}
+FOR ci = 0 TO LEN(findings) - 1
+    DIM seen_key$ AS STRING = findings[ci]{"mode"} + tab$ + findings[ci]{"id"}
+    kind_in{seen_key$} = findings[ci]{"kind"}
+NEXT ci
+DIM groups AS MAP = {}
+DIM group_order AS ARRAY = []
+FOR ci = 0 TO LEN(findings) - 1
+    DIM gf AS MAP = findings[ci]
+    DIM everywhere AS BOOLEAN = TRUE
+    FOR mi = 0 TO LEN(modes) - 1
+        DIM probe_key$ AS STRING = modes[mi] + tab$ + gf{"id"}
+        IF NOT MAP.EXISTS(kind_in, probe_key$) THEN
+            everywhere = FALSE
+        ELSEIF kind_in{probe_key$} <> gf{"kind"} THEN
+            everywhere = FALSE
+        ENDIF
+    NEXT mi
+    gf{"where"} = "mode " + gf{"mode"}
+    IF everywhere THEN gf{"where"} = "every mode"
+    IF everywhere ANDALSO gf{"mode"} <> modes[0] THEN CONTINUEFOR
+    DIM gk$ AS STRING = GROUP_KEY$(gf)
+    IF NOT MAP.EXISTS(groups, gk$) THEN
+        groups{gk$} = []
+        group_order = APPEND(group_order, gk$)
+    ENDIF
+    groups{gk$} = APPEND(groups{gk$}, ci)
+NEXT ci
+group_order = SORT(group_order)
+
+DIM md AS ARRAY = []
+md = APPEND(md, "# Backend comparison: interpreter against -c")
+md = APPEND(md, "")
+md = APPEND(md, "- jdBasic: `" + jdb$ + "`")
+md = APPEND(md, "- seed " + STR$(seed) + ", size " + STR$(size) + ", families " + JOIN(families, ", ") + ", modes " + JOIN(modes, ", "))
+md = APPEND(md, "- " + STR$(LEN(all_cases)) + " expressions in programs of up to " + STR$(per_program) + "; " + STR$(programs_compiled) + " compiles, " + STR$(programs_run) + " program runs")
+md = APPEND(md, "- two outcomes agree when both print the same value (numbers with a fraction compared to five significant digits) or both raise; the message of an error is not compared")
+md = APPEND(md, "")
+md = APPEND(md, "## Totals")
+md = APPEND(md, "")
+FOR mi = 0 TO LEN(modes) - 1
+    DIM tm$ AS STRING = modes[mi]
+    DIM tc AS MAP = totals{tm$}
+    md = APPEND(md, "### mode " + tm$)
+    md = APPEND(md, "")
+    md = APPEND(md, "| outcome | expressions |")
+    md = APPEND(md, "|---|---|")
+    md = APPEND(md, "| agree | " + STR$(tc{"agree"}) + " (of these " + STR$(tc{"both raise"}) + " raise on both) |")
+    DIM tkeys AS ARRAY = SORT(MAP.KEYS(tc))
+    FOR ci = 0 TO LEN(tkeys) - 1
+        DIM tk$ AS STRING = tkeys[ci]
+        IF tk$ <> "agree" ANDALSO tk$ <> "both raise" THEN md = APPEND(md, "| " + tk$ + " | " + STR$(tc{tk$}) + " |")
+    NEXT ci
+    md = APPEND(md, "| all | " + STR$(LEN(all_cases)) + " |")
+    md = APPEND(md, "")
+    IF tm$ <> "off" THEN
+        DIM lines_rc AS ARRAY = native{tm$}{"textrc"}
+        DIM entered AS INTEGER = 0
+        DIM freed AS INTEGER = 0
+        DIM most AS INTEGER = 0
+        DIM busiest$ AS STRING = ""
+        FOR ci = 0 TO LEN(lines_rc) - 1
+            DIM words AS ARRAY = SPLIT(lines_rc[ci], " ")
+            DIM wi AS INTEGER
+            FOR wi = 0 TO LEN(words) - 1
+                DIM word$ AS STRING = words[wi]
+                IF STARTSWITH(word$, "entered=") THEN
+                    entered = entered + VAL(MID$(word$, 8))
+                    IF VAL(MID$(word$, 8)) >= most THEN
+                        most = VAL(MID$(word$, 8))
+                        busiest$ = lines_rc[ci]
+                    ENDIF
+                ENDIF
+                IF STARTSWITH(word$, "freed=") THEN freed = freed + VAL(MID$(word$, 6))
+            NEXT wi
+        NEXT ci
+        md = APPEND(md, "Text counts: " + STR$(LEN(lines_rc)) + " program runs printed a TEXTRC line, entered=" + STR$(entered) + " freed=" + STR$(freed) + " over all of them.")
+        IF busiest$ <> "" THEN md = APPEND(md, "The run with most texts: `" + busiest$ + "`")
+        md = APPEND(md, "")
+    ENDIF
+NEXT mi
+
+' Cases a mode with counts answers differently from the mode without.
+IF LEN(modes) > 1 THEN
+    md = APPEND(md, "## Compiled outcomes that change with the mode")
+    md = APPEND(md, "")
+    DIM base_mode$ AS STRING = modes[0]
+    FOR mi = 1 TO LEN(modes) - 1
+        DIM other_mode$ AS STRING = modes[mi]
+        DIM changed AS ARRAY = []
+        FOR ci = 0 TO LEN(all_cases) - 1
+            DIM xid$ AS STRING = all_cases[ci]{"id"}
+            DIM xa AS ARRAY = OUTCOME(native{base_mode$}, xid$)
+            DIM xb AS ARRAY = OUTCOME(native{other_mode$}, xid$)
+            DIM same AS BOOLEAN = (xa[0] = xb[0])
+            IF same ANDALSO xa[0] = "value" ANDALSO xa[1] <> xb[1] THEN same = FALSE
+            IF NOT same THEN changed = APPEND(changed, "| " + xid$ + " | `" + CLIPPED$(all_cases[ci]{"expr"}, 70) + "` | " + CLIPPED$(SHOWN$(xa), 50) + " | " + CLIPPED$(SHOWN$(xb), 50) + " |")
+        NEXT ci
+        md = APPEND(md, "### " + base_mode$ + " against " + other_mode$ + ": " + STR$(LEN(changed)) + " expressions")
+        md = APPEND(md, "")
+        IF LEN(changed) > 0 THEN
+            md = APPEND(md, "| case | expression | " + base_mode$ + " | " + other_mode$ + " |")
+            md = APPEND(md, "|---|---|---|---|")
+            FOR ci = 0 TO LEN(changed) - 1
+                IF ci < 40 THEN md = APPEND(md, changed[ci])
+            NEXT ci
+            IF LEN(changed) > 40 THEN md = APPEND(md, "| ... | " + STR$(LEN(changed) - 40) + " more in findings.tsv | | |")
+            md = APPEND(md, "")
+        ENDIF
+    NEXT mi
+ENDIF
+
+md = APPEND(md, "## Groups")
+md = APPEND(md, "")
+md = APPEND(md, "| modes | family | divergence | filed under | operation class or position | expressions |")
+md = APPEND(md, "|---|---|---|---|---|---|")
+DIM gi AS INTEGER
+FOR gi = 0 TO LEN(group_order) - 1
+    DIM row_key$ AS STRING = group_order[gi]
+    md = APPEND(md, "| " + REPLACE$(row_key$, tab$, " | ") + " | " + STR$(LEN(groups{row_key$})) + " |")
+NEXT gi
+md = APPEND(md, "")
+
+FOR gi = 0 TO LEN(group_order) - 1
+    DIM key$ AS STRING = group_order[gi]
+    DIM members AS ARRAY = groups{key$}
+    DIM parts AS ARRAY = SPLIT(key$, tab$)
+    md = APPEND(md, "### " + parts[1] + " / " + parts[2] + " / " + parts[4] + " (" + parts[3] + ", " + parts[0] + "): " + STR$(LEN(members)))
+    md = APPEND(md, "")
+    ' The smallest case of the group, by the length of its source.
+    DIM best AS INTEGER = members[0]
+    DIM best_len AS INTEGER = -1
+    DIM by_name AS MAP = {}
+    DIM name_order AS ARRAY = []
+    FOR ci = 0 TO LEN(members) - 1
+        DIM mf AS MAP = findings[members[ci]]
+        DIM member_id$ AS STRING = mf{"id"}
+        DIM src_len AS INTEGER = LEN(CASE_SOURCE$(case_of{member_id$}))
+        IF best_len < 0 ORELSE src_len < best_len THEN
+            best = members[ci]
+            best_len = src_len
+        ENDIF
+        DIM sub$ AS STRING = mf{"name"} + " on " + JOIN(mf{"sems"}, ", ") + " held as " + JOIN(mf{"carriers"}, ", ")
+        IF NOT MAP.EXISTS(by_name, sub$) THEN
+            by_name{sub$} = []
+            name_order = APPEND(name_order, sub$)
+        ENDIF
+        by_name{sub$} = APPEND(by_name{sub$}, members[ci])
+    NEXT ci
+    DIM bf AS MAP = findings[best]
+    DIM bid$ AS STRING = bf{"id"}
+    DIM bcase AS MAP = case_of{bid$}
+    ' The smallest case again as a program of its own.
+    DIM alone_i AS MAP = NEW_RESULTS()
+    DIM alone_n AS MAP = NEW_RESULTS()
+    RESOLVE([bcase], "interp", "off", alone_i)
+    RESOLVE([bcase], "native", bf{"mode"}, alone_n)
+    DIM alone_a AS ARRAY = OUTCOME(alone_i, bid$)
+    DIM alone_b AS ARRAY = OUTCOME(alone_n, bid$)
+    DIM alone_kind$ AS STRING = DIVERGENCE$(alone_a, alone_b)
+    md = APPEND(md, "Smallest (" + bid$ + "):")
+    md = APPEND(md, "")
+    md = APPEND(md, "```basic")
+    md = APPEND(md, CASE_SOURCE$(bcase))
+    md = APPEND(md, "```")
+    md = APPEND(md, "")
+    md = APPEND(md, "- interpreter: `" + bf{"interp"} + "`")
+    md = APPEND(md, "- compiled: `" + bf{"native"} + "`")
+    IF alone_kind$ = bf{"kind"} THEN
+        md = APPEND(md, "- as a program of its own: the same divergence")
+    ELSEIF alone_kind$ = "" THEN
+        md = APPEND(md, "- as a program of its own: the backends agree (`" + SHOWN$(alone_b) + "`), so it depends on the program around it")
+    ELSE
+        md = APPEND(md, "- as a program of its own: " + alone_kind$ + " (interpreter `" + SHOWN$(alone_a) + "`, compiled `" + SHOWN$(alone_b) + "`)")
+    ENDIF
+    md = APPEND(md, "")
+    md = APPEND(md, "| operation and form | expressions | example | interpreter | compiled |")
+    md = APPEND(md, "|---|---|---|---|---|")
+    name_order = SORT(name_order)
+    FOR ci = 0 TO LEN(name_order) - 1
+        DIM sk$ AS STRING = name_order[ci]
+        DIM first_of AS MAP = findings[by_name{sk$}[0]]
+        IF ci < 60 THEN md = APPEND(md, "| " + sk$ + " | " + STR$(LEN(by_name{sk$})) + " | `" + CLIPPED$(first_of{"expr"}, 60) + "` | `" + CLIPPED$(first_of{"interp"}, 40) + "` | `" + CLIPPED$(first_of{"native"}, 40) + "` |")
+    NEXT ci
+    IF LEN(name_order) > 60 THEN md = APPEND(md, "| ... " + STR$(LEN(name_order) - 60) + " more forms in findings.tsv | | | | |")
+    md = APPEND(md, "")
+NEXT gi
+
+DIM all_notes AS ARRAY = interp{"notes"}
+FOR mi = 0 TO LEN(modes) - 1
+    DIM note_mode$ AS STRING = modes[mi]
+    all_notes = APPEND(all_notes, native{note_mode$}{"notes"})
+NEXT mi
+IF LEN(all_notes) > 0 THEN
+    md = APPEND(md, "## Programs that died without a case to blame")
+    md = APPEND(md, "")
+    FOR ci = 0 TO LEN(all_notes) - 1
+        DIM note$ AS STRING = all_notes[ci]
+        md = APPEND(md, "- " + note$)
+    NEXT ci
+    md = APPEND(md, "")
+ENDIF
+
+TXTWRITER out_dir$ + "/result.md", JOIN(md, nl$) + nl$
+
+DIM tsv AS ARRAY = ["mode" + tab$ + "id" + tab$ + "family" + tab$ + "name" + tab$ + "class" + tab$ + "kinds" + tab$ + "carriers" + tab$ + "divergence" + tab$ + "filed" + tab$ + "expression" + tab$ + "interpreter" + tab$ + "compiled"]
+FOR ci = 0 TO LEN(findings) - 1
+    DIM tf AS MAP = findings[ci]
+    tsv = APPEND(tsv, tf{"mode"} + tab$ + tf{"id"} + tab$ + tf{"family"} + tab$ + tf{"name"} + tab$ + tf{"class"} + tab$ + JOIN(tf{"sems"}, ",") + tab$ + JOIN(tf{"carriers"}, ",") + tab$ + tf{"kind"} + tab$ + tf{"bucket"} + tab$ + tf{"expr"} + tab$ + tf{"interp"} + tab$ + tf{"native"})
+NEXT ci
+TXTWRITER out_dir$ + "/findings.tsv", JOIN(tsv, nl$) + nl$
+
+FOR mi = 0 TO LEN(modes) - 1
+    DIM sm$ AS STRING = modes[mi]
+    PRINT "mode "; sm$; ": "; totals{sm$}{"agree"}; " of "; LEN(all_cases); " agree, "; LEN(all_cases) - totals{sm$}{"agree"}; " diverge"
+NEXT mi
+PRINT "result: "; out_dir$; "/result.md"
+END 0

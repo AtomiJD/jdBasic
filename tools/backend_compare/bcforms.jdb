@@ -1,0 +1,137 @@
+' bcforms.jdb - the value forms of the backend comparison.
+'
+' A form is a kind of value (INT, DBL, BOOL, STR, NUMTEXT, NARR, BARR, SARR,
+' MAT, MAP) held by a carrier (a literal, a typed variable, a VARIANT, a map
+' field, an array cell, a value from JSON.PARSE). forms.json holds the table;
+' this module turns one entry into the declarations and the expression a
+' generated case uses.
+
+EXPORT MODULE BCFORMS
+OPTION "EXPLICIT"
+
+DIM spec AS VARIANT
+DIM quote$ AS STRING = CHR$(34)
+
+EXPORT SUB READ_TABLES(folder$)
+    spec = JSON.PARSE(TXTREADER$(folder$ + "/forms.json"))
+ENDSUB
+
+' A text as a jdBasic string literal.
+EXPORT FUNC QUOTED$(text$)
+    RETURN quote$ + REPLACE$(text$, quote$, quote$ + quote$) + quote$
+ENDFUNC
+
+' The kinds a list of kind or group names stands for, each once.
+EXPORT FUNC SEMS_OF(names AS VARIANT) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM i AS INTEGER
+    DIM k AS INTEGER
+    FOR i = 0 TO LEN(names) - 1
+        DIM nm$ AS STRING = names[i]
+        IF MAP.EXISTS(spec{"groups"}, nm$) THEN
+            DIM members AS VARIANT = spec{"groups"}{nm$}
+            FOR k = 0 TO LEN(members) - 1
+                DIM one$ AS STRING = members[k]
+                IF INDEXOF(out, one$) < 0 THEN out = APPEND(out, one$)
+            NEXT k
+        ELSE
+            IF INDEXOF(out, nm$) < 0 THEN out = APPEND(out, nm$)
+        ENDIF
+    NEXT i
+    RETURN out
+ENDFUNC
+
+EXPORT FUNC CARRIER_COUNT() AS INTEGER
+    RETURN LEN(spec{"carriers"})
+ENDFUNC
+
+EXPORT FUNC CARRIER_NAME$(index AS INTEGER)
+    RETURN spec{"carriers"}[index]{"name"}
+ENDFUNC
+
+EXPORT FUNC CARRIER_INDEX(name$) AS INTEGER
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(spec{"carriers"}) - 1
+        IF spec{"carriers"}[i]{"name"} = name$ THEN RETURN i
+    NEXT i
+    RETURN -1
+ENDFUNC
+
+EXPORT FUNC VALUE_COUNT(sem$) AS INTEGER
+    RETURN LEN(spec{"values"}{sem$})
+ENDFUNC
+
+' The type a variable of this kind is declared with.
+EXPORT FUNC DECL$(sem$)
+    RETURN spec{"decl"}{sem$}
+ENDFUNC
+
+' One operand: the declarations it needs, the expression that reads it, and
+' the literal behind it. var$ is the variable name the declarations may use.
+EXPORT FUNC OPERAND(sem$, carrier AS INTEGER, pick AS INTEGER, var$) AS MAP
+    DIM holder AS VARIANT = spec{"carriers"}[carrier]
+    DIM value AS VARIANT = spec{"values"}{sem$}[pick]
+    DIM lit$ AS STRING = value{"v"}
+    DIM json$ AS STRING = value{"j"}
+    DIM wrapped$ AS STRING = "{" + quote$ + "k" + quote$ + ": " + json$ + "}"
+    DIM setup AS ARRAY = []
+    DIM i AS INTEGER
+    FOR i = 0 TO LEN(holder{"setup"}) - 1
+        DIM ln$ AS STRING = holder{"setup"}[i]
+        setup = APPEND(setup, FILL$(ln$, sem$, var$, lit$, json$, wrapped$))
+    NEXT i
+    DIM shape$ AS STRING = holder{"expr"}
+    DIM out AS MAP = {}
+    out{"setup"} = setup
+    out{"expr"} = FILL$(shape$, sem$, var$, lit$, json$, wrapped$)
+    out{"lit"} = lit$
+    out{"sem"} = sem$
+    out{"carrier"} = holder{"name"}
+    RETURN out
+ENDFUNC
+
+FUNC FILL$(shape$, sem$, var$, lit$, json$, wrapped$)
+    DIM s$ AS STRING = REPLACE$(shape$, "{N}", var$)
+    s$ = REPLACE$(s$, "{T}", DECL$(sem$))
+    s$ = REPLACE$(s$, "{V}", lit$)
+    s$ = REPLACE$(s$, "{JK}", QUOTED$(wrapped$))
+    s$ = REPLACE$(s$, "{J}", QUOTED$(json$))
+    RETURN s$
+ENDFUNC
+
+' A whole number in lo..hi that depends only on the seed, the family and
+' the position of the case in its family, so a case is the same text in
+' every run and in every subset.
+EXPORT FUNC DRAW(seed AS INTEGER, family AS INTEGER, index AS INTEGER, salt AS INTEGER, lo AS INTEGER, hi AS INTEGER) AS INTEGER
+    IF hi <= lo THEN RETURN lo
+    DIM gen AS VARIANT = RNG.NEW(seed * 1000003 + family * 7919 + index * 31 + salt)
+    DIM n AS INTEGER = RNG.INT(gen, lo, hi)
+    RNG.FREE(gen)
+    RETURN n
+ENDFUNC
+
+' An empty case with the fields every family fills.
+EXPORT FUNC NEW_CASE(id$, family$, name$, class$) AS MAP
+    DIM c AS MAP = {}
+    c{"id"} = id$
+    c{"family"} = family$
+    c{"name"} = name$
+    c{"class"} = class$
+    c{"sems"} = []
+    c{"carriers"} = []
+    c{"expr"} = ""
+    c{"probeclass"} = ""
+    c{"top"} = []
+    c{"body"} = []
+    c{"import"} = FALSE
+    RETURN c
+ENDFUNC
+
+' The line that prints the value of one case.
+EXPORT FUNC PRINT_LINE$(id$, expr$)
+    RETURN "PRINT " + quote$ + id$ + "|" + quote$ + "; " + expr$ + "; " + quote$ + "|~" + quote$
+ENDFUNC
+
+EXPORT FUNC CASE_ID$(letter$, index AS INTEGER)
+    RETURN letter$ + LPAD$(STR$(index), 6, "0")
+ENDFUNC

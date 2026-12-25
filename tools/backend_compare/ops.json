@@ -1,0 +1,48 @@
+{
+  "note": "Family ops: operators over value forms. pairs name the kinds an operator is documented for (groups of forms.json or single kinds); one entry for a unary operator, two for a binary one.",
+  "ops": [
+    {"name": "add", "class": "arith", "expr": "{L} + {R}", "pairs": [["NUMISH", "NUMISH"]]},
+    {"name": "sub", "class": "arith", "expr": "{L} - {R}", "pairs": [["NUMISH", "NUMISH"]]},
+    {"name": "mul", "class": "arith", "expr": "{L} * {R}", "pairs": [["NUMISH", "NUMISH"]]},
+    {"name": "div", "class": "arith", "expr": "{L} / {R}", "pairs": [["NUMISH", "NUMISH"]]},
+    {"name": "idiv", "class": "arith", "expr": "{L} \\ {R}", "pairs": [["NUMISH", "NUMISH"]]},
+    {"name": "mod", "class": "arith", "expr": "{L} MOD {R}", "pairs": [["NUMISH", "NUMISH"]]},
+    {"name": "pow", "class": "arith", "expr": "{L} ^ {R}", "pairs": [["NUMISH", "INT"]]},
+
+    {"name": "eq", "class": "compare", "expr": "{L} = {R}", "pairs": [["NUMISH", "NUMISH"], ["TXT", "TXT"], ["SARR", "STR"], ["BOOL", "BOOL"]]},
+    {"name": "ne", "class": "compare", "expr": "{L} <> {R}", "pairs": [["NUMISH", "NUMISH"], ["TXT", "TXT"], ["SARR", "STR"], ["BOOL", "BOOL"]]},
+    {"name": "lt", "class": "compare", "expr": "{L} < {R}", "pairs": [["NUMISH", "NUMISH"], ["TXT", "TXT"], ["SARR", "STR"]]},
+    {"name": "gt", "class": "compare", "expr": "{L} > {R}", "pairs": [["NUMISH", "NUMISH"], ["TXT", "TXT"], ["SARR", "STR"]]},
+    {"name": "le", "class": "compare", "expr": "{L} <= {R}", "pairs": [["NUMISH", "NUMISH"], ["TXT", "TXT"]]},
+    {"name": "ge", "class": "compare", "expr": "{L} >= {R}", "pairs": [["NUMISH", "NUMISH"], ["TXT", "TXT"]]},
+
+    {"name": "and", "class": "logic", "expr": "{L} AND {R}", "pairs": [["BOOLISH", "BOOLISH"]]},
+    {"name": "or", "class": "logic", "expr": "{L} OR {R}", "pairs": [["BOOLISH", "BOOLISH"]]},
+    {"name": "xor", "class": "logic", "expr": "{L} XOR {R}", "pairs": [["BOOLISH", "BOOLISH"]]},
+    {"name": "andalso", "class": "logic", "expr": "{L} ANDALSO {R}", "pairs": [["BOOL", "BOOL"]]},
+    {"name": "orelse", "class": "logic", "expr": "{L} ORELSE {R}", "pairs": [["BOOL", "BOOL"]]},
+    {"name": "not", "class": "unary", "expr": "NOT {L}", "pairs": [["BOOLISH"]]},
+
+    {"name": "neg", "class": "unary", "expr": "-{L}", "pairs": [["NUMISH"]]},
+    {"name": "bnot", "class": "unary", "expr": "BNOT {L}", "pairs": [["NUMISH"]]},
+    {"name": "chars", "class": "unary", "expr": "-{L}", "pairs": [["TXT"]]},
+
+    {"name": "band", "class": "bit", "expr": "{L} BAND {R}", "pairs": [["NUMISH", "NUMISH"]]},
+    {"name": "bor", "class": "bit", "expr": "{L} BOR {R}", "pairs": [["NUMISH", "NUMISH"]]},
+    {"name": "bxor", "class": "bit", "expr": "{L} BXOR {R}", "pairs": [["NUMISH", "NUMISH"]]},
+    {"name": "shl", "class": "bit", "expr": "SHL({L}, {R})", "pairs": [["INT", "INT"]]},
+    {"name": "shr", "class": "bit", "expr": "SHR({L}, {R})", "pairs": [["INT", "INT"]]},
+
+    {"name": "join", "class": "text", "expr": "{L} + {R}", "pairs": [["TXT", "TXT"], ["SARR", "TXT"], ["TXT", "SARR"], ["SARR", "SARR"]]},
+    {"name": "joinnum", "class": "text", "expr": "{L} + {R}", "pairs": [["STR", "NUM"]]},
+    {"name": "remove", "class": "text", "expr": "{L} - {R}", "pairs": [["STR", "STR"]]},
+    {"name": "repeat", "class": "text", "expr": "{L} * 3", "pairs": [["STR"]]},
+    {"name": "right", "class": "text", "expr": "{L} / 1", "pairs": [["STR"]]},
+    {"name": "left", "class": "text", "expr": "1 / {L}", "pairs": [["STR"]]},
+
+    {"name": "in_arr", "class": "member", "expr": "2 IN {L}", "pairs": [["NARR"]]},
+    {"name": "in_texts", "class": "member", "expr": "\"b\" IN {L}", "pairs": [["SARR"]]},
+    {"name": "in_map", "class": "member", "expr": "\"a\" IN {L}", "pairs": [["MAP"]]},
+    {"name": "coalesce", "class": "member", "expr": "{L} ?? 5", "pairs": [["ALL"]]}
+  ]
+}

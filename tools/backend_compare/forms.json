@@ -1,0 +1,70 @@
+{
+  "note": "Value forms of the backend comparison. A form is a kind of value (sem) held by a carrier. v is the jdBasic literal, j the same value as JSON text for the carriers that go through JSON.PARSE.",
+  "decl": {
+    "INT": "INTEGER", "DBL": "DOUBLE", "BOOL": "BOOLEAN", "STR": "STRING", "NUMTEXT": "STRING",
+    "NARR": "ARRAY", "BARR": "ARRAY", "SARR": "ARRAY", "MAT": "ARRAY", "MAP": "MAP"
+  },
+  "groups": {
+    "NUM": ["INT", "DBL"],
+    "NUMISH": ["INT", "DBL", "NARR", "MAT"],
+    "NUMARR": ["NARR", "MAT"],
+    "BOOLISH": ["BOOL", "BARR"],
+    "TXT": ["STR", "NUMTEXT"],
+    "TXTISH": ["STR", "NUMTEXT", "SARR"],
+    "FLAT": ["NARR", "SARR", "BARR"],
+    "ARR": ["NARR", "SARR", "BARR", "MAT"],
+    "SCALAR": ["INT", "DBL", "BOOL", "STR"],
+    "ALL": ["INT", "DBL", "BOOL", "STR", "NUMTEXT", "NARR", "BARR", "SARR", "MAT", "MAP"]
+  },
+  "values": {
+    "INT": [
+      {"v": "7", "j": "7"}, {"v": "-3", "j": "-3"}, {"v": "12", "j": "12"}, {"v": "1", "j": "1"}, {"v": "0", "j": "0"}
+    ],
+    "DBL": [
+      {"v": "2.5", "j": "2.5"}, {"v": "-0.5", "j": "-0.5"}, {"v": "0.25", "j": "0.25"}, {"v": "6.75", "j": "6.75"}
+    ],
+    "BOOL": [
+      {"v": "TRUE", "j": "true"}, {"v": "FALSE", "j": "false"}
+    ],
+    "STR": [
+      {"v": "\"ab\"", "j": "\"ab\""}, {"v": "\"Hello\"", "j": "\"Hello\""}, {"v": "\"x\" + STR$(9)", "j": "\"x9\""}, {"v": "UCASE$(\"hello\")", "j": "\"HELLO\""}, {"v": "\"\"", "j": "\"\""}
+    ],
+    "NUMTEXT": [
+      {"v": "\"2.25\"", "j": "\"2.25\""}, {"v": "\"7\"", "j": "\"7\""}, {"v": "\"-3.5\"", "j": "\"-3.5\""}, {"v": "STR$(2.25)", "j": "\"2.25\""}
+    ],
+    "NARR": [
+      {"v": "[1, 2, 3]", "j": "[1, 2, 3]"}, {"v": "[4, -5, 6]", "j": "[4, -5, 6]"},
+      {"v": "[0.5, 2, -1.5]", "j": "[0.5, 2, -1.5]"}, {"v": "[10, 20, 30]", "j": "[10, 20, 30]"},
+      {"v": "[3, 0, 2]", "j": "[3, 0, 2]"}
+    ],
+    "BARR": [
+      {"v": "[TRUE, FALSE, TRUE]", "j": "[true, false, true]"}, {"v": "[FALSE, FALSE, TRUE]", "j": "[false, false, true]"}
+    ],
+    "SARR": [
+      {"v": "[\"a\", \"b\", \"c\"]", "j": "[\"a\", \"b\", \"c\"]"},
+      {"v": "[\"x1\", \"\", \"Zz\"]", "j": "[\"x1\", \"\", \"Zz\"]"},
+      {"v": "SPLIT(\"p,q,r\", \",\")", "j": "[\"p\", \"q\", \"r\"]"},
+      {"v": "[\"a\" + STR$(1), \"b\", UCASE$(\"c\")]", "j": "[\"a1\", \"b\", \"C\"]"}
+    ],
+    "MAT": [
+      {"v": "[[1, 2, 3], [4, 5, 6]]", "j": "[[1, 2, 3], [4, 5, 6]]"},
+      {"v": "RESHAPE(IOTA(6), [2, 3])", "j": "[[1, 2, 3], [4, 5, 6]]"},
+      {"v": "[[0.5, -1, 2], [3, 4, -6]]", "j": "[[0.5, -1, 2], [3, 4, -6]]"}
+    ],
+    "MAP": [
+      {"v": "{\"a\": 1, \"b\": \"x\"}", "j": "{\"a\": 1, \"b\": \"x\"}"},
+      {"v": "{\"a\": 1, \"b\": \"x\" + STR$(2)}", "j": "{\"a\": 1, \"b\": \"x2\"}"},
+      {"v": "{\"a\": 2.5, \"b\": \"y\", \"c\": [1, 2]}", "j": "{\"a\": 2.5, \"b\": \"y\", \"c\": [1, 2]}"}
+    ]
+  },
+  "carriers": [
+    {"name": "lit", "label": "literal in the expression", "setup": [], "expr": "({V})"},
+    {"name": "typed", "label": "variable declared with its own type", "setup": ["DIM {N} AS {T} = {V}"], "expr": "{N}"},
+    {"name": "variant", "label": "VARIANT variable", "setup": ["DIM {N} AS VARIANT = {V}"], "expr": "{N}"},
+    {"name": "mapfield", "label": "field of a MAP", "setup": ["DIM {N} AS MAP = {\"k\": {V}}"], "expr": "{N}{\"k\"}"},
+    {"name": "cell", "label": "cell of an ARRAY", "setup": ["DIM {N} AS ARRAY = [0, {V}]"], "expr": "{N}[1]"},
+    {"name": "vm", "label": "VARIANT holding JSON.PARSE", "setup": ["DIM {N} AS VARIANT = JSON.PARSE({J})"], "expr": "{N}"},
+    {"name": "vmfield", "label": "field of a JSON.PARSE map", "setup": ["DIM {N} AS VARIANT = JSON.PARSE({JK})"], "expr": "{N}{\"k\"}"},
+    {"name": "vmdirect", "label": "JSON.PARSE call in the expression", "setup": [], "expr": "JSON.PARSE({J})"}
+  ]
+}

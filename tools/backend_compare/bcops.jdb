@@ -1,0 +1,92 @@
+' bcops.jdb - family ops: arithmetic, comparison, logical, bitwise and text
+' operators over value forms. ops.json names each operator and the kinds it
+' is documented for; a case is one operator with one carrier per operand.
+
+EXPORT MODULE BCOPS
+OPTION "EXPLICIT"
+IMPORT BCFORMS
+
+DIM table AS VARIANT
+' One row per operator and pair of kinds: [operator index, lhs kind, rhs kind].
+DIM row_op AS ARRAY = []
+DIM row_left AS ARRAY = []
+DIM row_right AS ARRAY = []
+DIM row_first AS ARRAY = []
+DIM total_cases AS INTEGER = 0
+
+EXPORT SUB READ_TABLES(folder$)
+    table = JSON.PARSE(TXTREADER$(folder$ + "/ops.json"))
+    DIM nc AS INTEGER = BCFORMS.CARRIER_COUNT()
+    DIM i AS INTEGER
+    DIM p AS INTEGER
+    DIM a AS INTEGER
+    DIM b AS INTEGER
+    FOR i = 0 TO LEN(table{"ops"}) - 1
+        DIM pairs AS VARIANT = table{"ops"}[i]{"pairs"}
+        FOR p = 0 TO LEN(pairs) - 1
+            DIM lefts AS ARRAY = BCFORMS.SEMS_OF([pairs[p][0]])
+            DIM rights AS ARRAY = [""]
+            IF LEN(pairs[p]) > 1 THEN rights = BCFORMS.SEMS_OF([pairs[p][1]])
+            FOR a = 0 TO LEN(lefts) - 1
+                FOR b = 0 TO LEN(rights) - 1
+                    row_op = APPEND(row_op, i)
+                    row_left = APPEND(row_left, lefts[a])
+                    row_right = APPEND(row_right, rights[b])
+                    row_first = APPEND(row_first, total_cases)
+                    IF rights[b] = "" THEN
+                        total_cases = total_cases + nc
+                    ELSE
+                        total_cases = total_cases + nc * nc
+                    ENDIF
+                NEXT b
+            NEXT a
+        NEXT p
+    NEXT i
+ENDSUB
+
+EXPORT FUNC TOTAL() AS INTEGER
+    RETURN total_cases
+ENDFUNC
+
+EXPORT FUNC CASE_AT(index AS INTEGER, seed AS INTEGER) AS MAP
+    DIM nc AS INTEGER = BCFORMS.CARRIER_COUNT()
+    DIM r AS INTEGER = LEN(row_first) - 1
+    DO WHILE row_first[r] > index
+        r = r - 1
+    LOOP
+    DIM within AS INTEGER = index - row_first[r]
+    DIM op AS VARIANT = table{"ops"}[row_op[r]]
+    DIM opname$ AS STRING = op{"name"}
+    DIM opclass$ AS STRING = op{"class"}
+    DIM shape$ AS STRING = op{"expr"}
+    DIM lsem$ AS STRING = row_left[r]
+    DIM rsem$ AS STRING = row_right[r]
+    DIM id$ AS STRING = BCFORMS.CASE_ID$("O", index)
+    DIM c AS MAP = BCFORMS.NEW_CASE(id$, "ops", opname$, opclass$)
+    DIM lcar AS INTEGER = within
+    IF rsem$ <> "" THEN lcar = within \ nc
+    DIM lpick AS INTEGER = BCFORMS.DRAW(seed, 1, index, 1, 0, BCFORMS.VALUE_COUNT(lsem$) - 1)
+    DIM lhs AS MAP = BCFORMS.OPERAND(lsem$, lcar, lpick, "opl")
+    DIM body AS ARRAY = lhs{"setup"}
+    DIM expr$ AS STRING = REPLACE$(shape$, "{L}", lhs{"expr"})
+    c{"sems"} = [lsem$]
+    c{"carriers"} = [lhs{"carrier"}]
+    IF rsem$ <> "" THEN
+        DIM rcar AS INTEGER = within MOD nc
+        DIM rpick AS INTEGER = BCFORMS.DRAW(seed, 1, index, 2, 0, BCFORMS.VALUE_COUNT(rsem$) - 1)
+        DIM rhs AS MAP = BCFORMS.OPERAND(rsem$, rcar, rpick, "opr")
+        body = APPEND(body, rhs{"setup"})
+        expr$ = REPLACE$(expr$, "{R}", rhs{"expr"})
+        c{"sems"} = [lsem$, rsem$]
+        c{"carriers"} = [lhs{"carrier"}, rhs{"carrier"}]
+    ENDIF
+    body = APPEND(body, BCFORMS.PRINT_LINE$(id$, expr$))
+    c{"expr"} = expr$
+    c{"body"} = body
+    RETURN c
+ENDFUNC
+
+' The case number each row starts at; a row is one operator on one pair of kinds.
+EXPORT FUNC ROW_STARTS() AS ARRAY
+    RETURN row_first
+ENDFUNC

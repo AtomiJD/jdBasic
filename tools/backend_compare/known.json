@@ -1,0 +1,45 @@
+{
+  "note": "How a divergence is filed. The first entry whose conditions all hold names the bucket. A condition lists the values it accepts: family, kind (of divergence), name (operator, builtin or position), class, probeclass, carrier and sem (of one operand of the case), interp and native (what one side printed). The filing is a hint from the shape of the case, not a diagnosis: carrier and sem are asked of the same operand.",
+  "buckets": [
+    {
+      "bucket": "unfiled: -c does not finish",
+      "title": "The compiler runs on, taking more and more memory, until it is ended",
+      "when": {"kind": ["compiler does not finish"]}
+    },
+    {
+      "bucket": "documented",
+      "title": "TYPEOF of a number read out of an array is FLOAT64 compiled (languages.md, TYPEOF)",
+      "when": {"kind": ["value differs"], "interp": ["INT64"], "native": ["FLOAT64"]}
+    },
+    {
+      "bucket": "#1897",
+      "title": "Compiled: comparisons, unary minus and + text on a VARIANT holding a VM array, and CDBL of a direct JSON.PARSE call, answer wrong",
+      "when": {"family": ["ops"], "class": ["compare", "unary", "text", "logic"], "carrier": ["vm", "vmfield", "vmdirect"], "sem": ["NARR", "BARR", "SARR", "MAT"]}
+    },
+    {
+      "bucket": "#1897",
+      "title": "Compiled: comparisons, unary minus and + text on a VARIANT holding a VM array, and CDBL of a direct JSON.PARSE call, answer wrong",
+      "when": {"family": ["builtins"], "class": ["convert"], "carrier": ["vmdirect"]}
+    },
+    {
+      "bucket": "#1897",
+      "title": "Compiled: comparisons, unary minus and + text on a VARIANT holding a VM array, and CDBL of a direct JSON.PARSE call, answer wrong",
+      "when": {"family": ["positions"], "carrier": ["vm", "vmfield", "vmdirect"], "sem": ["NARR", "BARR", "SARR", "MAT"], "probeclass": ["operator"]}
+    },
+    {
+      "bucket": "unfiled: scalar from JSON.PARSE",
+      "title": "A number, a truth value or a text that JSON.PARSE answered, read from a VARIANT or from the call itself",
+      "when": {"carrier": ["vm", "vmdirect"], "sem": ["INT", "DBL", "BOOL", "STR", "NUMTEXT"]}
+    },
+    {
+      "bucket": "#1823",
+      "title": "-c: a cell read of unknown kind answers the tag of a number (F64), so builtins with an array parameter still read a row or text as a number",
+      "when": {"family": ["ops", "builtins"], "carrier": ["cell"], "sem": ["STR", "NUMTEXT", "NARR", "BARR", "SARR", "MAT", "MAP"]}
+    },
+    {
+      "bucket": "#1823",
+      "title": "-c: a cell read of unknown kind answers the tag of a number (F64), so builtins with an array parameter still read a row or text as a number",
+      "when": {"family": ["positions"], "name": ["cell", "cell_dynamic", "cell_literal", "cell_overwrite", "cell_loop", "global_cell_overwrite", "foreach", "foreach_self"]}
+    }
+  ]
+}
