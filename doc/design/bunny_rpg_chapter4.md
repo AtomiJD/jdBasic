@@ -230,3 +230,71 @@ does not shine.
 6. Walk through it together.
 
 About 40 minutes of play.
+
+## 13. Names the lanes share
+
+The maps, the quests and the test use these names. A plan may add finds,
+signs and decoration of its own; it may not rename what is listed here.
+
+**Main quest `voyage`**
+
+| Step | Done when | Where |
+|---|---|---|
+| `law` | `flag.read_law` | Britta, harbour office |
+| `name` | `flag.ship_named` | the bow of the grey ship |
+| `fit` | `flag.sail_done & flag.pin_done & flag.paint_done` | Gerda, Heinz, Kraki |
+| `cast` | `flag.chapter4` | tide bell, then the ship at `pier_quay` |
+| `cross` | `flag.crossed` | `map_sea`, to `pier_cliff` |
+| `gate` | `flag.seal_gate` | `seal_gate` |
+| `halls` | `flag.seal_a & flag.seal_b & flag.seal_c` | the three sealed halls |
+| `archive` | `flag.met_auditor` | upper floor of the archive |
+| `deep` | `beaten.golem` | the deepest hall |
+| `light` | `flag.vault_saved` | the oldest book |
+
+Side quests and their last flag: `lamps` (`flag.lamps>=12`), `strike`
+(`flag.moles_paid`), `bat` (`flag.bat_home`), `form` (`flag.form_27b`), `cold`
+(`flag.cellar_beer`), `log` (`flag.log_rule`), hidden `zero`
+(`flag.read_zero`).
+
+**Object types of this chapter**
+
+| Type | Plan line | What the game does |
+|---|---|---|
+| `seal` | `seal seal_a: c,r,w,h id=a when=!flag.seal_a` | starts the invoice; when `flag.seal_<id>` is set the cells of its box are no walls any more. A `swap` with `when=flag.seal_<id>` shows the open door |
+| `cart`, `buffer`, `switch`, `lever` | as on the sample | the cart runs from buffer to buffer |
+| `lamp` | `lamp lamp_3: c,r lit=0` with a `light lamp_3_light: ... when=flag.lamp_3` and a `swap` of the lit tiles | used with the taper it sets `flag.lamp_<n>` and counts `flag.lamps` |
+| `gust` | `gust gust_1: c,r,w,h dir=s force=40` | on `map_sea`: pushes the ship while it is inside |
+| `wave` | `wave wave_1: c,r,w,h dir=e` | on `map_sea`: carries a ship that heads the same way |
+| `buoy` | `spot buoy_1: c,r` | a ship that hits a rock is set back to the last buoy it passed |
+
+**`map_sea`** (64 x 48, set of the bay): `from_bay` in the west, `buoy_1` to
+`buoy_4` in order, `area_storm` over the middle, rocks as walls of the water,
+`pier_cliff` in the east with the door `door_vault` to `map_vault`/`from_sea`.
+
+**`map_vault`** (112 x 80, in the dark until `flag.vault_saved`)
+
+| Area | What is there |
+|---|---|
+| `area_pier` | outside, under the cliff: `from_sea`, the ship, the door `door_ship` to `map_vault_rooms`/`in_ship` |
+| `area_gate` | `seal_gate`, the person `gatekeeper`, the door `door_gatehouse` |
+| `area_lamp_hall` | the first hall as on the sample: `cart_hall`, one switch, one lever, a find behind a buffer; persons `lampman`, animal `canary`; lamps `lamp_1`, `lamp_2` lit, `lamp_3`, `lamp_4` out |
+| `area_village` | the moles: persons `foreman`, `mole_a`, `mole_b`, animal `pony`, door `door_counting` |
+| `area_hall_a` | behind `seal_a`: cart shed, person `mechanic`, a lever reached only from a cart that came through hall b |
+| `area_hall_b` | behind `seal_b`: a track in a circle with three switches and the cart `cart_bat` (animal `bat` in it), the siding `buffer_home` |
+| `area_hall_c` | behind `seal_c`: the door `door_archive` to `map_vault_rooms`/`in_archive` |
+| `area_cellar` | the cold cellar: the spot `brew_vat`, glow worms |
+| `area_deep` | the deepest hall behind `seal_deep` (opens with `flag.met_auditor`): the spot `golem_place`, the foe `golem` |
+
+Twelve lamps that are out, `lamp_3` to `lamp_14`, spread over all areas.
+Foes on the map: `inkbat`, `clipbeetle`, `tapesnake`, `stamp`, `clerk`, levels
+10 to 12, none in the lamp hall and the village.
+
+**`map_vault_rooms`** (80 x 48): `in_archive` (ground floor: person `clerk`,
+animal `mouse`, `stairs_up`), the upper floor (`stairs_down`, person
+`auditor`, the searches `book_oldest` and `book_zero`), `in_counting` (the pay
+slips: search `pay_slips`), `in_gatehouse`, and the ship: `in_ship` with the
+spots `bunk`, `galley`, `ship_log` and the doors `door_deck_bay`
+(`when=!flag.crossed`, to `map_bay`) and `door_deck_vault`
+(`when=flag.crossed`, to `map_vault`/`from_ship`).
+
+**Fight maps:** `map_fight_vault`, `map_fight_archive`.
