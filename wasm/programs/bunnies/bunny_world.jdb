@@ -49,6 +49,7 @@ DIM sea = []                     ' 1 where a boat floats
 DIM sea_high = []                ' the same at high water, whatever the water is now
 DIM sailing = FALSE
 DIM sail_left = FALSE
+DIM still_sea = FALSE            ' moving tiles hold their first picture
 DIM ground_low = []
 DIM shown = []
 DIM anim_ms = -1000
@@ -759,6 +760,7 @@ SUB MakeActors(at$)
     BUNNY_RULES.S{"flags"}{"followers"} = 0
     TOUCHED = NONE
     sailing = (BUNNY_RULES.S{"flags"}{"sailing"} ?? 0) > 0 ANDALSO SUM(sea) > 0
+    still_sea = MAP.EXISTS(here, "still") ANDALSO BUNNY_RULES.HOLDS(here{"still"})
     FOR EACH o IN m{"objects"} ?? []
         MakeOne(o)
     NEXT o
@@ -2248,7 +2250,7 @@ SUB DrawMoving(cam_x, cam_y, of_tide)
         DIM at = layer_at[k]
         DIM covers = at[0] <= c0 ANDALSO at[1] <= r0 ANDALSO at[0] + 46 >= c_end ANDALSO at[1] + 28 >= r_end
         IF NOT covers ORELSE (NOT laid ANDALSO now - at[2] > 125) THEN
-            IF now - anim_ms > 60 THEN
+            IF now - anim_ms > 60 ANDALSO NOT still_sea THEN
                 anim_ms = now
                 shown[anim_ids] = anim_ids[anim_base + (anim_pos + INT(now * anim_fps / 1000)) MOD anim_len]
             ENDIF
@@ -2326,9 +2328,9 @@ SUB DrawActor(a, cam_x, cam_y)
         IF a{"face"} = "left" THEN sail_left = TRUE
         IF a{"face"} = "right" THEN sail_left = FALSE
         IF sail_left THEN
-            DrawTurned("prop_boat", IIF(a{"moving"}, "sail", "idle"), ms, x, y + 5 + bob)
+            DrawTurned("prop_boat", IIF(a{"moving"} ANDALSO NOT still_sea, "sail", "idle"), ms, x, y + 5 + bob)
         ELSE
-            BUNNY_CORE.DRAWFEET("prop_boat", IIF(a{"moving"}, "sail", "idle"), ms, x, y + 5 + bob)
+            BUNNY_CORE.DRAWFEET("prop_boat", IIF(a{"moving"} ANDALSO NOT still_sea, "sail", "idle"), ms, x, y + 5 + bob)
         ENDIF
         BUNNY_CORE.DRAWFEET(a{"sheet"}, "idle_" + a{"face"}, ms, x, y - 5 + bob)
         EXITSUB

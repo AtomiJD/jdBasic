@@ -721,6 +721,10 @@ FUNC BeginTurn(fight, k, events) AS BOOLEAN
     DIM u = fight{"units"}[k]
     DIM id$ = ""
     DIM can = NOT Marked(u, "skip")
+    DIM skip_by$ = ""
+    FOR EACH id$ IN MAP.KEYS(u{"states"})
+        IF D{"rules"}{"states"}{id$}{"skip"} ?? FALSE THEN skip_by$ = id$
+    NEXT id$
     FOR EACH id$ IN MAP.KEYS(u{"states"})
         DIM kind = D{"rules"}{"states"}{id$}
         IF MAP.EXISTS(kind, "tick") THEN
@@ -738,7 +742,7 @@ FUNC BeginTurn(fight, k, events) AS BOOLEAN
         ENDIF
     NEXT id$
     IF u{"side"} = "hero" THEN u{"mp"} = MIN([u{"maxmp"}, u{"mp"} + D{"rules"}{"mp_back"}])
-    IF NOT can THEN PUSH(events, {"do": "skips", "to": k})
+    IF NOT can THEN PUSH(events, {"do": "skips", "to": k, "state": skip_by$})
     RETURN can ANDALSO u{"hp"} > 0
 ENDFUNC
 
@@ -752,6 +756,27 @@ EXPORT FUNC CHECKOVER$(fight)
     ENDIF
     RETURN fight{"over"}
 ENDFUNC
+
+' A phase of a boss may put states on the heroines: "phase_do" of the foe
+' names, by phase, a state for all but one of them and one for her. Without
+' her on her feet nothing happens.
+SUB PhaseStates(fight, boss, phase, events)
+    DIM plan = (D{"foes"}{boss{"id"}}{"phase_do"} ?? {}){STR$(phase)} ?? NONE
+    DIM k = 0
+    IF ISNONE(plan) THEN EXITSUB
+    DIM heroes = STANDING(fight, "hero")
+    DIM spared = FILTER(LAMBDA USE(fight, plan) q -> fight{"units"}[q]{"id"} = plan{"spare"}, heroes)
+    IF LEN(spared) = 0 THEN EXITSUB
+    FOR EACH k IN heroes
+        DIM u = fight{"units"}[k]
+        IF k = spared[0] THEN
+            SetState(u, k, plan{"spare_state"}, plan{"turns"} + 1, events)
+            u{"mp"} = u{"maxmp"}
+        ELSE
+            SetState(u, k, plan{"state"}, plan{"turns"}, events)
+        ENDIF
+    NEXT k
+ENDSUB
 
 SUB Hurt(fight, k, n, events, how$)
     DIM u = fight{"units"}[k]
@@ -769,6 +794,7 @@ SUB Hurt(fight, k, n, events, how$)
             u{"phase"} = phase
             u{"next"} = "phase"
             PUSH(events, {"do": "phase", "to": k, "n": phase})
+            PhaseStates(fight, u, phase, events)
         ENDIF
     ENDIF
 ENDSUB

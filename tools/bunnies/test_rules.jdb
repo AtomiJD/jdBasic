@@ -115,6 +115,7 @@ ENDFUNC
 
 DIM better = FALSE                ' the heroines carry the better things
 DIM sold = {"vally": "iron_sword", "moehrchen": "steel_stamp", "hasi": "star_wand"}
+DIM squid = FALSE
 DIM friends = FALSE               ' everybody they were kind to helps
 DIM times = 60
 
@@ -131,6 +132,7 @@ FUNC Weigh(what$, party, level, foes)
             BUNNY_RULES.JOINPARTY(id$)
         NEXT id$
         DIM h = NONE
+        IF squid THEN known = BUNNY_RULES.EFFECT("flag kraki_with")
         FOR EACH id$ IN IIF(friends, ["boon strong 12", "boon firm 12", "boon regen 12"], [])
             known = BUNNY_RULES.EFFECT(id$)
         NEXT id$
@@ -278,5 +280,17 @@ friends = TRUE
 DIM owl_friends = Weigh("owl, three at 6 with friends", all3, 6, [["owl", 6]])
 Check("the owl is hard at 5 and fair at 7", owl_low < 0.7 ANDALSO owl_mid > 0.35 ANDALSO owl_mid < 0.95 ANDALSO owl_top > 0.75, TRUE)
 Check("friends help", owl_friends > owl_mid, TRUE)
+friends = FALSE
+DIM bay_pack = Weigh("2 crabs + jelly, three at 7", all3, 7, [["crab", 7], ["crab", 7], ["jelly", 7]])
+DIM bay_pack2 = Weigh("grey sailor + gull + barnacle, three at 8", all3, 8, [["greysailor", 8], ["gull", 8], ["barnacle", 8]])
+Check("the beach is fair at 7 and 8", bay_pack > 0.8 ANDALSO bay_pack2 > 0.8, TRUE)
+DIM crab_low = Weigh("giant crab, three at 7", all3, 7, [["bigcrab", 8]])
+DIM crab_mid = Weigh("giant crab, three at 8", all3, 8, [["bigcrab", 8]])
+DIM crab_top = Weigh("giant crab, three at 9", all3, 9, [["bigcrab", 8]])
+squid = TRUE
+DIM crab_squid = Weigh("giant crab, three at 8 with the squid", all3, 8, [["bigcrab", 8]])
+squid = FALSE
+Check("the giant crab is hard at 7 and fair at 9", crab_low < 0.7 ANDALSO crab_mid > 0.35 ANDALSO crab_mid < 0.95 ANDALSO crab_top > 0.75, TRUE)
+Check("the squid helps", crab_squid > crab_mid, TRUE)
 PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
 IF failed > 0 THEN END 1

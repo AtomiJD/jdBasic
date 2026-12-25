@@ -116,6 +116,34 @@ FUNC ClipMs(k, clip$)
 ENDFUNC
 
 ' Each part of a boss plays its own clip: the one asked for when it has it,
+FUNC AnyHero(state$) AS BOOLEAN
+    DIM u = NONE
+    FOR EACH u IN fight{"units"}
+        IF u{"side"} = "hero" ANDALSO MAP.EXISTS(u{"states"}, state$) THEN RETURN TRUE
+    NEXT u
+    RETURN FALSE
+ENDFUNC
+
+' The sea that comes back in a phase with "flood": it rises from the lower
+' edge, a little more with every moment, up to the knees of those who stand.
+DIM flood_since = -1
+SUB DrawFlood()
+    DIM ph = PhaseOf()
+    IF ISNONE(ph) ORELSE (ph{"flood"} ?? 0) = 0 THEN
+        flood_since = -1
+        EXITSUB
+    ENDIF
+    IF flood_since < 0 THEN flood_since = BUNNY_CORE.NOW_MS
+    DIM age = (BUNNY_CORE.NOW_MS - flood_since) / 1000
+    DIM top = 300 - MIN([ph{"flood"}, age * 9]) + SIN(BUNNY_CORE.NOW_MS / 600) * 2
+    IF BUNNY_CORE.THERE("fx_flood.png") THEN
+        BUNNY_CORE.DRAWCLIP("fx_flood", "play", BUNNY_CORE.NOW_MS, 0, top - 8)
+    ELSE
+        BUNNY_CORE.GLASS(0, top - 2, 640, 3, [210, 246, 234], 200)
+    ENDIF
+    BUNNY_CORE.GLASS(0, top, 640, 360 - top, [20, 88, 106], 150)
+ENDSUB
+
 ' otherwise what it does at rest. data_battle.json holds place and order.
 SUB DrawBoss(l, u, clip$, ms, x, y)
     DIM p = NONE
@@ -124,6 +152,13 @@ SUB DrawBoss(l, u, clip$, ms, x, y)
     FOR EACH p IN l{"boss"}{"parts"}
         DIM sheet$ = l{"sheet"} + "_" + p[0]
         DIM now$ = clip$
+        ' A fourth entry of a part: "sheet" of its own, the "phase" it comes
+        ' with, and "state_clip": [state, clip] while a heroine is in that state.
+        IF LEN(p) > 3 THEN
+            IF u{"phase"} < (p[3]{"phase"} ?? 1) THEN CONTINUEFOR
+            sheet$ = p[3]{"sheet"} ?? sheet$
+            IF MAP.EXISTS(p[3], "state_clip") ANDALSO clip$ = "idle" ANDALSO AnyHero(p[3]{"state_clip"}[0]) THEN now$ = p[3]{"state_clip"}[1]
+        ENDIF
         IF now$ = "idle" ANDALSO low THEN now$ = rest{p[0]} ?? now$
         IF clip$ = "idle" ANDALSO MAP.EXISTS(u{"states"}, "closed") ANDALSO BUNNY_CORE.HASCLIP(sheet$, "closed") THEN now$ = "closed"
         IF NOT BUNNY_CORE.HASCLIP(sheet$, now$) THEN now$ = "idle"
@@ -222,7 +257,11 @@ SUB DrawUnit(k)
         DrawBoss(l, u, clip$, ms, x, y)
     ELSE
         DrawGhosts(l, clip$, ms, x, y)
-        BUNNY_CORE.DRAWFEET(l{"sheet"}, clip$, ms, x, y)
+        IF MAP.EXISTS(u{"states"}, "swept") ANDALSO BUNNY_CORE.HASCLIP("hero_swept", u{"id"}) THEN
+            BUNNY_CORE.DRAWFEET("hero_swept", u{"id"}, BUNNY_CORE.NOW_MS, x + SIN(BUNNY_CORE.NOW_MS / 500 + k) * 6, y)
+        ELSE
+            BUNNY_CORE.DRAWFEET(l{"sheet"}, clip$, ms, x, y)
+        ENDIF
         DrawSweat(k, x)
     ENDIF
     ' A blow lights the figure up for a moment.
@@ -306,6 +345,7 @@ EXPORT SUB DRAWBATTLE()
     FOR EACH k IN order
         DrawUnit(k)
     NEXT k
+    DrawFlood
     DIM helper$ = ""
     FOR EACH helper$ IN MAP.KEYS(helper_looks)
         DIM hl = helper_looks{helper$}
@@ -529,7 +569,7 @@ SUB ShowEvents(events)
                 BUNNY_SOUND.SFX("guard", 0.5, 1)
                 Pause(280)
             CASE "skips"
-                Jump(e{"to"}, BUNNY_CORE.T$("fight.sleeps"), "mp", 1)
+                Jump(e{"to"}, BUNNY_CORE.T$(IIF(BUNNY_CORE.HASTEXT("fight.skip." + (e{"state"} ?? "")), "fight.skip." + (e{"state"} ?? ""), "fight.sleeps")), "mp", 1)
                 Pause(500)
             CASE "stolen"
                 head$ = BUNNY_CORE.T$("fight.stolen", BUNNY_CORE.T$("item." + e{"id"}))
