@@ -169,4 +169,48 @@ IF shot$ <> "" THEN
     BUNNY_CORE.SNAP(REPLACE$(shot$, ".png", "_hall.png"))
 ENDIF
 
+' ---- the seal on the map ----
+
+' The name of the door the game finds for one who walks up into the place of a
+' door, or "". The party stands in front of it afterwards.
+FUNC DoorAt$(door$)
+    DIM o = BUNNY_WORLD.MAPOBJECT(door$)
+    DIM p = BUNNY_WORLD.PLAYER
+    BUNNY_WORLD.PUTPARTY(o{"x"} + o{"w"} / 2, o{"y"} + o{"h"} + 6, "up")
+    p{"moving"} = TRUE
+    DIM found = BUNNY_WORLD.DOORHERE()
+    p{"moving"} = FALSE
+    IF ISNONE(found) THEN RETURN ""
+    RETURN found{"name"}
+ENDFUNC
+
+FUNC NearType$()
+    RETURN (BUNNY_WORLD.NEARBY() ?? {"type": ""}){"type"}
+ENDFUNC
+
+SUB UseSeal(steps)
+    plan = steps
+    frame_n = 0
+    BUNNY_PLAY.USENEAR(BUNNY_WORLD.NEARBY())
+ENDSUB
+
+BUNNY_PLAY.AUTO = FALSE
+BUNNY_CORE.SETSCENE(HandScene@)
+Check("behind a shut seal there is no door", DoorAt$("door_seal") = "")
+Check("the seal is within reach in front of its door", NearType$() = "seal")
+UseSeal(["back"])
+Check("a seal whose window was shut stays shut", NOT BUNNY_RULES.HOLDS("flag.seal_hall") ANDALSO NearType$() = "seal")
+UseSeal(["right"])
+Check("the stamp on the wrong row opens the seal of the map", BUNNY_RULES.HOLDS("flag.seal_hall"))
+Check("an open seal is not offered again", NearType$() <> "seal")
+Check("behind the open seal the door is found", DoorAt$("door_seal") = "door_seal")
+BUNNY_PLAY.AUTO = TRUE
+BUNNY_CORE.SETSCENE(BUNNY_GAME.WORLDSCENE@)
+DIM seal_door = BUNNY_WORLD.MAPOBJECT("door_seal"){"props"}
+BUNNY_GAME.HOOKDOOR([seal_door{"map"}, seal_door{"to"}])
+FOR k = 1 TO 3
+    BUNNY_GAME.GAMEFRAME()
+NEXT k
+Check("the door behind the seal leads to a place", BUNNY_WORLD.NEARTO([seal_door{"to"}, 40]))
+
 PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
