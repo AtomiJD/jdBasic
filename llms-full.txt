@@ -5311,9 +5311,35 @@ All tools share a single persistent VM instance: variables, `FUNC`s, and loaded 
 }
 ```
 
-The server loads each `module` once at start. A call runs the `handler`
+The server runs each `module` once at start, and again after `jdb_reset`
+and `jdb_loadws`, which clear the VM. A call runs the `handler`
 with the call's `arguments` as a JSON string; the handler parses it with
-`JSON.PARSE` and returns the text of the answer.
+`JSON.PARSE` and returns the answer: a string, or a map with
+
+| Key | What |
+|---|---|
+| `text` | The text of the answer. |
+| `images` | An array of paths of PNG or JPG files, each at most 3750000 bytes, all together 15000000. The client gets them as pictures it can look at, after the text. |
+| `error` | `TRUE` marks the call as failed. |
+
+A map with another key is an error. What the handler prints comes before its
+text. An error the handler raises is the answer of a failed call, and so is
+the reason why its module did not load.
+
+```basic
+FUNC Look(args$)
+    DIM a = JSON.PARSE(args$)
+    SCENE.SNAPSHOT(JDB.GLOBAL_GET(a{"scene"}), JDB.GLOBAL_GET(a{"camera"}), "look.png", 640, 360)
+    RETURN {"text": "the scene " + a{"scene"}, "images": ["look.png"]}
+ENDFUNC
+```
+
+A handler runs on the same thread as `jdb_eval` and sees the same globals,
+so it can draw a scene that `jdb_eval` built. A global made after the module
+was loaded is read with `JDB.GLOBAL_GET(name$)`. While a program of
+`jdb_load` runs, a call answers `VM busy`, like `jdb_eval`. `IMPORT` in a
+module looks in the working directory of the server and in the library, not
+beside the module.
 
 With `--tools` the built-in tools of the table above stay available,
 so a client can still run any code through `jdb_eval` or

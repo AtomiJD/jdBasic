@@ -39,6 +39,7 @@ extern bool g_exec_stdin_null;
 #include <sstream>
 #include <string>
 #include <vector>
+#include <unordered_map>
 #include <unordered_set>
 #include <functional>
 #include <filesystem>
@@ -105,6 +106,11 @@ static std::string g_last_loaded_path;
 // Defined in vm.cpp (global linkage). Declared here at file scope so the
 // VM worker thread can install the per-thread SEH→C++ exception translator.
 void install_seh_translator_for_this_thread();
+
+// The VM whose DISPOSE methods this thread runs when an object is freed (vm.cpp).
+extern thread_local VM* g_active_vm;
+// The folder IMPORT looks in first (main.cpp).
+extern std::string g_base_dir;
 
 namespace {
 
@@ -404,6 +410,7 @@ void worker_loop(VM& vm) {
     // etc.) inside a job is NOT caught by the catch(...) below and tears down
     // the whole MCP server ("Connection closed") instead of becoming an error.
     install_seh_translator_for_this_thread();
+    g_active_vm = &vm;
 #ifdef COM
     // COM objects live on the thread that creates them; this is the thread
     // that runs every tool call, so it is the one that holds the apartment.
@@ -445,6 +452,40 @@ void post_job(std::function<void(VM&)> task) {
     }
     g_worker.cv.notify_one();
 }
+
+// The answer of a job is there a moment before the worker is free again. Waits
+// for that moment, so the next request is not refused as busy.
+void worker_settle() {
+    while (g_worker.busy.load()) std::this_thread::yield();
+}
+
+// Runs body on the worker thread and waits for its answer. Everything that
+// runs jdBasic code goes through here or post_job: a GL context and a COM
+// object belong to the thread that made them. The caller has checked that the
+// worker is free and does not hold g_worker.m.
+Value run_on_worker(std::function<Value(VM&)> body) {
+    auto promise = std::make_shared<std::promise<Value>>();
+    auto fut = promise->get_future();
+    post_job([body = std::move(body), promise](VM& v) {
+        try {
+            promise->set_value(body(v));
+        } catch (const std::exception& e) {
+            promise->set_value(make_text_result(std::string("Error: ") + e.what(), true));
+        } catch (...) {
+            promise->set_value(make_text_result("Error: unknown exception", true));
+        }
+    });
+    Value answer = fut.get();
+    worker_settle();
+    return answer;
+}
+
+bool worker_is_free() {
+    std::lock_guard<std::mutex> lk(g_worker.m);
+    return !worker_busy_or_queued_locked();
+}
+
+void run_user_modules(VM& vm);
 
 // ── Tools ───────────────────────────────────────────────────────
 
@@ -517,9 +558,14 @@ Value tool_jdb_eval(VM& vm, const Value& args) {
     // Watchdog: a runaway chunk (infinite loop) must not hang the MCP
     // client forever. 0 disables the timeout.
     int64_t timeout_ms = obj_get_num(args, "timeout_ms", 30000);
-    if (timeout_ms <= 0) return fut.get();
+    auto finish = [&fut]() {
+        Value answer = fut.get();
+        worker_settle();
+        return answer;
+    };
+    if (timeout_ms <= 0) return finish();
     if (fut.wait_for(std::chrono::milliseconds(timeout_ms)) == std::future_status::ready)
-        return fut.get();
+        return finish();
     // Ask the VM to park the chunk (external STOP), then give it a grace
     // period to acknowledge. State changes made before the stop persist.
     vm.stop_requested.store(true);
@@ -962,13 +1008,10 @@ Value tool_jdb_savews(VM& vm, const Value& args) {
     }
 }
 
-Value tool_jdb_loadws(VM& vm, const Value& args) {
+Value tool_jdb_loadws(VM&, const Value& args) {
     std::string name = obj_get_str(args, "name");
     if (name.empty()) return make_text_result("name is empty", true);
-    std::lock_guard<std::mutex> lk(g_worker.m);
-    if (worker_busy_or_queued_locked()) {
-        return make_text_result("VM busy, call jdb_stop first.", true);
-    }
+    if (!worker_is_free()) return make_text_result("VM busy, call jdb_stop first.", true);
     // load_workspace returns silently when the file is missing - without
     // this check the tool would report success on a no-op load.
     if (!std::filesystem::exists(name + ".jsws") &&
@@ -976,38 +1019,43 @@ Value tool_jdb_loadws(VM& vm, const Value& args) {
         return make_text_result("Error: workspace '" + name +
             ".jsws' not found in the server's working directory, VM state unchanged.", true);
     }
-    OutputCapture cap(vm);
-    try {
-        // load_workspace clears + repopulates the buffer - adopt it as the
-        // new session buffer so subsequent jdb_savews preserves the loaded
-        // FUNC/SUB definitions plus anything the user adds afterwards.
-        g_session_buffer.clear();
-        load_workspace(vm, g_session_buffer, name);
+    return run_on_worker([name](VM& vm) {
+        OutputCapture cap(vm);
+        std::string failed;
+        try {
+            // load_workspace clears + repopulates the buffer - adopt it as the
+            // new session buffer so subsequent jdb_savews preserves the loaded
+            // FUNC/SUB definitions plus anything the user adds afterwards.
+            g_session_buffer.clear();
+            load_workspace(vm, g_session_buffer, name);
+        } catch (const std::exception& e) {
+            failed = std::string("Error: ") + e.what();
+        }
         std::string body = cap.buf.empty()
             ? ("workspace loaded: " + name + ".jsws") : cap.buf;
-        return make_text_result(body, false);
-    } catch (const std::exception& e) {
-        return make_text_result(std::string("Error: ") + e.what(), true);
-    }
+        run_user_modules(vm);
+        return failed.empty() ? make_text_result(body, false)
+                              : make_text_result(failed, true);
+    });
 }
 
 // jdb_reset - the MCP equivalent of the REPL's CLEARWS: wipe the session
 // source buffer and reset the VM (variables + functions). Workspace files
 // on disk stay untouched, so jdb_loadws can restore a saved state after.
 
-Value tool_jdb_reset(VM& vm, const Value&) {
-    std::lock_guard<std::mutex> lk(g_worker.m);
-    if (worker_busy_or_queued_locked()) {
-        return make_text_result("VM busy, call jdb_stop first.", true);
-    }
-    g_session_buffer.clear();
-    vm.reset();
+Value tool_jdb_reset(VM&, const Value&) {
+    if (!worker_is_free()) return make_text_result("VM busy, call jdb_stop first.", true);
+    return run_on_worker([](VM& vm) {
+        g_session_buffer.clear();
+        vm.reset();
 #ifdef GFX
-    gfx_shutdown();
+        gfx_shutdown();
 #endif
-    return make_text_result(
-        "VM reset: source, variables and functions cleared. Workspace files "
-        "on disk are untouched; jdb_loadws restores one.", false);
+        run_user_modules(vm);
+        return make_text_result(
+            "VM reset: source, variables and functions cleared. Workspace files "
+            "on disk are untouched; jdb_loadws restores one.", false);
+    });
 }
 
 // jdb_run_native - popen() the command, capture combined stdout+stderr,
@@ -1147,9 +1195,10 @@ struct UserTool {
     std::string module_path;
 };
 static std::vector<UserTool>            g_user_tools;
+// Why a module did not run, by its path; told by every tool of that module.
+static std::unordered_map<std::string, std::string> g_module_errors;
 // With --tools-only the server offers the user tools and nothing else.
 static bool                              g_tools_only = false;
-static std::unordered_set<std::string>  g_user_modules_loaded;
 
 void load_user_tools(VM& vm, const std::string& dir) {
     if (dir.empty()) return;
@@ -1191,24 +1240,37 @@ void load_user_tools(VM& vm, const std::string& dir) {
                      ": " + e.what());
         }
     }
-    // Pass 2: pre-load each unique module on the VM.
+}
+
+// Runs the module of every user tool once, which defines the handlers. A VM
+// reset drops them, so this runs again after jdb_reset and jdb_loadws.
+void run_user_modules(VM& vm) {
+    std::unordered_set<std::string> done;
+    g_module_errors.clear();
+    OutputCapture cap(vm);
+    // The folder of a program loaded since then has no part in it.
+    static const std::string base_at_start = g_base_dir;
+    const std::string base_now = g_base_dir;
+    g_base_dir = base_at_start;
     for (auto& t : g_user_tools) {
         if (t.module_path.empty()) continue;
-        if (g_user_modules_loaded.count(t.module_path)) continue;
+        if (!done.insert(t.module_path).second) continue;
         std::ifstream f(t.module_path);
         if (!f.is_open()) {
+            g_module_errors[t.module_path] = "file not found";
             log_line("module not found: " + t.module_path);
             continue;
         }
         std::stringstream ss; ss << f.rdbuf();
         try {
             run_on_vm(vm, ss.str());
-            g_user_modules_loaded.insert(t.module_path);
             log_line("loaded module: " + t.module_path);
         } catch (const std::exception& e) {
+            g_module_errors[t.module_path] = e.what();
             log_line("module load error in " + t.module_path + ": " + e.what());
         }
     }
+    g_base_dir = base_now;
 }
 
 // Replace single quotes inside the JSON args so they survive being
@@ -1227,34 +1289,97 @@ std::string escape_for_basic_string(const std::string& s) {
     return out;
 }
 
-Value invoke_user_tool(VM& vm, const UserTool& t, const Value& args) {
-    // Serialize args to JSON, expose as a global the handler can parse.
-    std::string args_json = stringify_json(vm, args);
-    vm.set_global("__MCP_ARGS$", Value::make_string(args_json));
-    vm.set_global("__MCP_RESULT$", Value::make_string(""));
-    // handler_fn(args_json_string$) → string
-    std::string src = "__MCP_RESULT$ = " + t.handler_fn + "(__MCP_ARGS$)\n";
-    try {
-        run_on_vm(vm, src);
-    } catch (const std::exception& e) {
-        return make_text_result(std::string("user tool '") + t.name +
-                                "' threw: " + e.what(), true);
+// All pictures of one answer together.
+constexpr size_t MAX_PICTURE_BYTES = 15000000;
+
+// The bytes of a picture file a handler named, as an MCP image block.
+// Its size is taken from left.
+Value make_image_block(VM& vm, const std::string& path, size_t& left) {
+    constexpr size_t MAX_BYTES = 3750000;   // 5 MB as base64
+    std::ifstream f(path, std::ios::binary);
+    if (!f.is_open()) throw std::runtime_error("cannot read the picture " + path);
+    std::string data(MAX_BYTES + 1, '\0');
+    f.read(&data[0], (std::streamsize)data.size());
+    data.resize((size_t)f.gcount());
+    if (data.size() > MAX_BYTES)
+        throw std::runtime_error("the picture " + path + " is larger than " +
+                                 std::to_string(MAX_BYTES) + " bytes");
+    if (data.size() > left)
+        throw std::runtime_error("the pictures of the answer are larger than " +
+                                 std::to_string(MAX_PICTURE_BYTES) + " bytes together");
+    left -= data.size();
+    const char* mime = nullptr;
+    if (data.compare(0, 8, "\x89PNG\r\n\x1a\n") == 0) mime = "image/png";
+    else if (data.compare(0, 3, "\xff\xd8\xff") == 0) mime = "image/jpeg";
+    else throw std::runtime_error("the file " + path + " is no PNG or JPG picture");
+    Value block = Value::make_object();
+    obj_set(block, "type", make_string_v("image"));
+    obj_set(block, "data", vm.call_function("CODEC.BASE64_ENCODE$", { Value::make_string(data) }));
+    obj_set(block, "mimeType", make_string_v(mime));
+    return block;
+}
+
+// The answer of a handler that returned a map: "text", "images" (paths of PNG
+// or JPG files) and "error" (TRUE for a failed call).
+Value make_map_result(VM& vm, const std::string& printed, const Value& answer) {
+    std::string text;
+    bool failed = false;
+    std::vector<Value> pictures;
+    size_t left = MAX_PICTURE_BYTES;
+    for (auto& [key, field] : answer.as_object()->fields) {
+        const Value* v = &field;
+        if (key == "text" && v->type == ValueType::STRING) {
+            text = v->as_string()->data;
+        } else if (key == "error" && v->type == ValueType::BOOLEAN) {
+            failed = v->to_bool();
+        } else if (key == "images" && v->type == ValueType::ARRAY) {
+            for (auto& p : v->as_array()->elements) {
+                if (p.type != ValueType::STRING)
+                    throw std::runtime_error("\"images\" takes the paths of picture files");
+                pictures.push_back(make_image_block(vm, p.as_string()->data, left));
+            }
+        } else {
+            throw std::runtime_error("the answer has \"" + key +
+                "\"; it takes \"text\" (a string), \"images\" (an array of paths) and \"error\" (TRUE or FALSE)");
+        }
     }
-    // Read the result global back.
-    auto& gnames = vm.get_global_names();
-    auto& globals = vm.get_globals();
-    auto it = gnames.find("__MCP_RESULT$");
-    if (it == gnames.end() || it->second >= globals.size()) {
-        return make_text_result("", false);
-    }
-    const Value& r = globals[it->second];
-    std::string out;
-    if (r.type == ValueType::STRING && r.as_string()) {
-        out = r.as_string()->data;
-    } else {
-        out = r.to_string();
-    }
-    return make_text_result(out, false);
+    Value r = make_text_result(printed + text, failed);
+    if (!pictures.empty() && printed.empty() && text.empty())
+        obj_get(r, "content")->as_array()->elements.clear();
+    for (auto& p : pictures) obj_get(r, "content")->as_array()->elements.push_back(std::move(p));
+    return r;
+}
+
+// Calls handler(args_json$) on the worker thread. What it prints comes before
+// the text it returns.
+Value invoke_user_tool(VM&, const UserTool& t, const Value& args) {
+    if (!worker_is_free()) return make_text_result("VM busy, call jdb_stop first.", true);
+    auto bad = g_module_errors.find(t.module_path);
+    if (bad != g_module_errors.end())
+        return make_text_result("user tool '" + t.name + "': its module " + t.module_path +
+                                " did not load: " + bad->second, true);
+    return run_on_worker([&t, &args](VM& vm) {
+        OutputCapture cap(vm);
+        try {
+            vm.set_global("__MCP_ARGS$", Value::make_string(stringify_json(vm, args)));
+            vm.set_global("__MCP_RESULT", Value::make_string(""));
+            vm.set_global("__MCP_DONE", Value::make_bool(false));
+            run_on_vm(vm, "__MCP_RESULT = " + t.handler_fn + "(__MCP_ARGS$)\n__MCP_DONE = TRUE\n");
+            auto global = [&vm](const char* name) {
+                auto it = vm.get_global_names().find(name);
+                return it != vm.get_global_names().end() && it->second < vm.get_globals().size()
+                    ? vm.get_globals()[it->second] : Value::make_none();
+            };
+            if (!global("__MCP_DONE").to_bool())
+                return make_text_result(cap.buf + "user tool '" + t.name + "' was stopped before it answered", true);
+            Value r = global("__MCP_RESULT");
+            if (r.type == ValueType::OBJECT) return make_map_result(vm, cap.buf, r);
+            std::string text = r.type == ValueType::STRING ? r.as_string()->data : r.to_string();
+            return make_text_result(cap.buf + text, false);
+        } catch (const std::exception& e) {
+            return make_text_result(cap.buf + "user tool '" + t.name + "' threw: " + e.what(), true);
+        }
+    });
 }
 
 Value build_tools() {
@@ -1553,6 +1678,15 @@ int run_mcp_stdio(VM& vm, const std::string& user_tools_dir, bool tools_only) {
     // thread-affinity requires a single thread for the entire session,
     // not a fresh thread per jdb_load/jdb_resume call.
     g_worker.t = std::thread(worker_loop, std::ref(vm));
+    // Requests are parsed and freed here; objects in them are data, and only the
+    // worker may run a DISPOSE.
+    g_active_vm = nullptr;
+    if (!g_user_tools.empty()) {
+        run_on_worker([](VM& v) {
+            run_user_modules(v);
+            return Value::make_none();
+        });
+    }
 
     McpInbox inbox;
     std::thread reader([&]{ reader_loop(vm, inbox); });
@@ -1613,9 +1747,13 @@ int run_mcp_stdio(VM& vm, const std::string& user_tools_dir, bool tools_only) {
     // Drain any in-flight job, then shut the worker down. We don't try
     // to interrupt - a long-running game loop will exit on its own
     // (END or running=0) or via stop_requested if the client sent one.
-    g_worker.shutdown.store(true);
+    {
+        std::lock_guard<std::mutex> lk(g_worker.m);
+        g_worker.shutdown.store(true);
+    }
     g_worker.cv.notify_one();
     if (g_worker.t.joinable()) g_worker.t.join();
+    g_active_vm = &vm;
     return 0;
 }
 

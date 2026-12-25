@@ -1,0 +1,186 @@
+' Tools of a --tools folder: a handler answers with text or with a map of text,
+' pictures and an error flag; it runs on the thread of jdb_eval, sees what
+' jdb_eval made, and is still there after jdb_reset and jdb_loadws. Drives
+' jdBasic --mcp with a file of requests.
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what$)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        PRINT "FAIL: "; what$
+        failed = failed + 1
+    ENDIF
+ENDSUB
+
+FUNC Request$(id AS INTEGER, tool$ AS STRING, args AS MAP) AS STRING
+    DIM params AS MAP = {"name": tool$, "arguments": args}
+    DIM msg AS MAP = {"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": params}
+    RETURN JSON.STRINGIFY$(msg) + CHR$(10)
+ENDFUNC
+
+' The answer to request id: {"content": [...], "isError": TRUE} or an empty map.
+FUNC Answer(lines AS ARRAY, id AS INTEGER) AS MAP
+    DIM none_there AS MAP
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO LEN(lines) - 1
+        DIM ln$ AS STRING = lines[k]
+        IF INSTR(ln$, CHR$(34) + "id" + CHR$(34) + ":" + STR$(id) + ",") >= 0 THEN
+            DIM resp AS MAP = JSON.PARSE(ln$)
+            RETURN resp{"result"}
+        ENDIF
+    NEXT k
+    RETURN none_there
+ENDFUNC
+
+FUNC Text$(lines AS ARRAY, id AS INTEGER) AS STRING
+    DIM a AS MAP = Answer(lines, id)
+    IF NOT MAP.EXISTS(a, "content") THEN RETURN "no answer"
+    DIM blocks AS ARRAY = a{"content"}
+    DIM first AS MAP = blocks[0]
+    IF NOT MAP.EXISTS(first, "text") THEN RETURN "no text"
+    RETURN first{"text"}
+ENDFUNC
+
+FUNC IsBad(lines AS ARRAY, id AS INTEGER) AS BOOLEAN
+    RETURN MAP.EXISTS(Answer(lines, id), "isError")
+ENDFUNC
+
+SUB Tool(folder$, tool$, handler$, module$)
+    DIM m AS MAP = {"name": tool$, "description": "test", "handler": handler$, "module": module$}
+    TXTWRITER folder$ + "/" + tool$ + ".json", JSON.STRINGIFY$(m)
+ENDSUB
+
+IF NOT OS.FEATURE("INTERPRETER") OR NOT OS.FEATURE("MCPSERVER") THEN
+    PRINT "interpreter-only: needs jdBasic with the MCP server"
+    PRINT "RESULTS: 0 passed, 0 failed"
+    END
+ENDIF
+
+DIM folder$ AS STRING = REPLACE$(MKTEMP$("mut"), "\", "/")
+MKDIR folder$
+DIM q$ AS STRING = CHR$(34)
+DIM nl$ AS STRING = CHR$(10)
+DIM png$ AS STRING = CHR$(137) + "PNG" + CHR$(13) + CHR$(10) + CHR$(26) + CHR$(10) + "rest"
+BINWRITER folder$ + "/p.png", png$
+BINWRITER folder$ + "/big.png", png$ + REPEAT$("x", 3750000)
+BINWRITER folder$ + "/mid.png", png$ + REPEAT$("x", 3700000)
+TXTWRITER folder$ + "/t.txt", "no picture"
+
+DIM src$ AS STRING = "FUNC UtText(args$)" + nl$ + "PRINT " + q$ + "said " + q$ + ";" + nl$ + _
+    "DIM a = JSON.PARSE(args$)" + nl$ + "RETURN " + q$ + "got " + q$ + " + a{" + q$ + "v" + q$ + "}" + nl$ + "ENDFUNC" + nl$ + _
+    "FUNC UtMap(args$)" + nl$ + "RETURN JSON.PARSE(args$)" + nl$ + "ENDFUNC" + nl$ + _
+    "FUNC UtSeen(args$)" + nl$ + "RETURN STR$(JDB.GLOBAL_GET(" + q$ + "made_later" + q$ + "))" + nl$ + "ENDFUNC" + nl$ + _
+    "FUNC UtShot(args$)" + nl$ + "DIM a = JSON.PARSE(args$)" + nl$ + _
+    "SCENE.SNAPSHOT(JDB.GLOBAL_GET(" + q$ + "ut_top" + q$ + "), JDB.GLOBAL_GET(" + q$ + "ut_cam" + q$ + "), a{" + q$ + "out" + q$ + "}, 32, 32)" + nl$ + _
+    "RETURN {" + q$ + "images" + q$ + ": [a{" + q$ + "out" + q$ + "}]}" + nl$ + "ENDFUNC" + nl$
+TXTWRITER folder$ + "/tools.jdb", src$
+TXTWRITER folder$ + "/broken.jdb", "THROW " + q$ + "it broke" + q$ + nl$
+DIM manifests$ AS STRING = folder$ + "/manifests"
+MKDIR manifests$
+Tool(manifests$, "ut_text", "UtText", folder$ + "/tools.jdb")
+Tool(manifests$, "ut_map", "UtMap", folder$ + "/tools.jdb")
+Tool(manifests$, "ut_seen", "UtSeen", folder$ + "/tools.jdb")
+Tool(manifests$, "ut_shot", "UtShot", folder$ + "/tools.jdb")
+Tool(manifests$, "ut_broken", "UtNone", folder$ + "/broken.jdb")
+TXTWRITER folder$ + "/part.jdb", "IMPORT UTPART" + nl$ + "FUNC UtPart(args$)" + nl$ + "RETURN UTPART.WHO$()" + nl$ + "ENDFUNC" + nl$
+Tool(manifests$, "ut_part", "UtPart", folder$ + "/part.jdb")
+TXTWRITER folder$ + "/stop.jdb", "FUNC UtStop(args$)" + nl$ + "STOP" + nl$ + "RETURN " + q$ + "on" + q$ + nl$ + "ENDFUNC" + nl$
+Tool(manifests$, "ut_stop", "UtStop", folder$ + "/stop.jdb")
+
+DIM type_code$ AS STRING = "DIM n_gone = 0" + nl$ + "TYPE UTTHING" + nl$ + "V AS INTEGER" + nl$ + "SUB DISPOSE()" + nl$ + "n_gone = n_gone + 1" + nl$ + "ENDSUB" + nl$ + "ENDTYPE"
+DIM with_scene AS BOOLEAN = OS.FEATURE("OPENGL")
+DIM req$ AS STRING = ""
+req$ = req$ + Request$(1, "ut_text", {"v": "one"})
+req$ = req$ + Request$(2, "ut_map", {"text": "look", "images": [folder$ + "/p.png"]})
+req$ = req$ + Request$(3, "ut_map", {"images": [folder$ + "/p.png", folder$ + "/p.png"]})
+req$ = req$ + Request$(4, "ut_map", {"text": "went wrong", "error": TRUE})
+req$ = req$ + Request$(5, "ut_map", {"text": "x", "error": FALSE})
+req$ = req$ + Request$(6, "ut_map", {"txt": "x"})
+req$ = req$ + Request$(7, "ut_map", {"images": [folder$ + "/t.txt"]})
+req$ = req$ + Request$(8, "ut_map", {"images": [folder$ + "/none.png"]})
+req$ = req$ + Request$(9, "ut_map", {"images": [folder$ + "/big.png"]})
+req$ = req$ + Request$(10, "ut_map", {"images": folder$ + "/p.png"})
+req$ = req$ + Request$(11, "ut_broken", {"v": 1})
+req$ = req$ + Request$(12, "jdb_eval", {"code": "DIM made_later = 41"})
+req$ = req$ + Request$(13, "ut_seen", {"v": 1})
+req$ = req$ + Request$(14, "jdb_savews", {"name": folder$ + "/ws"})
+req$ = req$ + Request$(15, "jdb_reset", {"v": 1})
+req$ = req$ + Request$(16, "ut_text", {"v": "two"})
+req$ = req$ + Request$(17, "jdb_loadws", {"name": folder$ + "/ws"})
+req$ = req$ + Request$(18, "ut_seen", {"v": 1})
+req$ = req$ + Request$(24, "ut_map", {"text": "none", "images": []})
+IF with_scene THEN
+    DIM scene_code$ AS STRING = "DIM ut_top = SCENE.CREATE(" + q$ + "scene" + q$ + ")" + nl$ + "DIM ut_cam = SCENE.CREATE(" + q$ + "perspective" + q$ + ")" + nl$ + _
+        "SCENE.SNAPSHOT(ut_top, ut_cam, " + q$ + folder$ + "/a.png" + q$ + ", 32, 32)"
+    req$ = req$ + Request$(19, "jdb_eval", {"code": scene_code$})
+    req$ = req$ + Request$(20, "ut_shot", {"out": folder$ + "/b.png"})
+    req$ = req$ + Request$(21, "jdb_reset", {"v": 1})
+    req$ = req$ + Request$(22, "jdb_eval", {"code": scene_code$})
+    req$ = req$ + Request$(23, "ut_shot", {"out": folder$ + "/c.png"})
+ENDIF
+req$ = req$ + Request$(30, "jdb_eval", {"code": type_code$})
+req$ = req$ + REPLACE$(JSON.STRINGIFY$({"jsonrpc": "2.0", "id": 31, "method": "none", "p": {"KIND": "UTTHING", "V": 1}}), "KIND", "__TYPE__") + nl$
+req$ = req$ + Request$(32, "jdb_eval", {"code": "PRINT n_gone"})
+req$ = req$ + Request$(33, "jdb_eval", {"code": "DIM one AS UTTHING" + nl$ + "one = NONE" + nl$ + "PRINT n_gone"})
+MKDIR folder$ + "/other"
+TXTWRITER folder$ + "/other/utpart.jdb", "EXPORT MODULE UTPART" + nl$ + "EXPORT FUNC WHO$()" + nl$ + "RETURN " + q$ + "wrong" + q$ + nl$ + "ENDFUNC" + nl$
+TXTWRITER folder$ + "/other/prog.jdb", "PRINT 1" + nl$
+req$ = req$ + Request$(34, "jdb_load", {"path": folder$ + "/other/prog.jdb"})
+req$ = req$ + Request$(35, "jdb_reset", {"v": 1})
+req$ = req$ + Request$(36, "ut_part", {"v": 1})
+req$ = req$ + Request$(37, "ut_map", {"images": [folder$ + "/mid.png", folder$ + "/mid.png", folder$ + "/mid.png", folder$ + "/mid.png", folder$ + "/mid.png"]})
+req$ = req$ + Request$(38, "ut_stop", {"v": 1})
+DIM reqfile$ AS STRING = folder$ + "/requests.txt"
+TXTWRITER reqfile$, req$
+
+DIM r AS MAP = OS.EXEC(q$ + OS.SELF$() + q$ + " --mcp --tools " + q$ + manifests$ + q$ + " < " + q$ + reqfile$ + q$)
+DIM lines AS ARRAY = SPLIT(r{"output"}, CHR$(10))
+
+Check(Text$(lines, 1) = "said got one", "what the handler prints comes before the text it returns: " + Text$(lines, 1))
+DIM a AS MAP = Answer(lines, 2)
+DIM blocks AS ARRAY = a{"content"}
+Check(Text$(lines, 2) = "look" AND LEN(blocks) = 2, "text and one picture")
+DIM pic AS MAP = blocks[1]
+Check(pic{"type"} = "image" AND pic{"mimeType"} = "image/png", "the picture is an image block with its kind")
+Check(pic{"data"} = CODEC.BASE64_ENCODE$(png$), "the picture is the file as base64")
+a = Answer(lines, 3)
+blocks = a{"content"}
+pic = blocks[0]
+Check(LEN(blocks) = 2 AND pic{"type"} = "image", "two pictures without a text")
+Check(Text$(lines, 4) = "went wrong" AND IsBad(lines, 4), "error TRUE marks a failed call")
+Check(Text$(lines, 5) = "x" AND NOT IsBad(lines, 5), "error FALSE is an answer")
+Check(IsBad(lines, 6) AND INSTR(Text$(lines, 6), "txt") >= 0, "a key it does not know is named")
+Check(IsBad(lines, 7) AND INSTR(Text$(lines, 7), "t.txt") >= 0, "a file that is no picture is refused")
+Check(IsBad(lines, 8) AND INSTR(Text$(lines, 8), "none.png") >= 0, "a picture that is not there is named")
+Check(IsBad(lines, 9) AND INSTR(Text$(lines, 9), "3750000") >= 0, "a picture that is too large is refused")
+Check(IsBad(lines, 10), "images that are no array are refused")
+Check(IsBad(lines, 11) AND INSTR(Text$(lines, 11), "it broke") >= 0, "a module that did not load says why")
+Check(Text$(lines, 13) = "41", "a handler sees a global jdb_eval made later")
+Check(Text$(lines, 16) = "said got two", "the handler is there after jdb_reset")
+Check(Text$(lines, 18) = "41", "the handler is there after jdb_loadws: " + Text$(lines, 18))
+Check(Text$(lines, 24) = "none" AND NOT IsBad(lines, 24), "an empty list of pictures")
+Check(TRIM$(REPLACE$(Text$(lines, 32), nl$, "")) = "0", "an object in a request is data, no DISPOSE runs for it: " + Text$(lines, 32))
+Check(TRIM$(REPLACE$(Text$(lines, 33), nl$, "")) = "1", "DISPOSE runs for an object jdb_eval lets go: " + Text$(lines, 33))
+Check(IsBad(lines, 36) AND INSTR(Text$(lines, 36), "UTPART") >= 0, "a module is not taken from beside a loaded program: " + Text$(lines, 36))
+Check(IsBad(lines, 37) AND INSTR(Text$(lines, 37), "together") >= 0, "the pictures of one answer have a limit")
+Check(IsBad(lines, 38) AND INSTR(Text$(lines, 38), "stopped") >= 0, "a handler that stops is a failed call: " + Text$(lines, 38))
+IF with_scene THEN
+    IF IsBad(lines, 19) THEN
+        PRINT "this machine draws no picture: "; Text$(lines, 19)
+    ELSE
+        a = Answer(lines, 20)
+        blocks = a{"content"}
+        pic = blocks[0]
+        Check(pic{"type"} = "image", "a handler draws a scene jdb_eval has drawn before: " + Text$(lines, 20))
+        a = Answer(lines, 23)
+        blocks = a{"content"}
+        pic = blocks[0]
+        Check(pic{"type"} = "image", "and again after jdb_reset: " + Text$(lines, 23))
+    ENDIF
+ENDIF
+IF failed > 0 THEN PRINT LEFT$(r{"output"}, 3000)
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
