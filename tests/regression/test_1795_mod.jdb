@@ -1,0 +1,15 @@
+' IMPORT helper of test_1795_text_answer_not_last.jdb: module FUNCs AS STRING
+' whose last statement is not a RETURN.
+EXPORT MODULE TEST_1795_MOD
+
+EXPORT FUNC ModPick(k AS INTEGER) AS STRING
+    IF k = 1 THEN
+        RETURN "mod" + STR$(k)
+    ELSE
+        RETURN "other" + STR$(k)
+    ENDIF
+ENDFUNC
+
+EXPORT FUNC ModOneArm(k AS INTEGER) AS STRING
+    IF k > 0 THEN RETURN "arm" + STR$(k)
+ENDFUNC

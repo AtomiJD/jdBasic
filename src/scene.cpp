@@ -8,6 +8,7 @@
 #include "scene_gl.h"
 #include "scene_pick.h"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <string>
@@ -593,6 +594,59 @@ void register_scene_builtins(VM& vm) {
         fields->set("share", Value::make_f64(c.share));
         fields->set("largest", Value::make_i64(c.largest));
         fields->set("sizes_differ", Value::make_bool(c.sizes_differ));
+        return m;
+    });
+
+    vm.register_native("SCENE.PICTURE", 3, 4, [](const std::vector<Value>& args) -> Value {
+        const char* fn = "SCENE.PICTURE";
+        const std::string source = text_arg(args[0], fn, "the source"), target = text_arg(args[1], fn, "the target");
+        const std::string what = text_arg(args[2], fn, "what to make");
+        auto refuse = [&](const std::string& why) { throw jdError(ErrCode::RUNTIME_ERROR, std::string(fn) + ": " + why); };
+        std::string ending = target.size() >= 4 ? target.substr(target.size() - 4) : "";
+        for (char& c : ending) c = (char)std::tolower((unsigned char)c);
+        if (ending != ".png") refuse("the target must end in .png, \"" + target + "\" does not");
+        scene::PictureOptions options;
+        scene::Making making = scene::Making::Resize;
+        std::vector<std::string> known = {"width", "height", "wrap"};
+        if (what == "resize") options.wrap = false;
+        else if (what == "tile") { making = scene::Making::Tile; known = {"width", "height", "blend"}; }
+        else if (what == "normal") { making = scene::Making::Normal; known.push_back("strength"); }
+        else if (what == "roughness") { making = scene::Making::Roughness; known.insert(known.end(), {"low", "high"}); }
+        else if (what == "occlusion") { making = scene::Making::Occlusion; known.insert(known.end(), {"strength", "radius", "alone"}); }
+        else refuse("it makes \"resize\", \"tile\", \"normal\", \"roughness\" and \"occlusion\", not \"" + what + "\"");
+        if (args.size() >= 4) {
+            if (!is_plain_map(args[3])) refuse("the options must be a map");
+            for (auto& field : args[3].as_object()->fields) {
+                const std::string& key = field.first;
+                const std::string quoted = "\"" + key + "\"";
+                const Value& v = field.second;
+                if (std::find(known.begin(), known.end(), key) == known.end()) {
+                    std::string all;
+                    for (const std::string& k : known) all += (all.empty() ? "\"" : ", \"") + k + "\"";
+                    refuse("the options of \"" + what + "\" are " + all + ", not " + quoted);
+                }
+                auto within = [&](double low, double high) {
+                    const double n = number_arg(v, fn, quoted.c_str());
+                    if (!(n >= low && n <= high)) refuse(quoted + " is out of range");
+                    return n;
+                };
+                if (key == "width") options.width = size_arg(v, 1, 16384, fn, quoted.c_str());
+                else if (key == "height") options.height = size_arg(v, 1, 16384, fn, quoted.c_str());
+                else if (key == "radius") options.radius = size_arg(v, 1, 1024, fn, quoted.c_str());
+                else if (key == "blend") options.blend = within(0.01, 0.5);
+                else if (key == "strength") options.strength = within(0, 100);
+                else if (key == "low") options.low = within(0, 1);
+                else if (key == "high") options.high = within(0, 1);
+                else {
+                    if (v.type != ValueType::BOOLEAN) refuse(quoted + " must be TRUE or FALSE");
+                    (key == "wrap" ? options.wrap : options.alone) = v.to_bool();
+                }
+            }
+        }
+        scene::make_picture(source, target, making, options, fn);
+        Value m = new_map();
+        m.as_object()->set("width", Value::make_i64(options.width));
+        m.as_object()->set("height", Value::make_i64(options.height));
         return m;
     });
 

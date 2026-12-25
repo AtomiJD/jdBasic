@@ -129,7 +129,14 @@ private:
     // Names last declared AS MAP, and the globals among them.
     std::unordered_set<std::string> map_typed_vars;
     std::unordered_set<std::string> map_typed_globals;
-    // A store into a variable declared AS STRING refuses a channel marker, one into AS MAP refuses NONE.
+    // Names last declared as a number kind or BOOLEAN, and the globals among
+    // them, each with the value type of its kind.
+    std::unordered_map<std::string, uint8_t> number_typed_vars;
+    std::unordered_map<std::string, uint8_t> number_typed_globals;
+    // A CAST that refuses NONE for a slot of the number kind kind_byte (0: no number slot).
+    void emit_number_guard(uint8_t kind_byte, int line);
+    // A store into a variable declared AS STRING refuses a channel marker,
+    // one into AS MAP or a number kind refuses NONE.
     void emit_kind_guard(const std::string& name, int line);
     // Names last declared AS INTEGER (parameters included), and the globals among them.
     std::unordered_set<std::string> int_typed_vars;

@@ -52,7 +52,14 @@ Check(sh[0] = 0 ANDALSO sh[1] = 0, "SHL past 63 shifts everything out")
 
 DIM smallest AS INTEGER = -9223372036854775807 - 1
 DIM minus_one AS INTEGER = -1
-Check(smallest \ minus_one = smallest, "the smallest integer divided by -1 wraps")
+DIM quotient AS INTEGER = 0
+DIM quotient_raised AS INTEGER = 0
+TRY
+    quotient = smallest \ minus_one
+CATCH
+    IF INSTR(ERRMSG$, "Integer overflow") >= 0 THEN quotient_raised = 1
+ENDTRY
+Check(quotient_raised = 1, "the smallest integer divided by -1 does not fit an INTEGER")
 Check(smallest MOD minus_one = 0, "and MOD -1 is 0")
 DIM one AS INTEGER = 1
 Check((one SHL 70) = 0 ANDALSO (-8 SHR 70) = -1, "integer shifts past 63")

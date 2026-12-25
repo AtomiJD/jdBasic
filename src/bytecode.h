@@ -168,9 +168,14 @@ constexpr uint8_t CAST_REFUSE_MARKER = 0x10;
 // Target of a CAST that only refuses: the value itself is left as it is.
 constexpr uint8_t CAST_KEEP = 0x00;
 // Target of a CAST into a variable declared AS INTEGER: a floating-point
-// number inside the 64-bit range drops its fraction (toward zero); any
-// other value, among them a number outside that range, is left as it is.
+// number inside the 64-bit range drops its fraction (toward zero), one
+// outside it raises "Integer overflow"; any other value is left as it is.
 constexpr uint8_t CAST_TRUNC_INT = 0x0D;
+// Both refuse flags together with a number kind (not CAST_KEEP) in the low
+// bits: NONE is refused as for a variable declared as that kind, a
+// floating-point number outside the 64-bit range is refused for a
+// whole-number kind, and the value itself is left as it is.
+constexpr uint8_t CAST_REFUSE_NUMBER = CAST_REFUSE_NONE | CAST_REFUSE_MARKER;
 
 struct Chunk {
     std::vector<uint8_t> code;

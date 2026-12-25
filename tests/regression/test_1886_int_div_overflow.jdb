@@ -1,0 +1,185 @@
+' The smallest INTEGER divided by -1 with \ has no 64-bit answer and follows
+' the overflow rule of + - *: compiled, the \ raises "Integer overflow";
+' interpreted, the quotient spills to the DOUBLE 2^63 and the raise comes
+' when it is stored into a slot declared as a whole-number kind. MOD by -1
+' is 0 and fits. A cell of an array answers the DOUBLE on both backends.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; what
+    ENDIF
+ENDSUB
+
+FUNC Overflowed(msg AS STRING) AS BOOLEAN
+    RETURN INSTR(msg, "Integer overflow") >= 0
+ENDFUNC
+
+FUNC Quot(a AS INTEGER, b AS INTEGER) AS INTEGER
+    RETURN a \ b
+ENDFUNC
+
+FUNC Echo(n AS INTEGER) AS INTEGER
+    RETURN n
+ENDFUNC
+
+TYPE Counter
+    hits AS INTEGER
+    title AS STRING
+ENDTYPE
+
+DIM big AS INTEGER = 9223372036854775807
+DIM small AS INTEGER = -big - 1
+DIM minus_one AS INTEGER = -1
+DIM msg AS STRING = ""
+DIM r AS INTEGER = 7
+DIM shared AS INTEGER = 0
+
+SUB StoreQuot(a AS INTEGER, b AS INTEGER)
+    shared = a \ b
+ENDSUB
+
+msg = ""
+TRY
+    r = small \ -1
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(Overflowed(msg), "small \ -1 stored into an INTEGER raises")
+Check(r = 7, "the INTEGER keeps its value")
+
+msg = ""
+TRY
+    r = small \ minus_one
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(Overflowed(msg), "small \ minus_one (a variable) stored into an INTEGER raises")
+
+msg = ""
+TRY
+    DIM q AS INTEGER = small \ minus_one
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(Overflowed(msg), "DIM with small \ -1 as initializer raises")
+
+msg = ""
+TRY
+    r = Quot(small, minus_one)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(Overflowed(msg), "a FUNC AS INTEGER answering small \ -1 raises")
+Check(Quot(small, 1) = small, "small \ 1 is small")
+Check(Quot(small + 1, minus_one) = big, "(small + 1) \ -1 is big")
+Check(Quot(big, minus_one) = small + 1, "big \ -1 is -big")
+Check(Quot(small, 2) = -4611686018427387904, "small \ 2 is -2^62")
+Check(Quot(-7, minus_one) = 7, "-7 \ -1 is 7")
+
+msg = ""
+TRY
+    r = Echo(small \ minus_one)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(Overflowed(msg), "small \ -1 handed to a parameter AS INTEGER raises")
+
+DIM c AS Counter
+c.hits = 5
+msg = ""
+TRY
+    c.hits = small \ minus_one
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(Overflowed(msg), "small \ -1 stored into a member AS INTEGER raises")
+Check(c.hits = 5, "the member keeps its value")
+
+StoreQuot(84, 2)
+Check(shared = 42, "a SUB stores 84 \ 2 into a global AS INTEGER")
+msg = ""
+TRY
+    StoreQuot(small, minus_one)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(Overflowed(msg), "a SUB storing small \ -1 into a global AS INTEGER raises")
+Check(shared = 42, "the global keeps its value")
+
+' MOD by -1 is 0 for every whole number, the smallest one included.
+r = small MOD minus_one
+Check(r = 0, "small MOD -1 is 0")
+r = big MOD minus_one
+Check(r = 0, "big MOD -1 is 0")
+r = small MOD -1
+Check(r = 0, "small MOD the literal -1 is 0")
+
+' Values that name their kind only when they run: the quotient spills to a
+' DOUBLE on both backends and the INTEGER it is stored into raises.
+DIM m AS MAP = {"low": 0, "neg": -1}
+m{"low"} = small
+msg = ""
+TRY
+    r = m{"low"} \ m{"neg"}
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(Overflowed(msg), "a map field holding small \ a map field holding -1 into an INTEGER raises")
+DIM vsmall AS VARIANT = small
+DIM vneg AS VARIANT = -1
+msg = ""
+TRY
+    r = vsmall \ vneg
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(Overflowed(msg), "a VARIANT holding small \ a VARIANT holding -1 into an INTEGER raises")
+msg = ""
+TRY
+    r = small \ vneg
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(Overflowed(msg), "small \ a VARIANT holding -1 into an INTEGER raises")
+msg = ""
+TRY
+    r = vsmall \ -1
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(Overflowed(msg), "a VARIANT holding small \ -1 into an INTEGER raises")
+r = m{"low"} MOD m{"neg"}
+Check(r = 0, "MOD of the two map fields is 0")
+DIM vbig AS VARIANT = big
+r = vbig \ vneg
+Check(r = small + 1, "a VARIANT holding big \ -1 is -big")
+
+' Array cells are numbers without a declared whole kind: the cell answers 2^63.
+DIM cells AS ARRAY = [small, 4] \ minus_one
+Check(cells[0] = 9223372036854775808.0, "the cell of small \ -1 is 2^63")
+Check(cells[1] = -4, "the cell of 4 \ -1 is -4")
+
+' Without a declared slot: the interpreter answers the DOUBLE, compiled the
+' operator raises. Only a failure is counted, so both print the same line.
+DIM loose_ok AS BOOLEAN = FALSE
+msg = ""
+TRY
+    loose_ok = (small \ minus_one) / 2 = 4611686018427387904
+CATCH
+    msg = ERRMSG$
+ENDTRY
+IF OS.FEATURE("INTERPRETER") THEN
+    IF NOT loose_ok THEN Check(FALSE, "interpreted, small \ -1 without a slot spills to a DOUBLE")
+ELSE
+    IF NOT Overflowed(msg) THEN Check(FALSE, "compiled, small \ -1 without a slot raises")
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

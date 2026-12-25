@@ -7,6 +7,18 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
 
 ## New
 
+- **SCENE: pictures without texture coordinates** (#1282): `"triplanar"` of a
+  lit material lays its pictures along the three axes of the mesh, for rocks,
+  terrain and the shapes of `SCENE.MODEL`. It moves, turns and bends with the
+  mesh.
+- **SCENE.PICTURE** (#1282) makes pictures for materials from one picture file:
+  a tile without a seam, a normal map, a roughness map, darkened hollows, another
+  size.
+- **TEXGEN** (#1282), a new module: `TEXGEN.SURFACE` makes a tile without a seam,
+  a normal map and a roughness map from a prompt, `TEXGEN.SPRITE` a picture
+  with a transparent background, through the OpenAI image API. The same prompt
+  is paid for once, a budget in dollars is checked before each request, and the
+  key comes from `OPENAI_API_KEY` alone. Demo: `jdb/demos/jdlibs/texgen_demo.jdb`.
 - **SCENE: pictures inside a glTF file** (#1870): `SCENE.LOAD` reads the
   pictures a `.glb` or `.gltf` holds itself, as Blender writes them: PNG, JPG
   and KTX2, in the binary part or as `data:` text. The texture keeps the

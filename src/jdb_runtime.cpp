@@ -1057,6 +1057,7 @@ static bool trc_on();
 static char* trc_into_cell(const char* s, bool handed);
 static bool trc_release(const char* s);
 static void trc_retain_cells(JdbArray* a);
+static void trc_retain_pushed(JdbArray* a, double bits);
 
 int32_t jdb_array_classify_elem(JdbArray* arr, double d);
 struct JdbMap;
@@ -1223,6 +1224,7 @@ JdbArray* jdb_array_push(JdbArray* arr, double val, int32_t tag) {
     }
     arr->data[arr->length] = keep_vm_handle(val, tag);
     arr->elem_tags[arr->length] = (int8_t)tag;
+    if (tag == JD_TAG_STR) trc_retain_pushed(arr, val);
     // The array-wide kind bits (string, nested, bool) stay set while every
     // cell is of that kind and are dropped by the first cell that is not,
     // so the readers that only look at the flags stay right for the
@@ -1849,11 +1851,13 @@ double jdb_array_max(JdbArray* arr) { return fold_array(arr, 3, 0.0); }
 
 // SUM, MIN and MAX for a reader that wants a whole number: exact while every
 // leaf is a whole number and a sum does not overflow, else the double answer
-// cut to a whole number.
+// cut to a whole number. A double answer outside -2^63 <= d < 2^63, or NaN,
+// raises "Integer overflow", as its store into a whole-number slot does.
 static inline int64_t whole_cut(double d) {
-    if (d != d) return 0;
-    if (d >= 9223372036854775807.0) return INT64_MAX;
-    if (d <= -9223372036854775808.0) return INT64_MIN;
+    if (!(d >= -9223372036854775808.0 && d < 9223372036854775808.0)) {
+        jdb_err_set("Integer overflow", 1);
+        return 0;
+    }
     return (int64_t)d;
 }
 static bool walk_whole_leaves(const JdbArray* a, const std::function<void(int64_t)>& f, int depth = 0) {
@@ -1884,6 +1888,34 @@ int64_t jdb_array_sum_int(JdbArray* arr) {
     });
     return whole && !overflow ? s : whole_cut(jdb_array_sum(arr));
 }
+// A leaf by its exact value: a whole-number cell keeps its bits, every other
+// number is its double, a leaf that is no number counts as 0.
+struct ExactLeaf { bool is_int; int64_t i; double d; };
+// -1, 0 or 1 for a whole number against a double, 2 when the double is NaN.
+static int cmp_int_double(int64_t i, double d) {
+    if (d != d) return 2;
+    if (d >= 9223372036854775808.0) return -1;
+    if (d < -9223372036854775808.0) return 1;
+    double t = std::trunc(d);
+    int64_t ti = (int64_t)t;
+    if (i != ti) return i < ti ? -1 : 1;
+    return d > t ? -1 : d < t ? 1 : 0;
+}
+static bool exact_less(const ExactLeaf& x, const ExactLeaf& y) {
+    if (x.is_int && y.is_int) return x.i < y.i;
+    if (!x.is_int && !y.is_int) return x.d < y.d;
+    if (x.is_int) return cmp_int_double(x.i, y.d) == -1;
+    return cmp_int_double(y.i, x.d) == 1;
+}
+static void walk_exact_leaves(JdbArray* a, const std::function<void(const ExactLeaf&)>& f) {
+    if (!a) return;
+    for (int64_t i = 0; i < a->length; i++) {
+        int k = cell_kind(a, i);
+        if (k == JD_TAG_ARR) { walk_exact_leaves(decode_inner(a->data[i]), f); continue; }
+        if (cell_is_int(a, i)) f(ExactLeaf{ true, cell_bits(a, i), 0.0 });
+        else f(ExactLeaf{ false, 0, kind_is_num(k) ? cell_num(a, i) : 0.0 });
+    }
+}
 static int64_t whole_extreme(JdbArray* arr, bool largest) {
     bool seen = false;
     int64_t m = 0;
@@ -1891,7 +1923,14 @@ static int64_t whole_extreme(JdbArray* arr, bool largest) {
         if (!seen || (largest ? v > m : v < m)) { m = v; seen = true; }
     });
     if (whole) return m;
-    return whole_cut(largest ? jdb_array_max(arr) : jdb_array_min(arr));
+    // A leaf with a fraction or outside the range: the extreme by exact value;
+    // a whole-number cell answers itself, a double is cut.
+    ExactLeaf best{ false, 0, 0.0 };
+    seen = false;
+    walk_exact_leaves(arr, [&](const ExactLeaf& x) {
+        if (!seen || (largest ? exact_less(best, x) : exact_less(x, best))) { best = x; seen = true; }
+    });
+    return best.is_int ? best.i : whole_cut(best.d);
 }
 int64_t jdb_array_min_int(JdbArray* arr) { return whole_extreme(arr, false); }
 int64_t jdb_array_max_int(JdbArray* arr) { return whole_extreme(arr, true); }
@@ -2738,11 +2777,14 @@ void jdb_array_set_int(JdbArray* arr, int64_t idx, int64_t v) {
 }
 
 // The whole number a cell holds: an I64 cell's bits, any other number cut
-// toward zero as a double is.
+// toward zero as a double is; a number cell outside the range raises
+// "Integer overflow".
 int64_t jdb_array_get_int(JdbArray* arr, int64_t idx) {
     if (arr && idx >= 0 && idx < arr->length && cell_is_int(arr, idx)) {
         return cell_bits(arr, idx);
     }
+    if (arr && idx >= 0 && idx < arr->length && cell_is_num(arr, idx))
+        return whole_cut(jdb_array_get(arr, idx));
     return (int64_t)jdb_array_get(arr, idx);
 }
 
@@ -3569,7 +3611,10 @@ static inline double scalar_op(double a, double b, int op) {
             if (frac_divisor(b)) return (double)to_i64(a / b);
             int64_t bi = to_i64(b);
             if (bi == 0) return 0;
-            return (double)jdb_num::int_div(to_i64(a), bi);
+            int64_t ai = to_i64(a);
+            // A cell is a double: the smallest integer by -1 answers 2^63.
+            if (ai == INT64_MIN && bi == -1) return 9223372036854775808.0;
+            return (double)jdb_num::int_div(ai, bi);
         }
         default: return 0;
     }
@@ -5448,15 +5493,25 @@ static void trc_enter_cells(JdbArray* a) {
     }
 }
 
-// Every text cell of an array that is entered here counts once more.
+// Every text cell of an array that is entered here counts once more: an
+// array the counts know holds one count of each counted text in its cells,
+// whichever way the cell got it (a builtin's copy of another array's cells,
+// a literal over a cell's text), since freeing the array lets go of each.
 static void trc_retain_cells(JdbArray* a) {
-    if (!g_trc.live || !a || !a->data) return;
+    if (!g_trc.live || !a || !a->data || !trc_on()) return;
     for (int64_t i = 0; i < a->length; i++) {
         bool str = a->elem_tags ? a->elem_tags[i] == JD_TAG_STR : (a->flags & 2) != 0;
         if (!str) continue;
         union { double d; int64_t i; } u; u.d = a->data[i];
         trc_retain((const char*)(intptr_t)u.i);
     }
+}
+
+// A text PUSH puts into a cell of an array the counts know counts once more.
+static void trc_retain_pushed(JdbArray* a, double bits) {
+    if (!g_trc.live || !trc_on() || !g_rc.cap || !rc_find((uintptr_t)a)) return;
+    union { double d; int64_t i; } u; u.d = bits;
+    trc_retain((const char*)(intptr_t)u.i);
 }
 
 // A text slot lets go of a counted text. The count may reach zero while the
@@ -5469,6 +5524,17 @@ static void trc_release_later(const char* s) {
     RcEntry* e = trc_find((uintptr_t)s);
     if (!e || e->rc <= 0) return;
     if (--e->rc == 0) g_trc_zero.push_back({ e->key, e->gen });
+}
+
+// A cell written over or popped lets go of its text the way a slot does:
+// the text read out of the cell may still be on its way (a FUNC's answer,
+// an operand of the expression that made the call), so it goes at the
+// next drain with no FUNC frame open. Answers false for a text the table
+// does not know.
+static bool trc_cell_let_go(const char* s) {
+    if (!trc_find((uintptr_t)s)) return false;
+    trc_release_later(s);
+    return true;
 }
 
 static void trc_sweep_zero() {
@@ -5681,6 +5747,7 @@ static RcEntry* rc_materialize(JdbArray* row) {
     c->owner = (uintptr_t)p;
     c->owner_gen = pgen;
     p->flags |= JDB_ARR_OWNS_CHILDREN;
+    trc_retain_cells(row);
     return c;
 }
 
@@ -5827,6 +5894,7 @@ static void rc_register_children(uintptr_t parent_key, uint64_t parent_gen) {
         c->owns_cells = 0;
         c->owner = parent_key;
         c->owner_gen = parent_gen;
+        trc_retain_cells(row);
         any = true;
         rc_register_children(ck, c->gen);
     }
@@ -5857,6 +5925,7 @@ extern "C" void* jdb_rc_new(void* p, int32_t kind) {
     e->owner_gen = 0;
     if (p == g_iif_answer && !g_iif_answer_gen) g_iif_answer_gen = gen;
     g_rc.pool.push_back({ k, gen });
+    if (kind == JD_TAG_ARR) trc_retain_cells((JdbArray*)p);
     return p;
 }
 
@@ -5872,7 +5941,6 @@ extern "C" void* jdb_rc_new_flat(void* p) {
     if (!fresh) return p;
     RcEntry* e = rc_find((uintptr_t)p);
     JdbArray* a = (JdbArray*)p;
-    if (e) trc_retain_cells(a);
     if (!e || !a->data || (!arr_tagged(a) && !arr_all_rows(a))) return p;
     for (int64_t i = 0; i < a->length; i++) {
         if (cell_kind(a, i) == JD_TAG_NATIVE_MAP) {
@@ -5978,10 +6046,11 @@ extern "C" void* jdb_cfn_arg_map(int64_t bits, int32_t tag, int32_t counted) {
 // A fresh array that escapes uncounted (into a builtin that keeps it, a
 // cell of a holder that counts nothing): it is never freed, so the maps and
 // rows it shares with another array are kept for good as well, instead of
-// going when that array lets go of them.
+// going when that array lets go of them; so are the counted texts in it.
 extern "C" void jdb_rc_pin_cells(void* p) {
     if (!p || !g_rc.cap || !rc_ready()) return;
     JdbArray* a = (JdbArray*)p;
+    if (!rc_find((uintptr_t)p)) trc_retain_cells(a);
     if (!a->data || (!arr_tagged(a) && !arr_all_rows(a))) return;
     for (int64_t i = 0; i < a->length; i++) {
         if (cell_kind(a, i) == JD_TAG_NATIVE_MAP) {
@@ -6111,9 +6180,11 @@ static void rc_drop_cell_text(JdbArray* arr, int64_t idx) {
 
 static void rc_drop_popped_text(const void* arr, const char* s) {
     if (!s || !rc_ready() || !rc_on_owner()) return;
-    if (trc_release(s)) return;
     if (!g_rc.cap) return;
     RcEntry* e = rc_find((uintptr_t)arr);
+    // Only an array the counts know holds a count of a counted text in
+    // its cells; a cell of any other may share it with one that does.
+    if (e && e->kind == JD_TAG_ARR ? trc_cell_let_go(s) : trc_find((uintptr_t)s) != nullptr) return;
     if (!e || e->kind != JD_TAG_ARR || !e->owns_cells) return;
     if (!rc_guest_may_free(e->gen)) {
         g_rc.str_later.push_back((char*)s);
@@ -6236,6 +6307,7 @@ extern "C" void jdb_rc_take_cells(int64_t bits) {
             if (!s) continue;
             u.i = (int64_t)(intptr_t)jdb_str_own(s);
             a->data[i] = u.d;
+            trc_cell_let_go(s);
         }
     }
     e->owns_cells = 1;
@@ -8202,6 +8274,11 @@ int64_t jdb_dyn_arith(int64_t a, int32_t ta, int64_t b, int32_t tb,
                 return jdb_num::int_mod(a, b);
             default:
                 if (b == 0) { jdb_err_set("Division by zero", 1); return 0; }
+                // The smallest integer by -1 spills to the DOUBLE 2^63, as + - * do.
+                if (a == INT64_MIN && b == -1) {
+                    if (out_tag) *out_tag = JD_TAG_F64;
+                    union { double d; int64_t i; } q; q.d = 9223372036854775808.0; return q.i;
+                }
                 return jdb_num::int_div(a, b);
         }
     }

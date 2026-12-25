@@ -1410,9 +1410,34 @@ struct Reader {
         return h;
     }
 
+    // Ends the load before the first object is made when the nodes of the
+    // tree alone are more than one load may make.
+    void count_nodes(const cgltf_scene& scene) {
+        size_t n = scene.nodes_count > 1 ? 1 : 0;
+        std::vector<char> seen(d->nodes_count, 0);
+        std::vector<const cgltf_node*> todo(scene.nodes, scene.nodes + scene.nodes_count);
+        while (!todo.empty()) {
+            const cgltf_node& now = *todo.back();
+            todo.pop_back();
+            char& known = seen[cgltf_node_index(d, &now)];
+            if (known) continue;
+            known = 1;
+            n++;
+            Json extras;
+            if (now.mesh && now.mesh->primitives_count > 1 && !scene_extras(d, now.extras, extras, fn))
+                for (cgltf_size i = 0; i < now.mesh->primitives_count; i++)
+                    if (now.mesh->primitives[i].type == cgltf_primitive_type_triangles) n++;
+            todo.insert(todo.end(), now.children, now.children + now.children_count);
+        }
+        if (n > kMostObjects)
+            fail(fn, "the tree of the file makes " + std::to_string(n) + " nodes, one load makes at most " +
+                     std::to_string(kMostObjects) + " objects");
+    }
+
     int64_t tree() {
         const cgltf_scene* scene = d->scene ? d->scene : (d->scenes_count ? &d->scenes[0] : nullptr);
         if (!scene || scene->nodes_count == 0) fail(fn, "the file has no scene with a node");
+        count_nodes(*scene);
         struct Open {
             const cgltf_node* node;
             int64_t parent;
