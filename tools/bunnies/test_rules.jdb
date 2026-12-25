@@ -218,6 +218,35 @@ DO
 LOOP UNTIL bay{"round"} >= 2 ORELSE n_turns > 60
 Check("a boss is not held by a hug", helps, ["ink"])
 
+' ---- chapter 3: the flood of the last part ----
+Fresh()
+BUNNY_RULES.JOINPARTY("moehrchen")
+BUNNY_RULES.JOINPARTY("hasi")
+DIM flood = BUNNY_RULES.NEWFIGHT([["bigcrab", 8]], "")
+DIM flood_try = 0
+DIM flood_out = NONE
+DIM crab = flood{"units"}[3]
+crab{"hp"} = INT(crab{"max"} * 0.3)
+FOR flood_try = 1 TO 6
+    IF crab{"phase"} < 3 THEN flood_out = BUNNY_RULES.ACTION(flood, 0, {"do": "attack", "to": 3}, 1)
+NEXT flood_try
+Check("at a third of its life the crab comes to its last part", crab{"phase"}, 3)
+Check("the flood sweeps the two others off", SELECT(LAMBDA u -> MAP.EXISTS(u{"states"}, "swept"), TAKE(3, flood{"units"})), [TRUE, TRUE, FALSE])
+Check("and one stands, braver than before", MAP.EXISTS(flood{"units"}[2]{"states"}, "brave") ANDALSO flood{"units"}[2]{"mp"} = flood{"units"}[2]{"maxmp"}, TRUE)
+Check("who is swept off misses a turn", BUNNY_RULES.D{"rules"}{"states"}{"swept"}{"skip"}, TRUE)
+Fresh()
+BUNNY_RULES.JOINPARTY("moehrchen")
+BUNNY_RULES.JOINPARTY("hasi")
+flood = BUNNY_RULES.NEWFIGHT([["bigcrab", 8]], "")
+crab = flood{"units"}[3]
+crab{"hp"} = INT(crab{"max"} * 0.3)
+flood{"units"}[2]{"hp"} = 0
+FOR flood_try = 1 TO 6
+    IF crab{"phase"} < 3 THEN flood_out = BUNNY_RULES.ACTION(flood, 0, {"do": "attack", "to": 3}, 1)
+NEXT flood_try
+Check("without her on her feet nobody is swept off", ANY(SELECT(LAMBDA u -> MAP.EXISTS(u{"states"}, "swept"), TAKE(3, flood{"units"}))), FALSE)
+Check("and the fight goes on", BUNNY_RULES.CHECKOVER$(flood), "")
+
 ' ---- chapter 2 ----
 Fresh()
 BUNNY_RULES.JOINPARTY("moehrchen")
