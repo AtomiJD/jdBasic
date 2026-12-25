@@ -972,7 +972,11 @@ void VM::register_file_builtins() {
             if (!in) throw std::runtime_error("Cannot open: " + src);
             std::ofstream out(dst, std::ios::binary | std::ios::trunc);
             if (!out) throw std::runtime_error("Cannot write: " + dst);
-            out << in.rdbuf();
+            char buf[65536];
+            while (in.read(buf, sizeof(buf)) || in.gcount() > 0)
+                out.write(buf, in.gcount());
+            if (in.bad()) throw std::runtime_error("Cannot read: " + src);
+            out.flush();
             if (!out) throw std::runtime_error("Cannot write: " + dst);
         }
         static void run(const std::vector<Value>& args, bool move) {

@@ -7,6 +7,12 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
 
 ## New
 
+- **MCP: your own tools answer with pictures** (#1285): a handler of
+  `--mcp --tools <dir>` may return a map with `"text"`, `"images"` (paths of
+  PNG or JPG files) and `"error"`. It runs on the thread of `jdb_eval`, so it
+  can draw a scene made there, and it is still there after `jdb_reset` and
+  `jdb_loadws`. **Changed:** what a handler prints is part of its answer, and
+  a call while a program of `jdb_load` runs answers `VM busy`.
 - **SCENE: pictures without texture coordinates** (#1282): `"triplanar"` of a
   lit material lays its pictures along the three axes of the mesh, for rocks,
   terrain and the shapes of `SCENE.MODEL`. It moves, turns and bends with the
@@ -93,6 +99,7 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
 
 ## Fixed
 
+- **FILE.COPY and FILE.MOVE of an empty file on Linux and macOS** (#1894): failed with `Cannot write`; the copy is made now, with 0 bytes.
 - **A typed FUNC that ends without RETURN answers the zero of its kind**
   (#1794), on both backends: 0, FALSE, the empty text, the empty date, an
   empty array or map, a new instance of a TYPE. A compiled `FUNC ... AS DATE`
