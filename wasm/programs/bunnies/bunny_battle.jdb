@@ -14,6 +14,7 @@ DIM looks = []                   ' how each unit is shown
 DIM ground = {}                  ' map name -> picture
 DIM backdrop = -1
 DIM pops = []                    ' jumping numbers and words
+DIM helper_looks = {}            ' those who help without a turn: x, y, clip, since
 DIM effects = []
 DIM head$ = ""                   ' the line at the top
 DIM active = -1
@@ -305,6 +306,11 @@ EXPORT SUB DRAWBATTLE()
     FOR EACH k IN order
         DrawUnit(k)
     NEXT k
+    DIM helper$ = ""
+    FOR EACH helper$ IN MAP.KEYS(helper_looks)
+        DIM hl = helper_looks{helper$}
+        BUNNY_CORE.DRAWFEET(B{"helpers"}{helper$}{"sheet"}, hl{"clip"}, BUNNY_CORE.NOW_MS - hl{"since"}, hl{"x"}, hl{"y"})
+    NEXT helper$
     DrawDark
     effects = FILTER(LAMBDA e -> BUNNY_CORE.NOW_MS - e{"since"} < e{"ms"}, effects)
     FOR EACH one IN effects
@@ -502,6 +508,22 @@ SUB ShowEvents(events)
                 Jump(e{"to"}, BUNNY_CORE.T$("state." + e{"state"}), IIF(BUNNY_RULES.D{"rules"}{"states"}{e{"state"}}{"bad"} ?? FALSE, "poison", "heal"), 1)
                 IF BUNNY_CORE.THERE("fx_" + e{"state"} + ".png") THEN Fx(e{"state"}, e{"to"})
                 Pause(260)
+            CASE "helper"
+                DIM hl = helper_looks{e{"id"}}
+                DIM home = B{"helpers"}{e{"id"}}{"at"}
+                IF e{"to"} >= 0 THEN
+                    hl{"x"} = looks[e{"to"}]{"x"} + IIF(fight{"units"}[e{"to"}]{"side"} = "hero", 14, 26)
+                    hl{"y"} = looks[e{"to"}]{"y"} + 2
+                ENDIF
+                hl{"clip"} = e{"clip"}
+                hl{"since"} = BUNNY_CORE.NOW_MS
+                IF e{"sound"} <> "" THEN BUNNY_SOUND.SFX(e{"sound"}, hl{"x"} / 640, 1)
+                IF e{"text"} <> "" THEN head$ = BUNNY_CORE.T$(e{"text"})
+                Pause(1100)
+                head$ = ""
+                hl{"x"} = home[0]
+                hl{"y"} = home[1]
+                hl{"clip"} = "idle"
             CASE "blocked"
                 Jump(e{"to"}, BUNNY_CORE.T$("fight.blocked"), "mp", 1)
                 BUNNY_SOUND.SFX("guard", 0.5, 1)
@@ -856,6 +878,11 @@ EXPORT FUNC FIGHTNOW$(foes, surprise$)
     looks = []
     pops = []
     effects = []
+    helper_looks = {}
+    DIM helper$ = ""
+    FOR EACH helper$ IN fight{"helpers"}
+        helper_looks{helper$} = {"x": B{"helpers"}{helper$}{"at"}[0], "y": B{"helpers"}{helper$}{"at"}[1], "clip": "idle", "since": BUNNY_CORE.NOW_MS}
+    NEXT helper$
     active = -1
     aimed = -1
     FOR k = 0 TO LEN(fight{"units"}) - 1

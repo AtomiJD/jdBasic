@@ -18,7 +18,7 @@ SUB Check(what$, got AS VARIANT, want AS VARIANT)
 ENDSUB
 
 BUNNY_RULES.SETDATA("game", JSON.PARSE(TXTREADER$(folder$ + "data_game.json")))
-FOR EACH name$ IN ["rules", "heroes", "items", "skills", "foes", "quests", "shop"]
+FOR EACH name$ IN ["rules", "heroes", "items", "skills", "foes", "quests", "shop", "battle"]
     BUNNY_RULES.SETDATA(name$, JSON.PARSE(TXTREADER$(folder$ + "data_" + name$ + ".json")))
 NEXT name$
 DIM game = JSON.PARSE(TXTREADER$(folder$ + "data_game.json"))
@@ -167,6 +167,54 @@ DIM eyes = BUNNY_RULES.NEWFIGHT([["blobb", 1]], "")
 DIM asleep_events = BUNNY_RULES.FOEACTION(eyes, 1, {"id": "bump", "kind": "hit", "power": 1, "after": "closed"}, 0, 1)
 Check("a move can leave a state", MAP.EXISTS(eyes{"units"}[1]{"states"}, "closed"), TRUE)
 Check("shut eyes keep blows off", BUNNY_RULES.FACTOR(eyes{"units"}[1], "take"), 0.15)
+
+' ---- chapter 3: a helper without a turn ----
+Fresh()
+BUNNY_RULES.JOINPARTY("moehrchen")
+DIM alone = BUNNY_RULES.NEWFIGHT([["blobb", 1], ["blobb", 1]], "")
+Check("nobody helps before she is freed", LEN(alone{"helpers"}), 0)
+known = BUNNY_RULES.EFFECT("flag kraki_with")
+DIM bay = BUNNY_RULES.NEWFIGHT([["blobb", 1], ["blobb", 1]], "")
+Check("the squid comes along once she is freed", bay{"helpers"}, ["kraki"])
+DIM helps = []
+DIM bay_turn = NONE
+DIM e = NONE
+DIM n_turns = 0
+DO
+    bay_turn = BUNNY_RULES.NEXTTURN(bay)
+    n_turns = n_turns + 1
+    FOR EACH e IN bay_turn[1]
+        IF e{"do"} = "helper" THEN PUSH(helps, [bay{"round"}, e{"act"}, e{"to"}])
+    NEXT e
+LOOP UNTIL bay{"round"} >= 5 ORELSE n_turns > 60
+Check("she helps in every second round", SELECT(LAMBDA q -> q[0], helps), [2, 4])
+Check("first a hug that holds one foe, then ink for all", SELECT(LAMBDA q -> q[1], helps), ["hug", "ink"])
+Check("the hug went to a foe", helps[0][2] >= 2, TRUE)
+Check("ink makes both foes weak", SELECT(LAMBDA u -> MAP.EXISTS(u{"states"}, "weak"), DROP(2, bay{"units"})), [TRUE, TRUE])
+bay = BUNNY_RULES.NEWFIGHT([["blobb", 1]], "")
+bay{"units"}[1]{"hp"} = 1
+helps = []
+n_turns = 0
+DO
+    bay_turn = BUNNY_RULES.NEXTTURN(bay)
+    n_turns = n_turns + 1
+    FOR EACH e IN bay_turn[1]
+        IF e{"do"} = "helper" THEN PUSH(helps, [e{"act"}, e{"to"}])
+    NEXT e
+LOOP UNTIL bay{"round"} >= 2 ORELSE n_turns > 60
+Check("a heroine who is badly hurt is hugged first", helps, [["cuddle", 1]])
+Check("and the hug heals", bay{"units"}[1]{"hp"} > 1, TRUE)
+bay = BUNNY_RULES.NEWFIGHT([["owl", 6]], "")
+helps = []
+n_turns = 0
+DO
+    bay_turn = BUNNY_RULES.NEXTTURN(bay)
+    n_turns = n_turns + 1
+    FOR EACH e IN bay_turn[1]
+        IF e{"do"} = "helper" THEN PUSH(helps, e{"act"})
+    NEXT e
+LOOP UNTIL bay{"round"} >= 2 ORELSE n_turns > 60
+Check("a boss is not held by a hug", helps, ["ink"])
 
 ' ---- chapter 2 ----
 Fresh()
