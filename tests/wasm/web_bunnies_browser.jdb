@@ -232,8 +232,9 @@ SUB GoToBay()
     Check("the page is ready a third time", CDP.WAIT_JS(page, "typeof ide!=='undefined' && !!ide.fs && !!ide.term", 30000))
     SLEEP 1500
     CopyGame
-    BeginIn("map_bay", "['flag bay_saved','tide high','fade in']")
+    BeginIn("map_bay", "['flag bay_saved','flag line_a','tide high','fade in']")
     Check("the harbour opens", Where(){"map"} = "map_bay")
+    Check("the shanty has its first line", CDP.WAIT_JS(page, "(()=>{try{return JSON.parse(ide.fs.readFile('/song.json',{encoding:'utf8'})).song==='bay:2'}catch(e){return false}})()", 20000))
     SLEEP 3000
     Cost("harbour at high water")
     Shot("b3_harbour")

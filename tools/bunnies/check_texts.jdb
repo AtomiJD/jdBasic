@@ -144,7 +144,7 @@ Check("every step leads somewhere", bad_steps)
 DIM letters = UNIQUE(-(JOIN(MAP.VALUES(de), "") + JOIN(MAP.VALUES(en), "")))
 Check("every letter can be drawn", FILTER(LAMBDA c$ -> INSTR("|{}", c$) < 0 ANDALSO NOT MAP.EXISTS(font, c$), letters))
 Check("stars come in pairs", FILTER(LAMBDA t$ -> (LEN(t$) - LEN(REPLACE$(t$, "*", ""))) MOD 2 = 1, APPEND(MAP.VALUES(de), MAP.VALUES(en))))
-Check("the pack lists are current: run tools/bunnies/gen_packs.jdb", IIF(OS.EXEC(OS.SELF$(), ["tools/bunnies/gen_packs.jdb", "--check"]){"exit_code"} = 0, [], ["packs.json"]))
+IF OS.FEATURE("INTERPRETER") THEN Check("the pack lists are current: run tools/bunnies/gen_packs.jdb", IIF(OS.EXEC(OS.SELF$(), ["tools/bunnies/gen_packs.jdb", "--check"]){"exit_code"} = 0, [], ["packs.json"]))
 PRINT MAP.SIZE(de); " texts in each language"
 PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
 IF failed > 0 THEN END 1

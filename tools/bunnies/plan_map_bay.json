@@ -139,7 +139,7 @@
 
 "object person toni: 47,23 id=toni face=down",
 "object prop cage_kraki: 49.5,22 id=cage",
-"object person kraki: 51,23 id=kraki face=down",
+"object person kraki: 49.5,21.75 id=kraki face=down",
 "object person heinz: 8,17 id=heinz face=down",
 "object person sailor_a: 24,25 id=sailor_a face=down",
 "object person sailor_b: 26,25 id=sailor_b face=down",

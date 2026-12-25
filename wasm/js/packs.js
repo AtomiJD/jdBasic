@@ -43,7 +43,7 @@ const packs = (function(){
   }
 
   // The further packs of a folder, one after the other. A pack that does not
-  // come is asked for again a few times: the game waits for it at a door.
+  // come is asked for again until it does: the game waits for it at a door.
   const following = {};
   async function follow(n){
     if (following[n]) return;
@@ -51,10 +51,10 @@ const packs = (function(){
     let more = [];
     try { more = Object.keys(JSON.parse(ide.fs.readFile('/' + n + '/packs.json', { encoding:'utf8' }))).sort(); } catch(e){}
     for (const part of more){
-      for (let tries = 0; tries < 6; tries++){
+      for (let tries = 1; ; tries++){
         try { ide.fs.stat('/' + n + '/.complete_' + part); break; } catch(e){}
         try { await fetchPack(part, ()=>{}, n); }
-        catch(e){ console.error('pack ' + part, e); await new Promise(r => setTimeout(r, 4000 * (tries + 1))); }
+        catch(e){ console.error('pack ' + part, e); await new Promise(r => setTimeout(r, Math.min(30000, 4000 * tries))); }
       }
     }
     following[n] = false;
