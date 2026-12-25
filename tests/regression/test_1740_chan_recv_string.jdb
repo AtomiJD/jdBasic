@@ -2,6 +2,7 @@
 ' STRING is kept as text: the heap stays flat over many receives, for a
 ' global, a FUNC local, a DIM in a FUNC and in a loop, a STRING parameter
 ' and a STRING field of a TYPE, and every receive delivers the text sent.
+' The heap bounds do not count under JDB_RC_POISON, which keeps what it frees.
 OPTION "EXPLICIT"
 
 TYPE Box
@@ -33,6 +34,7 @@ ENDSUB
 
 SUB CheckFlat(h AS INTEGER, label AS STRING)
     DIM grown AS INTEGER = SYS.HEAP() - h
+    IF GETENV$("JDB_RC_POISON") <> "" THEN grown = 0
     Check(grown < bound, label + " heap grew " + STR$(grown) + " bytes")
 ENDSUB
 
