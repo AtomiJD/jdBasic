@@ -32040,6 +32040,8 @@ void LLVMCodegen::adopt_runtime_text(const std::string& var_name, TypedValue& rh
 // which a slot that holds its value with its tag takes over under JDB_VARIANT.
 bool LLVMCodegen::variant_fresh_text(const TypedValue& rhs, const Expr* src) {
     if (rhs.tag != JD_TAG_STR || !src || std::getenv("JDB_NO_STROWN")) return false;
+    // A FUNC AS STRING whose callers own its answer hands over a text of its own.
+    if (src->kind == ExprKind::CALL && fresh_string_funcs.count(src->func_name)) return true;
     if (src->kind == ExprKind::CALL) {
         std::string up = src->func_name;
         std::transform(up.begin(), up.end(), up.begin(), ::toupper);
@@ -33477,15 +33479,44 @@ void LLVMCodegen::scan_fresh_string_funcs(const std::vector<StmtPtr>& program) {
         uit->second.hands_text = returns_through_finally(*fn);
     }
 
+    // A name declared AS VARIANT: a parameter or DIM of the FUNC, or a
+    // global no name of the FUNC hides. A STRING FUNC answers a copy of the
+    // text such a slot holds, or the text of its number.
+    std::unordered_set<std::string> variant_globals;
+    for (auto& stmt : program)
+        if (stmt && stmt->kind == StmtKind::DIM && stmt->declares_variant && !stmt->var_name.empty())
+            variant_globals.insert(stmt->var_name);
+    auto variant_name = [&](const Stmt& fn, const std::string& name) {
+        if (!variant_mode) return false;
+        for (auto& p : fn.params())
+            if (p.name == name) return p.as_variant;
+        bool declared = false, variant = false;
+        std::function<void(const Stmt&)> seek = [&](const Stmt& s) {
+            if (s.kind == StmtKind::DIM && s.var_name == name) {
+                declared = true;
+                if (s.declares_variant) variant = true;
+            }
+            for (auto& br : s.branches) for (auto& b : br.body) if (b) seek(*b);
+            for (auto& b : s.body)           if (b) seek(*b);
+            for (auto& c : s.catch_body())   if (c) seek(*c);
+            for (auto& f : s.finally_body()) if (f) seek(*f);
+        };
+        for (auto& b : fn.body) if (b) seek(*b);
+        if (declared) return variant;
+        return variant_globals.count(name) > 0 && !fn_local_names(fn).count(name);
+    };
+
     // A RETURN that hands back a text it made: a join, a number, a made
     // call or an owned local. Its FUNC copies every other answer, so the
     // caller owns each one, unless every way out is such a RETURN. A read
     // of a map value or a cell is one too: the read may copy the text or
     // render a number for this use, and the answer's tag tells the RETURN
-    // whether to take that text over or to copy the one the cell keeps.
+    // whether to take that text over or to copy the one the cell keeps. So
+    // is a read of a VARIANT, which the RETURN copies or renders.
     auto makes_text = [&](const Stmt& fn, const Expr& e, const std::unordered_set<std::string>& owned) {
         if (expr_yields_fresh_string(e)) return true;
         if (e.kind == ExprKind::INDEX) return true;
+        if (e.kind == ExprKind::VARIABLE && variant_name(fn, e.str_val)) return true;
         if (e.kind == ExprKind::LITERAL_STRING) return false;
         if (e.kind == ExprKind::VARIABLE && string_param(fn, e.str_val)) return false;
         return fresh_expr(fn, e, owned);

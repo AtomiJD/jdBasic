@@ -1,0 +1,16 @@
+' IMPORT helper of test_1889_handed_text_variant_global.jdb: module FUNCs AS
+' STRING that make their text, or answer a VARIANT local.
+EXPORT MODULE TEST_1889_MOD
+
+EXPORT FUNC ModMade(k AS INTEGER) AS STRING
+    IF k = 1 THEN
+        RETURN "mod" + STR$(k)
+    ELSE
+        RETURN "other" + STR$(k)
+    ENDIF
+ENDFUNC
+
+EXPORT FUNC ModFromVariant(k AS INTEGER) AS STRING
+    DIM vv AS VARIANT = "mv" + STR$(k)
+    RETURN vv
+ENDFUNC

@@ -1,0 +1,216 @@
+' A VARIANT slot takes over the text a FUNC AS STRING hands it: a FUNC that
+' makes its text on one way out and lends a global on another, one that
+' answers an array cell or a map value, one that always makes it, a module
+' FUNC; into a VARIANT global that held a number first and into a VARIANT
+' local of a SUB. A FUNC AS STRING that answers a VARIANT local, a VARIANT
+' parameter or a VARIANT global hands its caller the copy it makes, and the
+' caller lets go of it: into a STRING, a VARIANT, a STRING local of a SUB,
+' LEN. Every slot keeps reading its own value after the source changes. A
+' STRING global that is aliased and passed to a SUB keeps its values. Each
+' shape runs 3 x 20000 times and the heap stays flat (not checked under
+' JDB_RC_POISON, which keeps what it frees).
+OPTION "EXPLICIT"
+IMPORT TEST_1889_MOD
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+DIM g_text AS STRING = "global"
+DIM g_any AS VARIANT = "any text"
+
+FUNC MadeOrGlobal(k AS INTEGER) AS STRING
+    IF k = 1 THEN RETURN "made" + STR$(k)
+    RETURN g_text
+ENDFUNC
+
+FUNC Always(k AS INTEGER) AS STRING
+    RETURN "always" + STR$(k)
+ENDFUNC
+
+FUNC TextCell(a AS ARRAY, i AS INTEGER) AS STRING
+    RETURN a[i]
+ENDFUNC
+
+FUNC MapText(m AS MAP) AS STRING
+    RETURN m{"t"}
+ENDFUNC
+
+FUNC FromVariant(k AS INTEGER) AS STRING
+    DIM vv AS VARIANT = "v" + STR$(k)
+    RETURN vv
+ENDFUNC
+
+FUNC FromVariantNumber(k AS INTEGER) AS STRING
+    DIM vv AS VARIANT = k * 2
+    RETURN vv
+ENDFUNC
+
+FUNC FromVariantParam(p AS VARIANT) AS STRING
+    RETURN p
+ENDFUNC
+
+FUNC FromVariantGlobal() AS STRING
+    RETURN g_any
+ENDFUNC
+
+FUNC VariantOrLiteral(k AS INTEGER) AS STRING
+    DIM vv AS VARIANT = "w" + STR$(k)
+    IF k > 0 THEN RETURN vv
+    RETURN "literal"
+ENDFUNC
+
+DIM texts AS ARRAY = ["cell text", "t1"]
+DIM bag AS MAP = {"t": "map text"}
+DIM held AS VARIANT = 0
+DIM answer AS STRING = ""
+DIM heap_marks AS ARRAY = []
+DIM round_no AS INTEGER = 0
+DIM i AS INTEGER = 0
+DIM seen AS INTEGER = 0
+DIM poison AS BOOLEAN = GETENV$("JDB_RC_POISON") <> ""
+
+SUB HeapCheck(label AS STRING)
+    DIM grew AS INTEGER = heap_marks[2] - heap_marks[0]
+    IF poison THEN grew = 0
+    Check(grew < 20000, label + ": heap grew " + STR$(grew))
+ENDSUB
+
+' ---- values ----
+
+held = MadeOrGlobal(0)
+Check(held = "global", "VARIANT: a lent global")
+held = MadeOrGlobal(1)
+Check(held = "made1", "VARIANT: a made text")
+held = TextCell(texts, 0)
+Check(held = "cell text" ANDALSO texts[0] = "cell text", "VARIANT: an array cell")
+held = MapText(bag)
+Check(held = "map text" ANDALSO bag{"t"} = "map text", "VARIANT: a map value")
+held = TEST_1889_MOD.ModMade(1)
+Check(held = "mod1", "VARIANT: a module FUNC")
+held = MadeOrGlobal(0)
+g_text = "changed"
+Check(held = "global", "VARIANT keeps its copy when the global changes: " + held)
+g_text = "global"
+held = 7
+Check(held = 7, "VARIANT takes a number after a text")
+held = Always(3)
+Check(held = "always3", "VARIANT takes a text after a number")
+
+answer = FromVariant(4)
+Check(answer = "v4", "RETURN of a VARIANT local holding a text")
+answer = "" + FromVariantNumber(21)
+Check(answer = "42", "RETURN of a VARIANT local holding a number")
+answer = FromVariantParam("pp")
+Check(answer = "pp", "RETURN of a VARIANT parameter holding a text")
+answer = "" + FromVariantParam(5)
+Check(answer = "5", "RETURN of a VARIANT parameter holding a number")
+answer = FromVariantGlobal()
+Check(answer = "any text" ANDALSO g_any = "any text", "RETURN of a VARIANT global")
+answer = VariantOrLiteral(2) + "|" + VariantOrLiteral(0)
+Check(answer = "w2|literal", "RETURN of a VARIANT local or a literal: " + answer)
+held = FromVariant(8)
+Check(held = "v8", "RETURN of a VARIANT local into a VARIANT")
+Check(LEN(FromVariant(10)) = 3, "RETURN of a VARIANT local into LEN")
+answer = TEST_1889_MOD.ModFromVariant(6)
+Check(answer = "mv6", "module FUNC answering a VARIANT local")
+
+' ---- a STRING global that is aliased and passed to a SUB ----
+
+DIM loose AS STRING = ""
+DIM alias_of AS STRING = ""
+
+SUB Consume(x AS STRING)
+    IF LEN(x) = 0 THEN seen = seen - 1000
+ENDSUB
+
+loose = MadeOrGlobal(1)
+alias_of = loose
+loose = MadeOrGlobal(0)
+Consume(loose)
+loose = TextCell(texts, 1)
+Check(alias_of = "made1" ANDALSO loose = "t1", "aliased STRING global keeps its values: " + alias_of + " " + loose)
+
+' ---- heap stays flat ----
+
+heap_marks = []
+seen = 0
+FOR round_no = 1 TO 3
+    FOR i = 1 TO 20000
+        held = MadeOrGlobal(0)
+        held = MadeOrGlobal(1)
+        held = Always(i)
+        held = TextCell(texts, 0)
+        held = MapText(bag)
+        held = TEST_1889_MOD.ModMade(i MOD 2)
+        IF held = "mod1" ORELSE held = "other0" THEN seen = seen + 1
+    NEXT i
+    heap_marks = APPEND(heap_marks, SYS.HEAP())
+NEXT round_no
+Check(seen = 60000, "into a VARIANT global read right: " + STR$(seen))
+HeapCheck("into a VARIANT global")
+
+SUB VariantRound()
+    DIM lv AS VARIANT = 0
+    DIM j AS INTEGER = 0
+    FOR j = 1 TO 20000
+        lv = MadeOrGlobal(0)
+        lv = MadeOrGlobal(1)
+        lv = TextCell(texts, 0)
+        lv = MapText(bag)
+    NEXT j
+    IF lv <> "map text" THEN failed = failed + 1
+ENDSUB
+
+heap_marks = []
+FOR round_no = 1 TO 3
+    VariantRound()
+    heap_marks = APPEND(heap_marks, SYS.HEAP())
+NEXT round_no
+HeapCheck("into a VARIANT local of a SUB")
+
+heap_marks = []
+seen = 0
+FOR round_no = 1 TO 3
+    FOR i = 1 TO 20000
+        answer = FromVariant(i)
+        answer = FromVariantNumber(i)
+        answer = FromVariantParam("pp")
+        answer = FromVariantGlobal()
+        answer = VariantOrLiteral(i MOD 2)
+        held = FromVariant(1)
+        seen = seen + LEN(FromVariant(1)) + LEN(TEST_1889_MOD.ModFromVariant(1))
+    NEXT i
+    heap_marks = APPEND(heap_marks, SYS.HEAP())
+NEXT round_no
+Check(seen = 60000 * 5 ANDALSO held = "v1", "VARIANT answers read right: " + STR$(seen))
+HeapCheck("answers of a VARIANT")
+
+SUB AnswerRound()
+    DIM inner AS STRING = ""
+    DIM j AS INTEGER = 0
+    FOR j = 1 TO 20000
+        inner = FromVariant(j)
+        inner = FromVariantParam(j)
+        inner = VariantOrLiteral(1)
+    NEXT j
+    IF inner <> "w1" THEN failed = failed + 1
+ENDSUB
+
+heap_marks = []
+FOR round_no = 1 TO 3
+    AnswerRound()
+    heap_marks = APPEND(heap_marks, SYS.HEAP())
+NEXT round_no
+HeapCheck("answers of a VARIANT into a STRING local of a SUB")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
