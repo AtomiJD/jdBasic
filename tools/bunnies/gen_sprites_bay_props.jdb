@@ -1,0 +1,263 @@
+' Draws the things of Shell Bay: the harbour boat and the tide bell. Their foot
+' is 5 rows above the lower edge.
+'   jdBasic tools/bunnies/gen_sprites_bay_props.jdb look <id|all> [zoom] [per row] [picture, @ is the id]
+'   jdBasic tools/bunnies/gen_sprites_bay_props.jdb make <ids|all> [folder]
+'   jdBasic tools/bunnies/gen_sprites_bay_props.jdb show [picture]
+' show puts the finished files together as the game draws them.
+' Run from the root of the worktree.
+OPTION "EXPLICIT"
+IMPORT SPRITE_KIT
+IMPORT SPRITE_STAGE
+IMPORT SPR
+
+CONST BACK = 0
+CONST MIDDLE = 1
+CONST FRONT = 2
+CONST GLOW = 3
+CONST PI2 = 6.28318
+CONST SIDE = 64
+
+' Clips: name, frames, pictures a second, whether it goes round.
+DIM clips_of AS MAP = {}
+clips_of{"boat"} = [["idle", 8, 5, TRUE], ["sail", 8, 8, TRUE]]
+clips_of{"tidebell"} = [["idle", 8, 5, TRUE], ["on", 8, 10, TRUE]]
+
+' ---- the boat ----
+
+DIM rock AS DOUBLE = 0
+
+' The row y of the boat at column x while its bow is rock pixels up.
+FUNC Hull(x, y) AS ARRAY
+    RETURN [x, y - rock * (x - 32) / 28]
+ENDFUNC
+FUNC Beam(x, y, r) AS ARRAY
+    RETURN [x, y - rock * (x - 32) / 28, r]
+ENDFUNC
+
+' Mast, rolled or set sail, pennant.
+SUB Rigging(sailing AS BOOLEAN, f)
+    DIM wave AS DOUBLE = SIN(f / 8 * PI2)
+    DIM lift AS DOUBLE = Hull(48, 0)[1]
+    DIM k AS INTEGER
+    SPR.RAY(BACK, 49, 8 + ROUND(lift), 60, ROUND(37 + Hull(60, 0)[1]), "drift", 1)
+    SPR.ADD(BACK, SPR.BX(47, 5 + ROUND(lift), 49, 48), "wood", 3, 1)
+    IF sailing THEN
+        DIM full AS DOUBLE = 60.6 + wave * 0.8
+        SPR.ADD(MIDDLE, SPR.RO([[49, 11 + lift], [55, 10 + lift], [full - 1, 15 + lift], [full + 0.6, 23 + lift], [full - 1, 31 + lift], [54, 34 + lift], [49, 33 + lift], [51, 22 + lift]]), "cream", 4, 2)
+        ' seams, two stripes, a patch with its stitches
+        FOR k = 0 TO 1
+            SPR.OVER(MIDDLE, SPR.LI([[49, 16 + k * 11 + lift, 1.4], [55, 15 + k * 12 + lift, 1.4], [62, 17 + k * 11 + lift, 1.4]]), "coral", 3)
+        NEXT k
+        SPR.ART(MIDDLE, 53, 20 + lift, ["2.2.2", "33332", "23333", "33332", "2.2.2"], "teal")
+        ' yards
+        SPR.ADD(FRONT, SPR.LI([[45, 11 + lift, 1.3], [59, 9.6 + lift, 1.2]]), "wood", 4, 0)
+        SPR.ADD(FRONT, SPR.LI([[45, 34 + lift, 1.3], [58, 34.6 + lift, 1.2]]), "wood", 4, 0)
+    ELSE
+        ' the sail rolled round its yard and tied to the mast
+        SPR.ADD(MIDDLE, SPR.RO([[48, 11 + lift], [52, 13 + lift], [53, 23 + lift], [51.6, 34 + lift], [48, 35 + lift], [46, 33 + lift], [45.6, 22 + lift], [46, 13 + lift]]), "cream", 4, 2)
+        SPR.OVER(MIDDLE, SPR.LI([[50, 13 + lift, 0.7], [51, 23 + lift, 0.7], [49, 34 + lift, 0.7]]), "coral", 3)
+        FOR k = 0 TO 2
+            SPR.OVER(MIDDLE, SPR.LI([[44, 16 + k * 7 + lift, 0.9], [54, 17 + k * 7 + lift, 0.9]]), "cream", 1)
+        NEXT k
+    ENDIF
+    ' the pennant
+    DIM blow AS DOUBLE = IIF(sailing, 1, 0.3)
+    SPR.ADD(FRONT, SPR.SH([[49, 3 + lift], [54, 4 + lift + wave], [59 - (1 - blow) * 3, 5.4 + lift - wave * 1.4 + (1 - blow) * 4], [53, 7.4 + lift + wave * 0.5 + (1 - blow) * 2], [49, 8 + lift]]), "red", 3, 0)
+    SPR.DOT(FRONT, 47, 3 + ROUND(lift), "gold", 3, 3, 2)
+ENDSUB
+
+SUB Boat(clip$, f)
+    DIM sailing AS BOOLEAN = clip$ = "sail"
+    DIM k AS INTEGER
+    DIM a AS DOUBLE = f / 8 * PI2
+    rock = IIF(sailing, 1.6 + SIN(a) * 0.9, SIN(a) * 1.1)
+    ' the inside: far wall, floor, a bench in the stern, one in the bow
+    DIM hole AS ARRAY = SPR.RO([Hull(5, 43), Hull(18, 45), Hull(34, 45), Hull(48, 43), Hull(60, 37), Hull(52, 48), Hull(38, 55), Hull(20, 55), Hull(7, 50)])
+    SPR.ADD(BACK, hole, "wood", 1, 0)
+    SPR.OVER(BACK, SPR.RO([Hull(8, 48), Hull(22, 47.6), Hull(42, 47.6), Hull(52, 46), Hull(44, 55), Hull(16, 55)]), "wood", 2)
+    FOR EACH k IN [17, 27, 37, 47]
+        SPR.OVER(BACK, SPR.LI([Beam(k, 46, 0.6), Beam(k - 2, 54, 0.6)]), "wood", 1)
+    NEXT k
+    Rigging(sailing, f)
+    SPR.ADD(BACK, SPR.SH([Hull(8, 44.4), Hull(15, 45.4), Hull(14, 49), Hull(8, 48)]), "drift", 4, 1)
+    ' the far rim
+    SPR.ADD(BACK, SPR.LI([Beam(4, 42, 1.5), Beam(22, 46.6, 1.5), Beam(44, 46, 1.5), Beam(61, 35.6, 1.5)]), "drift", 4, 0)
+    ' the near side, three planks high
+    DIM wall AS ARRAY = SPR.RO([Hull(3.4, 45), Hull(12, 51), Hull(26, 53.4), Hull(42, 52.4), Hull(54, 45.8), Hull(61.6, 36), Hull(60, 46), Hull(54, 55), Hull(46, 60), Hull(18, 60), Hull(8, 57.6), Hull(4.4, 51)]) * SPR.BX(0, 0, 63, 59)
+    SPR.ADD(MIDDLE, wall, "drift", 3, 2)
+    SPR.OVER(MIDDLE, SPR.LI([Beam(3, 49.6, 0.7), Beam(22, 57, 0.7), Beam(46, 57, 0.7), Beam(62, 41, 0.7)]), "drift", 1)
+    SPR.OVER(MIDDLE, SPR.LI([Beam(4, 53.6, 0.7), Beam(22, 60, 0.7), Beam(44, 60, 0.7), Beam(60, 46, 0.7)]), "drift", 1)
+    ' one plank is newer than the others, with its nails
+    DIM patch AS ARRAY = SPR.SH([Hull(18, 55), Hull(29, 55.6), Hull(29, 58), Hull(18, 58)])
+    SPR.OVER(MIDDLE, patch, "wood", 4)
+    SPR.DOT(MIDDLE, 19, ROUND(Hull(19, 56)[1]), "wood", 1)
+    SPR.DOT(MIDDLE, 28, ROUND(Hull(28, 57)[1]), "wood", 1)
+    ' the near rim, painted
+    SPR.ADD(MIDDLE, SPR.LI([Beam(3.6, 44, 1.7), Beam(18, 56.6, 1.7), Beam(44, 57, 1.7), Beam(61.4, 35.4, 1.7)]), "coral", 3, 1)
+    ' the eye that harbour boats have at the bow
+    DIM ex AS INTEGER = 50
+    DIM ey AS INTEGER = ROUND(Hull(52, 49)[1])
+    IF NOT sailing ANDALSO f = 5 THEN
+        SPR.ART(FRONT, ex, ey + 1, ["k...k", ".kkk."])
+    ELSE
+        SPR.ART(FRONT, ex, ey, [".kkk.", "kwkkk", "kwkkk", ".kkk."])
+    ENDIF
+    ' a rope fender, barnacles, weed
+    SPR.ADD(FRONT, SPR.LI([Beam(39, 52, 0.9), Beam(39, 54, 0.9)]), "cream", 2, 0)
+    SPR.ADD(FRONT, SPR.OV(39, Hull(39, 56)[1], 3.2, 2.8), "cream", 3, 1)
+    SPR.ART(FRONT, 12, 55, ["zZ.", "Zaz"])
+    ' tiller and rudder
+    SPR.ADD(FRONT, SPR.SH([Hull(2, 46), Hull(5, 46), Hull(5, 57), Hull(1.6, 57)]), "wood", 3, 0)
+    SPR.ADD(FRONT, SPR.LI([Beam(3, 45, 1.1), Beam(8, 42, 1.1), Beam(13, 42, 1.1)]), "wood", 4, 0)
+    IF sailing THEN
+        ' water at the hull, a bow wave, the wake at the stern
+        FOR k = 1 TO 62
+            DIM crest AS DOUBLE = 57.4 + SIN((k + f * 3) / 24 * PI2) * 0.9 - IIF(k > 48, (k - 48) * 0.18, 0)
+            SPR.FLAT(GLOW, SPR.BX(k, ROUND(crest), k, ROUND(59 - MAX([0, 9 - k, k - 54]) * 0.22)), "sea", 3)
+            SPR.DOT(GLOW, k, ROUND(crest), "snow", IIF((k + f * 3) MOD 24 < 15, 5, 2))
+        NEXT k
+        FOR k = 0 TO 3
+            DIM drift_x AS INTEGER = 13 - ((f + k * 2) MOD 8) * 2 + (k MOD 2) * 3
+            SPR.DOT(GLOW, MAX([drift_x, 1]), 55 - (k MOD 2) * 2, "snow", 5, 3, 1)
+        NEXT k
+        FOR k = 0 TO 2
+            DIM jump AS INTEGER = (f + k * 3) MOD 8
+            IF jump < 5 THEN SPR.DOT(GLOW, 57 + jump, 54 - [0, 2, 3, 2, 0][jump] - k, "snow", 5)
+        NEXT k
+    ENDIF
+ENDSUB
+
+' ---- the tide bell ----
+
+FUNC Swung(a, d, w) AS ARRAY
+    RETURN [39 + COS(a) * d - SIN(a) * w, 21 + SIN(a) * d + COS(a) * w]
+ENDFUNC
+FUNC Thick(p AS ARRAY, r) AS ARRAY
+    RETURN [p[0], p[1], r]
+ENDFUNC
+
+SUB TideBell(clip$, f)
+    DIM ringing AS BOOLEAN = clip$ = "on"
+    DIM turn AS DOUBLE = f / 8 * PI2
+    DIM a AS DOUBLE = 1.5708 + SIN(turn) * IIF(ringing, 0.42, 0.05)
+    DIM tongue AS DOUBLE = 1.5708 + SIN(turn - 0.9) * IIF(ringing, 0.62, 0.05)
+    DIM k AS INTEGER
+    ' post, brace, arm
+    SPR.ADD(BACK, SPR.LI([[23, 30, 1.7], [34, 18, 1.7]]), "drift", 2, 1)
+    SPR.ADD(BACK, SPR.SH([[19, 13], [25, 13], [26, 60], [18, 60]]) * SPR.BX(0, 0, 63, 59), "drift", 3, 2)
+    SPR.OVER(BACK, SPR.LI([[22, 20, 0.6], [23, 27, 0.6], [22, 36, 0.6]]), "drift", 1)
+    ' how high the water came: two painted bands
+    SPR.OVER(BACK, SPR.BX(0, 37, 63, 39), "coral", 3)
+    SPR.OVER(BACK, SPR.BX(0, 43, 63, 45), "snow", 4)
+    SPR.OVER(BACK, SPR.BX(0, 50, 63, 59), "kelp", 2)
+    SPR.ADD(BACK, SPR.LI([[17, 17.4, 2.3], [45, 16.6, 2.1]]), "drift", 4, 1)
+    SPR.ART(BACK, 20, 15, ["11.11", ".111.", "11.11"], "cream")
+    ' the tongue and its rope
+    DIM ball AS ARRAY = Swung(tongue, 17, 0)
+    DIM low_x AS DOUBLE = 39 + (ball[0] - 39) * 0.3
+    SPR.ADD(BACK, SPR.OV(ball[0], ball[1], 2.4, 2.4), "stone", 3, 0)
+    SPR.FLAT(BACK, SPR.LI([[ball[0], ball[1] + 2, 1.1], [ball[0], 45, 1.1], [low_x, 51, 1.1]]), "cream", 1)
+    SPR.FLAT(BACK, SPR.LI([[ball[0], ball[1] + 2, 0.6], [ball[0], 45, 0.6], [low_x, 51, 0.6]]), "cream", 4)
+    SPR.ADD(BACK, SPR.OV(low_x, 52, 2.3, 2.3), "coral", 3, 0)
+    SPR.ART(BACK, low_x - 1, 54, ["222", "3.3"], "cream")
+    ' the bell
+    SPR.ADD(MIDDLE, SPR.RO([Swung(a, 1, 2.6), Swung(a, 1, -2.6), Swung(a, 4, -5), Swung(a, 10, -5.8), Swung(a, 14, -8.4), Swung(a, 16.4, -8.4), Swung(a, 16.4, 8.4), Swung(a, 14, 8.4), Swung(a, 10, 5.8), Swung(a, 4, 5)]), "gold", 3, 2)
+    SPR.OVER(MIDDLE, SPR.LI([Thick(Swung(a, 13, 9), 0.7), Thick(Swung(a, 13, -9), 0.7)]), "gold", 1)
+    SPR.OVER(MIDDLE, SPR.LI([Thick(Swung(a, 5, 6), 0.7), Thick(Swung(a, 5, -6), 0.7)]), "gold", 1)
+    SPR.OVER(MIDDLE, SPR.LI([Thick(Swung(a, 3, 2.4), 0.8), Thick(Swung(a, 11, 3.2), 0.9)]), "gold", 5)
+    ' green where the salt sits
+    DIM salt AS ARRAY = Swung(a, 10, -3.6)
+    SPR.OVER(MIDDLE, SPR.OV(salt[0], salt[1], 1.5, 1.8), "teal", 4)
+    SPR.ADD(MIDDLE, SPR.OV(39, 20, 2.4, 2.4), "stone", 3, 0)
+    ' a gull on the post: it sleeps on one side, and is startled by the bell
+    IF ringing THEN
+        IF f MOD 4 < 2 THEN
+            SPR.ART(FRONT, 13, 3, ["AA.........AA", "A5A..AAA..A5A", "A35AA555AA53A", ".A35k555k53A.", "..A3AgggA3A..", "...A5GGG5A...", "...A55555A...", "....A555A....", ".....O.O.....", ".....O.O....."], "snow")
+        ELSE
+            SPR.ART(FRONT, 13, 3, [".............", ".....AAA.....", "...AA555AA...", "..A5k555k5A..", ".A55AgggA55A.", "A355AGGGA553A", "A3A3A555A3A3A", ".A..A555A..A.", ".....O.O.....", ".....O.O....."], "snow")
+        ENDIF
+    ELSEIF f = 6 THEN
+        SPR.ART(FRONT, 14, 3, ["...AAA......", "..A555A.....", ".gA5k55A....", "ggg5555AAAA.", "..A5544433AA", "..A5554433A.", "...A55555A..", "....AAAA....", "....O.O.....", "....O.O....."], "snow")
+    ELSE
+        SPR.ART(FRONT, 14, 3, ["...AAA......", "..A555A.....", ".gAkk55A....", "ggg5555AAAA.", "..A5544433AA", "..A5554433A.", "...A55555A..", "....AAAA....", "....O.O.....", "....O.O....."], "snow")
+    ENDIF
+    ' barnacles, weed that hangs on, stones and a shell at the foot
+    SPR.ART(FRONT, 18, 47, ["zZ.", "Zaz", ".Zz"])
+    SPR.ART(FRONT, 24, 50, ["3", "43", ".4", "43", "3."], "kelp")
+    SPR.ADD(FRONT, SPR.OV(16.4, 57.6, 3.6, 2.6) * SPR.BX(0, 0, 63, 59), "stone", 3, 1)
+    SPR.ADD(FRONT, SPR.OV(28, 58, 3, 2.2) * SPR.BX(0, 0, 63, 59), "stone", 4, 1)
+    SPR.ART(FRONT, 32, 56, [".343.", "34343", "24342", ".222."], "coral")
+    IF ringing ANDALSO (f MOD 4 = 2 ORELSE f MOD 4 = 3) THEN
+        DIM out AS INTEGER = f MOD 4 - 2
+        IF f < 4 THEN
+            SPR.ART(GLOW, 28 - out, 38, ["g..", ".g.", "..g"])
+        ELSE
+            SPR.ART(GLOW, 52 + out, 28, ["g.", ".g", ".g", ".g", "g."])
+        ENDIF
+    ENDIF
+ENDSUB
+
+SUB Draw(id$, clip$, f)
+    IF id$ = "boat" THEN Boat(clip$, f)
+    IF id$ = "tidebell" THEN TideBell(clip$, f)
+ENDSUB
+
+' ---- the presentation picture ----
+
+CONST GAME = "wasm/programs/bunnies"
+
+' A sheet with its feet at x, y, as the game places it.
+SUB Feet(name$, clip$, f, side_px, x, y)
+    SPRITE_STAGE.PUT(GAME, name$, clip$, f, x - side_px / 2, y - side_px + 4)
+ENDSUB
+
+SUB Show(path$)
+    DIM k AS INTEGER
+    DIM who AS ARRAY = [["hasi", "down"], ["vally", "right"], ["moehrchen", "left"], ["hasi", "up"], ["vally", "down"]]
+    SPRITE_STAGE.OPEN(400, 304, "sand", 3)
+    SPRITE_STAGE.FILL(0, 76, 400, 152, "sea", 2)
+    SPRITE_STAGE.FILL(0, 74, 400, 2, "snow", 4)
+    SPRITE_STAGE.FILL(0, 228, 400, 2, "snow", 4)
+    FOR k = 0 TO 60
+        SPRITE_STAGE.FILL((k * 97) MOD 390, 80 + (k * 41) MOD 142, 5 + k MOD 6, 1, "sea", 3)
+    NEXT k
+    FOR k = 0 TO 4
+        Feet("prop_boat", "idle", [0, 2, 4, 5, 6][k], SIDE, 38 + k * 78, 68)
+        Feet("prop_boat", "sail", [0, 2, 4, 5, 6][k], SIDE, 38 + k * 78, 146)
+        Feet("prop_boat", IIF(k = 4, "idle", "sail"), k, SIDE, 38 + k * 78, 218)
+        Feet("hero_" + who[k][0] + "_walk", "idle_" + who[k][1], 0, 48, 38 + k * 78, 208)
+    NEXT k
+    FOR k = 0 TO 5
+        Feet("prop_tidebell", IIF(k < 2, "idle", "on"), [0, 6, 0, 2, 4, 6][k], SIDE, 30 + k * 58, 296)
+    NEXT k
+    Feet("hero_hasi_walk", "idle_down", 0, 48, 374, 296)
+    SPRITE_STAGE.SAVE(path$, 3)
+ENDSUB
+
+DIM id$ AS STRING
+DIM sheet_clips AS ARRAY
+DIM shown AS ARRAY
+DIM c AS ARRAY
+DIM f AS INTEGER
+IF SPR.WORD$(1, "") = "show" THEN
+    Show(SPR.WORD$(2, "tmp/bunnies/samples/bay_props.png"))
+    END
+ENDIF
+FOR EACH id$ IN IIF(SPR.WORD$(2, "all") = "all", MAP.KEYS(clips_of), SPLIT(SPR.WORD$(2, "all"), ","))
+    SPR.OPEN(SIDE, SIDE)
+    SPR.FRESH()
+    shown = []
+    sheet_clips = []
+    FOR EACH c IN clips_of{id$}
+        FOR f = 0 TO c[1] - 1
+            Draw(id$, c[0], f)
+            PUSH(shown, SPR.TAKEN())
+        NEXT f
+        PUSH(sheet_clips, SPR.CLIP(c[0], c[1], c[2], c[3]))
+    NEXT c
+    IF SPR.WORD$(1, "") = "make" THEN
+        SPR.SAVE(SPR.WORD$(3, GAME) + "/prop_" + id$ + ".png", SIDE, ["body", "clothes", "face", "tool"], shown, sheet_clips)
+    ELSE
+        SPR.LOOK(REPLACE$(SPR.WORD$(5, "tmp/bunnies/look_@.png"), "@", id$), shown, SIDE, SIDE, VAL(SPR.WORD$(3, "3")), VAL(SPR.WORD$(4, "8")), "sea", 2)
+    ENDIF
+NEXT id$

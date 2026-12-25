@@ -48,6 +48,7 @@ DIM walls_low = []
 DIM sea = []                     ' 1 where a boat floats
 DIM sea_high = []                ' the same at high water, whatever the water is now
 DIM sailing = FALSE
+DIM sail_left = FALSE
 DIM ground_low = []
 DIM shown = []
 DIM anim_ms = -1000
@@ -2298,7 +2299,14 @@ SUB DrawActor(a, cam_x, cam_y)
     ENDIF
     IF sailing ANDALSO a{"kind"} = "hero" THEN
         DIM bob = INT(SIN(BUNNY_CORE.NOW_MS / 420) * 1.5)
-        BUNNY_CORE.DRAWFEET("prop_boat", IIF(a{"moving"}, "sail", "idle"), ms, x, y + 5 + bob)
+        ' The bow is drawn to the right; the boat turns round to sail left.
+        IF a{"face"} = "left" THEN sail_left = TRUE
+        IF a{"face"} = "right" THEN sail_left = FALSE
+        IF sail_left THEN
+            DrawTurned("prop_boat", IIF(a{"moving"}, "sail", "idle"), ms, x, y + 5 + bob)
+        ELSE
+            BUNNY_CORE.DRAWFEET("prop_boat", IIF(a{"moving"}, "sail", "idle"), ms, x, y + 5 + bob)
+        ENDIF
         BUNNY_CORE.DRAWFEET(a{"sheet"}, "idle_" + a{"face"}, ms, x, y - 5 + bob)
         EXITSUB
     ENDIF

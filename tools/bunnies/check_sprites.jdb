@@ -411,8 +411,39 @@ SUB CheckKind(starts$, name$, stored)
             IF id$ = "chest" THEN Check(name$ + " opens and stays open", MAP.EXISTS(ClipNamed(stored, "open"), "frames") ANDALSO NOT ClipNamed(stored, "open"){"loop"})
             IF id$ = "scarecrow" THEN Check(name$ + " wakes up", MAP.EXISTS(ClipNamed(stored, "on"), "frames") ANDALSO ClipNamed(stored, "on"){"loop"})
             IF id$ = "glowcap" ORELSE id$ = "bouncecap" THEN Check(name$ + " answers to steps", MAP.EXISTS(ClipNamed(stored, "on"), "frames") ANDALSO ClipNamed(stored, "on"){"loop"})
+            IF id$ = "tidebell" THEN CheckClips(name$, stored, ["idle", "on"], [8, 8])
+            IF id$ = "boat" THEN
+                CheckClips(name$, stored, ["idle", "sail"], [8, 8])
+                CheckBoat(name$, stored)
+            ENDIF
+            IF id$ = "boat" ORELSE id$ = "tidebell" THEN
+                CheckFeet(name$, stored, 64, 59, ["idle", IIF(id$ = "boat", "sail", "on")], 1)
+                Check(name$ + " goes round in its second clip", stored{"clips"}[1]{"loop"})
+            ENDIF
             IF FIND_IN_ARRAY(["chest", "scarecrow", "glowcap", "bouncecap", "lantern"], id$) >= 0 THEN CheckFeet(name$, stored, stored{"w"}, stored{"h"} - 5, ["idle"], 1)
     ENDSWITCH
+ENDSUB
+
+' The heroine stands in the boat with her last row on row 49: there the boat is
+' drawn below her feet, its near side goes on lower, and nothing of the rigging
+' stands above the place where she is. The near rim, on the second layer, runs
+' below her feet.
+SUB CheckBoat(name$, stored)
+    DIM f AS INTEGER
+    DIM k AS INTEGER
+    FOR f = 0 TO LEN(stored{"frames"}) - 1
+        DIM table AS ARRAY = RESHAPE(stored{"frames"}[f], [64, 64])
+        DIM floor_ok AS BOOLEAN = TRUE
+        DIM free AS BOOLEAN = TRUE
+        FOR k = 24 TO 38
+            IF table[49, k] = 0 ORELSE table[56, k] = 0 ORELSE stored{"layers"}[1]{"cels"}[f][49 * 64 + k] > 0 THEN floor_ok = FALSE
+        NEXT k
+        FOR k = 0 TO 40
+            IF MAX(table[k, IOTA(24, 18)]) > 0 THEN free = FALSE
+        NEXT k
+        Check(name$ + " frame " + STR$(f) + " carries the heroine", floor_ok)
+        Check(name$ + " frame " + STR$(f) + " is open in the middle", free)
+    NEXT f
 ENDSUB
 
 SUB HasSheet(name$, who$)

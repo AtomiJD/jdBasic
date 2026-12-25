@@ -293,3 +293,29 @@ wears the tile of the bay on a cord and holds on to it when he is beaten.
 | `gen_sprites_bay_toni.jdb` | `npc_toni`, `face_toni`, `foe_toni_rider` |
 | `gen_sprites_bay_crab.jdb` | the four parts |
 | `gen_sprites_bay.jdb` | `tmp/bunnies/samples/bay_figures.png` from the finished files |
+
+## Things of the bay
+
+Both are 64 x 64, the foot on row 59, all clips run on.
+
+| Sheet | Clip | Pictures | Rate |
+|---|---|---|---|
+| `prop_boat` | `idle` | 8 | 5 |
+| `prop_boat` | `sail` | 8 | 8 |
+| `prop_tidebell` | `idle` | 8 | 5 |
+| `prop_tidebell` | `on` | 8 | 10 |
+
+- **Boat**: the bow is on the right. The heroine is drawn over it with her feet
+  10 pixels higher, on the floor between far and near rim. Columns 18 to 41 are
+  free above the rim; mast and sail stand before her at the bow. `idle` has no
+  water in it, so it also lies on sand; `sail` brings its own.
+- **Tide bell**: post on the left, bell on
+  the right.
+
+Touches: an eye at the bow that blinks in `idle`, a newer plank, a rope fender,
+barnacles, a patch on the sail, a pennant; painted bands on the post that show
+how high the water came, weed up to there, green salt on the brass, a gull that
+is startled when the bell rings, a shell.
+
+`gen_sprites_bay_props.jdb` makes both sheets and, with `show`,
+`tmp/bunnies/samples/bay_props.png`.
