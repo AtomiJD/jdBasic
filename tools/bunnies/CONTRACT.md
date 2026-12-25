@@ -308,3 +308,91 @@ bubbles hug fib_whistle splash_boat`. Voices: `kraki` (bubbles with a tune).
 Kraki with portraits; one piece of the quay, `map_bay_sample`, 60 x 40, that
 shows both water levels, a pier with the boat and the tide bell; thirty seconds
 of `bay` with its grey form, and the sounds of the tide.
+
+### The whole chapter 3
+
+**The still sea.** Until the tile is freed (`flag.bay_saved`) the sea has no
+waves and no wind: moving water tiles hold their first picture, the boat is
+rowed (clip `idle` also when it moves), no sail fills. The tide bell still
+calls the water in and out; it comes flat, like glass. After the tile: waves,
+wind, sails.
+
+**Limits the samples found.** `tide` is the eighth layer, so a bay map has no
+layer `pieces`: roofs that are to fade one by one must not touch. A place that
+is reached only by boat carries `when=tide.high` on its objects. An `npc_`
+sheet holds 32 pictures; a further clip needs a sheet of its own. A spot with
+`shore=1` is where the sea sets down whom it has caught: one near every stair
+of the quay and on every island.
+
+**`map_bay`, 112 x 80.** The path from the wood comes in from the north. Names
+the story needs:
+
+- start and ways: spot `from_wood` (arrival, face down), door `door_wood`
+  (map=map_wood to=from_bay). In `map_wood`: door `door_bay` (map=map_bay
+  to=from_wood), spot `from_bay`, signpost sign `way_bay` (text=sign.to_bay)
+  where the main path of the wood passes it.
+- doors: `door_office door_tavern door_smithy door_lighthouse` and
+  `door_warehouse` (lock=key_warehouse) on the land side; `door_warehouse_back`
+  beside `pier_warehouse`; `door_ship` on the deck of the grey ship beside
+  `pier_ship`. The grey ship lies in the outer harbour, unpainted, without a
+  name, sails or flags; it rests on the floor at low water.
+- piers: `pier_quay` (home=1), `pier_warehouse`, `pier_ship`, `pier_light`,
+  `pier_nest` (a rock island with a gull's nest), `pier_bottle` (a sand bank),
+  `pier_far` (the far island, at the edge of the map).
+- `bell_tide` (type bell, id=tidebell) before the harbour office.
+- persons (id as the name): `toni` at the fish market with prop `cage_kraki`
+  (id=cage) beside him, `kraki` beside the cage, `heinz` before the smithy,
+  `sailor_a sailor_b sailor_c` on the quay wall, `shellman` on the pier,
+  `keeper_light` at the lighthouse.
+- areas: `area_quay` (the first steps onto the quay), `area_market`,
+  `area_beach`, `area_floor`, `area_ship` (the deck), `area_den` (the dry
+  floor under the bow of the grey ship, when=tide.low, wide enough for a
+  battle scene), `area_buoy1 area_buoy2 area_buoy3` (water round three props
+  `buoy`, in the inner harbour).
+- spots: `spot_look` (the edge of the quay where one sees the whole harbour),
+  `spot_idea` (on the quay with the grey ship in view), `under_ship` (on the
+  floor, when=tide.low), shore spots.
+- searches: `ship_bell` (a bell half in the sand on the floor, when=tide.low),
+  `bottle1` to `bottle5` (three on the floor with when=tide.low, one on the
+  sand bank, one on the far island), `nest` (on the rock island), `ice_box`
+  (at the fish market), `tide_table`, signs `sign_light`, `sign_tavern`,
+  `way_harbour`; at least twelve more finds of your own (chests, digs,
+  searches, half of them only at low water), items from the list below.
+- foes: `crab` on the beach and floor, `jelly` in rock pools (when=tide.low),
+  `gull` at the lighthouse, `barnacle` at the wrecks (when=tide.low),
+  `greysailor` near the grey ship (when=tide.low); levels 7 to 9, about 14.
+- animals `gull crabling seal pelican starfish fishcat`, lights, sounds
+  `surf_low` and `surf_high` with `when`.
+
+**`map_bay_rooms`, 80 x 48, `set_bay_rooms`**, rooms apart as in `map_rooms`:
+`in_office` (person `britta`, search `exam_board`), `in_tavern` (person
+`gerda`, spot `table` with room for four, search `beer_tap`), `in_smithy`
+(spot `anvil`), `in_warehouse` and `in_warehouse_back` (ground floor: search
+`ledger`, shelves of jars `jars`; door `stairs_up` to `in_loft`), `in_loft`
+(upper floor: chest `chest_key` item=key_cage, search `baron_letter`, door
+`stairs_down`), `in_lighthouse` (search `lamp`), `in_ship` (the belly of the
+grey ship, bare ribs, no cargo: search `bow`, spot `ship_middle`, door
+`hatch` to `under_ship` with when=tide.low). Doors back are `out_<name>`.
+
+**Battle grounds:** `map_fight_bay` (beach, the sea a line far out) and
+`map_fight_floor` (dry harbour floor between hulls; the sea rises in the last
+part: the engine draws the water, leave rows 20 to 22 free of things).
+
+**Items of the chapter** (icons in a third sheet `icon_bay`): `beer ice
+shell crab_shell sea_glass spyglass sea_boots ship_bell kraki_ink licence
+key_cage key_warehouse bottle_letter shell_blade coral_wand tide_stamp
+crab_vest net_vest pearl_ring rum_cake fish_soup bay_tile`.
+
+**Figures still to make:** npc and face `britta gerda heinz sailor_a sailor_b
+sailor_c shellman keeper_light`; foes `crab jelly gull barnacle greysailor`;
+animals `gull crabling seal pelican starfish fishcat`; props `buoy cage`
+(`idle`, `open`); fx `ink hug wave net`; `hero_<h>_battle` gains nothing new.
+Toni after the battle is `npc_toni` as he is.
+
+**Songs still to make:** `bay_tavern`, `bay_fight`, `toni` in three parts,
+the shanty in four lines (as `parts` of `bay`, one more line with each of the
+flags `line_a line_b line_c shanty`), jingles as needed, Kraki's voice, sounds
+`rigging hull wave_in`. The sound bank is split by chapter:
+`data_samples.json` holds what chapter 1 needs, `data_samples_2.json` and
+`data_samples_3.json` the rest, and `bunny_sound.jdb` reads a further bank
+when a sound of it is first asked for.

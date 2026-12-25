@@ -661,10 +661,30 @@ EXPORT FUNC TURNTIDE() AS BOOLEAN
         BUNNY_RULES.S{"flags"}{"sailing"} = 0
     ENDIF
     DIM caught = Blocked(keep[0], keep[1])
-    DIM dry = IIF(sailing, [keep[0], keep[1]], FREEPLACE(keep[0], keep[1]))
+    DIM dry = [keep[0], keep[1]]
+    IF caught THEN dry = ShoreNear(keep[0], keep[1])
     MakeActors(BUNNY_RULES.S{"at"})
     PutParty(dry[0], dry[1], keep[2])
     RETURN caught
+ENDFUNC
+
+' Where the sea sets down whom it has caught: the nearest spot marked as
+' shore, or else the nearest free cell.
+FUNC ShoreNear(x, y)
+    DIM o = NONE
+    DIM best = NONE
+    DIM least = 1E9
+    FOR EACH o IN by_type{"spot"} ?? []
+        IF (Props(o){"shore"} ?? 0) = 1 THEN
+            DIM far = (o{"x"} - x) ^ 2 + (o{"y"} - y) ^ 2
+            IF far < least THEN
+                least = far
+                best = o
+            ENDIF
+        ENDIF
+    NEXT o
+    IF ISNONE(best) THEN RETURN FREEPLACE(x, y)
+    RETURN FREEPLACE(best{"x"}, best{"y"})
 ENDFUNC
 
 EXPORT FUNC TIDEHIGH() AS BOOLEAN
@@ -1454,7 +1474,7 @@ SUB Hunt(a)
     DIM p = PLAYER
     DIM far = SQR((a{"x"} - p{"x"}) ^ 2 + (a{"y"} - p{"y"}) ^ 2)
     DIM see = W{"walk"}{"see"} * IIF(p{"fast"} ?? FALSE, 1.3, 1)
-    IF BUNNY_CORE.NOW_MS < (a{"calm"} ?? 0) THEN EXITSUB
+    IF BUNNY_CORE.NOW_MS < (a{"calm"} ?? 0) ORELSE sailing THEN EXITSUB
     IF a{"asleep"} ?? FALSE THEN
         a{"moving"} = FALSE
         IF far > IIF(NOISY(), W{"quiet"}{"wakes"}, 11) THEN EXITSUB
@@ -1553,7 +1573,9 @@ EXPORT FUNC NEARBY()
     ' From the boat only a pier can be reached.
     IF sailing THEN
         FOR EACH o IN by_type{"pier"} ?? []
+            DIM berth = BerthOf(o)
             far = SQR((CLAMP(p{"x"}, o{"x"}, o{"x"} + (o{"w"} ?? 0)) - p{"x"}) ^ 2 + (CLAMP(p{"y"} - 5, o{"y"}, o{"y"} + (o{"h"} ?? 0)) - p{"y"} + 5) ^ 2)
+            far = MIN([far, SQR((berth[0] - p{"x"}) ^ 2 + (berth[1] - p{"y"}) ^ 2)])
             IF far < least THEN
                 least = far
                 best = {"type": "pier", "name": o{"name"}, "actor": NONE, "props": Props(o), "x": o{"x"} + (o{"w"} ?? 0) / 2, "y": o{"y"} - 14}
@@ -2297,6 +2319,7 @@ SUB DrawActor(a, cam_x, cam_y)
         IF a{"tile"} > 0 THEN GFX.DRAWIMAGE_REGION(tiles_img, ((a{"tile"} - 1) MOD 16) * TILE, INT((a{"tile"} - 1) / 16) * TILE, TILE, TILE, x - 8, y - 14)
         EXITSUB
     ENDIF
+    IF sailing ANDALSO (a{"follows"} ?? FALSE) THEN EXITSUB
     IF sailing ANDALSO a{"kind"} = "hero" THEN
         DIM bob = INT(SIN(BUNNY_CORE.NOW_MS / 420) * 1.5)
         ' The bow is drawn to the right; the boat turns round to sail left.
