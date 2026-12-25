@@ -205,7 +205,7 @@
 "object search -: 66,34,5,1 text=search.owl_nest item=owl_feather",
 "object chest -: 14,7 item=potion count=2 coins=10",
 "object chest -: 23,31 item=big_potion count=1 coins=15",
-"object chest -: 52,24 item=tonic count=2 coins=25",
+"object chest -: 52,23 item=tonic count=2 coins=25",
 "object sign -: 21,20,2,1 text=sign.library_quiet",
 "object sign -: 61,18,2,1 text=sign.library_quiet",
 

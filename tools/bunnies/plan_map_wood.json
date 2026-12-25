@@ -287,7 +287,7 @@
 "object animal frog3: 99,42 id=frog roam=10",
 
 "object chest -: 12,58 item=big_potion count=1 coins=20",
-"object chest -: 95,60 item=tonic count=2 coins=18",
+"object chest -: 96,60 item=tonic count=2 coins=18",
 "object chest -: 6,9 item=felt_slippers count=1 coins=0",
 "object chest -: 28,17 item=antidote count=2 coins=25",
 "object chest -: 35,6 item=potion count=3 coins=15",

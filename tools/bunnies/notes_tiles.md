@@ -444,9 +444,15 @@ has to hold the first phase in grey places.
 ## Checks
 
 - `check_tiles.jdb map_wood=tmp/bunnies/wrong.json` checks a file in place of a map.
-- Nothing covers what can be taken, on every map: no tile of `above` or `roof` over
-  the picture of a find; less than half of a `search`, `chest` or `dig` hidden. The
-  upper part of the thing that is searched itself does not count.
+- Nothing covers what can be taken, on every map. Two rules:
+  - Strict, for a find with a picture of its own (a swap with `!taken.`): no tile of
+    `above` or `roof` over any of its cells.
+  - Softer, for a `search`, a `chest` and a `dig`: `above` and `roof` together hide
+    less than half of the pixels of its cells. Exactly half fails. For a `search` the
+    upper part of the searched thing itself does not count: the stamp whose solid
+    cells lie in the box of the object or directly below it.
+  - What fails is moved, or the thing over it is. A `search` with a thing of its own
+    (barrel, sacks, beehives) moves together with that thing.
 - Two levels: from `start` everything is reached at low water on foot and at high
   water on foot and by boat, except what carries `when=tide.low` or `tide.high`;
   what carries `tide.low` lies on cells of the tide; every pier has water before it.
