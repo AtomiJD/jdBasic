@@ -119,9 +119,6 @@
  {"when":"flag.kraki_with","do":["tell cage.2"]},
  {"when":"item.key_cage & flag.met_kraki","do":["scene kraki_free"]},
  {"do":["tell cage.1"]}],
-"kraki_with":[
- {"when":"!flag.kraki_ink_given","do":["say kraki happy kraki.w1","give kraki_ink 1","flag kraki_ink_given"]},
- {"do":["say kraki happy kraki.w2","sound hug","clip @ hug","wait 900","clip @"]}],
 "britta":[
  {"when":"!flag.met_britta","do":["say britta neutral britta.1","say vally happy britta.2","say britta neutral britta.3","say moehrchen thinking britta.4","say britta happy britta.5","flag met_britta","flag bell_free"]},
  {"when":"quest.beer=active & !flag.beer_form","do":["say moehrchen neutral beer.f1","say britta happy beer.f2","sound stamp","flag beer_form","say britta happy beer.f3"]},

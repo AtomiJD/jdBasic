@@ -688,6 +688,15 @@ FUNC ShoreNear(x, y)
     RETURN FREEPLACE(best{"x"}, best{"y"})
 ENDFUNC
 
+' Where the boat lies at a pier, as [x, y].
+EXPORT FUNC BERTH(name$)
+    RETURN BerthOf(MAPOBJECT(name$))
+ENDFUNC
+
+EXPORT FUNC STILLSEA() AS BOOLEAN
+    RETURN still_sea
+ENDFUNC
+
 EXPORT FUNC TIDEHIGH() AS BOOLEAN
     RETURN tide_high
 ENDFUNC
@@ -786,7 +795,6 @@ SUB MakeActors(at$)
             fa{"follows"} = TRUE
             fa{"solid"} = FALSE
             fa{"order"} = 0
-            fa{"props"} = {"talk": friend[2]}
             PUSH(ACTORS, fa)
         ENDIF
     NEXT friend
@@ -932,6 +940,12 @@ ENDSUB
 FUNC WallAt(px, py) AS BOOLEAN
     IF px < 0 ORELSE py < 0 ORELSE px >= cols_n * TILE ORELSE py >= rows_n * TILE THEN RETURN TRUE
     RETURN walls[INT(py / TILE)][INT(px / TILE)] > 0
+ENDFUNC
+
+' Whether the party cannot be at a place the way it travels now: on foot or
+' in the boat.
+EXPORT FUNC BLOCKEDAT(x, y) AS BOOLEAN
+    RETURN Blocked(x, y)
 ENDFUNC
 
 EXPORT FUNC STUCK(x, y) AS BOOLEAN
