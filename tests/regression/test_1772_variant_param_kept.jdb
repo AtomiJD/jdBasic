@@ -1,0 +1,209 @@
+' A parameter declared AS VARIANT keeps the kind each caller hands it. A
+' call that hands a function reference written as name@ does not make the
+' slot a function reference for every other call: another call may hand a
+' reference read from an array cell, a text, a number or NONE into the same
+' parameter. The same holds for a method of a TYPE, an ASYNC FUNC and a FUNC
+' or SUB of a module.
+'
+'   jdbasic tests/regression/test_1772_variant_param_kept.jdb
+'   jdbasic -c tests/regression/test_1772_variant_param_kept.jdb
+
+OPTION "EXPLICIT"
+IMPORT TEST_1772_MOD
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM got AS DOUBLE = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+SUB CheckNum(have AS DOUBLE, want AS DOUBLE, label AS STRING)
+    Check(ABS(have - want) < 0.000001, label + " (got " + STR$(have) + ", want " + STR$(want) + ")")
+ENDSUB
+
+SUB CheckText(have AS STRING, want AS STRING, label AS STRING)
+    Check(have = want, label + " (got '" + have + "', want '" + want + "')")
+ENDSUB
+
+FUNC Neg(x AS INTEGER) AS INTEGER
+    RETURN -x
+ENDFUNC
+
+FUNC Twice(x AS INTEGER) AS INTEGER
+    RETURN x * 2
+ENDFUNC
+
+' --- free SUB and FUNC
+
+SUB SubFn(fn AS VARIANT)
+    got = fn(5)
+ENDSUB
+
+FUNC Apply(f AS VARIANT, v AS INTEGER) AS INTEGER
+    RETURN f(v)
+ENDFUNC
+
+FUNC KindOf$(v AS VARIANT)
+    RETURN TYPEOF(v)
+ENDFUNC
+
+FUNC CallOrZero(f AS VARIANT, v AS INTEGER) AS INTEGER
+    IF TYPEOF(f) = "NONE" THEN
+        RETURN 0
+    ENDIF
+    RETURN f(v)
+ENDFUNC
+
+FUNC BuiltinNamed(len AS VARIANT) AS INTEGER
+    RETURN LEN("abcd")
+ENDFUNC
+
+FUNC Shout$(t AS STRING)
+    RETURN UCASE$(t) + "!"
+ENDFUNC
+
+FUNC Total(xs AS ARRAY) AS DOUBLE
+    RETURN SUM(xs)
+ENDFUNC
+
+FUNC AddUp(a AS INTEGER, b AS INTEGER) AS INTEGER
+    RETURN a + b
+ENDFUNC
+
+FUNC ApplyText$(f AS VARIANT, t AS STRING)
+    RETURN f(t)
+ENDFUNC
+
+FUNC ApplyRow(f AS VARIANT, xs AS ARRAY) AS DOUBLE
+    RETURN f(xs)
+ENDFUNC
+
+FUNC ApplyPair(f AS VARIANT, a AS INTEGER, b AS INTEGER) AS INTEGER
+    RETURN f(a, b)
+ENDFUNC
+
+FUNC ScaledBy(factor AS INTEGER, v AS INTEGER) AS INTEGER
+    DIM scale AS INTEGER = factor
+    RETURN Apply(LAMBDA USE(scale) x -> x * scale, v)
+ENDFUNC
+
+' --- ASYNC FUNC
+
+ASYNC FUNC Param(f AS VARIANT) AS INTEGER
+    RETURN f(3)
+ENDFUNC
+
+' --- method of a TYPE
+
+TYPE Rec
+    title AS STRING
+    kind AS STRING
+    SUB SetTitle(v AS VARIANT)
+        THIS.title = v
+        THIS.kind = TYPEOF(v)
+    ENDSUB
+    FUNC Run(f AS VARIANT, x AS INTEGER) AS INTEGER
+        RETURN f(x)
+    ENDFUNC
+ENDTYPE
+
+DIM refs AS ARRAY = [Neg@, Twice@]
+DIM ref AS VARIANT = Twice@
+DIM gm AS MAP = {"a": 1}
+DIM gv AS VARIANT = gm{"missing"}
+
+' free SUB: a reference written as name@, then one read from an array cell
+got = 0
+SubFn Neg@
+CheckNum(got, -5, "SUB given Neg@ calls it with 5")
+got = 0
+SubFn refs[1]
+CheckNum(got, 10, "SUB given the cell holding Twice@ after a call with Neg@")
+got = 0
+SubFn ref
+CheckNum(got, 10, "SUB given a variable holding Twice@")
+got = 0
+SubFn(refs[0])
+CheckNum(got, -5, "SUB given the cell holding Neg@")
+
+' free FUNC: the same, as an expression and as an argument
+CheckNum(Apply(Neg@, 5), -5, "FUNC given Neg@")
+CheckNum(Apply(refs[1], 5), 10, "FUNC given the cell holding Twice@ after a call with Neg@")
+CheckNum(Apply(refs[0], 7) + Apply(Twice@, 1), -5, "two calls in one expression")
+CheckNum(Apply(refs[LEN(refs) - 1], Apply(Neg@, 2)), -4, "a call as the argument of another")
+
+' the kind the parameter holds
+IF OS.FEATURE("INTERPRETER") THEN
+    CheckText(KindOf$(Neg@), "STRING", "TYPEOF of a reference is STRING in the interpreter")
+ELSE
+    CheckText(KindOf$(Neg@), "FUNCREF", "TYPEOF of a reference is FUNCREF compiled")
+ENDIF
+CheckText(KindOf$("abc"), "STRING", "TYPEOF of a text beside a call with Neg@")
+CheckText(KindOf$(gv), "NONE", "TYPEOF of NONE beside a call with Neg@")
+CheckText(KindOf$([1, 2]), "ARRAY", "TYPEOF of an array beside a call with Neg@")
+CheckNum(CallOrZero(Twice@, 4), 8, "a FUNC that tests its parameter calls the reference")
+CheckNum(CallOrZero(gv, 4), 0, "the same FUNC given NONE answers 0")
+
+' lambdas written in place, beside references of the other forms
+CheckNum(Apply(LAMBDA x -> x + 100, 5), 105, "FUNC given a lambda")
+CheckNum(Apply(refs[1], 9), 18, "FUNC given the cell holding Twice@ after a call with a lambda")
+got = 0
+SubFn(LAMBDA x -> x * 3)
+CheckNum(got, 15, "SUB given a lambda")
+got = 0
+SubFn refs[0]
+CheckNum(got, -5, "SUB given the cell holding Neg@ after a call with a lambda")
+CheckNum(ScaledBy(4, 5), 20, "FUNC given a lambda that captures a local")
+CheckNum(ScaledBy(7, 2), 14, "the same lambda with another local")
+
+' targets of other shapes
+DIM wordRefs AS ARRAY = [Shout$@]
+DIM rowRefs AS ARRAY = [Total@]
+DIM pairRefs AS ARRAY = [AddUp@]
+CheckText(ApplyText$(Shout$@, "hey"), "HEY!", "a text target given as Shout$@")
+CheckText(ApplyText$(wordRefs[0], "ho"), "HO!", "a text target read from a cell")
+CheckNum(ApplyRow(Total@, [1, 2, 3]), 6, "an array target given as Total@")
+CheckNum(ApplyRow(rowRefs[0], [4, 5]), 9, "an array target read from a cell")
+CheckNum(ApplyPair(AddUp@, 2, 3), 5, "a two-parameter target given as AddUp@")
+CheckNum(ApplyPair(pairRefs[0], 7, 8), 15, "a two-parameter target read from a cell")
+
+' a parameter with the name of a builtin, handed a reference
+CheckNum(BuiltinNamed(Neg@), 4, "a parameter named like a builtin holding Neg@")
+CheckNum(BuiltinNamed(7), 4, "a parameter named like a builtin holding a number")
+
+' ASYNC FUNC: a reference written as name@ and one read from a cell
+DIM t1 AS VARIANT = Param(Twice@)
+CheckNum(AWAIT t1, 6, "ASYNC FUNC given Twice@")
+DIM t2 AS VARIANT = Param(refs[0])
+CheckNum(AWAIT t2, -3, "ASYNC FUNC given the cell holding Neg@")
+
+' method: NONE handed through a VARIANT variable stays NONE
+DIM entry AS Rec
+entry.SetTitle(gv)
+CheckText(entry.kind, "NONE", "method parameter given NONE through a VARIANT variable")
+CheckText(entry.title, "", "a text field set from NONE is empty")
+entry.SetTitle("set")
+CheckText(entry.kind, "STRING", "method parameter given a text")
+CheckText(entry.title, "set", "the text reaches the field")
+CheckNum(entry.Run(Neg@, 6), -6, "method given Neg@")
+CheckNum(entry.Run(refs[1], 6), 12, "method given the cell holding Twice@")
+
+' module FUNC and SUB
+CheckNum(TEST_1772_MOD.ApplyMod(Neg@, 8), -8, "module FUNC given Neg@")
+CheckNum(TEST_1772_MOD.ApplyMod(refs[1], 8), 16, "module FUNC given the cell holding Twice@")
+CheckText(TEST_1772_MOD.KindMod$(gv), "NONE", "module FUNC given NONE")
+CheckText(TEST_1772_MOD.KindMod$("x"), "STRING", "module FUNC given a text")
+TEST_1772_MOD.StoreMod(Twice@)
+CheckNum(TEST_1772_MOD.HeldMod(), 8, "module SUB given Twice@")
+TEST_1772_MOD.StoreMod(refs[0])
+CheckNum(TEST_1772_MOD.HeldMod(), -4, "module SUB given the cell holding Neg@")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

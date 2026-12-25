@@ -1,0 +1,22 @@
+' IMPORT helper of test_1772_variant_param_kept.jdb: module FUNCs and a SUB
+' whose AS VARIANT parameter is handed a function reference and other kinds.
+OPTION "EXPLICIT"
+EXPORT MODULE TEST_1772_MOD
+
+DIM held AS DOUBLE = 0
+
+EXPORT FUNC ApplyMod(f AS VARIANT, x AS INTEGER) AS INTEGER
+    RETURN f(x)
+ENDFUNC
+
+EXPORT FUNC KindMod$(v AS VARIANT)
+    RETURN TYPEOF(v)
+ENDFUNC
+
+EXPORT SUB StoreMod(f AS VARIANT)
+    held = f(4)
+ENDSUB
+
+EXPORT FUNC HeldMod() AS DOUBLE
+    RETURN held
+ENDFUNC

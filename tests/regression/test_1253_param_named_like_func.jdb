@@ -321,6 +321,7 @@ DIM nums AS ARRAY = [5, 7, 9]
 DIM box AS MAP = {"n": 7, "name": "ada"}
 DIM negRef AS VARIANT = Neg@
 DIM dblRef AS VARIANT = Dbl@
+DIM refs AS ARRAY = [Neg@, Dbl@]
 
 ' --- 1. another declared type: Dbl(5) beside it calls the FUNC
 CheckNum(DblBesideDouble(1), 11, "dbl AS DOUBLE: Dbl(5) beside it calls the FUNC, Dbl(5) + dbl with 1 gives 11")
@@ -421,6 +422,9 @@ CheckNum(PipeCallee(Triple@), 15, "another free name: 5 |> callee with F(Triple@
 sink = 0
 ApplySub(Neg@)
 CheckNum(sink, -5, "in a SUB, fn(5) with S(Neg@) gives -5")
+sink = 0
+ApplySub(refs[1])
+CheckNum(sink, 10, "in a SUB, fn(5) with S given an array cell holding Dbl@ gives 10")
 sink = 0
 PipeSub(Neg@)
 CheckNum(sink, -5, "in a SUB, 5 |> fn with S(Neg@) gives -5")

@@ -2541,6 +2541,12 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
             }
             if (it != decls.end()) {
                 for (size_t i = 0; i < e.args.size() && i < it->second.tags.size(); i++) {
+                    // A parameter declared AS VARIANT keeps its runtime tag,
+                    // whatever a call site hands it: another site may hand
+                    // a value of any other kind into the same slot.
+                    if (it->second.stmt && i < it->second.stmt->params().size() &&
+                        it->second.stmt->params()[i].as_variant)
+                        continue;
                     // Funcref-literal arg (`name@`) → callee receives a
                     // function pointer, not a string. Without this the
                     // param keeps its STR tag from the LITERAL_STRING
@@ -2992,7 +2998,13 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
                         } else if (is_str_expr(*e.args[a])) {
                             tag = JD_TAG_STR;
                         }
-                        if (tag > 0 && tit->second.tags[a] == JD_TAG_F64)
+                        // A parameter of the target declared with a type
+                        // (AS DOUBLE, AS VARIANT, ...) keeps it.
+                        const Stmt* tbody = tit->second.stmt;
+                        bool declared = tbody && a < tbody->params().size() &&
+                            (tbody->params()[a].type != VarType::NONE ||
+                             tbody->params()[a].as_variant);
+                        if (tag > 0 && !declared && tit->second.tags[a] == JD_TAG_F64)
                             tit->second.tags[a] = tag;
                     }
                 }
@@ -17698,8 +17710,10 @@ void LLVMCodegen::codegen_type_decl(const Stmt& stmt) {
             auto rtp = method_runtime_params.find(method->func_name);
             for (auto& p : method->params()) {
                 size_t pi = ptags.size();
-                if (rtp != method_runtime_params.end() && pi < rtp->second.size() &&
-                    rtp->second[pi]) {
+                // AS VARIANT holds whatever each caller hands it, with its tag.
+                if (p.as_variant ||
+                    (rtp != method_runtime_params.end() && pi < rtp->second.size() &&
+                     rtp->second[pi])) {
                     ptypes.push_back(i64_type);
                     ptypes.push_back(i32_type);
                     ptags.push_back(JD_TAG_RUNTIME);
