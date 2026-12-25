@@ -3497,12 +3497,46 @@ JdbArray* jdb_grade(JdbArray* arr) {
     }, [] { return jdb_array_new(0); });
 }
 
-// SORT: the cells in the order jdb_order_indices puts them.
+// SORT's order of an array that holds texts beside numbers: as texts when
+// the first cell is a text, a number read as the text it prints as, and by
+// number otherwise, a text counting as 0. Answers false for every other
+// array, where SORT orders as GRADE does.
+static bool sort_mixed_order(JdbArray* arr, std::vector<int64_t>& idx) {
+    if (!arr_tagged(arr) || arr->length < 2 ||
+        !memchr(arr->elem_tags, JD_TAG_STR, (size_t)arr->length)) return false;
+    bool texts = false, nums = false;
+    for (int64_t i = 0; i < arr->length; i++) {
+        int k = arr->elem_tags[i];
+        if (k == JD_TAG_STR) texts = true;
+        else if (k == JD_TAG_F64 || k == JD_TAG_I64) nums = true;
+        else return false;
+    }
+    if (!texts || !nums) return false;
+    if (arr->elem_tags[0] == JD_TAG_STR) {
+        std::vector<std::string> text((size_t)arr->length);
+        for (int64_t i = 0; i < arr->length; i++) {
+            if (arr->elem_tags[i] == JD_TAG_STR) { text[(size_t)i] = rt_cell_str(arr, i); continue; }
+            char buf[512];
+            cell_num_text(buf, (int)sizeof buf, arr, i);
+            text[(size_t)i] = buf;
+        }
+        idx = jdb_shape::order(arr->length, [&](int64_t a, int64_t b) {
+            return text[(size_t)a] < text[(size_t)b];
+        });
+    } else {
+        idx = jdb_shape::order(arr->length, [&](int64_t a, int64_t b) {
+            return order_num_less(arr, a, b);
+        });
+    }
+    return true;
+}
+
+// SORT: the cells in the order sort_mixed_order or jdb_order_indices puts them.
 JdbArray* jdb_array_sort(JdbArray* arr) {
     return jdb_guard([&]() -> JdbArray* {
         if (!arr) return jdb_array_new(0);
         std::vector<int64_t> idx;
-        jdb_order_indices(arr, idx);
+        if (!sort_mixed_order(arr, idx)) jdb_order_indices(arr, idx);
         return settle_shape(jdb_shape::take<RtShape>(arr, idx));
     }, [] { return jdb_array_new(0); });
 }
@@ -3512,7 +3546,7 @@ JdbArray* jdb_array_sort_dir(JdbArray* arr, double descending) {
     return jdb_guard([&]() -> JdbArray* {
         if (!arr) return jdb_array_new(0);
         std::vector<int64_t> idx;
-        jdb_order_indices(arr, idx);
+        if (!sort_mixed_order(arr, idx)) jdb_order_indices(arr, idx);
         if (descending != 0.0) std::reverse(idx.begin(), idx.end());
         return settle_shape(jdb_shape::take<RtShape>(arr, idx));
     }, [] { return jdb_array_new(0); });

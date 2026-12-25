@@ -28082,14 +28082,24 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
     // SORT(array, descending)
     if (upper == "SORT" && expr.args.size() == 2 && runtime_funcs.count("__SORT_DIR")) {
         TypedValue a = codegen_expr(*expr.args[0]);
-        TypedValue d = codegen_expr(*expr.args[1]);
-        auto& f = runtime_funcs["__SORT_DIR"];
-        LLVMValueRef sargs[] = { coerce_to(a, i8_ptr_type, f.ptr_param(0)), coerce_to(d, f64_type) };
-        // A new array over the source's cells.
-        TypedValue out{ LLVMBuildCall2(builder, f.fn_type, f.fn, sargs, 2, "sortdir"), JD_TAG_ARR };
-        out.fresh_container = true;
-        out.fresh_flat = true;
-        return out;
+        if (a.tag == JD_TAG_VM_HANDLE) {
+            // A VM array is sorted in the VM, which takes the flag as well.
+            call_arg_preset[expr.args[0].get()] = a;
+        } else {
+            TypedValue d = codegen_expr(*expr.args[1]);
+            auto& f = runtime_funcs["__SORT_DIR"];
+            // A value whose kind only the running program knows hands over
+            // the array its tag names: a VM array as a native one.
+            LLVMValueRef arr = a.tag == JD_TAG_RUNTIME && a.runtime_tag
+                ? runtime_ptr_arg(a, nullptr, nullptr, f.ptr_param(0))
+                : coerce_to(a, i8_ptr_type, f.ptr_param(0));
+            LLVMValueRef sargs[] = { arr, coerce_to(d, f64_type) };
+            // A new array over the source's cells.
+            TypedValue out{ LLVMBuildCall2(builder, f.fn_type, f.fn, sargs, 2, "sortdir"), JD_TAG_ARR };
+            out.fresh_container = true;
+            out.fresh_flat = true;
+            return out;
+        }
     }
 
     // CINT, CLNG, CDBL and CSNG parse a string argument; other text is an error.

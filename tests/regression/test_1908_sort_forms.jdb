@@ -1,0 +1,1668 @@
+' SORT (ascending, descending, with the flag from a variable), XSORT, GRADE
+' and REVERSE, one row per kind of cells (texts, whole numbers, doubles,
+' numbers and texts mixed with a number first and with a text first, empty,
+' one cell, equal cells, texts with umlauts) against every way the array is
+' held (literal, ARRAY global and local, VARIANT, value of JSON.PARSE direct
+' and through a VARIANT, FUNC result, array cell, map value, field of a
+' parsed object, TYPE field, parameter) and every place the answer goes
+' (argument of a FUNC, VARIANT variable, ARRAY variable, PRINT, back into
+' the variable it came from over many passes).
+' SORT orders as texts when the first cell is a text and by number
+' otherwise, where a text counts as 0; XSORT and GRADE put numbers before
+' texts. Texts order by their bytes. Equal cells keep their order.
+' The heap rows are bounded in the interpreter and in a compiled program;
+' a row over texts compiled without JDB_TEXT_RC keeps the texts and is
+' bounded with the counts on only, never under JDB_RC_POISON.
+' T1908_PASSES sets the passes, T1908_REPORT prints the growth of each row,
+' T1908_OPEN turns on the rows that are still open.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+TYPE Holder
+    items AS ARRAY
+ENDTYPE
+
+DIM kinds AS INTEGER = 9
+DIM kind_names AS ARRAY = ["texts", "whole", "doubles", "mixed-number-first", "mixed-text-first", "empty", "one", "equal", "umlauts"]
+DIM op_names AS ARRAY = ["SORT", "SORT desc", "SORT asc flag", "XSORT", "XSORT desc", "GRADE", "REVERSE", "SORT flag variable", "source"]
+DIM wanted AS ARRAY = []
+DIM form AS STRING = ""
+DIM g_arr AS ARRAY = []
+DIM g_var AS VARIANT
+DIM g_parsed AS VARIANT
+
+FUNC KindArr(k AS INTEGER) AS ARRAY
+    IF k = 0 THEN RETURN ["pear", "apple", "fig", "kiwi"]
+    IF k = 1 THEN RETURN [3, 1, 2]
+    IF k = 2 THEN RETURN [1.5, -2.25, 3.125]
+    IF k = 3 THEN RETURN [3, "b", -1, "a"]
+    IF k = 4 THEN RETURN ["b", 10, "a", 9]
+    IF k = 5 THEN RETURN []
+    IF k = 6 THEN RETURN [5]
+    IF k = 7 THEN RETURN [2, 2, 2]
+    RETURN ["z", "ä", "a", "Ö", "o"]
+ENDFUNC
+
+' The same cells as JSON text; ' stands for the double quote.
+FUNC KindJson(k AS INTEGER) AS STRING
+    DIM t AS STRING = "['z', 'ä', 'a', 'Ö', 'o']"
+    IF k = 0 THEN t = "['pear', 'apple', 'fig', 'kiwi']"
+    IF k = 1 THEN t = "[3, 1, 2]"
+    IF k = 2 THEN t = "[1.5, -2.25, 3.125]"
+    IF k = 3 THEN t = "[3, 'b', -1, 'a']"
+    IF k = 4 THEN t = "['b', 10, 'a', 9]"
+    IF k = 5 THEN t = "[]"
+    IF k = 6 THEN t = "[5]"
+    IF k = 7 THEN t = "[2, 2, 2]"
+    RETURN REPLACE$(t, "'", CHR$(34))
+ENDFUNC
+
+FUNC KindParsed(k AS INTEGER) AS VARIANT
+    RETURN JSON.PARSE(KindJson(k))
+ENDFUNC
+
+FUNC Sig(a AS VARIANT) AS STRING
+    RETURN STR$(LEN(a)) + ":" + JOIN(a, ",")
+ENDFUNC
+
+FUNC SigArr(a AS ARRAY) AS STRING
+    RETURN STR$(LEN(a)) + ":" + JOIN(a, ",")
+ENDFUNC
+
+' One row of nine answers per kind, in the order of op_names.
+SUB FillWanted()
+    wanted = APPEND(wanted, ["4:apple,fig,kiwi,pear", "4:pear,kiwi,fig,apple", "4:apple,fig,kiwi,pear", "4:apple,fig,kiwi,pear", "4:pear,kiwi,fig,apple", "4:1,2,3,0", "4:kiwi,fig,apple,pear", "4:pear,kiwi,fig,apple", "4:pear,apple,fig,kiwi"])
+    wanted = APPEND(wanted, ["3:1,2,3", "3:3,2,1", "3:1,2,3", "3:1,2,3", "3:3,2,1", "3:1,2,0", "3:2,1,3", "3:3,2,1", "3:3,1,2"])
+    wanted = APPEND(wanted, ["3:-2.25,1.5,3.125", "3:3.125,1.5,-2.25", "3:-2.25,1.5,3.125", "3:-2.25,1.5,3.125", "3:3.125,1.5,-2.25", "3:1,0,2", "3:3.125,-2.25,1.5", "3:3.125,1.5,-2.25", "3:1.5,-2.25,3.125"])
+    wanted = APPEND(wanted, ["4:-1,b,a,3", "4:3,a,b,-1", "4:-1,b,a,3", "4:-1,3,a,b", "4:b,a,3,-1", "4:2,0,3,1", "4:a,-1,b,3", "4:3,a,b,-1", "4:3,b,-1,a"])
+    wanted = APPEND(wanted, ["4:10,9,a,b", "4:b,a,9,10", "4:10,9,a,b", "4:9,10,a,b", "4:b,a,10,9", "4:3,1,2,0", "4:9,a,10,b", "4:b,a,9,10", "4:b,10,a,9"])
+    wanted = APPEND(wanted, ["0:", "0:", "0:", "0:", "0:", "0:", "0:", "0:", "0:"])
+    wanted = APPEND(wanted, ["1:5", "1:5", "1:5", "1:5", "1:5", "1:0", "1:5", "1:5", "1:5"])
+    wanted = APPEND(wanted, ["3:2,2,2", "3:2,2,2", "3:2,2,2", "3:2,2,2", "3:2,2,2", "3:0,1,2", "3:2,2,2", "3:2,2,2", "3:2,2,2"])
+    wanted = APPEND(wanted, ["5:a,o,z,Ö,ä", "5:ä,Ö,z,o,a", "5:a,o,z,Ö,ä", "5:a,o,z,Ö,ä", "5:ä,Ö,z,o,a", "5:2,4,0,3,1", "5:o,Ö,a,ä,z", "5:ä,Ö,z,o,a", "5:z,ä,a,Ö,o"])
+ENDSUB
+
+SUB Expect(k AS INTEGER, op AS INTEGER, got AS STRING, label AS STRING)
+    DIM want AS STRING = wanted[k * 9 + op]
+    IF got = want THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; form; label; " / "; kind_names[k]; " / "; op_names[op]; ": got "; got; ", want "; want
+    ENDIF
+ENDSUB
+
+SUB HoldGlobal(k AS INTEGER)
+    g_arr = KindArr(k)
+    DIM rv AS VARIANT
+    DIM ra AS ARRAY
+    DIM want_desc AS BOOLEAN = TRUE
+    Expect(k, 0, Sig(SORT(g_arr)), "Global arg")
+    rv = SORT(g_arr)
+    Expect(k, 0, Sig(rv), "Global variant")
+    ra = SORT(g_arr)
+    Expect(k, 0, SigArr(ra), "Global array")
+    Expect(k, 1, Sig(SORT(g_arr, TRUE)), "Global arg")
+    rv = SORT(g_arr, TRUE)
+    Expect(k, 1, Sig(rv), "Global variant")
+    ra = SORT(g_arr, TRUE)
+    Expect(k, 1, SigArr(ra), "Global array")
+    Expect(k, 2, Sig(SORT(g_arr, FALSE)), "Global arg")
+    rv = SORT(g_arr, FALSE)
+    Expect(k, 2, Sig(rv), "Global variant")
+    ra = SORT(g_arr, FALSE)
+    Expect(k, 2, SigArr(ra), "Global array")
+    Expect(k, 3, Sig(XSORT(g_arr)), "Global arg")
+    rv = XSORT(g_arr)
+    Expect(k, 3, Sig(rv), "Global variant")
+    ra = XSORT(g_arr)
+    Expect(k, 3, SigArr(ra), "Global array")
+    Expect(k, 4, Sig(XSORT(g_arr, 0, TRUE)), "Global arg")
+    rv = XSORT(g_arr, 0, TRUE)
+    Expect(k, 4, Sig(rv), "Global variant")
+    ra = XSORT(g_arr, 0, TRUE)
+    Expect(k, 4, SigArr(ra), "Global array")
+    Expect(k, 5, Sig(GRADE(g_arr)), "Global arg")
+    rv = GRADE(g_arr)
+    Expect(k, 5, Sig(rv), "Global variant")
+    ra = GRADE(g_arr)
+    Expect(k, 5, SigArr(ra), "Global array")
+    Expect(k, 6, Sig(REVERSE(g_arr)), "Global arg")
+    rv = REVERSE(g_arr)
+    Expect(k, 6, Sig(rv), "Global variant")
+    ra = REVERSE(g_arr)
+    Expect(k, 6, SigArr(ra), "Global array")
+    Expect(k, 7, Sig(SORT(g_arr, want_desc)), "Global arg")
+    rv = SORT(g_arr, want_desc)
+    Expect(k, 7, Sig(rv), "Global variant")
+    ra = SORT(g_arr, want_desc)
+    Expect(k, 7, SigArr(ra), "Global array")
+    Expect(k, 8, Sig(g_arr), "Global source")
+ENDSUB
+
+SUB HoldLocal(k AS INTEGER)
+    DIM la AS ARRAY = KindArr(k)
+    DIM rv AS VARIANT
+    DIM ra AS ARRAY
+    DIM want_desc AS BOOLEAN = TRUE
+    Expect(k, 0, Sig(SORT(la)), "Local arg")
+    rv = SORT(la)
+    Expect(k, 0, Sig(rv), "Local variant")
+    ra = SORT(la)
+    Expect(k, 0, SigArr(ra), "Local array")
+    Expect(k, 1, Sig(SORT(la, TRUE)), "Local arg")
+    rv = SORT(la, TRUE)
+    Expect(k, 1, Sig(rv), "Local variant")
+    ra = SORT(la, TRUE)
+    Expect(k, 1, SigArr(ra), "Local array")
+    Expect(k, 2, Sig(SORT(la, FALSE)), "Local arg")
+    rv = SORT(la, FALSE)
+    Expect(k, 2, Sig(rv), "Local variant")
+    ra = SORT(la, FALSE)
+    Expect(k, 2, SigArr(ra), "Local array")
+    Expect(k, 3, Sig(XSORT(la)), "Local arg")
+    rv = XSORT(la)
+    Expect(k, 3, Sig(rv), "Local variant")
+    ra = XSORT(la)
+    Expect(k, 3, SigArr(ra), "Local array")
+    Expect(k, 4, Sig(XSORT(la, 0, TRUE)), "Local arg")
+    rv = XSORT(la, 0, TRUE)
+    Expect(k, 4, Sig(rv), "Local variant")
+    ra = XSORT(la, 0, TRUE)
+    Expect(k, 4, SigArr(ra), "Local array")
+    Expect(k, 5, Sig(GRADE(la)), "Local arg")
+    rv = GRADE(la)
+    Expect(k, 5, Sig(rv), "Local variant")
+    ra = GRADE(la)
+    Expect(k, 5, SigArr(ra), "Local array")
+    Expect(k, 6, Sig(REVERSE(la)), "Local arg")
+    rv = REVERSE(la)
+    Expect(k, 6, Sig(rv), "Local variant")
+    ra = REVERSE(la)
+    Expect(k, 6, SigArr(ra), "Local array")
+    Expect(k, 7, Sig(SORT(la, want_desc)), "Local arg")
+    rv = SORT(la, want_desc)
+    Expect(k, 7, Sig(rv), "Local variant")
+    ra = SORT(la, want_desc)
+    Expect(k, 7, SigArr(ra), "Local array")
+    Expect(k, 8, Sig(la), "Local source")
+ENDSUB
+
+SUB HoldVariantLocal(k AS INTEGER)
+    DIM lv AS VARIANT = KindArr(k)
+    DIM rv AS VARIANT
+    DIM ra AS ARRAY
+    DIM want_desc AS BOOLEAN = TRUE
+    Expect(k, 0, Sig(SORT(lv)), "VariantLocal arg")
+    rv = SORT(lv)
+    Expect(k, 0, Sig(rv), "VariantLocal variant")
+    ra = SORT(lv)
+    Expect(k, 0, SigArr(ra), "VariantLocal array")
+    Expect(k, 1, Sig(SORT(lv, TRUE)), "VariantLocal arg")
+    rv = SORT(lv, TRUE)
+    Expect(k, 1, Sig(rv), "VariantLocal variant")
+    ra = SORT(lv, TRUE)
+    Expect(k, 1, SigArr(ra), "VariantLocal array")
+    Expect(k, 2, Sig(SORT(lv, FALSE)), "VariantLocal arg")
+    rv = SORT(lv, FALSE)
+    Expect(k, 2, Sig(rv), "VariantLocal variant")
+    ra = SORT(lv, FALSE)
+    Expect(k, 2, SigArr(ra), "VariantLocal array")
+    Expect(k, 3, Sig(XSORT(lv)), "VariantLocal arg")
+    rv = XSORT(lv)
+    Expect(k, 3, Sig(rv), "VariantLocal variant")
+    ra = XSORT(lv)
+    Expect(k, 3, SigArr(ra), "VariantLocal array")
+    Expect(k, 4, Sig(XSORT(lv, 0, TRUE)), "VariantLocal arg")
+    rv = XSORT(lv, 0, TRUE)
+    Expect(k, 4, Sig(rv), "VariantLocal variant")
+    ra = XSORT(lv, 0, TRUE)
+    Expect(k, 4, SigArr(ra), "VariantLocal array")
+    Expect(k, 5, Sig(GRADE(lv)), "VariantLocal arg")
+    rv = GRADE(lv)
+    Expect(k, 5, Sig(rv), "VariantLocal variant")
+    ra = GRADE(lv)
+    Expect(k, 5, SigArr(ra), "VariantLocal array")
+    Expect(k, 6, Sig(REVERSE(lv)), "VariantLocal arg")
+    rv = REVERSE(lv)
+    Expect(k, 6, Sig(rv), "VariantLocal variant")
+    ra = REVERSE(lv)
+    Expect(k, 6, SigArr(ra), "VariantLocal array")
+    Expect(k, 7, Sig(SORT(lv, want_desc)), "VariantLocal arg")
+    rv = SORT(lv, want_desc)
+    Expect(k, 7, Sig(rv), "VariantLocal variant")
+    ra = SORT(lv, want_desc)
+    Expect(k, 7, SigArr(ra), "VariantLocal array")
+    Expect(k, 8, Sig(lv), "VariantLocal source")
+ENDSUB
+
+SUB HoldVariantGlobal(k AS INTEGER)
+    g_var = KindArr(k)
+    DIM rv AS VARIANT
+    DIM ra AS ARRAY
+    DIM want_desc AS BOOLEAN = TRUE
+    Expect(k, 0, Sig(SORT(g_var)), "VariantGlobal arg")
+    rv = SORT(g_var)
+    Expect(k, 0, Sig(rv), "VariantGlobal variant")
+    ra = SORT(g_var)
+    Expect(k, 0, SigArr(ra), "VariantGlobal array")
+    Expect(k, 1, Sig(SORT(g_var, TRUE)), "VariantGlobal arg")
+    rv = SORT(g_var, TRUE)
+    Expect(k, 1, Sig(rv), "VariantGlobal variant")
+    ra = SORT(g_var, TRUE)
+    Expect(k, 1, SigArr(ra), "VariantGlobal array")
+    Expect(k, 2, Sig(SORT(g_var, FALSE)), "VariantGlobal arg")
+    rv = SORT(g_var, FALSE)
+    Expect(k, 2, Sig(rv), "VariantGlobal variant")
+    ra = SORT(g_var, FALSE)
+    Expect(k, 2, SigArr(ra), "VariantGlobal array")
+    Expect(k, 3, Sig(XSORT(g_var)), "VariantGlobal arg")
+    rv = XSORT(g_var)
+    Expect(k, 3, Sig(rv), "VariantGlobal variant")
+    ra = XSORT(g_var)
+    Expect(k, 3, SigArr(ra), "VariantGlobal array")
+    Expect(k, 4, Sig(XSORT(g_var, 0, TRUE)), "VariantGlobal arg")
+    rv = XSORT(g_var, 0, TRUE)
+    Expect(k, 4, Sig(rv), "VariantGlobal variant")
+    ra = XSORT(g_var, 0, TRUE)
+    Expect(k, 4, SigArr(ra), "VariantGlobal array")
+    Expect(k, 5, Sig(GRADE(g_var)), "VariantGlobal arg")
+    rv = GRADE(g_var)
+    Expect(k, 5, Sig(rv), "VariantGlobal variant")
+    ra = GRADE(g_var)
+    Expect(k, 5, SigArr(ra), "VariantGlobal array")
+    Expect(k, 6, Sig(REVERSE(g_var)), "VariantGlobal arg")
+    rv = REVERSE(g_var)
+    Expect(k, 6, Sig(rv), "VariantGlobal variant")
+    ra = REVERSE(g_var)
+    Expect(k, 6, SigArr(ra), "VariantGlobal array")
+    Expect(k, 7, Sig(SORT(g_var, want_desc)), "VariantGlobal arg")
+    rv = SORT(g_var, want_desc)
+    Expect(k, 7, Sig(rv), "VariantGlobal variant")
+    ra = SORT(g_var, want_desc)
+    Expect(k, 7, SigArr(ra), "VariantGlobal array")
+    Expect(k, 8, Sig(g_var), "VariantGlobal source")
+ENDSUB
+
+SUB HoldParsedDirect(k AS INTEGER)
+    DIM rv AS VARIANT
+    DIM ra AS ARRAY
+    DIM want_desc AS BOOLEAN = TRUE
+    Expect(k, 0, Sig(SORT(JSON.PARSE(KindJson(k)))), "ParsedDirect arg")
+    rv = SORT(JSON.PARSE(KindJson(k)))
+    Expect(k, 0, Sig(rv), "ParsedDirect variant")
+    ra = SORT(JSON.PARSE(KindJson(k)))
+    Expect(k, 0, SigArr(ra), "ParsedDirect array")
+    Expect(k, 1, Sig(SORT(JSON.PARSE(KindJson(k)), TRUE)), "ParsedDirect arg")
+    rv = SORT(JSON.PARSE(KindJson(k)), TRUE)
+    Expect(k, 1, Sig(rv), "ParsedDirect variant")
+    ra = SORT(JSON.PARSE(KindJson(k)), TRUE)
+    Expect(k, 1, SigArr(ra), "ParsedDirect array")
+    Expect(k, 2, Sig(SORT(JSON.PARSE(KindJson(k)), FALSE)), "ParsedDirect arg")
+    rv = SORT(JSON.PARSE(KindJson(k)), FALSE)
+    Expect(k, 2, Sig(rv), "ParsedDirect variant")
+    ra = SORT(JSON.PARSE(KindJson(k)), FALSE)
+    Expect(k, 2, SigArr(ra), "ParsedDirect array")
+    Expect(k, 3, Sig(XSORT(JSON.PARSE(KindJson(k)))), "ParsedDirect arg")
+    rv = XSORT(JSON.PARSE(KindJson(k)))
+    Expect(k, 3, Sig(rv), "ParsedDirect variant")
+    ra = XSORT(JSON.PARSE(KindJson(k)))
+    Expect(k, 3, SigArr(ra), "ParsedDirect array")
+    Expect(k, 4, Sig(XSORT(JSON.PARSE(KindJson(k)), 0, TRUE)), "ParsedDirect arg")
+    rv = XSORT(JSON.PARSE(KindJson(k)), 0, TRUE)
+    Expect(k, 4, Sig(rv), "ParsedDirect variant")
+    ra = XSORT(JSON.PARSE(KindJson(k)), 0, TRUE)
+    Expect(k, 4, SigArr(ra), "ParsedDirect array")
+    Expect(k, 5, Sig(GRADE(JSON.PARSE(KindJson(k)))), "ParsedDirect arg")
+    rv = GRADE(JSON.PARSE(KindJson(k)))
+    Expect(k, 5, Sig(rv), "ParsedDirect variant")
+    ra = GRADE(JSON.PARSE(KindJson(k)))
+    Expect(k, 5, SigArr(ra), "ParsedDirect array")
+    Expect(k, 6, Sig(REVERSE(JSON.PARSE(KindJson(k)))), "ParsedDirect arg")
+    rv = REVERSE(JSON.PARSE(KindJson(k)))
+    Expect(k, 6, Sig(rv), "ParsedDirect variant")
+    ra = REVERSE(JSON.PARSE(KindJson(k)))
+    Expect(k, 6, SigArr(ra), "ParsedDirect array")
+    Expect(k, 7, Sig(SORT(JSON.PARSE(KindJson(k)), want_desc)), "ParsedDirect arg")
+    rv = SORT(JSON.PARSE(KindJson(k)), want_desc)
+    Expect(k, 7, Sig(rv), "ParsedDirect variant")
+    ra = SORT(JSON.PARSE(KindJson(k)), want_desc)
+    Expect(k, 7, SigArr(ra), "ParsedDirect array")
+    Expect(k, 8, Sig(JSON.PARSE(KindJson(k))), "ParsedDirect source")
+ENDSUB
+
+SUB HoldParsedLocal(k AS INTEGER)
+    DIM pv AS VARIANT = JSON.PARSE(KindJson(k))
+    DIM rv AS VARIANT
+    DIM ra AS ARRAY
+    DIM want_desc AS BOOLEAN = TRUE
+    Expect(k, 0, Sig(SORT(pv)), "ParsedLocal arg")
+    rv = SORT(pv)
+    Expect(k, 0, Sig(rv), "ParsedLocal variant")
+    ra = SORT(pv)
+    Expect(k, 0, SigArr(ra), "ParsedLocal array")
+    Expect(k, 1, Sig(SORT(pv, TRUE)), "ParsedLocal arg")
+    rv = SORT(pv, TRUE)
+    Expect(k, 1, Sig(rv), "ParsedLocal variant")
+    ra = SORT(pv, TRUE)
+    Expect(k, 1, SigArr(ra), "ParsedLocal array")
+    Expect(k, 2, Sig(SORT(pv, FALSE)), "ParsedLocal arg")
+    rv = SORT(pv, FALSE)
+    Expect(k, 2, Sig(rv), "ParsedLocal variant")
+    ra = SORT(pv, FALSE)
+    Expect(k, 2, SigArr(ra), "ParsedLocal array")
+    Expect(k, 3, Sig(XSORT(pv)), "ParsedLocal arg")
+    rv = XSORT(pv)
+    Expect(k, 3, Sig(rv), "ParsedLocal variant")
+    ra = XSORT(pv)
+    Expect(k, 3, SigArr(ra), "ParsedLocal array")
+    Expect(k, 4, Sig(XSORT(pv, 0, TRUE)), "ParsedLocal arg")
+    rv = XSORT(pv, 0, TRUE)
+    Expect(k, 4, Sig(rv), "ParsedLocal variant")
+    ra = XSORT(pv, 0, TRUE)
+    Expect(k, 4, SigArr(ra), "ParsedLocal array")
+    Expect(k, 5, Sig(GRADE(pv)), "ParsedLocal arg")
+    rv = GRADE(pv)
+    Expect(k, 5, Sig(rv), "ParsedLocal variant")
+    ra = GRADE(pv)
+    Expect(k, 5, SigArr(ra), "ParsedLocal array")
+    Expect(k, 6, Sig(REVERSE(pv)), "ParsedLocal arg")
+    rv = REVERSE(pv)
+    Expect(k, 6, Sig(rv), "ParsedLocal variant")
+    ra = REVERSE(pv)
+    Expect(k, 6, SigArr(ra), "ParsedLocal array")
+    Expect(k, 7, Sig(SORT(pv, want_desc)), "ParsedLocal arg")
+    rv = SORT(pv, want_desc)
+    Expect(k, 7, Sig(rv), "ParsedLocal variant")
+    ra = SORT(pv, want_desc)
+    Expect(k, 7, SigArr(ra), "ParsedLocal array")
+    Expect(k, 8, Sig(pv), "ParsedLocal source")
+ENDSUB
+
+SUB HoldParsedGlobal(k AS INTEGER)
+    g_parsed = JSON.PARSE(KindJson(k))
+    DIM rv AS VARIANT
+    DIM ra AS ARRAY
+    DIM want_desc AS BOOLEAN = TRUE
+    Expect(k, 0, Sig(SORT(g_parsed)), "ParsedGlobal arg")
+    rv = SORT(g_parsed)
+    Expect(k, 0, Sig(rv), "ParsedGlobal variant")
+    ra = SORT(g_parsed)
+    Expect(k, 0, SigArr(ra), "ParsedGlobal array")
+    Expect(k, 1, Sig(SORT(g_parsed, TRUE)), "ParsedGlobal arg")
+    rv = SORT(g_parsed, TRUE)
+    Expect(k, 1, Sig(rv), "ParsedGlobal variant")
+    ra = SORT(g_parsed, TRUE)
+    Expect(k, 1, SigArr(ra), "ParsedGlobal array")
+    Expect(k, 2, Sig(SORT(g_parsed, FALSE)), "ParsedGlobal arg")
+    rv = SORT(g_parsed, FALSE)
+    Expect(k, 2, Sig(rv), "ParsedGlobal variant")
+    ra = SORT(g_parsed, FALSE)
+    Expect(k, 2, SigArr(ra), "ParsedGlobal array")
+    Expect(k, 3, Sig(XSORT(g_parsed)), "ParsedGlobal arg")
+    rv = XSORT(g_parsed)
+    Expect(k, 3, Sig(rv), "ParsedGlobal variant")
+    ra = XSORT(g_parsed)
+    Expect(k, 3, SigArr(ra), "ParsedGlobal array")
+    Expect(k, 4, Sig(XSORT(g_parsed, 0, TRUE)), "ParsedGlobal arg")
+    rv = XSORT(g_parsed, 0, TRUE)
+    Expect(k, 4, Sig(rv), "ParsedGlobal variant")
+    ra = XSORT(g_parsed, 0, TRUE)
+    Expect(k, 4, SigArr(ra), "ParsedGlobal array")
+    Expect(k, 5, Sig(GRADE(g_parsed)), "ParsedGlobal arg")
+    rv = GRADE(g_parsed)
+    Expect(k, 5, Sig(rv), "ParsedGlobal variant")
+    ra = GRADE(g_parsed)
+    Expect(k, 5, SigArr(ra), "ParsedGlobal array")
+    Expect(k, 6, Sig(REVERSE(g_parsed)), "ParsedGlobal arg")
+    rv = REVERSE(g_parsed)
+    Expect(k, 6, Sig(rv), "ParsedGlobal variant")
+    ra = REVERSE(g_parsed)
+    Expect(k, 6, SigArr(ra), "ParsedGlobal array")
+    Expect(k, 7, Sig(SORT(g_parsed, want_desc)), "ParsedGlobal arg")
+    rv = SORT(g_parsed, want_desc)
+    Expect(k, 7, Sig(rv), "ParsedGlobal variant")
+    ra = SORT(g_parsed, want_desc)
+    Expect(k, 7, SigArr(ra), "ParsedGlobal array")
+    Expect(k, 8, Sig(g_parsed), "ParsedGlobal source")
+ENDSUB
+
+SUB HoldFuncArray(k AS INTEGER)
+    DIM rv AS VARIANT
+    DIM ra AS ARRAY
+    DIM want_desc AS BOOLEAN = TRUE
+    Expect(k, 0, Sig(SORT(KindArr(k))), "FuncArray arg")
+    rv = SORT(KindArr(k))
+    Expect(k, 0, Sig(rv), "FuncArray variant")
+    ra = SORT(KindArr(k))
+    Expect(k, 0, SigArr(ra), "FuncArray array")
+    Expect(k, 1, Sig(SORT(KindArr(k), TRUE)), "FuncArray arg")
+    rv = SORT(KindArr(k), TRUE)
+    Expect(k, 1, Sig(rv), "FuncArray variant")
+    ra = SORT(KindArr(k), TRUE)
+    Expect(k, 1, SigArr(ra), "FuncArray array")
+    Expect(k, 2, Sig(SORT(KindArr(k), FALSE)), "FuncArray arg")
+    rv = SORT(KindArr(k), FALSE)
+    Expect(k, 2, Sig(rv), "FuncArray variant")
+    ra = SORT(KindArr(k), FALSE)
+    Expect(k, 2, SigArr(ra), "FuncArray array")
+    Expect(k, 3, Sig(XSORT(KindArr(k))), "FuncArray arg")
+    rv = XSORT(KindArr(k))
+    Expect(k, 3, Sig(rv), "FuncArray variant")
+    ra = XSORT(KindArr(k))
+    Expect(k, 3, SigArr(ra), "FuncArray array")
+    Expect(k, 4, Sig(XSORT(KindArr(k), 0, TRUE)), "FuncArray arg")
+    rv = XSORT(KindArr(k), 0, TRUE)
+    Expect(k, 4, Sig(rv), "FuncArray variant")
+    ra = XSORT(KindArr(k), 0, TRUE)
+    Expect(k, 4, SigArr(ra), "FuncArray array")
+    Expect(k, 5, Sig(GRADE(KindArr(k))), "FuncArray arg")
+    rv = GRADE(KindArr(k))
+    Expect(k, 5, Sig(rv), "FuncArray variant")
+    ra = GRADE(KindArr(k))
+    Expect(k, 5, SigArr(ra), "FuncArray array")
+    Expect(k, 6, Sig(REVERSE(KindArr(k))), "FuncArray arg")
+    rv = REVERSE(KindArr(k))
+    Expect(k, 6, Sig(rv), "FuncArray variant")
+    ra = REVERSE(KindArr(k))
+    Expect(k, 6, SigArr(ra), "FuncArray array")
+    Expect(k, 7, Sig(SORT(KindArr(k), want_desc)), "FuncArray arg")
+    rv = SORT(KindArr(k), want_desc)
+    Expect(k, 7, Sig(rv), "FuncArray variant")
+    ra = SORT(KindArr(k), want_desc)
+    Expect(k, 7, SigArr(ra), "FuncArray array")
+    Expect(k, 8, Sig(KindArr(k)), "FuncArray source")
+ENDSUB
+
+SUB HoldFuncParsed(k AS INTEGER)
+    DIM rv AS VARIANT
+    DIM ra AS ARRAY
+    DIM want_desc AS BOOLEAN = TRUE
+    Expect(k, 0, Sig(SORT(KindParsed(k))), "FuncParsed arg")
+    rv = SORT(KindParsed(k))
+    Expect(k, 0, Sig(rv), "FuncParsed variant")
+    ra = SORT(KindParsed(k))
+    Expect(k, 0, SigArr(ra), "FuncParsed array")
+    Expect(k, 1, Sig(SORT(KindParsed(k), TRUE)), "FuncParsed arg")
+    rv = SORT(KindParsed(k), TRUE)
+    Expect(k, 1, Sig(rv), "FuncParsed variant")
+    ra = SORT(KindParsed(k), TRUE)
+    Expect(k, 1, SigArr(ra), "FuncParsed array")
+    Expect(k, 2, Sig(SORT(KindParsed(k), FALSE)), "FuncParsed arg")
+    rv = SORT(KindParsed(k), FALSE)
+    Expect(k, 2, Sig(rv), "FuncParsed variant")
+    ra = SORT(KindParsed(k), FALSE)
+    Expect(k, 2, SigArr(ra), "FuncParsed array")
+    Expect(k, 3, Sig(XSORT(KindParsed(k))), "FuncParsed arg")
+    rv = XSORT(KindParsed(k))
+    Expect(k, 3, Sig(rv), "FuncParsed variant")
+    ra = XSORT(KindParsed(k))
+    Expect(k, 3, SigArr(ra), "FuncParsed array")
+    Expect(k, 4, Sig(XSORT(KindParsed(k), 0, TRUE)), "FuncParsed arg")
+    rv = XSORT(KindParsed(k), 0, TRUE)
+    Expect(k, 4, Sig(rv), "FuncParsed variant")
+    ra = XSORT(KindParsed(k), 0, TRUE)
+    Expect(k, 4, SigArr(ra), "FuncParsed array")
+    Expect(k, 5, Sig(GRADE(KindParsed(k))), "FuncParsed arg")
+    rv = GRADE(KindParsed(k))
+    Expect(k, 5, Sig(rv), "FuncParsed variant")
+    ra = GRADE(KindParsed(k))
+    Expect(k, 5, SigArr(ra), "FuncParsed array")
+    Expect(k, 6, Sig(REVERSE(KindParsed(k))), "FuncParsed arg")
+    rv = REVERSE(KindParsed(k))
+    Expect(k, 6, Sig(rv), "FuncParsed variant")
+    ra = REVERSE(KindParsed(k))
+    Expect(k, 6, SigArr(ra), "FuncParsed array")
+    Expect(k, 7, Sig(SORT(KindParsed(k), want_desc)), "FuncParsed arg")
+    rv = SORT(KindParsed(k), want_desc)
+    Expect(k, 7, Sig(rv), "FuncParsed variant")
+    ra = SORT(KindParsed(k), want_desc)
+    Expect(k, 7, SigArr(ra), "FuncParsed array")
+    Expect(k, 8, Sig(KindParsed(k)), "FuncParsed source")
+ENDSUB
+
+SUB HoldCell(k AS INTEGER)
+    DIM cells AS ARRAY = [[0], KindArr(k)]
+    DIM rv AS VARIANT
+    DIM ra AS ARRAY
+    DIM want_desc AS BOOLEAN = TRUE
+    Expect(k, 0, Sig(SORT(cells[1])), "Cell arg")
+    rv = SORT(cells[1])
+    Expect(k, 0, Sig(rv), "Cell variant")
+    ra = SORT(cells[1])
+    Expect(k, 0, SigArr(ra), "Cell array")
+    Expect(k, 1, Sig(SORT(cells[1], TRUE)), "Cell arg")
+    rv = SORT(cells[1], TRUE)
+    Expect(k, 1, Sig(rv), "Cell variant")
+    ra = SORT(cells[1], TRUE)
+    Expect(k, 1, SigArr(ra), "Cell array")
+    Expect(k, 2, Sig(SORT(cells[1], FALSE)), "Cell arg")
+    rv = SORT(cells[1], FALSE)
+    Expect(k, 2, Sig(rv), "Cell variant")
+    ra = SORT(cells[1], FALSE)
+    Expect(k, 2, SigArr(ra), "Cell array")
+    Expect(k, 3, Sig(XSORT(cells[1])), "Cell arg")
+    rv = XSORT(cells[1])
+    Expect(k, 3, Sig(rv), "Cell variant")
+    ra = XSORT(cells[1])
+    Expect(k, 3, SigArr(ra), "Cell array")
+    Expect(k, 4, Sig(XSORT(cells[1], 0, TRUE)), "Cell arg")
+    rv = XSORT(cells[1], 0, TRUE)
+    Expect(k, 4, Sig(rv), "Cell variant")
+    ra = XSORT(cells[1], 0, TRUE)
+    Expect(k, 4, SigArr(ra), "Cell array")
+    Expect(k, 5, Sig(GRADE(cells[1])), "Cell arg")
+    rv = GRADE(cells[1])
+    Expect(k, 5, Sig(rv), "Cell variant")
+    ra = GRADE(cells[1])
+    Expect(k, 5, SigArr(ra), "Cell array")
+    Expect(k, 6, Sig(REVERSE(cells[1])), "Cell arg")
+    rv = REVERSE(cells[1])
+    Expect(k, 6, Sig(rv), "Cell variant")
+    ra = REVERSE(cells[1])
+    Expect(k, 6, SigArr(ra), "Cell array")
+    Expect(k, 7, Sig(SORT(cells[1], want_desc)), "Cell arg")
+    rv = SORT(cells[1], want_desc)
+    Expect(k, 7, Sig(rv), "Cell variant")
+    ra = SORT(cells[1], want_desc)
+    Expect(k, 7, SigArr(ra), "Cell array")
+    Expect(k, 8, Sig(cells[1]), "Cell source")
+ENDSUB
+
+SUB HoldMapValue(k AS INTEGER)
+    DIM m AS MAP = {}
+    m{"k"} = KindArr(k)
+    DIM rv AS VARIANT
+    DIM ra AS ARRAY
+    DIM want_desc AS BOOLEAN = TRUE
+    Expect(k, 0, Sig(SORT(m{"k"})), "MapValue arg")
+    rv = SORT(m{"k"})
+    Expect(k, 0, Sig(rv), "MapValue variant")
+    ra = SORT(m{"k"})
+    Expect(k, 0, SigArr(ra), "MapValue array")
+    Expect(k, 1, Sig(SORT(m{"k"}, TRUE)), "MapValue arg")
+    rv = SORT(m{"k"}, TRUE)
+    Expect(k, 1, Sig(rv), "MapValue variant")
+    ra = SORT(m{"k"}, TRUE)
+    Expect(k, 1, SigArr(ra), "MapValue array")
+    Expect(k, 2, Sig(SORT(m{"k"}, FALSE)), "MapValue arg")
+    rv = SORT(m{"k"}, FALSE)
+    Expect(k, 2, Sig(rv), "MapValue variant")
+    ra = SORT(m{"k"}, FALSE)
+    Expect(k, 2, SigArr(ra), "MapValue array")
+    Expect(k, 3, Sig(XSORT(m{"k"})), "MapValue arg")
+    rv = XSORT(m{"k"})
+    Expect(k, 3, Sig(rv), "MapValue variant")
+    ra = XSORT(m{"k"})
+    Expect(k, 3, SigArr(ra), "MapValue array")
+    Expect(k, 4, Sig(XSORT(m{"k"}, 0, TRUE)), "MapValue arg")
+    rv = XSORT(m{"k"}, 0, TRUE)
+    Expect(k, 4, Sig(rv), "MapValue variant")
+    ra = XSORT(m{"k"}, 0, TRUE)
+    Expect(k, 4, SigArr(ra), "MapValue array")
+    Expect(k, 5, Sig(GRADE(m{"k"})), "MapValue arg")
+    rv = GRADE(m{"k"})
+    Expect(k, 5, Sig(rv), "MapValue variant")
+    ra = GRADE(m{"k"})
+    Expect(k, 5, SigArr(ra), "MapValue array")
+    Expect(k, 6, Sig(REVERSE(m{"k"})), "MapValue arg")
+    rv = REVERSE(m{"k"})
+    Expect(k, 6, Sig(rv), "MapValue variant")
+    ra = REVERSE(m{"k"})
+    Expect(k, 6, SigArr(ra), "MapValue array")
+    Expect(k, 7, Sig(SORT(m{"k"}, want_desc)), "MapValue arg")
+    rv = SORT(m{"k"}, want_desc)
+    Expect(k, 7, Sig(rv), "MapValue variant")
+    ra = SORT(m{"k"}, want_desc)
+    Expect(k, 7, SigArr(ra), "MapValue array")
+    Expect(k, 8, Sig(m{"k"}), "MapValue source")
+ENDSUB
+
+SUB HoldParsedField(k AS INTEGER)
+    DIM jm AS VARIANT = JSON.PARSE("{" + CHR$(34) + "k" + CHR$(34) + ": " + KindJson(k) + "}")
+    DIM rv AS VARIANT
+    DIM ra AS ARRAY
+    DIM want_desc AS BOOLEAN = TRUE
+    Expect(k, 0, Sig(SORT(jm{"k"})), "ParsedField arg")
+    rv = SORT(jm{"k"})
+    Expect(k, 0, Sig(rv), "ParsedField variant")
+    ra = SORT(jm{"k"})
+    Expect(k, 0, SigArr(ra), "ParsedField array")
+    Expect(k, 1, Sig(SORT(jm{"k"}, TRUE)), "ParsedField arg")
+    rv = SORT(jm{"k"}, TRUE)
+    Expect(k, 1, Sig(rv), "ParsedField variant")
+    ra = SORT(jm{"k"}, TRUE)
+    Expect(k, 1, SigArr(ra), "ParsedField array")
+    Expect(k, 2, Sig(SORT(jm{"k"}, FALSE)), "ParsedField arg")
+    rv = SORT(jm{"k"}, FALSE)
+    Expect(k, 2, Sig(rv), "ParsedField variant")
+    ra = SORT(jm{"k"}, FALSE)
+    Expect(k, 2, SigArr(ra), "ParsedField array")
+    Expect(k, 3, Sig(XSORT(jm{"k"})), "ParsedField arg")
+    rv = XSORT(jm{"k"})
+    Expect(k, 3, Sig(rv), "ParsedField variant")
+    ra = XSORT(jm{"k"})
+    Expect(k, 3, SigArr(ra), "ParsedField array")
+    Expect(k, 4, Sig(XSORT(jm{"k"}, 0, TRUE)), "ParsedField arg")
+    rv = XSORT(jm{"k"}, 0, TRUE)
+    Expect(k, 4, Sig(rv), "ParsedField variant")
+    ra = XSORT(jm{"k"}, 0, TRUE)
+    Expect(k, 4, SigArr(ra), "ParsedField array")
+    Expect(k, 5, Sig(GRADE(jm{"k"})), "ParsedField arg")
+    rv = GRADE(jm{"k"})
+    Expect(k, 5, Sig(rv), "ParsedField variant")
+    ra = GRADE(jm{"k"})
+    Expect(k, 5, SigArr(ra), "ParsedField array")
+    Expect(k, 6, Sig(REVERSE(jm{"k"})), "ParsedField arg")
+    rv = REVERSE(jm{"k"})
+    Expect(k, 6, Sig(rv), "ParsedField variant")
+    ra = REVERSE(jm{"k"})
+    Expect(k, 6, SigArr(ra), "ParsedField array")
+    Expect(k, 7, Sig(SORT(jm{"k"}, want_desc)), "ParsedField arg")
+    rv = SORT(jm{"k"}, want_desc)
+    Expect(k, 7, Sig(rv), "ParsedField variant")
+    ra = SORT(jm{"k"}, want_desc)
+    Expect(k, 7, SigArr(ra), "ParsedField array")
+    Expect(k, 8, Sig(jm{"k"}), "ParsedField source")
+ENDSUB
+
+SUB HoldTypeField(k AS INTEGER)
+    DIM h AS Holder
+    h.items = KindArr(k)
+    DIM rv AS VARIANT
+    DIM ra AS ARRAY
+    DIM want_desc AS BOOLEAN = TRUE
+    Expect(k, 0, Sig(SORT(h.items)), "TypeField arg")
+    rv = SORT(h.items)
+    Expect(k, 0, Sig(rv), "TypeField variant")
+    ra = SORT(h.items)
+    Expect(k, 0, SigArr(ra), "TypeField array")
+    Expect(k, 1, Sig(SORT(h.items, TRUE)), "TypeField arg")
+    rv = SORT(h.items, TRUE)
+    Expect(k, 1, Sig(rv), "TypeField variant")
+    ra = SORT(h.items, TRUE)
+    Expect(k, 1, SigArr(ra), "TypeField array")
+    Expect(k, 2, Sig(SORT(h.items, FALSE)), "TypeField arg")
+    rv = SORT(h.items, FALSE)
+    Expect(k, 2, Sig(rv), "TypeField variant")
+    ra = SORT(h.items, FALSE)
+    Expect(k, 2, SigArr(ra), "TypeField array")
+    Expect(k, 3, Sig(XSORT(h.items)), "TypeField arg")
+    rv = XSORT(h.items)
+    Expect(k, 3, Sig(rv), "TypeField variant")
+    ra = XSORT(h.items)
+    Expect(k, 3, SigArr(ra), "TypeField array")
+    Expect(k, 4, Sig(XSORT(h.items, 0, TRUE)), "TypeField arg")
+    rv = XSORT(h.items, 0, TRUE)
+    Expect(k, 4, Sig(rv), "TypeField variant")
+    ra = XSORT(h.items, 0, TRUE)
+    Expect(k, 4, SigArr(ra), "TypeField array")
+    Expect(k, 5, Sig(GRADE(h.items)), "TypeField arg")
+    rv = GRADE(h.items)
+    Expect(k, 5, Sig(rv), "TypeField variant")
+    ra = GRADE(h.items)
+    Expect(k, 5, SigArr(ra), "TypeField array")
+    Expect(k, 6, Sig(REVERSE(h.items)), "TypeField arg")
+    rv = REVERSE(h.items)
+    Expect(k, 6, Sig(rv), "TypeField variant")
+    ra = REVERSE(h.items)
+    Expect(k, 6, SigArr(ra), "TypeField array")
+    Expect(k, 7, Sig(SORT(h.items, want_desc)), "TypeField arg")
+    rv = SORT(h.items, want_desc)
+    Expect(k, 7, Sig(rv), "TypeField variant")
+    ra = SORT(h.items, want_desc)
+    Expect(k, 7, SigArr(ra), "TypeField array")
+    Expect(k, 8, Sig(h.items), "TypeField source")
+ENDSUB
+
+SUB HoldParamArray(k AS INTEGER, pa AS ARRAY)
+    DIM rv AS VARIANT
+    DIM ra AS ARRAY
+    DIM want_desc AS BOOLEAN = TRUE
+    Expect(k, 0, Sig(SORT(pa)), "ParamArray arg")
+    rv = SORT(pa)
+    Expect(k, 0, Sig(rv), "ParamArray variant")
+    ra = SORT(pa)
+    Expect(k, 0, SigArr(ra), "ParamArray array")
+    Expect(k, 1, Sig(SORT(pa, TRUE)), "ParamArray arg")
+    rv = SORT(pa, TRUE)
+    Expect(k, 1, Sig(rv), "ParamArray variant")
+    ra = SORT(pa, TRUE)
+    Expect(k, 1, SigArr(ra), "ParamArray array")
+    Expect(k, 2, Sig(SORT(pa, FALSE)), "ParamArray arg")
+    rv = SORT(pa, FALSE)
+    Expect(k, 2, Sig(rv), "ParamArray variant")
+    ra = SORT(pa, FALSE)
+    Expect(k, 2, SigArr(ra), "ParamArray array")
+    Expect(k, 3, Sig(XSORT(pa)), "ParamArray arg")
+    rv = XSORT(pa)
+    Expect(k, 3, Sig(rv), "ParamArray variant")
+    ra = XSORT(pa)
+    Expect(k, 3, SigArr(ra), "ParamArray array")
+    Expect(k, 4, Sig(XSORT(pa, 0, TRUE)), "ParamArray arg")
+    rv = XSORT(pa, 0, TRUE)
+    Expect(k, 4, Sig(rv), "ParamArray variant")
+    ra = XSORT(pa, 0, TRUE)
+    Expect(k, 4, SigArr(ra), "ParamArray array")
+    Expect(k, 5, Sig(GRADE(pa)), "ParamArray arg")
+    rv = GRADE(pa)
+    Expect(k, 5, Sig(rv), "ParamArray variant")
+    ra = GRADE(pa)
+    Expect(k, 5, SigArr(ra), "ParamArray array")
+    Expect(k, 6, Sig(REVERSE(pa)), "ParamArray arg")
+    rv = REVERSE(pa)
+    Expect(k, 6, Sig(rv), "ParamArray variant")
+    ra = REVERSE(pa)
+    Expect(k, 6, SigArr(ra), "ParamArray array")
+    Expect(k, 7, Sig(SORT(pa, want_desc)), "ParamArray arg")
+    rv = SORT(pa, want_desc)
+    Expect(k, 7, Sig(rv), "ParamArray variant")
+    ra = SORT(pa, want_desc)
+    Expect(k, 7, SigArr(ra), "ParamArray array")
+    Expect(k, 8, Sig(pa), "ParamArray source")
+ENDSUB
+
+SUB HoldParamVariant(k AS INTEGER, pv AS VARIANT)
+    DIM rv AS VARIANT
+    DIM ra AS ARRAY
+    DIM want_desc AS BOOLEAN = TRUE
+    Expect(k, 0, Sig(SORT(pv)), "ParamVariant arg")
+    rv = SORT(pv)
+    Expect(k, 0, Sig(rv), "ParamVariant variant")
+    ra = SORT(pv)
+    Expect(k, 0, SigArr(ra), "ParamVariant array")
+    Expect(k, 1, Sig(SORT(pv, TRUE)), "ParamVariant arg")
+    rv = SORT(pv, TRUE)
+    Expect(k, 1, Sig(rv), "ParamVariant variant")
+    ra = SORT(pv, TRUE)
+    Expect(k, 1, SigArr(ra), "ParamVariant array")
+    Expect(k, 2, Sig(SORT(pv, FALSE)), "ParamVariant arg")
+    rv = SORT(pv, FALSE)
+    Expect(k, 2, Sig(rv), "ParamVariant variant")
+    ra = SORT(pv, FALSE)
+    Expect(k, 2, SigArr(ra), "ParamVariant array")
+    Expect(k, 3, Sig(XSORT(pv)), "ParamVariant arg")
+    rv = XSORT(pv)
+    Expect(k, 3, Sig(rv), "ParamVariant variant")
+    ra = XSORT(pv)
+    Expect(k, 3, SigArr(ra), "ParamVariant array")
+    Expect(k, 4, Sig(XSORT(pv, 0, TRUE)), "ParamVariant arg")
+    rv = XSORT(pv, 0, TRUE)
+    Expect(k, 4, Sig(rv), "ParamVariant variant")
+    ra = XSORT(pv, 0, TRUE)
+    Expect(k, 4, SigArr(ra), "ParamVariant array")
+    Expect(k, 5, Sig(GRADE(pv)), "ParamVariant arg")
+    rv = GRADE(pv)
+    Expect(k, 5, Sig(rv), "ParamVariant variant")
+    ra = GRADE(pv)
+    Expect(k, 5, SigArr(ra), "ParamVariant array")
+    Expect(k, 6, Sig(REVERSE(pv)), "ParamVariant arg")
+    rv = REVERSE(pv)
+    Expect(k, 6, Sig(rv), "ParamVariant variant")
+    ra = REVERSE(pv)
+    Expect(k, 6, SigArr(ra), "ParamVariant array")
+    Expect(k, 7, Sig(SORT(pv, want_desc)), "ParamVariant arg")
+    rv = SORT(pv, want_desc)
+    Expect(k, 7, Sig(rv), "ParamVariant variant")
+    ra = SORT(pv, want_desc)
+    Expect(k, 7, SigArr(ra), "ParamVariant array")
+    Expect(k, 8, Sig(pv), "ParamVariant source")
+ENDSUB
+
+SUB HoldMapParsed(k AS INTEGER)
+    DIM mp AS MAP = {}
+    mp{"k"} = JSON.PARSE(KindJson(k))
+    DIM rv AS VARIANT
+    DIM ra AS ARRAY
+    DIM want_desc AS BOOLEAN = TRUE
+    Expect(k, 0, Sig(SORT(mp{"k"})), "MapParsed arg")
+    rv = SORT(mp{"k"})
+    Expect(k, 0, Sig(rv), "MapParsed variant")
+    ra = SORT(mp{"k"})
+    Expect(k, 0, SigArr(ra), "MapParsed array")
+    Expect(k, 1, Sig(SORT(mp{"k"}, TRUE)), "MapParsed arg")
+    rv = SORT(mp{"k"}, TRUE)
+    Expect(k, 1, Sig(rv), "MapParsed variant")
+    ra = SORT(mp{"k"}, TRUE)
+    Expect(k, 1, SigArr(ra), "MapParsed array")
+    Expect(k, 2, Sig(SORT(mp{"k"}, FALSE)), "MapParsed arg")
+    rv = SORT(mp{"k"}, FALSE)
+    Expect(k, 2, Sig(rv), "MapParsed variant")
+    ra = SORT(mp{"k"}, FALSE)
+    Expect(k, 2, SigArr(ra), "MapParsed array")
+    Expect(k, 3, Sig(XSORT(mp{"k"})), "MapParsed arg")
+    rv = XSORT(mp{"k"})
+    Expect(k, 3, Sig(rv), "MapParsed variant")
+    ra = XSORT(mp{"k"})
+    Expect(k, 3, SigArr(ra), "MapParsed array")
+    Expect(k, 4, Sig(XSORT(mp{"k"}, 0, TRUE)), "MapParsed arg")
+    rv = XSORT(mp{"k"}, 0, TRUE)
+    Expect(k, 4, Sig(rv), "MapParsed variant")
+    ra = XSORT(mp{"k"}, 0, TRUE)
+    Expect(k, 4, SigArr(ra), "MapParsed array")
+    Expect(k, 5, Sig(GRADE(mp{"k"})), "MapParsed arg")
+    rv = GRADE(mp{"k"})
+    Expect(k, 5, Sig(rv), "MapParsed variant")
+    ra = GRADE(mp{"k"})
+    Expect(k, 5, SigArr(ra), "MapParsed array")
+    Expect(k, 6, Sig(REVERSE(mp{"k"})), "MapParsed arg")
+    rv = REVERSE(mp{"k"})
+    Expect(k, 6, Sig(rv), "MapParsed variant")
+    ra = REVERSE(mp{"k"})
+    Expect(k, 6, SigArr(ra), "MapParsed array")
+    Expect(k, 7, Sig(SORT(mp{"k"}, want_desc)), "MapParsed arg")
+    rv = SORT(mp{"k"}, want_desc)
+    Expect(k, 7, Sig(rv), "MapParsed variant")
+    ra = SORT(mp{"k"}, want_desc)
+    Expect(k, 7, SigArr(ra), "MapParsed array")
+    Expect(k, 8, Sig(mp{"k"}), "MapParsed source")
+ENDSUB
+
+SUB HoldParsedCell(k AS INTEGER)
+    DIM rows AS VARIANT = JSON.PARSE("[[0], " + KindJson(k) + "]")
+    DIM rv AS VARIANT
+    DIM ra AS ARRAY
+    DIM want_desc AS BOOLEAN = TRUE
+    Expect(k, 0, Sig(SORT(rows[1])), "ParsedCell arg")
+    rv = SORT(rows[1])
+    Expect(k, 0, Sig(rv), "ParsedCell variant")
+    ra = SORT(rows[1])
+    Expect(k, 0, SigArr(ra), "ParsedCell array")
+    Expect(k, 1, Sig(SORT(rows[1], TRUE)), "ParsedCell arg")
+    rv = SORT(rows[1], TRUE)
+    Expect(k, 1, Sig(rv), "ParsedCell variant")
+    ra = SORT(rows[1], TRUE)
+    Expect(k, 1, SigArr(ra), "ParsedCell array")
+    Expect(k, 2, Sig(SORT(rows[1], FALSE)), "ParsedCell arg")
+    rv = SORT(rows[1], FALSE)
+    Expect(k, 2, Sig(rv), "ParsedCell variant")
+    ra = SORT(rows[1], FALSE)
+    Expect(k, 2, SigArr(ra), "ParsedCell array")
+    Expect(k, 3, Sig(XSORT(rows[1])), "ParsedCell arg")
+    rv = XSORT(rows[1])
+    Expect(k, 3, Sig(rv), "ParsedCell variant")
+    ra = XSORT(rows[1])
+    Expect(k, 3, SigArr(ra), "ParsedCell array")
+    Expect(k, 4, Sig(XSORT(rows[1], 0, TRUE)), "ParsedCell arg")
+    rv = XSORT(rows[1], 0, TRUE)
+    Expect(k, 4, Sig(rv), "ParsedCell variant")
+    ra = XSORT(rows[1], 0, TRUE)
+    Expect(k, 4, SigArr(ra), "ParsedCell array")
+    Expect(k, 5, Sig(GRADE(rows[1])), "ParsedCell arg")
+    rv = GRADE(rows[1])
+    Expect(k, 5, Sig(rv), "ParsedCell variant")
+    ra = GRADE(rows[1])
+    Expect(k, 5, SigArr(ra), "ParsedCell array")
+    Expect(k, 6, Sig(REVERSE(rows[1])), "ParsedCell arg")
+    rv = REVERSE(rows[1])
+    Expect(k, 6, Sig(rv), "ParsedCell variant")
+    ra = REVERSE(rows[1])
+    Expect(k, 6, SigArr(ra), "ParsedCell array")
+    Expect(k, 7, Sig(SORT(rows[1], want_desc)), "ParsedCell arg")
+    rv = SORT(rows[1], want_desc)
+    Expect(k, 7, Sig(rv), "ParsedCell variant")
+    ra = SORT(rows[1], want_desc)
+    Expect(k, 7, SigArr(ra), "ParsedCell array")
+    Expect(k, 8, Sig(rows[1]), "ParsedCell source")
+ENDSUB
+
+' The array expression of a SORT with a flag runs once.
+DIM made AS INTEGER = 0
+
+FUNC NextJson() AS STRING
+    made = made + 1
+    RETURN "[3, 1, 2]"
+ENDFUNC
+
+FUNC NextParsed() AS VARIANT
+    made = made + 1
+    RETURN JSON.PARSE("[3, 1, 2]")
+ENDFUNC
+
+FUNC NextArray() AS ARRAY
+    made = made + 1
+    RETURN [3, 1, 2]
+ENDFUNC
+
+SUB Once()
+    DIM rv AS VARIANT
+    made = 0
+    rv = SORT(JSON.PARSE(NextJson()), TRUE)
+    Check(made = 1 ANDALSO Sig(rv) = "3:3,2,1", "once: parsed direct ran " + STR$(made) + " times, " + Sig(rv))
+    made = 0
+    rv = SORT(NextParsed(), TRUE)
+    Check(made = 1 ANDALSO Sig(rv) = "3:3,2,1", "once: FUNC parsed ran " + STR$(made) + " times, " + Sig(rv))
+    made = 0
+    rv = SORT(NextArray(), TRUE)
+    Check(made = 1 ANDALSO Sig(rv) = "3:3,2,1", "once: FUNC array ran " + STR$(made) + " times, " + Sig(rv))
+    made = 0
+    rv = SORT(NextArray(), made > 0)
+    Check(made = 1 ANDALSO Sig(rv) = "3:3,2,1", "once: flag read after the array, " + STR$(made) + " times, " + Sig(rv))
+ENDSUB
+
+SUB HoldLiteral()
+    DIM rv AS VARIANT
+    DIM ra AS ARRAY
+    Expect(0, 0, Sig(SORT(["pear", "apple", "fig", "kiwi"])), "Literal arg")
+    rv = SORT(["pear", "apple", "fig", "kiwi"])
+    Expect(0, 0, Sig(rv), "Literal variant")
+    ra = SORT(["pear", "apple", "fig", "kiwi"])
+    Expect(0, 0, SigArr(ra), "Literal array")
+    Expect(0, 1, Sig(SORT(["pear", "apple", "fig", "kiwi"], TRUE)), "Literal arg")
+    rv = SORT(["pear", "apple", "fig", "kiwi"], TRUE)
+    Expect(0, 1, Sig(rv), "Literal variant")
+    ra = SORT(["pear", "apple", "fig", "kiwi"], TRUE)
+    Expect(0, 1, SigArr(ra), "Literal array")
+    Expect(0, 2, Sig(SORT(["pear", "apple", "fig", "kiwi"], FALSE)), "Literal arg")
+    rv = SORT(["pear", "apple", "fig", "kiwi"], FALSE)
+    Expect(0, 2, Sig(rv), "Literal variant")
+    ra = SORT(["pear", "apple", "fig", "kiwi"], FALSE)
+    Expect(0, 2, SigArr(ra), "Literal array")
+    Expect(0, 3, Sig(XSORT(["pear", "apple", "fig", "kiwi"])), "Literal arg")
+    rv = XSORT(["pear", "apple", "fig", "kiwi"])
+    Expect(0, 3, Sig(rv), "Literal variant")
+    ra = XSORT(["pear", "apple", "fig", "kiwi"])
+    Expect(0, 3, SigArr(ra), "Literal array")
+    Expect(0, 4, Sig(XSORT(["pear", "apple", "fig", "kiwi"], 0, TRUE)), "Literal arg")
+    rv = XSORT(["pear", "apple", "fig", "kiwi"], 0, TRUE)
+    Expect(0, 4, Sig(rv), "Literal variant")
+    ra = XSORT(["pear", "apple", "fig", "kiwi"], 0, TRUE)
+    Expect(0, 4, SigArr(ra), "Literal array")
+    Expect(0, 5, Sig(GRADE(["pear", "apple", "fig", "kiwi"])), "Literal arg")
+    rv = GRADE(["pear", "apple", "fig", "kiwi"])
+    Expect(0, 5, Sig(rv), "Literal variant")
+    ra = GRADE(["pear", "apple", "fig", "kiwi"])
+    Expect(0, 5, SigArr(ra), "Literal array")
+    Expect(0, 6, Sig(REVERSE(["pear", "apple", "fig", "kiwi"])), "Literal arg")
+    rv = REVERSE(["pear", "apple", "fig", "kiwi"])
+    Expect(0, 6, Sig(rv), "Literal variant")
+    ra = REVERSE(["pear", "apple", "fig", "kiwi"])
+    Expect(0, 6, SigArr(ra), "Literal array")
+    Expect(1, 0, Sig(SORT([3, 1, 2])), "Literal arg")
+    rv = SORT([3, 1, 2])
+    Expect(1, 0, Sig(rv), "Literal variant")
+    ra = SORT([3, 1, 2])
+    Expect(1, 0, SigArr(ra), "Literal array")
+    Expect(1, 1, Sig(SORT([3, 1, 2], TRUE)), "Literal arg")
+    rv = SORT([3, 1, 2], TRUE)
+    Expect(1, 1, Sig(rv), "Literal variant")
+    ra = SORT([3, 1, 2], TRUE)
+    Expect(1, 1, SigArr(ra), "Literal array")
+    Expect(1, 2, Sig(SORT([3, 1, 2], FALSE)), "Literal arg")
+    rv = SORT([3, 1, 2], FALSE)
+    Expect(1, 2, Sig(rv), "Literal variant")
+    ra = SORT([3, 1, 2], FALSE)
+    Expect(1, 2, SigArr(ra), "Literal array")
+    Expect(1, 3, Sig(XSORT([3, 1, 2])), "Literal arg")
+    rv = XSORT([3, 1, 2])
+    Expect(1, 3, Sig(rv), "Literal variant")
+    ra = XSORT([3, 1, 2])
+    Expect(1, 3, SigArr(ra), "Literal array")
+    Expect(1, 4, Sig(XSORT([3, 1, 2], 0, TRUE)), "Literal arg")
+    rv = XSORT([3, 1, 2], 0, TRUE)
+    Expect(1, 4, Sig(rv), "Literal variant")
+    ra = XSORT([3, 1, 2], 0, TRUE)
+    Expect(1, 4, SigArr(ra), "Literal array")
+    Expect(1, 5, Sig(GRADE([3, 1, 2])), "Literal arg")
+    rv = GRADE([3, 1, 2])
+    Expect(1, 5, Sig(rv), "Literal variant")
+    ra = GRADE([3, 1, 2])
+    Expect(1, 5, SigArr(ra), "Literal array")
+    Expect(1, 6, Sig(REVERSE([3, 1, 2])), "Literal arg")
+    rv = REVERSE([3, 1, 2])
+    Expect(1, 6, Sig(rv), "Literal variant")
+    ra = REVERSE([3, 1, 2])
+    Expect(1, 6, SigArr(ra), "Literal array")
+    Expect(2, 0, Sig(SORT([1.5, -2.25, 3.125])), "Literal arg")
+    rv = SORT([1.5, -2.25, 3.125])
+    Expect(2, 0, Sig(rv), "Literal variant")
+    ra = SORT([1.5, -2.25, 3.125])
+    Expect(2, 0, SigArr(ra), "Literal array")
+    Expect(2, 1, Sig(SORT([1.5, -2.25, 3.125], TRUE)), "Literal arg")
+    rv = SORT([1.5, -2.25, 3.125], TRUE)
+    Expect(2, 1, Sig(rv), "Literal variant")
+    ra = SORT([1.5, -2.25, 3.125], TRUE)
+    Expect(2, 1, SigArr(ra), "Literal array")
+    Expect(2, 2, Sig(SORT([1.5, -2.25, 3.125], FALSE)), "Literal arg")
+    rv = SORT([1.5, -2.25, 3.125], FALSE)
+    Expect(2, 2, Sig(rv), "Literal variant")
+    ra = SORT([1.5, -2.25, 3.125], FALSE)
+    Expect(2, 2, SigArr(ra), "Literal array")
+    Expect(2, 3, Sig(XSORT([1.5, -2.25, 3.125])), "Literal arg")
+    rv = XSORT([1.5, -2.25, 3.125])
+    Expect(2, 3, Sig(rv), "Literal variant")
+    ra = XSORT([1.5, -2.25, 3.125])
+    Expect(2, 3, SigArr(ra), "Literal array")
+    Expect(2, 4, Sig(XSORT([1.5, -2.25, 3.125], 0, TRUE)), "Literal arg")
+    rv = XSORT([1.5, -2.25, 3.125], 0, TRUE)
+    Expect(2, 4, Sig(rv), "Literal variant")
+    ra = XSORT([1.5, -2.25, 3.125], 0, TRUE)
+    Expect(2, 4, SigArr(ra), "Literal array")
+    Expect(2, 5, Sig(GRADE([1.5, -2.25, 3.125])), "Literal arg")
+    rv = GRADE([1.5, -2.25, 3.125])
+    Expect(2, 5, Sig(rv), "Literal variant")
+    ra = GRADE([1.5, -2.25, 3.125])
+    Expect(2, 5, SigArr(ra), "Literal array")
+    Expect(2, 6, Sig(REVERSE([1.5, -2.25, 3.125])), "Literal arg")
+    rv = REVERSE([1.5, -2.25, 3.125])
+    Expect(2, 6, Sig(rv), "Literal variant")
+    ra = REVERSE([1.5, -2.25, 3.125])
+    Expect(2, 6, SigArr(ra), "Literal array")
+    Expect(3, 0, Sig(SORT([3, "b", -1, "a"])), "Literal arg")
+    rv = SORT([3, "b", -1, "a"])
+    Expect(3, 0, Sig(rv), "Literal variant")
+    ra = SORT([3, "b", -1, "a"])
+    Expect(3, 0, SigArr(ra), "Literal array")
+    Expect(3, 1, Sig(SORT([3, "b", -1, "a"], TRUE)), "Literal arg")
+    rv = SORT([3, "b", -1, "a"], TRUE)
+    Expect(3, 1, Sig(rv), "Literal variant")
+    ra = SORT([3, "b", -1, "a"], TRUE)
+    Expect(3, 1, SigArr(ra), "Literal array")
+    Expect(3, 2, Sig(SORT([3, "b", -1, "a"], FALSE)), "Literal arg")
+    rv = SORT([3, "b", -1, "a"], FALSE)
+    Expect(3, 2, Sig(rv), "Literal variant")
+    ra = SORT([3, "b", -1, "a"], FALSE)
+    Expect(3, 2, SigArr(ra), "Literal array")
+    Expect(3, 3, Sig(XSORT([3, "b", -1, "a"])), "Literal arg")
+    rv = XSORT([3, "b", -1, "a"])
+    Expect(3, 3, Sig(rv), "Literal variant")
+    ra = XSORT([3, "b", -1, "a"])
+    Expect(3, 3, SigArr(ra), "Literal array")
+    Expect(3, 4, Sig(XSORT([3, "b", -1, "a"], 0, TRUE)), "Literal arg")
+    rv = XSORT([3, "b", -1, "a"], 0, TRUE)
+    Expect(3, 4, Sig(rv), "Literal variant")
+    ra = XSORT([3, "b", -1, "a"], 0, TRUE)
+    Expect(3, 4, SigArr(ra), "Literal array")
+    Expect(3, 5, Sig(GRADE([3, "b", -1, "a"])), "Literal arg")
+    rv = GRADE([3, "b", -1, "a"])
+    Expect(3, 5, Sig(rv), "Literal variant")
+    ra = GRADE([3, "b", -1, "a"])
+    Expect(3, 5, SigArr(ra), "Literal array")
+    Expect(3, 6, Sig(REVERSE([3, "b", -1, "a"])), "Literal arg")
+    rv = REVERSE([3, "b", -1, "a"])
+    Expect(3, 6, Sig(rv), "Literal variant")
+    ra = REVERSE([3, "b", -1, "a"])
+    Expect(3, 6, SigArr(ra), "Literal array")
+    Expect(4, 0, Sig(SORT(["b", 10, "a", 9])), "Literal arg")
+    rv = SORT(["b", 10, "a", 9])
+    Expect(4, 0, Sig(rv), "Literal variant")
+    ra = SORT(["b", 10, "a", 9])
+    Expect(4, 0, SigArr(ra), "Literal array")
+    Expect(4, 1, Sig(SORT(["b", 10, "a", 9], TRUE)), "Literal arg")
+    rv = SORT(["b", 10, "a", 9], TRUE)
+    Expect(4, 1, Sig(rv), "Literal variant")
+    ra = SORT(["b", 10, "a", 9], TRUE)
+    Expect(4, 1, SigArr(ra), "Literal array")
+    Expect(4, 2, Sig(SORT(["b", 10, "a", 9], FALSE)), "Literal arg")
+    rv = SORT(["b", 10, "a", 9], FALSE)
+    Expect(4, 2, Sig(rv), "Literal variant")
+    ra = SORT(["b", 10, "a", 9], FALSE)
+    Expect(4, 2, SigArr(ra), "Literal array")
+    Expect(4, 3, Sig(XSORT(["b", 10, "a", 9])), "Literal arg")
+    rv = XSORT(["b", 10, "a", 9])
+    Expect(4, 3, Sig(rv), "Literal variant")
+    ra = XSORT(["b", 10, "a", 9])
+    Expect(4, 3, SigArr(ra), "Literal array")
+    Expect(4, 4, Sig(XSORT(["b", 10, "a", 9], 0, TRUE)), "Literal arg")
+    rv = XSORT(["b", 10, "a", 9], 0, TRUE)
+    Expect(4, 4, Sig(rv), "Literal variant")
+    ra = XSORT(["b", 10, "a", 9], 0, TRUE)
+    Expect(4, 4, SigArr(ra), "Literal array")
+    Expect(4, 5, Sig(GRADE(["b", 10, "a", 9])), "Literal arg")
+    rv = GRADE(["b", 10, "a", 9])
+    Expect(4, 5, Sig(rv), "Literal variant")
+    ra = GRADE(["b", 10, "a", 9])
+    Expect(4, 5, SigArr(ra), "Literal array")
+    Expect(4, 6, Sig(REVERSE(["b", 10, "a", 9])), "Literal arg")
+    rv = REVERSE(["b", 10, "a", 9])
+    Expect(4, 6, Sig(rv), "Literal variant")
+    ra = REVERSE(["b", 10, "a", 9])
+    Expect(4, 6, SigArr(ra), "Literal array")
+    Expect(5, 0, Sig(SORT([])), "Literal arg")
+    rv = SORT([])
+    Expect(5, 0, Sig(rv), "Literal variant")
+    ra = SORT([])
+    Expect(5, 0, SigArr(ra), "Literal array")
+    Expect(5, 1, Sig(SORT([], TRUE)), "Literal arg")
+    rv = SORT([], TRUE)
+    Expect(5, 1, Sig(rv), "Literal variant")
+    ra = SORT([], TRUE)
+    Expect(5, 1, SigArr(ra), "Literal array")
+    Expect(5, 2, Sig(SORT([], FALSE)), "Literal arg")
+    rv = SORT([], FALSE)
+    Expect(5, 2, Sig(rv), "Literal variant")
+    ra = SORT([], FALSE)
+    Expect(5, 2, SigArr(ra), "Literal array")
+    Expect(5, 3, Sig(XSORT([])), "Literal arg")
+    rv = XSORT([])
+    Expect(5, 3, Sig(rv), "Literal variant")
+    ra = XSORT([])
+    Expect(5, 3, SigArr(ra), "Literal array")
+    Expect(5, 4, Sig(XSORT([], 0, TRUE)), "Literal arg")
+    rv = XSORT([], 0, TRUE)
+    Expect(5, 4, Sig(rv), "Literal variant")
+    ra = XSORT([], 0, TRUE)
+    Expect(5, 4, SigArr(ra), "Literal array")
+    Expect(5, 5, Sig(GRADE([])), "Literal arg")
+    rv = GRADE([])
+    Expect(5, 5, Sig(rv), "Literal variant")
+    ra = GRADE([])
+    Expect(5, 5, SigArr(ra), "Literal array")
+    Expect(5, 6, Sig(REVERSE([])), "Literal arg")
+    rv = REVERSE([])
+    Expect(5, 6, Sig(rv), "Literal variant")
+    ra = REVERSE([])
+    Expect(5, 6, SigArr(ra), "Literal array")
+    Expect(6, 0, Sig(SORT([5])), "Literal arg")
+    rv = SORT([5])
+    Expect(6, 0, Sig(rv), "Literal variant")
+    ra = SORT([5])
+    Expect(6, 0, SigArr(ra), "Literal array")
+    Expect(6, 1, Sig(SORT([5], TRUE)), "Literal arg")
+    rv = SORT([5], TRUE)
+    Expect(6, 1, Sig(rv), "Literal variant")
+    ra = SORT([5], TRUE)
+    Expect(6, 1, SigArr(ra), "Literal array")
+    Expect(6, 2, Sig(SORT([5], FALSE)), "Literal arg")
+    rv = SORT([5], FALSE)
+    Expect(6, 2, Sig(rv), "Literal variant")
+    ra = SORT([5], FALSE)
+    Expect(6, 2, SigArr(ra), "Literal array")
+    Expect(6, 3, Sig(XSORT([5])), "Literal arg")
+    rv = XSORT([5])
+    Expect(6, 3, Sig(rv), "Literal variant")
+    ra = XSORT([5])
+    Expect(6, 3, SigArr(ra), "Literal array")
+    Expect(6, 4, Sig(XSORT([5], 0, TRUE)), "Literal arg")
+    rv = XSORT([5], 0, TRUE)
+    Expect(6, 4, Sig(rv), "Literal variant")
+    ra = XSORT([5], 0, TRUE)
+    Expect(6, 4, SigArr(ra), "Literal array")
+    Expect(6, 5, Sig(GRADE([5])), "Literal arg")
+    rv = GRADE([5])
+    Expect(6, 5, Sig(rv), "Literal variant")
+    ra = GRADE([5])
+    Expect(6, 5, SigArr(ra), "Literal array")
+    Expect(6, 6, Sig(REVERSE([5])), "Literal arg")
+    rv = REVERSE([5])
+    Expect(6, 6, Sig(rv), "Literal variant")
+    ra = REVERSE([5])
+    Expect(6, 6, SigArr(ra), "Literal array")
+    Expect(7, 0, Sig(SORT([2, 2, 2])), "Literal arg")
+    rv = SORT([2, 2, 2])
+    Expect(7, 0, Sig(rv), "Literal variant")
+    ra = SORT([2, 2, 2])
+    Expect(7, 0, SigArr(ra), "Literal array")
+    Expect(7, 1, Sig(SORT([2, 2, 2], TRUE)), "Literal arg")
+    rv = SORT([2, 2, 2], TRUE)
+    Expect(7, 1, Sig(rv), "Literal variant")
+    ra = SORT([2, 2, 2], TRUE)
+    Expect(7, 1, SigArr(ra), "Literal array")
+    Expect(7, 2, Sig(SORT([2, 2, 2], FALSE)), "Literal arg")
+    rv = SORT([2, 2, 2], FALSE)
+    Expect(7, 2, Sig(rv), "Literal variant")
+    ra = SORT([2, 2, 2], FALSE)
+    Expect(7, 2, SigArr(ra), "Literal array")
+    Expect(7, 3, Sig(XSORT([2, 2, 2])), "Literal arg")
+    rv = XSORT([2, 2, 2])
+    Expect(7, 3, Sig(rv), "Literal variant")
+    ra = XSORT([2, 2, 2])
+    Expect(7, 3, SigArr(ra), "Literal array")
+    Expect(7, 4, Sig(XSORT([2, 2, 2], 0, TRUE)), "Literal arg")
+    rv = XSORT([2, 2, 2], 0, TRUE)
+    Expect(7, 4, Sig(rv), "Literal variant")
+    ra = XSORT([2, 2, 2], 0, TRUE)
+    Expect(7, 4, SigArr(ra), "Literal array")
+    Expect(7, 5, Sig(GRADE([2, 2, 2])), "Literal arg")
+    rv = GRADE([2, 2, 2])
+    Expect(7, 5, Sig(rv), "Literal variant")
+    ra = GRADE([2, 2, 2])
+    Expect(7, 5, SigArr(ra), "Literal array")
+    Expect(7, 6, Sig(REVERSE([2, 2, 2])), "Literal arg")
+    rv = REVERSE([2, 2, 2])
+    Expect(7, 6, Sig(rv), "Literal variant")
+    ra = REVERSE([2, 2, 2])
+    Expect(7, 6, SigArr(ra), "Literal array")
+    Expect(8, 0, Sig(SORT(["z", "ä", "a", "Ö", "o"])), "Literal arg")
+    rv = SORT(["z", "ä", "a", "Ö", "o"])
+    Expect(8, 0, Sig(rv), "Literal variant")
+    ra = SORT(["z", "ä", "a", "Ö", "o"])
+    Expect(8, 0, SigArr(ra), "Literal array")
+    Expect(8, 1, Sig(SORT(["z", "ä", "a", "Ö", "o"], TRUE)), "Literal arg")
+    rv = SORT(["z", "ä", "a", "Ö", "o"], TRUE)
+    Expect(8, 1, Sig(rv), "Literal variant")
+    ra = SORT(["z", "ä", "a", "Ö", "o"], TRUE)
+    Expect(8, 1, SigArr(ra), "Literal array")
+    Expect(8, 2, Sig(SORT(["z", "ä", "a", "Ö", "o"], FALSE)), "Literal arg")
+    rv = SORT(["z", "ä", "a", "Ö", "o"], FALSE)
+    Expect(8, 2, Sig(rv), "Literal variant")
+    ra = SORT(["z", "ä", "a", "Ö", "o"], FALSE)
+    Expect(8, 2, SigArr(ra), "Literal array")
+    Expect(8, 3, Sig(XSORT(["z", "ä", "a", "Ö", "o"])), "Literal arg")
+    rv = XSORT(["z", "ä", "a", "Ö", "o"])
+    Expect(8, 3, Sig(rv), "Literal variant")
+    ra = XSORT(["z", "ä", "a", "Ö", "o"])
+    Expect(8, 3, SigArr(ra), "Literal array")
+    Expect(8, 4, Sig(XSORT(["z", "ä", "a", "Ö", "o"], 0, TRUE)), "Literal arg")
+    rv = XSORT(["z", "ä", "a", "Ö", "o"], 0, TRUE)
+    Expect(8, 4, Sig(rv), "Literal variant")
+    ra = XSORT(["z", "ä", "a", "Ö", "o"], 0, TRUE)
+    Expect(8, 4, SigArr(ra), "Literal array")
+    Expect(8, 5, Sig(GRADE(["z", "ä", "a", "Ö", "o"])), "Literal arg")
+    rv = GRADE(["z", "ä", "a", "Ö", "o"])
+    Expect(8, 5, Sig(rv), "Literal variant")
+    ra = GRADE(["z", "ä", "a", "Ö", "o"])
+    Expect(8, 5, SigArr(ra), "Literal array")
+    Expect(8, 6, Sig(REVERSE(["z", "ä", "a", "Ö", "o"])), "Literal arg")
+    rv = REVERSE(["z", "ä", "a", "Ö", "o"])
+    Expect(8, 6, Sig(rv), "Literal variant")
+    ra = REVERSE(["z", "ä", "a", "Ö", "o"])
+    Expect(8, 6, SigArr(ra), "Literal array")
+ENDSUB
+
+' PRINT takes the answer as it comes; the lines are the same on both
+' backends.
+SUB PrintDirect(k AS INTEGER)
+    DIM la AS ARRAY = KindArr(k)
+    DIM lv AS VARIANT = KindArr(k)
+    DIM pv AS VARIANT = JSON.PARSE(KindJson(k))
+    PRINT "print "; kind_names[k]; " array: "; SORT(la); SORT(la, TRUE); XSORT(la, 0, TRUE); GRADE(la); REVERSE(la)
+    PRINT "print "; kind_names[k]; " variant: "; SORT(lv); SORT(lv, TRUE); XSORT(lv, 0, TRUE); GRADE(lv); REVERSE(lv)
+    PRINT "print "; kind_names[k]; " parsed: "; SORT(pv); SORT(pv, TRUE); XSORT(pv, 0, TRUE); GRADE(pv); REVERSE(pv)
+    PRINT "print "; kind_names[k]; " direct: "; SORT(JSON.PARSE(KindJson(k)), TRUE); SORT(KindArr(k), TRUE)
+ENDSUB
+
+' The answer goes back into the variable it came from, pass after pass.
+' The heap is read after N and after 3N passes: a row leaks when it grows
+' in both parts.
+DIM passes AS INTEGER = 4000
+IF GETENV$("T1908_PASSES") <> "" THEN passes = CLNG(VAL(GETENV$("T1908_PASSES")))
+DIM bound AS INTEGER = 65536
+DIM compiled AS BOOLEAN = NOT OS.FEATURE("INTERPRETER")
+DIM poisoned AS BOOLEAN = GETENV$("JDB_RC_POISON") <> ""
+DIM counted AS BOOLEAN = NOT compiled ORELSE GETENV$("JDB_TEXT_RC") <> ""
+DIM open_rows AS BOOLEAN = GETENV$("T1908_OPEN") <> ""
+DIM report AS BOOLEAN = GETENV$("T1908_REPORT") <> ""
+DIM heap0 AS INTEGER = 0
+DIM heap1 AS INTEGER = 0
+
+SUB Settle()
+    DIM j AS INTEGER
+    FOR j = 1 TO 1
+    NEXT j
+ENDSUB
+
+SUB Before()
+    Settle()
+    heap0 = SYS.HEAP()
+    heap1 = heap0
+ENDSUB
+
+SUB Midway(i AS INTEGER)
+    IF i = passes THEN heap1 = SYS.HEAP()
+ENDSUB
+
+' texts: the row holds texts, which a program compiled without the counts
+' keeps. still_open: the row grows in a compiled program today.
+SUB After(label AS STRING, texts AS BOOLEAN, still_open AS BOOLEAN)
+    Settle()
+    DIM first AS INTEGER = heap1 - heap0
+    DIM grown AS INTEGER = SYS.HEAP() - heap1
+    IF first < grown THEN grown = first
+    IF report THEN PRINT "GROWTH "; label; " "; grown
+    DIM unbounded AS BOOLEAN = poisoned ORELSE (texts ANDALSO NOT counted)
+    IF still_open ANDALSO compiled ANDALSO NOT open_rows THEN unbounded = TRUE
+    Check(unbounded ORELSE grown < bound, label + " grows by " + STR$(grown))
+ENDSUB
+
+SUB LoopArray(k AS INTEGER, texts AS BOOLEAN)
+    DIM a AS ARRAY = KindArr(k)
+    DIM g AS ARRAY = []
+    DIM i AS INTEGER
+    Before()
+    FOR i = 1 TO passes * 3
+        a = SORT(a)
+        Midway(i)
+    NEXT i
+    After("loop array SORT " + kind_names[k], texts, FALSE)
+    Expect(k, 0, SigArr(a), "loop array")
+    a = KindArr(k)
+    Before()
+    FOR i = 1 TO passes * 3
+        a = SORT(a, TRUE)
+        Midway(i)
+    NEXT i
+    After("loop array SORT desc " + kind_names[k], texts, FALSE)
+    Expect(k, 1, SigArr(a), "loop array")
+    a = KindArr(k)
+    Before()
+    FOR i = 1 TO passes * 3
+        a = XSORT(a, 0, TRUE)
+        Midway(i)
+    NEXT i
+    After("loop array XSORT desc " + kind_names[k], texts, TRUE)
+    Expect(k, 4, SigArr(a), "loop array")
+    a = KindArr(k)
+    Before()
+    FOR i = 1 TO passes * 3
+        g = XSORT(a, 0, TRUE)
+        Midway(i)
+    NEXT i
+    After("loop array XSORT desc to another " + kind_names[k], texts, texts)
+    Expect(k, 4, SigArr(g), "loop array")
+    Before()
+    FOR i = 1 TO passes * 3
+        g = GRADE(a)
+        Midway(i)
+    NEXT i
+    After("loop array GRADE " + kind_names[k], texts, FALSE)
+    Expect(k, 5, SigArr(g), "loop array")
+    Before()
+    FOR i = 1 TO passes * 3 + 1
+        a = REVERSE(a)
+        Midway(i)
+    NEXT i
+    After("loop array REVERSE " + kind_names[k], texts, FALSE)
+    Expect(k, 6, SigArr(a), "loop array")
+ENDSUB
+
+SUB LoopVariant(k AS INTEGER, parsed AS BOOLEAN, texts AS BOOLEAN)
+    DIM v AS VARIANT = KindArr(k)
+    DIM g AS VARIANT
+    DIM i AS INTEGER
+    DIM how AS STRING = "loop variant "
+    IF parsed THEN how = "loop parsed "
+    IF parsed THEN v = JSON.PARSE(KindJson(k))
+    Before()
+    FOR i = 1 TO passes * 3
+        v = SORT(v)
+        Midway(i)
+    NEXT i
+    After(how + "SORT " + kind_names[k], texts, FALSE)
+    Expect(k, 0, Sig(v), how)
+    v = KindArr(k)
+    IF parsed THEN v = JSON.PARSE(KindJson(k))
+    Before()
+    FOR i = 1 TO passes * 3
+        v = SORT(v, TRUE)
+        Midway(i)
+    NEXT i
+    After(how + "SORT desc " + kind_names[k], texts, FALSE)
+    Expect(k, 1, Sig(v), how)
+    v = KindArr(k)
+    IF parsed THEN v = JSON.PARSE(KindJson(k))
+    Before()
+    FOR i = 1 TO passes * 3
+        v = XSORT(v, 0, TRUE)
+        Midway(i)
+    NEXT i
+    After(how + "XSORT desc " + kind_names[k], texts, TRUE)
+    Expect(k, 4, Sig(v), how)
+    v = KindArr(k)
+    IF parsed THEN v = JSON.PARSE(KindJson(k))
+    Before()
+    FOR i = 1 TO passes * 3
+        g = GRADE(v)
+        Midway(i)
+    NEXT i
+    After(how + "GRADE " + kind_names[k], texts, parsed)
+    Expect(k, 5, Sig(g), how)
+    Before()
+    FOR i = 1 TO passes * 3 + 1
+        v = REVERSE(v)
+        Midway(i)
+    NEXT i
+    After(how + "REVERSE " + kind_names[k], texts, FALSE)
+    Expect(k, 6, Sig(v), how)
+ENDSUB
+
+' The same through a parameter, whose kind only the running program knows.
+SUB LoopParam(k AS INTEGER, pv AS VARIANT, how AS STRING, texts AS BOOLEAN, from_vm AS BOOLEAN)
+    DIM g AS VARIANT
+    DIM i AS INTEGER
+    Before()
+    FOR i = 1 TO passes * 3
+        g = SORT(pv)
+        Midway(i)
+    NEXT i
+    After(how + "SORT " + kind_names[k], texts, from_vm)
+    Expect(k, 0, Sig(g), how)
+    Before()
+    FOR i = 1 TO passes * 3
+        g = SORT(pv, TRUE)
+        Midway(i)
+    NEXT i
+    After(how + "SORT desc " + kind_names[k], texts, from_vm)
+    Expect(k, 1, Sig(g), how)
+    Before()
+    FOR i = 1 TO passes * 3
+        g = XSORT(pv, 0, TRUE)
+        Midway(i)
+    NEXT i
+    After(how + "XSORT desc " + kind_names[k], texts, texts)
+    Expect(k, 4, Sig(g), how)
+    Before()
+    FOR i = 1 TO passes * 3
+        g = GRADE(pv)
+        Midway(i)
+    NEXT i
+    After(how + "GRADE " + kind_names[k], texts, from_vm)
+    Expect(k, 5, Sig(g), how)
+    Before()
+    FOR i = 1 TO passes * 3
+        g = REVERSE(pv)
+        Midway(i)
+    NEXT i
+    After(how + "REVERSE " + kind_names[k], texts, from_vm)
+    Expect(k, 6, Sig(g), how)
+    Before()
+    FOR i = 1 TO passes * 3
+        pv = SORT(pv, TRUE)
+        Midway(i)
+    NEXT i
+    After(how + "SORT desc back into it " + kind_names[k], texts, from_vm)
+    Expect(k, 1, Sig(pv), how)
+ENDSUB
+
+' Texts made while the program runs: every pass writes three new texts into
+' the cells of an array and sorts it; the answer of the pass before stays
+' whole until it is replaced.
+FUNC Fresh(i AS INTEGER) AS STRING
+    RETURN STR$(1000 + (i * 7) MOD 9000) + REPEAT$("abcdefgh", 8)
+ENDFUNC
+
+FUNC Falls(r AS ARRAY) AS BOOLEAN
+    RETURN LEN(r) = 3 ANDALSO r[0] >= r[1] ANDALSO r[1] >= r[2] ANDALSO LEN(r[2]) = 68
+ENDFUNC
+
+FUNC Rises(r AS ARRAY) AS BOOLEAN
+    RETURN LEN(r) = 3 ANDALSO r[0] <= r[1] ANDALSO r[1] <= r[2] ANDALSO LEN(r[0]) = 68
+ENDFUNC
+
+SUB LoopFresh()
+    DIM a AS ARRAY = ["", "", ""]
+    DIM r AS ARRAY = []
+    DIM v AS VARIANT
+    DIM i AS INTEGER
+    DIM good AS INTEGER = 0
+    Before()
+    FOR i = 1 TO passes * 3
+        a[0] = Fresh(i)
+        a[1] = Fresh(i + 1)
+        a[2] = Fresh(i + 2)
+        IF i > 1 ANDALSO NOT Rises(r) THEN good = good - 1
+        r = SORT(a)
+        IF Rises(r) THEN good = good + 1
+        Midway(i)
+    NEXT i
+    After("loop fresh SORT", TRUE, FALSE)
+    Check(good = passes * 3, "loop fresh SORT orders " + STR$(good) + " passes")
+    good = 0
+    Before()
+    FOR i = 1 TO passes * 3
+        a[0] = Fresh(i)
+        a[1] = Fresh(i + 1)
+        a[2] = Fresh(i + 2)
+        IF i > 1 ANDALSO NOT Falls(r) THEN good = good - 1
+        r = SORT(a, TRUE)
+        IF Falls(r) THEN good = good + 1
+        Midway(i)
+    NEXT i
+    After("loop fresh SORT desc", TRUE, FALSE)
+    Check(good = passes * 3, "loop fresh SORT desc orders " + STR$(good) + " passes")
+    good = 0
+    Before()
+    FOR i = 1 TO passes * 3
+        a[0] = Fresh(i)
+        a[1] = Fresh(i + 1)
+        a[2] = Fresh(i + 2)
+        a = SORT(a, TRUE)
+        IF Falls(a) THEN good = good + 1
+        Midway(i)
+    NEXT i
+    After("loop fresh SORT desc back into it", TRUE, FALSE)
+    Check(good = passes * 3, "loop fresh SORT desc back into it orders " + STR$(good) + " passes")
+    good = 0
+    Before()
+    FOR i = 1 TO passes * 3
+        v = [Fresh(i), Fresh(i + 1), Fresh(i + 2)]
+        v = SORT(v, TRUE)
+        IF Falls(v) THEN good = good + 1
+        Midway(i)
+    NEXT i
+    After("loop fresh SORT desc in a variant", TRUE, TRUE)
+    Check(good = passes * 3, "loop fresh SORT desc in a variant orders " + STR$(good) + " passes")
+    good = 0
+    Before()
+    FOR i = 1 TO passes * 3
+        a[0] = Fresh(i)
+        a[1] = Fresh(i + 1)
+        a[2] = Fresh(i + 2)
+        IF i > 1 ANDALSO NOT Falls(r) THEN good = good - 1
+        r = XSORT(a, 0, TRUE)
+        IF Falls(r) THEN good = good + 1
+        Midway(i)
+    NEXT i
+    After("loop fresh XSORT desc", TRUE, TRUE)
+    Check(good = passes * 3, "loop fresh XSORT desc orders " + STR$(good) + " passes")
+    good = 0
+    Before()
+    FOR i = 1 TO passes * 3
+        a[0] = Fresh(i + 2)
+        a[1] = Fresh(i + 1)
+        a[2] = Fresh(i)
+        IF i > 1 ANDALSO NOT Rises(r) THEN good = good - 1
+        r = REVERSE(SORT(a, TRUE))
+        IF Rises(r) THEN good = good + 1
+        Midway(i)
+    NEXT i
+    After("loop fresh REVERSE of SORT desc", TRUE, FALSE)
+    Check(good = passes * 3, "loop fresh REVERSE of SORT desc orders " + STR$(good) + " passes")
+    good = 0
+    Before()
+    FOR i = 1 TO passes * 3
+        a[0] = Fresh(i)
+        a[1] = Fresh(i + 1)
+        a[2] = Fresh(i + 2)
+        r = GRADE(a)
+        IF LEN(r) = 3 ANDALSO a[r[0]] <= a[r[1]] ANDALSO a[r[1]] <= a[r[2]] THEN good = good + 1
+        Midway(i)
+    NEXT i
+    After("loop fresh GRADE", TRUE, FALSE)
+    Check(good = passes * 3, "loop fresh GRADE orders " + STR$(good) + " passes")
+ENDSUB
+
+' Cells beside the nine kinds. A text first: numbers order as the texts
+' they print as. A number first: a text that reads as a number still counts
+' as 0. Rows order as 0 and keep their order.
+SUB Edges()
+    Check(Sig(SORT(["b", 1.5, "a", 10.25, -0.5])) = "5:-0.5,1.5,10.25,a,b", "edge: text first with doubles, " + Sig(SORT(["b", 1.5, "a", 10.25, -0.5])))
+    Check(Sig(SORT(["b", 1.5, "a", 10.25, -0.5], TRUE)) = "5:b,a,10.25,1.5,-0.5", "edge: text first with doubles desc, " + Sig(SORT(["b", 1.5, "a", 10.25, -0.5], TRUE)))
+    Check(Sig(SORT([2, "10", 1, "-5"])) = "4:10,-5,1,2", "edge: number first, texts that read as numbers, " + Sig(SORT([2, "10", 1, "-5"])))
+    Check(Sig(SORT([2, "10", 1, "-5"], TRUE)) = "4:2,1,-5,10", "edge: number first, texts that read as numbers desc, " + Sig(SORT([2, "10", 1, "-5"], TRUE)))
+    Check(Sig(SORT(["b", 123456789012, "a", 0.1])) = "4:0.1,123456789012,a,b", "edge: text first with a long number, " + Sig(SORT(["b", 123456789012, "a", 0.1])))
+    Check(LEN(SORT([[2, 1], [0, 5]], TRUE)) = 2 ANDALSO SORT([[2, 1], [0, 5]], TRUE)[0][1] = 5, "edge: rows desc come back reversed")
+    Check(SORT([[2, 1], [0, 5]])[0][0] = 2, "edge: rows stay")
+    DIM with_truth AS BOOLEAN = Sig(SORT([3, TRUE, "b", -1])) = "4:-1,b,TRUE,3" ANDALSO Sig(SORT([3, TRUE, "b", -1], TRUE)) = "4:3,TRUE,b,-1"
+    DIM with_none AS BOOLEAN = STR$(SORT([3, NONE, "b", -1])[2]) = "b" ANDALSO STR$(SORT([3, NONE, "b", -1], TRUE)[1]) = "b"
+    ' A truth value or NONE beside texts and numbers: open in a compiled program.
+    IF compiled ANDALSO NOT open_rows THEN with_truth = TRUE
+    IF compiled ANDALSO NOT open_rows THEN with_none = TRUE
+    Check(with_truth, "edge: number first with a truth value and a text, " + Sig(SORT([3, TRUE, "b", -1])))
+    Check(with_none, "edge: number first with NONE and a text")
+ENDSUB
+
+' T1908_FORM runs one way of holding the array, T1908_KIND one kind.
+DIM only_form AS STRING = GETENV$("T1908_FORM")
+DIM only_kind AS INTEGER = -1
+IF GETENV$("T1908_KIND") <> "" THEN only_kind = CLNG(VAL(GETENV$("T1908_KIND")))
+
+FUNC Runs(name AS STRING) AS BOOLEAN
+    RETURN only_form = "" ORELSE only_form = name
+ENDFUNC
+
+FUNC RunsKind(name AS STRING, k AS INTEGER) AS BOOLEAN
+    RETURN Runs(name) ANDALSO (only_kind < 0 ORELSE only_kind = k)
+ENDFUNC
+
+SUB RunKind(k AS INTEGER)
+    form = ""
+    IF Runs("Global") THEN HoldGlobal(k)
+    IF Runs("Local") THEN HoldLocal(k)
+    IF Runs("VariantLocal") THEN HoldVariantLocal(k)
+    IF Runs("VariantGlobal") THEN HoldVariantGlobal(k)
+    IF Runs("ParsedDirect") THEN HoldParsedDirect(k)
+    IF Runs("ParsedLocal") THEN HoldParsedLocal(k)
+    IF Runs("ParsedGlobal") THEN HoldParsedGlobal(k)
+    IF Runs("FuncArray") THEN HoldFuncArray(k)
+    IF Runs("FuncParsed") THEN HoldFuncParsed(k)
+    IF Runs("Cell") THEN HoldCell(k)
+    IF Runs("MapValue") THEN HoldMapValue(k)
+    IF Runs("ParsedField") THEN HoldParsedField(k)
+    IF Runs("MapParsed") THEN HoldMapParsed(k)
+    IF Runs("ParsedCell") THEN HoldParsedCell(k)
+    IF Runs("TypeField") THEN HoldTypeField(k)
+    IF Runs("ParamArray") THEN HoldParamArray(k, KindArr(k))
+    form = "native "
+    IF Runs("ParamVariant") THEN HoldParamVariant(k, KindArr(k))
+    form = "parsed "
+    IF Runs("ParamParsed") THEN HoldParamVariant(k, JSON.PARSE(KindJson(k)))
+    form = ""
+    IF Runs("Print") THEN PrintDirect(k)
+ENDSUB
+
+FillWanted()
+IF Runs("Literal") THEN HoldLiteral()
+IF Runs("Once") ANDALSO only_kind < 0 THEN Once()
+IF Runs("Edges") ANDALSO only_kind < 0 THEN Edges()
+DIM kind_no AS INTEGER
+FOR kind_no = 0 TO kinds - 1
+    IF only_kind < 0 ORELSE only_kind = kind_no THEN RunKind(kind_no)
+NEXT kind_no
+IF RunsKind("LoopArray", 0) THEN LoopArray(0, TRUE)
+IF RunsKind("LoopArray", 1) THEN LoopArray(1, FALSE)
+IF RunsKind("LoopArray", 2) THEN LoopArray(2, FALSE)
+IF RunsKind("LoopVariant", 0) THEN LoopVariant(0, FALSE, TRUE)
+IF RunsKind("LoopVariant", 1) THEN LoopVariant(1, FALSE, FALSE)
+IF RunsKind("LoopParsed", 0) THEN LoopVariant(0, TRUE, TRUE)
+IF RunsKind("LoopParsed", 1) THEN LoopVariant(1, TRUE, FALSE)
+IF RunsKind("LoopParam", 0) THEN LoopParam(0, KindArr(0), "loop param ", TRUE, FALSE)
+IF RunsKind("LoopParam", 1) THEN LoopParam(1, KindArr(1), "loop param ", FALSE, FALSE)
+IF RunsKind("LoopParamParsed", 0) THEN LoopParam(0, JSON.PARSE(KindJson(0)), "loop param parsed ", TRUE, TRUE)
+IF RunsKind("LoopParamParsed", 1) THEN LoopParam(1, JSON.PARSE(KindJson(1)), "loop param parsed ", FALSE, TRUE)
+
+IF Runs("LoopFresh") ANDALSO only_kind < 0 THEN LoopFresh()
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
