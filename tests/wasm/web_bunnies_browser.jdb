@@ -227,6 +227,17 @@ SUB GoToBay()
     Cost("bay at low water")
     Shot("b2_bay_low")
     Check("it still runs", Running())
+    ' The whole bay with its sea moving, at the harbour.
+    CDP.NAVIGATE(page, base$ + "?fs=1&again=2")
+    Check("the page is ready a third time", CDP.WAIT_JS(page, "typeof ide!=='undefined' && !!ide.fs && !!ide.term", 30000))
+    SLEEP 1500
+    CopyGame
+    BeginIn("map_bay", "['flag bay_saved','tide high','fade in']")
+    Check("the harbour opens", Where(){"map"} = "map_bay")
+    SLEEP 3000
+    Cost("harbour at high water")
+    Shot("b3_harbour")
+    Check("it runs on", Running())
 ENDSUB
 
 page = OpenMuted()
