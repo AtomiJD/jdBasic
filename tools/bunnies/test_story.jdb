@@ -382,7 +382,7 @@ SUB PlayBay()
     Check("the first ring takes the water away", Holds("flag.rang_bell & tide.low & step.bay=exam"))
     Shot("bay_low")
     Visit("ship_bell")
-    Check("the bell of the Sea Swallow is found", Holds("flag.saw_ship_bell & item.ship_bell"))
+    Check("the bell of the Sea Swallow is found", Holds("item.ship_bell"))
     Visit("tide_table")
     Visit("sign_light")
     FOR n = 1 TO 3

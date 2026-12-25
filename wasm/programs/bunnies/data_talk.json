@@ -134,9 +134,6 @@
  {"do":["sound page","tell table.tide"]}],
 "sign_light":[
  {"do":["sound page","tell sign.light"]}],
-"ship_bell":[
- {"when":"!flag.saw_ship_bell","do":["sound tide_bell","tell bell.ship1","flag saw_ship_bell","give ship_bell 1","say vally happy bell.ship2"]},
- {"do":["tell bell.ship3"]}],
 "ledger":[
  {"when":"!flag.saw_ledger","do":["sound page","say moehrchen surprised ledger.1","say moehrchen angry ledger.2","say hasi thinking ledger.3","say moehrchen thinking ledger.4","flag saw_ledger","give key_warehouse 1","tell ledger.5"]},
  {"do":["tell ledger.6"]}],
@@ -183,7 +180,7 @@
  {"do":["say sailor_b happy shanty.b2"]}],
 "sailor_c":[
  {"when":"flag.line_a & flag.line_b & flag.line_c & !flag.shanty","do":["scene shanty_sung"]},
- {"when":"!flag.line_c & flag.saw_ship_bell","do":["say vally happy shanty.c1","say sailor_c happy shanty.c2","flag line_c","quest shanty"]},
+ {"when":"!flag.line_c & item.ship_bell","do":["say vally happy shanty.c1","say sailor_c happy shanty.c2","flag line_c","quest shanty"]},
  {"when":"!flag.line_c","do":["fib sailor_c shanty.c0"]},
  {"do":["say sailor_c happy shanty.c3"]}],
 "shellman":[
