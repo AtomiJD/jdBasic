@@ -403,6 +403,10 @@ SUB REACT(use_it, book, chart)
         UseDoor(door)
     ENDIF
     Triggers
+    IF BUNNY_WORLD.SEA_NEWS$ <> "" THEN
+        BUNNY_PLAY.TOAST("icon_ui", "save", BUNNY_CORE.T$(BUNNY_WORLD.SEA_NEWS$))
+        BUNNY_WORLD.SEA_NEWS$ = ""
+    ENDIF
     BUNNY_PLAY.SHOWNEWS()
     AskTraits
     IF book THEN BUNNY_MENU.OPENBOOK("party")
