@@ -1457,7 +1457,7 @@ EXPORT SUB DRIFT(dx, dy)
         IF Inside(o, p{"x"}, p{"y"}) THEN
             ' The wind comes in gusts: it swells and drops about every three seconds.
             DIM swell = 0.6 + 0.4 * SIN(BUNNY_CORE.NOW_MS / 480 + o{"x"})
-            IF NOT Shoved(WayOf(Props(o){"dir"}), (Props(o){"force"} ?? 40) * swell * spent) THEN
+            IF NOT Shoved(WayOf(Props(o){"dir"}), (Props(o){"force"} ?? 40) * ((W{"storm"} ?? {}){"gust"} ?? 1) * swell * spent) THEN
                 BackToBuoy
                 EXITSUB
             ENDIF
@@ -1478,7 +1478,10 @@ ENDSUB
 
 EXPORT SUB StepPlayer(dx, dy, fast)
     DIM p = PLAYER
-    DIM go = SPENTNOW() * IIF(sailing, W{"walk"}{"sail"} ?? 104, IIF(fast, W{"walk"}{"run"}, W{"walk"}{"speed"}))
+    DIM sail_speed = W{"walk"}{"sail"} ?? 104
+    ' Where wind and waves are, the ship is as slow as the storm makes it.
+    IF MAP.EXISTS(by_type, "gust") ORELSE MAP.EXISTS(by_type, "wave") THEN sail_speed = (W{"storm"} ?? {}){"sail"} ?? sail_speed
+    DIM go = SPENTNOW() * IIF(sailing, sail_speed, IIF(fast, W{"walk"}{"run"}, W{"walk"}{"speed"}))
     DIM hit_one = NONE
     p{"moving"} = dx <> 0 ORELSE dy <> 0
     p{"fast"} = fast
