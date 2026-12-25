@@ -362,7 +362,7 @@ FUNC BACKEND_RUN(cases AS ARRAY, backend$, mode$) AS MAP
         IF mode$ <> "off" THEN env{"JDB_TEXT_RC"} = "1"
         DIM built AS MAP = RUN_PROC(jdb$, ["-c", "-o", exe$, src$], env, base$ + ".compile.txt", compile_timeout)
         programs_compiled = programs_compiled + 1
-        IF built{"code"} = "timeout" ORELSE NOT FILE.EXISTS(exe$) THEN
+        IF built{"code"} <> "0" ORELSE NOT FILE.EXISTS(exe$) THEN
             DIM refused AS MAP = PARSED("", cases)
             refused{"refused"} = TRUE
             refused{"log"} = built{"text"}
