@@ -8,6 +8,7 @@
 "gull":{"steps":[{"id":"nest","until":"flag.gull_nest"},{"id":"back","until":"flag.forge_open"}],"do":["xp 60","give spyglass 1"]},
 "bottles":{"steps":[{"id":"collect","until":"flag.bottles_done | item.bottle_letter>=5","count":["item.bottle_letter",5]},{"id":"read","until":"flag.bottles_done"}],"do":["xp 70","give sea_boots 1"]},
 "shells":{"steps":[{"id":"play","until":"flag.shell_won"}],"do":["coins 50","give sea_glass 3"]},
+"voyage":{"steps":[{"id":"law","until":"flag.read_law"},{"id":"name","until":"flag.ship_named"},{"id":"fit","until":"flag.sail_done & flag.pin_done & flag.paint_done"},{"id":"cast","until":"flag.cast_off"},{"id":"cross","until":"flag.crossed"},{"id":"gate","until":"flag.seal_gate"},{"id":"halls","until":"flag.seal_a & flag.seal_b & flag.seal_c"},{"id":"archive","until":"flag.met_auditor"},{"id":"deep","until":"beaten.golem"},{"id":"light","until":"flag.vault_saved"}],"do":["coins 220","xp 260"]},
 "name":{"hidden":true,"steps":[{"id":"write","until":"flag.ship_named"}],"do":["xp 40"]},
 "wood":{"steps":[
  {"id":"fork","until":"flag.saw_fork"},{"id":"guide","until":"flag.over_brook"},{"id":"post","until":"flag.hasi_letter"},{"id":"word","until":"flag.library_open"},

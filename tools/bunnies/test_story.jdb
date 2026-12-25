@@ -529,6 +529,42 @@ SUB PlayBay()
     Check("the ship has a name", Holds("quest.name=done & flag.ship_named"))
 ENDSUB
 
+' Chapter 4 in Shell Bay, from the bow of the named ship: the law of the
+' harbour, sail, pin and paint.
+SUB PlayVoyage()
+    DIM who$ = ""
+    Through("out_ship")
+    Pier("pier_ship")
+    Pier("pier_quay")
+    Through("door_office")
+    Visit("britta")
+    Check("chapter 4 begins with the law of the harbour", Holds("flag.chapter4 & flag.read_law & quest.voyage=active & step.voyage=fit"))
+    DIM own_save = BUNNY_MENU.SAVED(0)
+    Check("the game has saved itself at the step of the voyage", NOT ISNONE(own_save) ANDALSO ((own_save ?? {"quests": {}}){"quests"}{"voyage"} ?? {"at": -1}){"at"} = BUNNY_RULES.S{"quests"}{"voyage"}{"at"})
+    Through("out_office")
+    Through("door_tavern")
+    Visit("gerda")
+    Check("Gerda asks for three sail needles", Holds("flag.sail_asked & !flag.sail_done"))
+    Through("out_tavern")
+    FOR EACH who$ IN ["a", "b", "c"]
+        Visit("sailor_" + who$)
+    NEXT who$
+    Check("each of the three sailors gives a needle", Holds("item.needle>=3"))
+    Through("door_tavern")
+    Visit("gerda")
+    Check("the sail is sewn and the needles are gone", Holds("flag.sail_done & !item.needle"))
+    Visit("gerda")
+    Check("Gerda keeps her shop after the sail", BUNNY_MENU.LEAVE = "" ANDALSO NOT BUNNY_PLAY.LOST)
+    Through("out_tavern")
+    Visit("heinz")
+    Check("Heinz forges the rudder pin", Holds("flag.pin_done"))
+    Pier("pier_quay")
+    Pier("pier_ship")
+    Through("door_ship")
+    Visit("bow")
+    Check("Kraki paints the ship in a colour that is kept", Holds("flag.paint_done & flag.ship_paint>=1 & step.voyage=cast"))
+ENDSUB
+
 ' The state in which chapter 1 ends.
 SUB AsAfterVale()
     DIM step$ = ""
@@ -555,6 +591,12 @@ Frames(5)
 IF only$ = "wood" THEN
     AsAfterVale
     PlayWood
+    THROW "done"
+ENDIF
+IF only$ = "voyage" THEN
+    AsAfterWood
+    PlayBay
+    PlayVoyage
     THROW "done"
 ENDIF
 IF only$ = "bay" THEN

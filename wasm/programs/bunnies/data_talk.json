@@ -120,6 +120,8 @@
  {"when":"item.key_cage & flag.met_kraki","do":["scene kraki_free"]},
  {"do":["tell cage.1"]}],
 "britta":[
+ {"when":"flag.bay_saved & !flag.read_law","do":["scene law"]},
+ {"when":"flag.read_law & !flag.cast_off","do":["say britta neutral law.9"]},
  {"when":"!flag.met_britta","do":["say britta neutral britta.1","say vally happy britta.2","say britta neutral britta.3","say moehrchen thinking britta.4","say britta happy britta.5","flag met_britta","flag bell_free"]},
  {"when":"quest.beer=active & !flag.beer_form","do":["say moehrchen neutral beer.f1","say britta happy beer.f2","sound stamp_paper","flag beer_form","say britta happy beer.f3"]},
  {"when":"flag.bay_saved","do":["say britta happy britta.saved"]},
@@ -143,6 +145,11 @@
  {"when":"!flag.baron_letter3","do":["sound page","tell baron3.1","say vally angry baron3.2","say hasi sad baron3.3","flag baron_letter3"]},
  {"do":["sound page","tell baron3.1"]}],
 "bow":[
+ {"when":"flag.read_law & !flag.ship_named","do":["scene ship_name_now"]},
+ {"when":"flag.read_law & !flag.paint_done","do":["scene ship_paint"]},
+ {"when":"flag.sail_done & flag.pin_done & flag.paint_done & !flag.cast_off & tide.high","do":["scene cast_off"]},
+ {"when":"flag.sail_done & flag.pin_done & flag.paint_done & !flag.cast_off","do":["tell cast.low"]},
+ {"when":"flag.read_law & !flag.cast_off","do":["tell cast.not_yet"]},
  {"when":"flag.bay_saved & item.kraki_ink & !flag.ship_named","do":["scene ship_name"]},
  {"when":"flag.toni_gone & !flag.saw_bow","do":["tell bow.1","say vally sad bow.2","say moehrchen thinking bow.3","tell bow.4","flag saw_bow"]},
  {"when":"!flag.saw_bow","do":["tell bow.1","say vally sad bow.2"]},
@@ -156,11 +163,14 @@
  {"do":["tell icebox.1"]}],
 "gerda":[
  {"when":"!flag.met_gerda","do":["say gerda neutral gerda.1","say moehrchen angry gerda.2","say hasi happy gerda.3","say vally happy gerda.4","say gerda neutral gerda.5","say moehrchen thinking gerda.6","flag met_gerda","quest beer"]},
+ {"when":"flag.read_law & !flag.sail_asked","do":["say vally happy sail.1","say gerda neutral sail.2","say gerda neutral sail.3","flag sail_asked"]},
+ {"when":"flag.sail_asked & !flag.sail_done & item.needle>=3","do":["take needle 3","say gerda happy sail.4","fade out","wait 600","fade in","tell sail.5","flag sail_done"]},
  {"when":"item.ice & !flag.beer_done","do":["take ice 1","flag beer_done","say gerda happy beer.g1","say moehrchen happy beer.g2","fib hasi beer.g3"]},
  {"do":["say gerda neutral gerda.7","ask gerda.shop>shop gerda.rest>rest gerda.bye>bye",":shop","shop gerda","end",":rest","fade out","jingle j_rest","rest","wait 900","fade in","tell gerda.8","end",":bye"]}],
 "heinz":[
  {"when":"!flag.met_heinz","do":["say heinz angry heinz.1","say vally thinking heinz.1b","flag met_heinz","quest gull"]},
  {"when":"flag.gull_nest & !flag.forge_open","do":["say heinz happy heinz.2","flag forge_open","say heinz neutral heinz.3"]},
+ {"when":"flag.read_law & !flag.pin_done","do":["say vally happy pin.1","say heinz neutral pin.2","fib hasi pin.3","say heinz happy pin.4","fade out","sound chest_open","wait 600","fade in","tell pin.5","flag pin_done"]},
  {"when":"flag.forge_open","do":["say heinz neutral heinz.3","ask heinz.forge>forge heinz.bye>bye",":forge","pot forge",":bye"]},
  {"do":["say heinz sad heinz.4"]}],
 "anvil":[
@@ -170,15 +180,18 @@
  {"when":"!flag.gull_nest","do":["tell nest.1","jingle j_find","tell nest.2","fib hasi nest.3","tell nest.4","fib moehrchen nest.5","tell nest.6","fib vally nest.7","flag gull_nest","give shell 2"]},
  {"do":["tell nest.8"]}],
 "sailor_a":[
+ {"when":"flag.sail_asked & !flag.needle_a","do":["say sailor_a neutral needle.a","give needle 1","flag needle_a"]},
  {"when":"flag.line_a & flag.line_b & flag.line_c & !flag.shanty","do":["scene shanty_sung"]},
  {"when":"!flag.line_a","do":["say sailor_a sad shanty.a1","flag line_a","quest shanty"]},
  {"do":["say sailor_a neutral shanty.a2"]}],
 "sailor_b":[
+ {"when":"flag.sail_asked & !flag.needle_b","do":["say sailor_b neutral needle.b","give needle 1","flag needle_b"]},
  {"when":"flag.line_a & flag.line_b & flag.line_c & !flag.shanty","do":["scene shanty_sung"]},
  {"when":"!flag.line_b & item.beer","do":["take beer 1","say sailor_b happy shanty.b1","flag line_b","quest shanty"]},
  {"when":"!flag.line_b","do":["say sailor_b sad shanty.b0"]},
  {"do":["say sailor_b happy shanty.b2"]}],
 "sailor_c":[
+ {"when":"flag.sail_asked & !flag.needle_c","do":["say sailor_c neutral needle.c","give needle 1","flag needle_c"]},
  {"when":"flag.line_a & flag.line_b & flag.line_c & !flag.shanty","do":["scene shanty_sung"]},
  {"when":"!flag.line_c & item.ship_bell","do":["say vally happy shanty.c1","say sailor_c happy shanty.c2","flag line_c","quest shanty"]},
  {"when":"!flag.line_c","do":["fib sailor_c shanty.c0"]},
