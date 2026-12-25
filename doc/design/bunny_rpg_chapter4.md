@@ -1,6 +1,6 @@
 # Three Bunnies, chapter 4: The Audit Vaults
 
-Status: proposal of 2026-12-25, nothing of it is decided except section 2. It
+Status: agreed on 2026-12-25 with the decisions of section 11, samples next. It
 builds on `bunny_rpg_plan.md`, on the concepts of chapters 2 and 3 and on what
 the play-through of chapter 3 has shown.
 
@@ -10,7 +10,7 @@ Vally takes the grey ship, and the first voyage of her crew goes to the Audit
 Vaults: the mine and archive under a mountain where every tile of the realm was
 once booked. Down there the lamps are out, the gold is grey and the books are
 without a single mistake, because nobody has written a line in them for weeks.
-It is Moehrchen's chapter, and it ends with a sheet of paper that concerns Hasi.
+It is Moehrchen's chapter.
 
 **What is new to play:** the vale was walked, the wood was looked at and
 listened to, the bay changed under the feet. The vaults are a machine that the
@@ -61,19 +61,16 @@ From the plan, from the decisions of chapter 3 and from its end:
 7. **Moehrchen's mirror.** She understands him at once, and that frightens her
    more than the Golem does. Her line to him is the turn of the chapter: a book
    without mistakes is an empty book.
-8. **The sheet.** In the archive, under H, lies the engagement contract between
-   the Court of Clover and the Baron. It is signed by the Regent. The line for
-   the bride is empty. Moehrchen says what that means in law. Hasi says
-   something shorter.
-9. **The end.** The Paper Golem. Then the lamps go on hall by hall, the gold
+8. **The end.** The Paper Golem. Then the lamps go on hall by hall, the gold
    shines, the first cart of the day rolls. 1020 are missing. The oldest book
    of the vaults names where the next one was sent: an island that is on
    Vally's map as a blank square with a tooth drawn on it.
 
 **The played turn of the last battle** is Moehrchen's: the Golem buries the
 others under forms, and for two turns she alone audits it (section 6). When it
-gets really hard after that, it is Hasi who saves everybody: she tears the
-contract out of the Golem's chest, which is what holds it together.
+gets really hard after that, it is Hasi who saves everybody: she pulls the
+Baron's letter of gift out of the Golem's chest, the one sheet that holds it
+together.
 
 ## 4. Proposal: new rules of play
 
@@ -117,8 +114,7 @@ page of the ship, and the sailors sing all four lines.
 
 **Persons (8):** the Head Auditor, the archive clerk, the lamp man, the mole
 foreman and two moles, the gate keeper who stamps everything twice, a cart
-mechanic. Oskar and Korwin of `fluppi/` were to be taken over; which of these
-places is theirs is open (section 11).
+mechanic.
 
 **Animals (5):** bat, glow worm, mine pony, mouse of the archive, a canary that
 sings when a lamp goes on.
@@ -140,13 +136,13 @@ sings when a lamp goes on.
 2. *The sum.* Its chest shows an invoice. The wrong line is its weak point for
    this turn; a blow on a right line heals it.
 3. *Buried.* Forms cover Vally and Hasi. For two turns only Moehrchen acts, and
-   only her audit counts. Then Hasi comes out of the paper with the contract in
-   her hand.
+   only her audit counts. Then Hasi comes out of the paper with the Baron's
+   letter in her hand.
 
 Beaten, the Golem is a heap of forms that the archive clerk files with joy.
 
-**Kraki** helps as in chapter 3. Whether she becomes a full fourth member is
-open (section 11).
+**Kraki** helps as in chapter 3: on the map behind the three, in battle with
+one act of her own every few turns.
 
 ## 7. Proposal: places
 
@@ -197,7 +193,8 @@ does not shine.
 2. Every door is walked in every state of the world it can be in, and the test
    asks for the door the way the game does.
 3. The game saves by itself at every step of the main quest, to a place of its
-   own. A play-through must not be lost to a defect again.
+   own that the title lists beside the three. A play-through must not be lost
+   to a defect again.
 4. A tool makes a saved game for any step of the main quest from a real saved
    game, so that a place can be tried without playing to it.
 5. A check measures every list against its window.
@@ -206,17 +203,17 @@ does not shine.
 7. The chapter is a pack of its own, `packs/bunnies4.pack`, and the first three
    packs do not grow.
 
-## 11. Open, to be decided
+## 11. Decided on 2026-12-25
 
-1. How Vally gets the ship: the law of the harbour of section 3, or another
-   way.
-2. The crossing: played with a storm, or a scene.
-3. Kraki: helper as in chapter 3, or a full fourth member with a bar and a
-   turn from this chapter on.
-4. The sheet of section 3, point 8: Hasi's contract found here, or kept for the
-   Court of Clover.
-5. Saving by itself (section 10, point 3).
-6. Oskar and Korwin: their places in this chapter, or later.
+1. **The ship** comes to Vally by the law of the harbour, as section 3 says.
+2. **The crossing** is played, with the storm.
+3. **Kraki** stays a helper as in chapter 3.
+4. **Hasi's engagement contract** is not found here. It comes in chapter 5.
+5. **Saving by itself** goes to one place of its own, beside the three the
+   player saves to.
+6. **Oskar and Korwin** of `fluppi/` are not taken over.
+7. The story, rules, quests and places of sections 3 to 10 are agreed as they
+   stand.
 
 ## 12. Order of work
 
