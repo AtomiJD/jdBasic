@@ -1,7 +1,7 @@
 ' Plays Three Bunnies from the title to the end of chapter 2 without a player,
 ' and chapter 3 from the state in which chapter 2 ends.
 ' It goes only where a way on foot leads, so it checks the maps too.
-'   jdBasic tools/bunnies/test_story.jdb [folder with own files] [folder for pictures | -] [vale | wood | bay | baysave] [folder of the game]
+'   jdBasic tools/bunnies/test_story.jdb [folder with own files] [folder for pictures | -] [vale | wood | bay | baysave | voyage | vaultsave] [folder of the game]
 ' The last word plays only one chapter, so both can run at the same time, each
 ' with a folder of its own. A fifth word names another folder of the game: one
 ' that holds only the first pack shows that chapter 1 needs no later file.
@@ -910,6 +910,25 @@ IF only$ = "voyage" THEN
     PlayVoyage
     PlayVault
     AfterFight
+    THROW "done"
+ENDIF
+' Three games of chapter 4 for the places of the own folder: at the pier of
+' the vaults, in front of the Paper Golem, and after the chapter.
+IF only$ = "vaultsave" THEN
+    AsAfterWood
+    PlayBay
+    PlayVoyage
+    BUNNY_MENU.SAVEGAME(1)
+    PlayVault
+    DIM ready = NONE
+    FOR EACH ready IN BUNNY_RULES.S{"party"}
+        ready{"level"} = 12
+        IF ready{"id"} = "moehrchen" ANDALSO FIND_IN_ARRAY(ready{"learned"}, "audit") < 0 THEN PUSH(ready{"learned"}, "audit")
+        BUNNY_RULES.RESTORE(ready)
+    NEXT ready
+    BUNNY_MENU.SAVEGAME(2)
+    AfterFight
+    BUNNY_MENU.SAVEGAME(3)
     THROW "done"
 ENDIF
 IF only$ = "bay" THEN
