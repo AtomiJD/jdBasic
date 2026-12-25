@@ -254,3 +254,57 @@ whisper whisper_true` (the true one has an echo).
 Conditions know `taken.<map>/<name>`. Steps and effects of a scene: `glow`,
 `begin <chapter>`, `boon <state> <turns>` (help in the next battle). An answer of
 `ask` may end in `?condition`.
+
+## Chapter 3: Shell Bay
+
+Story and rules: `doc/design/bunny_rpg_chapter3.md`. All that stands above goes
+on. New ramps in `colors.jdb`: `sea` (living water of the bay), `coral` (what
+lives and glows by day), `drift` (sun-bleached wood), `kelp` (weed and wet
+green). `sand`, `water`, `stone` and `snow` (foam, sails) are there already.
+Grey is the still sea. Warm yellow stays with what can be trusted.
+
+**Two water levels in one map.** A map of the bay has one more layer, `tide`,
+between `shade` and `solid`. It holds the sea of high water: where it has a
+tile, that cell is water at high water and ground at low water.
+
+- At low water the layer is not drawn. `ground`, `detail` and `things` below it
+  show the harbour floor: wet sand, shells, wrecks, weed.
+- At high water it is drawn over them, and its cells stop feet and carry the
+  boat. Moving tiles are allowed in `tide`.
+- The edge of the sea at low water is ordinary water in `ground`, as before.
+- An object may carry `when`: `tide.low` or `tide.high` (a find on the floor, a
+  buoy that floats). The conditions of the rules know both words.
+- New object types: `pier` (a place where the boat lands and is boarded, with
+  `face`), `bell` (`id`: turns the tide), and the prop `boat`.
+- Nothing that can be taken lies under `above` or `roof`, and every way and
+  every find is checked at both levels.
+
+**Kraki** is a girl, a small squid, and she hugs with all eight arms.
+
+**Ids.** npc and face: `britta toni kraki gerda heinz sailor_a sailor_b sailor_c
+shellman keeper_light`. Foe: `crab jelly gull barnacle greysailor`. Boss in
+parts as the owl, places in `notes_sprites.md`: `foe_bigcrab_body`,
+`foe_bigcrab_claw_l`, `foe_bigcrab_claw_r`, `foe_bigcrab_eyes`, and
+`foe_toni_rider` who sits on it from the second part on; clips `idle attack
+special hurt down`, the claws also `hold` and `open`. Helper in battle:
+`ally_kraki`, 64, facing left, clips `idle hug ink cheer`. `npc_kraki` also has
+the clips `hug` and `caged`. Animal: `gull crabling seal pelican starfish
+fishcat`. Prop: `boat` (`idle`, `sail`, 64), `buoy`, `tidebell` (`idle`, `on`),
+`cage` (`idle`, `open`).
+
+**Tile sets and maps.** `set_bay` with `set_bay_grey.png`, `set_bay_rooms`; maps
+`map_bay`, `map_bay_rooms`, `map_fight_bay`, `map_fight_floor`. Water is the
+costliest step of a frame: moving water tiles have at most four phases, and the
+set says in its notes how many moving cells one screen of the quay holds.
+
+**Songs.** `bay bay_tavern bay_fight toni`. `toni` has three parts for the three
+parts of the battle. `bay` has a grey form without waves, and Vally's shanty as
+four tracks or lines that come back one by one.
+
+**Sounds:** ambient `surf_low surf_high rigging`, sounds `gull tide_bell hull
+bubbles hug fib_whistle splash_boat`. Voices: `kraki` (bubbles with a tune).
+
+**Samples first**, one each, before the rest is made: Toni, the Giant Crab and
+Kraki with portraits; one piece of the quay, `map_bay_sample`, 60 x 40, that
+shows both water levels, a pier with the boat and the tide bell; thirty seconds
+of `bay` with its grey form, and the sounds of the tide.
