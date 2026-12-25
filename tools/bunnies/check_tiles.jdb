@@ -53,11 +53,11 @@ DIM wanted AS MAP = {"map_vale": {"person": Words("mayor keeper_out baker miller
     "area": Words("area_edge area_fork area_owl area_shark"), "search": Words("letter1 letter2 letter3 letter4 letter5 soup1 soup2 soup3 stone_a stone_b"), "foe": ["fogshark"], "swap": Words("lamp_cloth lamp_picture")}, _
     "map_hollow": {"start": ["start"], "spot": Words("in_post in_unke in_shop in_library1 in_library2 in_library3 back_library1 back_library2 desk nest goods1 goods2 goods3 goods4 goods5 goods6 goods7 goods8"), "door": Words("out_post out_unke out_shop out_library up_library2 down_library1 up_library3 down_library2"), _
     "person": Words("puschel unke badger owl"), "search": ["pot"], "area": ["area_nest"]}, _
-    "map_bay": {"start": ["start"], "spot": Words("from_wood spot_look spot_idea under_ship"), "door": Words("door_wood door_office door_tavern door_smithy door_lighthouse door_warehouse door_warehouse_back door_ship"), "bell": ["bell_tide"], _
+    "map_bay": {"start": ["start"], "spot": Words("from_wood spot_look spot_idea under_ship foot_ship"), "door": Words("door_wood door_office door_tavern door_smithy door_lighthouse door_warehouse door_warehouse_back door_ship door_ship_low"), "bell": ["bell_tide"], _
     "pier": Words("pier_quay pier_warehouse pier_ship pier_light pier_nest pier_bottle pier_far"), "person": Words("toni kraki heinz sailor_a sailor_b sailor_c shellman keeper_light"), "prop": Words("cage_kraki buoy1 buoy2 buoy3"), _
     "area": Words("area_quay area_market area_beach area_floor area_ship area_den area_buoy1 area_buoy2 area_buoy3"), "search": Words("ship_bell bottle1 bottle2 bottle3 bottle4 bottle5 nest ice_box tide_table"), "sign": Words("sign_light sign_tavern way_harbour")}, _
     "map_bay_rooms": {"spot": Words("in_office in_tavern table in_smithy anvil in_warehouse in_warehouse_back in_loft in_lighthouse in_ship ship_middle"), "person": Words("britta gerda"), "search": Words("exam_board beer_tap ledger jars baron_letter lamp bow"), "chest": ["chest_key"], _
-    "door": Words("out_office out_tavern out_smithy out_warehouse out_warehouse_back out_lighthouse out_ship stairs_up stairs_down hatch")}}
+    "door": Words("out_office out_tavern out_smithy out_warehouse out_warehouse_back out_lighthouse out_ship out_ship_low stairs_up stairs_down hatch")}}
 DIM kinds AS MAP = {"person": Words("mayor keeper baker miller granny kid farmer cat_lady vally moehrchen hasi glimmer flunker unke puschel quabbel prickle badger owl frog_a frog_b toni kraki heinz sailor_a sailor_b sailor_c shellman keeper_light britta gerda"), "animal": Words("chick cat butterfly bird frog moth snail bat dormouse deer gull crabling seal pelican starfish fishcat"), _
     "foe": Words("blobb dustbunny greycarrot papermoth king wisp morel owlet bramble fogshark crab jelly gull barnacle greysailor"), _
     "prop": Words("chest millwheel windsail scarecrow bell tile_first well_bucket sign_shop smoke_chimney scale glowcap bouncecap lantern buoy cage"), "sound": Words("wind brook birds crickets mill clock fire surf_low surf_high")}
@@ -1100,7 +1100,7 @@ Tell("the boat has one home", IIF(LEN(FILTER(LAMBDA q -> (q{"props"}{"home"} ?? 
 Tell("map_bay: fourteen foes of level 7 to 9", SELECT(LAMBDA q -> q{"name"}, FILTER(LAMBDA q -> q{"props"}{"level"} < 7 ORELSE q{"props"}{"level"} > 9, OfKind("map_bay", "foe"))) + IIF(LEN(OfKind("map_bay", "foe")) = 14, [], ["not fourteen"]))
 
 ' Each room of the bay reaches its own doors only.
-rooms_of = {"in_office": Words("out_office"), "in_tavern": Words("out_tavern"), "in_smithy": Words("out_smithy"), "in_lighthouse": Words("out_lighthouse"), "in_warehouse": Words("out_warehouse out_warehouse_back stairs_up"), "in_warehouse_back": Words("out_warehouse out_warehouse_back stairs_up"), "in_loft": Words("stairs_down"), "in_ship": Words("out_ship hatch")}
+rooms_of = {"in_office": Words("out_office"), "in_tavern": Words("out_tavern"), "in_smithy": Words("out_smithy"), "in_lighthouse": Words("out_lighthouse"), "in_warehouse": Words("out_warehouse out_warehouse_back stairs_up"), "in_warehouse_back": Words("out_warehouse out_warehouse_back stairs_up"), "in_loft": Words("stairs_down"), "in_ship": Words("out_ship out_ship_low hatch")}
 leaks = []
 FOR EACH room$ IN MAP.KEYS(rooms_of)
     room_cells = Alone("map_bay_rooms", room$, FALSE, "")

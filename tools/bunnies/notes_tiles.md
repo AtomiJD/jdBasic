@@ -511,7 +511,7 @@ it is: the first part of `set_bay` has not changed.
   `out_warehouse_back` and `out_ship` carry `when=tide.high`, `hatch` carries
   `when=tide.low`: nobody comes out where there is no way on.
 - The deck of the ship is stood on at high water. At low water the hull is in the
-  way and `under_ship` lies before it.
+  way and `under_ship` lies before it. The rope ladder is then the way in: `door_ship_low` at its foot and `out_ship_low` back to `foot_ship`, both with `when=tide.low`, so the hatch is reached.
 - `area_den` is free floor in every cell at low water.
 - The sheets are sixteen tiles wide, so the ship is made of a bow and a stern.
 

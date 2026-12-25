@@ -356,7 +356,7 @@ the story needs:
   battle scene), `area_buoy1 area_buoy2 area_buoy3` (water round three props
   `buoy`, in the inner harbour).
 - spots: `spot_look` (the edge of the quay where one sees the whole harbour),
-  `spot_idea` (on the quay with the grey ship in view), `under_ship` (on the
+  `spot_idea` (on the quay with the grey ship in view), `foot_ship` (at the foot of the rope ladder, when=tide.low), `under_ship` (on the
   floor, when=tide.low), shore spots.
 - searches: `ship_bell` (a bell half in the sand on the floor, when=tide.low),
   `bottle1` to `bottle5` (three on the floor with when=tide.low, one on the
@@ -378,7 +378,7 @@ the story needs:
 (upper floor: chest `chest_key` item=key_cage, search `baron_letter`, door
 `stairs_down`), `in_lighthouse` (search `lamp`), `in_ship` (the belly of the
 grey ship, bare ribs, no cargo: search `bow`, spot `ship_middle`, door
-`hatch` to `under_ship` with when=tide.low). Doors back are `out_<name>`.
+`hatch` to `under_ship` with when=tide.low). Doors back are `out_<name>`; the ship has two, `out_ship` to the deck with when=tide.high and `out_ship_low` to `foot_ship` with when=tide.low, as `door_ship_low` at the rope ladder leads into it at low water. The game leaves out a door whose `when` does not hold.
 
 **Battle grounds:** `map_fight_bay` (beach, the sea a line far out) and
 `map_fight_floor` (dry harbour floor between hulls; the sea rises in the last
