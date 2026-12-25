@@ -1191,7 +1191,7 @@ ENDSUB
 FOR EACH form$ IN ["map_wood", "map_hollow", "map_bay"]
     FOR EACH o IN maps{form$}{"objects"}
         IF FIND_IN_ARRAY(["start", "door", "pier"], o{"props"}{"type"}) >= 0 ORELSE (o{"props"}{"shore"} ?? 0) = 1 THEN WayIn(form$, o{"name"})
-        IF o{"props"}{"type"} = "door" THEN WayIn(o{"props"}{"map"}, o{"props"}{"to"})
+        IF o{"props"}{"type"} = "door" ANDALSO MAP.EXISTS(ways_in, o{"props"}{"map"}) THEN WayIn(o{"props"}{"map"}, o{"props"}{"to"})
         IF (o{"props"}{"id"} ?? "") = "bouncecap" THEN
             WayIn(form$, o{"name"})
             WayIn(form$, o{"props"}{"to"})

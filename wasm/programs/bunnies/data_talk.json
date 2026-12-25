@@ -301,6 +301,9 @@
  {"when":"flag.log_rule=2","do":["sound page","tell log.r2"]},
  {"when":"flag.log_rule=3","do":["sound page","tell log.r3"]},
  {"do":["quest log","say vally thinking log.1","say moehrchen happy log.2","ask log.a>a log.b>b log.c>c log.no>no",":a","flag log_rule 1","goto done",":b","flag log_rule 2","goto done",":c","flag log_rule 3",":done","sound page","tell log.3","say hasi happy log.4","fib vally log.5","end",":no"]}],
+"ship_chart":[
+ {"when":"flag.at_bay","do":["sound page","tell search.ship_chart","ask chart.to_vault>go chart.stay>no",":go","fade out","sound tide_bell","flag at_bay 0","wait 900","fade in","tell chart.at_vault","end",":no"]},
+ {"do":["sound page","tell search.ship_chart","ask chart.to_bay>go chart.stay>no",":go","fade out","sound tide_bell","flag at_bay","wait 900","fade in","tell chart.at_bay","say vally happy chart.vally","end",":no"]}],
 "mast":[
  {"when":"flag.kraki_with & flag.vault_saved","do":["sound hug","say kraki happy mast.4"]},
  {"when":"flag.kraki_with","do":["sound hug","say kraki happy mast.1","say moehrchen neutral mast.2"]},

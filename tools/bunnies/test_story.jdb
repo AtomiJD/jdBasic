@@ -877,6 +877,30 @@ SUB AfterFight()
 ENDSUB
 
 
+' The chart in the ship sets course for the bay and for the vaults again, and
+' the doors of the ship lead to the shore she lies at.
+SUB SailHome()
+    BUNNY_GAME.HOOKDOOR(["map_vault_rooms", "in_ship"])
+    Frames(4)
+    Check("at the vaults the deck leads to their pier", DoorFound$("door_deck_vault") = "door_deck_vault")
+    BUNNY_PLAY.AUTO_PICKS = ["chart.to_bay"]
+    BUNNY_PLAY.TALK("ship_chart", "")
+    Frames(4)
+    Check("the chart sets course for the bay", Holds("flag.at_bay & map=map_vault_rooms"))
+    DIM deck$ = IIF(Holds("tide.high"), "door_deck_bay", "door_deck_bay_low")
+    Check("in the bay the deck leads to the bay", DoorFound$(deck$) = deck$)
+    Through(deck$)
+    Check("the party stands in the bay", Holds("map=map_bay"))
+    DIM aboard$ = IIF(Holds("tide.high"), "door_ship_home", "door_ship_home_low")
+    Check("the ship in the bay is the home of the voyage", DoorFound$(aboard$) = aboard$)
+    Through(aboard$)
+    Check("her door leads below her deck", Holds("map=map_vault_rooms"))
+    BUNNY_PLAY.AUTO_PICKS = ["chart.to_vault"]
+    BUNNY_PLAY.TALK("ship_chart", "")
+    Frames(4)
+    Check("the chart sets course for the vaults again", Holds("!flag.at_bay") ANDALSO DoorFound$("door_deck_vault") = "door_deck_vault")
+ENDSUB
+
 SUB AsAfterVale()
     DIM step$ = ""
     BUNNY_RULES.JOINPARTY("moehrchen")
@@ -910,6 +934,7 @@ IF only$ = "voyage" THEN
     PlayVoyage
     PlayVault
     AfterFight
+    SailHome
     THROW "done"
 ENDIF
 ' Three games of chapter 4 for the places of the own folder: at the pier of
