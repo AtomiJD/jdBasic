@@ -705,10 +705,13 @@ SUB RideCart(name$)
         DIM y = LERP(cells[k][1], cells[k + 1][1], part) * 16 + 16
         BUNNY_WORLD.CARTTO(name$, x, y)
         BUNNY_WORLD.LOOKAT = [x, y - 8]
+        BUNNY_SOUND.AMBIENT("cart_roll", 0.7)
         BEGINFRAME
         FINISHFRAME
     LOOP
     BUNNY_WORLD.LOOKAT = NONE
+    BUNNY_SOUND.AMBIENT("cart_roll", 0)
+    BUNNY_SOUND.SFX("cart_stop", 0.5, 1)
     BUNNY_WORLD.CARTREST(name$, way{"to"})
     BUNNY_WORLD.RIDING(FALSE)
     BUNNY_WORLD.FROZEN = was
@@ -743,7 +746,7 @@ EXPORT SUB USENEAR(near)
                 RUNSTEPS(["tell boat.dry"], "")
             ENDIF
         CASE "lever"
-            BUNNY_SOUND.SFX("locked", 0.5, 1.3)
+            BUNNY_SOUND.SFX("lever", 0.5, 1)
             BUNNY_WORLD.PULLLEVER(near{"name"})
         CASE "cart"
             RideCart(near{"name"})
@@ -753,7 +756,7 @@ EXPORT SUB USENEAR(near)
                 TALK(near{"name"}, "")
             ELSEIF PLAYGAME(p{"game"} ?? "seal") THEN
                 DIM opened = BUNNY_RULES.EFFECT("flag seal_" + p{"id"})
-                BUNNY_SOUND.SFX("chest_open", 0.5, 0.8)
+                BUNNY_SOUND.SFX("seal_break", 0.5, 1)
             ENDIF
             BUNNY_WORLD.OPENSEALS()
         CASE "lamp"
@@ -761,7 +764,7 @@ EXPORT SUB USENEAR(near)
             IF BUNNY_WORLD.LAMPNEEDS$() <> "" ANDALSO BUNNY_RULES.AMOUNT(BUNNY_WORLD.LAMPNEEDS$()) = 0 THEN
                 RUNSTEPS(["tell lamp.no_flame"], "")
             ELSE
-                BUNNY_SOUND.SFX("search", 0.5, 1.4)
+                BUNNY_SOUND.SFX("lamp_catch", 0.5, 1)
                 DIM lit = BUNNY_RULES.EFFECT("flag " + near{"name"})
                 lit = BUNNY_RULES.EFFECT("flag clear_" + near{"name"})
                 lit = BUNNY_RULES.EFFECT("add lamps")

@@ -487,3 +487,21 @@ of the three over the rim).
 `gen_sprites_vault_all.jdb make [folder] [folk,animals,cart,golem]` runs the
 generators of the chapter; `folk` puts persons, animals and cart together as a
 picture.
+
+## Icons of the vaults
+
+`icon_vault`, 24, one clip for each of the 9 things of the chapter (`needle
+taper malt gift_letter vault_tile miners_lamp seal_ring abacus captain_hat`),
+made by `gen_sprites_vaulticons.jdb`. `vault_tile` has the frame of the other
+tiles and a lit lamp in a gallery in it.
+
+## The ship as it is sailed
+
+`gen_sprites_vault_ship.jdb` makes `prop_ship_1` (sealing-wax red),
+`prop_ship_2` (deep-sea blue) and `prop_ship_3` (seaweed green), the numbers
+of the flag `ship_paint`. Frame, foot row and clips are those of `prop_boat`:
+64 x 64, the foot on row 59, the bow on the right, `idle` 8 at 5 without
+water, `sail` 8 at 8 with its own. The hull lies between columns 6 and 57, the
+bowsprit ends at 62. The three look over the rail and belong to the picture,
+so no heroine is drawn over it. `show` puts the sheets together beside the
+boat.

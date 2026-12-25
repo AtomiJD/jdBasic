@@ -334,6 +334,14 @@ SUB Stamp(x, y, a)
     SPR.ADD(GEAR, Quad(x, y, a, -12, 0, 12, 3) * room, "red", 2, 1)
 ENDSUB
 
+' The row for the rubber of a stamp that leans by a, so that neither its
+' lower corner nor its knob reaches below the floor.
+FUNC StampFoot(y, a) AS DOUBLE
+    DIM low AS DOUBLE = MAX([12 * ABS(SIN(a)), 12 * ABS(SIN(a)) - 11.4 * COS(a), 4.4 - 19.4 * COS(a)])
+    IF low < 0.5 THEN RETURN y
+    RETURN MIN([y, GROUND - low])
+ENDFUNC
+
 ' A fist of crumpled paper, its lowest point at x, y.
 SUB Ball(x, y, a)
     DIM at AS ARRAY = Spot(x, y, a, 0, 10.4)
@@ -369,13 +377,14 @@ SUB Arm(clip$, f, on_right AS BOOLEAN)
         ' the flank of the heap, and what the hand was lies on it
         Heap([[0, 60], [0, 32 + (3 - f)], [8, 33 + (3 - f)], [20, 42], [34, 52], [44, 57], [48, 60]], IIF(on_right, 1, 5), floor_room)
         IF on_right THEN
-            Stamp(40, 50, 1.9)
+            Stamp(40, StampFoot(50, 1.9), 1.9)
         ELSE
             Ball(38, 58, 0.6)
         ENDIF
         EXITSUB
     ENDIF
     DIM a AS DOUBLE = q[2] * 0.0174533
+    IF on_right THEN q = [q[0], StampFoot(q[1], a), q[2], q[3]]
     DIM tall AS DOUBLE = IIF(on_right, 21, 17)
     DIM joint AS ARRAY = [12 + lean, 11 + d]
     DIM wrist AS ARRAY = Spot(q[0], q[1], a, 0, tall)
@@ -439,7 +448,9 @@ SUB Shoulder(clip$, f)
     FOR EACH q IN [[11, -13, 34], [13, 9, -18], [1, -20, -8]]
         Leaf(BODY, cx + q[0], cy + q[1], 12, 8, q[2] + shrug * 3, IIF(q[1] > 0, "plaster", "snow"), 4, 1)
     NEXT q
-    DIM lump AS ARRAY = SPR.RO([[cx - 13, cy - 13], [cx - 4, cy - 20], [cx + 7, cy - 19], [cx + 13.4, cy - 10], [cx + 14.4, cy + 6], [cx + 12, cy + 18 + shrug], [cx, cy + 22 + shrug], [cx - 11, cy + 18 + shrug], [cx - 14, cy + 4]]) * room
+    ' the lower end hangs where it is at rest, also when the pile rises
+    DIM hang AS DOUBLE = shrug + MAX([0, -d])
+    DIM lump AS ARRAY = SPR.RO([[cx - 13, cy - 13], [cx - 4, cy - 20], [cx + 7, cy - 19], [cx + 13.4, cy - 10], [cx + 14.4, cy + 6], [cx + 12, cy + 18 + hang], [cx, cy + 22 + hang], [cx - 11, cy + 18 + hang], [cx - 14, cy + 4]]) * room
     Bundles(BODY, lump, cy - 20, IIF(flipped, 6, 4))
     Folder(BODY, cy + 8, cx + 15.5, IIF(flipped, "kelp", "violet"))
     ' tape over it, held by a seal

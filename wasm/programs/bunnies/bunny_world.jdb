@@ -1408,6 +1408,8 @@ ENDSUB
 
 ' ---- wind and waves at sea ----
 
+DIM gust_in$ AS STRING = ""
+
 ' On a map with objects of type "gust" and "wave" the ship is pushed: a gust
 ' shoves it the way it blows while the ship is inside, a wave carries a ship
 ' that is steered the way the wave runs. A gust that drives the ship on a rock
@@ -1453,8 +1455,13 @@ EXPORT SUB DRIFT(dx, dy)
             DIM carried = Shoved(run, ((W{"storm"} ?? {}){"wave"} ?? 70) * spent)
         ENDIF
     NEXT o
+    DIM gust_here$ = ""
     FOR EACH o IN by_type{"gust"} ?? []
         IF Inside(o, p{"x"}, p{"y"}) THEN
+            ' The gust is heard as the ship comes into it.
+            gust_here$ = o{"name"}
+            IF gust_in$ = "" THEN BUNNY_SOUND.SFX("storm_gust", 0.5, 0.8)
+            gust_in$ = gust_here$
             ' The wind comes in gusts: it swells and drops about every three seconds.
             DIM swell = 0.6 + 0.4 * SIN(BUNNY_CORE.NOW_MS / 480 + o{"x"})
             IF NOT Shoved(WayOf(Props(o){"dir"}), (Props(o){"force"} ?? 40) * ((W{"storm"} ?? {}){"gust"} ?? 1) * swell * spent) THEN
@@ -1463,6 +1470,7 @@ EXPORT SUB DRIFT(dx, dy)
             ENDIF
         ENDIF
     NEXT o
+    IF gust_here$ = "" THEN gust_in$ = ""
 ENDSUB
 
 SUB WalkPlayer()
@@ -2744,12 +2752,17 @@ SUB DrawActor(a, cam_x, cam_y)
         ' The bow is drawn to the right; the boat turns round to sail left.
         IF a{"face"} = "left" THEN sail_left = TRUE
         IF a{"face"} = "right" THEN sail_left = FALSE
+        ' A map may name a ship of its own: its sheets end in the number of the
+        ' paint, and the crew is part of the picture.
+        DIM vessel$ = "prop_boat"
+        DIM own_ship$ = MAPDATA(){"ship"} ?? ""
+        IF own_ship$ <> "" THEN vessel$ = own_ship$ + STR$(MAX([1, BUNNY_RULES.S{"flags"}{"ship_paint"} ?? 1]))
         IF sail_left THEN
-            DrawTurned("prop_boat", IIF(a{"moving"} ANDALSO NOT still_sea, "sail", "idle"), ms, x, y + 5 + bob)
+            DrawTurned(vessel$, IIF(a{"moving"} ANDALSO NOT still_sea, "sail", "idle"), ms, x, y + 5 + bob)
         ELSE
-            BUNNY_CORE.DRAWFEET("prop_boat", IIF(a{"moving"} ANDALSO NOT still_sea, "sail", "idle"), ms, x, y + 5 + bob)
+            BUNNY_CORE.DRAWFEET(vessel$, IIF(a{"moving"} ANDALSO NOT still_sea, "sail", "idle"), ms, x, y + 5 + bob)
         ENDIF
-        BUNNY_CORE.DRAWFEET(a{"sheet"}, "idle_" + a{"face"}, ms, x, y - 5 + bob)
+        IF own_ship$ = "" THEN BUNNY_CORE.DRAWFEET(a{"sheet"}, "idle_" + a{"face"}, ms, x, y - 5 + bob)
         EXITSUB
     ENDIF
     IF a{"moving"} ANDALSO (a{"fast"} ?? FALSE) THEN ms = ms * 1.5

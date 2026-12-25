@@ -189,7 +189,9 @@ DIM states AS ARRAY = SPLIT("strong firm weak soft slow poison regen sleep guard
 DIM wood_ids AS ARRAY = SPLIT("lantern felt_slippers bass_horn owl_feather shark_tooth rum mushroom_blue mushroom_red mushroom_poison soup letter dish_1 dish_2 dish_3 dish_4 dish_5 dish_6 dish_7 dish_8 second_tile", " ")
 ' And those of Shell Bay.
 DIM bay_ids AS ARRAY = SPLIT("beer ice shell crab_shell sea_glass spyglass sea_boots ship_bell kraki_ink licence key_cage key_warehouse bottle_letter shell_blade coral_wand tide_stamp crab_vest net_vest pearl_ring rum_cake fish_soup bay_tile", " ")
-DIM item_ids AS ARRAY = FILTER(LAMBDA USE(wood_ids, bay_ids) k$ -> FIND_IN_ARRAY(wood_ids, k$) < 0 ANDALSO FIND_IN_ARRAY(bay_ids, k$) < 0, MAP.KEYS(JSON.PARSE(TXTREADER$("wasm/programs/bunnies/data_items.json"))))
+' And those of the Audit Vaults.
+DIM vault_ids AS ARRAY = SPLIT("needle taper malt gift_letter vault_tile miners_lamp seal_ring abacus captain_hat", " ")
+DIM item_ids AS ARRAY = FILTER(LAMBDA USE(wood_ids, bay_ids, vault_ids) k$ -> FIND_IN_ARRAY(wood_ids, k$) < 0 ANDALSO FIND_IN_ARRAY(bay_ids, k$) < 0 ANDALSO FIND_IN_ARRAY(vault_ids, k$) < 0, MAP.KEYS(JSON.PARSE(TXTREADER$("wasm/programs/bunnies/data_items.json"))))
 DIM ui_ids AS ARRAY = SPLIT("coin heart star attack defence speed magic up down left right quest quest_done bag shield book gear save sun moon cloud cursor lock check cross clock", " ")
 DIM emote_ids AS ARRAY = SPLIT("alert question heart music sleep angry dots idea sweat star", " ")
 ' Persons that never touch the ground.
@@ -725,6 +727,7 @@ SUB CheckKind(starts$, name$, stored)
             IF id$ = "items" THEN CheckIcons(name$, stored, item_ids, 24)
             IF id$ = "wood" THEN CheckIcons(name$, stored, wood_ids, 24)
             IF id$ = "bay" THEN CheckIcons(name$, stored, bay_ids, 24)
+            IF id$ = "vault" THEN CheckIcons(name$, stored, vault_ids, 24)
             IF id$ = "ui" THEN CheckIcons(name$, stored, ui_ids, 16)
             IF id$ = "emotes" THEN CheckIcons(name$, stored, emote_ids, 16)
         CASE "fx_"
@@ -811,7 +814,7 @@ SUB CheckIds()
                 IF p{"type"} = "animal" THEN HasSheet("animal_" + p{"id"}, map_id$)
                 IF p{"type"} = "foe" ANDALSO MAP.EXISTS(p, "id") THEN HasSheet(FoeSheets(p{"id"})[0], map_id$)
                 IF p{"type"} = "prop" THEN HasSheet("prop_" + p{"id"}, map_id$)
-                IF p{"type"} = "chest" THEN Check("chest of " + map_id$ + " holds a known thing", FIND_IN_ARRAY(item_ids, p{"item"}) >= 0 ORELSE FIND_IN_ARRAY(wood_ids, p{"item"}) >= 0 ORELSE FIND_IN_ARRAY(bay_ids, p{"item"}) >= 0, p{"item"})
+                IF p{"type"} = "chest" THEN Check("chest of " + map_id$ + " holds a known thing", FIND_IN_ARRAY(item_ids, p{"item"}) >= 0 ORELSE FIND_IN_ARRAY(wood_ids, p{"item"}) >= 0 ORELSE FIND_IN_ARRAY(bay_ids, p{"item"}) >= 0 ORELSE FIND_IN_ARRAY(vault_ids, p{"item"}) >= 0, p{"item"})
             ENDIF
         NEXT o
     NEXT map_id$
