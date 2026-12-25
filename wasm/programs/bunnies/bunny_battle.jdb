@@ -589,11 +589,13 @@ SUB ShowEvents(events)
                 Pause(500)
             CASE "sheets"
                 head$ = BUNNY_CORE.T$("fight.sheets_back")
+                BUNNY_SOUND.SFX("paper_2", 0.5, 1)
                 SetClip(e{"to"}, "special")
                 Pause(900)
                 looks[e{"to"}]{"clip"} = ""
                 head$ = ""
             CASE "stamped"
+                BUNNY_SOUND.SFX("stamp", 0.5, 1)
                 Jump(e{"to"}, BUNNY_CORE.T$("fight.stamped"), "crit", 1, 320)
                 Pause(300)
             CASE "audit"
