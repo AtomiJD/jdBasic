@@ -107,6 +107,28 @@ want a single bump for the set, build the EXE once with RELEASE and reuse it, or
 the multi-bump and read the final `build_number.txt` for the notes. On LNK1104 lock,
 `taskkill //F //IM jdBasic.exe` and retry (standing permission).
 
+### The jd3d-kit pack (its own script, only when asked for)
+
+`build_jd3d.bat` packs the kit for 3D games and simulations, a repository of
+its own (`..\jd3d-kit`, `JD3D_KIT` or the folder given), with a runtime built
+from `GFX IMGUI HTTP MCPSERVER OPENGL JOLT MESHOPT` in `runtime\`:
+`release\jd3d-kit-windows-x64` + zip + sha256. It is not one of the four
+packs above and not in their counts.
+
+1. `./build_jd3d.bat DEV` - a dry run without a build number. It brings
+   `doc/languages.md`, `doc/signatures.md`, the SCENE reference and the skills
+   `jdbwrite` and `jdbeyes` into the kit (`tools/sync_from_cc.jdb` there),
+   packs the files the kit's git tracks (`tools/pack.jdb` there, which stops
+   on a path of a machine in a text file), and runs the session-start hook
+   and `tools/selftest.jdb` of the kit inside the pack.
+2. Read `git -C <kit> diff`, commit the kit.
+3. `./build_jd3d.bat` - the release build; it stops when the kit has
+   uncommitted changes.
+4. `sign_release.ps1 -Only jd3d` signs `runtime\jdBasic.exe` and rezips. A run
+   without `-Only` leaves this pack alone.
+
+Whether and where the zip is uploaded is Atomi's word each time.
+
 ## 2 - Sign + repackage
 
 `sign_release.ps1` signs ONLY our binaries (the four `jdBasic.exe` + the mcp-native
