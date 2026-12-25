@@ -35,6 +35,7 @@ DIM table AS MAP = { _
     "Sailor bass": {"group": "Bass", "wave": "TRIANGLE", "adsr": [0.004, 0.5, 0.32, 0.08], "osc2": ["SAW", 0, 0.35, 4], "filter": [820, 0.16], "sweep": [1.7, 0.09], "level": 1.3}, _
     "Sailor voice": {"group": "Lead", "wave": "SAW", "adsr": [0.045, 0.16, 0.82, 0.12], "osc2": ["SQUARE", 0, 0.45, 9], "filter": [1050, 0.32], "sweep": [0.9, 0.14], "vibrato": [4.9, 3.4], "glide": 40, "level": 0.95}, _
     "Sea": {"group": "Pad", "wave": "NOISE", "adsr": [1.1, 0.5, 0.6, 1.3], "filter": [1700, 0.04], "sweep": [1.5, 1.5], "level": 1.6}, _
+    "Glasses": {"group": "Keys", "wave": "SINE", "adsr": [0.001, 0.5, 0, 0.45], "osc2": ["SINE", 19, 0.3, 4], "fm": [0.5, 5], "filter": [11000, 0], "level": 0.6}, _
     "Owl horn": {"group": "Lead", "wave": "SQUARE", "adsr": [0.03, 0.2, 0.84, 0.13], "osc2": ["SAW", -12, 0.4, 5], "filter": [1900, 0.14], "sweep": [0.9, 0.16], "vibrato": [4.6, 2.8], "glide": 28, "level": 0.8}}
 
 ' The own sounds a song needs, by the names in its tracks.

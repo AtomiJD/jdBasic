@@ -1,6 +1,7 @@
 ' Computes every sound, loop and syllable described in data_sounds.json and
-' writes them as data_samples.json, so the game only unpacks them. One byte a
-' sample on a logarithmic curve, as base64.
+' writes them into the bank files named there, so the game only unpacks them:
+' the first bank holds what chapter 1 and every chapter needs, each further one
+' the sounds of its chapter. One byte a sample on a logarithmic curve, as base64.
 '   jdBasic tools/bunnies/gen_samples.jdb       (from the repository root)
 ' JDBASIC_PATH must hold wasm/programs/bunnies beside lib.
 OPTION "EXPLICIT"
@@ -8,10 +9,11 @@ IMPORT BUNNY_SOUND
 
 CONST FOLDER = "wasm/programs/bunnies/"
 DIM book AS MAP = JSON.PARSE(TXTREADER$(FOLDER + "data_sounds.json"))
+DIM files AS ARRAY = APPEND([book{"bank_file"}], SELECT(LAMBDA b -> b{"file"}, book{"more_banks"}))
 
-' Everything is computed anew: the bank that is there is not shown.
+' Everything is computed anew: the banks that are there are not shown.
 FUNC Finder(name$) AS STRING
-    RETURN FOLDER + IIF(name$ = book{"bank_file"}, "none", name$)
+    RETURN FOLDER + IIF(FIND_IN_ARRAY(files, name$) >= 0, "none", name$)
 ENDFUNC
 
 SOUND.INIT "PULL"
@@ -21,17 +23,20 @@ DO
     BUNNY_SOUND.UPDATE()
 LOOP WHILE BUNNY_SOUND.STATE(){"jobs"} > 0
 
-DIM out AS MAP = {}
 DIM key$ AS STRING = ""
-DIM seconds AS DOUBLE = 0
-DIM total AS INTEGER = 0
-FOR EACH key$ IN BUNNY_SOUND.STATE(){"samples"}
-    DIM one AS MAP = BUNNY_SOUND.SAMPLEOF(key$)
-    DIM level AS ARRAY = SGN(one{"wave"}) * LOG(1 + 255 * ABS(one{"wave"})) / LOG(256)
-    DIM bytes AS ARRAY = CLAMP(ROUND((level + 1) * 127.5), 0, 255)
-    out{key$} = [one{"mark"}, one{"rate"}, CODEC.BASE64_ENCODE$(JOIN(SELECT(LAMBDA v -> PACK$("B", v), bytes), ""))]
-    seconds = seconds + one{"seconds"}
-    total = total + LEN(bytes)
-NEXT key$
-TXTWRITER FOLDER + book{"bank_file"}, JSON.STRINGIFY$(out)
-PRINT MAP.SIZE(out); " samples, "; ROUND(seconds, 1); " s, "; total; " bytes, file "; FILE.SIZE(FOLDER + book{"bank_file"})
+DIM file$ AS STRING = ""
+FOR EACH file$ IN files
+    DIM out AS MAP = {}
+    DIM seconds AS DOUBLE = 0
+    FOR EACH key$ IN BUNNY_SOUND.STATE(){"samples"}
+        IF BUNNY_SOUND.BANKOF$(key$) = file$ THEN
+            DIM one AS MAP = BUNNY_SOUND.SAMPLEOF(key$)
+            DIM level AS ARRAY = SGN(one{"wave"}) * LOG(1 + 255 * ABS(one{"wave"})) / LOG(256)
+            DIM bytes AS ARRAY = CLAMP(ROUND((level + 1) * 127.5), 0, 255)
+            out{key$} = [one{"mark"}, one{"rate"}, CODEC.BASE64_ENCODE$(JOIN(SELECT(LAMBDA v -> PACK$("B", v), bytes), ""))]
+            seconds = seconds + one{"seconds"}
+        ENDIF
+    NEXT key$
+    TXTWRITER FOLDER + file$, JSON.STRINGIFY$(out)
+    PRINT file$; ": "; MAP.SIZE(out); " samples, "; ROUND(seconds, 1); " s, "; FILE.SIZE(FOLDER + file$); " bytes"
+NEXT file$

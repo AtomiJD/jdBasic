@@ -165,35 +165,75 @@ Sounds of chapter 2 beside those of the weather: `flutter`, `cook`, `cook_done`,
 `giggle`, `shop_night` (three knocks, a creak, a dark bell), `snore`. The owl
 speaks on the steps of her own motif, Quabbel sings a chord.
 
-## Shell Bay (sample)
+## Shell Bay
 
-`bay` is a sample of 33 seconds, twelve places of two bars, written in
-`gen_songs_bay.jdb`. It is not in the lists of `check_music.jdb` yet, because a long
-song has to last 60 seconds there, and not in `early`, because chapter 3 becomes a
-pack of its own.
+Written in `gen_songs_bay.jdb` (harbour, tavern, short pieces) and
+`gen_songs_toni.jdb` (both fights). None of the songs is in `early`: they are read
+when they are first asked for.
 
-Sounds in A mixolydian: the seventh is g, not g sharp. Twelve steps a bar, two
-beats of six.
+| Id | Key | Tempo | Length | Form (numbers are patterns) |
+|---|---|---|---|---|
+| bay | A mixolydian, 12 steps a bar | 132 | 71 s | harbour 0 1 0 2 3 4 0 1 0 2 4 5, line one 6 7, line two 8 7, line three 9 7, line four 10 11, tune 0 1 0 2, line four 10 11 |
+| bay_tavern | A mixolydian, 12 steps a bar | 100 | 72 s | door 0, tune 1 2 3 4, forgotten 5 6, glasses 7, Hasi 8, tune 1 2 3 4, cheers 9, forgotten 5 6, glasses 7, Hasi 8, late 10, last round 11 |
+| bay_fight | D dorian, 12 steps a bar | 142 | 66 s | intro 0, A 1 2 1 3, B 4 5 4 6, sideways 7 8, count 9, A 1 2 1 3, B 4 5 4 6, Hasi 10, sideways 7 8, count 9, Hasi 10, stop 11 |
+| toni | G minor, part three in B flat | 126 | 3 x 30 s | crab 0 1 0 2 0 1 3 2, Toni 4 5 4 6 7 5 4 6, flood 8 9 8 10 8 9 10 11 |
+| j_bay_saved | C major | 124 | 7.7 s | the wave, Vally's rise, the end of the shanty |
+| j_licence | C major | 124 | 2.9 s | Moehrchen's count, a boatswain's whistle, the stamp |
 
-| Who | In `bay` | Where |
+### Parts of `bay` and `toni`
+
+The bounds stand in the list `parts` of `data_sounds.json`. All parts of `bay`
+begin at place 0, each is longer than the one before. They are made of whole
+phrases of three cycles, so a change of part stays in the bar.
+
+| Ask for | Places | What is heard |
 |---|---|---|
-| tune of the harbour | e5 f#5 e5 c#5 d5, a5 g5 d5 b4 | fiddle, patterns 0 to 3 |
-| Vally | a3 b3 c#4 a3 e4 | track 7, begins the shanty, patterns 4 and 8 |
-| Moehrchen | e4 e4 e4 d#4 e4 a4 c#5 | accordion, pattern 6, a pencil ticks it off |
-| Hasi | c#5 a5 g5 f#5 e5 | fiddle, pattern 7 |
-| Kraki | c#5 e5 c#5 e5 f#5 e5 c#5 a5, eight notes for eight arms | mandolin an octave up, pattern 10; the sound `bubbles` in the key of the song |
+| `bay:1` | 0 to 11 | the harbour, no shanty |
+| `bay:2` | 0 to 13 | and one line with the answer of the crew |
+| `bay:3` | 0 to 15 | and two lines |
+| `bay:4` | 0 to 17 | and three lines |
+| `bay:5` | 0 to 25 | the full shanty, the fourth line and the end with the band; the same as `bay` |
+| `toni:1` | 0 to 7 | the crab alone |
+| `toni:2` | 8 to 15 | Toni climbs on |
+| `toni:3` | 16 to 23 | the flood |
 
-- **The sea is track 6**, noise that swells: a big wave and a small one in turn,
-  the biggest at the end of the round, where the band holds still for it. The grey
-  form `TRACKS([2, 5])` therefore has no sea.
-- **The shanty is track 7.** One line of four bars: a3 b3 c#4 a3 e4, e4 f#4 e4 d4 f#4
-  e4 over A A D Em7. It ends on the fifth, open for an answer. The other lines are
-  to run over the same four chords, so that they can be sung after each other and
-  also at the same time. Without it: `TRACKS([0, 1, 2, 3, 4, 5, 6])`.
-- Loops `surf_low` (far out, every eight seconds) and `surf_high` (a breaker on the
-  quay every four and a half). Sounds `tide_bell`, `gull`, `bubbles`, `hug` (eight
-  soft pats, a squeeze, a squeak), `fib_whistle` (two innocent tones, the third
-  slides away), `splash_boat`.
+| `TRACKS` over `bay` | What is heard |
+|---|---|
+| `[0, 1, 2, 3, 4, 5, 7]` | the sea stands still, until `flag.bay_saved` |
+| `[]` | everything, with the waves of track 6 |
+| `[2, 5]` | the grey form |
+
+### The shanty
+
+A call of two bars and an answer of two. Every call lies over A, the answer over D
+and Em7, the last one over D, E7sus4 and home to A. So the calls can also be sung
+over each other.
+
+| Line | Call | Answer |
+|---|---|---|
+| one | a3 b3 c#4 a3 e4 e4 (Vally's rise) | f#4 e4 d4 f#4 e4, open |
+| two | c#4 d4 e4 c#4 a4 g4 | the same |
+| three | a4 g4 e4 c#4 e4 c#4 a3 c#4 | the same |
+| four | line one, the fiddle an octave above, the whole band | f#4 e4 d4 b3 a3, home |
+
+### Motifs and touches
+
+| Piece | Touch |
+|---|---|
+| bay | tune e5 f#5 e5 c#5 d5; Moehrchen e4 e4 e4 d#4 e4 a4 c#5; Hasi c#5 a5 g5 f#5 e5 |
+| bay | Kraki has a motif of eight notes for eight arms: c#6 e6 c#6 e6 f#6 e6 c#6 a5, in the mandolin at the end of the tune; the sound `bubbles` and her voice have the same |
+| bay | a big wave and a small one in turn; for the biggest the band holds still |
+| bay_tavern | the tune an octave lower; Moehrchen counts on the glasses |
+| bay_tavern | a guest begins the shanty twice and forgets how it goes on |
+| bay_fight | in the bridge the bass steps a semitone to the left and to the right, as a crab does |
+| toni | part one: the same sideways bass, two claws snap |
+| toni | part two: Toni's motif g c d eb, eb d c g reads the same from both ends, and so do its chords Gm Cm, Cm Gm: his books balance. Then Moehrchen finds the mistake |
+| toni | part three: no sea before, now the sea on track 6, B flat major, and Hasi's leap d5 bb5 a5 g5 f5 as the tune; Toni's motif breaks off |
+
+Loops: `surf_low` (far out), `surf_high` (a breaker on the quay), `rigging` (ropes
+that tap on masts). Sounds: `tide_bell gull bubbles hug fib_whistle splash_boat
+hull wave_in crab_click net_throw cage_open beer stamp_paper`. Kraki's voice
+bubbles upwards; the other persons of the bay have voices made from their names.
 
 ## Plan, section 6: Music
 
@@ -273,7 +313,14 @@ wanted. A sound whose description differs from the one in the bank is computed
 while the game runs; that works, but costs frames in the browser, so run
 `gen_samples.jdb` after a change. The check says when the bank is old.
 
-`data_samples.json` has to be shipped with the game.
+The bank is split by chapter. `data_samples.json` holds what chapter 1 and every
+chapter needs, `data_samples_2.json` and `data_samples_3.json` the rest; the list
+`more_banks` in `data_sounds.json` says which sounds, loops and voices lie there. A
+further bank is read when something of it is first asked for. While its file is
+not there or not complete, its sounds are silent and the file is looked for again
+every three seconds (`bank_again`). A new sound of a chapter belongs into its list.
+
+All three files have to be shipped with the game.
 
 Beside the calls of the contract the module has `STATE`, `SAMPLEOF`, `TEXTOF$`
 and `WANTALL` for the checks and for the maker of the bank.

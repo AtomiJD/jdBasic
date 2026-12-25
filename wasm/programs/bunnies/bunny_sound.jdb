@@ -16,6 +16,10 @@ DIM ready AS BOOLEAN = FALSE
 DIM book AS MAP = {}              ' data_sounds.json
 DIM mixing AS MAP = {}            ' its part "mix"
 DIM bank AS MAP = {}              ' ready samples by key, made by tools/bunnies/gen_samples.jdb
+DIM bank_of AS MAP = {}           ' the further bank of a sound, "place " loop or "voice " speaker
+DIM banks_in AS ARRAY = []        ' which of the further banks are read
+DIM bank_again AS ARRAY = []      ' when a bank that was not there is looked for again
+DIM making AS BOOLEAN = FALSE     ' samples of a bank that is not there are computed
 DIM early AS MAP = {}             ' song files read at the start
 DIM curve AS ARRAY = []           ' the level each byte of the bank stands for
 DIM find_file = NONE
@@ -69,6 +73,7 @@ EXPORT SUB SETUP(finder)
     TRY
         book = JSON.PARSE(TXTREADER$(find_file("data_sounds.json")))
         IF FILE.EXISTS(find_file(book{"bank_file"})) THEN bank = JSON.PARSE(BINREADER$(find_file(book{"bank_file"})))
+        ListBanks
         curve = (IOTA(256, 0) - 127.5) / 127.5
         curve = SGN(curve) * (EXP(ABS(curve) * LOG(256)) - 1) / 255
         SOUND.INIT
@@ -119,6 +124,9 @@ ENDSUB
 SUB PrepareSound(id$)
     DIM k AS INTEGER = 0
     IF NOT MAP.EXISTS(book{"sounds"}, id$) THEN EXITSUB
+    IF MAP.EXISTS(bank_of, id$) ANDALSO NOT making THEN
+        IF NOT banks_in[bank_of{id$}] THEN EXITSUB
+    ENDIF
     DIM info AS MAP = book{"sounds"}{id$}
     FOR k = 0 TO info{"variants"} - 1
         AskSample(SampleKey$(id$, info, k), info, k, FALSE)
@@ -153,7 +161,7 @@ FUNC Colored(id$, info AS MAP) AS BOOLEAN
 ENDFUNC
 
 SUB AskSample(key$, info AS MAP, k AS INTEGER, first AS BOOLEAN)
-    IF MAP.EXISTS(samples, key$) THEN EXITSUB
+    IF MAP.EXISTS(samples, key$) ORELSE NOT BankReady(key$) THEN EXITSUB
     AddJob(key$, {"do": "sample", "key": key$, "info": info, "variant": k, "scale": Mood$(), "rate": info{"rate"} ?? mixing{"rate"}, "stage": 0}, first)
 ENDSUB
 
@@ -202,6 +210,56 @@ ENDSUB
 
 ' ---- samples from the bank ----
 
+' Which sounds, loops and speakers lie in a further bank.
+SUB ListBanks()
+    DIM k AS INTEGER = 0
+    DIM id$ AS STRING = ""
+    DIM more AS ARRAY = book{"more_banks"} ?? []
+    FOR k = 0 TO LEN(more) - 1
+        PUSH(banks_in, FALSE)
+        PUSH(bank_again, 0)
+        FOR EACH id$ IN more[k]{"sounds"}
+            bank_of{id$} = k
+        NEXT id$
+        FOR EACH id$ IN more[k]{"ambients"}
+            bank_of{"place " + id$} = k
+        NEXT id$
+        FOR EACH id$ IN more[k]{"voices"}
+            bank_of{"voice " + id$} = k
+        NEXT id$
+    NEXT k
+ENDSUB
+
+' What a sample belongs to: "hug" for "hug Minor 0", "voice owl" for "voice owl a".
+FUNC OwnerOf$(key$) AS STRING
+    DIM w AS ARRAY = SPLIT(key$, " ")
+    IF w[0] = "voice" ORELSE w[0] = "place" THEN RETURN w[0] + " " + w[1]
+    RETURN w[0]
+ENDFUNC
+
+' TRUE when the bank of a sample is read. The first question reads it; a file
+' that is not there or not complete yet is looked for again some seconds later.
+FUNC BankReady(key$) AS BOOLEAN
+    DIM owner$ AS STRING = OwnerOf$(key$)
+    IF making ORELSE NOT MAP.EXISTS(bank_of, owner$) THEN RETURN TRUE
+    DIM k AS INTEGER = bank_of{owner$}
+    IF banks_in[k] THEN RETURN TRUE
+    IF TICK() < bank_again[k] THEN RETURN FALSE
+    bank_again[k] = TICK() + mixing{"bank_again"} * 1000
+    TRY
+        DIM path$ AS STRING = find_file(book{"more_banks"}[k]{"file"})
+        IF FILE.EXISTS(path$) THEN
+            DIM more AS MAP = JSON.PARSE(BINREADER$(path$))
+            MAP.MERGE(bank, more)
+            banks_in[k] = TRUE
+        ENDIF
+    CATCH
+        banks_in[k] = FALSE
+    ENDTRY
+    IF banks_in[k] THEN PrepareSounds
+    RETURN banks_in[k]
+ENDFUNC
+
 ' What a description comes to: a sample of the bank is only good for the words it
 ' was made from.
 FUNC Mark$(info AS MAP) AS STRING
@@ -215,7 +273,8 @@ ENDFUNC
 
 ' Unpacks at once, for a sound that is wanted now.
 SUB UnpackNow(key$, info AS MAP)
-    IF MAP.EXISTS(samples, key$) ORELSE NOT Banked(key$, info) THEN EXITSUB
+    IF MAP.EXISTS(samples, key$) THEN EXITSUB
+    IF NOT BankReady(key$) ORELSE NOT Banked(key$, info) THEN EXITSUB
     DIM bytes$ AS STRING = CODEC.BASE64_DECODE$(bank{key$}[2])
     samples{key$} = {"wave": curve[UNPACK(STR$(LEN(bytes$)) + "B", bytes$)], "seconds": LEN(bytes$) / bank{key$}[1], "rate": bank{key$}[1]}
 ENDSUB
@@ -453,6 +512,9 @@ ENDFUNC
 FUNC PieceStep(job AS MAP) AS BOOLEAN
     DIM k AS INTEGER = 0
     IF NOT MAP.EXISTS(job, "data") THEN
+        ' A file that is not there may still come with a later pack: the piece
+        ' is asked for again when it is next wanted.
+        IF NOT MAP.EXISTS(early, job{"file"}) ANDALSO NOT FILE.EXISTS(find_file(REPLACE$(book{"song_file"}, "%", job{"file"}))) THEN RETURN TRUE
         TRY
             job{"data"} = early{job{"file"}} ?? SongFile(job{"file"})
         CATCH
@@ -972,6 +1034,7 @@ SUB PlayOrWait(key$, info AS MAP, k AS INTEGER, pan AS DOUBLE, level AS DOUBLE, 
         PlaySample(key$, info, pan, level, semitones)
     ELSE
         AskSample(key$, info, k, TRUE)
+        IF NOT BankReady(key$) THEN EXITSUB
         PUSH(late_ones, [TICK() + mixing{"patience"} * 1000, key$, info, pan, level, semitones])
     ENDIF
 ENDSUB
@@ -1180,10 +1243,16 @@ EXPORT SUB UPDATE()
     Work(mixing{"budget_ms"})
 ENDSUB
 
-' Asks for every sample there is, for the program that makes the bank.
+' Asks for every sample there is, for the program that makes the banks: from the
+' banks that are there, all others computed.
 EXPORT SUB WANTALL()
     DIM id$ AS STRING = ""
     DIM vowel$ AS STRING = ""
+    DIM there AS BOOLEAN = FALSE
+    FOR EACH id$ IN MAP.KEYS(bank_of)
+        there = BankReady(id$ + " 0")
+    NEXT id$
+    making = TRUE
     FOR EACH id$ IN ["Major", "Minor"]
         song_scale$ = id$
         PrepareSounds
@@ -1203,11 +1272,18 @@ ENDSUB
 EXPORT FUNC STATE() AS MAP
     DIM now$ AS STRING = ""
     IF LEN(jobs) > 0 THEN now$ = jobs[0]{"name"}
-    RETURN {"ready": ready, "now": now$, "song": playing$, "wanted": wanted$, "short": short_ends >= 0, "jobs": LEN(jobs), "samples": MAP.KEYS(samples), "holds": holds}
+    RETURN {"ready": ready, "banks": banks_in, "now": now$, "song": playing$, "wanted": wanted$, "short": short_ends >= 0, "jobs": LEN(jobs), "samples": MAP.KEYS(samples), "holds": holds}
 ENDFUNC
 
 EXPORT FUNC SAMPLEOF(key$) AS MAP
     RETURN samples{key$}
+ENDFUNC
+
+' The file a sample lies in.
+EXPORT FUNC BANKOF$(key$) AS STRING
+    DIM owner$ AS STRING = OwnerOf$(key$)
+    IF MAP.EXISTS(bank_of, owner$) THEN RETURN book{"more_banks"}[bank_of{owner$}]{"file"}
+    RETURN book{"bank_file"}
 ENDFUNC
 
 ' What a track of a prepared song sends for a start on a cycle.
