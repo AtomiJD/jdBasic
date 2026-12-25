@@ -1,0 +1,128 @@
+' Sorts the files of Three Bunnies into packs by chapter and writes the list
+' the page builder reads: wasm/programs/bunnies/packs.json, {pack: [file, ...]}.
+'   jdBasic tools/bunnies/gen_packs.jdb            writes the list
+'   jdBasic tools/bunnies/gen_packs.jdb --check    fails when the list is old
+' data_game.json names for a chapter its "maps", the flag its foes come with
+' ("flag") and further "files" (a name, or a beginning with * at its end). A
+' file goes into the pack of the first chapter that needs it; what no chapter
+' with a pack needs first stays in the pack of the folder.
+OPTION "EXPLICIT"
+DIM folder$ AS STRING = "wasm/programs/bunnies/"
+DIM game = JSON.PARSE(TXTREADER$(folder$ + "data_game.json"))
+DIM world = JSON.PARSE(TXTREADER$(folder$ + "data_world.json"))
+DIM foes = JSON.PARSE(TXTREADER$(folder$ + "data_foes.json"))
+DIM battle = JSON.PARSE(TXTREADER$(folder$ + "data_battle.json"))
+DIM all_files = SORT(FILTER(LAMBDA n$ -> INDEXOF([".jdb", ".json", ".png"], PATH.EXT$(n$)) >= 0, FILE.LIST(folder$ + "*")))
+
+' Every file whose name is the word, or begins with it and an underscore.
+FUNC Sheets(word$)
+    RETURN FILTER(LAMBDA USE(word$) n$ -> STARTSWITH(n$, word$ + ".") ORELSE STARTSWITH(n$, word$ + "_"), all_files)
+ENDFUNC
+
+FUNC SongFiles(name$)
+    IF name$ = "" THEN RETURN []
+    RETURN ["song_" + SPLIT(name$, ":")[0] + ".json"]
+ENDFUNC
+
+' What a map needs: itself, its tile set, its songs and the figures on it.
+FUNC MapNeeds(name$)
+    DIM out = [name$ + ".json"]
+    DIM o = NONE
+    DIM kind$ = ""
+    DIM look = NONE
+    IF NOT FILE.EXISTS(folder$ + name$ + ".json") THEN RETURN []
+    DIM m = JSON.PARSE(TXTREADER$(folder$ + name$ + ".json"))
+    DIM here = world{"maps"}{name$} ?? {}
+    out = APPEND(out, Sheets(REPLACE$(m{"tileset"}, ".png", "")))
+    out = APPEND(out, SongFiles(here{"song"} ?? ""))
+    out = APPEND(out, SongFiles(here{"song_night"} ?? ""))
+    FOR EACH o IN m{"objects"} ?? []
+        DIM id$ = (o{"props"} ?? {}){"id"} ?? o{"name"}
+        FOR EACH kind$ IN ["npc", "face", "animal", "prop", "foe"]
+            out = APPEND(out, Sheets(kind$ + "_" + id$))
+        NEXT kind$
+        FOR EACH look IN (world{"looks"} ?? {}){id$} ?? []
+            out = APPEND(out, Sheets("npc_" + look[1]))
+        NEXT look
+    NEXT o
+    RETURN out
+ENDFUNC
+
+FUNC ChapterNeeds(ch)
+    DIM out = []
+    DIM name$ = ""
+    DIM id$ = ""
+    DIM maps = ch{"maps"} ?? []
+    FOR EACH name$ IN ch{"maps"} ?? []
+        maps = APPEND(maps, [(world{"maps"}{name$} ?? {}){"fight"} ?? name$])
+    NEXT name$
+    FOR EACH id$ IN MAP.KEYS(foes)
+        IF MAP.EXISTS(ch, "flag") ANDALSO (foes{id$}{"from"} ?? "") = ch{"flag"} THEN
+            out = APPEND(out, Sheets("foe_" + id$))
+            DIM boss = battle{"bosses"}{id$} ?? {}
+            DIM ph$ = ""
+            DIM part = NONE
+            out = APPEND(out, SongFiles(boss{"song"} ?? ""))
+            IF MAP.EXISTS(boss, "stage") THEN maps = APPEND(maps, [boss{"stage"}])
+            FOR EACH ph$ IN MAP.KEYS(boss{"phases"} ?? {})
+                out = APPEND(out, SongFiles(boss{"phases"}{ph$}{"song"} ?? ""))
+            NEXT ph$
+            FOR EACH part IN boss{"parts"} ?? []
+                IF LEN(part) > 3 ANDALSO MAP.EXISTS(part[3], "sheet") THEN out = APPEND(out, Sheets(part[3]{"sheet"}))
+            NEXT part
+        ENDIF
+    NEXT id$
+    FOR EACH name$ IN UNIQUE(maps)
+        out = APPEND(out, MapNeeds(name$))
+    NEXT name$
+    FOR EACH name$ IN ch{"files"} ?? []
+        IF RIGHT$(name$, 1) = "*" THEN
+            out = APPEND(out, FILTER(LAMBDA USE(name$) n$ -> STARTSWITH(n$, LEFT$(name$, LEN(name$) - 1)), all_files))
+        ELSE
+            out = APPEND(out, [name$])
+        ENDIF
+    NEXT name$
+    RETURN UNIQUE(out)
+ENDFUNC
+
+DIM id$ AS STRING = ""
+DIM first = []
+DIM by_pack = {}
+FOR EACH id$ IN MAP.KEYS(game{"chapters"})
+    IF NOT MAP.EXISTS(game{"chapters"}{id$}, "pack") THEN first = APPEND(first, ChapterNeeds(game{"chapters"}{id$}))
+NEXT id$
+DIM names = SORT(SELECT(LAMBDA c -> c{"pack"}, FILTER(LAMBDA c -> MAP.EXISTS(c, "pack"), MAP.VALUES(game{"chapters"}))))
+DIM pack$ AS STRING = ""
+DIM lists = {}
+FOR EACH pack$ IN names
+    FOR EACH id$ IN MAP.KEYS(game{"chapters"})
+        IF (game{"chapters"}{id$}{"pack"} ?? "") = pack$ THEN
+            DIM needs = ChapterNeeds(game{"chapters"}{id$})
+            lists{pack$} = SORT(FILTER(LAMBDA USE(first) n$ -> INDEXOF(first, n$) < 0, FILTER(LAMBDA USE(all_files) n$ -> INDEXOF(all_files, n$) >= 0, needs)))
+            first = APPEND(first, needs)
+        ENDIF
+    NEXT id$
+NEXT pack$
+
+DIM q$ AS STRING = CHR$(34)
+DIM rows = SELECT(LAMBDA USE(lists, q$) p$ -> q$ + p$ + q$ + ":" + JSON.STRINGIFY$(lists{p$}), names)
+DIM text$ AS STRING = "{" + JOIN(rows, "," + CHR$(10)) + "}" + CHR$(10)
+DIM in_packs = 0
+FOR EACH pack$ IN names
+    DIM bytes = SUM(SELECT(LAMBDA USE(folder$) n$ -> FILE.SIZE(folder$ + n$), lists{pack$}))
+    PRINT pack$; ": "; LEN(lists{pack$}); " files, "; ROUND(bytes / 1048576, 2); " MB before packing"
+    in_packs = in_packs + LEN(lists{pack$})
+NEXT pack$
+PRINT "the pack of the folder keeps "; LEN(all_files) - in_packs; " files"
+IF LEN(OS.ARGS()) > 1 ANDALSO OS.ARGS()[1] = "--check" THEN
+    DIM old$ AS STRING = ""
+    IF FILE.EXISTS(folder$ + "packs.json") THEN old$ = TXTREADER$(folder$ + "packs.json")
+    IF REPLACE$(old$, CHR$(13), "") <> text$ THEN
+        PRINT "FAIL packs.json is old: run tools/bunnies/gen_packs.jdb"
+        END 1
+    ENDIF
+    PRINT "packs.json is up to date"
+    END
+ENDIF
+TXTWRITER folder$ + "packs.json", text$
+PRINT "written "; folder$; "packs.json"

@@ -436,7 +436,7 @@
 "quest.bay.warehouse":"Seht euch Tonis Lagerhaus von der Seeseite an.",
 "quest.bay.kraki":"Befreit Kraki aus dem Käfig am Fischmarkt.",
 "quest.bay.ship":"Sucht Toni auf dem grauen Schiff im äußeren Hafen.",
-"quest.bay.den":"Steigt bei Ebbe unter den Bug des grauen Schiffs.",
+"quest.bay.den":"Geht bei Ebbe über den Hafenboden unter den Bug des grauen Schiffs.",
 "quest.bay.tile":"Bringt die Kachel in Sicherheit.",
 "quest.beer":"Eiskalt oder ein Irrtum",
 "quest.beer.form":"Möhrchen stellt beim Hafenamt einen Antrag auf Eis.",
@@ -617,7 +617,7 @@
 "bow.1":"Ein Schiff ohne Farbe, ohne Segel, ohne Namen. Nur Rippen und Planken. Vorn im Bug ist eine Vertiefung, kachelgroß.",
 "bow.2":"Das arme Ding. Keiner hat es je fertig gebaut. Kein Schiff sollte ohne Namen sein.",
 "bow.3":"Die Kachel saß hier. Frische Kratzer. Und unten, unter dem Rumpf, klappert etwas. Mit Scheren.",
-"bow.4":"Durch die Luke geht es hinunter auf den Hafenboden. Aber nur bei Ebbe.",
+"bow.4":"Es kommt von unter dem Bug, vom Hafenboden. Dorthin kommt man nur bei Ebbe, zu Fuß vom Kai aus.",
 "bow.5":"Die Vertiefung im Bug ist leer. Das Schiff knarrt, als hätte es eine Frage.",
 "den.1":"Der Sand hebt sich. Zwei Scheren, groß wie Ruderboote. Obendrauf sitzt Toni und hält die Kachel an die Brust gedrückt.",
 "den.2":"Meine Krabbe! Gefunden! Und die gibt nichts wieder her, genau wie ich!",
@@ -757,4 +757,6 @@
 "search.bay_new_nets":"Nagelneue Netze, nie benutzt. Im Knoten steckt ein Geldbeutel. Laut Zettel: *Gefunden. Besitzer suchte noch.*",
 "search.bay_bunk":"Die Koje des Leuchtturmwärters. Unter dem Kissen liegt ein Brot, für Nächte mit langem Blinken.",
 "search.bay_telescope":"Ein Fernrohr, auf die Sandbank gerichtet. Auf die Stelle, wo die Flaschen liegen bleiben.",
-"search.bay_pots":"Leere Farbtöpfe im Bauch des grauen Schiffs. Jemand wollte es einmal blau haben."}
+"search.bay_pots":"Leere Farbtöpfe im Bauch des grauen Schiffs. Jemand wollte es einmal blau haben.",
+"chapter.loading":"Das nächste Kapitel wird geladen",
+"chapter.loading_slow":"Das dauert lange. Besteht die Verbindung noch?"}

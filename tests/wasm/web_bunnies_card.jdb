@@ -106,6 +106,9 @@ TRY
     Check("the next try starts the game", Playing())
     SLEEP 5000
     Check("it is still running", CDP.JS(page, "ide.running"))
+    Check("the later chapters follow while it runs", CDP.WAIT_JS(page, "['.complete_bunnies2','.complete_bunnies3','map_wood.json','map_bay.json'].every(n=>{try{ide.fs.stat('/bunnies/'+n);return true}catch(e){return false}})", 40000))
+    Check("each pack was asked for once", CDP.JS(page, "['bunnies2','bunnies3'].every(p=>performance.getEntriesByType('resource').filter(e=>e.name.includes('packs/'+p+'.pack')).length===1)"))
+    Check("and it runs on", CDP.JS(page, "ide.running"))
     Shot("card_title")
     IF LEN(cli) > 3 THEN TakePicture(cli[3])
     CDP.KEY(page, "Enter")
@@ -126,6 +129,7 @@ TRY
     CDP.JS(page, "ide.setProgram(ide.fs.readFile('/tools/sprite.jdb',{encoding:'utf8'}),'/tools/sprite.jdb'), layout.run(), 1")
     Check("an editor starts", Playing())
     Check("the files of the game come meanwhile", CDP.WAIT_JS(page, "['hero_hasi_walk.png','map_vale.json','song_title.json'].every(n=>{try{return ide.fs.stat('/bunnies/'+n).size>100}catch(e){return false}})", 20000))
+    Check("those of the later chapters too", CDP.WAIT_JS(page, "['map_wood.json','song_bay.json','npc_kraki.png'].every(n=>{try{return ide.fs.stat('/bunnies/'+n).size>100}catch(e){return false}})", 40000))
     Check("and the editor runs on", CDP.JS(page, "ide.running"))
     Check("the terminal shows no error", INSTR(LCASE$(Terminal$()), "error") < 0)
 

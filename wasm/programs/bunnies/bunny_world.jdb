@@ -2138,8 +2138,11 @@ ENDSUB
 SUB HearPlaces()
     DIM one = NONE
     DIM loud = {}
+    ' A sound of the map: [name, loudness, time of day, condition].
     FOR EACH one IN here{"ambient"} ?? []
-        loud{one[0]} = [IIF(TimeFits(IIF(one[2] = "day", "day", one[2])), one[1], 0), 0.5]
+        DIM heard = TimeFits(IIF(one[2] = "day", "day", one[2]))
+        IF LEN(one) > 3 THEN heard = heard ANDALSO BUNNY_RULES.HOLDS(one[3])
+        loud{one[0]} = [IIF(heard, one[1], 0), 0.5]
     NEXT one
     FOR EACH one IN spot_info{"ambient"} ?? []
         loud{one[0]} = [one[1], 0.5]

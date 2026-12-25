@@ -20,6 +20,12 @@ rely on. A change here goes through the main session.
 | music | `tools/bunnies/gen_songs*.jdb`, `song_*`, `bunny_sound.jdb` |
 | main | everything else, this file included |
 
+A chapter after the first comes as a pack of its own. `data_game.json` names
+for it `pack`, `maps`, `flag` and `files`; `tools/bunnies/gen_packs.jdb` writes
+`packs.json` from that. Run it after adding a file. Chapter 1 must run with the
+files that are in no later pack: `test_story.jdb <folder> - vale <game folder>`
+plays it in such a folder.
+
 `tools/bunnies/colors.jdb` is shared and read-only for the lanes.
 
 ## Look

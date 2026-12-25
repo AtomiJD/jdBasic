@@ -1,9 +1,10 @@
 ' Plays Three Bunnies from the title to the end of chapter 2 without a player,
 ' and chapter 3 from the state in which chapter 2 ends.
 ' It goes only where a way on foot leads, so it checks the maps too.
-'   jdBasic tools/bunnies/test_story.jdb [folder with own files] [folder for pictures | -] [vale | wood | bay | baysave]
+'   jdBasic tools/bunnies/test_story.jdb [folder with own files] [folder for pictures | -] [vale | wood | bay | baysave] [folder of the game]
 ' The last word plays only one chapter, so both can run at the same time, each
-' with a folder of its own.
+' with a folder of its own. A fifth word names another folder of the game: one
+' that holds only the first pack shows that chapter 1 needs no later file.
 OPTION "EXPLICIT"
 IMPORT BUNNY_CORE
 IMPORT BUNNY_RULES
@@ -23,6 +24,8 @@ IF LEN(args) > 1 THEN own$ = args[1]
 IF LEN(args) > 2 THEN shots$ = IIF(args[2] = "-", "", args[2])
 DIM only$ AS STRING = ""
 IF LEN(args) > 3 THEN only$ = args[3]
+DIM game$ AS STRING = "wasm/programs/bunnies/"
+IF LEN(args) > 4 THEN game$ = args[4]
 
 SUB Check(what$, ok)
     IF ok THEN
@@ -512,7 +515,7 @@ BUNNY_PLAY.AUTO = TRUE
 BUNNY_PLAY.AUTO_PICKS = ["office.help", "hasi.kind", "miller.law", "field.lure", "baker.yes", "scare.play", "buy:flour", "buy:honey", "buy:lantern", "flunker.follow", "flunker.check", "flunker.thank", "gl.ask", "unke.laugh", "unke.pot", "lamp.cover", "word.flap", "exam.a2", "exam.b3", "exam.c1", "shell.sleeve", "name.a", "gerda.bye", "heinz.bye"]
 RANDOMSEED(11)
 TRY
-BUNNY_GAME.PREPARE("wasm/programs/bunnies/", own$, "test")
+BUNNY_GAME.PREPARE(game$, own$, "test")
 BUNNY_MENU.SETTINGS{"language"} = "en"
 BUNNY_MENU.USESETTINGS()
 BUNNY_GAME.SHOWTITLE()

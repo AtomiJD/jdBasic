@@ -7,5 +7,5 @@
 "timing":{"ms":620,"window":95},"cut":{"from_mp":8,"ms":950},
 "onlookers":{"map_fight_wood":[["dormouse",300,176],["snail",338,168],["bat",262,140],["moth",380,150]],"map_fight_vale":[["frog",300,176],["bird",338,168],["chick",262,172],["butterfly",380,150]]},
 "zoom":1.28,"stop_ms":70,"slow_last":420,
-"text_ms":780,"songs":{"normal":"battle","map_fight_wood":"wood_fight"},"colors":{"blow":"FFFFFF","crit":"F6CF5A","heal":"9BE07A","mp":"8FC4FF","poison":"C79BEA"},
+"text_ms":780,"songs":{"normal":"battle","map_fight_wood":"wood_fight","map_fight_bay":"bay_fight"},"colors":{"blow":"FFFFFF","crit":"F6CF5A","heal":"9BE07A","mp":"8FC4FF","poison":"C79BEA"},
 "light":{"heal":"green","spark":"warm","stars":"pink","guard":"cool","level":"warm"}}

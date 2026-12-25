@@ -121,11 +121,11 @@
  {"do":["tell cage.1"]}],
 "britta":[
  {"when":"!flag.met_britta","do":["say britta neutral britta.1","say vally happy britta.2","say britta neutral britta.3","say moehrchen thinking britta.4","say britta happy britta.5","flag met_britta","flag bell_free"]},
- {"when":"quest.beer=active & !flag.beer_form","do":["say moehrchen neutral beer.f1","say britta happy beer.f2","sound stamp","flag beer_form","say britta happy beer.f3"]},
+ {"when":"quest.beer=active & !flag.beer_form","do":["say moehrchen neutral beer.f1","say britta happy beer.f2","sound stamp_paper","flag beer_form","say britta happy beer.f3"]},
  {"when":"flag.bay_saved","do":["say britta happy britta.saved"]},
  {"when":"!flag.rang_bell","do":["say britta neutral britta.6"]},
  {"when":"!flag.exam_passed","do":["scene exam"]},
- {"when":"flag.buoys>=3 & !flag.licence","do":["say britta happy britta.lic1","jingle j_find","give licence 1","flag licence","say vally happy britta.lic2","say britta neutral britta.lic3","fib britta britta.lic4"]},
+ {"when":"flag.buoys>=3 & !flag.licence","do":["say britta happy britta.lic1","jingle j_licence","give licence 1","flag licence","say vally happy britta.lic2","say britta neutral britta.lic3","fib britta britta.lic4"]},
  {"when":"!flag.licence","do":["say britta neutral britta.buoys"]},
  {"do":["say britta neutral britta.idle"]}],
 "exam_board":[

@@ -436,7 +436,7 @@
 "quest.bay.warehouse":"Take a look at Toni's warehouse from the sea side.",
 "quest.bay.kraki":"Free Kraki from the cage at the fish market.",
 "quest.bay.ship":"Look for Toni on the grey ship in the outer harbour.",
-"quest.bay.den":"At low water, climb down under the bow of the grey ship.",
+"quest.bay.den":"At low water, walk across the harbour floor to under the bow of the grey ship.",
 "quest.bay.tile":"Bring the tile to safety.",
 "quest.beer":"Ice-Cold or a Mistake",
 "quest.beer.form":"Möhrchen files an application for ice at the harbour office.",
@@ -617,7 +617,7 @@
 "bow.1":"A ship without paint, without sails, without a name. Just ribs and planks. In the bow is a recess the size of a tile.",
 "bow.2":"The poor thing. Nobody ever finished it. No ship should be without a name.",
 "bow.3":"The tile sat here. Fresh scratches. And below, under the hull, something is clattering. With claws.",
-"bow.4":"The hatch leads down to the harbour floor. But only at low water.",
+"bow.4":"It comes from under the bow, from the harbour floor. One gets there only at low water, on foot from the quay.",
 "bow.5":"The recess in the bow is empty. The ship creaks as if it had a question.",
 "den.1":"The sand lifts. Two claws, each as big as a rowing boat. On top sits Toni, pressing the tile to his chest.",
 "den.2":"My crab! Found! And it gives nothing back, just like me!",
@@ -757,4 +757,6 @@
 "search.bay_new_nets":"Brand-new nets, never used. A purse is caught in a knot. The tag says: *Found. Owner was still looking.*",
 "search.bay_bunk":"The lighthouse keeper's bunk. Under the pillow lies a loaf, for nights of long flashing.",
 "search.bay_telescope":"A telescope, trained on the sand bank. On the spot where the bottles come to rest.",
-"search.bay_pots":"Empty paint pots in the belly of the grey ship. Somebody once wanted it blue."}
+"search.bay_pots":"Empty paint pots in the belly of the grey ship. Somebody once wanted it blue.",
+"chapter.loading":"The next chapter is loading",
+"chapter.loading_slow":"This is taking long. Is the connection still there?"}
