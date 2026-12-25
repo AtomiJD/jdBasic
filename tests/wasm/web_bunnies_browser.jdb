@@ -1,9 +1,10 @@
 ' Plays the bunny game in a browser without a window and without sound: title,
 ' a new game, a walk, a room, a saved game, and own files from the editors that
 ' take the place of the game's files. It also measures the work of a frame.
-'   jdBasic tests/wasm/web_bunnies_browser.jdb [address] [folder for pictures | -] [wood | bay]
+'   jdBasic tests/wasm/web_bunnies_browser.jdb [address] [folder for pictures | -] [wood | bay | vault]
 ' "wood" goes to chapter 2 instead: a walk in the wood, the kitchen and the
-' battle with the owl.
+' battle with the owl. "bay" measures Shell Bay, "vault" the lamp hall of chapter 4
+' in the dark and lit.
 ' The game is taken from wasm/programs, not from the build. Start
 ' tools/web_serve.jdb first. Run from the repository root with JDBASIC_PATH
 ' naming lib.
@@ -17,6 +18,7 @@ IF LEN(cli) > 1 THEN base$ = cli[1]
 IF LEN(cli) > 2 THEN shots$ = IIF(cli[2] = "-", "", cli[2])
 DIM wood_only AS BOOLEAN = LEN(cli) > 3 ANDALSO cli[3] = "wood"
 DIM bay_only AS BOOLEAN = LEN(cli) > 3 ANDALSO cli[3] = "bay"
+DIM vault_only AS BOOLEAN = LEN(cli) > 3 ANDALSO cli[3] = "vault"
 DIM failed AS INTEGER = 0
 DIM total AS INTEGER = 0
 DIM page AS MAP
@@ -241,6 +243,26 @@ SUB GoToBay()
     Check("it runs on", Running())
 ENDSUB
 
+' The sample of the lamp hall in the dark, with one more lamp lit, and lit.
+SUB GoToVault()
+    DIM scenes AS ARRAY = [["lamp hall in the dark", "['fade in']", "v1_dark"], ["lamp hall with a third lamp", "['flag lamp3','fade in']", "v2_lamp"], ["lamp hall lit", "['flag vault_saved','fade in']", "v3_lit"]]
+    DIM k AS INTEGER = 0
+    FOR k = 0 TO 2
+        IF k > 0 THEN
+            CDP.NAVIGATE(page, base$ + "?fs=1&again=" + STR$(k))
+            Check("the page is ready again", CDP.WAIT_JS(page, "typeof ide!=='undefined' && !!ide.fs && !!ide.term", 30000))
+            SLEEP 1500
+            CopyGame
+        ENDIF
+        BeginIn("map_vault_sample", scenes[k][1])
+        Check("the lamp hall opens", Where(){"map"} = "map_vault_sample")
+        SLEEP 3000
+        Cost(scenes[k][0])
+        Shot(scenes[k][2])
+        Check("it still runs", Running())
+    NEXT k
+ENDSUB
+
 page = OpenMuted()
 CDP.NAVIGATE(page, base$ + "?fs=1")
 TRY
@@ -253,6 +275,10 @@ TRY
     ENDIF
     IF bay_only THEN
         GoToBay
+        THROW "all of the wood is done"
+    ENDIF
+    IF vault_only THEN
+        GoToVault
         THROW "all of the wood is done"
     ENDIF
     Check("the game starts", StartGame())
@@ -334,7 +360,7 @@ TRY
     Shot("9_won")
     Check("the game goes on after the fight", TalkOut())
 CATCH
-    IF NOT (wood_only ORELSE bay_only) ORELSE INSTR(ERRMSG$, "all of the wood is done") < 0 THEN
+    IF NOT (wood_only ORELSE bay_only ORELSE vault_only) ORELSE INSTR(ERRMSG$, "all of the wood is done") < 0 THEN
         PRINT "stopped: "; ERRMSG$; " at "; ERL
         failed = failed + 1
         PRINT Screen$()
