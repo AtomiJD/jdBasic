@@ -1000,32 +1000,32 @@ DIM title_at = 0
 ' ---- the pot ----
 
 ' Two things go in, one comes out. What has worked once stands in the list.
-EXPORT DIM POT_TITLE$ = "cook.title"
 EXPORT SUB OPENPOT()
     DIM st = {"at": 0, "inside": TRUE, "note": T$("cook.hello")}
     DIM chosen = []
     DIM k = 0
     DIM made$ = ""
     DIM made_ms = -9999
+    DIM place$ = IIF(BUNNY_RULES.POT$ = "", "", "." + BUNNY_RULES.POT$)
     IF BUNNY_PLAY.AUTO THEN EXITSUB
     DO WHILE NOT BUNNY_CORE.QUIT_ASKED
         BUNNY_PLAY.BEGINFRAME()
         BUNNY_CORE.GLASS(0, 0, 640, 360, [18, 14, 34], 110)
-        BUNNY_CORE.PANEL("window", 40, 40, 270, 280)
-        BUNNY_CORE.PANEL("window", 318, 40, 282, 280)
-        BUNNY_CORE.SAY(56, 54, T$(POT_TITLE$), Ink())
+        BUNNY_CORE.PANEL("window", 40, 24, 270, 316)
+        BUNNY_CORE.PANEL("window", 318, 24, 282, 316)
+        BUNNY_CORE.SAY(56, 38, T$("cook.title" + place$), Ink())
         ' A thing that lies in the pot is no longer in the bag.
         DIM ids = FILTER(LAMBDA USE(chosen) q$ -> BUNNY_RULES.AMOUNT(q$) > COUNT(chosen, q$), BUNNY_RULES.FORPOT())
         st{"at"} = CLAMP(st{"at"}, 0, MAX([0, LEN(ids) - 1]))
-        IF LEN(ids) > 0 THEN Grid(ids, st, 56, 76, 6, 4)
+        IF LEN(ids) > 0 THEN Grid(ids, st, 56, 60, 6, 4)
         FOR k = 0 TO 1
-            BUNNY_CORE.PANEL("slot", 96 + k * 60, 236, 34, 34)
-            IF k < LEN(chosen) THEN BUNNY_CORE.ICON("icon_items", chosen[k], 101 + k * 60, 241)
+            BUNNY_CORE.PANEL("slot", 96 + k * 60, 252, 34, 34)
+            IF k < LEN(chosen) THEN BUNNY_CORE.ICON("icon_items", chosen[k], 101 + k * 60, 257)
         NEXT k
-        BUNNY_CORE.SAY(138, 246, "+", Ink())
-        IF BUNNY_CORE.NOW_MS - made_ms < 2400 ANDALSO made$ <> "" THEN BUNNY_CORE.ICON("icon_items", made$, 226, 232 - MIN([8, (BUNNY_CORE.NOW_MS - made_ms) / 40]), 2)
-        IF LEN(ids) > 0 THEN BUNNY_CORE.SAY(56, 282, T$("item." + ids[st{"at"}]), Ink())
-        BUNNY_CORE.SAY(56, 298, st{"note"}, Pale())
+        BUNNY_CORE.SAY(138, 262, "+", Ink())
+        IF BUNNY_CORE.NOW_MS - made_ms < 2400 ANDALSO made$ <> "" THEN BUNNY_CORE.ICON("icon_items", made$, 226, 248 - MIN([8, (BUNNY_CORE.NOW_MS - made_ms) / 40]), 2)
+        IF LEN(ids) > 0 THEN BUNNY_CORE.SAY(56, 298, T$("item." + ids[st{"at"}]), Ink())
+        BUNNY_CORE.SAY(56, 314, st{"note"}, Pale())
         RecipeList
         IF BUNNY_CORE.HIT("ok") ANDALSO LEN(ids) > 0 THEN
             PUSH(chosen, ids[st{"at"}])
@@ -1046,7 +1046,7 @@ EXPORT SUB OPENPOT()
             made_ms = BUNNY_CORE.NOW_MS
             DIM failed = made$ = BUNNY_RULES.D{"rules"}{"cook_fail"}
             Sfx(IIF(failed, "miss", "cook_done"))
-            st{"note"} = IIF(failed, T$("cook.failed"), T$(IIF(known, "cook.made", "cook.new"), T$("item." + made$)))
+            st{"note"} = IIF(failed, T$("cook.failed" + place$), T$(IIF(known, "cook.made", "cook.new"), T$("item." + made$)))
             chosen = []
         ENDIF
         IF closing THEN EXITDO
@@ -1056,10 +1056,11 @@ ENDSUB
 SUB RecipeList()
     DIM id$ = ""
     DIM k = 0
-    DIM all_dishes = BUNNY_RULES.D{"rules"}{"recipes"}
-    BUNNY_CORE.SAY(334, 54, T$("cook.list"), Ink())
+    DIM all_dishes = BUNNY_RULES.RECIPES()
+    DIM pitch = MIN([28, INT(270 / MAX([1, MAP.SIZE(all_dishes)]))])
+    BUNNY_CORE.SAY(334, 38, T$("cook.list"), Ink())
     FOR EACH id$ IN MAP.KEYS(all_dishes)
-        DIM y = 76 + k * 28
+        DIM y = 58 + k * pitch
         k = k + 1
         IF MAP.EXISTS(BUNNY_RULES.S{"flags"}, "recipe_" + id$) THEN
             BUNNY_CORE.ICON("icon_items", all_dishes{id$}[0], 334, y)

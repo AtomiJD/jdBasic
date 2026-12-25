@@ -504,8 +504,9 @@ it is: the first part of `set_bay` has not changed.
 
 ## What the game needs to know
 
-- Boat only, `when=tide.high`: the ship, the back of the warehouse and the three
-  islands with their piers. The headland with the lighthouse is reached on foot at
+- Boat only, `when=tide.high`: the deck of the ship, the back of the warehouse and
+  the three islands with their piers. At low water the ship is entered on foot by
+  `door_ship_low`. The headland with the lighthouse is reached on foot at
   low water, so its door, pier and keeper have no `when`.
 - `in_warehouse` and `in_warehouse_back` are two ways into one room.
   `out_warehouse_back` and `out_ship` carry `when=tide.high`, `hatch` carries

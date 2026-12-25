@@ -68,8 +68,8 @@ ENDSUB
 
 ' "pot" is the kitchen; "pot forge" the same two-in, one-out at the anvil.
 EXPORT SUB HOOKPOT(words)
-    BUNNY_MENU.POT_TITLE$ = "cook.title"
-    IF LEN(words) > 0 THEN BUNNY_MENU.POT_TITLE$ = "cook.title." + words[0]
+    BUNNY_RULES.POT$ = ""
+    IF LEN(words) > 0 THEN BUNNY_RULES.POT$ = words[0]
     BUNNY_MENU.OPENPOT()
 ENDSUB
 

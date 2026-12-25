@@ -183,16 +183,31 @@ ENDSUB
 ' ---- cooking ----
 
 ' What can go into the pot, of what is in the bag.
+EXPORT DIM POT$ = ""
+
+' The recipes of the place in POT$, "" for the kitchen: what data_rules.json
+' names under recipe_place belongs to that place, all else to the kitchen.
+EXPORT FUNC RECIPES()
+    DIM out = {}
+    DIM id$ = ""
+    DIM places = D{"rules"}{"recipe_place"} ?? {}
+    FOR EACH id$ IN MAP.KEYS(D{"rules"}{"recipes"})
+        IF (places{id$} ?? "") = POT$ THEN out{id$} = D{"rules"}{"recipes"}{id$}
+    NEXT id$
+    RETURN out
+ENDFUNC
+
 EXPORT FUNC FORPOT()
-    DIM fits = UNIQUE(FLATTEN(MAP.VALUES(D{"rules"}{"recipes"})))
+    DIM fits = UNIQUE(FLATTEN(MAP.VALUES(RECIPES())))
     RETURN FILTER(LAMBDA USE(fits) q$ -> FIND_IN_ARRAY(fits, q$) >= 0, BAGLIST([]))
 ENDFUNC
 
 ' The dish of two things in any order, "" when there is none.
 EXPORT FUNC DISHOF$(one$, two$)
     DIM id$ = ""
-    FOR EACH id$ IN MAP.KEYS(D{"rules"}{"recipes"})
-        DIM r = D{"rules"}{"recipes"}{id$}
+    DIM here = RECIPES()
+    FOR EACH id$ IN MAP.KEYS(here)
+        DIM r = here{id$}
         IF (r[0] = one$ ANDALSO r[1] = two$) ORELSE (r[0] = two$ ANDALSO r[1] = one$) THEN RETURN id$
     NEXT id$
     RETURN ""

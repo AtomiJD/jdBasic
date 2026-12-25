@@ -74,9 +74,9 @@ Check("no tea for the healthy", BUNNY_RULES.USEFULNOW("antidote", {"hp": 1, "max
 Check("no carrot for who is down", BUNNY_RULES.USEFULNOW("carrot", {"hp": 0, "max": 5, "mp": 0, "maxmp": 0, "states": {}}), FALSE)
 Check("a good hand at the scales", BUNNY_RULES.HAGGLE("keeper", 0), 0.25)
 Check("once a day", BUNNY_RULES.HAGGLE("keeper", 1), 0.25)
-DIM day = BUNNY_RULES.S{"day"}
+DIM day_was = BUNNY_RULES.S{"day"}
 BUNNY_RULES.PASSTIME(1440)
-Check("a new day brings new goods", [BUNNY_RULES.S{"day"}, BUNNY_RULES.SHOP("keeper"){"stock"}{"iron_sword"}], [day + 1, 1])
+Check("a new day brings new goods", [BUNNY_RULES.S{"day"}, BUNNY_RULES.SHOP("keeper"){"stock"}{"iron_sword"}], [day_was + 1, 1])
 Check("a saved game is the same", BUNNY_RULES.COPIED(BUNNY_RULES.S), BUNNY_RULES.S)
 
 ' A plain player: heals when low, takes the first skill when there is magic.
@@ -165,6 +165,16 @@ Check("the things are used up", [BUNNY_RULES.AMOUNT("rum"), BUNNY_RULES.AMOUNT("
 Check("the recipe is known", BUNNY_RULES.HOLDS("flag.recipe_dish_5"), TRUE)
 Check("one of a kind is not two", BUNNY_RULES.COOK$("rum", "rum"), "")
 Check("what does not fit", BUNNY_RULES.COOK$("rum", "carrot"), "slime")
+BUNNY_RULES.GIVE("crab_shell", 1)
+BUNNY_RULES.GIVE("sea_glass", 1)
+Check("the kitchen forges nothing", BUNNY_RULES.DISHOF$("crab_shell", "sea_glass"), "")
+BUNNY_RULES.POT$ = "forge"
+Check("the anvil has its own recipes", SORT(MAP.KEYS(BUNNY_RULES.RECIPES())), ["coral_wand", "crab_vest", "net_vest", "pearl_ring", "shell_blade", "tide_stamp"])
+Check("what fits the anvil", BUNNY_RULES.FORPOT(), ["crab_shell", "sea_glass"])
+Check("the anvil cooks no dish", BUNNY_RULES.DISHOF$("honey", "rum"), "")
+Check("forged", BUNNY_RULES.COOK$("crab_shell", "sea_glass"), "shell_blade")
+BUNNY_RULES.POT$ = ""
+Check("the kitchen has the other recipes", MAP.SIZE(BUNNY_RULES.RECIPES()), 10)
 DIM eyes = BUNNY_RULES.NEWFIGHT([["blobb", 1]], "")
 DIM asleep_events = BUNNY_RULES.FOEACTION(eyes, 1, {"id": "bump", "kind": "hit", "power": 1, "after": "closed"}, 0, 1)
 Check("a move can leave a state", MAP.EXISTS(eyes{"units"}[1]{"states"}, "closed"), TRUE)
@@ -180,13 +190,13 @@ DIM bay = BUNNY_RULES.NEWFIGHT([["blobb", 1], ["blobb", 1]], "")
 Check("the squid comes along once she is freed", bay{"helpers"}, ["kraki"])
 DIM helps = []
 DIM bay_turn = NONE
-DIM e = NONE
+DIM ev = NONE
 DIM n_turns = 0
 DO
     bay_turn = BUNNY_RULES.NEXTTURN(bay)
     n_turns = n_turns + 1
-    FOR EACH e IN bay_turn[1]
-        IF e{"do"} = "helper" THEN PUSH(helps, [bay{"round"}, e{"act"}, e{"to"}])
+    FOR EACH ev IN bay_turn[1]
+        IF ev{"do"} = "helper" THEN PUSH(helps, [bay{"round"}, ev{"act"}, ev{"to"}])
     NEXT e
 LOOP UNTIL bay{"round"} >= 5 ORELSE n_turns > 60
 Check("she helps in every second round", SELECT(LAMBDA q -> q[0], helps), [2, 4])
@@ -200,8 +210,8 @@ n_turns = 0
 DO
     bay_turn = BUNNY_RULES.NEXTTURN(bay)
     n_turns = n_turns + 1
-    FOR EACH e IN bay_turn[1]
-        IF e{"do"} = "helper" THEN PUSH(helps, [e{"act"}, e{"to"}])
+    FOR EACH ev IN bay_turn[1]
+        IF ev{"do"} = "helper" THEN PUSH(helps, [ev{"act"}, ev{"to"}])
     NEXT e
 LOOP UNTIL bay{"round"} >= 2 ORELSE n_turns > 60
 Check("a heroine who is badly hurt is hugged first", helps, [["cuddle", 1]])
@@ -212,8 +222,8 @@ n_turns = 0
 DO
     bay_turn = BUNNY_RULES.NEXTTURN(bay)
     n_turns = n_turns + 1
-    FOR EACH e IN bay_turn[1]
-        IF e{"do"} = "helper" THEN PUSH(helps, e{"act"})
+    FOR EACH ev IN bay_turn[1]
+        IF ev{"do"} = "helper" THEN PUSH(helps, ev{"act"})
     NEXT e
 LOOP UNTIL bay{"round"} >= 2 ORELSE n_turns > 60
 Check("a boss is not held by a hug", helps, ["ink"])

@@ -494,7 +494,7 @@
 "fight.skip.held":"stuck",
 "fight.toni_on":"Toni climbs onto the crab: *Mine! All mine!*",
 "fight.flood":"The bell! The flood is coming back. Only Hasi still stands.",
-"cook.title.forge":"Heinz's Anvil",
+"cook.failed.forge":"It does not hold. What is left is goo.","cook.title.forge":"Heinz's Anvil",
 "boat.locked":"The boat is chained up. The sign says: *Exam first. Harbour Office.*",
 "tide.bell.locked":"The bell has no clapper. Somebody unscrewed it very tidily.",
 "tide.bell.first":"You screw the clapper on and ring. The sea hesitates. Then it goes. Without a single wave, like bath water.",
