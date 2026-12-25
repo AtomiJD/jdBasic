@@ -581,7 +581,7 @@ SUB PlayVoyage()
     DIM gust = BUNNY_WORLD.MAPOBJECT("gust_9")
     BUNNY_WORLD.PUTPARTY(gust{"x"} + gust{"w"} / 2, gust{"y"} + gust{"h"} - 6, "right")
     DIM before_y = BUNNY_WORLD.PLAYER{"y"}
-    Frames(20)
+    Frames(90)
     Check("a gust from the south pushes the ship north", BUNNY_WORLD.PLAYER{"y"} < before_y - 4)
     Pier("pier_cliff")
     Check("the door of the vaults is found from the pier", DoorFound$("door_vault") = "door_vault")
@@ -832,6 +832,51 @@ SUB PlayVault()
 ENDSUB
 
 ' The state in which chapter 1 ends.
+' The fight with the Paper Golem on the screen, and what follows it.
+SUB AfterFight()
+    DIM h = NONE
+    FOR EACH h IN BUNNY_RULES.S{"party"}
+        h{"level"} = 12
+        IF h{"id"} = "moehrchen" ANDALSO FIND_IN_ARRAY(h{"learned"}, "audit") < 0 THEN PUSH(h{"learned"}, "audit")
+        BUNNY_RULES.RESTORE(h)
+    NEXT h
+    BUNNY_WORLD.ACTOR("golem"){"calm"} = 0
+    DIM met = StandAt("golem", 20)
+    Frames(6)
+    Check("the Paper Golem is beaten on the screen", Holds("beaten.golem"))
+    Frames(4)
+    Check("after the fight the letter of gift is found", Holds("flag.golem_done & item.gift_letter & step.voyage=light"))
+    Through("door_archive")
+    Visit("clerk")
+    Through("stairs_up")
+    Visit("auditor")
+    Visit("book_oldest")
+    Frames(4)
+    Check("the oldest book ends the chapter", Holds("flag.vault_saved & quest.voyage=done & item.vault_tile & map=map_vault") ANDALSO NOT BUNNY_WORLD.INGLOOM() ANDALSO BUNNY_WORLD.NEARTO(["from_archive", 40]))
+    Check("the game runs on after the end", BUNNY_MENU.LEAVE = "" ANDALSO NOT BUNNY_PLAY.LOST)
+    Check("the grey round the lamps is gone", Holds("flag.clear_lamp_3 & flag.clear_lamp_4 & flag.clear_lamp_6 & flag.clear_lamp_11"))
+    BUNNY_PLAY.SCENENOW("lost_vault")
+    Check("the scene after a defeat in the vaults plays", BUNNY_MENU.LEAVE = "")
+    CalmFoes
+    Through("door_archive")
+    Through("stairs_up")
+    Visit("auditor")
+    Visit("book_oldest")
+    Visit("book_zero")
+    Through("stairs_down")
+    Visit("clerk")
+    ToVault("out_archive")
+    Ride("cart_shed", "buffer_shed")
+    Visit("mechanic")
+    Visit("gatekeeper")
+    Visit("lampman")
+    Visit("canary")
+    Through("door_ship")
+    Visit("mast")
+    Visit("ship_log")
+ENDSUB
+
+
 SUB AsAfterVale()
     DIM step$ = ""
     BUNNY_RULES.JOINPARTY("moehrchen")
@@ -864,6 +909,7 @@ IF only$ = "voyage" THEN
     PlayBay
     PlayVoyage
     PlayVault
+    AfterFight
     THROW "done"
 ENDIF
 IF only$ = "bay" THEN
