@@ -1,0 +1,20 @@
+' IMPORT helper of test_1891_reduce_return_integer.jdb: module FUNCs that
+' answer a reduction AS INTEGER and take one as an INTEGER parameter.
+OPTION "EXPLICIT"
+EXPORT MODULE TEST_1891_MOD
+
+EXPORT FUNC SumOf(x AS ARRAY) AS INTEGER
+    RETURN SUM(x)
+ENDFUNC
+
+EXPORT FUNC MaxOf(x AS ARRAY) AS INTEGER
+    RETURN MAX(x)
+ENDFUNC
+
+EXPORT FUNC Echo(n AS INTEGER) AS INTEGER
+    RETURN n
+ENDFUNC
+
+EXPORT FUNC EchoSum(x AS ARRAY) AS INTEGER
+    RETURN Echo(SUM(x))
+ENDFUNC

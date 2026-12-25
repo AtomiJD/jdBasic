@@ -298,6 +298,40 @@ static bool is_handle_returner(const std::string& fn_name) {
     return builtin_is(fn_name, BuiltinRet::Handle);
 }
 
+// SUM, MIN or MAX of one array: read for a slot of a whole-number kind it is
+// asked for the exact whole number.
+static bool is_whole_reducer_call(const Expr* e) {
+    if (!e || e->kind != ExprKind::CALL || e->args.size() != 1) return false;
+    std::string u = upper_name(e->func_name);
+    return u == "SUM" || u == "MIN" || u == "MAX";
+}
+static bool is_whole_var_type(VarType t) {
+    return t == VarType::INT64 || t == VarType::INT32 || t == VarType::INT16 || t == VarType::BYTE;
+}
+
+// The leaf hint for an argument of parameter pi that reads a whole number
+// exactly when asked (exact_read): a whole-number parameter asks for it, any
+// other argument keeps the hint it had.
+static int whole_arg_hint(const std::vector<VarType>& declared, const std::vector<int>& tags,
+                          size_t pi, bool exact_read, int otherwise) {
+    return exact_read && pi < declared.size() && pi < tags.size() && tags[pi] == JD_TAG_I64 &&
+           is_whole_var_type(declared[pi]) ? JD_TAG_I64 : otherwise;
+}
+// The same for a method of a TYPE: a method parameter is tagged I64 only when
+// it is declared as a whole-number kind.
+static int whole_method_arg_hint(const std::vector<int>& tags, size_t pi, bool exact_read, int otherwise) {
+    return exact_read && pi < tags.size() && tags[pi] == JD_TAG_I64 ? JD_TAG_I64 : otherwise;
+}
+
+bool LLVMCodegen::whole_leaf_read(const Expr* e) {
+    if (is_whole_reducer_call(e)) return true;
+    if (!e || e->kind != ExprKind::INDEX || !e->left || e->left->kind != ExprKind::VARIABLE ||
+        !e->right || e->right->kind == ExprKind::LITERAL_STRING)
+        return false;
+    VarInfo* av = lookup_var(e->left->str_val);
+    return av && av->tag == JD_TAG_ARR && !var_udt_type.count(e->left->str_val);
+}
+
 // `CHAN.RECV(...)` or `CHAN.TRY_RECV(...)`: the answer may be a channel marker.
 static bool is_channel_receive(const Expr* e) {
     return e && e->kind == ExprKind::CALL &&
@@ -10383,7 +10417,11 @@ void LLVMCodegen::codegen_return(const Stmt& stmt) {
             report_error(m_current_stmt_file, stmt.line,
                 std::string("NONE cannot be kept in a FUNC declared AS ") + nn_word + "; declare it AS VARIANT");
         {
-            ScopedLeafTag _lt(this, ret_ty == dyn_ret_ty() ? JD_TAG_RUNTIME : -1);
+            // A whole-number FUNC asks SUM, MIN and MAX for the exact answer.
+            bool whole_ret = !in_lambda && current_fn_stmt && !current_fn_stmt->declares_variant &&
+                current_fn_stmt->kind == StmtKind::FUNCTION &&
+                is_whole_var_type(current_fn_stmt->return_type) && is_whole_reducer_call(stmt.expr.get());
+            ScopedLeafTag _lt(this, ret_ty == dyn_ret_ty() ? JD_TAG_RUNTIME : whole_ret ? JD_TAG_I64 : -1);
             ScopedNoneRefused _nr(this, nn_word ? stmt.expr.get() : nullptr, nn_word);
             rv = codegen_expr(*stmt.expr);
         }
@@ -13209,7 +13247,12 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
                     std::vector<LLVMValueRef> args;
                     args.push_back(obj); // THIS as i8_ptr (param 0)
                     for (size_t i = 0; i < stmt.ctor_args().size(); i++) {
-                        TypedValue av = codegen_expr(*stmt.ctor_args()[i]);
+                        TypedValue av;
+                        {
+                            ScopedLeafTag _wl(this, whole_method_arg_hint(init_it->second.param_tags, i + 1,
+                                whole_leaf_read(stmt.ctor_args()[i].get()), m_want_leaf_tag));
+                            av = codegen_expr(*stmt.ctor_args()[i]);
+                        }
                         int want_tag = (i + 1 < init_it->second.param_tags.size())
                             ? init_it->second.param_tags[i + 1] : JD_TAG_F64;
                         if (want_tag == JD_TAG_RUNTIME) push_runtime_arg(av, args);
@@ -24491,7 +24534,12 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
                 args.push_back(obj_ptr); // THIS (param 0)
                 std::vector<TypedValue> vals;
                 for (size_t ai = 0; ai < expr.args.size(); ai++) {
-                    TypedValue av = codegen_expr(*expr.args[ai]);
+                    TypedValue av;
+                    {
+                        ScopedLeafTag _wl(this, whole_method_arg_hint(fi.param_tags, ai + 1,
+                                                               whole_leaf_read(expr.args[ai].get()), m_want_leaf_tag));
+                        av = codegen_expr(*expr.args[ai]);
+                    }
                     mark_handed(*expr.args[ai], av);
                     vals.push_back(av);
                     int expected = (ai + 1 < fi.param_tags.size()) ? fi.param_tags[ai + 1] : 1;
@@ -24584,7 +24632,12 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
                         args.push_back(obj_ptr); // THIS (param 0)
                         std::vector<TypedValue> vals;
                         for (size_t ai = 0; ai < expr.args.size(); ai++) {
-                            TypedValue av = codegen_expr(*expr.args[ai]);
+                            TypedValue av;
+                            {
+                                ScopedLeafTag _wl(this, whole_method_arg_hint(fi.param_tags, ai + 1,
+                                                                       whole_leaf_read(expr.args[ai].get()), m_want_leaf_tag));
+                                av = codegen_expr(*expr.args[ai]);
+                            }
                             mark_handed(*expr.args[ai], av);
                             vals.push_back(av);
                             int expected = (ai + 1 < fi.param_tags.size()) ? fi.param_tags[ai + 1] : 1;
@@ -25079,6 +25132,9 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
             int arg_leaf_hint = cell_for_text ? JD_TAG_RUNTIME : (expected_tag == JD_TAG_STR) ? JD_TAG_STR :
                 (expected_tag == JD_TAG_RUNTIME && call_args[i] &&
                  call_args[i]->kind == ExprKind::INDEX) ? JD_TAG_RUNTIME : -1;
+            if (arg_leaf_hint == -1)
+                arg_leaf_hint = whole_arg_hint(fi.declared_types, fi.param_tags, i,
+                                               whole_leaf_read(call_args[i]), -1);
             const char* nn_word = i < fi.declared_types.size()
                 ? number_kind_word(fi.declared_types[i]) : nullptr;
             if (nn_word && call_args[i] && call_args[i]->kind == ExprKind::VARIABLE &&
@@ -31217,7 +31273,24 @@ LLVMCodegen::TypedValue LLVMCodegen::udt_call_instance(LLVMValueRef this_ptr, co
     std::string upper = method;
     std::transform(upper.begin(), upper.end(), upper.begin(), ::toupper);
     std::vector<TypedValue> vals;
-    for (auto& a : args) { vals.push_back(codegen_expr(*a)); mark_handed(*a, vals.back()); }
+    for (size_t ai = 0; ai < args.size(); ai++) {
+        // An argument that every TYPE declaring the method takes as a whole
+        // number asks a reduction or a cell read for the exact answer.
+        int hint = -1;
+        bool first = true;
+        for (auto& [tn, flds] : udt_types) {
+            auto fit = user_functions.find(tn + "." + upper);
+            if (fit == user_functions.end() || fit->second.param_tags.size() != args.size() + 1)
+                continue;
+            int h = whole_method_arg_hint(fit->second.param_tags, ai + 1,
+                                          whole_leaf_read(args[ai].get()), -1);
+            hint = first ? h : (hint == h ? hint : -1);
+            first = false;
+        }
+        ScopedLeafTag _wl(this, hint == -1 ? m_want_leaf_tag : hint);
+        vals.push_back(codegen_expr(*args[ai]));
+        mark_handed(*args[ai], vals.back());
+    }
     TypedValue obj{ LLVMBuildPtrToInt(builder, this_ptr, i64_type, "mth_obj"), JD_TAG_RUNTIME,
                     LLVMConstInt(i32_type, JD_TAG_ARR, 0) };
     TypedValue got = udt_call_runtime(obj, method, vals);

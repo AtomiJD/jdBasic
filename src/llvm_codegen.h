@@ -234,6 +234,9 @@ private:
     // value: a literal, a variable or parameter declared so, a FUNC declared
     // to answer one, or arithmetic on those.
     bool declared_number_expr(const Expr& e) const;
+    // SUM, MIN or MAX of one array, or a cell of an array variable read by
+    // position: asked for a whole number, it answers the exact one.
+    bool whole_leaf_read(const Expr* e);
     std::vector<Scope> scopes;  // scopes[0] = global, scopes.back() = current
 
     VarInfo* lookup_var(const std::string& name);

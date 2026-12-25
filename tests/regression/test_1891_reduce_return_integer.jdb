@@ -1,0 +1,241 @@
+' SUM, MIN and MAX of an array answered by a FUNC declared as a whole-number
+' kind, or handed to a parameter declared as one, give the exact whole
+' number, past 2^53 too, as a DIM of that kind does; a cell of an array
+' handed to such a parameter keeps its exact value. An answer outside the
+' 64-bit range raises "Integer overflow" on both backends. Covered for a
+' FUNC, a SUB, a method of a TYPE, a constructor and a module FUNC.
+OPTION "EXPLICIT"
+
+IMPORT TEST_1891_MOD
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; what
+    ENDIF
+ENDSUB
+
+SUB Raised(what AS STRING, msg AS STRING)
+    failed = failed + 1
+    PRINT "FAIL: "; what; " raised "; msg
+ENDSUB
+
+FUNC Overflowed(msg AS STRING) AS BOOLEAN
+    RETURN INSTR(msg, "Integer overflow") >= 0
+ENDFUNC
+
+FUNC SumOf(x AS ARRAY) AS INTEGER
+    RETURN SUM(x)
+ENDFUNC
+
+FUNC MinOf(x AS ARRAY) AS INTEGER
+    RETURN MIN(x)
+ENDFUNC
+
+FUNC MaxOf(x AS ARRAY) AS INTEGER
+    RETURN MAX(x)
+ENDFUNC
+
+FUNC ProductOf(x AS ARRAY) AS INTEGER
+    RETURN PRODUCT(x)
+ENDFUNC
+
+FUNC Echo(n AS INTEGER) AS INTEGER
+    RETURN n
+ENDFUNC
+
+FUNC Pair(a AS INTEGER, b AS INTEGER) AS INTEGER
+    RETURN a - b
+ENDFUNC
+
+FUNC FirstOf(c AS ARRAY) AS INTEGER
+    RETURN Echo(c[0])
+ENDFUNC
+
+FUNC Half(d AS DOUBLE) AS DOUBLE
+    RETURN d / 2
+ENDFUNC
+
+DIM seen AS INTEGER = 0
+
+SUB Keep(n AS INTEGER)
+    seen = n
+ENDSUB
+
+TYPE Tally
+    base AS INTEGER
+    SUB INIT(n AS INTEGER)
+        THIS.base = n
+    ENDSUB
+    FUNC Total(x AS ARRAY) AS INTEGER
+        RETURN SUM(x)
+    ENDFUNC
+    FUNC Top(x AS ARRAY) AS INTEGER
+        RETURN MAX(x)
+    ENDFUNC
+    FUNC Take(n AS INTEGER) AS INTEGER
+        RETURN n - THIS.base
+    ENDFUNC
+ENDTYPE
+
+TYPE Plain
+    k AS INTEGER
+    FUNC Take(n AS INTEGER) AS INTEGER
+        RETURN n
+    ENDFUNC
+ENDTYPE
+
+DIM big AS INTEGER = 9223372036854775807
+DIM small AS INTEGER = -big - 1
+DIM msg AS STRING = ""
+DIM r AS INTEGER = 7
+
+DIM near[2] AS INTEGER
+near[0] = big
+near[1] = -1
+DIM low[2] AS INTEGER
+low[0] = small
+low[1] = 1
+DIM over[2] AS INTEGER
+over[0] = big
+over[1] = 1
+DIM tall[2]
+tall[0] = big - 1
+tall[1] = 0.5
+DIM deep[2]
+deep[0] = small + 1
+deep[1] = -0.5
+DIM wide AS ARRAY = CUMSUM([4611686018427387904, 4611686018427387904])
+DIM sq[2] AS INTEGER
+sq[0] = 3037000499
+sq[1] = 3037000499
+
+TRY
+    Check(SumOf(near) = big - 1, "RETURN SUM in a FUNC AS INTEGER is exact below 2^63")
+    Check(SumOf(low) = small + 1, "RETURN SUM in a FUNC AS INTEGER is exact above -2^63")
+    Check(MaxOf(tall) = big - 1, "RETURN MAX in a FUNC AS INTEGER picks the exact whole number")
+    Check(MinOf(deep) = small + 1, "RETURN MIN in a FUNC AS INTEGER picks the exact whole number")
+    Check(MaxOf(near) = big, "RETURN MAX of whole numbers is the largest INTEGER")
+CATCH
+    Raised("RETURN of a reduction", ERRMSG$)
+ENDTRY
+
+TRY
+    Check(Echo(SUM(near)) = big - 1, "SUM handed to a parameter AS INTEGER is exact")
+    Check(Echo(MAX(tall)) = big - 1, "MAX handed to a parameter AS INTEGER is exact")
+    Check(Echo(MIN(deep)) = small + 1, "MIN handed to a parameter AS INTEGER is exact")
+    Check(Pair(SUM(near), MIN(near)) = big, "two reductions handed to INTEGER parameters")
+    Keep(SUM(near))
+    Check(seen = big - 1, "SUM handed to a SUB parameter AS INTEGER is exact")
+CATCH
+    Raised("a reduction handed to a parameter", ERRMSG$)
+ENDTRY
+
+TRY
+    Check(Echo(near[0]) = big, "a cell handed to a parameter AS INTEGER is exact")
+    Check(Echo(tall[0]) = big - 1, "a cell of an untyped array handed to a parameter is exact")
+    Check(FirstOf(near) = big, "a cell of an array parameter handed on is exact")
+CATCH
+    Raised("a cell handed to a parameter", ERRMSG$)
+ENDTRY
+
+DIM t AS Tally(1)
+TRY
+    Check(t.Total(near) = big - 1, "RETURN SUM in a method AS INTEGER is exact")
+    Check(t.Top(tall) = big - 1, "RETURN MAX in a method AS INTEGER is exact")
+    Check(t.Take(SUM(near)) = big - 2, "SUM handed to a method parameter AS INTEGER is exact")
+    Check(t.Take(near[0]) = big - 1, "a cell handed to a method parameter AS INTEGER is exact")
+CATCH
+    Raised("a method", ERRMSG$)
+ENDTRY
+
+DIM p AS Plain
+TRY
+    Check(p.Take(SUM(near)) = big - 1, "SUM handed to a method several TYPEs declare is exact")
+CATCH
+    Raised("a method several TYPEs declare", ERRMSG$)
+ENDTRY
+
+TRY
+    DIM made AS Tally(SUM(near))
+    Check(made.base = big - 1, "SUM handed to INIT AS INTEGER is exact")
+CATCH
+    Raised("a constructor", ERRMSG$)
+ENDTRY
+
+TRY
+    Check(TEST_1891_MOD.SumOf(near) = big - 1, "RETURN SUM in a module FUNC AS INTEGER is exact")
+    Check(TEST_1891_MOD.MaxOf(tall) = big - 1, "RETURN MAX in a module FUNC AS INTEGER is exact")
+    Check(TEST_1891_MOD.Echo(SUM(near)) = big - 1, "SUM handed to a module FUNC parameter is exact")
+    Check(TEST_1891_MOD.EchoSum(near) = big - 1, "SUM handed on inside a module is exact")
+CATCH
+    Raised("a module FUNC", ERRMSG$)
+ENDTRY
+
+' PRODUCT answers its DOUBLE on both backends, cut toward zero.
+TRY
+    Check(ProductOf(sq) = 9223372030926248960, "RETURN PRODUCT answers its DOUBLE cut")
+    Check(Echo(PRODUCT(sq)) = 9223372030926248960, "PRODUCT handed to a parameter answers its DOUBLE cut")
+CATCH
+    Raised("PRODUCT", ERRMSG$)
+ENDTRY
+
+' A DOUBLE parameter takes the DOUBLE of the sum.
+Check(Half(SUM(near)) = 4611686018427387904.0, "SUM handed to a parameter AS DOUBLE is a DOUBLE")
+
+msg = ""
+TRY
+    r = SumOf(over)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(Overflowed(msg), "RETURN SUM past the largest INTEGER raises")
+Check(r = 7, "the INTEGER keeps its value after the raise")
+
+msg = ""
+TRY
+    r = Echo(SUM(over))
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(Overflowed(msg), "SUM past the largest INTEGER handed to a parameter raises")
+
+msg = ""
+TRY
+    r = Echo(wide[1])
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(Overflowed(msg), "a DOUBLE cell past the range handed to a parameter raises")
+
+msg = ""
+TRY
+    r = t.Total(over)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(Overflowed(msg), "RETURN SUM past the range in a method raises")
+
+msg = ""
+TRY
+    r = t.Take(SUM(over))
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(Overflowed(msg), "SUM past the range handed to a method parameter raises")
+
+msg = ""
+TRY
+    r = TEST_1891_MOD.SumOf(over)
+CATCH
+    msg = ERRMSG$
+ENDTRY
+Check(Overflowed(msg), "RETURN SUM past the range in a module FUNC raises")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
