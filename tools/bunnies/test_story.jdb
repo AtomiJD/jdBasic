@@ -591,6 +591,246 @@ SUB PlayVoyage()
     Check("the gate is sealed: nothing behind it is reached", DoorFound$("door_gatehouse") = "door_gatehouse")
 ENDSUB
 
+' Foes of the map stay where they are: the test fights no battle in the vaults.
+SUB CalmFoes()
+    DIM a = NONE
+    FOR EACH a IN BUNNY_WORLD.ACTORS
+        IF a{"kind"} = "foe" THEN a{"calm"} = 1E15
+    NEXT a
+ENDSUB
+
+' Through a door into the map of the vaults.
+SUB ToVault(door$)
+    Through(door$)
+    CalmFoes
+ENDSUB
+
+' Rides a cart from the buffer it stands at and names where it has to arrive.
+SUB Ride(cart$, goal$)
+    DIM from$ = BUNNY_WORLD.CARTAT$(cart$)
+    Check("the track of " + cart$ + " leads from " + from$ + " to " + goal$, BUNNY_WORLD.CARTWAY(cart$){"to"} = goal$)
+    IF NOT StandAt(from$, 40) THEN EXITSUB
+    BUNNY_WORLD.FROZEN = TRUE
+    DIM near = BUNNY_WORLD.NEARBY()
+    BUNNY_WORLD.FROZEN = FALSE
+    DIM found = NOT ISNONE(near) ANDALSO (near ?? {"type": ""}){"type"} = "cart" ANDALSO (near ?? {"name": ""}){"name"} = cart$
+    Check(cart$ + " is offered at " + from$, found)
+    IF found THEN BUNNY_GAME.USETHIS(near)
+    Check(cart$ + " stands at " + goal$ + ", the party beside it on free ground", BUNNY_WORLD.CARTAT$(cart$) = goal$ ANDALSO NOT BUNNY_WORLD.STUCK(BUNNY_WORLD.PLAYER{"x"}, BUNNY_WORLD.PLAYER{"y"}))
+    CalmFoes
+ENDSUB
+
+' How far the nearest place on foot is from a thing of the map.
+FUNC FarFrom(name$)
+    DIM o = BUNNY_WORLD.MAPOBJECT(name$)
+    RETURN WayTo(o{"x"} + (o{"w"} ?? 0) / 2, o{"y"} + (o{"h"} ?? 0) / 2)[2]
+ENDFUNC
+
+FUNC SealShut(name$) AS BOOLEAN
+    DIM o = BUNNY_WORLD.MAPOBJECT(name$)
+    RETURN BUNNY_WORLD.STUCK(o{"x"} + o{"w"} / 2, o{"y"} + o{"h"} - 8)
+ENDFUNC
+
+' Steps before a seal from below, where its hall is entered, and uses it.
+SUB Seal(name$)
+    DIM o = BUNNY_WORLD.MAPOBJECT(name$)
+    DIM w = WayTo(o{"x"} + o{"w"} / 2, o{"y"} + o{"h"} + 8)
+    Check("a way leads before " + name$ + " (" + STR$(INT(w[2])) + " pixels away)", w[2] <= 20)
+    BUNNY_WORLD.PUTPARTY(w[0], w[1], "up")
+    BUNNY_WORLD.FROZEN = TRUE
+    DIM near = BUNNY_WORLD.NEARBY()
+    BUNNY_WORLD.FROZEN = FALSE
+    Check(name$ + " is offered", NOT ISNONE(near) ANDALSO (near ?? {"name": ""}){"name"} = name$)
+    IF NOT ISNONE(near) THEN BUNNY_GAME.USETHIS(near)
+    Frames(3)
+ENDSUB
+
+' Chapter 4 under the mountain, from the pier to the Paper Golem. The fight
+' itself is not played here.
+SUB PlayVault()
+    DIM nr = 0
+    DIM who$ = ""
+    DIM lamps_before = 0
+    CalmFoes
+    ' The ship as a home.
+    Through("door_ship")
+    Check("the ship lies at the pier of the vaults", Holds("map=map_vault_rooms") ANDALSO DoorFound$("door_deck_vault") = "door_deck_vault")
+    Visit("bunk")
+    Check("the bunk leaves the game running", BUNNY_MENU.LEAVE = "" ANDALSO NOT BUNNY_PLAY.LOST)
+    Visit("galley")
+    BUNNY_PLAY.AUTO = FALSE
+    BUNNY_CORE.PRESS("back")
+    BUNNY_PLAY.TALK("galley", "")
+    BUNNY_PLAY.AUTO = TRUE
+    Check("shutting the pot of the galley leaves the game running", BUNNY_MENU.LEAVE = "")
+    Visit("ship_log")
+    Check("the captain writes the rule of the ship into the log", Holds("flag.log_rule=1 & quest.log=done & item.captain_hat"))
+    Visit("ship_log")
+    Visit("mast")
+    ToVault("door_deck_vault")
+    Check("the deck leads back to the pier", Holds("map=map_vault") ANDALSO BUNNY_WORLD.NEARTO(["from_ship", 40]))
+
+    ' The gate.
+    Visit("gatekeeper")
+    Check("the gate keeper explains the seals", Holds("flag.met_gatekeeper"))
+    Check("the seal of the gate is a wall", SealShut("seal_gate"))
+    Seal("seal_gate")
+    Check("the invoice opens the gate", Holds("flag.seal_gate & step.voyage=halls") ANDALSO NOT SealShut("seal_gate"))
+    Through("door_gatehouse")
+    Visit("gate_notice")
+    ToVault("out_gatehouse")
+
+    ' The lamp hall.
+    DIM did = StandAt("area_lamp_hall", 40)
+    Frames(3)
+    Check("the lamp hall is seen and the carts are explained", Holds("flag.saw_lamp_hall"))
+    Visit("canary")
+    Visit("lamp_3")
+    Check("without a flame a lamp stays out", NOT Holds("flag.lamp_3"))
+    Visit("lampman")
+    Check("the lamp man hands over his taper", Holds("item.taper & quest.lamps=active"))
+    Visit("lamp_3")
+    Check("the taper lights a lamp", Holds("flag.lamp_3 & flag.lamps=1"))
+    Visit("canary")
+    Visit("lampman")
+    Check("the east of the hall is not reached on foot", FarFrom("lamp_4") > 34)
+    Visit("lever_hall")
+    Ride("cart_hall", "buffer_east")
+    Visit("lamp_4")
+    Visit("find_buffer")
+    Check("the cart leads to the find and to a lamp", Holds("flag.lamp_4 & taken.map_vault/find_buffer"))
+    Ride("cart_hall", "buffer_west")
+
+    ' The mole village and the cold cellar.
+    Visit("foreman")
+    Check("the moles are on strike", Holds("quest.strike=active & step.strike=slips"))
+    Visit("mole_a")
+    Visit("pony")
+    Through("door_counting")
+    Visit("pay_slips")
+    Check("the pay slips are put right", Holds("flag.slips_read & step.strike=pay"))
+    BUNNY_PLAY.AUTO = FALSE
+    BUNNY_CORE.PRESS("back")
+    Check("the window of the pay slips opens and is shut by hand", NOT BUNNY_PLAY.PLAYGAME("slips") ANDALSO BUNNY_MENU.LEAVE = "")
+    BUNNY_PLAY.AUTO = TRUE
+    Visit("pay_slips")
+    ToVault("out_counting")
+    Visit("brew_vat")
+    Check("the vat asks for honey and malt", Holds("quest.cold=active & step.cold=things"))
+    Visit("chest_cellar")
+    Visit("mole_b")
+    Check("a mole roasts malt", Holds("item.malt & item.honey>=2 & step.cold=brew"))
+    Visit("brew_vat")
+    Check("beer is brewed in the cold cellar", Holds("flag.cellar_beer & quest.cold=done & item.beer>=4 & !item.malt"))
+    Visit("brew_vat")
+    Visit("glowworm_1")
+    Visit("mole_a")
+    Visit("mole_b")
+    Visit("foreman")
+    Check("the moles are paid and the strike is over", Holds("flag.moles_paid & quest.strike=done & item.abacus"))
+    Visit("foreman")
+    Visit("pony")
+    Visit("rest_village")
+    Check("the fire of the village leaves the game running", BUNNY_MENU.LEAVE = "" ANDALSO NOT BUNNY_PLAY.LOST)
+    Visit("lamp_5")
+    Visit("lamp_6")
+
+    ' Hall a.
+    Check("hall a is sealed", FarFrom("mechanic") > 34)
+    Seal("seal_a")
+    Check("the seal of hall a is open", Holds("flag.seal_a") ANDALSO NOT SealShut("seal_a"))
+    Visit("mechanic")
+    Check("the mechanic names the ledge", Holds("flag.met_mechanic"))
+    Visit("rest_shed")
+    Visit("lamp_7")
+    Check("the ledge is not reached on foot", FarFrom("lever_a") > 34)
+    Check("with its switch turned the cart of the shed only reaches the bench", BUNNY_WORLD.CARTWAY("cart_shed"){"to"} = "buffer_repair")
+    Visit("lamp_9")
+
+    ' Hall b.
+    Check("hall b is sealed", FarFrom("lever_bat_1") > 34)
+    Seal("seal_b")
+    Check("the seal of hall b is open", Holds("flag.seal_b") ANDALSO NOT SealShut("seal_b"))
+    Visit("bat")
+    Check("a bat sleeps in the cart", Holds("quest.bat=active"))
+    Visit("lamp_10")
+    Check("the island is not reached on foot", FarFrom("lamp_11") > 34)
+    Visit("lever_bat_1")
+    Visit("lever_bat_3")
+    Ride("cart_bat", "buffer_home")
+    Frames(3)
+    Check("the bat is home: gone from the cart, at her roost on the island", Holds("flag.bat_home & quest.bat=done") ANDALSO ISNONE(BUNNY_WORLD.ACTOR("bat")) ANDALSO NOT ISNONE(BUNNY_WORLD.ACTOR("bat_roost")))
+    Visit("lamp_11")
+    Visit("chest_island")
+    Ride("cart_bat", "buffer_bat")
+    Visit("lever_bat_3")
+    Visit("lever_bat_2")
+    Ride("cart_bat", "buffer_ledge")
+    Visit("lamp_8")
+    Visit("lever_a")
+    Check("from the ledge the switch of the shed is set straight", BUNNY_WORLD.SWITCHSET$("switch_a") = "straight")
+    Ride("cart_bat", "buffer_bat")
+
+    ' Hall c and the archive.
+    Check("the court of the archive is not reached on foot", FarFrom("seal_c") > 34)
+    Ride("cart_shed", "buffer_c")
+    Visit("rest_court")
+    Visit("lamp_12")
+    Seal("seal_c")
+    Check("the three sealed halls are open", Holds("flag.seal_c & step.voyage=archive") ANDALSO NOT SealShut("seal_c"))
+    Visit("lamp_13")
+    Seal("seal_deep")
+    Check("the seal of the deepest hall waits for the auditor's word", NOT Holds("flag.seal_deep") ANDALSO SealShut("seal_deep"))
+    Through("door_archive")
+    Visit("clerk")
+    Check("the clerk asks for form 27b", Holds("flag.met_clerk & quest.form=active & step.form=gate"))
+    Visit("mouse")
+    Through("stairs_up")
+    Visit("book_zero")
+    Check("the gap in the shelf says nothing before the oldest book is read", NOT Holds("flag.read_zero"))
+    Visit("book_oldest")
+    Visit("book_zero")
+    Check("tile 0 was never issued", Holds("flag.read_zero & quest.zero=done"))
+    Visit("auditor")
+    Check("the Head Auditor gives his word", Holds("flag.met_auditor & step.voyage=deep"))
+    Visit("auditor")
+    Visit("book_oldest")
+    Check("the oldest book stays shut before the Golem is beaten", NOT Holds("flag.vault_saved") ANDALSO Holds("map=map_vault_rooms"))
+    Through("stairs_down")
+    Visit("clerk")
+    ToVault("out_archive")
+    Check("the bat stays at her roost when the map is opened again", ISNONE(BUNNY_WORLD.ACTOR("bat")) ANDALSO NOT ISNONE(BUNNY_WORLD.ACTOR("bat_roost")))
+
+    ' Form 27b: to the gate and back.
+    Ride("cart_shed", "buffer_shed")
+    Visit("gatekeeper")
+    Check("the gate issues 27b only against 27a", Holds("flag.form_gate & step.form=back"))
+    Visit("gatekeeper")
+    Ride("cart_shed", "buffer_c")
+    Through("door_archive")
+    Visit("clerk")
+    Check("the princess ends the circle of forms", Holds("flag.form_27b & quest.form=done & item.seal_ring"))
+    Visit("clerk")
+    ToVault("out_archive")
+
+    ' The deepest hall.
+    Seal("seal_deep")
+    Check("the auditor's word opens the deepest hall", Holds("flag.seal_deep") ANDALSO NOT SealShut("seal_deep"))
+    DIM hall = BUNNY_WORLD.MAPOBJECT("area_deep")
+    DIM edge_at = WayTo(hall{"x"} + hall{"w"} / 2, hall{"y"} + hall{"h"} - 8)
+    BUNNY_WORLD.PUTPARTY(edge_at[0], edge_at[1], "up")
+    CalmFoes
+    Frames(4)
+    Check("the forms have got up", Holds("flag.saw_golem & !beaten.golem & map=map_vault") ANDALSO BUNNY_WORLD.INAREA("area_deep"))
+    Visit("lamp_14")
+    Check("twelve lamps are lit", Holds("flag.lamps>=12 & quest.lamps=done & item.miners_lamp"))
+    DIM golem = BUNNY_WORLD.ACTOR("golem")
+    Check("the Paper Golem stands in the hall", NOT ISNONE(golem) ANDALSO NOT (golem ?? {"hidden": TRUE}){"hidden"} ANDALSO BUNNY_WORLD.NEARTO(["golem_place", 400]))
+    Check("a way leads up to the Paper Golem", FarFrom("golem_place") <= 34)
+    Check("every side quest is done before the fight", Holds("quest.lamps=done & quest.strike=done & quest.bat=done & quest.form=done & quest.cold=done & quest.log=done & quest.zero=done"))
+    Check("the fight is still to come", Holds("step.voyage=deep & !flag.golem_done") ANDALSO BUNNY_MENU.LEAVE = "" ANDALSO NOT BUNNY_PLAY.LOST)
+ENDSUB
+
 ' The state in which chapter 1 ends.
 SUB AsAfterVale()
     DIM step$ = ""
@@ -623,6 +863,7 @@ IF only$ = "voyage" THEN
     AsAfterWood
     PlayBay
     PlayVoyage
+    PlayVault
     THROW "done"
 ENDIF
 IF only$ = "bay" THEN

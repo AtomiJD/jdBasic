@@ -216,4 +216,99 @@
  {"do":["sound page","tell sign.square"]}],
 "scarecrow":[
  {"when":"flag.scarecrow","do":["tell scare.4"]},
- {"do":["quest song","tell scare.1","ask scare.play>play scare.leave>leave",":leave","end",":play","game song scarecrow","if !flag.scarecrow then tell scare.2","if !flag.scarecrow then end","clip @ on","jingle j_find","tell scare.3"]}]}
+ {"do":["quest song","tell scare.1","ask scare.play>play scare.leave>leave",":leave","end",":play","game song scarecrow","if !flag.scarecrow then tell scare.2","if !flag.scarecrow then end","clip @ on","jingle j_find","tell scare.3"]}],
+"gatekeeper":[
+ {"when":"!flag.met_gatekeeper","do":["sound stamp_paper","say gatekeeper neutral gk.1","say moehrchen happy gk.2","say gatekeeper sad gk.3","say gatekeeper neutral gk.4","tell seal.rule","say hasi thinking gk.5","say gatekeeper neutral gk.6","flag met_gatekeeper"]},
+ {"when":"!flag.seal_gate","do":["say gatekeeper neutral gk.8"]},
+ {"when":"flag.form_asked & !flag.form_gate & !flag.form_27b","do":["say moehrchen neutral form.g1","sound stamp_paper","say gatekeeper neutral form.g2","say moehrchen happy form.g3","say gatekeeper neutral form.g4","say hasi thinking form.g5","flag form_gate"]},
+ {"when":"flag.vault_saved","do":["sound stamp_paper","say gatekeeper happy gk.9"]},
+ {"do":["say gatekeeper neutral gk.7"]}],
+"lampman":[
+ {"when":"!flag.met_lampman","do":["say lampman sad lm.1","say vally happy lm.2","say lampman happy lm.3","give taper 1","flag met_lampman","quest lamps","tell lm.4"]},
+ {"when":"flag.lamps>=12","do":["say lampman happy lm.7"]},
+ {"when":"flag.lamps>=1","do":["say lampman happy lm.6"]},
+ {"do":["say lampman neutral lm.5"]}],
+"canary":[
+ {"when":"flag.lamps>=12","do":["emote canary music","tell canary.3"]},
+ {"when":"flag.lamps>=1","do":["emote canary music","tell canary.2"]},
+ {"do":["tell canary.1"]}],
+"foreman":[
+ {"when":"quest.strike=none","do":["say foreman angry strike.1","say moehrchen happy strike.2","say foreman sad strike.3","say moehrchen neutral strike.4","say foreman neutral strike.5","quest strike"]},
+ {"when":"flag.moles_paid","do":["say foreman happy strike.9"]},
+ {"when":"flag.slips_read & flag.paid_a & flag.paid_b","do":["say foreman happy strike.8","sound stamp_paper","flag moles_paid"]},
+ {"when":"flag.slips_read","do":["say foreman neutral strike.7"]},
+ {"do":["say foreman neutral strike.6"]}],
+"pay_slips":[
+ {"when":"quest.strike=active & !flag.slips_read","do":["sound page","say moehrchen thinking slips.1","say hasi surprised slips.2","say moehrchen happy slips.3","game slips slips_ok","if !flag.slips_ok then end","sound stamp_paper","say moehrchen happy slips.4","flag slips_read","tell slips.5"]},
+ {"when":"flag.slips_read","do":["sound page","tell slips.6"]},
+ {"do":["sound page","tell search.pay_slips"]}],
+"mole_a":[
+ {"when":"flag.slips_read & !flag.paid_a","do":["say moehrchen neutral pay.a1","say mole_a happy pay.a2","flag paid_a"]},
+ {"when":"flag.paid_a","do":["say mole_a happy pay.a3"]},
+ {"when":"quest.strike=active","do":["say mole_a angry mole.a2"]},
+ {"do":["say mole_a sad mole.a1"]}],
+"mole_b":[
+ {"when":"quest.cold=active & !flag.malt_given","do":["say mole_b happy cold.m1","give malt 1","if !item.honey>=2 then give honey 2","flag malt_given"]},
+ {"when":"quest.cold=active & !flag.cellar_beer & !item.honey>=2","do":["say mole_b neutral cold.m2","give honey 2"]},
+ {"when":"flag.slips_read & !flag.paid_b","do":["say moehrchen neutral pay.b1","say mole_b sad pay.b2","say moehrchen happy pay.b3","flag paid_b"]},
+ {"when":"flag.paid_b","do":["say mole_b happy pay.b4"]},
+ {"do":["say mole_b neutral mole.b1"]}],
+"pony":[
+ {"when":"flag.moles_paid","do":["tell pony.2"]},
+ {"do":["tell pony.1"]}],
+"mechanic":[
+ {"when":"!flag.met_mechanic","do":["say mechanic angry mech.1","say vally happy mech.2","say mechanic neutral mech.3","say mechanic sad mech.4","flag met_mechanic"]},
+ {"when":"flag.seal_c","do":["say mechanic happy mech.6"]},
+ {"do":["say mechanic neutral mech.5"]}],
+"cavebat":[
+ {"when":"flag.bat_home","do":["tell bat4.8"]},
+ {"when":"quest.bat=none","do":["tell bat4.1","say hasi sad bat4.2","say vally thinking bat4.3","quest bat"]},
+ {"do":["emote bat sleep","tell bat4.4"]}],
+"glowworm":[
+ {"do":["tell glow.1"]}],
+"clerk":[
+ {"when":"!flag.met_clerk","do":["say clerk neutral clk.1","say moehrchen happy clk.2","say clerk sad clk.3","flag met_clerk","say clerk neutral form.1","say moehrchen happy form.2","say clerk neutral form.3","flag form_asked","quest form"]},
+ {"when":"flag.form_gate & !flag.form_27b","do":["say moehrchen neutral form.4","say clerk neutral form.5","say moehrchen happy form.6","say hasi neutral form.7","sound page","tell form.8","say clerk sad form.9","say hasi happy form.10","sound stamp_paper","say clerk happy form.11","flag form_27b"]},
+ {"when":"!flag.form_27b","do":["say clerk neutral form.12"]},
+ {"when":"beaten.golem","do":["say clerk happy clk.6"]},
+ {"when":"flag.met_auditor","do":["say clerk sad clk.5"]},
+ {"do":["say clerk neutral clk.4"]}],
+"mouse":[
+ {"do":["tell mouse.1"]}],
+"auditor":[
+ {"when":"!flag.met_auditor","do":["scene auditor"]},
+ {"when":"flag.vault_saved","do":["say auditor happy aud.w2"]},
+ {"when":"beaten.golem","do":["say auditor sad aud.w1"]},
+ {"do":["say auditor neutral aud.w0"]}],
+"seal_deep":[
+ {"when":"!flag.met_auditor","do":["sound locked","tell deep.1"]},
+ {"do":["say moehrchen neutral deep.2","sound chest_open","tell deep.3","flag seal_deep"]}],
+"book_oldest":[
+ {"when":"flag.vault_saved","do":["sound page","tell oldest.3"]},
+ {"when":"beaten.golem","do":["scene vault_saved"]},
+ {"when":"!flag.read_oldest","do":["sound page","tell search.book_oldest","say moehrchen sad oldest.1","flag read_oldest"]},
+ {"do":["sound page","tell search.book_oldest"]}],
+"book_zero":[
+ {"when":"flag.read_zero","do":["tell zero.4"]},
+ {"when":"flag.read_oldest","do":["quest zero","tell search.book_zero","sound page","tell zero.1","say moehrchen thinking zero.2","say vally neutral zero.3","flag read_zero"]},
+ {"do":["tell search.book_zero"]}],
+"bunk":[
+ {"do":["ask bunk.rest>rest bunk.no>no",":rest","fade out","jingle j_rest","rest","wait 900","fade in","tell bunk.1","end",":no"]}],
+"galley":[
+ {"do":["pot"]}],
+"ship_log":[
+ {"when":"flag.log_rule=1","do":["sound page","tell log.r1"]},
+ {"when":"flag.log_rule=2","do":["sound page","tell log.r2"]},
+ {"when":"flag.log_rule=3","do":["sound page","tell log.r3"]},
+ {"do":["quest log","say vally thinking log.1","say moehrchen happy log.2","ask log.a>a log.b>b log.c>c log.no>no",":a","flag log_rule 1","goto done",":b","flag log_rule 2","goto done",":c","flag log_rule 3",":done","sound page","tell log.3","say hasi happy log.4","fib vally log.5","end",":no"]}],
+"mast":[
+ {"when":"flag.kraki_with & flag.vault_saved","do":["sound hug","say kraki happy mast.4"]},
+ {"when":"flag.kraki_with","do":["sound hug","say kraki happy mast.1","say moehrchen neutral mast.2"]},
+ {"do":["tell mast.3"]}],
+"vault_rest":[
+ {"do":["ask vrest.rest>rest vrest.no>no",":rest","fade out","jingle j_rest","rest","wait 900","fade in","tell vrest.1","end",":no"]}],
+"brew_vat":[
+ {"when":"flag.cellar_beer","do":["tell cold.5"]},
+ {"when":"quest.cold=none","do":["say moehrchen surprised cold.1","say vally happy cold.2","tell cold.3","quest cold"]},
+ {"when":"item.honey>=2 & item.malt","do":["take honey 2","take malt 1","sound cook","fade out","wait 600","fade in","tell cold.6","sound cook_done","say moehrchen happy cold.7","fib hasi cold.8","flag cellar_beer"]},
+ {"do":["tell cold.4"]}]}

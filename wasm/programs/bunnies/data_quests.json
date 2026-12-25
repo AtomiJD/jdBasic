@@ -28,4 +28,11 @@
 "chicks":{"steps":[{"id":"collect","until":"flag.chicks_home>=5","count":["flag.chicks_home",5]},{"id":"back","until":"flag.chicks_thanked"}],"do":["coins 10","xp 25","give lucky_clover 1"]},
 "errand":{"steps":[{"id":"buy","until":"item.flour & item.honey"},{"id":"back","until":"flag.errand_done"}],"do":["coins 30","xp 18","give jam 2"]},
 "paper":{"steps":[{"id":"sort","until":"flag.receipts"}],"do":["coins 12","xp 20"]},
-"song":{"hidden":true,"steps":[{"id":"play","until":"flag.scarecrow"}],"do":["xp 30","give ring 1"]}}
+"song":{"hidden":true,"steps":[{"id":"play","until":"flag.scarecrow"}],"do":["xp 30","give ring 1"]},
+"lamps":{"steps":[{"id":"light","until":"flag.lamps>=12","count":["flag.lamps",12]}],"do":["xp 80","give miners_lamp 1"]},
+"strike":{"steps":[{"id":"slips","until":"flag.moles_paid | flag.slips_read"},{"id":"pay","until":"flag.moles_paid"}],"do":["coins 60","xp 80","give abacus 1"]},
+"bat":{"steps":[{"id":"home","until":"flag.bat_home"}],"do":["coins 40","xp 70","give tonic 2"]},
+"form":{"steps":[{"id":"gate","until":"flag.form_27b | flag.form_gate"},{"id":"back","until":"flag.form_27b"}],"do":["xp 70","give seal_ring 1"]},
+"cold":{"steps":[{"id":"things","until":"flag.cellar_beer | item.honey>=2 & item.malt"},{"id":"brew","until":"flag.cellar_beer"}],"do":["xp 60","give beer 4"]},
+"log":{"steps":[{"id":"write","until":"flag.log_rule"}],"do":["xp 50","give captain_hat 1"]},
+"zero":{"hidden":true,"steps":[{"id":"read","until":"flag.read_zero"}],"do":["xp 60"]}}

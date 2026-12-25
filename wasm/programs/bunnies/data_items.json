@@ -14,4 +14,7 @@
 "shell_blade":{"type":"weapon","who":"vally","price":0,"atk":9,"spd":1,"rank":3},"tide_stamp":{"type":"weapon","who":"moehrchen","price":0,"atk":8,"def":2,"rank":3},"coral_wand":{"type":"weapon","who":"hasi","price":0,"atk":3,"mag":8,"rank":3},
 "crab_vest":{"type":"armour","price":0,"def":7,"rank":3},"net_vest":{"type":"armour","price":0,"def":5,"spd":2,"rank":3},
 "needle":{"type":"key"},"ship_bell":{"type":"key"},"licence":{"type":"key"},"key_cage":{"type":"key"},"key_warehouse":{"type":"key"},"bottle_letter":{"type":"key"},"bay_tile":{"type":"key"},
-"ledger":{"type":"key"},"map_blank":{"type":"key"},"key_mill":{"type":"key"},"first_tile":{"type":"key"},"second_tile":{"type":"key"}}
+"ledger":{"type":"key"},"map_blank":{"type":"key"},"key_mill":{"type":"key"},"first_tile":{"type":"key"},"second_tile":{"type":"key"},
+"taper":{"type":"key"},"malt":{"type":"key"},"gift_letter":{"type":"key"},"vault_tile":{"type":"key"},
+"miners_lamp":{"type":"trinket","price":0,"spd":2,"luck":12,"rank":4},"seal_ring":{"type":"trinket","price":0,"def":3,"mag":4,"mp":8,"rank":4},
+"abacus":{"type":"weapon","who":"moehrchen","price":0,"atk":11,"spd":1,"rank":4},"captain_hat":{"type":"trinket","who":"vally","price":0,"atk":3,"def":2,"luck":6,"rank":4}}
