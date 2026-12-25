@@ -524,3 +524,56 @@ it is: the first part of `set_bay` has not changed.
 - Every door of the bay has its other side, the hatch excepted.
 - Each room of the bay reaches its own doors only.
 - Busiest view of `map_bay`: 237 moving tiles at low water, 356 at high water.
+
+# The vaults, the sample
+
+`map_vault_sample` 48 x 32, `set_vault` with `set_vault_grey.png`: one screen of
+the lamp hall with a track.
+
+## Track
+
+- The track is a layer of its own, `rails`, between `detail` and `things`. A
+  map with a track has eight layers, so it has no `pieces`.
+- A plan names it under `rails`: each entry is one run of cells, corner by
+  corner, `"5,14 42,14"` or `"26,14 26,22 33,22"`. `gen_maps.jdb` lays it with
+  the rest of the map: an end becomes a buffer, a cell with three sides a
+  switch. `gen_maps_rails.jdb` runs `gen_maps.jdb`.
+- Pieces are the stamps `Rail ew ns ne es sw nw nesw`, `Buffer n e s w` (the
+  letter is the open side), `Switch <stem><through><branch> straight|turned`,
+  and for the lever `Switch lever straight|turned`.
+- Objects of the plan:
+
+| type | props of the plan | props the generator adds |
+|---|---|---|
+| `buffer` | | |
+| `switch` | `stem` (the side a cart comes from when it has a choice), `set` (`straight` or `turned`) | `sides` (stem, through, branch), `tiles` (straight, turned) |
+| `lever` | `switch` (the name of its switch), `set` | `tiles` (straight, turned) |
+| `cart` | `at` (the name of the buffer it stands at) | |
+
+- A cart rests in the cell beside its buffer, on the open side. The party gets
+  off in the free cell nearest to the one below it.
+
+## Checks of the track
+
+`check_tiles.jdb` runs them on every map with a layer `rails`:
+
+- every piece joins a piece with the opposite side on each of its sides, and
+  every tile of the layer is a piece of track;
+- every switch object lies on a switch piece of its sides, has track on all
+  three and carries the tiles of its two positions; every switch piece is an
+  object;
+- every lever names a switch;
+- every cart stands at a buffer object, every buffer object lies on a buffer
+  piece and every buffer piece is an object;
+- from every buffer a cart gets to a buffer, with every setting of the
+  switches it meets by the stem; the dead end is named with its cell and the
+  setting, and so is a track that leads round and round or a buffer with no
+  free cell to get off at.
+
+The walk counts the ground a cart brings the party to: a cart that feet come
+within 24 pixels of is taken to every buffer of its track, and the walk goes on
+from where the party gets off. In `map_vault_sample` the east bank with
+`find_buffer` is reached by cart only.
+
+`check_tiles.jdb map_vault_sample=<file>` checks another file in place of the
+map.
