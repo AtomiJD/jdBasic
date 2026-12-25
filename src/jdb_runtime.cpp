@@ -6015,17 +6015,21 @@ extern "C" void* jdb_rc_new_flat(void* p) {
     RcEntry* e = rc_find((uintptr_t)p);
     JdbArray* a = (JdbArray*)p;
     if (!e || !a->data || (!arr_tagged(a) && !arr_all_rows(a))) return p;
+    // Entering a row below can move every entry of the registry, so the
+    // array's key and generation are read here and e is not used after.
+    const uintptr_t key = e->key;
+    const uint64_t gen = e->gen;
     for (int64_t i = 0; i < a->length; i++) {
         if (cell_kind(a, i) == JD_TAG_NATIVE_MAP) {
             union { double d; int64_t i; } u; u.d = a->data[i];
             if ((uintptr_t)u.i < 2) continue;
-            if (RcEntry* held = rc_find((uintptr_t)u.i)) rc_hold(held, e->key, e->gen);
+            if (RcEntry* held = rc_find((uintptr_t)u.i)) rc_hold(held, key, gen);
             continue;
         }
         JdbArray* row = rc_cell_row(a, i);
         if (!row || udt_is_live(row)) continue;
         if ((row->flags & JDB_ARR_IMPLICIT_ROW) && row->parent != a) rc_row_out(row);
-        if (RcEntry* held = rc_find((uintptr_t)row)) rc_hold(held, e->key, e->gen);
+        if (RcEntry* held = rc_find((uintptr_t)row)) rc_hold(held, key, gen);
     }
     return p;
 }
