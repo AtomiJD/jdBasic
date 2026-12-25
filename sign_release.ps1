@@ -50,9 +50,12 @@ $packs = [ordered]@{
     "jdbasic-mcp-native-windows-x64"     = @("jdBasic.exe", "jdbrt.dll")
     "jdbasic-vibe-game-pack-windows-x64" = @("jdBasic.exe")
     "jdbasic-vb6-windows-x64"            = @("jdBasic.exe")
+    "jd3d-kit-windows-x64"               = @("runtime\jdBasic.exe")
 }
 
-$bundles = @($packs.Keys)
+# The kit pack is built by its own script (build_jd3d.bat) and is signed
+# only when -Only names it; a run without -Only signs the other four.
+$bundles = @($packs.Keys | Where-Object { $_ -ne "jd3d-kit-windows-x64" })
 if ($Only) {
     # `powershell -File script.ps1 -Only vibe,vb6` hands the whole thing over as
     # one string - the -File argument parser does not split on commas the way the

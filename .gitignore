@@ -209,6 +209,7 @@ release/*.zip
 release/*.tar.gz
 release/*.sha256
 release/jdbasic-*-windows-x64/
+release/jd3d-kit-windows-x64/
 # Release planning notes (drafts, scratch, launch logistics) — these
 # evolve fast and are not part of the source distribution.
 release/*.md
