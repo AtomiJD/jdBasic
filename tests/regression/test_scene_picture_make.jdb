@@ -1,5 +1,4 @@
 ' SCENE.PICTURE: a seamless tile, a normal map, a roughness map, occlusion and another size from a picture file.
-IMPORT IMG
 
 OPTION "EXPLICIT"
 
@@ -20,21 +19,113 @@ FUNC At$(file$) AS STRING
     RETURN folder$ + "/" + file$
 ENDFUNC
 
+' ---- PNG files ----
+
+DIM picW AS INTEGER = 0
+DIM picH AS INTEGER = 0
+DIM picN AS INTEGER = 0
+DIM picPx AS ARRAY = []
+
+FUNC PngChunk$(tag$, body$) AS STRING
+    RETURN PACK$(">i", LEN(body$)) + tag$ + body$ + PACK$(">i", CODEC.CRC32(tag$ + body$))
+ENDFUNC
+
+' Writes w x h pixels with per bytes each (3 RGB, 4 RGBA).
 SUB Paint(file$, w AS INTEGER, h AS INTEGER, per AS INTEGER, px AS ARRAY)
-    DIM pic AS MAP = IMG.FROMPIXELS(w, h, per, px)
-    IMG.WRITEPNG(pic, At$(file$))
+    DIM rows$ AS STRING = ""
+    DIM y AS INTEGER
+    DIM i AS INTEGER
+    FOR y = 0 TO h - 1
+        rows$ = rows$ + CHR$(0)
+        FOR i = 0 TO w * per - 1
+            rows$ = rows$ + CHR$(CINT(px[y * w * per + i]))
+        NEXT i
+    NEXT y
+    DIM out$ AS STRING = CHR$(137) + "PNG" + CHR$(13) + CHR$(10) + CHR$(26) + CHR$(10)
+    DIM colourKind AS INTEGER = 2
+    IF per = 4 THEN colourKind = 6
+    out$ = out$ + PngChunk$("IHDR", PACK$(">ii", w, h) + CHR$(8) + CHR$(colourKind) + CHR$(0) + CHR$(0) + CHR$(0))
+    BINWRITER At$(file$), out$ + PngChunk$("IDAT", CODEC.DEFLATE$(rows$)) + PngChunk$("IEND", "")
+ENDSUB
+
+FUNC PaethOf(a AS INTEGER, b AS INTEGER, c AS INTEGER) AS INTEGER
+    DIM p AS INTEGER = a + b - c
+    DIM pa AS INTEGER = ABS(p - a)
+    DIM pb AS INTEGER = ABS(p - b)
+    DIM pc AS INTEGER = ABS(p - c)
+    IF pa <= pb ANDALSO pa <= pc THEN RETURN a
+    IF pb <= pc THEN RETURN b
+    RETURN c
+ENDFUNC
+
+' Undoes the row filters of an 8-bit picture with n bytes per pixel.
+FUNC Unfilter(raw$, w AS INTEGER, h AS INTEGER, n AS INTEGER) AS ARRAY
+    DIM rowLen AS INTEGER = w * n
+    DIM out AS ARRAY = RESHAPE([0], [rowLen * h])
+    DIM rowNo AS INTEGER
+    DIM i AS INTEGER
+    DIM kindOfRow AS INTEGER
+    DIM src AS INTEGER
+    DIM dst AS INTEGER
+    DIM v AS INTEGER
+    DIM a AS INTEGER
+    DIM b AS INTEGER
+    DIM c AS INTEGER
+    FOR rowNo = 0 TO h - 1
+        src = rowNo * (rowLen + 1)
+        dst = rowNo * rowLen
+        kindOfRow = BYTEAT(raw$, src)
+        FOR i = 0 TO rowLen - 1
+            v = BYTEAT(raw$, src + 1 + i)
+            IF kindOfRow <> 0 THEN
+                a = 0
+                b = 0
+                c = 0
+                IF i >= n THEN a = CINT(out[dst + i - n])
+                IF rowNo > 0 THEN b = CINT(out[dst + i - rowLen])
+                IF i >= n ANDALSO rowNo > 0 THEN c = CINT(out[dst + i - rowLen - n])
+                IF kindOfRow = 1 THEN v = v + a
+                IF kindOfRow = 2 THEN v = v + b
+                IF kindOfRow = 3 THEN v = v + INT((a + b) / 2)
+                IF kindOfRow = 4 THEN v = v + PaethOf(a, b, c)
+                v = v MOD 256
+            ENDIF
+            out[dst + i] = v
+        NEXT i
+    NEXT rowNo
+    RETURN out
+ENDFUNC
+
+' Reads an 8-bit RGB or RGBA PNG into picW, picH, picN and picPx.
+SUB ReadPicture(file$)
+    DIM png$ AS STRING = BINREADER$(At$(file$))
+    DIM packed$ AS STRING = ""
+    DIM tag$ AS STRING = ""
+    DIM at AS INTEGER = 8
+    DIM head AS ARRAY = UNPACK(">ii", png$, 16)
+    picW = CINT(head[0])
+    picH = CINT(head[1])
+    picN = 3
+    IF BYTEAT(png$, 25) = 6 THEN picN = 4
+    IF BYTEAT(png$, 24) <> 8 ORELSE (picN = 3 ANDALSO BYTEAT(png$, 25) <> 2) THEN THROW file$ + " is no 8-bit RGB or RGBA picture"
+    DO
+        head = UNPACK(">i", png$, at)
+        tag$ = MID$(png$, at + 4, 4)
+        IF tag$ = "IDAT" THEN packed$ = packed$ + MID$(png$, at + 8, CINT(head[0]))
+        at = at + 12 + CINT(head[0])
+    LOOP WHILE tag$ <> "IEND" ANDALSO at + 12 <= LEN(png$)
+    picPx = Unfilter(CODEC.INFLATE$(packed$, "zlib"), picW, picH, picN)
 ENDSUB
 
 ' One part (0 red, 1 green, 2 blue, 3 alpha) of every pixel.
 FUNC Part(file$, which AS INTEGER) AS ARRAY
-    DIM pic AS MAP = IMG.READPNG(At$(file$))
-    DIM full AS MAP = IMG.TOCHANNELS(pic, 4)
-    DIM px AS ARRAY = IMG.PIXELS(full)
-    DIM n AS INTEGER = INT(LEN(px) / 4)
-    DIM out AS ARRAY = ZEROS(n)
+    ReadPicture(file$)
+    DIM n AS INTEGER = picW * picH
+    DIM out AS ARRAY = ZEROS(n) + 255
+    IF which >= picN THEN RETURN out
     DIM i AS INTEGER
     FOR i = 0 TO n - 1
-        out[i] = px[i * 4 + which]
+        out[i] = picPx[i * picN + which]
     NEXT i
     RETURN out
 ENDFUNC
@@ -90,7 +181,8 @@ SUB Tiles()
     Check(seam <= inside ANDALSO inside < 70, "top and bottom meet as softly as two rows inside: " + STR$(seam) + " and " + STR$(inside))
     Check(MIN(blue) = 100 ANDALSO MAX(blue) = 100, "an even colour stays as it is")
     made = SCENE.PICTURE(At$("slope.png"), At$("tile2.png"), "tile", {"width": 128, "height": 128, "blend": 0.5})
-    Check(CINT(IMG.WIDTH(IMG.READPNG(At$("tile2.png")))) = 128 ANDALSO CINT(made{"height"}) = 128, "a tile in another size")
+    ReadPicture("tile2.png")
+    Check(picW = 128 ANDALSO picH = 128 ANDALSO CINT(made{"height"}) = 128, "a tile in another size")
 ENDSUB
 
 SUB Reliefs()
@@ -152,8 +244,8 @@ SUB Sizes()
     NEXT i
     Paint("clear.png", 8, 8, 4, px)
     DIM made AS MAP = SCENE.PICTURE(At$("clear.png"), At$("small.png"), "resize", {"width": 4, "height": 2})
-    DIM pic AS MAP = IMG.READPNG(At$("small.png"))
-    Check(CINT(IMG.WIDTH(pic)) = 4 ANDALSO CINT(IMG.HEIGHT(pic)) = 2, "another size")
+    ReadPicture("small.png")
+    Check(picW = 4 ANDALSO picH = 2, "another size")
     DIM green AS ARRAY = Part("small.png", 1)
     DIM red AS ARRAY = Part("small.png", 0)
     DIM alpha AS ARRAY = Part("small.png", 3)
