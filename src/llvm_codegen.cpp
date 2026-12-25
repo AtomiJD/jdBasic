@@ -1340,6 +1340,8 @@ void LLVMCodegen::declare_runtime_functions() {
         {i8_ptr_type, i64_type, i32_type, i64_type, i64_type, i32_type}, -1);
     reg("jdb_tagged_arr_set", "__tagged_arr_set", void_type,
         {i64_type, i32_type, i64_type, i64_type, i32_type}, -1);
+    reg("jdb_tagged_arr_set_handed", "__tagged_arr_set_handed", i32_type,
+        {i64_type, i32_type, i64_type, i64_type, i32_type, i32_type}, JD_TAG_I64);
     reg("jdb_tagged_any_set", "__tagged_any_set", void_type,
         {i64_type, i32_type, i64_type, i32_type, i64_type, i32_type, i32_type, i32_type}, -1);
     reg("jdb_tagged_chain_set", "__tagged_chain_set", i32_type,
@@ -14277,7 +14279,7 @@ void LLVMCodegen::codegen_chain_set(const Stmt& stmt, const VarInfo& vi,
         drop_read_temp(keys[i]);
         drop_fresh_temp(*stmt.index_chain[i], keys[i]);
     }
-    // A text a map copied goes back; an array cell keeps the pointer.
+    // A text the map or the cell at the end of the chain copied goes back.
     LLVMBasicBlockRef bb_drop = LLVMAppendBasicBlock(current_fn, "chain.drop");
     LLVMBasicBlockRef bb_done = LLVMAppendBasicBlock(current_fn, "chain.done");
     LLVMBuildCondBr(builder, LLVMBuildICmp(builder, LLVMIntNE, copied,
@@ -14288,6 +14290,12 @@ void LLVMCodegen::codegen_chain_set(const Stmt& stmt, const VarInfo& vi,
     LLVMBuildBr(builder, bb_done);
     LLVMPositionBuilderAtEnd(builder, bb_done);
     emit_err_check();
+}
+
+// A text spelled in the program: it lasts as long as the program runs and
+// nothing frees it.
+static bool text_is_literal(const Expr& e) {
+    return e.kind == ExprKind::LITERAL_STRING && !e.is_funcref_lit;
 }
 
 void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
@@ -15102,11 +15110,23 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
             LLVMBuildCall2(builder, any_fn.fn_type, any_fn.fn, aargs, 8, "");
             // The runtime copied a text key; a key the bridge read out goes back.
             drop_read_temp(idx_tv);
+            // A cell, a map and a VM value each took a copy of a text value.
+            drop_fresh_temp(*stmt.expr, v);
+            drop_read_temp(v, false);
             emit_err_code_branch();
         } else {
-            auto& set_fn = runtime_funcs["__tagged_arr_set"];
-            LLVMValueRef args[] = { base_bits, base_tag, idx, bits, tag };
-            LLVMBuildCall2(builder, set_fn.fn_type, set_fn.fn, args, 5, "");
+            // A text made for this write is handed to the cell; when the
+            // base turns out to be no array, or refuses the write, it goes
+            // back. A literal of the program is named as one.
+            LLVMValueRef made = handed_text(*stmt.expr, v);
+            LLVMValueRef how = made ? LLVMBuildZExt(builder, made, i32_type, "aset_handed")
+                : LLVMConstInt(i32_type, text_is_literal(*stmt.expr) ? 2 : 0, 0);
+            auto& set_fn = runtime_funcs["__tagged_arr_set_handed"];
+            LLVMValueRef args[] = { base_bits, base_tag, idx, bits, tag, how };
+            LLVMValueRef took = LLVMBuildCall2(builder, set_fn.fn_type, set_fn.fn, args, 6, "aset_took");
+            if (made)
+                drop_handed_text(v, made, LLVMBuildICmp(builder, LLVMIntEQ, took,
+                    LLVMConstInt(i32_type, 0, 0), "aset_nottaken"));
             // The literal's cleanup reads the base only when the counts know
             // it as an array, so it runs for a refused base too.
             if (v.tag == JD_TAG_ARR && stmt.expr->kind == ExprKind::ARRAY_LITERAL) {
@@ -15331,10 +15351,9 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
                                  LLVMConstInt(i32_type, adopt && rc_on ? 1 : 0, 0),
                                  LLVMConstInt(i32_type, literal ? 1 : 0, 0) };
         LLVMBuildCall2(builder, any_fn.fn_type, any_fn.fn, aargs, 8, "");
-        // With positions known to be an array every cell took its own copy
-        // of a text value. A position decided at run time may be one
-        // number, which stores the text as a plain cell write does.
-        if (idx_tv.tag == JD_TAG_ARR) drop_fresh_temp(*stmt.expr, val_tv);
+        // Every cell written took its own copy of a text value, also where
+        // the position turned out to be one number.
+        drop_fresh_temp(*stmt.expr, val_tv);
         emit_err_code_branch();
         // Cells written with a kind other than a number read back by their
         // own tags from then on.
@@ -15442,11 +15461,14 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
     } else if (cell_tag) {
         // The text is handed to the cell when it is this statement's own:
         // a copy made above, or one the value made fresh. Any other text the
-        // runtime copies into an array that owns its texts.
+        // cell copies; a literal of the program is named as one.
         LLVMValueRef handed = LLVMConstInt(i32_type, text_owner ? 1 : 0, 0);
-        if (!text_owner && stmt.expr)
+        if (!text_owner && stmt.expr) {
             if (LLVMValueRef h = handed_text(*stmt.expr, val_tv))
                 handed = LLVMBuildZExt(builder, h, i32_type, "cell_handed");
+            else if (text_is_literal(*stmt.expr))
+                handed = LLVMConstInt(i32_type, 2, 0);
+        }
         auto& arr_set_t = runtime_funcs["__array_set_tagged_handed"];
         LLVMValueRef targs[] = { arr_ptr, idx, val, cell_tag, handed };
         LLVMBuildCall2(builder, arr_set_t.fn_type, arr_set_t.fn, targs, 5, "");

@@ -2127,22 +2127,33 @@ JdbArray* jdb_array_append(JdbArray* arr, double val) {
 // without per-cell tags the consumer can't tell strings from numbers.
 // Writes a cell together with the kind it holds, so an array whose
 // cells are of different kinds can be read back one cell at a time.
-// `handed` says a text is the caller's to give: the cell takes it as it is.
-// Any other text is someone else's, and an array that owns its texts takes
-// its own copy of it.
-static void array_set_tagged(JdbArray* arr, int64_t idx, double val, int32_t tag, bool handed);
+// `handed` is what the compiled write says about a text: JDB_TEXT_HANDED,
+// the text was made for this write and the cell takes it as it is;
+// JDB_TEXT_LASTING, it is a literal of the program, which nothing frees;
+// JDB_TEXT_LENT, it is someone else's, and the cell takes its own copy.
+enum { JDB_TEXT_LENT = 0, JDB_TEXT_HANDED = 1, JDB_TEXT_LASTING = 2 };
+static void array_set_tagged(JdbArray* arr, int64_t idx, double val, int32_t tag, int32_t handed);
 static bool rc_owns_texts(uintptr_t k);
 static bool rc_on_owner();
 
+// Whether a cell of arr stores its own copy of a text. A literal is kept
+// as it is where no cell text is ever freed: in an array that does not own
+// its texts, written on the thread the counts belong to.
+static bool cell_copies_text(const JdbArray* arr, int32_t handed) {
+    if (handed == JDB_TEXT_HANDED) return false;
+    if (handed == JDB_TEXT_LASTING) return !rc_on_owner() || rc_owns_texts((uintptr_t)arr);
+    return true;
+}
+
 void jdb_array_set_tagged(JdbArray* arr, int64_t idx, double val, int32_t tag) {
-    array_set_tagged(arr, idx, val, tag, false);
+    array_set_tagged(arr, idx, val, tag, JDB_TEXT_LENT);
 }
 
 void jdb_array_set_tagged_handed(JdbArray* arr, int64_t idx, double val, int32_t tag, int32_t handed) {
-    array_set_tagged(arr, idx, val, tag, handed != 0);
+    array_set_tagged(arr, idx, val, tag, handed);
 }
 
-static void array_set_tagged(JdbArray* arr, int64_t idx, double val, int32_t tag, bool handed) {
+static void array_set_tagged(JdbArray* arr, int64_t idx, double val, int32_t tag, int32_t handed) {
     g_kept_arr = nullptr;
     if (!arr || idx < 0 || idx >= arr->length) {
         jdb_index_out_of_bounds(idx);
@@ -2155,13 +2166,12 @@ static void array_set_tagged(JdbArray* arr, int64_t idx, double val, int32_t tag
     if (tag == JD_TAG_STR || tag == JD_TAG_ARR || tag == JD_TAG_NATIVE_MAP)
         arr->flags |= 1;
     if (rc_holds_rows(arr)) rc_implicit_overwrite(arr, idx);
-    // Off the owner thread the counts are not read and no cell text is
-    // freed, so the cell keeps the pointer it is handed there.
     if (tag == JD_TAG_STR && trc_on()) {
         union { double d; int64_t i; } u; u.d = val;
-        u.i = (int64_t)(intptr_t)trc_into_cell(arr, (const char*)(intptr_t)u.i, handed);
+        u.i = (int64_t)(intptr_t)trc_into_cell(arr, (const char*)(intptr_t)u.i,
+                                               handed == JDB_TEXT_HANDED);
         val = u.d;
-    } else if (tag == JD_TAG_STR && !handed && rc_on_owner() && rc_owns_texts((uintptr_t)arr)) {
+    } else if (tag == JD_TAG_STR && cell_copies_text(arr, handed)) {
         union { double d; int64_t i; } u; u.d = val;
         u.i = (int64_t)(intptr_t)jdb_str_dup_binary((const char*)(intptr_t)u.i);
         val = u.d;
@@ -2277,27 +2287,38 @@ void* jdb_slot_map_for_write(double slot) {
     return nullptr;
 }
 
-static void tagged_arr_put(int64_t base, int32_t base_tag, int64_t idx, int64_t bits, int32_t tag,
-                           bool scatter);
+static bool tagged_arr_put(int64_t base, int32_t base_tag, int64_t idx, int64_t bits, int32_t tag,
+                           bool scatter, int32_t handed);
 
 // A position written on a value whose kind only the running program knows.
 // A native array takes the cell with its kind; a map or a VM value goes to
 // the bridge; a value without cells is an error, as in the interpreter.
+// A native array stores its own copy of a text.
 void jdb_tagged_arr_set(int64_t base, int32_t base_tag, int64_t idx, int64_t bits, int32_t tag) {
-    tagged_arr_put(base, base_tag, idx, bits, tag, false);
+    tagged_arr_put(base, base_tag, idx, bits, tag, false, JDB_TEXT_LENT);
+}
+
+// As jdb_tagged_arr_set, with what the compiled write says about a text
+// (see array_set_tagged). Answers 1 when a cell took a handed text as it is;
+// on 0 the text is still the caller's to let go of: a map or a VM value
+// copied it, or the write was refused.
+int32_t jdb_tagged_arr_set_handed(int64_t base, int32_t base_tag, int64_t idx, int64_t bits,
+                                  int32_t tag, int32_t handed) {
+    return tagged_arr_put(base, base_tag, idx, bits, tag, false, handed) ? 1 : 0;
 }
 
 // The write of jdb_tagged_arr_set. A scatter replaces each cell outright, as
 // the interpreter does: a number over a row does not fill the row, the array
 // lets go of what the cell held, and a number into an array of plain
 // numbers stays without per-cell tags.
-static void tagged_arr_put(int64_t base, int32_t base_tag, int64_t idx, int64_t bits, int32_t tag,
-                           bool scatter) {
+// Answers whether a cell took a handed text as it is.
+static bool tagged_arr_put(int64_t base, int32_t base_tag, int64_t idx, int64_t bits, int32_t tag,
+                           bool scatter, int32_t handed) {
     g_kept_arr = nullptr;
     if (base_tag == JD_TAG_ARR) {
         JdbArray* arr = (JdbArray*)(intptr_t)base;
-        if (!arr) return;
-        if (idx < 0 || idx >= arr->length) { jdb_index_out_of_bounds(idx); return; }
+        if (!arr) return false;
+        if (idx < 0 || idx >= arr->length) { jdb_index_out_of_bounds(idx); return false; }
         // A whole number the double cannot hold keeps its bits in an I64 cell.
         bool int_bits = tag == JD_TAG_I64 && !int_exact_as_double(bits) && !known_row(arr, idx);
         double d;
@@ -2309,18 +2330,17 @@ static void tagged_arr_put(int64_t base, int32_t base_tag, int64_t idx, int64_t 
         // A value written back into the cell it was read from stays as it is.
         if (int_bits ? cell_is_int(arr, idx) && cell_bits(arr, idx) == bits
                      : tag != JD_TAG_STR && memcmp(&arr->data[idx], &d, sizeof d) == 0 && cell_kept(arr, idx))
-            return;
-        if (!scatter && write_into_row(arr, idx, d, tag)) return;
-        // An array that owns its texts takes a string as its own copy, the way
-        // a plain cell write does; any other keeps the pointer it is handed.
-        // A scatter copies always: its texts are the cells of another array
-        // or one text written to several cells, and no cell may share them.
-        // Off the owner thread the counts are not read: the copy is made
-        // either way, so it may leak but is never freed twice.
+            return false;
+        if (!scatter && write_into_row(arr, idx, d, tag)) return false;
+        // The cell takes a text as a plain cell write does: a handed one as it
+        // is, any other as its own copy. A scatter is never handed a text: its
+        // texts are the cells of another array or one text written to several
+        // cells, and no cell may share them.
+        bool kept = tag == JD_TAG_STR && handed == JDB_TEXT_HANDED;
         if (tag == JD_TAG_STR && trc_on()) {
-            char* t = trc_into_cell(arr, (const char*)(intptr_t)bits, false);
+            char* t = trc_into_cell(arr, (const char*)(intptr_t)bits, kept);
             memcpy(&d, &t, sizeof d);
-        } else if (tag == JD_TAG_STR && (scatter || !rc_on_owner() || rc_owns_texts((uintptr_t)arr))) {
+        } else if (tag == JD_TAG_STR && cell_copies_text(arr, handed)) {
             char* copy = jdb_str_dup_binary((const char*)(intptr_t)bits);
             memcpy(&d, &copy, sizeof d);
         }
@@ -2332,22 +2352,23 @@ static void tagged_arr_put(int64_t base, int32_t base_tag, int64_t idx, int64_t 
         if (scatter && (arr->flags & JDB_ARR_OWNS_CHILDREN)) rc_disown_cell(arr, arr->data[idx]);
         if (scatter && !int_bits && (tag == JD_TAG_F64 || tag == JD_TAG_I64) && arr_all_num(arr)) {
             arr->data[idx] = d;
-            return;
+            return false;
         }
         arr->data[idx] = keep_vm_handle(d, tag);
-        if (!ensure_tags(arr)) return;
+        if (!ensure_tags(arr)) return kept;
         int32_t kind = int_bits ? JD_TAG_I64 : tag == JD_TAG_I64 ? JD_TAG_F64 : tag;
         if (kind == JD_TAG_STR || kind == JD_TAG_ARR || kind == JD_TAG_NATIVE_MAP) arr->flags |= 1;
         if (kind == JD_TAG_STR) arr->flags |= 2;
         arr->elem_tags[idx] = (int8_t)kind;
-        return;
+        return kept;
     }
     if (base_tag == JD_TAG_NATIVE_MAP || base_tag == JD_TAG_VM_HANDLE) {
         if (g_jdrt_handle) jdrt_tagged_arr_set(g_jdrt_handle, base, base_tag, idx, bits, tag);
-        return;
+        return false;
     }
-    if (base_tag == JD_TAG_NONE) return;
+    if (base_tag == JD_TAG_NONE) return false;
     jdb_err_set("Cannot index-assign into this type", 11);
+    return false;
 }
 
 // PUSH on an array whose kind only the running program knows: a VM array
@@ -2450,7 +2471,7 @@ static void scatter_set(int64_t base, int32_t base_tag, JdbArray* pos, int64_t b
                 ctag = ck;
             }
         }
-        tagged_arr_put(base, base_tag, p, cbits, ctag, true);
+        tagged_arr_put(base, base_tag, p, cbits, ctag, true, JDB_TEXT_LENT);
         if (jdb_err_code()) break;
         if (ctag == JD_TAG_ARR || ctag == JD_TAG_NATIVE_MAP) {
             if (base_tag != JD_TAG_ARR) {
@@ -2602,7 +2623,7 @@ static int32_t chain_write(int64_t base, int32_t base_tag, const int64_t* key_bi
             jdb_tagged_any_set(base, base_tag, key_bits[n - 1], key_tags[n - 1],
                                bits, tag, adopt, literal);
             bool native_arr = base_tag == JD_TAG_ARR;
-            copied = !jdb_err_code() && !native_arr;
+            copied = !jdb_err_code() && (!native_arr || tag == JD_TAG_STR);
             // A row read out of a matrix is held by the cell it goes to as well.
             if (!jdb_err_code() && native_arr && !adopt && cell_read && tag == JD_TAG_ARR)
                 jdb_rc_adopt_cell_read(base, idx, bits);

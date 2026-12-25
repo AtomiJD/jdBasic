@@ -874,7 +874,7 @@ IF Wanted(42) THEN
     FOR g_i = 1 TO 2
         g_turn = g_turn + 1
     NEXT g_i
-    Judge("cell of an array that is also handed to a SUB <- a FUNC that lends a global", g_as42[0] = g_want_text, FALSE)
+    Judge("cell of an array that is also handed to a SUB <- a FUNC that lends a global", g_as42[0] = g_want_text, TRUE)
     Glance(g_as42)
 ENDIF
 
@@ -906,7 +906,7 @@ IF Wanted(44) THEN
     FOR g_i = 1 TO 2
         g_turn = g_turn + 1
     NEXT g_i
-    Judge("cell of an array that is also handed to a SUB <- a FUNC that lends a global holding the text of a cell", g_as44[0] = g_want_staged, FALSE)
+    Judge("cell of an array that is also handed to a SUB <- a FUNC that lends a global holding the text of a cell", g_as44[0] = g_want_staged, TRUE)
     Glance(g_as44)
 ENDIF
 
@@ -1035,7 +1035,7 @@ IF Wanted(52) THEN
     FOR g_i = 1 TO 2
         g_turn = g_turn + 1
     NEXT g_i
-    Judge("array cell written by a SUB <- a FUNC that lends a global", g_ap52[0] = g_want_text, FALSE)
+    Judge("array cell written by a SUB <- a FUNC that lends a global", g_ap52[0] = g_want_text, TRUE)
 ENDIF
 
 DIM g_ap53 AS ARRAY = ["", ""]
@@ -1065,7 +1065,7 @@ IF Wanted(54) THEN
     FOR g_i = 1 TO 2
         g_turn = g_turn + 1
     NEXT g_i
-    Judge("array cell written by a SUB <- a FUNC that lends a global holding the text of a cell", g_ap54[0] = g_want_staged, FALSE)
+    Judge("array cell written by a SUB <- a FUNC that lends a global holding the text of a cell", g_ap54[0] = g_want_staged, TRUE)
 ENDIF
 
 DIM g_ap55 AS ARRAY = ["", ""]

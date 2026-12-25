@@ -1,0 +1,1452 @@
+' The rows of test_1904_cell_text_owner.jdb in a program with an ASYNC
+' FUNC: on the main thread of that program, inside a task with the task's
+' own copy of the globals, and in a task that writes cells of an array the
+' main thread hands it AS VARIANT and reads afterwards. A cell reads the
+' text written into it after the place it came from holds another text or
+' has ended, and the place it came from reads its own text after the cell
+' is written over and the array is gone. Such a program counts no
+' container and its compiled tasks free no text, so the rows check values
+' only. Each row is one check in every mode.
+' T1904_PASSES sets the passes, T1904_HOLDER and T1904_SOURCE run one
+' holder or one source, T1904_REPORT writes each cell as many times again
+' from a source that keeps one text and prints what the heap grew by.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+TYPE Holder
+    label AS STRING
+ENDTYPE
+
+TYPE Shelf
+    items AS ARRAY
+ENDTYPE
+
+DIM passes AS INTEGER = 4000
+IF GETENV$("T1904_PASSES") <> "" THEN passes = CLNG(VAL(GETENV$("T1904_PASSES")))
+DIM per_round AS INTEGER = 40
+DIM only_holder AS INTEGER = 0
+IF GETENV$("T1904_HOLDER") <> "" THEN only_holder = CLNG(VAL(GETENV$("T1904_HOLDER")))
+DIM only_source AS INTEGER = 0
+IF GETENV$("T1904_SOURCE") <> "" THEN only_source = CLNG(VAL(GETENV$("T1904_SOURCE")))
+DIM report AS BOOLEAN = GETENV$("T1904_REPORT") <> ""
+DIM open_rows AS BOOLEAN = GETENV$("T1904_OPEN") <> ""
+DIM interpreted AS BOOLEAN = OS.FEATURE("INTERPRETER")
+DIM poisoned AS BOOLEAN = GETENV$("JDB_RC_POISON") <> ""
+DIM bound AS INTEGER = 131072
+DIM big AS STRING = REPEAT$("abcdefgh", 16)
+DIM spelled AS STRING = "a text spelled in the program"
+DIM source_names AS ARRAY = ["", "a TYPE field of a global instance", "a TYPE field of a local instance", "a TYPE field of an instance in an array", "a STRING global", "a STRING local", "a parameter fed by a variable", "a parameter fed by a made text", "another cell", "a map value", "a FUNC result", "a concatenation", "a STRING local of a SUB that has ended", "a TYPE field of a local of a SUB that has ended", "a literal"]
+DIM holder_names AS ARRAY = ["", "ARRAY global", "ARRAY local", "ARRAY local handed to a SUB", "handed AS ARRAY", "handed AS VARIANT", "array in a TYPE field", "array in a map", "row of a matrix"]
+
+DIM gh AS Holder
+DIM people[1] AS Holder
+DIM gtext AS STRING = ""
+DIM other AS ARRAY = ["", ""]
+DIM gmap AS MAP = {}
+DIM garr AS ARRAY = ["", ""]
+DIM lent AS ARRAY = ["", ""]
+DIM lent_v AS ARRAY = ["", ""]
+DIM shelf AS Shelf
+shelf.items = ["", ""]
+DIM inmap AS MAP = {"cells": ["", ""]}
+DIM table AS ARRAY = [["", ""], ["", ""]]
+
+FUNC Made(mark AS STRING, j AS INTEGER) AS STRING
+    RETURN big + mark + STR$(j)
+ENDFUNC
+
+' The text a cell holds after pass j of a source.
+FUNC Want(src AS INTEGER, j AS INTEGER) AS STRING
+    IF src = 14 THEN RETURN spelled + ""
+    RETURN big + MID$("abcdefghijklm", src - 1, 1) + STR$(j)
+ENDFUNC
+
+' Whether a source the program still holds reads the text it was given
+' last in pass j.
+FUNC SourceStill(src AS INTEGER, j AS INTEGER) AS BOOLEAN
+    DIM late AS STRING = big + "z" + MID$("abcdefghijklm", src - 1, 1) + STR$(j)
+    IF src = 1 THEN RETURN gh.label = late
+    IF src = 3 THEN RETURN people[0].label = late
+    IF src = 4 THEN RETURN gtext = late
+    IF src = 8 THEN RETURN other[0] = late
+    IF src = 9 THEN RETURN gmap{"k"} = late
+    RETURN TRUE
+ENDFUNC
+
+SUB PutText_Global(k AS INTEGER, v AS STRING)
+    garr[k] = v
+ENDSUB
+
+SUB PutLocalText_Global(k AS INTEGER, j AS INTEGER)
+    DIM t AS STRING = big + "l" + STR$(j)
+    garr[k] = t
+ENDSUB
+
+SUB PutLocalField_Global(k AS INTEGER, j AS INTEGER)
+    DIM h AS Holder
+    h.label = big + "m" + STR$(j)
+    garr[k] = h.label
+ENDSUB
+
+FUNC Run_Global(src AS INTEGER, first AS INTEGER, n AS INTEGER) AS INTEGER
+    DIM h AS Holder
+    DIM t AS STRING = ""
+    DIM want AS STRING = ""
+    DIM j AS INTEGER
+    DIM k AS INTEGER
+    DIM o AS INTEGER
+    DIM bad AS INTEGER = 0
+    FOR j = first TO first + n - 1
+        k = j MOD 2
+        o = 1 - k
+        want = Want(src, j)
+        IF src = 1 THEN
+            gh.label = big + "a" + STR$(j)
+            garr[k] = gh.label
+            garr[k] = gh.label
+            IF gh.label <> want THEN bad = bad + 1
+            gh.label = big + "x" + STR$(j)
+            gh.label = big + "za" + STR$(j)
+        ELSEIF src = 2 THEN
+            h.label = big + "b" + STR$(j)
+            garr[k] = h.label
+            garr[k] = h.label
+            IF h.label <> want THEN bad = bad + 1
+            h.label = big + "x" + STR$(j)
+            h.label = big + "zb" + STR$(j)
+        ELSEIF src = 3 THEN
+            people[0].label = big + "c" + STR$(j)
+            garr[k] = people[0].label
+            garr[k] = people[0].label
+            IF people[0].label <> want THEN bad = bad + 1
+            people[0].label = big + "x" + STR$(j)
+            people[0].label = big + "zc" + STR$(j)
+        ELSEIF src = 4 THEN
+            gtext = big + "d" + STR$(j)
+            garr[k] = gtext
+            garr[k] = gtext
+            IF gtext <> want THEN bad = bad + 1
+            gtext = big + "x" + STR$(j)
+            gtext = big + "zd" + STR$(j)
+        ELSEIF src = 5 THEN
+            t = big + "e" + STR$(j)
+            garr[k] = t
+            garr[k] = t
+            IF t <> want THEN bad = bad + 1
+            t = big + "x" + STR$(j)
+            t = big + "ze" + STR$(j)
+        ELSEIF src = 6 THEN
+            t = big + "f" + STR$(j)
+            PutText_Global(k, t)
+            PutText_Global(k, t)
+            IF t <> want THEN bad = bad + 1
+            t = big + "x" + STR$(j)
+            t = big + "zf" + STR$(j)
+        ELSEIF src = 7 THEN
+            PutText_Global(k, big + "g" + STR$(j))
+            PutText_Global(k, big + "g" + STR$(j))
+        ELSEIF src = 8 THEN
+            other[0] = big + "h" + STR$(j)
+            garr[k] = other[0]
+            garr[k] = other[0]
+            IF other[0] <> want THEN bad = bad + 1
+            other[0] = big + "x" + STR$(j)
+            other[0] = big + "zh" + STR$(j)
+        ELSEIF src = 9 THEN
+            gmap{"k"} = big + "i" + STR$(j)
+            garr[k] = gmap{"k"}
+            garr[k] = gmap{"k"}
+            IF gmap{"k"} <> want THEN bad = bad + 1
+            gmap{"k"} = big + "x" + STR$(j)
+            gmap{"k"} = big + "zi" + STR$(j)
+        ELSEIF src = 10 THEN
+            garr[k] = Made("j", j)
+            garr[k] = Made("j", j)
+        ELSEIF src = 11 THEN
+            garr[k] = big + "k" + STR$(j)
+            garr[k] = big + "k" + STR$(j)
+        ELSEIF src = 12 THEN
+            PutLocalText_Global(k, j)
+            PutLocalText_Global(k, j)
+        ELSEIF src = 13 THEN
+            PutLocalField_Global(k, j)
+            PutLocalField_Global(k, j)
+        ELSE
+            garr[k] = "a text spelled in the program"
+            garr[k] = "a text spelled in the program"
+        ENDIF
+        IF garr[k] <> want THEN bad = bad + 1
+        IF j > first ANDALSO garr[o] <> Want(src, j - 1) THEN bad = bad + 1
+    NEXT j
+    RETURN bad
+ENDFUNC
+
+' Writes the cell n times from a source that keeps one text, and answers
+' the length of what the cell holds.
+FUNC Fill_Global(src AS INTEGER, n AS INTEGER) AS INTEGER
+    DIM h AS Holder
+    DIM t AS STRING = big + "t"
+    DIM j AS INTEGER
+    DIM k AS INTEGER = 0
+    gh.label = big + "a"
+    h.label = big + "b"
+    people[0].label = big + "c"
+    gtext = big + "d"
+    other[0] = big + "h"
+    gmap{"k"} = big + "i"
+    FOR j = 1 TO n
+        k = j MOD 2
+        IF src = 1 THEN
+            garr[k] = gh.label
+        ELSEIF src = 2 THEN
+            garr[k] = h.label
+        ELSEIF src = 3 THEN
+            garr[k] = people[0].label
+        ELSEIF src = 4 THEN
+            garr[k] = gtext
+        ELSEIF src = 5 THEN
+            garr[k] = t
+        ELSEIF src = 6 THEN
+            PutText_Global(k, t)
+        ELSEIF src = 7 THEN
+            PutText_Global(k, big + "g" + STR$(j))
+        ELSEIF src = 8 THEN
+            garr[k] = other[0]
+        ELSEIF src = 9 THEN
+            garr[k] = gmap{"k"}
+        ELSEIF src = 10 THEN
+            garr[k] = Made("j", j)
+        ELSEIF src = 11 THEN
+            garr[k] = big + "k" + STR$(j)
+        ELSEIF src = 12 THEN
+            PutLocalText_Global(k, j)
+        ELSEIF src = 13 THEN
+            PutLocalField_Global(k, j)
+        ELSE
+            garr[k] = "a text spelled in the program"
+        ENDIF
+    NEXT j
+    RETURN LEN(garr[k])
+ENDFUNC
+
+SUB PutText_Local(k AS INTEGER, v AS STRING, a AS ARRAY)
+    a[k] = v
+ENDSUB
+
+SUB PutLocalText_Local(k AS INTEGER, j AS INTEGER, a AS ARRAY)
+    DIM t AS STRING = big + "l" + STR$(j)
+    a[k] = t
+ENDSUB
+
+SUB PutLocalField_Local(k AS INTEGER, j AS INTEGER, a AS ARRAY)
+    DIM h AS Holder
+    h.label = big + "m" + STR$(j)
+    a[k] = h.label
+ENDSUB
+
+FUNC Run_Local(src AS INTEGER, first AS INTEGER, n AS INTEGER) AS INTEGER
+    DIM mine AS ARRAY = ["", ""]
+    DIM h AS Holder
+    DIM t AS STRING = ""
+    DIM want AS STRING = ""
+    DIM j AS INTEGER
+    DIM k AS INTEGER
+    DIM o AS INTEGER
+    DIM bad AS INTEGER = 0
+    FOR j = first TO first + n - 1
+        k = j MOD 2
+        o = 1 - k
+        want = Want(src, j)
+        IF src = 1 THEN
+            gh.label = big + "a" + STR$(j)
+            mine[k] = gh.label
+            mine[k] = gh.label
+            IF gh.label <> want THEN bad = bad + 1
+            gh.label = big + "x" + STR$(j)
+            gh.label = big + "za" + STR$(j)
+        ELSEIF src = 2 THEN
+            h.label = big + "b" + STR$(j)
+            mine[k] = h.label
+            mine[k] = h.label
+            IF h.label <> want THEN bad = bad + 1
+            h.label = big + "x" + STR$(j)
+            h.label = big + "zb" + STR$(j)
+        ELSEIF src = 3 THEN
+            people[0].label = big + "c" + STR$(j)
+            mine[k] = people[0].label
+            mine[k] = people[0].label
+            IF people[0].label <> want THEN bad = bad + 1
+            people[0].label = big + "x" + STR$(j)
+            people[0].label = big + "zc" + STR$(j)
+        ELSEIF src = 4 THEN
+            gtext = big + "d" + STR$(j)
+            mine[k] = gtext
+            mine[k] = gtext
+            IF gtext <> want THEN bad = bad + 1
+            gtext = big + "x" + STR$(j)
+            gtext = big + "zd" + STR$(j)
+        ELSEIF src = 5 THEN
+            t = big + "e" + STR$(j)
+            mine[k] = t
+            mine[k] = t
+            IF t <> want THEN bad = bad + 1
+            t = big + "x" + STR$(j)
+            t = big + "ze" + STR$(j)
+        ELSEIF src = 6 THEN
+            t = big + "f" + STR$(j)
+            IF t <> want THEN bad = bad + 1
+            t = big + "x" + STR$(j)
+            t = big + "zf" + STR$(j)
+        ELSEIF src = 7 THEN
+        ELSEIF src = 8 THEN
+            other[0] = big + "h" + STR$(j)
+            mine[k] = other[0]
+            mine[k] = other[0]
+            IF other[0] <> want THEN bad = bad + 1
+            other[0] = big + "x" + STR$(j)
+            other[0] = big + "zh" + STR$(j)
+        ELSEIF src = 9 THEN
+            gmap{"k"} = big + "i" + STR$(j)
+            mine[k] = gmap{"k"}
+            mine[k] = gmap{"k"}
+            IF gmap{"k"} <> want THEN bad = bad + 1
+            gmap{"k"} = big + "x" + STR$(j)
+            gmap{"k"} = big + "zi" + STR$(j)
+        ELSEIF src = 10 THEN
+            mine[k] = Made("j", j)
+            mine[k] = Made("j", j)
+        ELSEIF src = 11 THEN
+            mine[k] = big + "k" + STR$(j)
+            mine[k] = big + "k" + STR$(j)
+        ELSEIF src = 12 THEN
+        ELSEIF src = 13 THEN
+        ELSE
+            mine[k] = "a text spelled in the program"
+            mine[k] = "a text spelled in the program"
+        ENDIF
+        IF mine[k] <> want THEN bad = bad + 1
+        IF j > first ANDALSO mine[o] <> Want(src, j - 1) THEN bad = bad + 1
+    NEXT j
+    RETURN bad
+ENDFUNC
+
+' Writes the cell n times from a source that keeps one text, and answers
+' the length of what the cell holds.
+FUNC Fill_Local(src AS INTEGER, n AS INTEGER) AS INTEGER
+    DIM mine AS ARRAY = ["", ""]
+    DIM h AS Holder
+    DIM t AS STRING = big + "t"
+    DIM j AS INTEGER
+    DIM k AS INTEGER = 0
+    gh.label = big + "a"
+    h.label = big + "b"
+    people[0].label = big + "c"
+    gtext = big + "d"
+    other[0] = big + "h"
+    gmap{"k"} = big + "i"
+    FOR j = 1 TO n
+        k = j MOD 2
+        IF src = 1 THEN
+            mine[k] = gh.label
+        ELSEIF src = 2 THEN
+            mine[k] = h.label
+        ELSEIF src = 3 THEN
+            mine[k] = people[0].label
+        ELSEIF src = 4 THEN
+            mine[k] = gtext
+        ELSEIF src = 5 THEN
+            mine[k] = t
+        ELSEIF src = 6 THEN
+        ELSEIF src = 7 THEN
+        ELSEIF src = 8 THEN
+            mine[k] = other[0]
+        ELSEIF src = 9 THEN
+            mine[k] = gmap{"k"}
+        ELSEIF src = 10 THEN
+            mine[k] = Made("j", j)
+        ELSEIF src = 11 THEN
+            mine[k] = big + "k" + STR$(j)
+        ELSEIF src = 12 THEN
+        ELSEIF src = 13 THEN
+        ELSE
+            mine[k] = "a text spelled in the program"
+        ENDIF
+    NEXT j
+    RETURN LEN(mine[k])
+ENDFUNC
+
+SUB PutText_Sent(k AS INTEGER, v AS STRING, a AS ARRAY)
+    a[k] = v
+ENDSUB
+
+SUB PutLocalText_Sent(k AS INTEGER, j AS INTEGER, a AS ARRAY)
+    DIM t AS STRING = big + "l" + STR$(j)
+    a[k] = t
+ENDSUB
+
+SUB PutLocalField_Sent(k AS INTEGER, j AS INTEGER, a AS ARRAY)
+    DIM h AS Holder
+    h.label = big + "m" + STR$(j)
+    a[k] = h.label
+ENDSUB
+
+FUNC Run_Sent(src AS INTEGER, first AS INTEGER, n AS INTEGER) AS INTEGER
+    DIM mine AS ARRAY = ["", ""]
+    DIM h AS Holder
+    DIM t AS STRING = ""
+    DIM want AS STRING = ""
+    DIM j AS INTEGER
+    DIM k AS INTEGER
+    DIM o AS INTEGER
+    DIM bad AS INTEGER = 0
+    FOR j = first TO first + n - 1
+        k = j MOD 2
+        o = 1 - k
+        want = Want(src, j)
+        IF src = 1 THEN
+            gh.label = big + "a" + STR$(j)
+            mine[k] = gh.label
+            mine[k] = gh.label
+            IF gh.label <> want THEN bad = bad + 1
+            gh.label = big + "x" + STR$(j)
+            gh.label = big + "za" + STR$(j)
+        ELSEIF src = 2 THEN
+            h.label = big + "b" + STR$(j)
+            mine[k] = h.label
+            mine[k] = h.label
+            IF h.label <> want THEN bad = bad + 1
+            h.label = big + "x" + STR$(j)
+            h.label = big + "zb" + STR$(j)
+        ELSEIF src = 3 THEN
+            people[0].label = big + "c" + STR$(j)
+            mine[k] = people[0].label
+            mine[k] = people[0].label
+            IF people[0].label <> want THEN bad = bad + 1
+            people[0].label = big + "x" + STR$(j)
+            people[0].label = big + "zc" + STR$(j)
+        ELSEIF src = 4 THEN
+            gtext = big + "d" + STR$(j)
+            mine[k] = gtext
+            mine[k] = gtext
+            IF gtext <> want THEN bad = bad + 1
+            gtext = big + "x" + STR$(j)
+            gtext = big + "zd" + STR$(j)
+        ELSEIF src = 5 THEN
+            t = big + "e" + STR$(j)
+            mine[k] = t
+            mine[k] = t
+            IF t <> want THEN bad = bad + 1
+            t = big + "x" + STR$(j)
+            t = big + "ze" + STR$(j)
+        ELSEIF src = 6 THEN
+            t = big + "f" + STR$(j)
+            PutText_Sent(k, t, mine)
+            PutText_Sent(k, t, mine)
+            IF t <> want THEN bad = bad + 1
+            t = big + "x" + STR$(j)
+            t = big + "zf" + STR$(j)
+        ELSEIF src = 7 THEN
+            PutText_Sent(k, big + "g" + STR$(j), mine)
+            PutText_Sent(k, big + "g" + STR$(j), mine)
+        ELSEIF src = 8 THEN
+            other[0] = big + "h" + STR$(j)
+            mine[k] = other[0]
+            mine[k] = other[0]
+            IF other[0] <> want THEN bad = bad + 1
+            other[0] = big + "x" + STR$(j)
+            other[0] = big + "zh" + STR$(j)
+        ELSEIF src = 9 THEN
+            gmap{"k"} = big + "i" + STR$(j)
+            mine[k] = gmap{"k"}
+            mine[k] = gmap{"k"}
+            IF gmap{"k"} <> want THEN bad = bad + 1
+            gmap{"k"} = big + "x" + STR$(j)
+            gmap{"k"} = big + "zi" + STR$(j)
+        ELSEIF src = 10 THEN
+            mine[k] = Made("j", j)
+            mine[k] = Made("j", j)
+        ELSEIF src = 11 THEN
+            mine[k] = big + "k" + STR$(j)
+            mine[k] = big + "k" + STR$(j)
+        ELSEIF src = 12 THEN
+            PutLocalText_Sent(k, j, mine)
+            PutLocalText_Sent(k, j, mine)
+        ELSEIF src = 13 THEN
+            PutLocalField_Sent(k, j, mine)
+            PutLocalField_Sent(k, j, mine)
+        ELSE
+            mine[k] = "a text spelled in the program"
+            mine[k] = "a text spelled in the program"
+        ENDIF
+        IF mine[k] <> want THEN bad = bad + 1
+        IF j > first ANDALSO mine[o] <> Want(src, j - 1) THEN bad = bad + 1
+    NEXT j
+    RETURN bad
+ENDFUNC
+
+' Writes the cell n times from a source that keeps one text, and answers
+' the length of what the cell holds.
+FUNC Fill_Sent(src AS INTEGER, n AS INTEGER) AS INTEGER
+    DIM mine AS ARRAY = ["", ""]
+    DIM h AS Holder
+    DIM t AS STRING = big + "t"
+    DIM j AS INTEGER
+    DIM k AS INTEGER = 0
+    gh.label = big + "a"
+    h.label = big + "b"
+    people[0].label = big + "c"
+    gtext = big + "d"
+    other[0] = big + "h"
+    gmap{"k"} = big + "i"
+    FOR j = 1 TO n
+        k = j MOD 2
+        IF src = 1 THEN
+            mine[k] = gh.label
+        ELSEIF src = 2 THEN
+            mine[k] = h.label
+        ELSEIF src = 3 THEN
+            mine[k] = people[0].label
+        ELSEIF src = 4 THEN
+            mine[k] = gtext
+        ELSEIF src = 5 THEN
+            mine[k] = t
+        ELSEIF src = 6 THEN
+            PutText_Sent(k, t, mine)
+        ELSEIF src = 7 THEN
+            PutText_Sent(k, big + "g" + STR$(j), mine)
+        ELSEIF src = 8 THEN
+            mine[k] = other[0]
+        ELSEIF src = 9 THEN
+            mine[k] = gmap{"k"}
+        ELSEIF src = 10 THEN
+            mine[k] = Made("j", j)
+        ELSEIF src = 11 THEN
+            mine[k] = big + "k" + STR$(j)
+        ELSEIF src = 12 THEN
+            PutLocalText_Sent(k, j, mine)
+        ELSEIF src = 13 THEN
+            PutLocalField_Sent(k, j, mine)
+        ELSE
+            mine[k] = "a text spelled in the program"
+        ENDIF
+    NEXT j
+    RETURN LEN(mine[k])
+ENDFUNC
+
+SUB PutText_AsArray(k AS INTEGER, v AS STRING, a AS ARRAY)
+    a[k] = v
+ENDSUB
+
+SUB PutLocalText_AsArray(k AS INTEGER, j AS INTEGER, a AS ARRAY)
+    DIM t AS STRING = big + "l" + STR$(j)
+    a[k] = t
+ENDSUB
+
+SUB PutLocalField_AsArray(k AS INTEGER, j AS INTEGER, a AS ARRAY)
+    DIM h AS Holder
+    h.label = big + "m" + STR$(j)
+    a[k] = h.label
+ENDSUB
+
+FUNC Run_AsArray(src AS INTEGER, first AS INTEGER, n AS INTEGER, a AS ARRAY) AS INTEGER
+    DIM h AS Holder
+    DIM t AS STRING = ""
+    DIM want AS STRING = ""
+    DIM j AS INTEGER
+    DIM k AS INTEGER
+    DIM o AS INTEGER
+    DIM bad AS INTEGER = 0
+    FOR j = first TO first + n - 1
+        k = j MOD 2
+        o = 1 - k
+        want = Want(src, j)
+        IF src = 1 THEN
+            gh.label = big + "a" + STR$(j)
+            a[k] = gh.label
+            a[k] = gh.label
+            IF gh.label <> want THEN bad = bad + 1
+            gh.label = big + "x" + STR$(j)
+            gh.label = big + "za" + STR$(j)
+        ELSEIF src = 2 THEN
+            h.label = big + "b" + STR$(j)
+            a[k] = h.label
+            a[k] = h.label
+            IF h.label <> want THEN bad = bad + 1
+            h.label = big + "x" + STR$(j)
+            h.label = big + "zb" + STR$(j)
+        ELSEIF src = 3 THEN
+            people[0].label = big + "c" + STR$(j)
+            a[k] = people[0].label
+            a[k] = people[0].label
+            IF people[0].label <> want THEN bad = bad + 1
+            people[0].label = big + "x" + STR$(j)
+            people[0].label = big + "zc" + STR$(j)
+        ELSEIF src = 4 THEN
+            gtext = big + "d" + STR$(j)
+            a[k] = gtext
+            a[k] = gtext
+            IF gtext <> want THEN bad = bad + 1
+            gtext = big + "x" + STR$(j)
+            gtext = big + "zd" + STR$(j)
+        ELSEIF src = 5 THEN
+            t = big + "e" + STR$(j)
+            a[k] = t
+            a[k] = t
+            IF t <> want THEN bad = bad + 1
+            t = big + "x" + STR$(j)
+            t = big + "ze" + STR$(j)
+        ELSEIF src = 6 THEN
+            t = big + "f" + STR$(j)
+            PutText_AsArray(k, t, a)
+            PutText_AsArray(k, t, a)
+            IF t <> want THEN bad = bad + 1
+            t = big + "x" + STR$(j)
+            t = big + "zf" + STR$(j)
+        ELSEIF src = 7 THEN
+            PutText_AsArray(k, big + "g" + STR$(j), a)
+            PutText_AsArray(k, big + "g" + STR$(j), a)
+        ELSEIF src = 8 THEN
+            other[0] = big + "h" + STR$(j)
+            a[k] = other[0]
+            a[k] = other[0]
+            IF other[0] <> want THEN bad = bad + 1
+            other[0] = big + "x" + STR$(j)
+            other[0] = big + "zh" + STR$(j)
+        ELSEIF src = 9 THEN
+            gmap{"k"} = big + "i" + STR$(j)
+            a[k] = gmap{"k"}
+            a[k] = gmap{"k"}
+            IF gmap{"k"} <> want THEN bad = bad + 1
+            gmap{"k"} = big + "x" + STR$(j)
+            gmap{"k"} = big + "zi" + STR$(j)
+        ELSEIF src = 10 THEN
+            a[k] = Made("j", j)
+            a[k] = Made("j", j)
+        ELSEIF src = 11 THEN
+            a[k] = big + "k" + STR$(j)
+            a[k] = big + "k" + STR$(j)
+        ELSEIF src = 12 THEN
+            PutLocalText_AsArray(k, j, a)
+            PutLocalText_AsArray(k, j, a)
+        ELSEIF src = 13 THEN
+            PutLocalField_AsArray(k, j, a)
+            PutLocalField_AsArray(k, j, a)
+        ELSE
+            a[k] = "a text spelled in the program"
+            a[k] = "a text spelled in the program"
+        ENDIF
+        IF a[k] <> want THEN bad = bad + 1
+        IF j > first ANDALSO a[o] <> Want(src, j - 1) THEN bad = bad + 1
+    NEXT j
+    RETURN bad
+ENDFUNC
+
+' Writes the cell n times from a source that keeps one text, and answers
+' the length of what the cell holds.
+FUNC Fill_AsArray(src AS INTEGER, n AS INTEGER, a AS ARRAY) AS INTEGER
+    DIM h AS Holder
+    DIM t AS STRING = big + "t"
+    DIM j AS INTEGER
+    DIM k AS INTEGER = 0
+    gh.label = big + "a"
+    h.label = big + "b"
+    people[0].label = big + "c"
+    gtext = big + "d"
+    other[0] = big + "h"
+    gmap{"k"} = big + "i"
+    FOR j = 1 TO n
+        k = j MOD 2
+        IF src = 1 THEN
+            a[k] = gh.label
+        ELSEIF src = 2 THEN
+            a[k] = h.label
+        ELSEIF src = 3 THEN
+            a[k] = people[0].label
+        ELSEIF src = 4 THEN
+            a[k] = gtext
+        ELSEIF src = 5 THEN
+            a[k] = t
+        ELSEIF src = 6 THEN
+            PutText_AsArray(k, t, a)
+        ELSEIF src = 7 THEN
+            PutText_AsArray(k, big + "g" + STR$(j), a)
+        ELSEIF src = 8 THEN
+            a[k] = other[0]
+        ELSEIF src = 9 THEN
+            a[k] = gmap{"k"}
+        ELSEIF src = 10 THEN
+            a[k] = Made("j", j)
+        ELSEIF src = 11 THEN
+            a[k] = big + "k" + STR$(j)
+        ELSEIF src = 12 THEN
+            PutLocalText_AsArray(k, j, a)
+        ELSEIF src = 13 THEN
+            PutLocalField_AsArray(k, j, a)
+        ELSE
+            a[k] = "a text spelled in the program"
+        ENDIF
+    NEXT j
+    RETURN LEN(a[k])
+ENDFUNC
+
+SUB PutText_AsVariant(k AS INTEGER, v AS STRING, a AS VARIANT)
+    a[k] = v
+ENDSUB
+
+SUB PutLocalText_AsVariant(k AS INTEGER, j AS INTEGER, a AS VARIANT)
+    DIM t AS STRING = big + "l" + STR$(j)
+    a[k] = t
+ENDSUB
+
+SUB PutLocalField_AsVariant(k AS INTEGER, j AS INTEGER, a AS VARIANT)
+    DIM h AS Holder
+    h.label = big + "m" + STR$(j)
+    a[k] = h.label
+ENDSUB
+
+FUNC Run_AsVariant(src AS INTEGER, first AS INTEGER, n AS INTEGER, a AS VARIANT) AS INTEGER
+    DIM h AS Holder
+    DIM t AS STRING = ""
+    DIM want AS STRING = ""
+    DIM j AS INTEGER
+    DIM k AS INTEGER
+    DIM o AS INTEGER
+    DIM bad AS INTEGER = 0
+    FOR j = first TO first + n - 1
+        k = j MOD 2
+        o = 1 - k
+        want = Want(src, j)
+        IF src = 1 THEN
+            gh.label = big + "a" + STR$(j)
+            a[k] = gh.label
+            a[k] = gh.label
+            IF gh.label <> want THEN bad = bad + 1
+            gh.label = big + "x" + STR$(j)
+            gh.label = big + "za" + STR$(j)
+        ELSEIF src = 2 THEN
+            h.label = big + "b" + STR$(j)
+            a[k] = h.label
+            a[k] = h.label
+            IF h.label <> want THEN bad = bad + 1
+            h.label = big + "x" + STR$(j)
+            h.label = big + "zb" + STR$(j)
+        ELSEIF src = 3 THEN
+            people[0].label = big + "c" + STR$(j)
+            a[k] = people[0].label
+            a[k] = people[0].label
+            IF people[0].label <> want THEN bad = bad + 1
+            people[0].label = big + "x" + STR$(j)
+            people[0].label = big + "zc" + STR$(j)
+        ELSEIF src = 4 THEN
+            gtext = big + "d" + STR$(j)
+            a[k] = gtext
+            a[k] = gtext
+            IF gtext <> want THEN bad = bad + 1
+            gtext = big + "x" + STR$(j)
+            gtext = big + "zd" + STR$(j)
+        ELSEIF src = 5 THEN
+            t = big + "e" + STR$(j)
+            a[k] = t
+            a[k] = t
+            IF t <> want THEN bad = bad + 1
+            t = big + "x" + STR$(j)
+            t = big + "ze" + STR$(j)
+        ELSEIF src = 6 THEN
+            t = big + "f" + STR$(j)
+            PutText_AsVariant(k, t, a)
+            PutText_AsVariant(k, t, a)
+            IF t <> want THEN bad = bad + 1
+            t = big + "x" + STR$(j)
+            t = big + "zf" + STR$(j)
+        ELSEIF src = 7 THEN
+            PutText_AsVariant(k, big + "g" + STR$(j), a)
+            PutText_AsVariant(k, big + "g" + STR$(j), a)
+        ELSEIF src = 8 THEN
+            other[0] = big + "h" + STR$(j)
+            a[k] = other[0]
+            a[k] = other[0]
+            IF other[0] <> want THEN bad = bad + 1
+            other[0] = big + "x" + STR$(j)
+            other[0] = big + "zh" + STR$(j)
+        ELSEIF src = 9 THEN
+            gmap{"k"} = big + "i" + STR$(j)
+            a[k] = gmap{"k"}
+            a[k] = gmap{"k"}
+            IF gmap{"k"} <> want THEN bad = bad + 1
+            gmap{"k"} = big + "x" + STR$(j)
+            gmap{"k"} = big + "zi" + STR$(j)
+        ELSEIF src = 10 THEN
+            a[k] = Made("j", j)
+            a[k] = Made("j", j)
+        ELSEIF src = 11 THEN
+            a[k] = big + "k" + STR$(j)
+            a[k] = big + "k" + STR$(j)
+        ELSEIF src = 12 THEN
+            PutLocalText_AsVariant(k, j, a)
+            PutLocalText_AsVariant(k, j, a)
+        ELSEIF src = 13 THEN
+            PutLocalField_AsVariant(k, j, a)
+            PutLocalField_AsVariant(k, j, a)
+        ELSE
+            a[k] = "a text spelled in the program"
+            a[k] = "a text spelled in the program"
+        ENDIF
+        IF a[k] <> want THEN bad = bad + 1
+        IF j > first ANDALSO a[o] <> Want(src, j - 1) THEN bad = bad + 1
+    NEXT j
+    RETURN bad
+ENDFUNC
+
+' Writes the cell n times from a source that keeps one text, and answers
+' the length of what the cell holds.
+FUNC Fill_AsVariant(src AS INTEGER, n AS INTEGER, a AS VARIANT) AS INTEGER
+    DIM h AS Holder
+    DIM t AS STRING = big + "t"
+    DIM j AS INTEGER
+    DIM k AS INTEGER = 0
+    gh.label = big + "a"
+    h.label = big + "b"
+    people[0].label = big + "c"
+    gtext = big + "d"
+    other[0] = big + "h"
+    gmap{"k"} = big + "i"
+    FOR j = 1 TO n
+        k = j MOD 2
+        IF src = 1 THEN
+            a[k] = gh.label
+        ELSEIF src = 2 THEN
+            a[k] = h.label
+        ELSEIF src = 3 THEN
+            a[k] = people[0].label
+        ELSEIF src = 4 THEN
+            a[k] = gtext
+        ELSEIF src = 5 THEN
+            a[k] = t
+        ELSEIF src = 6 THEN
+            PutText_AsVariant(k, t, a)
+        ELSEIF src = 7 THEN
+            PutText_AsVariant(k, big + "g" + STR$(j), a)
+        ELSEIF src = 8 THEN
+            a[k] = other[0]
+        ELSEIF src = 9 THEN
+            a[k] = gmap{"k"}
+        ELSEIF src = 10 THEN
+            a[k] = Made("j", j)
+        ELSEIF src = 11 THEN
+            a[k] = big + "k" + STR$(j)
+        ELSEIF src = 12 THEN
+            PutLocalText_AsVariant(k, j, a)
+        ELSEIF src = 13 THEN
+            PutLocalField_AsVariant(k, j, a)
+        ELSE
+            a[k] = "a text spelled in the program"
+        ENDIF
+    NEXT j
+    RETURN LEN(a[k])
+ENDFUNC
+
+SUB PutText_Field(k AS INTEGER, v AS STRING)
+    shelf.items[k] = v
+ENDSUB
+
+SUB PutLocalText_Field(k AS INTEGER, j AS INTEGER)
+    DIM t AS STRING = big + "l" + STR$(j)
+    shelf.items[k] = t
+ENDSUB
+
+SUB PutLocalField_Field(k AS INTEGER, j AS INTEGER)
+    DIM h AS Holder
+    h.label = big + "m" + STR$(j)
+    shelf.items[k] = h.label
+ENDSUB
+
+FUNC Run_Field(src AS INTEGER, first AS INTEGER, n AS INTEGER) AS INTEGER
+    DIM h AS Holder
+    DIM t AS STRING = ""
+    DIM want AS STRING = ""
+    DIM j AS INTEGER
+    DIM k AS INTEGER
+    DIM o AS INTEGER
+    DIM bad AS INTEGER = 0
+    FOR j = first TO first + n - 1
+        k = j MOD 2
+        o = 1 - k
+        want = Want(src, j)
+        IF src = 1 THEN
+            gh.label = big + "a" + STR$(j)
+            shelf.items[k] = gh.label
+            shelf.items[k] = gh.label
+            IF gh.label <> want THEN bad = bad + 1
+            gh.label = big + "x" + STR$(j)
+            gh.label = big + "za" + STR$(j)
+        ELSEIF src = 2 THEN
+            h.label = big + "b" + STR$(j)
+            shelf.items[k] = h.label
+            shelf.items[k] = h.label
+            IF h.label <> want THEN bad = bad + 1
+            h.label = big + "x" + STR$(j)
+            h.label = big + "zb" + STR$(j)
+        ELSEIF src = 3 THEN
+            people[0].label = big + "c" + STR$(j)
+            shelf.items[k] = people[0].label
+            shelf.items[k] = people[0].label
+            IF people[0].label <> want THEN bad = bad + 1
+            people[0].label = big + "x" + STR$(j)
+            people[0].label = big + "zc" + STR$(j)
+        ELSEIF src = 4 THEN
+            gtext = big + "d" + STR$(j)
+            shelf.items[k] = gtext
+            shelf.items[k] = gtext
+            IF gtext <> want THEN bad = bad + 1
+            gtext = big + "x" + STR$(j)
+            gtext = big + "zd" + STR$(j)
+        ELSEIF src = 5 THEN
+            t = big + "e" + STR$(j)
+            shelf.items[k] = t
+            shelf.items[k] = t
+            IF t <> want THEN bad = bad + 1
+            t = big + "x" + STR$(j)
+            t = big + "ze" + STR$(j)
+        ELSEIF src = 6 THEN
+            t = big + "f" + STR$(j)
+            PutText_Field(k, t)
+            PutText_Field(k, t)
+            IF t <> want THEN bad = bad + 1
+            t = big + "x" + STR$(j)
+            t = big + "zf" + STR$(j)
+        ELSEIF src = 7 THEN
+            PutText_Field(k, big + "g" + STR$(j))
+            PutText_Field(k, big + "g" + STR$(j))
+        ELSEIF src = 8 THEN
+            other[0] = big + "h" + STR$(j)
+            shelf.items[k] = other[0]
+            shelf.items[k] = other[0]
+            IF other[0] <> want THEN bad = bad + 1
+            other[0] = big + "x" + STR$(j)
+            other[0] = big + "zh" + STR$(j)
+        ELSEIF src = 9 THEN
+            gmap{"k"} = big + "i" + STR$(j)
+            shelf.items[k] = gmap{"k"}
+            shelf.items[k] = gmap{"k"}
+            IF gmap{"k"} <> want THEN bad = bad + 1
+            gmap{"k"} = big + "x" + STR$(j)
+            gmap{"k"} = big + "zi" + STR$(j)
+        ELSEIF src = 10 THEN
+            shelf.items[k] = Made("j", j)
+            shelf.items[k] = Made("j", j)
+        ELSEIF src = 11 THEN
+            shelf.items[k] = big + "k" + STR$(j)
+            shelf.items[k] = big + "k" + STR$(j)
+        ELSEIF src = 12 THEN
+            PutLocalText_Field(k, j)
+            PutLocalText_Field(k, j)
+        ELSEIF src = 13 THEN
+            PutLocalField_Field(k, j)
+            PutLocalField_Field(k, j)
+        ELSE
+            shelf.items[k] = "a text spelled in the program"
+            shelf.items[k] = "a text spelled in the program"
+        ENDIF
+        IF shelf.items[k] <> want THEN bad = bad + 1
+        IF j > first ANDALSO shelf.items[o] <> Want(src, j - 1) THEN bad = bad + 1
+    NEXT j
+    RETURN bad
+ENDFUNC
+
+' Writes the cell n times from a source that keeps one text, and answers
+' the length of what the cell holds.
+FUNC Fill_Field(src AS INTEGER, n AS INTEGER) AS INTEGER
+    DIM h AS Holder
+    DIM t AS STRING = big + "t"
+    DIM j AS INTEGER
+    DIM k AS INTEGER = 0
+    gh.label = big + "a"
+    h.label = big + "b"
+    people[0].label = big + "c"
+    gtext = big + "d"
+    other[0] = big + "h"
+    gmap{"k"} = big + "i"
+    FOR j = 1 TO n
+        k = j MOD 2
+        IF src = 1 THEN
+            shelf.items[k] = gh.label
+        ELSEIF src = 2 THEN
+            shelf.items[k] = h.label
+        ELSEIF src = 3 THEN
+            shelf.items[k] = people[0].label
+        ELSEIF src = 4 THEN
+            shelf.items[k] = gtext
+        ELSEIF src = 5 THEN
+            shelf.items[k] = t
+        ELSEIF src = 6 THEN
+            PutText_Field(k, t)
+        ELSEIF src = 7 THEN
+            PutText_Field(k, big + "g" + STR$(j))
+        ELSEIF src = 8 THEN
+            shelf.items[k] = other[0]
+        ELSEIF src = 9 THEN
+            shelf.items[k] = gmap{"k"}
+        ELSEIF src = 10 THEN
+            shelf.items[k] = Made("j", j)
+        ELSEIF src = 11 THEN
+            shelf.items[k] = big + "k" + STR$(j)
+        ELSEIF src = 12 THEN
+            PutLocalText_Field(k, j)
+        ELSEIF src = 13 THEN
+            PutLocalField_Field(k, j)
+        ELSE
+            shelf.items[k] = "a text spelled in the program"
+        ENDIF
+    NEXT j
+    RETURN LEN(shelf.items[k])
+ENDFUNC
+
+SUB PutText_InMap(k AS INTEGER, v AS STRING)
+    inmap{"cells"}[k] = v
+ENDSUB
+
+SUB PutLocalText_InMap(k AS INTEGER, j AS INTEGER)
+    DIM t AS STRING = big + "l" + STR$(j)
+    inmap{"cells"}[k] = t
+ENDSUB
+
+SUB PutLocalField_InMap(k AS INTEGER, j AS INTEGER)
+    DIM h AS Holder
+    h.label = big + "m" + STR$(j)
+    inmap{"cells"}[k] = h.label
+ENDSUB
+
+FUNC Run_InMap(src AS INTEGER, first AS INTEGER, n AS INTEGER) AS INTEGER
+    DIM h AS Holder
+    DIM t AS STRING = ""
+    DIM want AS STRING = ""
+    DIM j AS INTEGER
+    DIM k AS INTEGER
+    DIM o AS INTEGER
+    DIM bad AS INTEGER = 0
+    FOR j = first TO first + n - 1
+        k = j MOD 2
+        o = 1 - k
+        want = Want(src, j)
+        IF src = 1 THEN
+            gh.label = big + "a" + STR$(j)
+            inmap{"cells"}[k] = gh.label
+            inmap{"cells"}[k] = gh.label
+            IF gh.label <> want THEN bad = bad + 1
+            gh.label = big + "x" + STR$(j)
+            gh.label = big + "za" + STR$(j)
+        ELSEIF src = 2 THEN
+            h.label = big + "b" + STR$(j)
+            inmap{"cells"}[k] = h.label
+            inmap{"cells"}[k] = h.label
+            IF h.label <> want THEN bad = bad + 1
+            h.label = big + "x" + STR$(j)
+            h.label = big + "zb" + STR$(j)
+        ELSEIF src = 3 THEN
+            people[0].label = big + "c" + STR$(j)
+            inmap{"cells"}[k] = people[0].label
+            inmap{"cells"}[k] = people[0].label
+            IF people[0].label <> want THEN bad = bad + 1
+            people[0].label = big + "x" + STR$(j)
+            people[0].label = big + "zc" + STR$(j)
+        ELSEIF src = 4 THEN
+            gtext = big + "d" + STR$(j)
+            inmap{"cells"}[k] = gtext
+            inmap{"cells"}[k] = gtext
+            IF gtext <> want THEN bad = bad + 1
+            gtext = big + "x" + STR$(j)
+            gtext = big + "zd" + STR$(j)
+        ELSEIF src = 5 THEN
+            t = big + "e" + STR$(j)
+            inmap{"cells"}[k] = t
+            inmap{"cells"}[k] = t
+            IF t <> want THEN bad = bad + 1
+            t = big + "x" + STR$(j)
+            t = big + "ze" + STR$(j)
+        ELSEIF src = 6 THEN
+            t = big + "f" + STR$(j)
+            PutText_InMap(k, t)
+            PutText_InMap(k, t)
+            IF t <> want THEN bad = bad + 1
+            t = big + "x" + STR$(j)
+            t = big + "zf" + STR$(j)
+        ELSEIF src = 7 THEN
+            PutText_InMap(k, big + "g" + STR$(j))
+            PutText_InMap(k, big + "g" + STR$(j))
+        ELSEIF src = 8 THEN
+            other[0] = big + "h" + STR$(j)
+            inmap{"cells"}[k] = other[0]
+            inmap{"cells"}[k] = other[0]
+            IF other[0] <> want THEN bad = bad + 1
+            other[0] = big + "x" + STR$(j)
+            other[0] = big + "zh" + STR$(j)
+        ELSEIF src = 9 THEN
+            gmap{"k"} = big + "i" + STR$(j)
+            inmap{"cells"}[k] = gmap{"k"}
+            inmap{"cells"}[k] = gmap{"k"}
+            IF gmap{"k"} <> want THEN bad = bad + 1
+            gmap{"k"} = big + "x" + STR$(j)
+            gmap{"k"} = big + "zi" + STR$(j)
+        ELSEIF src = 10 THEN
+            inmap{"cells"}[k] = Made("j", j)
+            inmap{"cells"}[k] = Made("j", j)
+        ELSEIF src = 11 THEN
+            inmap{"cells"}[k] = big + "k" + STR$(j)
+            inmap{"cells"}[k] = big + "k" + STR$(j)
+        ELSEIF src = 12 THEN
+            PutLocalText_InMap(k, j)
+            PutLocalText_InMap(k, j)
+        ELSEIF src = 13 THEN
+            PutLocalField_InMap(k, j)
+            PutLocalField_InMap(k, j)
+        ELSE
+            inmap{"cells"}[k] = "a text spelled in the program"
+            inmap{"cells"}[k] = "a text spelled in the program"
+        ENDIF
+        IF inmap{"cells"}[k] <> want THEN bad = bad + 1
+        IF j > first ANDALSO inmap{"cells"}[o] <> Want(src, j - 1) THEN bad = bad + 1
+    NEXT j
+    RETURN bad
+ENDFUNC
+
+' Writes the cell n times from a source that keeps one text, and answers
+' the length of what the cell holds.
+FUNC Fill_InMap(src AS INTEGER, n AS INTEGER) AS INTEGER
+    DIM h AS Holder
+    DIM t AS STRING = big + "t"
+    DIM j AS INTEGER
+    DIM k AS INTEGER = 0
+    gh.label = big + "a"
+    h.label = big + "b"
+    people[0].label = big + "c"
+    gtext = big + "d"
+    other[0] = big + "h"
+    gmap{"k"} = big + "i"
+    FOR j = 1 TO n
+        k = j MOD 2
+        IF src = 1 THEN
+            inmap{"cells"}[k] = gh.label
+        ELSEIF src = 2 THEN
+            inmap{"cells"}[k] = h.label
+        ELSEIF src = 3 THEN
+            inmap{"cells"}[k] = people[0].label
+        ELSEIF src = 4 THEN
+            inmap{"cells"}[k] = gtext
+        ELSEIF src = 5 THEN
+            inmap{"cells"}[k] = t
+        ELSEIF src = 6 THEN
+            PutText_InMap(k, t)
+        ELSEIF src = 7 THEN
+            PutText_InMap(k, big + "g" + STR$(j))
+        ELSEIF src = 8 THEN
+            inmap{"cells"}[k] = other[0]
+        ELSEIF src = 9 THEN
+            inmap{"cells"}[k] = gmap{"k"}
+        ELSEIF src = 10 THEN
+            inmap{"cells"}[k] = Made("j", j)
+        ELSEIF src = 11 THEN
+            inmap{"cells"}[k] = big + "k" + STR$(j)
+        ELSEIF src = 12 THEN
+            PutLocalText_InMap(k, j)
+        ELSEIF src = 13 THEN
+            PutLocalField_InMap(k, j)
+        ELSE
+            inmap{"cells"}[k] = "a text spelled in the program"
+        ENDIF
+    NEXT j
+    RETURN LEN(inmap{"cells"}[k])
+ENDFUNC
+
+SUB PutText_Matrix(k AS INTEGER, v AS STRING)
+    table[1][k] = v
+ENDSUB
+
+SUB PutLocalText_Matrix(k AS INTEGER, j AS INTEGER)
+    DIM t AS STRING = big + "l" + STR$(j)
+    table[1][k] = t
+ENDSUB
+
+SUB PutLocalField_Matrix(k AS INTEGER, j AS INTEGER)
+    DIM h AS Holder
+    h.label = big + "m" + STR$(j)
+    table[1][k] = h.label
+ENDSUB
+
+FUNC Run_Matrix(src AS INTEGER, first AS INTEGER, n AS INTEGER) AS INTEGER
+    DIM h AS Holder
+    DIM t AS STRING = ""
+    DIM want AS STRING = ""
+    DIM j AS INTEGER
+    DIM k AS INTEGER
+    DIM o AS INTEGER
+    DIM bad AS INTEGER = 0
+    FOR j = first TO first + n - 1
+        k = j MOD 2
+        o = 1 - k
+        want = Want(src, j)
+        IF src = 1 THEN
+            gh.label = big + "a" + STR$(j)
+            table[1][k] = gh.label
+            table[1][k] = gh.label
+            IF gh.label <> want THEN bad = bad + 1
+            gh.label = big + "x" + STR$(j)
+            gh.label = big + "za" + STR$(j)
+        ELSEIF src = 2 THEN
+            h.label = big + "b" + STR$(j)
+            table[1][k] = h.label
+            table[1][k] = h.label
+            IF h.label <> want THEN bad = bad + 1
+            h.label = big + "x" + STR$(j)
+            h.label = big + "zb" + STR$(j)
+        ELSEIF src = 3 THEN
+            people[0].label = big + "c" + STR$(j)
+            table[1][k] = people[0].label
+            table[1][k] = people[0].label
+            IF people[0].label <> want THEN bad = bad + 1
+            people[0].label = big + "x" + STR$(j)
+            people[0].label = big + "zc" + STR$(j)
+        ELSEIF src = 4 THEN
+            gtext = big + "d" + STR$(j)
+            table[1][k] = gtext
+            table[1][k] = gtext
+            IF gtext <> want THEN bad = bad + 1
+            gtext = big + "x" + STR$(j)
+            gtext = big + "zd" + STR$(j)
+        ELSEIF src = 5 THEN
+            t = big + "e" + STR$(j)
+            table[1][k] = t
+            table[1][k] = t
+            IF t <> want THEN bad = bad + 1
+            t = big + "x" + STR$(j)
+            t = big + "ze" + STR$(j)
+        ELSEIF src = 6 THEN
+            t = big + "f" + STR$(j)
+            PutText_Matrix(k, t)
+            PutText_Matrix(k, t)
+            IF t <> want THEN bad = bad + 1
+            t = big + "x" + STR$(j)
+            t = big + "zf" + STR$(j)
+        ELSEIF src = 7 THEN
+            PutText_Matrix(k, big + "g" + STR$(j))
+            PutText_Matrix(k, big + "g" + STR$(j))
+        ELSEIF src = 8 THEN
+            other[0] = big + "h" + STR$(j)
+            table[1][k] = other[0]
+            table[1][k] = other[0]
+            IF other[0] <> want THEN bad = bad + 1
+            other[0] = big + "x" + STR$(j)
+            other[0] = big + "zh" + STR$(j)
+        ELSEIF src = 9 THEN
+            gmap{"k"} = big + "i" + STR$(j)
+            table[1][k] = gmap{"k"}
+            table[1][k] = gmap{"k"}
+            IF gmap{"k"} <> want THEN bad = bad + 1
+            gmap{"k"} = big + "x" + STR$(j)
+            gmap{"k"} = big + "zi" + STR$(j)
+        ELSEIF src = 10 THEN
+            table[1][k] = Made("j", j)
+            table[1][k] = Made("j", j)
+        ELSEIF src = 11 THEN
+            table[1][k] = big + "k" + STR$(j)
+            table[1][k] = big + "k" + STR$(j)
+        ELSEIF src = 12 THEN
+            PutLocalText_Matrix(k, j)
+            PutLocalText_Matrix(k, j)
+        ELSEIF src = 13 THEN
+            PutLocalField_Matrix(k, j)
+            PutLocalField_Matrix(k, j)
+        ELSE
+            table[1][k] = "a text spelled in the program"
+            table[1][k] = "a text spelled in the program"
+        ENDIF
+        IF table[1][k] <> want THEN bad = bad + 1
+        IF j > first ANDALSO table[1][o] <> Want(src, j - 1) THEN bad = bad + 1
+    NEXT j
+    RETURN bad
+ENDFUNC
+
+' Writes the cell n times from a source that keeps one text, and answers
+' the length of what the cell holds.
+FUNC Fill_Matrix(src AS INTEGER, n AS INTEGER) AS INTEGER
+    DIM h AS Holder
+    DIM t AS STRING = big + "t"
+    DIM j AS INTEGER
+    DIM k AS INTEGER = 0
+    gh.label = big + "a"
+    h.label = big + "b"
+    people[0].label = big + "c"
+    gtext = big + "d"
+    other[0] = big + "h"
+    gmap{"k"} = big + "i"
+    FOR j = 1 TO n
+        k = j MOD 2
+        IF src = 1 THEN
+            table[1][k] = gh.label
+        ELSEIF src = 2 THEN
+            table[1][k] = h.label
+        ELSEIF src = 3 THEN
+            table[1][k] = people[0].label
+        ELSEIF src = 4 THEN
+            table[1][k] = gtext
+        ELSEIF src = 5 THEN
+            table[1][k] = t
+        ELSEIF src = 6 THEN
+            PutText_Matrix(k, t)
+        ELSEIF src = 7 THEN
+            PutText_Matrix(k, big + "g" + STR$(j))
+        ELSEIF src = 8 THEN
+            table[1][k] = other[0]
+        ELSEIF src = 9 THEN
+            table[1][k] = gmap{"k"}
+        ELSEIF src = 10 THEN
+            table[1][k] = Made("j", j)
+        ELSEIF src = 11 THEN
+            table[1][k] = big + "k" + STR$(j)
+        ELSEIF src = 12 THEN
+            PutLocalText_Matrix(k, j)
+        ELSEIF src = 13 THEN
+            PutLocalField_Matrix(k, j)
+        ELSE
+            table[1][k] = "a text spelled in the program"
+        ENDIF
+    NEXT j
+    RETURN LEN(table[1][k])
+ENDFUNC
+
+FUNC Applies(holder AS INTEGER, src AS INTEGER) AS BOOLEAN
+    IF only_holder <> 0 ANDALSO only_holder <> holder THEN RETURN FALSE
+    IF only_source <> 0 ANDALSO only_source <> src THEN RETURN FALSE
+    IF holder = 2 ANDALSO (src = 6 ORELSE src = 7 ORELSE src = 12 ORELSE src = 13) THEN RETURN FALSE
+    RETURN TRUE
+ENDFUNC
+
+FUNC OneRound(holder AS INTEGER, src AS INTEGER, first AS INTEGER, n AS INTEGER, la AS ARRAY, lv AS VARIANT) AS INTEGER
+    IF holder = 1 THEN RETURN Run_Global(src, first, n)
+    IF holder = 2 THEN RETURN Run_Local(src, first, n)
+    IF holder = 3 THEN RETURN Run_Sent(src, first, n)
+    IF holder = 4 THEN RETURN Run_AsArray(src, first, n, la)
+    IF holder = 5 THEN RETURN Run_AsVariant(src, first, n, lv)
+    IF holder = 6 THEN RETURN Run_Field(src, first, n)
+    IF holder = 7 THEN RETURN Run_InMap(src, first, n)
+    RETURN Run_Matrix(src, first, n)
+ENDFUNC
+
+FUNC FillOne(holder AS INTEGER, src AS INTEGER, n AS INTEGER, la AS ARRAY, lv AS VARIANT) AS INTEGER
+    IF holder = 1 THEN RETURN Fill_Global(src, n)
+    IF holder = 2 THEN RETURN Fill_Local(src, n)
+    IF holder = 3 THEN RETURN Fill_Sent(src, n)
+    IF holder = 4 THEN RETURN Fill_AsArray(src, n, la)
+    IF holder = 5 THEN RETURN Fill_AsVariant(src, n, lv)
+    IF holder = 6 THEN RETURN Fill_Field(src, n)
+    IF holder = 7 THEN RETURN Fill_InMap(src, n)
+    RETURN Fill_Matrix(src, n)
+ENDFUNC
+
+' The array of a holder is replaced, which lets the one before go.
+SUB Renew(holder AS INTEGER)
+    IF holder = 1 THEN garr = ["", ""]
+    IF holder = 4 THEN lent = ["", ""]
+    IF holder = 5 THEN lent_v = ["", ""]
+    IF holder = 6 THEN shelf.items = ["", ""]
+    IF holder = 7 THEN inmap{"cells"} = ["", ""]
+    IF holder = 8 THEN table = [["", ""], ["", ""]]
+ENDSUB
+
+' The passes of one row in rounds; after each round the array goes and the
+' source is read. Answers the number of wrong reads.
+FUNC AllRounds(holder AS INTEGER, src AS INTEGER, total AS INTEGER) AS INTEGER
+    DIM bad AS INTEGER = 0
+    DIM first AS INTEGER = 1
+    DIM n AS INTEGER
+    WHILE first <= total
+        n = per_round
+        IF first + n - 1 > total THEN n = total - first + 1
+        bad = bad + OneRound(holder, src, first, n, lent, lent_v)
+        Renew(holder)
+        IF NOT SourceStill(src, first + n - 1) THEN bad = bad + 1
+        first = first + n
+    WEND
+    RETURN bad
+ENDFUNC
+
+ASYNC FUNC TaskRounds(holder AS INTEGER, src AS INTEGER, total AS INTEGER) AS INTEGER
+    RETURN AllRounds(holder, src, total)
+ENDFUNC
+
+ASYNC FUNC TaskFill(holder AS INTEGER, src AS INTEGER, n AS INTEGER) AS INTEGER
+    RETURN FillOne(holder, src, n, lent, lent_v)
+ENDFUNC
+
+' The task writes cells of an array of the main thread.
+ASYNC FUNC TaskLent(src AS INTEGER, total AS INTEGER, a AS VARIANT) AS INTEGER
+    RETURN Run_AsVariant(src, 1, total, a)
+ENDFUNC
+
+DIM holder_no AS INTEGER
+DIM source_no AS INTEGER
+DIM wrong AS INTEGER = 0
+DIM heap0 AS INTEGER = 0
+DIM grown AS INTEGER = 0
+DIM filled AS INTEGER = 0
+DIM row_name AS STRING = ""
+DIM shared AS ARRAY = ["", ""]
+DIM fill_n AS INTEGER = passes
+FOR holder_no = 1 TO 8
+    FOR source_no = 1 TO 14
+        IF Applies(holder_no, source_no) THEN
+            row_name = "main thread, " + holder_names[holder_no] + ", cell written from " + source_names[source_no]
+            wrong = AllRounds(holder_no, source_no, passes)
+            grown = 0
+            IF report THEN
+                filled = FillOne(holder_no, source_no, 64, lent, lent_v)
+                heap0 = SYS.HEAP()
+                filled = FillOne(holder_no, source_no, fill_n, lent, lent_v)
+                grown = SYS.HEAP() - heap0
+            ENDIF
+            Renew(holder_no)
+            IF report THEN PRINT "ROW main "; holder_no; "."; source_no; " "; row_name; ": "; wrong; " wrong, "; grown; " B over "; fill_n; " writes"
+            IF wrong <> 0 THEN PRINT "FAIL: "; row_name; ": "; wrong; " reads of a cell or a source are wrong"
+            Check(wrong = 0, row_name)
+
+            row_name = "task, " + holder_names[holder_no] + ", cell written from " + source_names[source_no]
+            wrong = AWAIT TaskRounds(holder_no, source_no, passes)
+            grown = 0
+            IF report THEN
+                filled = AWAIT TaskFill(holder_no, source_no, 64)
+                heap0 = SYS.HEAP()
+                filled = AWAIT TaskFill(holder_no, source_no, fill_n)
+                grown = SYS.HEAP() - heap0
+            ENDIF
+            IF report THEN PRINT "ROW task "; holder_no; "."; source_no; " "; row_name; ": "; wrong; " wrong, "; grown; " B over "; fill_n; " writes"
+            IF wrong <> 0 THEN PRINT "FAIL: "; row_name; ": "; wrong; " reads of a cell or a source are wrong"
+            Check(wrong = 0, row_name)
+        ENDIF
+    NEXT source_no
+NEXT holder_no
+
+FOR source_no = 1 TO 14
+    IF Applies(5, source_no) THEN
+        row_name = "array of the main thread handed to a task AS VARIANT, cell written from " + source_names[source_no]
+        shared = ["", ""]
+        wrong = AWAIT TaskLent(source_no, passes, shared)
+        IF shared[passes MOD 2] <> Want(source_no, passes) THEN wrong = wrong + 1
+        IF shared[1 - passes MOD 2] <> Want(source_no, passes - 1) THEN wrong = wrong + 1
+        IF report THEN PRINT "ROW lent 5."; source_no; " "; row_name; ": "; wrong; " wrong of "; passes; " passes"
+        IF wrong <> 0 THEN PRINT "FAIL: "; row_name; ": "; wrong; " reads of a cell or a source are wrong"
+        Check(wrong = 0, row_name)
+    ENDIF
+NEXT source_no
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

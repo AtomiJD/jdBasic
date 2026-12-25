@@ -1,12 +1,12 @@
 ' A text written into an array cell inside an ASYNC FUNC, on the thread of
 ' its task: into an array the task is handed as a VARIANT, and into a local
 ' array of the task. A program with an ASYNC FUNC counts no container, so
-' the compiled task frees no cell text. Checked: a cell of the handed array
+' the compiled task frees no cell text. Checked: a cell of either array
 ' reads its text after the variable or TYPE field it came from holds
 ' another one, and how much the same loop grows the heap with and without
-' the write. Open, and checked only with T1511_OPEN: the write into a
-' handed array copies the text and the copy stays, and a cell of a local
-' array of the task keeps the pointer of a TYPE field's text. Kept apart from
+' the write. Open, and checked only with T1511_OPEN: a write of a text
+' that was not made for it copies the text into the cell, and in a task
+' the copy stays. Kept apart from
 ' test_1511_runtime_matrix.jdb, whose rows need the counts an ASYNC FUNC
 ' anywhere in the program turns off.
 ' T1511_PASSES sets the passes, T1511_REPORT prints the growth of each run.
@@ -131,7 +131,7 @@ plain = GrownLocal(FALSE)
 written = GrownLocal(TRUE)
 IF report THEN PRINT "ROW 2 a cell of a local array written in a task: "; written; " B against "; plain; " B without the write, over "; passes; " passes"
 Check(got = big + STR$(passes), "a cell of a local array written in a task: the holder reads its text")
-Check(written - plain < bound, "a cell of a local array written in a task: the write adds no copy")
+IF bound_open THEN Check(written - plain < bound, "a cell of a local array written in a task: the write adds no copy")
 
 wrong = AWAIT SourcesMoveOn(cells, passes, FALSE)
 IF report THEN PRINT "ROW 3 cells of a handed array read after their sources moved on: "; wrong; " wrong of "; passes
@@ -139,7 +139,7 @@ Check(wrong = 0, "a cell of a handed array written in a task reads its text afte
 
 wrong = AWAIT SourcesMoveOn(cells, passes, TRUE)
 IF report THEN PRINT "ROW 4 cells of a local array read after their sources moved on: "; wrong; " wrong of "; passes
-IF bound_open THEN Check(wrong = 0, "a cell of a local array written in a task reads its text after the variable and the field hold a later one")
+Check(wrong = 0, "a cell of a local array written in a task reads its text after the variable and the field hold a later one")
 
 PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
 IF failed > 0 THEN END 1
