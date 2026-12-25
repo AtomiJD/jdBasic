@@ -196,12 +196,14 @@ ENDSUB
 
 BUNNY_PLAY.AUTO = FALSE
 BUNNY_CORE.SETSCENE(HandScene@)
+Check("a shut seal is a wall", BUNNY_WORLD.STUCK(32 * 16, 8 * 16 + 8))
 Check("behind a shut seal there is no door", DoorAt$("door_seal") = "")
 Check("the seal is within reach in front of its door", NearType$() = "seal")
 UseSeal(["back"])
 Check("a seal whose window was shut stays shut", NOT BUNNY_RULES.HOLDS("flag.seal_hall") ANDALSO NearType$() = "seal")
 UseSeal(["right"])
 Check("the stamp on the wrong row opens the seal of the map", BUNNY_RULES.HOLDS("flag.seal_hall"))
+Check("an open seal is no wall", NOT BUNNY_WORLD.STUCK(32 * 16, 8 * 16 + 8))
 Check("an open seal is not offered again", NearType$() <> "seal")
 Check("behind the open seal the door is found", DoorAt$("door_seal") = "door_seal")
 BUNNY_PLAY.AUTO = TRUE
@@ -212,5 +214,21 @@ FOR k = 1 TO 3
     BUNNY_GAME.GAMEFRAME()
 NEXT k
 Check("the door behind the seal leads to a place", BUNNY_WORLD.NEARTO([seal_door{"to"}, 40]))
+
+' ---- a lamp that is out ----
+
+BUNNY_GAME.HOOKDOOR(["map_vault_sample", "start"])
+DIM lamp_post = BUNNY_WORLD.MAPOBJECT("lamp3")
+BUNNY_WORLD.PUTPARTY(lamp_post{"x"}, lamp_post{"y"} + 14, "up")
+Check("a lamp that is out is within reach", NearType$() = "lamp")
+Check("the map is in the dark", BUNNY_WORLD.INGLOOM())
+IF NearType$() = "lamp" THEN BUNNY_PLAY.USENEAR(BUNNY_WORLD.NEARBY())
+Check("the lamp is lit and counted", BUNNY_RULES.HOLDS("flag.lamp3") ANDALSO BUNNY_RULES.HOLDS("flag.lamps>=1"))
+Check("a lamp that is lit is not offered again", NearType$() <> "lamp")
+lamp_post = BUNNY_WORLD.MAPOBJECT("lamp1")
+BUNNY_WORLD.PUTPARTY(lamp_post{"x"}, lamp_post{"y"} + 14, "up")
+Check("a lamp that was lit from the start is not offered", NearType$() <> "lamp")
+DIM saved = BUNNY_RULES.EFFECT("flag vault_saved")
+Check("the dark ends with its condition", NOT BUNNY_WORLD.INGLOOM())
 
 PRINT "RESULTS: "; passed; " passed, "; failed; " failed"

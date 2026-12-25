@@ -753,6 +753,17 @@ EXPORT SUB USENEAR(near)
                 TALK(near{"name"}, "")
             ELSEIF PLAYGAME(p{"game"} ?? "seal") THEN
                 DIM opened = BUNNY_RULES.EFFECT("flag seal_" + p{"id"})
+                BUNNY_SOUND.SFX("chest_open", 0.5, 0.8)
+            ENDIF
+            BUNNY_WORLD.OPENSEALS()
+        CASE "lamp"
+            ' A lamp that is out is lit with what the map asks for.
+            IF BUNNY_WORLD.LAMPNEEDS$() <> "" ANDALSO BUNNY_RULES.AMOUNT(BUNNY_WORLD.LAMPNEEDS$()) = 0 THEN
+                RUNSTEPS(["tell lamp.no_flame"], "")
+            ELSE
+                BUNNY_SOUND.SFX("search", 0.5, 1.4)
+                DIM lit = BUNNY_RULES.EFFECT("flag " + near{"name"})
+                lit = BUNNY_RULES.EFFECT("add lamps")
             ENDIF
         CASE "sign"
             IF MAP.EXISTS(BUNNY_RULES.D{"talk"}, near{"name"}) THEN

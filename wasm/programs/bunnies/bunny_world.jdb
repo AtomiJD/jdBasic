@@ -494,6 +494,23 @@ SUB LiftTrackTiles()
     NEXT o
 ENDSUB
 
+' The cells of a seal that is open are no walls.
+EXPORT SUB OPENSEALS()
+    DIM o = NONE
+    DIM c = 0
+    DIM r = 0
+    FOR EACH o IN by_type{"seal"} ?? []
+        IF BUNNY_RULES.HOLDS("flag.seal_" + (Props(o){"id"} ?? "")) THEN
+            FOR r = INT(o{"y"} / TILE) TO INT((o{"y"} + MAX([1, o{"h"} ?? 0]) - 1) / TILE)
+                FOR c = INT(o{"x"} / TILE) TO INT((o{"x"} + MAX([1, o{"w"} ?? 0]) - 1) / TILE)
+                    walls[r][c] = 0
+                    walls_low[r][c] = 0
+                NEXT c
+            NEXT r
+        ENDIF
+    NEXT o
+ENDSUB
+
 ' The cell beside a buffer where a cart rests, and the side it leaves by.
 FUNC RestCell(buffer$)
     DIM c = CellOf(by_name{buffer$})
@@ -645,7 +662,7 @@ SUB SortObjects()
         IF NOT MAP.EXISTS(by_name, o{"name"}) THEN by_name{o{"name"}} = o
         IF NOT MAP.EXISTS(by_type, kind$) THEN by_type{kind$} = []
         PUSH(by_type{kind$}, o)
-        IF kind$ = "sign" ORELSE kind$ = "search" ORELSE kind$ = "dig" ORELSE kind$ = "bell" ORELSE kind$ = "pier" ORELSE kind$ = "lever" ORELSE kind$ = "seal" ORELSE (kind$ = "spot" ANDALSO MAP.EXISTS(Props(o), "talk")) THEN PUSH(to_touch, o)
+        IF kind$ = "sign" ORELSE kind$ = "search" ORELSE kind$ = "dig" ORELSE kind$ = "bell" ORELSE kind$ = "pier" ORELSE kind$ = "lever" ORELSE kind$ = "seal" ORELSE (kind$ = "lamp" ANDALSO (Props(o){"lit"} ?? 0) = 0) ORELSE (kind$ = "spot" ANDALSO MAP.EXISTS(Props(o), "talk")) THEN PUSH(to_touch, o)
     NEXT o
 ENDSUB
 
@@ -695,6 +712,7 @@ EXPORT SUB OPENMAP(name$, at$)
         NEXT o
         FindWalls
         LiftTrackTiles
+        OPENSEALS
         Bake
         MakeSwaps
         MakeTrack
@@ -1854,7 +1872,7 @@ EXPORT FUNC NEARBY()
             DIM ox = CLAMP(px, o{"x"}, o{"x"} + (o{"w"} ?? 0))
             DIM oy = CLAMP(py, o{"y"}, o{"y"} + (o{"h"} ?? 0))
             far = SQR((ox - px) ^ 2 + (oy - py) ^ 2) + 3
-            IF far < MIN([least, 22]) ANDALSO NOT Taken(o{"name"}) ANDALSO BUNNY_RULES.HOLDS(Props(o){"when"} ?? "") THEN
+            IF far < MIN([least, 22]) ANDALSO NOT (kind$ = "lamp" ANDALSO BUNNY_RULES.HOLDS("flag." + o{"name"})) ANDALSO NOT Taken(o{"name"}) ANDALSO BUNNY_RULES.HOLDS(Props(o){"when"} ?? "") THEN
                 least = far
                 best = {"type": kind$, "name": o{"name"}, "actor": NONE, "props": Props(o), "x": o{"x"} + (o{"w"} ?? 0) / 2, "y": o{"y"} - 14}
             ENDIF
@@ -2353,6 +2371,11 @@ ENDSUB
 DIM gloom_img = -1
 DIM gloom_asked = -1000
 DIM gloom_sign$ = ""
+
+' What a lamp of this map needs to be lit, "" when it needs nothing.
+EXPORT FUNC LAMPNEEDS$()
+    RETURN here{"lamp_needs"} ?? ""
+ENDFUNC
 
 EXPORT FUNC INGLOOM() AS BOOLEAN
     IF NOT MAP.EXISTS(here, "gloom") THEN RETURN FALSE
