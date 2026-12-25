@@ -9719,7 +9719,9 @@ void LLVMCodegen::udt_set_text(LLVMValueRef obj, LLVMValueRef field, const Typed
     LLVMBuildCall2(builder, set_fn.fn_type, set_fn.fn, args, 3, "");
     if (val.tag == JD_TAG_STR) {
         drop_fresh_temp(src, val);
-    } else if (val.tag == JD_TAG_I64 || jd_is_f64_tag(val.tag)) {
+    } else if (val.tag == JD_TAG_I64 || jd_is_f64_tag(val.tag) ||
+               (val.tag == JD_TAG_VM_HANDLE && get_runtime_func("__jdrt_val_to_str"))) {
+        // The text was rendered for this store; the member holds its own copy.
         auto& drop = runtime_funcs["__str_drop"];
         LLVMValueRef d[] = { text };
         LLVMBuildCall2(builder, drop.fn_type, drop.fn, d, 1, "");
@@ -11923,7 +11925,15 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
             if (dk == JD_TAG_ARR) mixed_array_vars.insert(stmt.var_name);
         }
     }
-    if (stmt.var_name.find('.') == std::string::npos)
+    // A text slot keeps the text of a VM value, not the value: the handle
+    // stays a temporary for the loop sweep instead of a persistent copy that
+    // no later assignment releases.
+    bool vm_into_text = false;
+    if (rhs.tag == JD_TAG_VM_HANDLE) {
+        VarInfo* tv = lookup_var(stmt.var_name);
+        vm_into_text = tv && tv->tag == JD_TAG_STR;
+    }
+    if (stmt.var_name.find('.') == std::string::npos && !vm_into_text)
         adopt_if_vm_handle(stmt.var_name, rhs,
                            stmt.kind == StmtKind::DIM && scopes.size() > 1);
 
@@ -12180,6 +12190,7 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
                 LLVMValueRef args[] = { rt, v.val };
                 v.val = LLVMBuildCall2(builder, vts->fn_type, vts->fn, args, 2, "vmh2s");
                 v.tag = JD_TAG_STR;
+                v.owned = true;
                 if (declared_text) emit_err_check();
             }
             return;
@@ -13866,7 +13877,21 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
         // Its cells are of any kind; every read asks the cell.
         if (stmt.var_type == VarType::ARRAY) mixed_array_vars.insert(stmt.var_name);
     }
-    adopt_if_vm_handle(stmt.var_name, rhs, scopes.size() > 1);
+    // A slot declared AS STRING keeps the text of a VM value, not the value:
+    // the handle stays a temporary for the loop sweep.
+    bool vm_into_text = false;
+    if (rhs.tag == JD_TAG_VM_HANDLE && stmt.var_type == VarType::STRING &&
+        !stmt.declares_variant && !takes_receive(stmt.var_name)) {
+        VarInfo* tv = nullptr;
+        if (scopes.size() > 1) {
+            auto it = scopes.back().vars.find(stmt.var_name);
+            if (it != scopes.back().vars.end()) tv = &it->second;
+        } else {
+            tv = lookup_var(stmt.var_name);
+        }
+        vm_into_text = !tv || tv->tag == JD_TAG_STR;
+    }
+    if (!vm_into_text) adopt_if_vm_handle(stmt.var_name, rhs, scopes.size() > 1);
     // A date into a text variable is its date and time text, as STR$ gives it.
     if (rhs.tag == JD_TAG_DATE && dim_leaf_hint == JD_TAG_STR) {
         rhs = { coerce_to(rhs, i8_ptr_type), JD_TAG_STR };
@@ -14083,6 +14108,7 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
             LLVMValueRef args[] = { rt, rhs.val };
             rhs.val = LLVMBuildCall2(builder, vts->fn_type, vts->fn, args, 2, "vmh2s_dim");
             rhs.tag = JD_TAG_STR;
+            rhs.owned = true;
             if (declared_text) emit_err_check();
         }
     }

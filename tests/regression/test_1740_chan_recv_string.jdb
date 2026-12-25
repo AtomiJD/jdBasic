@@ -1,0 +1,170 @@
+' A text received by CHAN.RECV or CHAN.TRY_RECV into a variable declared AS
+' STRING is kept as text: the heap stays flat over many receives, for a
+' global, a FUNC local, a DIM in a FUNC and in a loop, a STRING parameter
+' and a STRING field of a TYPE, and every receive delivers the text sent.
+OPTION "EXPLICIT"
+
+TYPE Box
+    f AS STRING
+    n AS INTEGER
+ENDTYPE
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM ch AS INTEGER = CHAN.OPEN(2)
+DIM s AS STRING = "x"
+DIM b AS Box
+DIM k AS INTEGER
+DIM h0 AS INTEGER
+DIM same AS BOOLEAN
+DIM rounds AS INTEGER = 20000
+DIM bound AS INTEGER = 200000
+DIM pad$ AS STRING = REPEAT$("z", 32)
+DIM ps AS STRING = ""
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+SUB CheckFlat(h AS INTEGER, label AS STRING)
+    DIM grown AS INTEGER = SYS.HEAP() - h
+    Check(grown < bound, label + " heap grew " + STR$(grown) + " bytes")
+ENDSUB
+
+FUNC LocalLoop(c AS INTEGER, n AS INTEGER) AS STRING
+    DIM loc AS STRING = ""
+    DIM i AS INTEGER
+    FOR i = 1 TO n
+        CHAN.SEND c, REPEAT$("L", 32) + STR$(i)
+        loc = CHAN.RECV(c)
+    NEXT i
+    RETURN loc
+ENDFUNC
+
+FUNC LocalAllMatch(c AS INTEGER, n AS INTEGER) AS BOOLEAN
+    DIM loc AS STRING = ""
+    DIM i AS INTEGER
+    DIM ok AS BOOLEAN = TRUE
+    FOR i = 1 TO n
+        CHAN.SEND c, "m" + STR$(i)
+        loc = CHAN.RECV(c)
+        IF loc <> "m" + STR$(i) THEN ok = FALSE
+    NEXT i
+    RETURN ok
+ENDFUNC
+
+FUNC DimOnce(c AS INTEGER) AS STRING
+    DIM d AS STRING = CHAN.RECV(c)
+    RETURN d
+ENDFUNC
+
+FUNC TryOnce(c AS INTEGER) AS STRING
+    DIM d AS STRING = "none"
+    d = CHAN.TRY_RECV(c)
+    RETURN d
+ENDFUNC
+
+SUB IntoParam(c AS INTEGER, p AS STRING)
+    p = CHAN.RECV(c)
+    IF p <> REPEAT$("p", 32) THEN failed = failed + 1
+ENDSUB
+
+' warm up the heap
+FOR k = 1 TO 2000
+    CHAN.SEND ch, "w"
+    s = CHAN.RECV(ch)
+NEXT k
+
+h0 = SYS.HEAP()
+same = TRUE
+FOR k = 1 TO rounds
+    CHAN.SEND ch, pad$ + STR$(k)
+    s = CHAN.RECV(ch)
+    IF s <> pad$ + STR$(k) THEN same = FALSE
+NEXT k
+CheckFlat(h0, "global CHAN.RECV")
+Check(same, "global CHAN.RECV delivers each text")
+Check(s = pad$ + STR$(rounds), "global CHAN.RECV last text")
+
+h0 = SYS.HEAP()
+same = TRUE
+FOR k = 1 TO rounds
+    CHAN.SEND ch, pad$
+    s = CHAN.TRY_RECV(ch)
+    IF s <> pad$ THEN same = FALSE
+NEXT k
+CheckFlat(h0, "global CHAN.TRY_RECV")
+Check(same, "global CHAN.TRY_RECV delivers each text")
+
+h0 = SYS.HEAP()
+s = LocalLoop(ch, rounds)
+CheckFlat(h0, "FUNC local")
+Check(s = REPEAT$("L", 32) + STR$(rounds), "FUNC local last text")
+Check(LocalAllMatch(ch, 500), "FUNC local delivers each text")
+
+h0 = SYS.HEAP()
+same = TRUE
+FOR k = 1 TO rounds
+    CHAN.SEND ch, pad$ + STR$(k MOD 7)
+    s = DimOnce(ch)
+    IF s <> pad$ + STR$(k MOD 7) THEN same = FALSE
+NEXT k
+CheckFlat(h0, "DIM AS STRING in a FUNC")
+Check(same, "DIM AS STRING in a FUNC delivers each text")
+
+h0 = SYS.HEAP()
+same = TRUE
+FOR k = 1 TO rounds
+    CHAN.SEND ch, pad$
+    s = TryOnce(ch)
+    IF s <> pad$ THEN same = FALSE
+NEXT k
+CheckFlat(h0, "CHAN.TRY_RECV into a FUNC local")
+Check(same, "CHAN.TRY_RECV into a FUNC local delivers each text")
+
+h0 = SYS.HEAP()
+DIM before AS INTEGER = failed
+FOR k = 1 TO rounds
+    CHAN.SEND ch, REPEAT$("p", 32)
+    IntoParam(ch, ps)
+NEXT k
+Check(failed = before, "STRING parameter delivers each text")
+CheckFlat(h0, "STRING parameter")
+
+h0 = SYS.HEAP()
+same = TRUE
+FOR k = 1 TO rounds
+    CHAN.SEND ch, REPEAT$("f", 32) + STR$(k MOD 3)
+    b.f = CHAN.RECV(ch)
+    IF b.f <> REPEAT$("f", 32) + STR$(k MOD 3) THEN same = FALSE
+NEXT k
+CheckFlat(h0, "STRING field of a TYPE")
+Check(same, "STRING field of a TYPE delivers each text")
+
+h0 = SYS.HEAP()
+k = 0
+DO WHILE k < rounds
+    k = k + 1
+    CHAN.SEND ch, pad$
+    s = CHAN.RECV(ch)
+LOOP
+CheckFlat(h0, "DO loop")
+Check(s = pad$, "DO loop last text")
+
+h0 = SYS.HEAP()
+same = TRUE
+FOR k = 1 TO rounds
+    CHAN.SEND ch, pad$
+    DIM inl AS STRING = CHAN.RECV(ch)
+    IF inl <> pad$ THEN same = FALSE
+NEXT k
+CheckFlat(h0, "DIM AS STRING in a loop")
+Check(same, "DIM AS STRING in a loop delivers each text")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
