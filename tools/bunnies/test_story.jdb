@@ -359,13 +359,13 @@ ENDSUB
 
 ' The state in which chapter 2 ends.
 SUB AsAfterWood()
-    DIM e$ = ""
+    DIM step$ = ""
     DIM h = NONE
     BUNNY_RULES.JOINPARTY("moehrchen")
     BUNNY_RULES.JOINPARTY("hasi")
-    FOR EACH e$ IN ["flag vale_saved", "flag chapter2", "flag saw_fork", "flag wood_saved", "quest tiles", "give potion 6", "give big_potion 4", "give tonic 3", "coins 150"]
-        DIM did = BUNNY_RULES.EFFECT(e$)
-    NEXT e$
+    FOR EACH step$ IN ["flag vale_saved", "flag chapter2", "flag saw_fork", "flag wood_saved", "quest tiles", "give potion 6", "give big_potion 4", "give tonic 3", "coins 150"]
+        DIM did = BUNNY_RULES.EFFECT(step$)
+    NEXT step$
     FOR EACH h IN BUNNY_RULES.S{"party"}
         h{"level"} = 9
         h{"wear"}{"armour"} = "leather_vest"
@@ -382,9 +382,13 @@ SUB PlayBay()
     IF WayTo(post{"x"}, post{"y"})[2] > 34 THEN StepOn("cap_brook_n")
     Visit("way_bay")
     Check("the signpost tells the way to the bay", Holds("flag.read_way_bay"))
+    DIM slot_was = BUNNY_MENU.SLOT_NOW
     Through("door_bay")
     Frames(20)
     Check("chapter 3 begins", Holds("flag.chapter3 & quest.bay=active & step.bay=office"))
+    DIM own_save = BUNNY_MENU.SAVED(0)
+    Check("the game has saved itself at the step of the main quest", NOT ISNONE(own_save) ANDALSO ((own_save ?? {"quests": {}}){"quests"}{"bay"} ?? {"at": -1}){"at"} = BUNNY_RULES.S{"quests"}{"bay"}{"at"})
+    Check("saving by itself takes no place of the player", BUNNY_MENU.SLOT_NOW = slot_was)
     Check("the sea stands still", BUNNY_WORLD.STILLSEA())
     Shot("bay")
     Through("door_tavern")
@@ -527,12 +531,12 @@ ENDSUB
 
 ' The state in which chapter 1 ends.
 SUB AsAfterVale()
-    DIM e$ = ""
+    DIM step$ = ""
     BUNNY_RULES.JOINPARTY("moehrchen")
     BUNNY_RULES.JOINPARTY("hasi")
-    FOR EACH e$ IN ["flag vale_saved", "flag saw_wood", "flag clear_grey_mill", "flag clear_grey_meadow", "quest tiles", "xp 60", "give bread 4", "coins 60"]
-        DIM did = BUNNY_RULES.EFFECT(e$)
-    NEXT e$
+    FOR EACH step$ IN ["flag vale_saved", "flag saw_wood", "flag clear_grey_mill", "flag clear_grey_meadow", "quest tiles", "xp 60", "give bread 4", "coins 60"]
+        DIM did = BUNNY_RULES.EFFECT(step$)
+    NEXT step$
     BUNNY_GAME.HOOKDOOR(["map_vale", "area_mill"])
 ENDSUB
 
