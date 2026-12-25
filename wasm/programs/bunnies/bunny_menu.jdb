@@ -1031,10 +1031,10 @@ EXPORT SUB OPENPOT()
             PUSH(chosen, ids[st{"at"}])
             Sfx("ok")
         ENDIF
-        DIM leave = FALSE
+        DIM closing = FALSE
         IF BUNNY_CORE.HIT("back") THEN
             Sfx("cancel")
-            leave = LEN(chosen) = 0
+            closing = LEN(chosen) = 0
             chosen = []
         ENDIF
         BUNNY_PLAY.FINISHFRAME()
@@ -1049,7 +1049,7 @@ EXPORT SUB OPENPOT()
             st{"note"} = IIF(failed, T$("cook.failed"), T$(IIF(known, "cook.made", "cook.new"), T$("item." + made$)))
             chosen = []
         ENDIF
-        IF leave THEN EXITDO
+        IF closing THEN EXITDO
     LOOP
 ENDSUB
 

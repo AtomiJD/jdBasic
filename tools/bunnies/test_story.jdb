@@ -465,6 +465,12 @@ SUB PlayBay()
     Pier("pier_quay")
     Visit("heinz")
     Check("the forge is open", Holds("quest.gull=done & item.spyglass"))
+    ' The anvil is opened by hand and shut again with nothing in it.
+    BUNNY_PLAY.AUTO = FALSE
+    BUNNY_CORE.PRESS("back")
+    BUNNY_PLAY.TALK("anvil", "anvil")
+    BUNNY_PLAY.AUTO = TRUE
+    Check("shutting the anvil leaves the game running", BUNNY_MENU.LEAVE = "")
     Through("door_office")
     Visit("britta")
     Check("the licence", Holds("item.licence & step.bay=warehouse"))
