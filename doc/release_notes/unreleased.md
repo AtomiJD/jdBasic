@@ -99,6 +99,7 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
 
 ## Fixed
 
+- **FILE.COPY and FILE.MOVE of an empty file on Linux and macOS** (#1894): failed with `Cannot write`; the copy is made now, with 0 bytes.
 - **A typed FUNC that ends without RETURN answers the zero of its kind**
   (#1794), on both backends: 0, FALSE, the empty text, the empty date, an
   empty array or map, a new instance of a TYPE. A compiled `FUNC ... AS DATE`

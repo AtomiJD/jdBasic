@@ -1,0 +1,52 @@
+' FILE.COPY and FILE.MOVE of a file without bytes, and of one larger than the
+' buffer the copy goes through.
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, what$ AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; what$
+    ENDIF
+ENDSUB
+
+DIM folder$ AS STRING = REPLACE$(MKTEMP$("fce"), "\", "/")
+MKDIR folder$
+DIM said$ AS STRING = ""
+
+TXTWRITER folder$ + "/empty.txt", ""
+TRY
+    Check(FILE.COPY(folder$ + "/empty.txt", folder$ + "/copy.txt", FALSE), "an empty file is copied")
+CATCH
+    said$ = ERRMSG$
+ENDTRY
+Check(said$ = "", "copying an empty file is no error: " + said$)
+Check(FILE.EXISTS(folder$ + "/copy.txt") ANDALSO FILE.SIZE(folder$ + "/copy.txt") = 0, "the copy is there with 0 bytes")
+
+BINWRITER folder$ + "/full.bin", "old"
+said$ = ""
+TRY
+    Check(FILE.COPY(folder$ + "/empty.txt", folder$ + "/full.bin", TRUE), "an empty file is copied over a full one")
+CATCH
+    said$ = ERRMSG$
+ENDTRY
+Check(said$ = "" ANDALSO FILE.SIZE(folder$ + "/full.bin") = 0, "the target has 0 bytes then: " + said$)
+
+said$ = ""
+TRY
+    Check(FILE.MOVE(folder$ + "/empty.txt", folder$ + "/moved.txt", FALSE), "an empty file is moved")
+CATCH
+    said$ = ERRMSG$
+ENDTRY
+Check(said$ = "" ANDALSO FILE.EXISTS(folder$ + "/moved.txt") ANDALSO NOT FILE.EXISTS(folder$ + "/empty.txt"), "the moved file is at its new place only: " + said$)
+
+DIM big$ AS STRING = REPEAT$("0123456789abcdef", 12500) + "end"
+BINWRITER folder$ + "/big.bin", big$
+Check(FILE.COPY(folder$ + "/big.bin", folder$ + "/big2.bin", FALSE), "200003 bytes are copied")
+Check(BINREADER$(folder$ + "/big2.bin") = big$, "and arrive byte for byte")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
