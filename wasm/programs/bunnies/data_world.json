@@ -41,6 +41,7 @@
 "fireflies":{"when":"night","dry":true,"count":22,"color":"E6F27A","vx":3,"vy":-2,"sway":16,"size":1,"blink":true},
 "motes":{"when":"all","count":18,"color":"FFE8B0","vx":2,"vy":3,"sway":6,"size":1,"blink":true},
 "clouds":{"when":"day","carry":0.4,"shadows":5,"vx":9}},
+"fib":{"mood":"thinking","emote":"music","sound":"fib_whistle","face":"up","wait":650},
 "caps":{"touch":14,"near":30,"glow_ms":5200,"hop_ms":620,"high":46,"wave":2.2,"wave_ms":3400},
 "quiet":{"wakes":96,"calls":150,"yawn_ms":700,"hushed_by":"felt_slippers","callers":["owlet"]},
 "walk":{"speed":88,"run":148,"sail":104,"foe_speed":46,"foe_chase":84,"see":84,"notice":46,"follow":18},

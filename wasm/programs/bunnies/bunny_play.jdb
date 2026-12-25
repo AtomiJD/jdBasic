@@ -342,6 +342,16 @@ FUNC DoStep$(text$)
             a = BUNNY_WORLD.ACTOR(w[1])
             IF NOT ISNONE(a) ANDALSO a{"name"} <> BUNNY_WORLD.PLAYER{"name"} ANDALSO a{"kind"} = "person" ANDALSO ISNONE(a{"goal"}) THEN BUNNY_WORLD.TURNTO(a, BUNNY_WORLD.PLAYER{"x"}, BUNNY_WORLD.PLAYER{"y"})
             SAYTEXT(w[1], w[2], BUNNY_CORE.T$(w[3]))
+        CASE "fib"
+            ' Caught at something silly: a whistle, a look away, then the line.
+            DIM fib = BUNNY_WORLD.W{"fib"}
+            a = Who(w[1])
+            a{"face"} = fib{"face"}
+            a{"emote"} = fib{"emote"}
+            a{"emote_ms"} = BUNNY_CORE.NOW_MS
+            BUNNY_SOUND.SFX(fib{"sound"}, 0.5, 1)
+            WAITFOR(fib{"wait"})
+            SAYTEXT(w[1], fib{"mood"}, BUNNY_CORE.T$(w[2]))
         CASE "tell"
             SAYTEXT("", "", BUNNY_CORE.T$(w[1]))
         CASE "ask"

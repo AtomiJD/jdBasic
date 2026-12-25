@@ -50,6 +50,9 @@ SUB Steps(where$, list_of)
                 IF FILE.EXISTS(folder$ + "face_" + w[1] + ".json") THEN
                     IF FIND_IN_ARRAY(SELECT(LAMBDA c -> c{"name"}, Read("face_" + w[1]){"clips"}), w[2]) < 0 THEN PUSH(bad_steps, where$ + ": no face for " + s$)
                 ENDIF
+            CASE "fib"
+                PUSH(needed, w[2])
+                PUSH(needed, "name." + w[1])
             CASE "tell"
                 PUSH(needed, w[1])
             CASE "ask"
