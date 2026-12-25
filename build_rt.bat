@@ -1,5 +1,15 @@
 @echo off
 setlocal enabledelayedexpansion
+
+REM The build runs at below-normal priority on half of the logical cores:
+REM the script starts itself again through tools\build_limit.ps1, which
+REM sets both for every process below it. JDB_BUILD_FULL=1 or a CI runner
+REM (CI is set) builds on all cores.
+if not defined JDB_BUILD_LIMITED if not defined JDB_BUILD_FULL if not defined CI (
+    set JDB_BUILD_LIMITED=1
+    powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0tools\build_limit.ps1" "%~f0" %*
+    exit /b !errorlevel!
+)
 REM Build the jdBasic Runtime DLL (jdbrt.dll)
 REM This DLL exposes all VM builtins via a C-API for native-compiled executables.
 
