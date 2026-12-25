@@ -159,7 +159,7 @@ bool LLVMCodegen::declared_number_expr(const Expr& e) const {
             static const std::unordered_set<std::string> number_math = {
                 "SIN", "COS", "TAN", "ASIN", "ACOS", "ATAN", "ATAN2", "SINH", "COSH", "TANH",
                 "EXP", "LOG", "LOG10", "SQR", "ABS", "FLOOR", "CEIL", "ROUND", "TRUNC",
-                "RADIANS", "DEGREES", "INT", "SGN", "SIGN", "CINT", "CDBL", "FIX" };
+                "RADIANS", "DEGREES", "INT", "SGN", "SIGN", "CINT", "CDBL" };
             if (!number_math.count(upper_name(e.func_name))) return false;
             for (auto& a : e.args)
                 if (!a || !declared_number_expr(*a)) return false;
@@ -1271,6 +1271,8 @@ void LLVMCodegen::declare_runtime_functions() {
     reg("jdrt_val_length",  "__jdrt_val_length",  i64_type,
         {i8_ptr_type, i64_type}, JD_TAG_I64);
     reg("jdrt_val_kind",    "__jdrt_val_kind",    i32_type,
+        {i8_ptr_type, i64_type}, JD_TAG_I64);
+    reg("jdrt_val_is_cell_array", "__jdrt_val_is_cell_array", i32_type,
         {i8_ptr_type, i64_type}, JD_TAG_I64);
     // Tagged value getters: return tag (i32), write val to i64* out param.
     reg("jdb_map_get_tagged",  "__map_get_tagged",  i32_type,
@@ -20508,6 +20510,15 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_expr(const Expr& expr) {
 }
 
 LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
+    const CellsArm outer = m_binary_arm;
+    m_binary_arm = {};
+    TypedValue out = codegen_binary_body(expr);
+    if (m_binary_arm.end) out = join_cells_arm(expr, out, m_binary_arm);
+    m_binary_arm = outer;
+    return out;
+}
+
+LLVMCodegen::TypedValue LLVMCodegen::codegen_binary_body(const Expr& expr) {
     // ?? asks whether the left side is absent. Only a runtime-tagged value
     // can be: anything whose type the compiler already knows is present by
     // construction, and there the fallback is dead code.
@@ -20777,6 +20788,146 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_binary(const Expr& expr) {
         if (bit_operand_is_text(op_name, expr.line, lhs, expr.left.get(), drop_both) ||
             bit_operand_is_text(op_name, expr.line, rhs, expr.right.get(), drop_both))
             return { LLVMConstInt(i64_type, 0, 0), JD_TAG_I64 };
+    }
+    // An arithmetic operator over a VM value that holds an array of cells
+    // works cell by cell, as the interpreter does: the VM value's kind
+    // decides, asked when the program runs, and the array takes part as the
+    // native tree it holds. A value that carries its tag keeps it, now
+    // naming the native array; a VM value without one runs the operator in
+    // an arm of its own, and the code after the branch goes on with the one
+    // value as before. A text on the other side is a join, read elsewhere.
+    {
+        int32_t cells_op = -1;
+        switch (expr.op) {
+            case TokenType::PLUS:      cells_op = 0; break;
+            case TokenType::MINUS:     cells_op = 1; break;
+            case TokenType::STAR:      cells_op = 2; break;
+            case TokenType::SLASH:     cells_op = 3; break;
+            case TokenType::CARET:     cells_op = 10; break;
+            case TokenType::MOD:       cells_op = 9; break;
+            case TokenType::BACKSLASH: cells_op = 11; break;
+            case TokenType::BAND:      cells_op = 4; break;
+            case TokenType::BOR:       cells_op = 5; break;
+            case TokenType::XOR:
+            case TokenType::BXOR:      cells_op = 6; break;
+            case TokenType::SHL:       cells_op = 7; break;
+            case TokenType::SHR:       cells_op = 8; break;
+            default: break;
+        }
+        auto* is_cells = get_runtime_func("__jdrt_val_is_cell_array");
+        auto* to_tree = get_runtime_func("__jdrt_handle_to_container");
+        LLVMValueRef hg = LLVMGetNamedGlobal(module, "__jdrt_handle");
+        auto int_bits = [&](const TypedValue& tv) {
+            return LLVMGetTypeKind(LLVMTypeOf(tv.val)) == LLVMIntegerTypeKind &&
+                   LLVMGetIntTypeWidth(LLVMTypeOf(tv.val)) == 64;
+        };
+        auto vm_side = [&](const TypedValue& tv) {
+            return int_bits(tv) && (tv.tag == JD_TAG_VM_HANDLE ||
+                                    (tv.tag == JD_TAG_RUNTIME && tv.runtime_tag));
+        };
+        // bits and tag of a VM value, with a VM array of cells as the native
+        // tree it holds (counted, so it goes with the statement).
+        auto as_native_cells = [&](LLVMValueRef bits, LLVMValueRef tag, bool known_vm,
+                                   LLVMValueRef& out_bits, LLVMValueRef& out_tag) {
+            LLVMValueRef rt = LLVMBuildLoad2(builder, i8_ptr_type, hg, "rt");
+            LLVMBasicBlockRef bb_from = LLVMGetInsertBlock(builder);
+            LLVMBasicBlockRef bb_ask = LLVMAppendBasicBlock(current_fn, "vmcells.ask");
+            LLVMBasicBlockRef bb_conv = LLVMAppendBasicBlock(current_fn, "vmcells.conv");
+            LLVMBasicBlockRef bb_join = LLVMAppendBasicBlock(current_fn, "vmcells.join");
+            if (known_vm) LLVMBuildBr(builder, bb_ask);
+            else LLVMBuildCondBr(builder, LLVMBuildICmp(builder, LLVMIntEQ, tag,
+                     LLVMConstInt(i32_type, JD_TAG_VM_HANDLE, 0), "vmcells_isvm"), bb_ask, bb_join);
+            LLVMPositionBuilderAtEnd(builder, bb_ask);
+            LLVMValueRef ka[] = { rt, bits };
+            LLVMValueRef cells = LLVMBuildICmp(builder, LLVMIntNE,
+                LLVMBuildCall2(builder, is_cells->fn_type, is_cells->fn, ka, 2, "vmcells_k"),
+                LLVMConstInt(i32_type, 0, 0), "vmcells_is");
+            LLVMBuildCondBr(builder, cells, bb_conv, bb_join);
+            LLVMPositionBuilderAtEnd(builder, bb_conv);
+            LLVMValueRef ca[] = { rt, bits, LLVMConstInt(i32_type, 0, 0) };
+            LLVMValueRef tree = LLVMBuildCall2(builder, to_tree->fn_type, to_tree->fn, ca, 3, "vmcells_tree");
+            tree = rc_tree_born(tree, JD_TAG_ARR);
+            LLVMValueRef tbits = LLVMBuildPtrToInt(builder, tree, i64_type, "vmcells_tbits");
+            LLVMBasicBlockRef bb_conv_end = LLVMGetInsertBlock(builder);
+            LLVMBuildBr(builder, bb_join);
+            LLVMPositionBuilderAtEnd(builder, bb_join);
+            out_bits = LLVMBuildPhi(builder, i64_type, "vmcells_bits");
+            out_tag = LLVMBuildPhi(builder, i32_type, "vmcells_tag");
+            LLVMValueRef arr_tag = LLVMConstInt(i32_type, JD_TAG_ARR, 0);
+            if (known_vm) {
+                LLVMValueRef bv[] = { bits, tbits };
+                LLVMValueRef tv[] = { tag, arr_tag };
+                LLVMBasicBlockRef bb[] = { bb_ask, bb_conv_end };
+                LLVMAddIncoming(out_bits, bv, bb, 2);
+                LLVMAddIncoming(out_tag, tv, bb, 2);
+            } else {
+                LLVMValueRef bv[] = { bits, bits, tbits };
+                LLVMValueRef tv[] = { tag, tag, arr_tag };
+                LLVMBasicBlockRef bb[] = { bb_from, bb_ask, bb_conv_end };
+                LLVMAddIncoming(out_bits, bv, bb, 3);
+                LLVMAddIncoming(out_tag, tv, bb, 3);
+            }
+        };
+        bool text_side = lhs.tag == JD_TAG_STR || rhs.tag == JD_TAG_STR;
+        if (cells_op >= 0 && !text_side && is_cells && to_tree && hg) {
+            // The tree is counted; what the operand said about freeing its
+            // value speaks of the VM value only.
+            for (TypedValue* tv : { &lhs, &rhs })
+                if (tv->tag == JD_TAG_RUNTIME && vm_side(*tv)) {
+                    LLVMValueRef old_tag = tv->runtime_tag;
+                    as_native_cells(tv->val, old_tag, false, tv->val, tv->runtime_tag);
+                    LLVMValueRef kept = LLVMBuildICmp(builder, LLVMIntEQ, tv->runtime_tag,
+                                                      old_tag, "vmcells_kept");
+                    if (tv->fresh_ptr) tv->fresh_ptr = LLVMBuildAnd(builder, tv->fresh_ptr, kept, "vmcells_fp");
+                    if (tv->fresh_native) tv->fresh_native = LLVMBuildAnd(builder, tv->fresh_native, kept, "vmcells_fn");
+                }
+            bool l_vm = lhs.tag == JD_TAG_VM_HANDLE && int_bits(lhs);
+            bool r_vm = rhs.tag == JD_TAG_VM_HANDLE && int_bits(rhs);
+            auto other_ok = [&](const TypedValue& o) {
+                return o.tag == JD_TAG_VM_HANDLE || o.tag == JD_TAG_ARR || o.tag == JD_TAG_I64 ||
+                       o.tag == JD_TAG_BOOL || jd_is_f64_tag(o.tag) ||
+                       (o.tag == JD_TAG_RUNTIME && o.runtime_tag);
+            };
+            if ((l_vm || r_vm) && other_ok(lhs) && other_ok(rhs)) {
+                LLVMValueRef rt = LLVMBuildLoad2(builder, i8_ptr_type, hg, "rt");
+                LLVMValueRef any = nullptr;
+                for (TypedValue* tv : { &lhs, &rhs }) {
+                    if (tv->tag != JD_TAG_VM_HANDLE) continue;
+                    LLVMValueRef ka[] = { rt, tv->val };
+                    LLVMValueRef c = LLVMBuildICmp(builder, LLVMIntNE,
+                        LLVMBuildCall2(builder, is_cells->fn_type, is_cells->fn, ka, 2, "vmop_k"),
+                        LLVMConstInt(i32_type, 0, 0), "vmop_is");
+                    any = any ? LLVMBuildOr(builder, any, c, "vmop_any") : c;
+                }
+                LLVMBasicBlockRef bb_arr = LLVMAppendBasicBlock(current_fn, "vmop.cells");
+                LLVMBasicBlockRef bb_one = LLVMAppendBasicBlock(current_fn, "vmop.one");
+                LLVMBuildCondBr(builder, any, bb_arr, bb_one);
+                LLVMPositionBuilderAtEnd(builder, bb_arr);
+                LLVMValueRef ob[2], ot[2];
+                int side = 0;
+                for (TypedValue* tv : { &lhs, &rhs }) {
+                    if (tv->tag == JD_TAG_VM_HANDLE)
+                        as_native_cells(tv->val, LLVMConstInt(i32_type, JD_TAG_VM_HANDLE, 0), true,
+                                        ob[side], ot[side]);
+                    else
+                        to_bits_tag(*tv, ob[side], ot[side]);
+                    side++;
+                }
+                auto& dyna = runtime_funcs["__dyn_arith"];
+                LLVMValueRef out_tag = scratch_alloca(i32_type, "vmop_tag");
+                LLVMValueRef dargs[] = { ob[0], ot[0], ob[1], ot[1],
+                    LLVMConstInt(i32_type, (unsigned)cells_op, 0), out_tag };
+                LLVMValueRef bits = LLVMBuildCall2(builder, dyna.fn_type, dyna.fn, dargs, 6, "vmop");
+                if (cells_op == 3 || cells_op == 9 || cells_op == 11) emit_err_check();
+                LLVMValueRef tag_v = LLVMBuildLoad2(builder, i32_type, out_tag, "vmop_tagv");
+                rc_born_if_array(bits, tag_v);
+                TypedValue answer{ bits, JD_TAG_RUNTIME, tag_v };
+                answer.fresh_ptr = LLVMConstInt(LLVMInt1TypeInContext(ctx), 0, 0);
+                m_binary_arm.answer = answer;
+                m_binary_arm.end = LLVMGetInsertBlock(builder);
+                LLVMPositionBuilderAtEnd(builder, bb_one);
+            }
+        }
     }
     // Under JDB_VARIANT arithmetic with a value of any kind runs where the
     // kinds are known, as two tagged operands do (jdb_dyn_arith).
@@ -27823,6 +27974,12 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
                 map_entry = bv && (bv->tag == JD_TAG_NATIVE_MAP || bv->tag == JD_TAG_VM_HANDLE);
             }
         }
+        // So does a variable that holds a value of any kind, a VM text
+        // among them.
+        if (!is_string && x.kind == ExprKind::VARIABLE) {
+            VarInfo* v = lookup_var(x.str_val);
+            map_entry = v && (v->tag == JD_TAG_RUNTIME || v->tag == JD_TAG_VM_HANDLE);
+        }
         if (is_string || map_entry) {
             TypedValue a = codegen_expr(x);
             if (map_entry) open_vm_cells_arm({ a }, 1, false);
@@ -27834,6 +27991,46 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
                 LLVMValueRef num = LLVMBuildCall2(builder, cs.fn_type, cs.fn, cargs, 2, "convs");
                 emit_err_code_branch();
                 return num;
+            };
+            // A VM value parses the text it holds, read through the bridge,
+            // and is a number otherwise.
+            auto* vk = get_runtime_func("__jdrt_val_kind");
+            auto* vts = get_runtime_func("__jdrt_val_to_str");
+            LLVMValueRef hg = LLVMGetNamedGlobal(module, "__jdrt_handle");
+            auto vm_or_num = [&](LLVMValueRef bits, LLVMValueRef tag) -> LLVMValueRef {
+                LLVMValueRef from_num_default = nullptr;
+                if (!vk || !vts || !hg) return coerce_to(a, f64_type);
+                LLVMBasicBlockRef bb_vm   = LLVMAppendBasicBlock(current_fn, "conv.vm");
+                LLVMBasicBlockRef bb_vstr = LLVMAppendBasicBlock(current_fn, "conv.vmstr");
+                LLVMBasicBlockRef bb_num  = LLVMAppendBasicBlock(current_fn, "conv.vmnum");
+                LLVMBasicBlockRef bb_join = LLVMAppendBasicBlock(current_fn, "conv.vmjoin");
+                LLVMBuildCondBr(builder, LLVMBuildICmp(builder, LLVMIntEQ, tag,
+                    LLVMConstInt(i32_type, JD_TAG_VM_HANDLE, 0), "conv_isvm"), bb_vm, bb_num);
+                LLVMPositionBuilderAtEnd(builder, bb_vm);
+                LLVMValueRef rt = LLVMBuildLoad2(builder, i8_ptr_type, hg, "rt");
+                LLVMValueRef ka[] = { rt, bits };
+                LLVMValueRef kind = LLVMBuildCall2(builder, vk->fn_type, vk->fn, ka, 2, "conv_vk");
+                LLVMBuildCondBr(builder, LLVMBuildICmp(builder, LLVMIntEQ, kind,
+                    LLVMConstInt(i32_type, 3, 0), "conv_vmistext"), bb_vstr, bb_num);
+                LLVMPositionBuilderAtEnd(builder, bb_vstr);
+                LLVMValueRef text = LLVMBuildCall2(builder, vts->fn_type, vts->fn, ka, 2, "conv_vmtext");
+                LLVMValueRef cargs[] = { text, fn_name };
+                LLVMValueRef from_text = LLVMBuildCall2(builder, cs.fn_type, cs.fn, cargs, 2, "convvs");
+                auto& sfree = runtime_funcs["__jdrt_str_free"];
+                LLVMBuildCall2(builder, sfree.fn_type, sfree.fn, &text, 1, "");
+                emit_err_code_branch();
+                LLVMBuildBr(builder, bb_join);
+                LLVMBasicBlockRef vstr_end = LLVMGetInsertBlock(builder);
+                LLVMPositionBuilderAtEnd(builder, bb_num);
+                from_num_default = coerce_to(a, f64_type);
+                LLVMBuildBr(builder, bb_join);
+                LLVMBasicBlockRef num_end = LLVMGetInsertBlock(builder);
+                LLVMPositionBuilderAtEnd(builder, bb_join);
+                LLVMValueRef p = LLVMBuildPhi(builder, f64_type, "conv_vmnum");
+                LLVMValueRef vals[] = { from_text, from_num_default };
+                LLVMBasicBlockRef bbs[] = { vstr_end, num_end };
+                LLVMAddIncoming(p, vals, bbs, 2);
+                return p;
             };
             LLVMValueRef num;
             if (a.tag == JD_TAG_STR) {
@@ -27850,7 +28047,8 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
                 LLVMBuildBr(builder, bb_join);
                 LLVMBasicBlockRef str_end = LLVMGetInsertBlock(builder);
                 LLVMPositionBuilderAtEnd(builder, bb_num);
-                LLVMValueRef from_num = coerce_to(a, f64_type);
+                LLVMValueRef from_num = LLVMGetTypeKind(LLVMTypeOf(a.val)) == LLVMIntegerTypeKind
+                    ? vm_or_num(a.val, a.runtime_tag) : coerce_to(a, f64_type);
                 LLVMBuildBr(builder, bb_join);
                 LLVMBasicBlockRef num_end = LLVMGetInsertBlock(builder);
                 LLVMPositionBuilderAtEnd(builder, bb_join);
@@ -27858,6 +28056,9 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
                 LLVMValueRef vals[] = { from_str, from_num };
                 LLVMBasicBlockRef bbs[] = { str_end, num_end };
                 LLVMAddIncoming(num, vals, bbs, 2);
+            } else if (a.tag == JD_TAG_VM_HANDLE &&
+                       LLVMGetTypeKind(LLVMTypeOf(a.val)) == LLVMIntegerTypeKind) {
+                num = vm_or_num(a.val, LLVMConstInt(i32_type, JD_TAG_VM_HANDLE, 0));
             } else {
                 num = coerce_to(a, f64_type);
             }

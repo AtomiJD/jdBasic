@@ -1,0 +1,17 @@
+' IMPORT helper of test_1890_vm_array_operators.jdb: module FUNCs that apply
+' arithmetic operators and CDBL to a parsed JSON value.
+OPTION "EXPLICIT"
+EXPORT MODULE TEST_1890_MOD
+
+EXPORT FUNC Twice(x AS VARIANT) AS VARIANT
+    RETURN x * 2
+ENDFUNC
+
+EXPORT FUNC LocalSquares() AS VARIANT
+    DIM h AS VARIANT = JSON.PARSE("[1, 2, 3]")
+    RETURN h ^ 2
+ENDFUNC
+
+EXPORT FUNC TextNumber(x AS VARIANT) AS DOUBLE
+    RETURN CDBL(x)
+ENDFUNC

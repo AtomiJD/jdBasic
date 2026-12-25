@@ -1,0 +1,151 @@
+' An arithmetic operator (+ - * / ^ MOD \ BAND BOR BXOR SHL SHR, and POW,
+' SHL and SHR as functions) applied to a value of the VM that holds an
+' array, such as a JSON.PARSE answer, works cell by cell, with a number on
+' either side, with another VM array and with a program array. A VM value
+' that holds a number stays a number. CDBL of a VM value that holds a text
+' parses the text.
+OPTION "EXPLICIT"
+IMPORT TEST_1890_MOD
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+FUNC Shown$(v AS VARIANT) AS STRING
+    RETURN JSON.STRINGIFY$(v)
+ENDFUNC
+
+FUNC Parsed() AS VARIANT
+    RETURN JSON.PARSE("[1, 2, 3]")
+ENDFUNC
+
+FUNC Plus1(x AS VARIANT) AS VARIANT
+    RETURN x + 1
+ENDFUNC
+
+FUNC LocalProduct() AS VARIANT
+    DIM p AS VARIANT = JSON.PARSE("[2, 4]")
+    DIM q AS VARIANT = JSON.PARSE("[3, 5]")
+    DIM r AS VARIANT = p * q
+    RETURN r
+ENDFUNC
+
+FUNC ParamText(x AS VARIANT) AS DOUBLE
+    RETURN CDBL(x)
+ENDFUNC
+
+SUB CheckMinus(x AS VARIANT)
+    Check(Shown$(10 - x) = "[9,8,7]", "number minus a SUB parameter")
+    Check(Shown$(x - 1) = "[0,1,2]", "SUB parameter minus a number")
+ENDSUB
+
+DIM h AS VARIANT = JSON.PARSE("[1, 2, 3]")
+DIM g AS VARIANT = JSON.PARSE("[10, 20, 30]")
+DIM n AS VARIANT = JSON.PARSE("4")
+DIM s AS VARIANT = JSON.PARSE(CHR$(34) + "3.5" + CHR$(34))
+DIM mx AS VARIANT = JSON.PARSE("[[1, 2], [3, 4]]")
+DIM doc AS VARIANT = JSON.PARSE("{" + CHR$(34) + "v" + CHR$(34) + ": [5, 6]}")
+DIM a[3] AS DOUBLE
+a = [5, 6, 7]
+
+' A number on either side.
+Check(Shown$(h * 2) = "[2,4,6]", "VM array * number")
+Check(Shown$(2 * h) = "[2,4,6]", "number * VM array")
+Check(Shown$(h + 1) = "[2,3,4]", "VM array + number")
+Check(Shown$(1 + h) = "[2,3,4]", "number + VM array")
+Check(Shown$(h - 1) = "[0,1,2]", "VM array - number")
+Check(Shown$(10 - h) = "[9,8,7]", "number - VM array")
+Check(Shown$(h / 2) = "[0.5,1,1.5]", "VM array / number")
+Check(Shown$(6 / h) = "[6,3,2]", "number / VM array")
+Check(Shown$(h * 2.5) = "[2.5,5,7.5]", "VM array * fraction")
+Check(Shown$(h ^ 2) = "[1,4,9]", "VM array ^ number")
+Check(Shown$(2 ^ h) = "[2,4,8]", "number ^ VM array")
+Check(Shown$(h MOD 2) = "[1,0,1]", "VM array MOD number")
+Check(Shown$(h \ 2) = "[0,1,1]", "VM array \ number")
+Check(Shown$(h BAND 1) = "[1,0,1]", "VM array BAND number")
+Check(Shown$(h BOR 4) = "[5,6,7]", "VM array BOR number")
+Check(Shown$(h SHL 1) = "[2,4,6]", "VM array SHL number")
+Check(Shown$(h SHR 1) = "[0,1,1]", "VM array SHR number")
+
+' POW, SHL and SHR as functions.
+Check(Shown$(POW(h, 2)) = "[1,4,9]", "POW of a VM array")
+Check(Shown$(POW(2, h)) = "[2,4,8]", "POW of a number by a VM array")
+Check(Shown$(SHL(h, 1)) = "[2,4,6]", "SHL of a VM array")
+Check(Shown$(SHR(h, 1)) = "[0,1,1]", "SHR of a VM array")
+
+' Two VM arrays, and a VM array with a program array.
+Check(Shown$(h * g) = "[10,40,90]", "VM array * VM array")
+Check(Shown$(h + g) = "[11,22,33]", "VM array + VM array")
+Check(Shown$(g - h) = "[9,18,27]", "VM array - VM array")
+Check(Shown$(g / h) = "[10,10,10]", "VM array / VM array")
+Check(Shown$(h ^ h) = "[1,4,27]", "VM array ^ VM array")
+Check(Shown$(h * a) = "[5,12,21]", "VM array * program array")
+Check(Shown$(a - h) = "[4,4,4]", "program array - VM array")
+Check(Shown$(a + h) = "[6,8,10]", "program array + VM array")
+Check(Shown$(h ^ a) = "[1,64,2187]", "VM array ^ program array")
+
+' A matrix, a field and a row of parsed values.
+Check(Shown$(mx * 2) = "[[2,4],[6,8]]", "VM matrix * number")
+Check(Shown$(mx[1] + 1) = "[4,5]", "row of a VM matrix + number")
+Check(Shown$(doc{"v"} * 3) = "[15,18]", "field of a VM object * number")
+
+' Answers kept and used again.
+DIM kept AS VARIANT = h * 3
+Check(Shown$(kept) = "[3,6,9]", "answer stored into a VARIANT")
+Check(SUM(h * 2) = 12, "SUM of the answer")
+Check(Shown$((h + 1) * 2) = "[4,6,8]", "answer in a further operator")
+
+' Direct VM values.
+Check(Shown$(Parsed() * 2) = "[2,4,6]", "FUNC answer * number")
+Check(Shown$(JSON.PARSE("[1, 2]") + 1) = "[2,3]", "JSON.PARSE answer + number")
+
+' FUNC, SUB and module forms.
+Check(Shown$(Plus1(h)) = "[2,3,4]", "FUNC parameter + number")
+Check(Shown$(LocalProduct()) = "[6,20]", "FUNC locals multiplied")
+CheckMinus(h)
+Check(Shown$(TEST_1890_MOD.Twice(h)) = "[2,4,6]", "module FUNC parameter * number")
+Check(Shown$(TEST_1890_MOD.LocalSquares()) = "[1,4,9]", "module FUNC local ^ number")
+
+' A VM number stays a number.
+Check(n * 2 = 8, "VM number * number")
+Check(n + 1 = 5, "VM number + number")
+Check(n ^ 2 = 16, "VM number ^ number")
+Check(Shown$(n * h) = "[4,8,12]", "VM number * VM array")
+DIM d AS DOUBLE = n * 2.5
+Check(d = 10, "VM number answer stored into a DOUBLE")
+
+' Division by zero raises cell by cell.
+DIM raised AS BOOLEAN = FALSE
+TRY
+    DIM z AS VARIANT = h / 0
+CATCH
+    raised = TRUE
+ENDTRY
+Check(raised, "VM array / 0 raises")
+
+' CDBL of a VM text parses it.
+Check(CDBL(s) = 3.5, "CDBL of a VM text")
+Check(CDBL(s) + 1 = 4.5, "CDBL of a VM text in an expression")
+Check(ParamText(s) = 3.5, "CDBL of a VM text parameter")
+Check(TEST_1890_MOD.TextNumber(s) = 3.5, "CDBL of a VM text in a module FUNC")
+Check(CINT(s) = 3, "CINT of a VM text")
+Check(CDBL(n) = 4, "CDBL of a VM number")
+DIM bad AS VARIANT = JSON.PARSE(CHR$(34) + "x1" + CHR$(34))
+DIM text_raised AS BOOLEAN = FALSE
+TRY
+    DIM w AS DOUBLE = CDBL(bad)
+CATCH
+    text_raised = TRUE
+ENDTRY
+Check(text_raised, "CDBL of a VM text that is no number raises")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

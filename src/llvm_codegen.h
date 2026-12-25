@@ -1381,6 +1381,10 @@ private:
     const Expr* m_evaluated_expr = nullptr;
     TypedValue m_evaluated_tv{};
     TypedValue codegen_binary(const Expr& expr);
+    TypedValue codegen_binary_body(const Expr& expr);
+    // The arm of an operator over a VM value that holds an array, joined
+    // with the scalar answer by codegen_binary.
+    CellsArm m_binary_arm;
     TypedValue codegen_unary(const Expr& expr);
     TypedValue codegen_call(const Expr& expr);
 
