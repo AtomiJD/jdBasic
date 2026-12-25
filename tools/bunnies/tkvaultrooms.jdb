@@ -1,0 +1,323 @@
+' The rooms of the Audit Vaults and of the ship from the inside: floors, the
+' tops and fronts of the walls, carpets, doors, stairs, the ladder to the deck,
+' a porthole and the brass lamp under the ceiling.
+OPTION "EXPLICIT"
+IMPORT TK, TKVAULT
+EXPORT MODULE TKVAULTROOMS
+
+DIM stone AS ARRAY = TK.TONES("stone")
+DIM night AS ARRAY = TK.TONES("night")
+DIM drift AS ARRAY = TK.TONES("drift")
+DIM wood AS ARRAY = TK.TONES("wood")
+DIM gold AS ARRAY = TK.TONES("gold")
+DIM snow AS ARRAY = TK.TONES("snow")
+DIM cream AS ARRAY = TK.TONES("cream")
+DIM red AS ARRAY = TK.TONES("red")
+DIM ash AS ARRAY = TK.TONES("ash")
+DIM blue AS ARRAY = TK.TONES("blue")
+DIM sea AS ARRAY = TK.TONES("sea")
+DIM mustard AS ARRAY = TK.TONES("mustard")
+DIM inks AS MAP = TKVAULT.INKS()
+
+' ---- floors ----
+
+' Two boards a tile. kind 1 and 3 have a joint where two boards meet, kind 2 a
+' knot. pegged boards carry the heads of their nails.
+SUB Boards(ramp, level, kind, pegged AS BOOLEAN)
+    DIM r AS INTEGER
+    DIM x AS INTEGER
+    TK.START(1, 1)
+    FOR r = 0 TO 1
+        TK.BAR(0, r * 8, 16, 8, ramp[level])
+        TK.BAR(0, r * 8 + 7, 16, 1, ramp[level - 1])
+        FOR x = 0 TO 15
+            IF TK.GRAIN(INT(x / 5), r * 3 + kind, 313) > 0.5 THEN TK.DOT(x, r * 8 + 2, ramp[level + 1])
+            IF TK.GRAIN(INT((x + 2) / 4), r * 3 + kind, 314) > 0.66 THEN TK.DOT(x, r * 8 + 5, ramp[level - 1])
+        NEXT x
+    NEXT r
+    IF kind = 1 ORELSE kind = 3 THEN
+        x = [0, 5, 0, 11][kind]
+        TK.BAR(x, (kind - 1) * 4, 1, 7, ramp[level - 1])
+        IF pegged THEN
+            TK.DOT(x - 2, (kind - 1) * 4 + 3, night[1])
+            TK.DOT(x + 2, (kind - 1) * 4 + 3, night[1])
+        ENDIF
+    ENDIF
+    IF kind = 2 THEN TK.LETTERS(7, 9, [".aa.", "abba", ".aa."], {"a": ramp[level - 1], "b": ramp[MAX([0, level - 2])]})
+ENDSUB
+
+' Hewn slabs in two courses.
+SUB Slabs(ramp, level, kind)
+    TK.START(1, 1)
+    TK.BAR(0, 0, 16, 16, ramp[level - 1])
+    IF kind BAND 1 THEN
+        TK.BLOCK(0, 0, 15, 7, ramp, level)
+        TK.BLOCK(0, 8, 9, 7, ramp, level)
+        TK.BLOCK(10, 8, 5, 7, ramp, level + IIF(kind = 3, 1, 0))
+    ELSE
+        TK.BLOCK(0, 0, 5, 7, ramp, level)
+        TK.BLOCK(6, 0, 9, 7, ramp, level)
+        TK.BLOCK(0, 8, 15, 7, ramp, level)
+    ENDIF
+    IF kind = 2 THEN TK.STROKE(2, 10, 8, 13, ramp[level - 1])
+ENDSUB
+
+SUB Floors()
+    DIM first AS INTEGER = TK.NEXTTILE()
+    DIM j AS INTEGER
+    DIM k AS INTEGER
+    DIM n AS INTEGER
+    DIM kinds AS ARRAY = [[wood, 1, FALSE], [wood, 2, FALSE], [drift, 2, TRUE]]
+    DIM names AS ARRAY = ["Dark boards", "Worn boards", "Ship planks"]
+    FOR j = 0 TO 2
+        DIM from_tile AS INTEGER = TK.NEXTTILE()
+        FOR k = 0 TO 3
+            Boards(kinds[j][0], kinds[j][1], k, kinds[j][2])
+            n = TK.ADD(TK.PIXELS())
+        NEXT k
+        TK.MIX(names[j], from_tile + IOTA(4, 0), [6, 3, 1, 3])
+    NEXT j
+    TK.GROUP("Wood floors", first)
+    first = TK.NEXTTILE()
+    from_tile = TK.NEXTTILE()
+    FOR k = 0 TO 3
+        Slabs(stone, 1, k)
+        n = TK.ADD(TK.PIXELS())
+    NEXT k
+    TK.MIX("Hewn slabs", from_tile + IOTA(4, 0), [5, 5, 1, 1])
+    TK.GROUP("Stone floors", first)
+ENDSUB
+
+' ---- terrains ----
+
+FUNC Plain(c) AS ARRAY
+    TK.START(1, 1)
+    TK.BAR(0, 0, 16, 16, c)
+    RETURN TK.PIXELS()
+ENDFUNC
+
+' A carpet woven in two tones with a small sign in it.
+FUNC Woven(ramp, motif, looks) AS ARRAY
+    DIM y AS INTEGER
+    TK.START(1, 1)
+    FOR y = 0 TO 15
+        TK.BAR(0, y, 16, 1, ramp[IIF(y MOD 2 = 0, 2, 1)])
+    NEXT y
+    TK.WRAPPED(4, 3, motif, looks)
+    TK.WRAPPED(12, 11, motif, looks)
+    RETURN TK.PIXELS()
+ENDFUNC
+
+' Forms that lie on each other as they fell.
+FUNC Litter() AS ARRAY
+    DIM one AS ARRAY
+    TK.START(1, 1)
+    TK.BAR(0, 0, 16, 16, snow[4])
+    FOR EACH one IN [[1, 1], [9, 4], [4, 9], [12, 12]]
+        TK.WRAPPED(one[0], one[1], ["wwwwwwX", "wSSSSwX", "wwwwwwX", "wSSSwwX", "wwwwwwX", "XXXXXXX"], inks)
+    NEXT
+    TK.WRAPPED(13, 7, ["s"], inks)
+    RETURN TK.PIXELS()
+ENDFUNC
+
+SUB Terrains()
+    DIM first AS INTEGER = TK.NEXTTILE()
+    DIM n AS INTEGER
+    n = TK.FLAT("Timber wall top", Plain(wood[0]), {"round": 3, "wave": 0, "inset": 0, "edges": [wood[0], wood[3], wood[1]], "solid": TRUE})
+    n = TK.FLAT("Rock wall top", Plain(night[1]), {"round": 3, "wave": 0, "inset": 0, "edges": [night[0], stone[3], stone[1]], "solid": TRUE})
+    n = TK.FLAT("Hull wall top", Plain(drift[0]), {"round": 3, "wave": 0, "inset": 0, "edges": [night[1], drift[3], drift[1]], "solid": TRUE})
+    n = TK.FLAT("Red runner", Woven(red, [".a.", "aba", ".a."], {"a": gold[2], "b": gold[4]}), {"round": 3, "wave": 0, "inset": 1, "edges": [red[0], gold[3], gold[1], red[1]]})
+    n = TK.FLAT("Paper drift", Litter(), {"wave": 1.4, "inset": 2.4, "edges": [snow[1], snow[5]], "crumbs": snow[4]})
+    n = TK.FLAT("Shadow", Plain(night[1]), {"round": 3, "wave": 0, "inset": 0})
+    TK.GROUP("Terrain pieces", first)
+ENDSUB
+
+' ---- walls: a front is three tiles high and joins itself after four ----
+
+' Strata of hewn stone that run on from tile to tile.
+SUB StoneFace()
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    FOR y = 0 TO 47
+        FOR x = 0 TO 63
+            DIM lifted AS INTEGER = y + ROUND(1.6 * SIN(x * 0.19635 + 1))
+            DIM course AS INTEGER = INT(lifted / 7)
+            DIM along AS INTEGER = (x + course * 24) MOD 64
+            DIM g AS DOUBLE = TK.GRAIN(INT(along / 8), course, 321)
+            DIM t AS INTEGER = IIF(g > 0.62, 2, 1)
+            IF g < 0.14 THEN t = 0
+            IF lifted MOD 7 = 0 THEN t = t + 1
+            IF lifted MOD 7 = 6 ANDALSO TK.GRAIN(INT(along / 3), course, 322) > 0.25 THEN t = 0
+            IF along MOD 8 = 7 ANDALSO TK.GRAIN(INT(along / 8), course, 323) > 0.45 THEN t = t - 1
+            TK.DOT(x, y, stone[CLAMP(t, 0, 3)])
+        NEXT x
+    NEXT y
+ENDSUB
+
+' Posts at every second cell and a lintel along the top.
+SUB Timbers()
+    DIM x AS INTEGER
+    FOR EACH x IN [0, 32]
+        TKVAULT.POST(x, 6, 5, 42)
+        TK.BAR(x + 5, 7, 1, 41, night[0])
+        TK.STROKE(x + 5, 16, x + 10, 7, wood[2])
+        TK.STROKE(x + 5, 17, x + 11, 7, wood[1])
+    NEXT
+    TKVAULT.LINTEL(0, 0, 64, 7)
+    TK.DOT(2, 3, ash[3])
+    TK.DOT(34, 3, ash[3])
+ENDSUB
+
+SUB WallFront(name$, kind)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    TK.START(4, 3)
+    IF kind = 0 THEN
+        ' panels of dark timber between upright boards
+        TK.BAR(0, 0, 64, 48, wood[1])
+        FOR x = 0 TO 63 STEP 16
+            TK.BAR(x + 3, 10, 12, 30, wood[0])
+            TK.BAR(x + 4, 11, 10, 28, wood[1])
+            TK.BAR(x + 4, 11, 10, 1, wood[2])
+            TK.BAR(x + 4, 11, 1, 28, wood[2])
+            TK.BAR(x + 6, 14, 6, 22, wood[0])
+            TK.BAR(x + 7, 15, 5, 21, wood[1])
+            TK.BAR(x, 0, 2, 48, wood[2])
+            TK.BAR(x + 1, 0, 1, 48, wood[0])
+        NEXT x
+        TKVAULT.LINTEL(0, 0, 64, 7)
+        TK.BAR(0, 7, 64, 1, wood[0])
+    ENDIF
+    IF kind = 1 THEN
+        StoneFace
+        Timbers
+    ENDIF
+    IF kind = 2 THEN
+        ' stone with a band in the red of the office and a line of gold over it
+        StoneFace
+        TK.BAR(0, 20, 64, 10, red[1])
+        TK.BAR(0, 20, 64, 1, red[2])
+        TK.BAR(0, 29, 64, 1, red[0])
+        TK.BAR(0, 18, 64, 1, gold[2])
+        FOR x = 0 TO 63 STEP 16
+            TK.LETTERS(x + 10, 23, [".i.", "iji", ".i."], inks)
+        NEXT x
+        Timbers
+    ENDIF
+    IF kind = 3 THEN
+        ' the planks of the hull from behind, and the ribs before them
+        FOR y = 0 TO 47
+            FOR x = 0 TO 63
+                DIM f AS INTEGER = y MOD 8
+                DIM t AS INTEGER = IIF(f = 0, 2, IIF(f = 7, 0, IIF(TK.GRAIN(INT(x / 9), INT(y / 8), 324) > 0.6, 0, 1)))
+                TK.DOT(x, y, drift[t])
+            NEXT x
+        NEXT y
+        FOR x = 4 TO 63 STEP 16
+            TK.BLOCK(x, 0, 7, 48, wood, 2)
+            TK.BAR(x + 5, 0, 2, 48, wood[0])
+            FOR y = 4 TO 44 STEP 16
+                TK.DOT(x + 2, y, night[1])
+                TK.DOT(x + 3, y + 8, night[1])
+            NEXT y
+        NEXT x
+        TK.BAR(0, 6, 64, 4, wood[1])
+        TK.BAR(0, 6, 64, 1, wood[3])
+        TK.BAR(0, 9, 64, 1, wood[0])
+    ENDIF
+    FOR y = 0 TO 5
+        FOR x = 0 TO 63
+            IF y < 3 ORELSE (x + y) MOD 2 = 0 THEN TK.DOT(x, y, TK.MOVED(TK.AT(x, y), -1))
+        NEXT x
+    NEXT y
+    DIM foot AS ARRAY = [wood, stone, stone, wood][kind]
+    TK.BAR(0, 43, 64, 5, foot[IIF(kind = 0 ORELSE kind = 3, 2, 1)])
+    TK.BAR(0, 43, 64, 1, foot[3])
+    TK.BAR(0, 47, 64, 1, foot[0])
+    TK.STAMP(name$, REPEAT$("x", 12))
+ENDSUB
+
+' ---- doors, stairs, lamps ----
+
+SUB Doors()
+    DIM k AS INTEGER
+    DIM j AS INTEGER
+    TK.START(2, 1)
+    TK.BAR(0, 0, 32, 16, wood[0])
+    TK.BLOCK(1, 1, 30, 13, red, 1)
+    TK.BAR(3, 3, 26, 9, red[2])
+    TK.BAR(3, 3, 26, 1, gold[2])
+    TK.BAR(3, 11, 26, 1, gold[2])
+    TK.OVAL(16, 7.5, 3.4, 3.4, gold[2])
+    TK.OVAL(16, 7.5, 2.2, 2.2, red[1])
+    TK.DOT(15, 6, gold[4])
+    TK.STAMP("Door mat", "..")
+    ' the light of the hall outside on the sill
+    TK.START(2, 1)
+    FOR k = 0 TO 7
+        TK.BAR(0, k * 2, 32, 2, IIF(k > 4, gold[4], mustard[4]))
+    NEXT k
+    TK.STAMP("Daylight", "..")
+    FOR k = 0 TO 1
+        TK.START(2, 3)
+        TK.BAR(0, 0, 32, 48, night[0])
+        FOR j = 0 TO 7
+            DIM t AS INTEGER = CLAMP(4 - INT(j / 2) * k - INT((7 - j) / 2) * (1 - k), 0, 4)
+            TK.BAR(3, j * 6, 26, 5, wood[t])
+            TK.BAR(3, j * 6, 26, 1, wood[MIN([5, t + 1])])
+            TK.BAR(3, j * 6 + 4, 26, 2, wood[MAX([0, t - 2])])
+        NEXT j
+        TK.BLOCK(0, 0, 3, 48, wood, 3)
+        TK.BLOCK(29, 0, 3, 48, wood, 2)
+        TK.STAMP(["Stairs up", "Stairs down"][k], "......")
+    NEXT k
+    ' the ladder to the deck, with the sky in the hatch above it
+    TK.START(2, 3)
+    TK.BAR(4, 0, 24, 10, blue[5])
+    TK.BAR(6, 0, 20, 7, snow[5])
+    FOR EACH k IN [7, 22]
+        TK.BLOCK(k, 0, 3, 48, wood, 3)
+    NEXT
+    FOR k = 3 TO 46 STEP 6
+        TK.BAR(9, k, 14, 3, wood[4])
+        TK.BAR(9, k + 2, 14, 1, wood[0])
+    NEXT k
+    TK.STAMP("Ladder to the deck", "......")
+    ' a round window in brass, the sea and the sky in it
+    TK.START(2, 2)
+    TK.OVAL(16, 14, 12, 12, gold[1])
+    TK.OVAL(16, 13.6, 11, 11, gold[3])
+    TK.OVAL(16, 14, 8.6, 8.6, sea[3])
+    TK.SHAPE([[8, 13], [24, 13], [22, 7], [10, 7]], blue[4])
+    TK.LETTERS(10, 9, ["...ww", ".wwww"], inks)
+    TK.BAR(9, 16, 5, 1, sea[4])
+    TK.BAR(17, 18, 4, 1, sea[4])
+    FOR EACH k IN [6, 25]
+        TK.DOT(k, 14, gold[1])
+    NEXT
+    TK.OUTLINE(0)
+    TK.STAMP("Porthole", "..")
+    ' brass lamp under the ceiling
+    TK.START(1, 2)
+    TK.BAR(7, 0, 1, 10, night[3])
+    TK.SHAPE([[6, 9], [10, 9], [13, 13], [3, 13]], gold[2])
+    TK.BLOCK(4, 13, 8, 8, gold, 4)
+    TK.BAR(5, 14, 6, 6, gold[5])
+    TK.BAR(7, 16, 2, 4, gold[4])
+    TK.BAR(3, 21, 10, 2, gold[1])
+    TK.OUTLINE(0)
+    TK.STAMP("Brass lamp", ".")
+ENDSUB
+
+EXPORT SUB STRUCTURE()
+    DIM names AS ARRAY = ["Wall, archive", "Wall, counting room", "Wall, gate house", "Wall, ship"]
+    DIM k AS INTEGER
+    Floors
+    Terrains
+    FOR k = 0 TO 3
+        WallFront(names[k], k)
+    NEXT k
+    TK.PLACESTAMPS("Walls")
+    Doors
+    TK.PLACESTAMPS("Doors, stairs and lamps")
+ENDSUB
