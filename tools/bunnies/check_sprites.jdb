@@ -195,7 +195,7 @@ DIM emote_ids AS ARRAY = SPLIT("alert question heart music sleep angry dots idea
 ' Persons that never touch the ground.
 DIM floats AS ARRAY = ["glimmer"]
 ' Foes and animals that fly, and the clip that only one foe has.
-DIM flyers AS ARRAY = ["papermoth", "wisp", "moth", "bat", "jelly"]
+DIM flyers AS ARRAY = ["papermoth", "wisp", "moth", "bat", "jelly", "cavebat"]
 DIM own_clip AS MAP = {"wisp": "dim", "morel": "sleep", "owlet": "sleep", "bramble": "hold"}
 DIM king_table$ AS STRING = ""
 

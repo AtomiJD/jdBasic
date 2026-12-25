@@ -1,10 +1,10 @@
 ' Draws the persons of the Audit Vaults and the portraits that belong to them.
 '   jdBasic tools/bunnies/gen_sprites_vault_folk.jdb look <ids> <view> [zoom] [per row] [picture]
-'       view is stand, face or a clip
+'       view is stand, face, full (every picture of the file) or a clip
 '   jdBasic tools/bunnies/gen_sprites_vault_folk.jdb make <ids|all> [folder]
 ' Run from the root of the worktree. One rig walks for all of them, a table
-' says how they are built, and each has a head of its own. Heads are made of
-' masks, so the portrait is the same head drawn larger.
+' says how they are built, and each kind has a head of its own. Heads are made
+' of masks, so the portrait is the same head drawn larger.
 OPTION "EXPLICIT"
 IMPORT SPRITE_KIT
 IMPORT SPR
@@ -16,14 +16,23 @@ CONST CLOTHES = 1
 CONST FACE = 2
 CONST GEAR = 3
 
-' half: the half width of the trunk in each row from row top on. foot: how far
-' the feet stand from the middle. arm: how thick the arms are. scale and low:
-' how much larger the portrait is drawn and where its upper edge lies.
+' kind: whose head and paws. half: the half width of the trunk in each row
+' from row top on. foot: how far the feet stand from the middle. arm: how
+' thick the arms are. scale and low: how much larger the portrait is drawn and
+' where its upper edge lies. helm: the helmet of a mole. bib: the ramp of
+' dungarees.
 DIM looks AS MAP = { _
-"auditor": {"fur": ["stone", 4], "trunk": ["snow", 4], "sleeve": ["snow", 4], "leg": ["stone", 2], "shoe": ["night", 3], "hand": ["stone", 4], "top": 25, "half": [5.5, 7.5, 8.5, 8.5, 8.5, 8.5, 8.5, 8.5, 9.5, 9.5, 9.5, 8.5], "foot": 4, "line": ["stone", 0], "scale": 1.9, "low": 1, "arm": 2.4}, _
-"mole_a": {"fur": ["night", 4], "trunk": ["cream", 3], "sleeve": ["cream", 3], "leg": ["blue", 1], "shoe": ["wood", 2], "hand": ["pink", 4], "top": 28, "half": [6.5, 8.5, 9.5, 10.5, 10.5, 10.5, 10.5, 10.5, 9.5], "foot": 5, "line": ["night", 0], "scale": 2, "low": -12, "arm": 2.5}}
+"auditor": {"kind": "louse", "fur": ["stone", 4], "trunk": ["snow", 4], "sleeve": ["snow", 4], "leg": ["stone", 2], "shoe": ["night", 3], "hand": ["stone", 4], "top": 25, "half": [5.5, 7.5, 8.5, 8.5, 8.5, 8.5, 8.5, 8.5, 9.5, 9.5, 9.5, 8.5], "foot": 4, "line": ["stone", 0], "scale": 1.9, "low": 1, "arm": 2.4}, _
+"clerk": {"kind": "olm", "fur": ["pink", 5], "trunk": ["drift", 3], "sleeve": ["drift", 3], "leg": ["drift", 1], "shoe": ["ash", 1], "hand": ["pink", 5], "top": 26, "half": [5.5, 7.5, 7.5, 7.5, 7.5, 7.5, 7.5, 8.5, 8.5, 8.5, 8.5, 8.5], "foot": 4, "line": ["pink", 0], "scale": 2, "low": -4, "arm": 2.3}, _
+"lampman": {"kind": "newt", "fur": ["night", 3], "trunk": ["moss", 3], "sleeve": ["moss", 3], "leg": ["night", 3], "shoe": ["night", 4], "hand": ["night", 4], "top": 26, "half": [5.5, 7.5, 8.5, 8.5, 8.5, 8.5, 8.5, 8.5, 8.5, 8.5, 7.5], "foot": 4, "line": ["night", 0], "scale": 2, "low": -4, "arm": 2.3}, _
+"foreman": {"kind": "mole", "fur": ["night", 3], "trunk": ["cream", 3], "sleeve": ["cream", 3], "leg": ["stone", 1], "shoe": ["wood", 2], "hand": ["pink", 4], "top": 28, "half": [7.5, 9.5, 10.5, 11.5, 11.5, 11.5, 11.5, 11.5, 11.5, 10.5], "foot": 5, "line": ["night", 0], "scale": 1.8, "low": -8, "arm": 2.6, "helm": ["red", 2], "bib": "red"}, _
+"mole_a": {"kind": "mole", "fur": ["night", 4], "trunk": ["cream", 3], "sleeve": ["cream", 3], "leg": ["blue", 1], "shoe": ["wood", 2], "hand": ["pink", 4], "top": 28, "half": [6.5, 8.5, 9.5, 10.5, 10.5, 10.5, 10.5, 10.5, 9.5], "foot": 5, "line": ["night", 0], "scale": 2, "low": -12, "arm": 2.5, "helm": ["wood", 2], "bib": "blue"}, _
+"mole_b": {"kind": "mole", "fur": ["wood", 2], "trunk": ["ash", 4], "sleeve": ["ash", 4], "leg": ["kelp", 1], "shoe": ["wood", 1], "hand": ["pink", 4], "top": 28, "half": [6.5, 8.5, 9.5, 10.5, 10.5, 10.5, 10.5, 10.5, 9.5], "foot": 5, "line": ["wood", 0], "scale": 2, "low": -12, "arm": 2.5, "helm": ["stone", 3], "bib": "kelp"}, _
+"gatekeeper": {"kind": "beetle", "fur": ["wood", 1], "trunk": ["blue", 1], "sleeve": ["blue", 1], "leg": ["wood", 1], "shoe": ["night", 3], "hand": ["wood", 3], "top": 27, "half": [6.5, 8.5, 9.5, 9.5, 9.5, 9.5, 9.5, 9.5, 9.5, 9.5, 8.5], "foot": 4, "line": ["wood", 0], "scale": 1.9, "low": -3, "arm": 2.5}, _
+"mechanic": {"kind": "rat", "fur": ["ash", 2], "trunk": ["ash", 4], "sleeve": ["ash", 2], "leg": ["drift", 1], "shoe": ["wood", 1], "hand": ["pink", 4], "top": 27, "half": [5.5, 7.5, 8.5, 8.5, 8.5, 8.5, 8.5, 8.5, 8.5, 8.5, 7.5], "foot": 4, "line": ["ash", 0], "scale": 2, "low": -6, "arm": 2.3, "bib": "drift"}}
 
 DIM who$ AS STRING = ""
+DIM kind$ AS STRING = ""
 DIM w AS MAP = {}
 DIM p AS MAP = {}               ' the pose
 DIM large AS BOOLEAN = FALSE    ' a portrait
@@ -61,6 +70,11 @@ FUNC Hair(x0, y0, x1, y1, r = 0.6) AS ARRAY
         PUSH(dots, SPR.BX(x, y, x + IIF(r > 0.85, 1, 0), y))
     NEXT k
     RETURN SPR.ANYOF(dots)
+ENDFUNC
+
+' What of a mask lies on the picture with room at its edges.
+FUNC Kept(m) AS ARRAY
+    RETURN m * SPR.BX(1, 1, 46, GROUND)
 ENDFUNC
 
 ' ---- features of the faces ----
@@ -140,6 +154,15 @@ SUB Sweat(x, y)
     ENDIF
 ENDSUB
 
+DIM brow_tilt AS MAP = {"neutral": 0, "happy": -0.6, "angry": 1.6, "sad": -1.6}
+
+' A brow from the nose outward; in a portrait it lies as the mood wants.
+SUB Brow(x_in, x_out, y, ramp$, tone, stern = 0)
+    DIM tilt AS DOUBLE = stern
+    IF large THEN tilt = stern + brow_tilt{mood$}
+    SPR.FLAT(FACE, Hair(x_in, y + tilt * 0.6, x_out, y - tilt * 0.4, 0.8), ramp$, tone)
+ENDSUB
+
 ' ---- the heads; h is the offset of the head, v front, side or back ----
 
 ' How the feelers of the Head Auditor hang in each mood, and how his brows lie.
@@ -212,9 +235,12 @@ SUB HeadAuditor(v$, h)
     ENDIF
 ENDSUB
 
-' A mole of the mine: small, a leather helmet with a lamp of his own.
+' A mole of the mine: small, a helmet with a lamp of his own. The foreman
+' wears a moustache below it.
 SUB HeadMole(v$, h)
     DIM fur AS ARRAY = w{"fur"}
+    DIM helm AS ARRAY = w{"helm"}
+    DIM dark$ AS STRING = w{"line"}[0]
     DIM j AS INTEGER
     DIM y AS DOUBLE = 20 + h
     DIM cx AS DOUBLE = IIF(v$ = "side", 21.5, AXIS)
@@ -231,7 +257,7 @@ SUB HeadMole(v$, h)
         FOR j = -1 TO 1 STEP 2
             Eye(AXIS + j * 5.6, y - 0.6, -j)
             Cheek(AXIS + j * 8.4, y + 3.4)
-            SPR.FLAT(FACE, Hair(AXIS + j * 3.4, y - 3.4 + IIF(large ANDALSO mood$ = "angry", 1, 0), AXIS + j * 7.6, y - 4 - IIF(large ANDALSO mood$ = "sad", -1.4, 0), 0.9), "night", 1)
+            SPR.FLAT(FACE, Hair(AXIS + j * 3.4, y - 3.4 + IIF(large ANDALSO mood$ = "angry", 1, 0), AXIS + j * 7.6, y - 4 - IIF(large ANDALSO mood$ = "sad", -1.4, 0), 0.9), dark$, 1)
             SPR.FLAT(FACE, SPR.OV(AXIS + j * 3, y + 5, 0.5, 0.5), "ash", 1)
         NEXT j
         Mouth(AXIS, y + 5.8)
@@ -243,25 +269,33 @@ SUB HeadMole(v$, h)
         ENDIF
         ' one tooth for the roots
         IF large ANDALSO mood$ <> "sad" THEN SPR.FLAT(FACE, SPR.BX(AXIS - 0.6, y + 6.6, AXIS + 0.6, y + 7.4), "snow", 5)
+        IF who$ = "foreman" THEN
+            ' a moustache that hides what he thinks of the books
+            FOR j = -1 TO 1 STEP 2
+                Part(FACE, SPR.LI([[AXIS + j * 1.2, y + 4.4, 1.3], [AXIS + j * 4.4, y + 5, 1.4], [AXIS + j * 7.4, y + 6.6 + IIF(large ANDALSO mood$ = "happy", -1.6, 0), 0.9]]), ["ash", 5], 0)
+            NEXT j
+            IF NOT large THEN SPR.ART(FACE, AXIS - 1.5, y + 2, ["5444", ".33."], "pink")
+        ENDIF
     ELSEIF v$ = "side" THEN
         SPR.OVER(BODY, SPR.LI([[29, y + 4.6, 2.6], [35, y + 5.4, 1.4]]), "ash", 4)
         Part(FACE, SPR.OV(36.6, y + 4.2, 2, 1.7), ["pink", 3], 0)
         Eye(28.6, y + 1.2, 1)
-        SPR.FLAT(FACE, Hair(26, y - 3.6, 30, y - 3.4, 0.9), "night", 1)
+        SPR.FLAT(FACE, Hair(26, y - 3.6, 30, y - 3.4, 0.9), dark$, 1)
         Cheek(24.6, y + 3.4)
-        SPR.FLAT(FACE, Hair(29.4, y + 7, 33, y + 6.8), "night", 0)
+        SPR.FLAT(FACE, Hair(29.4, y + 7, 33, y + 6.8), dark$, 0)
+        IF who$ = "foreman" THEN Part(FACE, SPR.LI([[34.6, y + 5.6, 1.2], [31, y + 6.4, 1.3], [28, y + 8, 0.9]]), ["ash", 5], 0)
     ENDIF
     ' the helmet, with a dent
     DIM hy AS DOUBLE = y - 4
-    Part(CLOTHES, SPR.OV(cx, hy, 10.8, 7.8) * SPR.BX(0, 0, 47, hy + 1.4), ["wood", 2], 2)
-    SPR.OVER(CLOTHES, SPR.OV(cx - 5.4, hy - 3.6, 2.2, 1.3), "wood", 4)
-    SPR.OVER(CLOTHES, SPR.LI([[cx + 4, hy - 6, 0.5], [cx + 6.4, hy - 3, 0.5]]), "wood", 0)
+    Part(CLOTHES, SPR.OV(cx, hy, 10.8, 7.8) * SPR.BX(0, 0, 47, hy + 1.4), helm, 2)
+    SPR.OVER(CLOTHES, SPR.OV(cx - 5.4, hy - 3.6, 2.2, 1.3), helm[0], helm[1] + 2)
+    SPR.OVER(CLOTHES, SPR.LI([[cx + 4, hy - 6, 0.5], [cx + 6.4, hy - 3, 0.5]]), helm[0], 0)
     IF v$ = "back" THEN
-        Part(CLOTHES, SPR.LI([[cx - 11, hy + 1.6, 1.2], [cx, hy + 2.6, 1.3], [cx + 11, hy + 1.6, 1.2]]), ["wood", 1], 0)
+        Part(CLOTHES, SPR.LI([[cx - 11, hy + 1.6, 1.2], [cx, hy + 2.6, 1.3], [cx + 11, hy + 1.6, 1.2]]), [helm[0], helm[1] - 1], 0)
         SPR.OVER(CLOTHES, SPR.BX(cx - 1.5, hy - 1, cx + 1.5, hy + 1), "stone", 4)
         EXITSUB
     ENDIF
-    Part(CLOTHES, SPR.LI([[cx - IIF(v$ = "side", 9, 11.6), hy + 1.6, 1.3], [cx, hy + 2.6, 1.5], [cx + IIF(v$ = "side", 13.6, 11.6), hy + 1.8, 1.3]]), ["wood", 1], 0)
+    Part(CLOTHES, SPR.LI([[cx - IIF(v$ = "side", 9, 11.6), hy + 1.6, 1.3], [cx, hy + 2.6, 1.5], [cx + IIF(v$ = "side", 13.6, 11.6), hy + 1.8, 1.3]]), [helm[0], helm[1] - 1], 0)
     ' the lamp on it
     DIM lx AS DOUBLE = IIF(v$ = "side", 30.6, cx)
     DIM ly AS DOUBLE = hy - 3.4
@@ -271,12 +305,288 @@ SUB HeadMole(v$, h)
     IF p{"lit"} THEN SPR.FLAT(GEAR, SPR.OV(lx - 0.5, ly - 0.5, 0.8, 0.8), "gold", 5)
 ENDSUB
 
+' The pupil of the clerk behind a glass with its middle at x, y.
+SUB OlmPupil(x, y)
+    IF large THEN
+        DIM X1 AS INTEGER = PX(x)
+        DIM Y1 AS INTEGER = PY(y)
+        SWITCH mood$
+            CASE "happy"
+                SPR.ART(FACE, X1 - 2, Y1 - 1, [".kkk.", "k...k"])
+            CASE "angry"
+                SPR.ART(FACE, X1 - 2, Y1 - 3, ["kkkkk", ".....", ".kkk.", ".kwk."])
+            CASE "sad"
+                SPR.ART(FACE, X1 - 2, Y1 - 1, [".kk.", "kwkk", "kkkk", ".kk.", ".cc."])
+                SPR.ART(FACE, X1 - 2, Y1 - 4, ["..kk", "kk.."], "ash", x > AXIS)
+            DEFAULT
+                SPR.ART(FACE, X1 - 2, Y1 - 2, [".kk.", "kwkk", "kkkk", ".kk."])
+        ENDSWITCH
+        EXITSUB
+    ENDIF
+    IF p{"eyes"} = "shut" THEN
+        SPR.ART(FACE, x - 1, y, ["k.k", ".k."])
+    ELSEIF p{"eyes"} = "wide" THEN
+        SPR.ART(FACE, x - 1, y - 1, ["kk", "kk", "kk"])
+    ELSE
+        SPR.ART(FACE, x - 1, y, ["kk", "kk"])
+    ENDIF
+ENDSUB
+
+' The archive clerk, an olm: pale, since no sun comes down here, with red
+' gills like quills behind his cheeks and glasses as thick as his files.
+SUB HeadOlm(v$, h)
+    DIM fur AS ARRAY = w{"fur"}
+    DIM j AS INTEGER
+    DIM k AS INTEGER
+    DIM y AS DOUBLE = 16 + h
+    DIM cx AS DOUBLE = IIF(v$ = "side", 21.5, AXIS)
+    FOR j = -1 TO 1 STEP 2
+        IF v$ = "side" ANDALSO j > 0 THEN CONTINUEFOR
+        DIM gx AS DOUBLE = cx + j * IIF(v$ = "side", 6.4, 8)
+        FOR k = 0 TO 2
+            Part(BODY, SPR.LI([[gx, y + 1.6, 1.6], [gx + j * (6.4 - k * 0.9), y - 4.4 + k * 4.2 + p{"sway"} * 0.5, 1.3]]), ["coral", 3 + (k MOD 2)], 0)
+        NEXT k
+    NEXT j
+    DIM skull AS ARRAY = SPR.ANYOF([SPR.OV(cx, y, 9.2, 7.8), SPR.OV(cx, y + 2.6, 9.8, 5.6)])
+    IF v$ = "side" THEN skull = SPR.ANYOF([SPR.OV(21.5, y, 8.6, 7.8), SPR.LI([[25, y + 2, 5], [32.6, y + 3.2, 3.6]])])
+    Part(BODY, skull, fur, 2)
+    IF v$ = "back" THEN EXITSUB
+    IF v$ = "front" THEN
+        FOR j = -1 TO 1 STEP 2
+            SPR.FLAT(FACE, SPR.OV(AXIS + j * 4.5, y + 0.4, 3.7, 3.6), "night", 3)
+            SPR.FLAT(FACE, SPR.OV(AXIS + j * 4.5, y + 0.4, 2.9, 2.8), "snow", 5)
+            IF large THEN SPR.FLAT(FACE, SPR.OV(AXIS + j * 4.5 - 0.9, y - 0.6, 0.8, 0.6), "blue", 5)
+            OlmPupil(AXIS + j * 4.5, y + 0.4)
+            Cheek(AXIS + j * 7.6, y + 4.4, "blossom", 4)
+        NEXT j
+        Mouth(AXIS, y + 5.4)
+        ' a pencil behind one gill
+        SPR.FLAT(GEAR, Hair(AXIS + 8.6, y - 2.6, AXIS + 10.6, y - 8, 0.7), "gold", 3)
+        SPR.FLAT(GEAR, Hair(AXIS + 10.6, y - 8, AXIS + 10.9, y - 8.8, 0.7), "night", 2)
+    ELSE
+        SPR.FLAT(FACE, SPR.OV(28.4, y + 0.2, 3.5, 3.5), "night", 3)
+        SPR.FLAT(FACE, SPR.OV(28.4, y + 0.2, 2.7, 2.7), "snow", 5)
+        OlmPupil(29.4, y + 0.2)
+        SPR.FLAT(FACE, Hair(21, y - 0.6, 25, y, 0.5), "night", 3)
+        Cheek(25.6, y + 4.6, "blossom", 4)
+        SPR.FLAT(FACE, Hair(30, y + 6, 34, y + 5.6), w{"line"}[0], 1)
+    ENDIF
+ENDSUB
+
+' The lamp man, a fire salamander: black with blots of lamp yellow, and a cap
+' of flame colour, so that he looks like the match he strikes.
+SUB HeadNewt(v$, h)
+    DIM fur AS ARRAY = w{"fur"}
+    DIM j AS INTEGER
+    DIM y AS DOUBLE = 16 + h
+    DIM cx AS DOUBLE = IIF(v$ = "side", 21.5, AXIS)
+    DIM skull AS ARRAY = SPR.ANYOF([SPR.OV(cx, y, 10.2, 7.4), SPR.OV(cx, y + 2.4, 10.8, 5.4)])
+    IF v$ = "side" THEN skull = SPR.ANYOF([SPR.OV(21.5, y, 8.8, 7.4), SPR.LI([[25, y + 1.8, 5.2], [33.4, y + 2.8, 3.8]])])
+    Part(BODY, skull, fur, 2)
+    DIM hide AS ARRAY = SPR.INNER()
+    IF v$ = "back" THEN
+        SPR.FLAT(BODY, SPR.ANYOF([SPR.OV(cx - 4.6, y - 0.6, 2.8, 2.2), SPR.OV(cx + 5, y + 2, 2.3, 2.8), SPR.OV(cx - 1, y + 5, 1.8, 1.4)]) * hide, "gold", 3)
+    ELSEIF v$ = "front" THEN
+        FOR j = -1 TO 1 STEP 2
+            ' each eye sits in a blot
+            SPR.FLAT(BODY, SPR.OV(AXIS + j * 5.4, y - 0.4, 3.7, 4) * hide, "gold", 3)
+            SPR.FLAT(BODY, SPR.OV(AXIS + j * 5.4, y + 1.6, 3.7, 2.4) * hide, "gold", 2)
+            Eye(AXIS + j * 5.4, y + 0.2, -j)
+            Brow(AXIS + j * 3, AXIS + j * 7.6, y - 3.4, "night", 0)
+        NEXT j
+        SPR.FLAT(BODY, SPR.ANYOF([SPR.OV(AXIS + 9.4, y + 4.2, 1.5, 1.5), SPR.OV(AXIS - 9, y + 5, 1.2, 1.2)]) * hide, "gold", 3)
+        ' a wide mouth on a pale chin
+        IF large THEN
+            Part(FACE, SPR.OV(AXIS, y + 5, 5.4, 2.7) * hide, ["night", 5], 1)
+        ELSE
+            SPR.FLAT(FACE, SPR.OV(AXIS, y + 5, 4.6, 2.5) * hide, "night", 5)
+        ENDIF
+        SPR.FLAT(FACE, SPR.ANYOF([SPR.OV(AXIS - 1.5, y + 3.4, 0.5, 0.5), SPR.OV(AXIS + 1.5, y + 3.4, 0.5, 0.5)]), "night", 1)
+        Mouth(AXIS, y + 4.6)
+    ELSE
+        SPR.FLAT(BODY, SPR.OV(28, y - 0.4, 3.5, 3.8) * hide, "gold", 3)
+        SPR.FLAT(BODY, SPR.ANYOF([SPR.OV(18.6, y - 1, 2.5, 1.9), SPR.OV(17, y + 3.6, 1.6, 1.6)]) * hide, "gold", 3)
+        SPR.FLAT(BODY, SPR.LI([[29, y + 5, 2], [35.6, y + 4.6, 1.5]]) * hide, "night", 5)
+        Eye(28.4, y + 0.2, 1)
+        SPR.FLAT(FACE, Hair(26, y - 3.6, 30.6, y - 3.2, 0.8), "night", 0)
+        SPR.FLAT(FACE, Hair(29, y + 5.4, 35, y + 5), "night", 0)
+    ENDIF
+    ' the cap, and a bobble like a flame
+    Part(CLOTHES, SPR.OV(cx - IIF(v$ = "side", 1, 0), y - 5, 7.6, 4.8) * SPR.BX(0, 0, 47, y - 4.4), ["pumpkin", 2], 1)
+    SPR.OVER(CLOTHES, SPR.BX(0, y - 5.6, 47, y - 4.4), "pumpkin", 1)
+    SPR.OVER(CLOTHES, SPRITE_KIT.EVERYX(2) * SPR.BX(0, y - 5.6, 47, y - 4.4), "pumpkin", 0)
+    Part(GEAR, SPR.OV(cx - IIF(v$ = "side", 1, 0), y - 10.2, 1.9, 1.9), ["gold", 3], 1)
+ENDSUB
+
+' An eye of the gate keeper with its middle at x, y: white, with a lid that
+' says what he thinks of the form. inner is the side of the nose.
+SUB BeetleEye(x, y, inner)
+    DIM white AS ARRAY = SPR.OV(x, y + 0.4, 2.3, 2.8)
+    DIM tilt AS DOUBLE = 0
+    IF NOT large THEN
+        IF p{"eyes"} = "shut" THEN
+            SPR.FLAT(FACE, Hair(x - 2, y + 1, x + 2, y + 1), "wood", 4)
+
+        ELSE
+            SPR.FLAT(FACE, white, "snow", 5)
+            SPR.DOT(FACE, ROUND(x + inner * 0.5 - 0.5), ROUND(y - IIF(p{"eyes"} = "wide", 0, 1)), "night", 0, 2, IIF(p{"eyes"} = "wide", 2, 3))
+        ENDIF
+        EXITSUB
+    ENDIF
+    SPR.FLAT(FACE, white, "wood", 0)
+    SPR.FLAT(FACE, SPRITE_KIT.CORE(white), "snow", 5)
+    IF mood$ = "happy" THEN
+        SPR.FLAT(FACE, white * (1 - SPRITE_KIT.ABOVE(y + 0.4, 0)), "wood", 2)
+        SPR.FLAT(FACE, white * SPRITE_KIT.ABOVE(y + 0.9, 0) * (1 - SPRITE_KIT.ABOVE(y + 0.4, 0)), "wood", 0)
+        SPR.ART(FACE, PX(x) - 2, PY(y) - 3, [".kk.", "k..k"])
+        EXITSUB
+
+    ENDIF
+    SPR.ART(FACE, PX(x + inner * 0.5) - 1, PY(y) - 1, ["kkk", "kwk", "kkk", "kkk"])
+    IF mood$ = "angry" THEN tilt = inner * 0.55
+    IF mood$ = "sad" THEN tilt = -inner * 0.5
+    IF tilt <> 0 THEN
+        SPR.FLAT(FACE, white * SPRITE_KIT.ABOVE(y - 0.4 - tilt * x, tilt), "wood", 2)
+        SPR.FLAT(FACE, white * SPRITE_KIT.ABOVE(y + 0.1 - tilt * x, tilt) * (1 - SPRITE_KIT.ABOVE(y - 0.4 - tilt * x, tilt)), "wood", 0)
+    ENDIF
+    IF mood$ = "sad" THEN SPR.ART(FACE, PX(x) - 1, PY(y + 3.4), [".c.", "ccc"])
+ENDSUB
+
+' The gate keeper, a stag beetle: his jaws stand up like antlers, and between
+
+' them sits the cap of the office.
+SUB HeadBeetle(v$, h)
+    DIM fur AS ARRAY = w{"fur"}
+    DIM j AS INTEGER
+    DIM y AS DOUBLE = 17 + h
+    DIM cx AS DOUBLE = IIF(v$ = "side", 22, AXIS)
+    FOR j = -1 TO 1 STEP 2
+        IF v$ = "side" THEN
+            IF j > 0 THEN Part(BODY, SPR.ANYOF([SPR.LI([[26, y - 5, 1.8], [33.6, y - 7, 1.5], [33, y - 12.6, 0.9]]), SPR.LI([[32, y - 8.6, 1], [29.6, y - 9.6, 0.8]])]), ["wood", 2], 1)
+        ELSE
+            Part(BODY, SPR.ANYOF([SPR.LI([[cx + j * 5.6, y - 5, 1.8], [cx + j * 11.4, y - 8.6, 1.5], [cx + j * 6.4, y - 12.8, 0.9]]), SPR.LI([[cx + j * 9.6, y - 9.4, 1], [cx + j * 7.4, y - 8, 0.8]])]), ["wood", 2], 1)
+        ENDIF
+    NEXT j
+    DIM skull AS ARRAY = SPR.OV(cx, y, 9.4, 8.2)
+    IF v$ = "side" THEN skull = SPR.ANYOF([SPR.OV(22, y, 8.6, 8), SPR.OV(27.2, y + 2.2, 4.8, 4.8)])
+    Part(BODY, skull, fur, 2)
+    DIM hide AS ARRAY = SPR.INNER()
+    SPR.FLAT(BODY, SPR.OV(cx - 6.2, y - 0.6, 0.9, 1.8) * hide, "wood", 3)
+    IF v$ = "front" THEN
+        ' a lighter plate round his mouth, and the white eyes of a beetle
+        SPR.FLAT(BODY, SPR.OV(AXIS, y + 5.2, 5.2, 2.9) * hide, "wood", 3)
+        FOR j = -1 TO 1 STEP 2
+            BeetleEye(AXIS + j * 4.2, y + 0.2, -j)
+            IF NOT large THEN SPR.FLAT(FACE, Hair(AXIS + j * 1.6, y - 3, AXIS + j * 6.4, y - 3.6, 0.8), "wood", 3)
+            Cheek(AXIS + j * 7.4, y + 3.6, "red", 3)
+        NEXT j
+        Mouth(AXIS, y + 5)
+    ELSEIF v$ = "side" THEN
+        SPR.FLAT(BODY, SPR.OV(28.6, y + 5, 3.6, 2.6) * hide, "wood", 3)
+        BeetleEye(28, y + 0.2, 1)
+        SPR.FLAT(FACE, Hair(25.6, y - 3.2, 30.4, y - 2.8, 0.8), "wood", 3)
+        Cheek(24.8, y + 4, "red", 3)
+        SPR.FLAT(FACE, Hair(28.4, y + 5.4, 31, y + 5.2), "wood", 0)
+    ELSE
+        SPR.FLAT(BODY, SPR.OV(cx - 3.4, y - 1, 2, 3.4) * hide, "wood", 3)
+    ENDIF
+    ' the cap with its badge
+    IF v$ = "side" THEN
+        Part(CLOTHES, SPR.SH([[15.6, y - 5.6], [17.4, y - 9.6], [26, y - 9.8], [28, y - 5.6]]), ["blue", 1], 1)
+        SPR.OVER(CLOTHES, SPR.BX(0, y - 6.6, 47, y - 5.6), "night", 3)
+        Part(CLOTHES, SPR.SH([[27, y - 6.6], [33.6, y - 4.8], [27, y - 4.6]]), ["night", 2], 0)
+        SPR.FLAT(GEAR, SPR.OV(26.4, y - 8.2, 1, 1), "gold", 3)
+    ELSE
+        Part(CLOTHES, SPR.OV(cx, y - 5.6, 6.8, 4.4) * SPR.BX(0, 0, 47, y - 4.8), ["blue", 1], 1)
+        SPR.OVER(CLOTHES, SPR.BX(0, y - 6, 47, y - 4.8), "night", 3)
+        IF v$ = "front" THEN
+            Part(CLOTHES, SPR.LI([[cx - 6, y - 4.4, 1], [cx, y - 3.4, 1.3], [cx + 6, y - 4.4, 1]]), ["night", 2], 0)
+            SPR.FLAT(GEAR, SPR.OV(cx, y - 7.6, 1.3, 1.3), "gold", 3)
+            SPR.FLAT(GEAR, SPR.OV(cx - 0.4, y - 8, 0.5, 0.5), "gold", 5)
+        ENDIF
+    ENDIF
+ENDSUB
+
+' The cart mechanic, a rat: large ears, two teeth, and goggles pushed up on
+' his forehead since the day he got them.
+SUB HeadRat(v$, h)
+    DIM fur AS ARRAY = w{"fur"}
+    DIM j AS INTEGER
+    DIM y AS DOUBLE = 17 + h
+    DIM cx AS DOUBLE = IIF(v$ = "side", 21.5, AXIS)
+    IF v$ <> "side" THEN
+        FOR j = -1 TO 1 STEP 2
+            Part(BODY, SPR.OV(cx + j * 8.4, y - 6.4, 4.7, 4.7), fur, 1)
+            IF v$ = "front" THEN SPR.OVER(BODY, SPR.OV(cx + j * 8.4, y - 6.2, 2.7, 2.8), "pink", 3)
+        NEXT j
+    ENDIF
+    DIM skull AS ARRAY = SPR.ANYOF([SPR.OV(cx, y, 9, 7.8), SPR.OV(cx, y + 3.4, 6.6, 5)])
+    IF v$ = "side" THEN skull = SPR.ANYOF([SPR.OV(21.5, y, 8.6, 7.6), SPR.LI([[26, y + 1.6, 4.6], [35.4, y + 4, 2]])])
+    Part(BODY, skull, fur, 2)
+    DIM hide AS ARRAY = SPR.INNER()
+    IF v$ = "front" THEN
+        IF large THEN
+            Part(FACE, SPR.OV(AXIS, y + 4.8, 5.2, 3.6), ["ash", 4], 1)
+        ELSE
+            SPR.FLAT(FACE, SPR.OV(AXIS, y + 4.8, 4.4, 3.2), "ash", 4)
+        ENDIF
+        FOR j = -1 TO 1 STEP 2
+            Eye(AXIS + j * 5, y - 0.2, -j)
+            Cheek(AXIS + j * 7.4, y + 3.2)
+            ' whiskers
+            SPR.FLAT(FACE, Hair(AXIS + j * 5, y + 4.6, AXIS + j * 9.6, y + 3.8, 0.4), "ash", 4)
+            SPR.FLAT(FACE, Hair(AXIS + j * 5, y + 5.6, AXIS + j * 9.4, y + 6.6, 0.4), "ash", 4)
+        NEXT j
+        Mouth(AXIS, y + 5.4)
+        IF large THEN
+            Part(FACE, SPR.OV(AXIS, y + 2.8, 2.1, 1.6), ["pink", 3], 0)
+        ELSE
+            SPR.ART(FACE, AXIS - 1.5, y + 2, [".54.", ".33."], "pink")
+        ENDIF
+        ' the two teeth of his kind
+        IF NOT large ORELSE mood$ <> "sad" THEN SPR.FLAT(FACE, SPR.BX(AXIS - 1, y + 7, AXIS + 1, y + 7.9), "snow", 5)
+        IF large THEN SPR.FLAT(FACE, SPR.BX(AXIS - 0.12, y + 7, AXIS + 0.12, y + 7.9), "snow", 1)
+    ELSEIF v$ = "side" THEN
+        SPR.OVER(BODY, SPR.LI([[29, y + 4.4, 2.4], [34.6, y + 5, 1.4]]), "ash", 4)
+        Part(FACE, SPR.OV(36.2, y + 3.6, 1.7, 1.5), ["pink", 3], 0)
+        Eye(28, y + 0.6, 1)
+        Cheek(24.6, y + 3.6)
+        SPR.FLAT(FACE, Hair(29.4, y + 6.6, 33, y + 6.4), w{"line"}[0], 0)
+        SPR.FLAT(FACE, SPR.BX(32, y + 7, 33, y + 7.9), "snow", 5)
+        SPR.FLAT(FACE, Hair(30, y + 5, 26.6, y + 7), "ash", 4)
+        Part(BODY, SPR.OV(16.6, y - 6, 4.5, 4.7), fur, 1)
+        SPR.OVER(BODY, SPR.OV(16.8, y - 5.8, 2.5, 2.8), "pink", 3)
+    ENDIF
+    ' the goggles
+    SPR.FLAT(CLOTHES, SPR.BX(0, y - 6.2, 47, y - 5.2) * hide, "wood", 1)
+    IF v$ = "back" THEN
+        SPR.FLAT(CLOTHES, SPR.BX(cx - 1, y - 6.6, cx + 1, y - 4.8) * hide, "gold", 2)
+    ELSEIF v$ = "front" THEN
+        FOR j = -1 TO 1 STEP 2
+            Part(GEAR, SPR.OV(cx + j * 3.8, y - 5.6, 3.2, 2.8), ["gold", 2], 0)
+            SPR.FLAT(GEAR, SPR.OV(cx + j * 3.8, y - 5.6, 2, 1.6), "blue", 4)
+            SPR.FLAT(GEAR, SPR.OV(cx + j * 3.8 - 0.8, y - 6.2, 0.5, 0.5), "snow", 5)
+        NEXT j
+    ELSE
+        Part(GEAR, SPR.OV(27, y - 5.2, 2.9, 2.8), ["gold", 2], 0)
+        SPR.FLAT(GEAR, SPR.OV(27.2, y - 5.2, 1.7, 1.6), "blue", 4)
+    ENDIF
+ENDSUB
+
 SUB Head(v$, h)
-    SWITCH who$
-        CASE "auditor"
+    SWITCH kind$
+        CASE "louse"
             HeadAuditor(v$, h)
-        CASE "mole_a"
+        CASE "mole"
             HeadMole(v$, h)
+        CASE "olm"
+            HeadOlm(v$, h)
+        CASE "newt"
+            HeadNewt(v$, h)
+        CASE "beetle"
+            HeadBeetle(v$, h)
+        CASE "rat"
+            HeadRat(v$, h)
     ENDSWITCH
 ENDSUB
 
@@ -284,7 +594,9 @@ ENDSUB
 
 SUB Foot(x, y, toe, side AS BOOLEAN, shade)
     Part(CLOTHES, IIF(side, SPR.LI([[x - 1, y - toe / 2, 2.4], [x + 2.7, y + toe / 2, 2.4]]), SPR.OV(x, y, 4.1, 2.9)), w{"shoe"}, 2, shade)
-    IF who$ = "mole_a" THEN SPR.OVER(CLOTHES, SPR.BX(0, y + 1.6, 47, 47), "wood", 0)
+    IF kind$ = "mole" THEN SPR.OVER(CLOTHES, SPR.BX(0, y + 1.6, 47, 47), "wood", 0)
+    ' the toes of one who goes barefoot
+    IF kind$ = "newt" THEN SPR.OVER(CLOTHES, SPRITE_KIT.EVERYX(3) * SPR.BX(0, y + 0.6, 47, 47), "gold", 2)
 ENDSUB
 
 ' How far the hips are from the top of the trunk, never below row 40.
@@ -318,14 +630,30 @@ SUB SleeveOf(x, y, shade)
         CASE "mole_a"
             ' the cuff of his shirt
             SPR.OVER(CLOTHES, SPR.BX(0, y - 3.6, 47, y - 3), "cream", 1)
+        CASE "mole_b"
+            SPR.OVER(CLOTHES, SPR.BX(0, y - 3.6, 47, y - 3), "ash", 2)
+        CASE "foreman"
+            SPR.OVER(CLOTHES, SPR.BX(0, y - 3.6, 47, y - 3), "cream", 1)
+        CASE "clerk"
+            ' black guards keep the ink of others off his cuffs
+            SPR.OVER(CLOTHES, SPR.OV(x, y - 2.6, 3.6, 3), "night", 3)
+        CASE "lampman"
+            SPR.OVER(CLOTHES, SPR.BX(x - 3.4, y - 3.6, x + 3.4, y - 2.8), "moss", 1)
+        CASE "gatekeeper"
+            ' two stripes, as on everything he owns
+            SPR.OVER(CLOTHES, SPR.BX(x - 3.4, y - 3.4, x + 3.4, y - 2.8), "gold", 3)
+            SPR.OVER(CLOTHES, SPR.BX(x - 3.4, y - 5.4, x + 3.4, y - 4.8), "gold", 3)
+        CASE "mechanic"
+            SPR.OVER(CLOTHES, SPR.BX(x - 3.4, y - 3.6, x + 3.4, y - 2.8), "wood", 1)
     ENDSWITCH
 ENDSUB
 
 SUB Paw(x, y, shade = 0)
-    DIM thick AS DOUBLE = w{"arm"} - 0.1 + IIF(who$ = "mole_a", 0.5, 0)
+    DIM thick AS DOUBLE = w{"arm"} - 0.1 + IIF(kind$ = "mole", 0.5, 0)
     Part(BODY, SPR.OV(x, y, thick, thick - 0.1), w{"hand"}, 1, shade)
     ' the claws a mole digs with
-    IF who$ = "mole_a" AND NOT large THEN SPR.FLAT(BODY, SPR.BX(x - 2, y + 2.6, x - 2, y + 3.4) + SPR.BX(x, y + 3, x, y + 3.8) + SPR.BX(x + 2, y + 2.6, x + 2, y + 3.4) > 0, "pink", 5)
+    IF kind$ = "mole" AND NOT large THEN SPR.FLAT(BODY, SPR.BX(x - 2, y + 2.6, x - 2, y + 3.4) + SPR.BX(x, y + 3, x, y + 3.8) + SPR.BX(x + 2, y + 2.6, x + 2, y + 3.4) > 0, "pink", 5)
+    IF kind$ = "newt" THEN SPR.OVER(BODY, SPR.OV(x - 0.6, y - 0.4, 1, 0.9), "gold", 3)
 ENDSUB
 
 SUB Arm(j, hand)
@@ -339,14 +667,20 @@ SUB Arm(j, hand)
     Paw(hand[0], hand[1])
 ENDSUB
 
+' A tail along three places [x, y, thickness].
+SUB Tail(points, ink, spots AS BOOLEAN = FALSE)
+    Part(BODY, SPR.LI(points) * SPR.BX(1, 1, 46, GROUND - 1), ink, 1)
+    IF spots THEN SPR.OVER(BODY, SPR.ANYOF([SPR.OV(points[1][0], points[1][1] - 0.6, 1.5, 1.2), SPR.OV((points[0][0] + points[1][0]) / 2, (points[0][1] + points[1][1]) / 2, 1.3, 1.1), SPR.OV(points[2][0], points[2][1], 0.8, 0.8)]), "gold", 3)
+ENDSUB
+
 ' What grows on their backs.
 SUB TailOf(v$)
     DIM b AS DOUBLE = p{"bob"}
     DIM q AS DOUBLE = p{"sway"}
     DIM m AS ARRAY
     DIM k AS INTEGER
-    SWITCH who$
-        CASE "auditor"
+    SWITCH kind$
+        CASE "louse"
             ' the shell: plates that lie over each other down his back
             m = SPR.OV(AXIS, 29.4 + b, 14.4, 12.6)
             IF v$ = "side" THEN m = SPR.OV(16.6, 29.4 + b, 8.6, 12.6)
@@ -361,10 +695,45 @@ SUB TailOf(v$)
                     IF v$ = "back" THEN SPR.OVER(BODY, SPR.LI([[AXIS - 12, ry + 0.4, 0.5], [AXIS - 4, ry + 2, 0.5]]), "stone", 4)
                 ENDIF
             NEXT k
-        CASE "mole_a"
+        CASE "mole"
             IF v$ = "side" THEN Part(BODY, SPR.LI([[15, 37 + b, 1.3], [11.6, 39 + b, 1.2], [10, 37.4 + b + q, 0.9]]), ["pink", 4], 1)
             IF v$ = "back" THEN Part(BODY, SPR.LI([[AXIS, 36 + b, 1.5], [AXIS + 5, 40 + b, 1.4], [AXIS + 8 + q, 37 + b, 1]]), ["pink", 4], 1)
+        CASE "rat"
+            ' long, bare, and never still
+            IF v$ = "side" THEN Tail([[15, 37 + b, 1.7], [8, 41 + b, 1.6], [4.6, 33 + b + q, 1.2]], ["pink", 4])
+            IF v$ = "back" THEN Tail([[AXIS, 36 + b, 1.7], [AXIS + 8, 41.6 + b, 1.6], [AXIS + 13 + q, 34 + b, 1.2]], ["pink", 4])
+            IF v$ = "front" THEN Tail([[AXIS - 6, 38 + b, 1.6], [AXIS - 13, 41 + b, 1.5], [AXIS - 16 - q, 34 + b, 1.2]], ["pink", 4])
+        CASE "olm", "newt"
+            ' the tail they swim with
+            IF v$ = "side" THEN Tail([[15, 35 + b, 2.7], [8, 40.6 + b, 2], [4.4, 37 + b + q * 0.6, 1.1]], w{"fur"}, kind$ = "newt")
+            IF v$ = "back" THEN Tail([[AXIS, 35 + b, 2.6], [AXIS + 7, 41 + b, 2], [AXIS + 13 + q, 37 + b, 1.1]], w{"fur"}, kind$ = "newt")
+            IF v$ = "front" THEN Tail([[AXIS - 6, 38 + b, 2], [AXIS - 12, 41.4 + b, 1.6], [AXIS - 16 - q * 0.6, 39 + b, 1]], w{"fur"}, kind$ = "newt")
+        CASE "beetle"
+            ' the wing cases, shut, with a seam down the middle
+            IF v$ = "back" THEN
+                Part(BODY, SPR.OV(AXIS, 32.4 + b, 11.6, 9.8) * SPR.BX(0, 25, 47, 41.4), ["wood", 1], 2)
+                SPR.OVER(BODY, SPR.BX(AXIS - 0.5, 0, AXIS + 0.5, 47), "wood", 0)
+                SPR.OVER(BODY, SPR.LI([[AXIS - 7, 28 + b, 0.9], [AXIS - 8.6, 33 + b, 0.9]]), "wood", 3)
+                SPR.OVER(BODY, SPR.LI([[AXIS + 4, 28 + b, 0.6], [AXIS + 3.4, 32 + b, 0.6]]), "wood", 2)
+            ENDIF
+            IF v$ = "side" THEN
+                Part(BODY, SPR.OV(15.4, 32.6 + b, 4.6, 8.6) * SPR.BX(0, 25, 47, 41.4), ["wood", 1], 2)
+                SPR.OVER(BODY, SPR.LI([[13, 28 + b, 0.8], [12.4, 33 + b, 0.8]]), "wood", 3)
+            ENDIF
     ENDSWITCH
+ENDSUB
+
+' Dungarees over the shirt: trousers to the chest, a bib, two straps.
+SUB Dungarees(v$, cx, fx, n, t, ramp$)
+    SPR.OVER(CLOTHES, SPR.BX(0, t + 4.5, 47, 47), ramp$, 2)
+    SPR.OVER(CLOTHES, SPR.BX(cx + 4 * n, t + 4.5, 47, 47), ramp$, 1)
+    IF v$ = "back" THEN
+        SPR.OVER(CLOTHES, SPR.ANYOF([Hair(AXIS - 7, t + 0.4, AXIS + 2, t + 5, 0.9), Hair(AXIS + 7, t + 0.4, AXIS - 2, t + 5, 0.9)]), ramp$, 2)
+        EXITSUB
+    ENDIF
+    SPR.OVER(CLOTHES, SPR.BX(fx - 4.5 * n, t + 2, fx + 4.5 * n, t + 5), ramp$, 2)
+    SPR.OVER(CLOTHES, SPR.ANYOF([Hair(fx - 4 * n, t + 2, fx - 6.6 * n, t, 0.9), Hair(fx + 4 * n, t + 2, fx + 6.6 * n, t, 0.9)]), ramp$, 1)
+    SPR.FLAT(CLOTHES, SPR.OV(fx - 4 * n, t + 2.6, 0.7, 0.7) + SPR.OV(fx + 4 * n, t + 2.6, 0.7, 0.7) > 0, "gold", 3)
 ENDSUB
 
 ' What lies over the trunk, seen from v; cx is its middle, n its narrowness.
@@ -399,23 +768,109 @@ SUB Outfit(v$, cx, n)
                 NEXT j
             ENDIF
         CASE "mole_a"
-            ' dungarees over the shirt
-            SPR.OVER(CLOTHES, SPR.BX(0, t + 4.5, 47, 47), "blue", 2)
-            SPR.OVER(CLOTHES, SPR.BX(cx + 4 * n, t + 4.5, 47, 47), "blue", 1)
+            Dungarees(v$, cx, fx, n, t, "blue")
             IF back THEN
-                SPR.OVER(CLOTHES, SPR.ANYOF([Hair(AXIS - 7, t + 0.4, AXIS + 2, t + 5, 0.9), Hair(AXIS + 7, t + 0.4, AXIS - 2, t + 5, 0.9)]), "blue", 2)
                 TailOf("back")
                 EXITSUB
             ENDIF
-            SPR.OVER(CLOTHES, SPR.BX(fx - 4.5 * n, t + 2, fx + 4.5 * n, t + 5), "blue", 2)
-            SPR.OVER(CLOTHES, SPR.ANYOF([Hair(fx - 4 * n, t + 2, fx - 6.6 * n, t, 0.9), Hair(fx + 4 * n, t + 2, fx + 6.6 * n, t, 0.9)]), "blue", 1)
-            SPR.FLAT(CLOTHES, SPR.OV(fx - 4 * n, t + 2.6, 0.7, 0.7) + SPR.OV(fx + 4 * n, t + 2.6, 0.7, 0.7) > 0, "gold", 3)
             ' his pay looks out of the pocket: one carrot
             SPR.OVER(CLOTHES, SPR.BX(fx - 2.4 * n, t + 5, fx + 2.4 * n, t + 5), "blue", 0)
             SPR.FLAT(CLOTHES, SPR.BX(fx - 0.4, t + 3, fx + 0.9, t + 4.9), "pumpkin", 3)
             SPR.FLAT(CLOTHES, SPR.BX(fx - 0.4, t + 2, fx + 0.9, t + 2.6), "kelp", 4)
             ' a neckerchief
             Part(CLOTHES, SPR.SH([[fx - 4.6 * n, t + 0.4], [fx + 4.6 * n, t + 0.4], [fx, t + 3.6]]), ["red", 3], 0)
+        CASE "mole_b"
+            Dungarees(v$, cx, fx, n, t, "kelp")
+            IF back THEN
+                SPR.FLAT(CLOTHES, SPR.BX(AXIS + 2, t + 7, AXIS + 4, t + 8.6), "mustard", 3)
+                TailOf("back")
+                EXITSUB
+            ENDIF
+            ' the pocket is empty and sewn up, a patch on one knee of the bib
+            SPR.OVER(CLOTHES, SPR.BX(fx - 2.4 * n, t + 5, fx + 2.4 * n, t + 5), "kelp", 0)
+            SPR.FLAT(CLOTHES, SPR.BX(fx - 3.6 * n, t + 6.6, fx - 1.2 * n, t + 8.6), "mustard", 3)
+            SPR.FLAT(CLOTHES, SPR.BX(fx - 3.6 * n, t + 6.6, fx - 1.2 * n, t + 6.6), "mustard", 1)
+        CASE "mechanic"
+            Dungarees(v$, cx, fx, n, t, "drift")
+            ' a belt of tools
+            SPR.OVER(CLOTHES, SPR.BX(0, t + 7.6, 47, t + 8.4), "wood", 1)
+            IF back THEN
+                SPR.FLAT(CLOTHES, SPR.BX(AXIS - 6, t + 7.6, AXIS - 3.4, t + 10), "wood", 2)
+                SPR.FLAT(CLOTHES, SPR.ANYOF([SPR.OV(AXIS + 3, t + 5.6, 1.2, 0.9), SPR.OV(AXIS - 1, t + 10, 0.9, 0.9)]), "night", 3)
+                TailOf("back")
+                EXITSUB
+            ENDIF
+            SPR.FLAT(CLOTHES, SPR.BX(fx - 6.4 * n, t + 7.6, fx - 3.6 * n, t + 10), "wood", 2)
+            SPR.FLAT(CLOTHES, SPR.BX(fx - 6.4 * n, t + 7.6, fx - 3.6 * n, t + 7.6), "wood", 4)
+            ' the oil of many axles
+            SPR.FLAT(CLOTHES, SPR.ANYOF([SPR.OV(fx + 2.6 * n, t + 6, 1.2, 0.9), SPR.OV(fx + 0.4, t + 10, 0.9, 0.9), SPR.OV(fx - 2 * n, t + 3.4, 0.7, 0.7)]), "night", 3)
+            ' a screwdriver in the bib
+            SPR.FLAT(CLOTHES, SPR.BX(fx + 1.6 * n, t + 0.6, fx + 1.6 * n + 0.9, t + 2.2), "red", 3)
+        CASE "foreman"
+            IF back THEN
+                SPR.OVER(CLOTHES, SPR.BX(AXIS - 8.5, t + 1, AXIS + 8.5, t + 8.4), "red", 1)
+                SPR.OVER(CLOTHES, SPR.BX(AXIS - 3, t + 6, AXIS + 3, t + 6.8), "red", 0)
+                TailOf("back")
+                EXITSUB
+            ENDIF
+            ' a waistcoat of the red of his helmet, and the chain of a watch
+            FOR j = -1 TO 1 STEP 2
+                IF v$ = "side" ANDALSO j < 0 THEN CONTINUEFOR
+                Part(CLOTHES, SPR.RO([[fx + j * 1.4 * n, t + 1], [cx + j * 8.6 * n, t + 0.6], [cx + j * 9.8 * n, t + 7.6], [fx + j * 4.6 * n, t + 9.4], [fx + j * 0.8 * n, t + 7.6]]), ["red", 1], 1)
+            NEXT j
+            SPR.FLAT(CLOTHES, SPR.ANYOF([SPR.OV(fx + 0.2, t + 3.4, 0.7, 0.7), SPR.OV(fx + 0.2, t + 6, 0.7, 0.7)]), "cream", 5)
+            SPR.FLAT(CLOTHES, Hair(fx + 2 * n, t + 5.4, fx + 6.6 * n, t + 6.6, 0.5), "gold", 3)
+            SPR.FLAT(CLOTHES, SPR.OV(fx + 6.6 * n, t + 6.8, 0.8, 0.8), "gold", 4)
+        CASE "clerk"
+            IF back THEN
+                SPR.OVER(CLOTHES, SPR.BX(AXIS - 0.5, t + 3, AXIS + 0.5, 47), "drift", 1)
+                SPR.OVER(CLOTHES, SPR.BX(AXIS - 5, t + 6, AXIS + 5, t + 6.8), "drift", 1)
+                TailOf("back")
+                EXITSUB
+            ENDIF
+            ' a dust coat over a white shirt front
+            SPR.OVER(CLOTHES, SPR.SH([[fx - 3 * n, t], [fx + 3 * n, t], [fx, t + 5.4]]), "snow", 5)
+            SPR.OVER(CLOTHES, SPR.ANYOF([Hair(fx - 3 * n, t, fx, t + 5.4), Hair(fx + 3 * n, t, fx, t + 5.4)]), "drift", 1)
+            SPR.OVER(CLOTHES, SPR.BX(fx - 0.5, t + 5.4, fx + 0.5, 47), "drift", 1)
+            FOR k = 0 TO 1
+                SPR.FLAT(CLOTHES, SPR.OV(fx + 2.2 * n, t + 7.4 + k * 2.6, 0.7, 0.7), "drift", 5)
+            NEXT k
+            ' three pens in the breast pocket
+            SPR.OVER(CLOTHES, SPR.BX(fx + 2 * n, t + 3.6, fx + 6.6 * n, t + 3.6), "drift", 1)
+            FOR k = 0 TO 2
+                SPR.FLAT(CLOTHES, SPR.BX(fx + (2.6 + k * 1.8) * n, t + 2, fx + (2.6 + k * 1.8) * n + 0.3, t + 3.4), ["red", "blue", "gold"][k], 3)
+            NEXT k
+        CASE "lampman"
+            ' a strap for the oil can, a yellow throat
+            SPR.OVER(CLOTHES, Hair(cx - 7 * n, t + 0.6, cx + 6.6 * n, t + 9.6, 0.9), "wood", 3)
+            IF back THEN
+                TailOf("back")
+                EXITSUB
+            ENDIF
+            Part(CLOTHES, SPR.SH([[fx - 4.4 * n, t + 0.2], [fx + 4.4 * n, t + 0.2], [fx, t + 3.2]]), ["gold", 3], 0)
+            Part(CLOTHES, SPR.BX(fx + 3 * n, t + 7.4, fx + 7 * n, t + 10.6), ["stone", 4], 1)
+            SPR.FLAT(CLOTHES, Hair(fx + 7 * n, t + 7.6, fx + 9.4 * n, t + 5.8), "stone", 2)
+            SPR.FLAT(CLOTHES, SPR.BX(fx + 4 * n, t + 6.6, fx + 6 * n, t + 6.8), "stone", 2)
+        CASE "gatekeeper"
+            ' a belt
+            SPR.OVER(CLOTHES, SPR.BX(0, t + 8.6, 47, t + 9.6), "night", 2)
+            IF back THEN
+                TailOf("back")
+                EXITSUB
+            ENDIF
+            ' two rows of buttons, since one row would not be enough
+            FOR k = 0 TO 2
+                FOR j = -1 TO 1 STEP 2
+                    SPR.FLAT(CLOTHES, SPR.OV(fx + j * 2.6 * n, t + 2.4 + k * 2.2, 0.7, 0.7), "gold", 3)
+                NEXT j
+            NEXT k
+            SPR.FLAT(CLOTHES, SPR.BX(fx - 1, t + 8.4, fx + 1, t + 9.8), "gold", 3)
+            SPR.OVER(CLOTHES, SPR.BX(fx - 3.4 * n, t, fx + 3.4 * n, t + 0.8), "gold", 2)
+            IF v$ = "front" THEN
+                FOR j = -1 TO 1 STEP 2
+                    SPR.OVER(CLOTHES, SPR.BX(cx + j * 7.4 - 1.6, t + 0.6, cx + j * 7.4 + 1.6, t + 1.6), "gold", 3)
+                NEXT j
+            ENDIF
     ENDSWITCH
 ENDSUB
 
@@ -453,44 +908,268 @@ SUB Pick(x0, y0, x1, y1)
     Part(GEAR, SPR.LI([[x1 + uy * 6.4 - ux * 2.4, y1 - ux * 6.4 - uy * 2.4, 0.9], [x1 + ux, y1 + uy, 1.7], [x1 - uy * 6.4 - ux * 2.4, y1 + ux * 6.4 - uy * 2.4, 0.9]]) * SPR.BX(1, 1, 46, GROUND), ["stone", 4], 1)
 ENDSUB
 
+' A shovel: its grip at x0, y0, the blade beyond x1, y1; heaped with earth or not.
+SUB Shovel(x0, y0, x1, y1, heaped AS BOOLEAN)
+    DIM n AS DOUBLE = SQR((x1 - x0) ^ 2 + (y1 - y0) ^ 2)
+    DIM ux AS DOUBLE = (x1 - x0) / n
+    DIM uy AS DOUBLE = (y1 - y0) / n
+    Part(GEAR, Kept(SPR.LI([[x0, y0, 1.1], [x1, y1, 1.1]])), ["wood", 4], 0)
+    Part(GEAR, Kept(SPR.LI([[x1, y1, 2.4], [x1 + ux * 4, y1 + uy * 4, 3]])), ["stone", 4], 1)
+    IF heaped THEN
+        Part(GEAR, Kept(SPR.OV(x1 + ux * 3, y1 + uy * 3 - 2.4, 3.3, 2.3)), ["wood", 2], 1)
+        SPR.OVER(GEAR, SPR.OV(x1 + ux * 3 + 1, y1 + uy * 3 - 2.6, 0.6, 0.6), "gold", 3)
+    ENDIF
+ENDSUB
+
+' Files as the clerk carries them, their middle at x, y.
+SUB Files(x, y)
+    Part(GEAR, SPR.BX(x - 4.5, y - 5, x + 3.5, y + 3.4), ["cream", 4], 1)
+    SPR.OVER(GEAR, SPR.BX(0, y - 5, 47, y - 3.4), "red", 2)
+    SPR.OVER(GEAR, SPR.BX(0, y - 1.6, 47, y - 0.4), "wood", 3)
+    SPR.OVER(GEAR, SPR.BX(0, y + 1.6, 47, y + 3.4), "kelp", 2)
+    SPR.OVER(GEAR, SPR.BX(x - 1.4, y - 5, x - 0.6, y - 3.4), "snow", 5)
+ENDSUB
+
+' One sheet, its lower edge at y.
+SUB Leaf(x, y)
+    Part(GEAR, Kept(SPR.BX(x - 2.5, y - 6.4, x + 2.5, y + 0.4)), ["snow", 5], 0)
+    SPR.OVER(GEAR, SPR.BX(x - 1.4, y - 4.4, x + 1.4, y - 4.4) + SPR.BX(x - 1.4, y - 2.4, x + 0.6, y - 2.4) > 0, "snow", 1)
+ENDSUB
+
+' The box the files go into, open or shut and labelled.
+SUB FileBox(x, y, open_it AS BOOLEAN)
+    IF open_it THEN
+        Part(GEAR, SPR.BX(x - 7.5, y - 5, x + 7.5, y - 1), ["cream", 4], 0)
+        SPR.OVER(GEAR, SPRITE_KIT.EVERYX(3) * SPR.BX(0, y - 5, 47, y - 2), "cream", 2)
+        Part(GEAR, SPR.BX(x - 8.5, y - 2.4, x + 8.5, y + 4.4), ["red", 2], 1)
+    ELSE
+        Part(GEAR, SPR.BX(x - 8.5, y - 4.4, x + 8.5, y + 4.4), ["red", 2], 1)
+        SPR.OVER(GEAR, SPR.BX(0, y - 4.4, 47, y - 3), "red", 1)
+    ENDIF
+    SPR.FLAT(GEAR, SPR.BX(x - 3.5, y - 0.6, x + 3.5, y + 2.4), "snow", 5)
+    SPR.FLAT(GEAR, SPR.BX(x - 2, y + 0.6, x + 2, y + 0.6), "snow", 1)
+ENDSUB
+
+' The pole he lights the lamps with: its lower end at x0, y0, the wick at
+' x1, y1; flare is how far its light reaches.
+SUB Pole(x0, y0, x1, y1, flare)
+    IF flare > 0 THEN SPR.FLAT(GEAR, Kept(SPR.OV(x1, y1 - 1.6, 3 + flare * 2.6, 3 + flare * 2.6)) * SPRITE_KIT.DITHER(0), "gold", 3)
+    Part(GEAR, Kept(SPR.LI([[x0, y0, 1.3], [x1, y1, 1.3]])), ["wood", 4], 0)
+    SPR.FLAT(GEAR, Kept(SPR.OV(x1, y1 - 2, 1.5, 2.4)), "lava", 3)
+    SPR.FLAT(GEAR, Kept(SPR.OV(x1, y1 - 1.4, 0.8, 1.3)), "gold", 4)
+ENDSUB
+
+' A stamp in a paw at x, y: the knob above it, the rubber below.
+SUB Stamp(x, y)
+    Part(GEAR, SPR.ANYOF([SPR.OV(x, y - 3.4, 1.8, 1.7), SPR.BX(x - 0.6, y - 2.4, x + 0.6, y + 2)]), ["wood", 4], 0)
+    Part(GEAR, SPR.BX(x - 2.5, y + 2, x + 2.5, y + 4.4), ["red", 3], 0)
+ENDSUB
+
+' A wrench: its grip at x0, y0, the open jaw at x1, y1.
+SUB Wrench(x0, y0, x1, y1)
+    DIM n AS DOUBLE = SQR((x1 - x0) ^ 2 + (y1 - y0) ^ 2)
+    DIM ux AS DOUBLE = (x1 - x0) / n
+    DIM uy AS DOUBLE = (y1 - y0) / n
+    DIM jaw AS ARRAY = SPR.OV(x1, y1, 2.7, 2.7) * (1 - SPR.LI([[x1 + ux * 0.6, y1 + uy * 0.6, 1.1], [x1 + ux * 4, y1 + uy * 4, 1.1]]))
+    Part(GEAR, Kept(SPR.ANYOF([SPR.LI([[x0, y0, 1.1], [x1 - ux * 2, y1 - uy * 2, 1.1]]), jaw])), ["stone", 4], 1)
+ENDSUB
+
+' A wheel of a cart with its hub at x, y, turned by a quarter of a spoke for
+' each step of turn.
+SUB Wheel(x, y, turn)
+    DIM a AS DOUBLE = turn * 0.4
+    Part(GEAR, SPR.OV(x, y, 6, 6), ["stone", 3], 1)
+    SPR.FLAT(GEAR, SPR.OV(x, y, 4.2, 4.2), "wood", 3)
+    SPR.FLAT(GEAR, SPR.ANYOF([Hair(x - COS(a) * 4, y - SIN(a) * 4, x + COS(a) * 4, y + SIN(a) * 4), Hair(x + SIN(a) * 4, y - COS(a) * 4, x - SIN(a) * 4, y + COS(a) * 4)]), "wood", 1)
+    SPR.FLAT(GEAR, SPR.OV(x, y, 1.3, 1.3), "stone", 1)
+ENDSUB
+
+' The plan of the shift, rolled up in a hand at x, y or held open at x, y.
+SUB Plan(x, y, open_it AS BOOLEAN)
+    IF open_it THEN
+        Part(GEAR, SPR.BX(x - 8.5, y - 4.4, x + 8.5, y + 4.4), ["snow", 5], 0)
+        SPR.ART(GEAR, x - 7, y - 3, ["bbbbbb...bbb..", ".....b...b....", ".....bbbbb..r.", "..b......b....", "..bbbbbbbb...."])
+        SPR.FLAT(GEAR, SPR.BX(x - 8.5, y - 4.4, x - 8, y + 4.4) + SPR.BX(x + 8, y - 4.4, x + 8.5, y + 4.4) > 0, "snow", 2)
+    ELSE
+        Part(GEAR, SPR.LI([[x - 1, y + 4, 1.5], [x + 1.6, y - 5, 1.5]]), ["snow", 4], 0)
+        SPR.OVER(GEAR, SPR.BX(0, y - 1, 47, y - 0.2), "red", 3)
+    ENDIF
+ENDSUB
+
+' What the Head Auditor holds.
+SUB ToolAuditor(v$, a, b, f)
+    IF f >= 0 THEN
+        ' he opens the book, lowers the quill, and dares not
+        Ledger(AXIS, 35, f < 4)
+        IF f = 4 THEN Ledger(AXIS + 0.5, 33, FALSE)
+        Paw(a[0], a[1])
+        Quill(b[0], b[1] - 2)
+        Paw(b[0], b[1])
+        IF f = 2 ORELSE f = 3 THEN Sweat(AXIS + 10, 9 + (f - 2) * 3)
+    ELSEIF v$ = "side" THEN
+        Ledger(a[0] + 2, a[1] - 1, FALSE)
+    ELSE
+        Ledger(a[0] - 1, a[1] - 1, FALSE)
+        Paw(a[0] + 1, a[1] + 1)
+        Quill(b[0], b[1] - 2)
+    ENDIF
+ENDSUB
+
+' The pick or the shovel of a mole.
+SUB ToolMole(v$, a, b, f)
+    IF who$ = "mole_b" THEN
+        IF f >= 0 THEN
+            ' he digs, lifts, and throws it behind him
+            DIM blade AS ARRAY = [[36, 16], [10, 36], [10, 35], [13, 25], [33, 14]][f]
+            Shovel(b[0] - 1, b[1], blade[0], blade[1], f = 2 ORELSE f = 3)
+            Paw(a[0], a[1])
+            Paw(b[0], b[1])
+            IF f = 4 THEN SPR.ART(GEAR, 38, 20, ["U..u", ".U..", "...U", ".u.."])
+        ELSEIF v$ = "side" THEN
+            Shovel(17, 33 + p{"bob"}, 11.6, 24 + p{"bob"}, FALSE)
+        ELSE
+            Shovel(b[0] - 1, b[1] + 4, b[0] + 1, 20, FALSE)
+            Paw(b[0], b[1])
+        ENDIF
+        EXITSUB
+    ENDIF
+    IF f >= 0 THEN
+        ' he swings the pick, and the rock gives sparks
+        DIM tip AS ARRAY = [[39, 13], [35, 9], [8, 36], [8, 36], [30, 14]][f]
+        Pick(b[0] - 1, b[1], tip[0], tip[1])
+        Paw(a[0], a[1])
+        Paw(b[0], b[1])
+        IF f = 2 THEN SPR.ART(GEAR, 2, 30, ["y...g", "..y..", ".g...", "...y."])
+        IF f = 3 THEN SPR.ART(GEAR, 1, 27, ["g...y..", "...g...", ".y....g"])
+    ELSEIF v$ = "side" THEN
+        Pick(17, 32 + p{"bob"}, 10.6, 23 + p{"bob"})
+    ELSE
+        Pick(b[0] - 1, b[1] + 3, b[0] + 1.4, 15.4)
+        Paw(b[0], b[1])
+    ENDIF
+ENDSUB
+
+' The foreman and the plan of a shift nobody works.
+SUB ToolForeman(v$, a, b, f)
+    IF f >= 0 THEN
+        ' he reads it, points where the work would be, and rolls it up again
+        IF f < 4 THEN
+            Plan(IIF(f >= 2, AXIS - 3, AXIS), 34, TRUE)
+        ELSE
+            Plan(a[0], a[1] - 1, FALSE)
+        ENDIF
+        Paw(a[0], a[1])
+        Paw(b[0], b[1])
+        IF f = 3 THEN SPR.ART(GEAR, 42, 12, ["g", "g", "g", ".", "g"])
+    ELSEIF v$ = "side" THEN
+        Plan(a[0] + 1, a[1] - 1, FALSE)
+        Paw(a[0], a[1])
+    ELSE
+        Plan(a[0], a[1] - 1, FALSE)
+        Paw(a[0], a[1])
+    ENDIF
+ENDSUB
+
+' The clerk and his files.
+SUB ToolClerk(v$, a, b, f)
+    IF f >= 0 THEN
+        ' a sheet finds its place, and he is glad of it
+        IF f < 3 THEN Leaf(b[0], b[1] + IIF(f = 2, 3, 0))
+        FileBox(AXIS, 35, f < 4)
+        Paw(a[0], a[1])
+        Paw(b[0], b[1])
+        IF f = 3 THEN SPR.ART(GEAR, 37, 16, [".w.", "wyw", ".w."])
+        IF f = 4 THEN SPR.ART(GEAR, 39, 13, ["w.w", ".y.", "w.w"])
+    ELSEIF v$ = "side" THEN
+        Files(a[0] + 2, a[1] - 1)
+    ELSE
+        Files(a[0] - 1, a[1] - 2)
+        Paw(a[0] + 1, a[1] + 1)
+        Leaf(b[0] + 1, b[1] + 1)
+        Paw(b[0], b[1])
+    ENDIF
+ENDSUB
+
+' The lamp man and his pole.
+SUB ToolLampman(v$, a, b, f)
+    IF f >= 0 THEN
+        ' he reaches up, the wick takes, the lamp is on
+        DIM wick AS ARRAY = [[36, 12], [37, 10], [38, 9], [38, 9], [37, 11]][f]
+        Pole(b[0] - 1.6, b[1] + 6, wick[0], wick[1], [0, 0, 1, 2, 0][f])
+        Paw(b[0], b[1])
+    ELSEIF v$ = "side" THEN
+        Pole(a[0] - 0.6, a[1] + 5, a[0] + 2.4, 9 + p{"bob"}, 0)
+        Paw(a[0], a[1])
+    ELSE
+        Pole(b[0] - 0.6, b[1] + 5, b[0] + 1.4, 10, 0)
+        Paw(b[0], b[1])
+    ENDIF
+ENDSUB
+
+' The gate keeper and his two stamps.
+SUB ToolGatekeeper(v$, a, b, f)
+    IF f >= 0 THEN
+        ' the form on its board, stamped once from the left and once from the right
+        Part(GEAR, SPR.BX(AXIS - 10.5, 36, AXIS + 10.5, 38.4), ["wood", 3], 1)
+        Part(GEAR, SPR.BX(AXIS - 8.5, 32, AXIS + 8.5, 36.4), ["snow", 5], 0)
+        SPR.FLAT(GEAR, SPR.BX(AXIS - 6, 33, AXIS + 6, 33), "snow", 1)
+        IF f >= 2 THEN SPR.FLAT(GEAR, SPR.BX(AXIS - 6.5, 34.4, AXIS - 2.5, 35.4), "red", 3)
+        IF f >= 4 THEN SPR.FLAT(GEAR, SPR.BX(AXIS + 2.5, 34.4, AXIS + 6.5, 35.4), "red", 3)
+        Stamp(a[0], a[1])
+        Paw(a[0], a[1])
+        Stamp(b[0], b[1])
+        Paw(b[0], b[1])
+        IF f = 1 THEN SPR.ART(GEAR, 9, 27, ["w.w", "...", "w.."])
+        IF f = 3 THEN SPR.ART(GEAR, 36, 27, ["w.w", "...", "..w"])
+    ELSEIF v$ = "side" THEN
+        Stamp(a[0], a[1])
+        Paw(a[0], a[1])
+    ELSE
+        Stamp(a[0], a[1])
+        Paw(a[0], a[1])
+        Stamp(b[0], b[1])
+        Paw(b[0], b[1])
+    ENDIF
+ENDSUB
+
+' The mechanic and his wrench.
+SUB ToolMechanic(v$, a, b, f)
+    IF f >= 0 THEN
+        ' a wheel of a cart, a nut that does not want to, and then it does
+        Wheel(8.5, 36, [0, 1, 2, 2, 3][f])
+        Wrench(b[0], b[1], 9.5, 35.4)
+        Paw(a[0], a[1])
+        Paw(b[0], b[1])
+        IF f = 2 THEN Sweat(AXIS + 10, 11)
+        IF f = 3 THEN SPR.ART(GEAR, 2, 26, ["y.y", ".w.", "y.y"])
+    ELSEIF v$ = "side" THEN
+        Wrench(a[0], a[1] + 1, a[0] + 5, a[1] - 9)
+        Paw(a[0], a[1])
+    ELSE
+        Wrench(b[0] - 0.5, b[1] + 3, b[0] + 1.5, b[1] - 11)
+        Paw(b[0], b[1])
+    ENDIF
+ENDSUB
+
 ' The tool of each; v$ is the view, a and b are the hands.
 SUB Tool(v$, a, b)
     DIM f AS INTEGER = p{"work"}
-    DIM on_job AS BOOLEAN = f >= 0
+    IF v$ = "back" THEN EXITSUB
     SWITCH who$
         CASE "auditor"
-            IF v$ = "back" THEN EXITSUB
-            IF on_job THEN
-                ' he opens the book, lowers the quill, and dares not
-                Ledger(AXIS, 35, f < 4)
-                IF f = 4 THEN Ledger(AXIS + 0.5, 33, FALSE)
-                Paw(a[0], a[1])
-                Quill(b[0], b[1] - 2)
-                Paw(b[0], b[1])
-                IF f = 2 ORELSE f = 3 THEN Sweat(AXIS + 10, 9 + (f - 2) * 3)
-            ELSEIF v$ = "side" THEN
-                Ledger(a[0] + 2, a[1] - 1, FALSE)
-            ELSE
-                Ledger(a[0] - 1, a[1] - 1, FALSE)
-                Paw(a[0] + 1, a[1] + 1)
-                Quill(b[0], b[1] - 2)
-            ENDIF
-        CASE "mole_a"
-            IF v$ = "back" THEN EXITSUB
-            IF on_job THEN
-                ' he swings the pick, and the rock gives sparks
-                DIM tip AS ARRAY = [[39, 13], [35, 9], [8, 36], [8, 36], [30, 14]][f]
-                Pick(b[0] - 1, b[1], tip[0], tip[1])
-                Paw(a[0], a[1])
-                Paw(b[0], b[1])
-                IF f = 2 THEN SPR.ART(GEAR, 2, 30, ["y...g", "..y..", ".g...", "...y."])
-                IF f = 3 THEN SPR.ART(GEAR, 1, 27, ["g...y..", "...g...", ".y....g"])
-            ELSEIF v$ = "side" THEN
-                Pick(17, 32 + p{"bob"}, 10.6, 23 + p{"bob"})
-            ELSE
-                Pick(b[0] - 1, b[1] + 3, b[0] + 1.4, 15.4)
-                Paw(b[0], b[1])
-            ENDIF
+            ToolAuditor(v$, a, b, f)
+        CASE "mole_a", "mole_b"
+            ToolMole(v$, a, b, f)
+        CASE "foreman"
+            ToolForeman(v$, a, b, f)
+        CASE "clerk"
+            ToolClerk(v$, a, b, f)
+        CASE "lampman"
+            ToolLampman(v$, a, b, f)
+        CASE "gatekeeper"
+            ToolGatekeeper(v$, a, b, f)
+        CASE "mechanic"
+            ToolMechanic(v$, a, b, f)
     ENDSWITCH
 ENDSUB
 
@@ -592,6 +1271,68 @@ FUNC Stride(f, way$) AS MAP
     RETURN q
 ENDFUNC
 
+' The pose of picture f of the clip work for each of them.
+SUB WorkPose(f)
+    SWITCH who$
+        CASE "auditor"
+            p{"ha"} = [16, 36]
+            p{"hb"} = [[33, 26], [30, 30], [29, 31], [34, 25], [31, 34]][f]
+            p{"eyes"} = ["open", "open", "wide", "wide", "shut"][f]
+            p{"mouth"} = ["shut", "shut", "open", "sad", "sad"][f]
+            p{"sway"} = [0, 0, 2, 3, 1][f]
+        CASE "mole_a"
+            p{"ha"} = [[27, 33], [26, 31], [17, 35], [17, 35], [25, 33]][f]
+            p{"hb"} = [[31, 30], [30, 28], [20, 33], [20, 33], [29, 31]][f]
+            p{"head"} = [0, -1, 2, 2, 0][f]
+            p{"bob"} = [0, -1, 1, 1, 0][f]
+            p{"sway"} = [0, 1, 3, 2, 0][f]
+            p{"eyes"} = IIF(f = 2, "shut", "open")
+        CASE "mole_b"
+            p{"ha"} = [[26, 33], [17, 35], [17, 34], [18, 32], [25, 32]][f]
+            p{"hb"} = [[30, 30], [21, 33], [21, 32], [22, 29], [29, 29]][f]
+            p{"head"} = [0, 2, 1, 0, -1][f]
+            p{"bob"} = [0, 1, 1, 0, -1][f]
+            p{"sway"} = [0, 2, 1, 0, 1][f]
+            p{"eyes"} = IIF(f = 3, "shut", "open")
+            p{"mouth"} = IIF(f = 4, "open", "shut")
+        CASE "foreman"
+            p{"ha"} = [[13, 35], [13, 35], [11, 35], [11, 35], [13, 36]][f]
+            p{"hb"} = [[34, 35], [34, 35], [39, 27], [41, 25], [34, 36]][f]
+            p{"head"} = [0, 1, 0, -1, 0][f]
+            p{"eyes"} = ["open", "shut", "open", "wide", "open"][f]
+            p{"mouth"} = ["shut", "shut", "open", "open", "shut"][f]
+            p{"sway"} = [0, 0, 1, 2, 0][f]
+        CASE "clerk"
+            p{"ha"} = [15, 36]
+            p{"hb"} = [[34, 25], [32, 28], [29, 30], [35, 25], [32, 35]][f]
+            p{"eyes"} = ["open", "open", "open", "shut", "shut"][f]
+            p{"mouth"} = ["shut", "shut", "shut", "open", "shut"][f]
+            p{"head"} = [0, 0, 1, -1, 0][f]
+            p{"sway"} = [0, 1, 0, 2, 1][f]
+        CASE "lampman"
+            p{"hb"} = [[33, 31], [34, 29], [34, 27], [34, 27], [34, 29]][f]
+            p{"head"} = [0, 0, -1, -1, 0][f]
+            p{"eyes"} = ["open", "open", "open", "wide", "open"][f]
+            p{"mouth"} = ["shut", "shut", "shut", "open", "shut"][f]
+            p{"sway"} = [0, 1, 0, 2, 0][f]
+        CASE "gatekeeper"
+            p{"ha"} = [[11, 27], [17, 30], [11, 28], [11, 28], [11, 27]][f]
+            p{"hb"} = [[36, 27], [36, 28], [36, 28], [30, 30], [36, 27]][f]
+            p{"bob"} = [0, 1, 0, 1, 0][f]
+            p{"head"} = [0, 1, 0, 1, 0][f]
+            p{"eyes"} = ["open", "shut", "open", "shut", "open"][f]
+            p{"mouth"} = ["shut", "shut", "shut", "shut", "open"][f]
+        CASE "mechanic"
+            p{"hb"} = [[21, 28], [22, 31], [20, 34], [22, 32], [21, 28]][f]
+            p{"ha"} = p{"hb"} + [-3.6, 2]
+            p{"head"} = [1, 1, 2, 1, 0][f]
+            p{"bob"} = [0, 0, 1, 0, 0][f]
+            p{"sway"} = [0, 1, 2, 1, 0][f]
+            p{"eyes"} = ["open", "open", "shut", "wide", "open"][f]
+            p{"mouth"} = ["shut", "shut", "sad", "open", "shut"][f]
+    ENDSWITCH
+ENDSUB
+
 ' One frame of a clip as its four layers.
 FUNC FolkFrame(clip$, f) AS ARRAY
     DIM way$ AS STRING = "down"
@@ -629,21 +1370,7 @@ FUNC FolkFrame(clip$, f) AS ARRAY
         p{"over"} = TRUE
         p{"sway"} = [0, 1, 0, -1, 0][f]
         p{"head"} = [0, 0, 1, 0, 0][f]
-        SWITCH who$
-            CASE "auditor"
-                p{"ha"} = [16, 36]
-                p{"hb"} = [[33, 26], [30, 30], [29, 31], [34, 25], [31, 34]][f]
-                p{"eyes"} = ["open", "open", "wide", "wide", "shut"][f]
-                p{"mouth"} = ["shut", "shut", "open", "sad", "sad"][f]
-                p{"sway"} = [0, 0, 2, 3, 1][f]
-            CASE "mole_a"
-                p{"ha"} = [[27, 33], [26, 31], [17, 35], [17, 35], [25, 33]][f]
-                p{"hb"} = [[31, 30], [30, 28], [20, 33], [20, 33], [29, 31]][f]
-                p{"head"} = [0, -1, 2, 2, 0][f]
-                p{"bob"} = [0, -1, 1, 1, 0][f]
-                p{"sway"} = [0, 1, 3, 2, 0][f]
-                p{"eyes"} = IIF(f = 2, "shut", "open")
-        ENDSWITCH
+        WorkPose(f)
     ENDIF
     IF way$ = "down" ORELSE way$ = "up" THEN
         DrawFront(way$ = "up")
@@ -657,6 +1384,7 @@ ENDFUNC
 
 DIM speeds AS MAP = {"idle": 3, "walk": 7, "work": 6, "talk": 6}
 DIM counts AS MAP = {"idle_down": 4, "idle_up": 1, "idle_left": 1, "idle_right": 1, "walk_down": 4, "walk_up": 4, "walk_left": 4, "walk_right": 4, "work": 5, "talk": 4}
+DIM order AS ARRAY = ["idle_down", "walk_down", "walk_up", "walk_left", "walk_right", "work", "talk", "idle_up", "idle_left", "idle_right"]
 
 FUNC Portraits() AS ARRAY
     DIM out AS ARRAY = []
@@ -698,9 +1426,12 @@ FUNC Frames(what$) AS ARRAY
     DIM out AS ARRAY = []
     DIM clip$ AS STRING
     DIM f AS INTEGER
+    DIM shown AS ARRAY = [what$]
     IF what$ = "face" THEN RETURN Portraits()
+    IF what$ = "stand" THEN shown = ["idle_down", "idle_right", "idle_left", "idle_up"]
+    IF what$ = "full" THEN shown = order
     SPR.OPEN(48, 48)
-    FOR EACH clip$ IN IIF(what$ = "stand", ["idle_down", "idle_right", "idle_left", "idle_up"], [what$])
+    FOR EACH clip$ IN shown
         FOR f = 0 TO IIF(what$ = "stand", 1, counts{clip$}) - 1
             PUSH(out, FolkFrame(clip$, f))
         NEXT f
@@ -711,6 +1442,7 @@ ENDFUNC
 SUB Choose(id$)
     who$ = id$
     w = looks{id$}
+    kind$ = w{"kind"}
 ENDSUB
 
 SUB Make(folder$)
@@ -720,7 +1452,7 @@ SUB Make(folder$)
     DIM clip$ AS STRING
     DIM one AS ARRAY
     SPR.FRESH()
-    FOR EACH clip$ IN ["idle_down", "walk_down", "walk_up", "walk_left", "walk_right", "work", "talk", "idle_up", "idle_left", "idle_right"]
+    FOR EACH clip$ IN order
         FOR EACH one IN Frames(clip$)
             PUSH(pictures, one)
         NEXT one

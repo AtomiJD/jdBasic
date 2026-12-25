@@ -436,3 +436,54 @@ places of their parts from the battle data. For every boss with `parts`:
 The quarters of the king have no joints, their frames lie side by side. What
 only one boss has stays in `CheckJoints` (owl), `CheckCrab` and `CheckGolem`:
 which part covers the edge of which.
+
+# Notes on the figures of chapter 4
+
+## Persons of the vaults
+
+`gen_sprites_vault_folk.jdb`; `npc_` with the clips of all persons, `face_` with
+`neutral happy angry sad`. A table (`looks`) says how each is built; `kind`
+chooses the head, the paws and the tail.
+
+| Id | Who | `work` |
+|---|---|---|
+| `auditor` | woodlouse, green shade, pince-nez, a sealed ledger | opens the book, lowers the quill and dares not |
+| `clerk` | olm, pale, red gills, thick glasses, a pencil, an armful of files | a sheet finds its place in the box |
+| `gatekeeper` | stag beetle, cap of the office, two rows of buttons, a stamp in each hand | stamps the form from the left, then from the right |
+| `lampman` | fire salamander, a cap of flame colour, a pole with a wick | reaches up, the lamp goes on |
+| `foreman` | mole, red helmet, moustache, waistcoat, the plan of the shift | reads the plan and points |
+| `mole_a` | mole, leather helmet, blue dungarees, one carrot in the pocket, a pick | swings the pick |
+| `mole_b` | brown mole, tin helmet, green dungarees with a patch, a shovel | digs and throws |
+| `mechanic` | rat, goggles on the forehead, oily dungarees, a wrench | tightens a wheel of a cart |
+
+Tools are not drawn in the views from behind.
+
+## Animals of the vaults
+
+`gen_sprites_vault_animals.jdb`; clips `idle move special`, 6 each.
+
+| Id | `special` |
+|---|---|
+| `cavebat` | wakes, stretches a wing, yawns; `idle` sleeps head down, `move` flies |
+| `glowworm` | its lamp flares |
+| `pony` | eats a carrot from the ground |
+| `mouse` | eats a form from the edge inward; `move` carries one off |
+| `canary` | sings, and the lamp on its helmet is lit |
+
+`bat` is the bat of Whisper Wood, so the one of the vaults is `cavebat`. The
+checker lets only the ids of its list `flyers` leave row 27 in `idle`; for that
+the sleeping bat hangs in a frame of pit props that stands on the ground
+(`PERCH` in the generator).
+
+## The mine cart
+
+`gen_sprites_vault_cart.jdb`; `prop_cart`, 48 x 48, the wheels on row 43. It is
+the stamp "Mine cart" of `set_vault` drawn again in the same tones, 13 rows
+lower and 8 columns to the right, without the shadow on the ground. Clips:
+ `idle` (1), `roll` (4, seen from its side, track west to
+east), `roll_ns` (4, seen from its end), `ride` and `ride_ns` (4 each, the ears
+of the three over the rim).
+
+`gen_sprites_vault_all.jdb make [folder] [folk,animals,cart,golem]` runs the
+generators of the chapter; `folk` puts persons, animals and cart together as a
+picture.
