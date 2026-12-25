@@ -1643,12 +1643,13 @@ FUNC Inside(o, x, y) AS BOOLEAN
 ENDFUNC
 
 ' The door the player walks into, or NONE. The feet touch it from below or above.
+' A door whose `when` does not hold is not there.
 EXPORT FUNC DOORHERE()
     DIM o = NONE
     DIM p = PLAYER
     IF NOT p{"moving"} THEN RETURN NONE
     FOR EACH o IN by_type{"door"} ?? []
-        IF (Inside(o, p{"x"}, p{"y"} - 3) ORELSE (p{"face"} = "up" ANDALSO Inside(o, p{"x"}, p{"y"} - 11)) ORELSE (p{"face"} = "down" ANDALSO Inside(o, p{"x"}, p{"y"} + 5))) THEN RETURN o
+        IF BUNNY_RULES.HOLDS(Props(o){"when"} ?? "") ANDALSO (Inside(o, p{"x"}, p{"y"} - 3) ORELSE (p{"face"} = "up" ANDALSO Inside(o, p{"x"}, p{"y"} - 11)) ORELSE (p{"face"} = "down" ANDALSO Inside(o, p{"x"}, p{"y"} + 5))) THEN RETURN o
     NEXT o
     RETURN NONE
 ENDFUNC

@@ -494,7 +494,7 @@
 "fight.skip.held":"stuck",
 "fight.toni_on":"Toni climbs onto the crab: *Mine! All mine!*",
 "fight.flood":"The bell! The flood is coming back. Only Hasi still stands.",
-"cook.title.forge":"Heinz's Anvil",
+"cook.failed.forge":"It does not hold. What is left is goo.","cook.title.forge":"Heinz's Anvil",
 "boat.locked":"The boat is chained up. The sign says: *Exam first. Harbour Office.*",
 "tide.bell.locked":"The bell has no clapper. Somebody unscrewed it very tidily.",
 "tide.bell.first":"You screw the clapper on and ring. The sea hesitates. Then it goes. Without a single wave, like bath water.",
@@ -759,4 +759,8 @@
 "search.bay_telescope":"A telescope, trained on the sand bank. On the spot where the bottles come to rest.",
 "search.bay_pots":"Empty paint pots in the belly of the grey ship. Somebody once wanted it blue.",
 "chapter.loading":"The next chapter is loading",
-"chapter.loading_slow":"This is taking long. Is the connection still there?"}
+"chapter.loading_slow":"This is taking long. Is the connection still there?",
+"chapter.saved":"Saved to place {1}.",
+"quit.save":"Save and quit",
+"quit.drop":"Quit without saving",
+"save.must":"Every place is taken. Pick a place for this game."}

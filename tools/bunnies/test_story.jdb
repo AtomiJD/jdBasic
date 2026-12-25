@@ -134,6 +134,18 @@ SUB Through(door$)
     Frames(4)
 ENDSUB
 
+' The name of the door the game finds for one who walks up into a door, or "".
+FUNC DoorFound$(door$)
+    DIM o = BUNNY_WORLD.MAPOBJECT(door$)
+    DIM p = BUNNY_WORLD.PLAYER
+    BUNNY_WORLD.PUTPARTY(o{"x"} + o{"w"} / 2, o{"y"} + o{"h"} + 6, "up")
+    p{"moving"} = TRUE
+    DIM found = BUNNY_WORLD.DOORHERE()
+    p{"moving"} = FALSE
+    IF ISNONE(found) THEN RETURN ""
+    RETURN found{"name"}
+ENDFUNC
+
 ' The door in the room the player is in that leads to a place.
 SUB ThroughTo(goal$)
     DIM o = NONE
@@ -453,6 +465,12 @@ SUB PlayBay()
     Pier("pier_quay")
     Visit("heinz")
     Check("the forge is open", Holds("quest.gull=done & item.spyglass"))
+    ' The anvil is opened by hand and shut again with nothing in it.
+    BUNNY_PLAY.AUTO = FALSE
+    BUNNY_CORE.PRESS("back")
+    BUNNY_PLAY.TALK("anvil", "anvil")
+    BUNNY_PLAY.AUTO = TRUE
+    Check("shutting the anvil leaves the game running", BUNNY_MENU.LEAVE = "")
     Through("door_office")
     Visit("britta")
     Check("the licence", Holds("item.licence & step.bay=warehouse"))
@@ -479,12 +497,20 @@ SUB PlayBay()
     Pier("pier_warehouse")
     Pier("pier_ship")
     Through("door_ship")
+    Check("the ladder in the ship leads to the deck at high water, and the hatch is shut", DoorFound$("out_ship") = "out_ship" ANDALSO DoorFound$("hatch") = "")
     Visit("bow")
     Check("the recess in the bow is empty", Holds("flag.saw_bow & step.bay=den"))
     Through("out_ship")
     Pier("pier_ship")
     Pier("pier_quay")
     Tide("low")
+    ' At low water the rope ladder is the way into the ship, and the hatch the way out.
+    Check("the rope ladder is a door at low water", DoorFound$("door_ship_low") = "door_ship_low")
+    Through("door_ship_low")
+    Check("the ladder in the ship leads to the floor at low water", DoorFound$("out_ship") = "out_ship_low")
+    Check("the hatch is open at low water", DoorFound$("hatch") = "hatch")
+    Through("hatch")
+    Check("the hatch sets the three down under the bow", BUNNY_RULES.S{"map"} = "map_bay" ANDALSO BUNNY_WORLD.NEARTO(["under_ship", 24]))
     did = StandAt("area_den", 40)
     Frames(3)
     Check("the Giant Crab is beaten", Holds("beaten.bigcrab"))
@@ -601,6 +627,15 @@ BUNNY_MENU.SAVEGAME(1)
 BUNNY_MENU.SLOT_NOW = 0
 met = BUNNY_RULES.EFFECT("coins 1")
 Check("a game without a place leaves the others alone", BUNNY_MENU.SAVEOWN() = (BUNNY_MENU.SLOT_NOW > 0) ANDALSO BUNNY_MENU.SLOT_NOW <> 1 ANDALSO BUNNY_MENU.SLOT_NOW <> 3 ANDALSO BUNNY_MENU.SAVED(1){"coins"} = coins_1 ANDALSO BUNNY_MENU.SAVED(3){"coins"} = coins_1)
+BUNNY_MENU.SAVEGAME(2)
+BUNNY_MENU.SAVEGAME(3)
+BUNNY_MENU.SLOT_NOW = 0
+met = BUNNY_RULES.EFFECT("coins 1")
+Check("with every place taken there is something to save", NOT BUNNY_MENU.SAVEOWN() ANDALSO BUNNY_RULES.UNSAVED())
+BUNNY_CORE.KEYCAME("Return")
+BUNNY_MENU.SAVESURE()
+Check("and the game is saved for certain to a place that is picked", BUNNY_MENU.SLOT_NOW > 0 ANDALSO NOT BUNNY_RULES.UNSAVED() ANDALSO BUNNY_MENU.SAVED(BUNNY_MENU.SLOT_NOW){"coins"} = BUNNY_RULES.S{"coins"})
+BUNNY_GAME.BEGINSAVED(BUNNY_MENU.SAVED(3))
 Through("door_mill")
 Shot("mill")
 ThroughTo("in_cellar1")
@@ -630,6 +665,7 @@ DO WHILE NOT Holds("beaten.king") ANDALSO tries < 4
     tries = tries + 1
     IF tries > 1 THEN
         ' A lost fight ends in the loft.
+        IF BUNNY_WORLD.MAPNAME$() = "map_rooms" THEN Through("out_loft")
         Through("door_mill")
         ThroughTo("in_cellar1")
         ThroughTo("in_cellar2")

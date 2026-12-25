@@ -494,7 +494,7 @@
 "fight.skip.held":"steckt fest",
 "fight.toni_on":"Toni klettert auf die Krabbe: »Meins! Alles meins!«",
 "fight.flood":"Die Glocke! Die Flut kommt zurück. Nur Hasi steht noch.",
-"cook.title.forge":"Heinz' Amboss",
+"cook.failed.forge":"Das hält nicht. Übrig bleibt Schmiere.","cook.title.forge":"Heinz' Amboss",
 "boat.locked":"Das Boot ist angekettet. Auf dem Schild steht: *Nur mit Prüfung. Hafenamt.*",
 "tide.bell.locked":"Der Glocke fehlt der Klöppel. Jemand hat ihn ordentlich abgeschraubt.",
 "tide.bell.first":"Ihr schraubt den Klöppel an und läutet. Das Meer zögert. Dann geht es. Ohne eine einzige Welle, wie Badewasser.",
@@ -759,4 +759,8 @@
 "search.bay_telescope":"Ein Fernrohr, auf die Sandbank gerichtet. Auf die Stelle, wo die Flaschen liegen bleiben.",
 "search.bay_pots":"Leere Farbtöpfe im Bauch des grauen Schiffs. Jemand wollte es einmal blau haben.",
 "chapter.loading":"Das nächste Kapitel wird geladen",
-"chapter.loading_slow":"Das dauert lange. Besteht die Verbindung noch?"}
+"chapter.loading_slow":"Das dauert lange. Besteht die Verbindung noch?",
+"chapter.saved":"Gespeichert auf Platz {1}.",
+"quit.save":"Speichern und beenden",
+"quit.drop":"Ohne Speichern beenden",
+"save.must":"Alle Plätze sind belegt. Wähle einen Platz für diesen Spielstand."}

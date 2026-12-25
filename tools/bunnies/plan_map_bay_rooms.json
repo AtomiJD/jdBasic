@@ -126,6 +126,7 @@
 "object door stairs_up: 12,18,2,1 map=map_bay_rooms to=in_loft face=down",
 "object door stairs_down: 30,18,2,1 map=map_bay_rooms to=back_stairs face=down",
 "object door out_ship: 58,18,2,1 map=map_bay to=door_ship face=down when=tide.high",
+"object door out_ship_low: 58,18,2,1 map=map_bay to=foot_ship face=down when=tide.low",
 "object door hatch: 71.4,29,2.2,0.8 map=map_bay to=under_ship face=down when=tide.low",
 
 "object person britta: 10,6 id=britta face=down",
