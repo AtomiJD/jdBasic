@@ -402,6 +402,8 @@ EXPORT FUNC VALUEOF(key$)
             RETURN STEPOF$(id$)
         CASE "night"
             RETURN IIF(ISNIGHT(), 1, 0)
+        CASE "tide"
+            RETURN IIF(((S{"flags"}{"tide_high"} ?? 0) > 0) = (id$ = "high"), 1, 0)
         CASE "level"
             RETURN S{"party"}[0]{"level"}
         CASE "coins", "map", "lang", "day"
@@ -600,7 +602,11 @@ EXPORT FUNC NEWFIGHT(foes, surprise$)
     FOR EACH f IN foes
         PUSH(units, FoeUnit(f[0], f[1]))
     NEXT f
-    DIM fight = {"units": units, "round": 0, "queue": [], "over": "", "xp": 0, "coins": 0, "things": [], "tries": 0, "surprise": surprise$, "skip": ""}
+    DIM fight = {"units": units, "round": 0, "queue": [], "over": "", "xp": 0, "coins": 0, "things": [], "tries": 0, "surprise": surprise$, "skip": "", "helpers": [], "helped": 0}
+    DIM helper$ = ""
+    FOR EACH helper$ IN MAP.KEYS((D{"battle"} ?? {}){"helpers"} ?? {})
+        IF HOLDS(D{"battle"}{"helpers"}{helper$}{"when"} ?? "") THEN PUSH(fight{"helpers"}, helper$)
+    NEXT helper$
     NewRound(fight)
     RETURN fight
 ENDFUNC
@@ -654,7 +660,10 @@ EXPORT FUNC NEXTTURN(fight)
     DIM events = []
     DO
         IF CHECKOVER$(fight) <> "" THEN RETURN [-1, events]
-        IF LEN(fight{"queue"}) = 0 THEN NewRound(fight)
+        IF LEN(fight{"queue"}) = 0 THEN
+            NewRound(fight)
+            HelpersAct(fight, events)
+        ENDIF
         DIM k = fight{"queue"}[0]
         fight{"queue"} = DROP(1, fight{"queue"})
         DIM u = fight{"units"}[k]
@@ -664,10 +673,58 @@ EXPORT FUNC NEXTTURN(fight)
     LOOP
 ENDFUNC
 
+' Those who come along without a turn of their own do one thing every few
+' rounds. An act goes "to" a heroine who is hurt, to one foe or to all foes.
+SUB HelpersAct(fight, events)
+    DIM id$ = ""
+    FOR EACH id$ IN fight{"helpers"}
+        DIM h = D{"battle"}{"helpers"}{id$}
+        IF fight{"round"} MOD (h{"every"} ?? 2) = 0 THEN HelperAct(fight, id$, h, events)
+    NEXT id$
+ENDSUB
+
+SUB HelperAct(fight, id$, h, events)
+    DIM foes = STANDING(fight, "foe")
+    DIM heroes = STANDING(fight, "hero")
+    DIM one = NONE
+    DIM k = 0
+    DIM act = NONE
+    DIM others = []
+    IF LEN(foes) = 0 ORELSE LEN(heroes) = 0 THEN EXITSUB
+    DIM shares = SELECT(LAMBDA USE(fight) q -> fight{"units"}[q]{"hp"} / fight{"units"}[q]{"max"}, heroes)
+    DIM low = heroes[FLATTEN(GRADE(shares))[0]]
+    DIM foe_k = foes[INT(RND() * LEN(foes))]
+    FOR EACH one IN h{"acts"}
+        IF one{"to"} = "hurt" THEN
+            IF ISNONE(act) ANDALSO MIN(shares) < (one{"below"} ?? 0.4) THEN act = one
+        ELSEIF one{"to"} <> "foe" ORELSE NOT fight{"units"}[foe_k]{"boss"} THEN
+            PUSH(others, one)
+        ENDIF
+    NEXT one
+    IF ISNONE(act) THEN
+        IF LEN(others) = 0 THEN EXITSUB
+        act = others[fight{"helped"} MOD LEN(others)]
+        fight{"helped"} = fight{"helped"} + 1
+    ENDIF
+    DIM aims = foes
+    IF act{"to"} = "hurt" THEN aims = [low]
+    IF act{"to"} = "foe" THEN aims = [foe_k]
+    PUSH(events, {"do": "helper", "id": id$, "act": act{"id"}, "to": IIF(LEN(aims) = 1, aims[0], -1), "clip": act{"clip"} ?? "idle", "sound": act{"sound"} ?? "", "text": act{"text"} ?? ""})
+    FOR EACH k IN aims
+        DIM u = fight{"units"}[k]
+        IF MAP.EXISTS(act, "state") THEN SetState(u, k, act{"state"}, act{"turns"} ?? 1, events)
+        IF MAP.EXISTS(act, "heal") THEN Healed(u, k, INT(u{"max"} * act{"heal"}) + 1, events)
+    NEXT k
+ENDSUB
+
 FUNC BeginTurn(fight, k, events) AS BOOLEAN
     DIM u = fight{"units"}[k]
     DIM id$ = ""
     DIM can = NOT Marked(u, "skip")
+    DIM skip_by$ = ""
+    FOR EACH id$ IN MAP.KEYS(u{"states"})
+        IF D{"rules"}{"states"}{id$}{"skip"} ?? FALSE THEN skip_by$ = id$
+    NEXT id$
     FOR EACH id$ IN MAP.KEYS(u{"states"})
         DIM kind = D{"rules"}{"states"}{id$}
         IF MAP.EXISTS(kind, "tick") THEN
@@ -685,7 +742,7 @@ FUNC BeginTurn(fight, k, events) AS BOOLEAN
         ENDIF
     NEXT id$
     IF u{"side"} = "hero" THEN u{"mp"} = MIN([u{"maxmp"}, u{"mp"} + D{"rules"}{"mp_back"}])
-    IF NOT can THEN PUSH(events, {"do": "skips", "to": k})
+    IF NOT can THEN PUSH(events, {"do": "skips", "to": k, "state": skip_by$})
     RETURN can ANDALSO u{"hp"} > 0
 ENDFUNC
 
@@ -699,6 +756,27 @@ EXPORT FUNC CHECKOVER$(fight)
     ENDIF
     RETURN fight{"over"}
 ENDFUNC
+
+' A phase of a boss may put states on the heroines: "phase_do" of the foe
+' names, by phase, a state for all but one of them and one for her. Without
+' her on her feet nothing happens.
+SUB PhaseStates(fight, boss, phase, events)
+    DIM plan = (D{"foes"}{boss{"id"}}{"phase_do"} ?? {}){STR$(phase)} ?? NONE
+    DIM k = 0
+    IF ISNONE(plan) THEN EXITSUB
+    DIM heroes = STANDING(fight, "hero")
+    DIM spared = FILTER(LAMBDA USE(fight, plan) q -> fight{"units"}[q]{"id"} = plan{"spare"}, heroes)
+    IF LEN(spared) = 0 THEN EXITSUB
+    FOR EACH k IN heroes
+        DIM u = fight{"units"}[k]
+        IF k = spared[0] THEN
+            SetState(u, k, plan{"spare_state"}, plan{"turns"} + 1, events)
+            u{"mp"} = u{"maxmp"}
+        ELSE
+            SetState(u, k, plan{"state"}, plan{"turns"}, events)
+        ENDIF
+    NEXT k
+ENDSUB
 
 SUB Hurt(fight, k, n, events, how$)
     DIM u = fight{"units"}[k]
@@ -716,6 +794,7 @@ SUB Hurt(fight, k, n, events, how$)
             u{"phase"} = phase
             u{"next"} = "phase"
             PUSH(events, {"do": "phase", "to": k, "n": phase})
+            PhaseStates(fight, u, phase, events)
         ENDIF
     ENDIF
 ENDSUB

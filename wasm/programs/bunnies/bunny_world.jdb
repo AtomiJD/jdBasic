@@ -40,6 +40,17 @@ DIM pic_above = -1
 DIM pic_grey = -1
 DIM pic_grey_above = -1
 DIM moving_layers = []
+DIM pic_tide = -1                ' the sea of high water, what does not move of it
+DIM tide_k = -1                  ' which of the moving layers belongs to it
+DIM tide_cells = []              ' 1 where the layer "tide" has a tile
+DIM tide_high = FALSE
+DIM walls_low = []
+DIM sea = []                     ' 1 where a boat floats
+DIM sea_high = []                ' the same at high water, whatever the water is now
+DIM sailing = FALSE
+DIM sail_left = FALSE
+DIM still_sea = FALSE            ' moving tiles hold their first picture
+DIM ground_low = []
 DIM shown = []
 DIM anim_ms = -1000
 DIM anim_ids = []
@@ -116,7 +127,7 @@ ENDFUNC
 
 SUB FreePictures()
     DIM one = NONE
-    FOR EACH one IN [pic_under, pic_over, pic_above, pic_grey, pic_grey_above, tiles_img, grey_img]
+    FOR EACH one IN [pic_under, pic_over, pic_above, pic_grey, pic_grey_above, pic_tide, tiles_img, grey_img]
         IF one >= 0 THEN GFX.FREEIMAGE(one)
     NEXT one
     FOR EACH one IN roofs
@@ -144,6 +155,8 @@ SUB FreePictures()
     pic_above = -1
     pic_grey = -1
     pic_grey_above = -1
+    pic_tide = -1
+    tide_k = -1
     tiles_img = -1
     grey_img = -1
 ENDSUB
@@ -199,7 +212,15 @@ SUB Bake()
     FOR EACH l IN m{"layers"}
         DIM data = l{"data"}
         DIM alpha = LayerAlpha(l)
-        IF l{"name"} = "roof" THEN
+        IF l{"name"} = "tide" THEN
+            DIM flows = moves[data]
+            IF MAX(flows) > 0 THEN
+                tide_k = LEN(moving_layers)
+                PUSH(moving_layers, data * flows)
+            ENDIF
+            pic_tide = NewPic()
+            BakeLayer(pic_tide, tiles_img, data * (1 - flows), alpha)
+        ELSEIF l{"name"} = "roof" THEN
             BakeRoofs(data, PieceCells(data))
             IF grey_img >= 0 THEN BakeLayer(pic_grey_above, grey_img, data, 255)
         ELSEIF alpha > 0 ANDALSO l{"name"} <> "solid" THEN
@@ -401,7 +422,7 @@ SUB SortObjects()
         IF NOT MAP.EXISTS(by_name, o{"name"}) THEN by_name{o{"name"}} = o
         IF NOT MAP.EXISTS(by_type, kind$) THEN by_type{kind$} = []
         PUSH(by_type{kind$}, o)
-        IF kind$ = "sign" ORELSE kind$ = "search" ORELSE kind$ = "dig" ORELSE (kind$ = "spot" ANDALSO MAP.EXISTS(Props(o), "talk")) THEN PUSH(to_touch, o)
+        IF kind$ = "sign" ORELSE kind$ = "search" ORELSE kind$ = "dig" ORELSE kind$ = "bell" ORELSE kind$ = "pier" ORELSE (kind$ = "spot" ANDALSO MAP.EXISTS(Props(o), "talk")) THEN PUSH(to_touch, o)
     NEXT o
 ENDSUB
 
@@ -487,9 +508,12 @@ SUB FindWalls()
         blocked[t] = 1
     NEXT t
     walls = ZEROS([rows_n, cols_n])
+    tide_cells = []
     FOR EACH l IN m{"layers"}
         IF l{"name"} = "solid" THEN
             walls = walls + IIF(l{"data"} > 0, 1, 0)
+        ELSEIF l{"name"} = "tide" THEN
+            tide_cells = IIF(l{"data"} > 0, 1, 0)
         ELSEIF NOT (l{"above"} ?? FALSE) THEN
             walls = walls + blocked[l{"data"}]
         ENDIF
@@ -515,8 +539,167 @@ SUB FindWalls()
             ENDIF
         NEXT word$
     NEXT g
+    walls_low = walls
     FindGround(named)
+    ApplyTide
 ENDSUB
+
+' At high water the cells of the layer "tide" are sea: they stop feet and count
+' as water. At low water the ground below them is what the map says.
+SUB ApplyTide()
+    tide_high = FALSE
+    IF LEN(tide_cells) > 0 THEN
+        tide_high = BUNNY_RULES.HOLDS("tide.high")
+        walls = walls_low
+        ground_kind = ground_low
+        IF tide_high THEN
+            walls = walls_low + tide_cells
+            ground_kind = IIF(FLATTEN(tide_cells) > 0, WATERY, ground_low)
+        ENDIF
+        water_n = SUM(IIF(ground_kind = WATERY, 1, 0))
+    ENDIF
+    ' A boat floats on water, but not over a thing that stands on the floor.
+    sea = RESHAPE(IIF(ground_kind = WATERY, 1, 0), [rows_n, cols_n])
+    sea_high = sea
+    IF LEN(tide_cells) > 0 THEN
+        DIM floor_things = tide_cells * IIF(walls_low > 0, 1, 0) * RESHAPE(IIF(ground_low = WATERY, 0, 1), [rows_n, cols_n])
+        sea = sea * (1 - floor_things)
+        sea_high = IIF(sea + tide_cells > 0, 1, 0) * (1 - floor_things)
+    ENDIF
+ENDSUB
+
+FUNC SeaAt(px, py) AS BOOLEAN
+    IF px < 0 ORELSE py < 0 ORELSE px >= cols_n * TILE ORELSE py >= rows_n * TILE THEN RETURN FALSE
+    RETURN sea[INT(py / TILE)][INT(px / TILE)] > 0
+ENDFUNC
+
+' What stops the player: walls on foot, everything but water in the boat.
+FUNC Blocked(x, y) AS BOOLEAN
+    IF NOT sailing THEN RETURN STUCK(x, y)
+    RETURN NOT FloatsAt(sea, x, y)
+ENDFUNC
+
+' Where a boat lies at a pier: the first place the way the pier faces where
+' it floats at high water.
+FUNC BerthOf(o)
+    DIM ways = {"down": [0, 1], "up": [0, -1], "left": [-1, 0], "right": [1, 0]}
+    DIM way = ways{Props(o){"face"} ?? "down"}
+    DIM mid_x = o{"x"} + (o{"w"} ?? 0) / 2
+    DIM mid_y = o{"y"} + (o{"h"} ?? 0) / 2
+    DIM far = 0
+    FOR far = 12 TO 120 STEP 4
+        DIM x = mid_x + way[0] * far
+        DIM y = mid_y + way[1] * far + 5
+        IF FloatsAt(sea_high, x, y) THEN RETURN [x, y]
+    NEXT far
+    RETURN [mid_x + way[0] * 12, mid_y + way[1] * 12 + 5]
+ENDFUNC
+
+' Whether the hull of a boat with its middle at x, y lies on water of a grid.
+FUNC FloatsAt(grid, x, y) AS BOOLEAN
+    DIM dx = 0
+    DIM dy = 0
+    FOR EACH dx IN [-9, 9]
+        FOR EACH dy IN [-9, 0]
+            DIM c = INT((x + dx) / TILE)
+            DIM r = INT((y + dy) / TILE)
+            IF c < 0 ORELSE r < 0 ORELSE c >= cols_n ORELSE r >= rows_n THEN RETURN FALSE
+            IF grid[r][c] = 0 THEN RETURN FALSE
+        NEXT dy
+    NEXT dx
+    RETURN TRUE
+ENDFUNC
+
+' The pier the boat of this map lies at: where it was left, else the pier
+' marked as its home.
+EXPORT FUNC BOATAT$()
+    DIM o = NONE
+    DIM left_at$ = (BUNNY_RULES.S{"boats"} ?? {}){map_name$} ?? ""
+    IF left_at$ <> "" THEN RETURN left_at$
+    FOR EACH o IN by_type{"pier"} ?? []
+        IF (Props(o){"home"} ?? 0) = 1 THEN RETURN o{"name"}
+    NEXT o
+    RETURN ""
+ENDFUNC
+
+EXPORT FUNC SAILING() AS BOOLEAN
+    RETURN sailing
+ENDFUNC
+
+' The party gets into the boat at a pier. FALSE when no water is there.
+EXPORT FUNC BOARD(name$) AS BOOLEAN
+    DIM berth = BerthOf(by_name{name$})
+    IF NOT FloatsAt(sea, berth[0], berth[1]) THEN RETURN FALSE
+    DIM face$ = PLAYER{"face"}
+    BUNNY_RULES.S{"flags"}{"sailing"} = 1
+    MakeActors(BUNNY_RULES.S{"at"})
+    PutParty(berth[0], berth[1], face$)
+    RETURN TRUE
+ENDFUNC
+
+' The party gets out at a pier, and the boat stays there.
+EXPORT SUB LAND(name$)
+    DIM o = by_name{name$}
+    DIM face$ = PLAYER{"face"}
+    IF NOT MAP.EXISTS(BUNNY_RULES.S, "boats") THEN BUNNY_RULES.S{"boats"} = {}
+    BUNNY_RULES.S{"boats"}{map_name$} = name$
+    BUNNY_RULES.S{"flags"}{"sailing"} = 0
+    sailing = FALSE
+    DIM dry = FREEPLACE(o{"x"} + (o{"w"} ?? 0) / 2, o{"y"} + (o{"h"} ?? 0) / 2 + 4)
+    MakeActors(BUNNY_RULES.S{"at"})
+    PutParty(dry[0], dry[1], face$)
+ENDSUB
+
+' The water has come or gone: ways, pictures and what stands about follow. TRUE
+' when the party stood where the sea is now and was set on dry ground.
+EXPORT FUNC TURNTIDE() AS BOOLEAN
+    ApplyTide
+    map_pic_sign$ = ""
+    DIM keep = [PLAYER{"x"}, PLAYER{"y"}, PLAYER{"face"}]
+    ' A boat that falls dry is left: it lies at its pier again.
+    IF sailing ANDALSO Blocked(keep[0], keep[1]) THEN
+        sailing = FALSE
+        BUNNY_RULES.S{"flags"}{"sailing"} = 0
+    ENDIF
+    DIM caught = Blocked(keep[0], keep[1])
+    DIM dry = [keep[0], keep[1]]
+    IF caught THEN dry = ShoreNear(keep[0], keep[1])
+    MakeActors(BUNNY_RULES.S{"at"})
+    PutParty(dry[0], dry[1], keep[2])
+    RETURN caught
+ENDFUNC
+
+' Where the sea sets down whom it has caught: the nearest spot marked as
+' shore, or else the nearest free cell.
+FUNC ShoreNear(x, y)
+    DIM o = NONE
+    DIM best = NONE
+    DIM least = 1E9
+    FOR EACH o IN by_type{"spot"} ?? []
+        IF (Props(o){"shore"} ?? 0) = 1 THEN
+            DIM far = (o{"x"} - x) ^ 2 + (o{"y"} - y) ^ 2
+            IF far < least THEN
+                least = far
+                best = o
+            ENDIF
+        ENDIF
+    NEXT o
+    IF ISNONE(best) THEN RETURN FREEPLACE(x, y)
+    RETURN FREEPLACE(best{"x"}, best{"y"})
+ENDFUNC
+
+' Where the boat lies at a pier, as [x, y].
+EXPORT FUNC BERTH(name$)
+    RETURN BerthOf(MAPOBJECT(name$))
+ENDFUNC
+
+EXPORT FUNC STILLSEA() AS BOOLEAN
+    RETURN still_sea
+ENDFUNC
+
+EXPORT FUNC TIDEHIGH() AS BOOLEAN
+    RETURN tide_high
+ENDFUNC
 
 DIM GRASSY = 0
 DIM WATERY = 1
@@ -549,13 +732,14 @@ SUB FindGround(named)
         IF l{"name"} = "ground" ORELSE l{"name"} = "detail" THEN
             DIM here_kind = of_tile[l{"data"}]
             grid = IIF(here_kind > 0, here_kind, grid)
-        ELSEIF l{"name"} <> "solid" ANDALSO l{"name"} <> "pieces" THEN
+        ELSEIF l{"name"} <> "solid" ANDALSO l{"name"} <> "pieces" ANDALSO l{"name"} <> "tide" THEN
             free = free * IIF(l{"data"} > 0, 0, 1)
         ENDIF
     NEXT l
     ' A bridge or a stone over the water is no water.
     grid = IIF(grid = WATERY, grid * free, grid)
     ground_kind = FLATTEN(grid)
+    ground_low = ground_kind
     water_n = SUM(IIF(ground_kind = WATERY, 1, 0))
     DIM dry = IIF(grid = EARTHY, 1, 0) * free * IIF(walls > 0, 0, 1)
     DIM inner = dry * SHIFT(dry, [1, 0]) * SHIFT(dry, [-1, 0]) * SHIFT(dry, [0, 1]) * SHIFT(dry, [0, -1])
@@ -584,6 +768,8 @@ SUB MakeActors(at$)
     sounds = []
     BUNNY_RULES.S{"flags"}{"followers"} = 0
     TOUCHED = NONE
+    sailing = (BUNNY_RULES.S{"flags"}{"sailing"} ?? 0) > 0 ANDALSO SUM(sea) > 0
+    still_sea = MAP.EXISTS(here, "still") ANDALSO BUNNY_RULES.HOLDS(here{"still"})
     FOR EACH o IN m{"objects"} ?? []
         MakeOne(o)
     NEXT o
@@ -597,9 +783,21 @@ SUB MakeActors(at$)
         a{"face"} = Props(start){"face"} ?? "down"
         a{"rank"} = k
         IF k = 0 THEN PLAYER = a
+        IF sailing ANDALSO k > 0 THEN a{"hidden"} = TRUE
         PUSH(ACTORS, a)
         k = k + 1
     NEXT h
+    ' Who comes along for good walks behind the party on every map.
+    DIM friend = NONE
+    FOR EACH friend IN W{"companions"} ?? []
+        IF BUNNY_RULES.HOLDS(friend[1]) THEN
+            DIM fa = NewActor("with_" + friend[0], "person", friend[0], "npc_" + friend[0], free[0], free[1])
+            fa{"follows"} = TRUE
+            fa{"solid"} = FALSE
+            fa{"order"} = 0
+            PUSH(ACTORS, fa)
+        ENDIF
+    NEXT friend
     DIM c = CLAMP(INT(free[0] / TILE), 0, cols_n - 1)
     DIM r = CLAMP(INT(free[1] / TILE), 0, rows_n - 1)
     DIM box = BoxOf(parts, parts[r][c])
@@ -683,6 +881,13 @@ SUB MakeOne(o)
                     a{"lit"} = 1E15
                 ENDIF
             ENDIF
+        CASE "bell"
+            a = NewActor(o{"name"}, "prop", id$, "prop_" + id$, mid_x, foot_y)
+        CASE "pier"
+            IF NOT sailing ANDALSO o{"name"} = BOATAT$() THEN
+                DIM berth = BerthOf(o)
+                a = NewActor("boat", "prop", "boat", "prop_boat", berth[0], berth[1])
+            ENDIF
         CASE "push"
             a = NewActor(o{"name"}, "push", id$, "", mid_x, foot_y)
             a{"solid"} = TRUE
@@ -735,6 +940,12 @@ ENDSUB
 FUNC WallAt(px, py) AS BOOLEAN
     IF px < 0 ORELSE py < 0 ORELSE px >= cols_n * TILE ORELSE py >= rows_n * TILE THEN RETURN TRUE
     RETURN walls[INT(py / TILE)][INT(px / TILE)] > 0
+ENDFUNC
+
+' Whether the party cannot be at a place the way it travels now: on foot or
+' in the boat.
+EXPORT FUNC BLOCKEDAT(x, y) AS BOOLEAN
+    RETURN Blocked(x, y)
 ENDFUNC
 
 EXPORT FUNC STUCK(x, y) AS BOOLEAN
@@ -963,7 +1174,7 @@ ENDSUB
 
 EXPORT SUB StepPlayer(dx, dy, fast)
     DIM p = PLAYER
-    DIM go = SPENTNOW() * IIF(fast, W{"walk"}{"run"}, W{"walk"}{"speed"})
+    DIM go = SPENTNOW() * IIF(sailing, W{"walk"}{"sail"} ?? 104, IIF(fast, W{"walk"}{"run"}, W{"walk"}{"speed"}))
     DIM hit_one = NONE
     p{"moving"} = dx <> 0 ORELSE dy <> 0
     p{"fast"} = fast
@@ -977,7 +1188,7 @@ EXPORT SUB StepPlayer(dx, dy, fast)
     DIM old_y = p{"y"}
     IF dx <> 0 THEN
         hit_one = InTheWay(p{"x"} + dx * go, p{"y"}, p)
-        IF ISNONE(hit_one) ANDALSO NOT STUCK(p{"x"} + dx * go, p{"y"}) THEN
+        IF ISNONE(hit_one) ANDALSO NOT Blocked(p{"x"} + dx * go, p{"y"}) THEN
             p{"x"} = p{"x"} + dx * go
         ELSEIF dy = 0 ANDALSO ISNONE(hit_one) THEN
             Slide(p, 0, go, dx * go)
@@ -985,7 +1196,7 @@ EXPORT SUB StepPlayer(dx, dy, fast)
     ENDIF
     IF dy <> 0 THEN
         DIM other = InTheWay(p{"x"}, p{"y"} + dy * go, p)
-        IF ISNONE(other) ANDALSO NOT STUCK(p{"x"}, p{"y"} + dy * go) THEN
+        IF ISNONE(other) ANDALSO NOT Blocked(p{"x"}, p{"y"} + dy * go) THEN
             p{"y"} = p{"y"} + dy * go
         ELSEIF dx = 0 ANDALSO ISNONE(other) THEN
             Slide(p, go, 0, dy * go)
@@ -997,7 +1208,7 @@ EXPORT SUB StepPlayer(dx, dy, fast)
         PUSH(trail, [p{"x"}, p{"y"}, p{"face"}, 0])
         IF LEN(trail) > 120 THEN trail = DROP(LEN(trail) - 90, trail)
         step_ms = step_ms + SPENTNOW() * 1000
-        IF step_ms > IIF(fast, 210, 310) THEN
+        IF step_ms > IIF(fast, 210, 310) ANDALSO NOT sailing THEN
             step_ms = 0
             BUNNY_SOUND.SFX(GroundSound$(p{"x"}, p{"y"}), 0.5, 0.5)
             StepOn(p, dx, dy)
@@ -1051,10 +1262,10 @@ SUB Slide(p, side_x, side_y, go)
         FOR EACH s IN [-1, 1]
             DIM nx = p{"x"} + IIF(side_x > 0, s * k, go)
             DIM ny = p{"y"} + IIF(side_y > 0, s * k, go)
-            IF NOT STUCK(nx, ny) THEN
+            IF NOT Blocked(nx, ny) THEN
                 p{"x"} = p{"x"} + IIF(side_x > 0, s * MIN([k, side_x]), 0)
                 p{"y"} = p{"y"} + IIF(side_y > 0, s * MIN([k, side_y]), 0)
-                IF STUCK(p{"x"}, p{"y"}) THEN
+                IF Blocked(p{"x"}, p{"y"}) THEN
                     p{"x"} = p{"x"} - IIF(side_x > 0, s * MIN([k, side_x]), 0)
                     p{"y"} = p{"y"} - IIF(side_y > 0, s * MIN([k, side_y]), 0)
                 ENDIF
@@ -1291,7 +1502,7 @@ SUB Hunt(a)
     DIM p = PLAYER
     DIM far = SQR((a{"x"} - p{"x"}) ^ 2 + (a{"y"} - p{"y"}) ^ 2)
     DIM see = W{"walk"}{"see"} * IIF(p{"fast"} ?? FALSE, 1.3, 1)
-    IF BUNNY_CORE.NOW_MS < (a{"calm"} ?? 0) THEN EXITSUB
+    IF BUNNY_CORE.NOW_MS < (a{"calm"} ?? 0) ORELSE sailing THEN EXITSUB
     IF a{"asleep"} ?? FALSE THEN
         a{"moving"} = FALSE
         IF far > IIF(NOISY(), W{"quiet"}{"wakes"}, 11) THEN EXITSUB
@@ -1387,6 +1598,19 @@ EXPORT FUNC NEARBY()
     DIM px = p{"x"} + ahead[0]
     DIM py = p{"y"} + ahead[1]
     DIM far = 0
+    ' From the boat only a pier can be reached.
+    IF sailing THEN
+        FOR EACH o IN by_type{"pier"} ?? []
+            DIM berth = BerthOf(o)
+            far = SQR((CLAMP(p{"x"}, o{"x"}, o{"x"} + (o{"w"} ?? 0)) - p{"x"}) ^ 2 + (CLAMP(p{"y"} - 5, o{"y"}, o{"y"} + (o{"h"} ?? 0)) - p{"y"} + 5) ^ 2)
+            far = MIN([far, SQR((berth[0] - p{"x"}) ^ 2 + (berth[1] - p{"y"}) ^ 2)])
+            IF far < least THEN
+                least = far
+                best = {"type": "pier", "name": o{"name"}, "actor": NONE, "props": Props(o), "x": o{"x"} + (o{"w"} ?? 0) / 2, "y": o{"y"} - 14}
+            ENDIF
+        NEXT o
+        RETURN best
+    ENDIF
     FOR EACH a IN FILTER(LAMBDA USE(px, py) q -> ABS(q{"x"} - px) < 28 ANDALSO ABS(q{"y"} - py) < 28, Around())
         IF NOT a{"hidden"} ANDALSO a{"kind"} <> "hero" ANDALSO a{"kind"} <> "foe" ANDALSO a{"kind"} <> "push" ANDALSO NOT (a{"follows"} ?? FALSE) THEN
             far = SQR((a{"x"} - px) ^ 2 + (a{"y"} - py) ^ 2)
@@ -1404,7 +1628,7 @@ EXPORT FUNC NEARBY()
             DIM ox = CLAMP(px, o{"x"}, o{"x"} + (o{"w"} ?? 0))
             DIM oy = CLAMP(py, o{"y"}, o{"y"} + (o{"h"} ?? 0))
             far = SQR((ox - px) ^ 2 + (oy - py) ^ 2) + 3
-            IF far < MIN([least, 22]) ANDALSO NOT Taken(o{"name"}) THEN
+            IF far < MIN([least, 22]) ANDALSO NOT Taken(o{"name"}) ANDALSO BUNNY_RULES.HOLDS(Props(o){"when"} ?? "") THEN
                 least = far
                 best = {"type": kind$, "name": o{"name"}, "actor": NONE, "props": Props(o), "x": o{"x"} + (o{"w"} ?? 0) / 2, "y": o{"y"} - 14}
             ENDIF
@@ -1914,8 +2138,11 @@ ENDSUB
 SUB HearPlaces()
     DIM one = NONE
     DIM loud = {}
+    ' A sound of the map: [name, loudness, time of day, condition].
     FOR EACH one IN here{"ambient"} ?? []
-        loud{one[0]} = [IIF(TimeFits(IIF(one[2] = "day", "day", one[2])), one[1], 0), 0.5]
+        DIM heard = TimeFits(IIF(one[2] = "day", "day", one[2]))
+        IF LEN(one) > 3 THEN heard = heard ANDALSO BUNNY_RULES.HOLDS(one[3])
+        loud{one[0]} = [IIF(heard, one[1], 0), 0.5]
     NEXT one
     FOR EACH one IN spot_info{"ambient"} ?? []
         loud{one[0]} = [one[1], 0.5]
@@ -2035,7 +2262,7 @@ EXPORT SUB PLAY()
     LIVE
 ENDSUB
 
-SUB DrawMoving(cam_x, cam_y)
+SUB DrawMoving(cam_x, cam_y, of_tide)
     DIM k = 0
     DIM laid = FALSE
     DIM now = BUNNY_CORE.NOW_MS
@@ -2048,10 +2275,11 @@ SUB DrawMoving(cam_x, cam_y)
     DIM r_end = MIN([rows_n, r0 + 24])
     FOR k = 0 TO LEN(moving_layers) - 1
         IF k >= LEN(layer_at) THEN PUSH(layer_at, [-99, -99, -9999, FALSE])
+        IF (k = tide_k) <> of_tide THEN CONTINUEFOR
         DIM at = layer_at[k]
         DIM covers = at[0] <= c0 ANDALSO at[1] <= r0 ANDALSO at[0] + 46 >= c_end ANDALSO at[1] + 28 >= r_end
         IF NOT covers ORELSE (NOT laid ANDALSO now - at[2] > 125) THEN
-            IF now - anim_ms > 60 THEN
+            IF now - anim_ms > 60 ANDALSO NOT still_sea THEN
                 anim_ms = now
                 shown[anim_ids] = anim_ids[anim_base + (anim_pos + INT(now * anim_fps / 1000)) MOD anim_len]
             ENDIF
@@ -2122,6 +2350,20 @@ SUB DrawActor(a, cam_x, cam_y)
         IF a{"tile"} > 0 THEN GFX.DRAWIMAGE_REGION(tiles_img, ((a{"tile"} - 1) MOD 16) * TILE, INT((a{"tile"} - 1) / 16) * TILE, TILE, TILE, x - 8, y - 14)
         EXITSUB
     ENDIF
+    IF sailing ANDALSO (a{"follows"} ?? FALSE) THEN EXITSUB
+    IF sailing ANDALSO a{"kind"} = "hero" THEN
+        DIM bob = INT(SIN(BUNNY_CORE.NOW_MS / 420) * 1.5)
+        ' The bow is drawn to the right; the boat turns round to sail left.
+        IF a{"face"} = "left" THEN sail_left = TRUE
+        IF a{"face"} = "right" THEN sail_left = FALSE
+        IF sail_left THEN
+            DrawTurned("prop_boat", IIF(a{"moving"} ANDALSO NOT still_sea, "sail", "idle"), ms, x, y + 5 + bob)
+        ELSE
+            BUNNY_CORE.DRAWFEET("prop_boat", IIF(a{"moving"} ANDALSO NOT still_sea, "sail", "idle"), ms, x, y + 5 + bob)
+        ENDIF
+        BUNNY_CORE.DRAWFEET(a{"sheet"}, "idle_" + a{"face"}, ms, x, y - 5 + bob)
+        EXITSUB
+    ENDIF
     IF a{"moving"} ANDALSO (a{"fast"} ?? FALSE) THEN ms = ms * 1.5
     IF a{"kind"} = "hero" ORELSE a{"kind"} = "person" ORELSE a{"kind"} = "foe" THEN
         GFX.BLEND "BLEND"
@@ -2182,8 +2424,12 @@ EXPORT SUB DRAW()
     LookAround(cam_x, cam_y)
     CLS 14, 12, 28
     DrawPic(pic_under, cam_x, cam_y)
-    DrawMoving(cam_x, cam_y)
+    DrawMoving(cam_x, cam_y, FALSE)
     DrawPic(pic_over, cam_x, cam_y)
+    IF tide_high THEN
+        DrawPic(pic_tide, cam_x, cam_y)
+        DrawMoving(cam_x, cam_y, TRUE)
+    ENDIF
     DrawSwaps("under", cam_x, cam_y)
     DrawShelves(cam_x, cam_y)
     DIM near = FILTER(LAMBDA USE(cam_x, cam_y) q -> NOT q{"hidden"} ANDALSO q{"x"} > cam_x - 40 ANDALSO q{"x"} < cam_x + 680 ANDALSO q{"y"} > cam_y - 20 ANDALSO q{"y"} < cam_y + 430 ANDALSO InView(q{"x"}, q{"y"} - 4) ANDALSO NOT Sheltered(q), Around())
@@ -2237,7 +2483,7 @@ ENDSUB
 ' A picture of the whole map for the menu, and the part of it to show. It is
 ' made again when a grey region has got its colours back.
 EXPORT FUNC MAPPICTURE()
-    DIM sign$ = "map" + JOIN(SELECT(LAMBDA g -> IIF(IsGrey(g), "1", "0"), greys), "")
+    DIM sign$ = "map" + JOIN(SELECT(LAMBDA g -> IIF(IsGrey(g), "1", "0"), greys), "") + IIF(tide_high, "h", "")
     DIM k = 0
     DIM r = NONE
     DIM g = NONE
@@ -2247,10 +2493,19 @@ EXPORT FUNC MAPPICTURE()
     map_pic = NewPic()
     GFX.DRAWIMAGE(pic_under, 0, 0)
     FOR k = 0 TO LEN(moving_layers) - 1
-        TILEMAP.CREATE("bake", tiles_img, moving_layers[k], TILE, TILE)
-        TILEMAP.DRAW("bake", 0, 0)
+        IF k <> tide_k THEN
+            TILEMAP.CREATE("bake", tiles_img, moving_layers[k], TILE, TILE)
+            TILEMAP.DRAW("bake", 0, 0)
+        ENDIF
     NEXT k
     GFX.DRAWIMAGE(pic_over, 0, 0)
+    IF tide_high THEN
+        GFX.DRAWIMAGE(pic_tide, 0, 0)
+        IF tide_k >= 0 THEN
+            TILEMAP.CREATE("bake", tiles_img, moving_layers[tide_k], TILE, TILE)
+            TILEMAP.DRAW("bake", 0, 0)
+        ENDIF
+    ENDIF
     GFX.DRAWIMAGE(pic_above, 0, 0)
     FOR EACH r IN roofs
         GFX.DRAWIMAGE(r[0], r[1], r[2])

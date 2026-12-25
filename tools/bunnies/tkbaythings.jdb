@@ -1,0 +1,415 @@
+' What stands and lies in Shell Bay: pier, steps, posts, the wreck, rocks and
+' shells on the harbour floor, and the goods of the quay.
+OPTION "EXPLICIT"
+IMPORT TK, TKBAY
+EXPORT MODULE TKBAYTHINGS
+
+DIM drift AS ARRAY = TK.TONES("drift")
+DIM sea AS ARRAY = TK.TONES("sea")
+DIM kelp AS ARRAY = TK.TONES("kelp")
+DIM coral AS ARRAY = TK.TONES("coral")
+DIM stone AS ARRAY = TK.TONES("stone")
+DIM ash AS ARRAY = TK.TONES("ash")
+DIM plaster AS ARRAY = TK.TONES("plaster")
+DIM snow AS ARRAY = TK.TONES("snow")
+DIM night AS ARRAY = TK.TONES("night")
+DIM wood AS ARRAY = TK.TONES("wood")
+DIM sand AS ARRAY = TK.TONES("sand")
+DIM blue AS ARRAY = TK.TONES("blue")
+DIM gold AS ARRAY = TK.TONES("gold")
+DIM inks AS MAP = TKBAY.INKS()
+
+' A post in the ground, lit from the left, green where the water reaches.
+SUB Post(x, y, w, h, wet_from)
+    DIM k AS INTEGER
+    DIM px AS INTEGER
+    FOR k = 0 TO h - 1
+        FOR px = 0 TO w - 1
+            DIM t AS INTEGER = IIF(px = 0, 4, IIF(px = w - 1, 1, IIF(px > w / 2, 2, 3)))
+            IF TK.GRAIN(x + px, INT((y + k) / 5), 111) > 0.8 THEN t = t - 1
+            IF y + k > wet_from THEN t = MAX([0, t - 1])
+            DIM c AS INTEGER = drift[t]
+            IF y + k > wet_from ANDALSO TK.GRAIN(px, INT((y + k) / 3), 112) > 0.55 THEN c = kelp[CLAMP(t, 1, 3)]
+            TK.DOT(x + px, y + k, c)
+        NEXT px
+    NEXT k
+    TK.BAR(x, y, w, 2, drift[5])
+    TK.BAR(x + w - 1, y, 1, 2, drift[3])
+ENDSUB
+
+' Rope between two points; it sags in the middle.
+SUB Rope(x0, y0, x1, y1, sag)
+    DIM k AS INTEGER
+    DIM n AS INTEGER = MAX([ABS(x1 - x0), ABS(y1 - y0)]) * 2
+    FOR k = 0 TO n
+        DIM x AS INTEGER = ROUND(x0 + (x1 - x0) * k / n)
+        DIM y AS INTEGER = ROUND(y0 + (y1 - y0) * k / n + sag * SIN(k / n * 3.14159))
+        TK.DOT(x, y + 1, drift[1])
+        TK.DOT(x, y, sand[IIF((x + y) MOD 3 = 0, 2, 4)])
+    NEXT k
+ENDSUB
+
+' ---- pier and steps ----
+
+' rows of deck, then three rows of its front: beams, and piles that stand on
+' the harbour floor.
+SUB Pier(name$, rows)
+    DIM r AS INTEGER
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    DIM k AS INTEGER
+    DIM boards AS ARRAY = []
+    FOR k = 0 TO 3
+        TKBAY.PLANKTILE(k)
+        PUSH(boards, TK.TAKEN())
+    NEXT k
+    TK.START(4, rows + 3)
+    DIM foot AS INTEGER = rows * 16
+    FOR r = 0 TO rows - 1
+        FOR x = 0 TO 3
+            TK.LAY(boards[INT(TK.GRAIN(x, r, 115) * 4)], x * 16, r * 16)
+        NEXT x
+    NEXT r
+    ' ends of the boards at both sides, one longer than the next
+    FOR y = 0 TO foot - 1
+        DIM less_by AS INTEGER = INT(TK.GRAIN(INT(y / 4), 1, 116) * 3)
+        TK.BAR(0, y, 2 + less_by, 1, 0)
+        TK.DOT(2 + less_by, y, drift[IIF(y MOD 4 = 3, 0, 4)])
+        DIM long_by AS INTEGER = INT(TK.GRAIN(INT(y / 4), 2, 116) * 3)
+        TK.BAR(61 + long_by - 2, y, 6, 1, 0)
+        TK.DOT(60 + long_by - 2, y, drift[IIF(y MOD 4 = 3, 0, 1)])
+    NEXT y
+    ' the front: a beam, the dark under the boards, piles
+    TK.BLOCK(1, foot, 61, 5, drift, 2)
+    TK.BAR(3, foot + 5, 57, 11, night[1])
+    TK.BAR(3, foot + 5, 57, 4, night[0])
+    TK.STROKE(8, foot + 15, 30, foot + 6, drift[1])
+    TK.STROKE(8, foot + 16, 30, foot + 7, drift[0])
+    TK.STROKE(54, foot + 15, 32, foot + 6, drift[1])
+    TK.STROKE(54, foot + 16, 32, foot + 7, drift[0])
+    FOR EACH x IN [3, 28, 54]
+        Post(x, foot + 3, 6, 41, foot + 20)
+        TK.SHADOW(x + 4, foot + 44, 6, 2)
+    NEXT
+    ' posts that stand up beside the deck
+    FOR r = 1 TO rows - 1 STEP 5
+        FOR EACH x IN [0, 58]
+            Post(x, r * 16 - 6, 6, 18, 9999)
+            TK.BAR(x, r * 16 + 12, 6, 1, drift[0])
+        NEXT
+    NEXT r
+    FOR r = 1 TO rows - 6 STEP 5
+        Rope(3, r * 16, 3, r * 16 + 76, 0)
+        Rope(60, r * 16, 60, r * 16 + 76, 0)
+    NEXT r
+    DIM block$ AS STRING = REPEAT$("x..x", rows) + REPEAT$("x", 12)
+    TK.STAMP(name$, block$)
+ENDSUB
+
+' Steps cut into the quay, three cells wide; the lower ones are green.
+SUB QuaySteps()
+    DIM k AS INTEGER
+    DIM x AS INTEGER
+    TK.START(3, 4)
+    TK.BAR(0, 0, 48, 64, ash[1])
+    FOR k = 0 TO 9
+        DIM y AS INTEGER = 4 + k * 6
+        DIM wet AS BOOLEAN = y > 34
+        FOR x = 4 TO 43
+            DIM g AS DOUBLE = TK.GRAIN(INT(x / 5), k, 121)
+            DIM c AS INTEGER = IIF(wet, stone[3], ash[4])
+            IF g > 0.75 THEN c = IIF(wet, stone[2], ash[3])
+            IF wet ANDALSO TK.GRAIN(INT(x / 2), k, 122) > 0.75 - k * 0.03 THEN c = kelp[3]
+            TK.BAR(x, y, 1, 4, c)
+            TK.DOT(x, y, IIF(wet, stone[4], ash[5]))
+            TK.BAR(x, y + 4, 1, 2, IIF(wet, stone[1], ash[1]))
+        NEXT x
+    NEXT k
+    TK.BAR(4, 0, 40, 4, plaster[3])
+    FOR EACH x IN [0, 44]
+        TK.BAR(x, 0, 4, 64, ash[3])
+        TK.BAR(x, 0, 1, 64, ash[4])
+        TK.BAR(x + 3, 0, 1, 64, ash[1])
+        TK.DIMMED(x, 36, 4, 28, 1)
+        FOR k = 7 TO 60 STEP 8
+            TK.BAR(x, k, 4, 1, ash[1])
+        NEXT k
+    NEXT
+    TK.STAMP("Quay steps", "... ... ... ...")
+ENDSUB
+
+SUB QuayThings()
+    DIM k AS INTEGER
+    ' an iron ladder and a ring in the wall
+    TK.START(1, 3)
+    TK.BAR(4, 0, 1, 44, night[2])
+    TK.BAR(11, 0, 1, 44, night[2])
+    FOR k = 2 TO 42 STEP 5
+        TK.BAR(4, k, 8, 1, stone[4])
+        TK.BAR(4, k + 1, 8, 1, night[1])
+    NEXT k
+    TK.STAMP("Iron ladder", "xxx")
+    TK.START(1, 1)
+    TK.LETTERS(4, 3, ["..zz..", ".zRRz.", ".zRRz.", "..RR..", ".R..q.", "R....q", "R....q", ".R..q.", "..qq.."], inks)
+    TK.STAMP("Mooring ring", "x")
+    ' iron bollard with a rope laid round it
+    TK.START(1, 1)
+    TK.LETTERS(3, 2, ["..pppp....", ".pRRrqp...", ".pRrqqp...", "..prqp....", "..prqp....", ".55455....", ".3433434..", "..prqp.54.", "..prqp..45", ".prrqqp..3", ".pppppp..."], inks)
+    TK.SHADOW(9, 13, 6, 2)
+    TK.STAMP("Bollard", "x")
+    ' posts for a boat, with rope round them
+    TK.START(1, 3)
+    Post(5, 3, 6, 42, 22)
+    FOR k = 0 TO 2
+        TK.BAR(4, 9 + k * 2, 8, 1, sand[4])
+        TK.BAR(4, 10 + k * 2, 8, 1, sand[1])
+    NEXT k
+    TK.SHADOW(9, 45, 6, 2)
+    TK.STAMP("Mooring post", "x")
+    TK.START(1, 1)
+    TK.OVAL(8, 9, 7, 5, sand[1])
+    TK.OVAL(8, 8, 7, 5, sand[3])
+    TK.OVAL(8, 8, 5.4, 3.6, sand[1])
+    TK.OVAL(8, 7.6, 5, 3.2, sand[4])
+    TK.OVAL(8, 8, 3, 1.8, sand[1])
+    TK.OVAL(8, 8, 2.2, 1.2, drift[1])
+    TK.LETTERS(12, 11, ["34.", ".34"], inks)
+    TK.STAMP("Coil of rope", ".")
+    ' a pot for crabs: bent wood and net
+    TK.START(1, 1)
+    TK.OVAL(8, 9, 7, 6, drift[1])
+    FOR k = 2 TO 13
+        TK.DOT(k, 7 + k MOD 2 * 2, drift[4])
+        TK.DOT(k, 11 - k MOD 2 * 2, drift[3])
+    NEXT k
+    FOR EACH k IN [2, 7, 12]
+        TK.BAR(k, 5, 2, 9, drift[3])
+        TK.BAR(k, 5, 1, 9, drift[5])
+    NEXT
+    TK.BAR(1, 13, 14, 2, drift[2])
+    TK.LETTERS(6, 1, [".MM.", "nmmn", "k..k"], inks)
+    TK.OUTLINE(0)
+    TK.STAMP("Crab pot", "x")
+    TK.START(1, 2)
+    TK.BLOCK(1, 14, 14, 14, drift, 3)
+    TK.BAR(1, 14, 14, 4, drift[4])
+    TK.BAR(1, 18, 14, 1, drift[1])
+    TK.BAR(1, 23, 14, 1, drift[1])
+    TK.STROKE(3, 26, 12, 19, drift[2])
+    TK.OUTLINE(0)
+    TK.SHADOW(9, 28, 7, 2)
+    TK.STAMP("Crate", "x")
+    ' a barrel with fish in it
+    TK.START(1, 2)
+    TK.BALL(8, 21, 7, 9, drift, 1, 4, 0.2)
+    TK.BAR(1, 17, 14, 1, stone[2])
+    TK.BAR(1, 25, 14, 1, stone[1])
+    TK.OVAL(8, 13, 6.4, 3.4, drift[4])
+    TK.OVAL(8, 13, 5, 2.4, blue[1])
+    TK.LETTERS(4, 8, ["..x....", ".uvu.x.", ".uzu.vu", ".uvu.uz", ".tvt.tv"], inks)
+    TK.OUTLINE(0)
+    TK.SHADOW(9, 29, 7, 2)
+    TK.STAMP("Fish barrel", "x")
+    ' nets on a rack, with floats of cork
+    TK.START(4, 3)
+    Post(4, 8, 4, 36, 9999)
+    Post(56, 8, 4, 36, 9999)
+    TK.BEAM(2, 10, 61, 10, 3, drift, 3)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    FOR x = 8 TO 55
+        DIM low AS DOUBLE = 30 + 5 * SIN(x * 0.17) + 3 * SIN(x * 0.4)
+        FOR y = 12 TO low
+            IF (x + y) MOD 5 = 0 ORELSE (x - y + 90) MOD 5 = 0 THEN TK.DOT(x, y, sea[IIF((x + y) MOD 5 = 0, 1, 2)])
+        NEXT y
+        IF x MOD 9 = 4 THEN TK.LETTERS(x - 1, ROUND(low), ["mm", "lk"], inks)
+    NEXT x
+    TK.SHADOW(32, 44, 30, 2)
+    TK.STAMP("Net rack", "xxxx")
+    ' a lamp on a post
+    TK.START(1, 4)
+    Post(6, 20, 4, 42, 9999)
+    TK.BLOCK(3, 8, 10, 11, stone, 1)
+    TK.BAR(4, 10, 8, 8, gold[3])
+    TK.BAR(5, 11, 4, 5, gold[4])
+    TK.BAR(8, 9, 1, 9, stone[1])
+    TK.SHAPE([[2, 8], [14, 8], [10, 3], [6, 3]], stone[2])
+    TK.BAR(2, 7, 12, 1, stone[3])
+    TK.OUTLINE(0)
+    TK.SHADOW(9, 61, 6, 2)
+    TK.STAMP("Quay lamp", "x")
+    ' a flag that hangs down: no wind
+    TK.START(2, 5)
+    Post(6, 6, 3, 70, 9999)
+    TK.OVAL(7.5, 5, 2.6, 2.6, gold[3])
+    TK.SHAPE([[9, 10], [15, 13], [18, 26], [16, 38], [13, 34], [11, 40], [9, 36]], coral[2])
+    TK.STROKE(12, 13, 13, 34, coral[1])
+    TK.STROKE(10, 12, 10, 34, coral[3])
+    TK.STROKE(15, 15, 16, 35, coral[3])
+    TK.LETTERS(12, 20, ["xx", "xx", "x."], inks)
+    TK.SHADOW(9, 76, 6, 2)
+    TK.STAMP("Flag without wind", "x.")
+ENDSUB
+
+' ---- the harbour floor ----
+
+SUB Rock(name$, w, h, block$, salt)
+    TK.START(w, h)
+    DIM cx AS DOUBLE = w * 8
+    DIM cy AS DOUBLE = h * 8 + 1
+    TK.BALL(cx + w * 2, cy + 2, w * 5.6, h * 5, stone, 1, 3, 0.4)
+    TK.BALL(cx - w * 1.6, cy - 1, w * 6, h * 6.4, stone, 1, 4, 0.4)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    FOR y = h * 9 TO h * 16 - 1
+        FOR x = 0 TO w * 16 - 1
+            IF TK.AT(x, y) > 1 ANDALSO TK.GRAIN(INT(x / 2), INT(y / 2), salt) > 0.45 THEN TK.DOT(x, y, kelp[IIF(TK.GRAIN(x, y, salt + 1) > 0.6, 3, 2)])
+        NEXT x
+    NEXT y
+    FOR x = 0 TO w * h
+        TK.LETTERS(INT(cx - w * 4 + TK.GRAIN(x, 5, salt) * w * 7), INT(cy - h * 3 + TK.GRAIN(x, 6, salt) * h * 5), [".x", "xz"], inks)
+    NEXT x
+    TK.OUTLINE(0)
+    TK.SHADOW(cx + 2, h * 16 - 3, w * 7, 3)
+    TK.STAMP(name$, block$)
+ENDSUB
+
+SUB Small(name$, rows, dx, dy)
+    TK.START(1, 1)
+    TK.LETTERS(dx, dy, rows, inks)
+    TK.OUTLINE(1)
+    TK.SHADOW(dx + LEN(rows[0]) / 2 + 1, dy + LEN(rows), LEN(rows[0]) / 2 + 1, 1.6)
+    TK.STAMP(name$, ".")
+ENDSUB
+
+SUB FloorThings()
+    Rock("Sea rock", 2, 2, "xx", 131)
+    Rock("Small sea rock", 1, 1, "x", 137)
+    Rock("Wide sea rock", 3, 2, "xxx", 143)
+    Small("Fan shell", ["...MMM...", ".MnMnMnM.", "MnmMnMmnM", "MnmnMnmnM", ".nmnmnmn.", "..mnmnm..", "...lml...", "..lm.ml.."], 3, 4)
+    Small("Spiral shell", ["....ff..", "..ffeef.", ".fedccef", ".fecbdef", "efeddeed", ".deeeed.", "..cddc.."], 4, 5)
+    Small("Cone shell", ["x......", "wx.....", "nwx....", ".mnwx..", "..nmnwx", "...nmnw", "....nnn"], 5, 5)
+    Small("Starfish", ["....m....", "....mm...", "...lnm...", "mmmnMnmm.", ".lmnnnml.", "..lmnml..", "..mnlnm..", ".mml.lmm.", ".l.....l."], 3, 3)
+    Small("Mussels", ["..sss...", ".suuss..", "ssttss..", ".sss.sss", "...ssuus", "...sttss", "....sss."], 4, 5)
+    ' a few shells in one tile
+    TK.START(1, 1)
+    TK.LETTERS(2, 3, [".Mn.", "Mnmn", ".ml."], inks)
+    TK.LETTERS(10, 8, [".ff", "fec", ".d."], inks)
+    TK.LETTERS(5, 12, ["xw"], inks)
+    TK.LETTERS(12, 2, ["sus"], inks)
+    TK.STAMP("Broken shells", ".")
+    TK.START(1, 1)
+    TK.LETTERS(3, 4, ["xw", ".x"], inks)
+    TK.LETTERS(9, 10, [".e", "eb"], inks)
+    TK.LETTERS(12, 4, ["b"], inks)
+    TK.STAMP("Shell crumbs", ".")
+    ' weed that stands up a little
+    TK.START(1, 1)
+    TK.LETTERS(3, 3, ["..j...i..", ".ji...ji.", ".ih..jih.", "..hi.ih..", "..ihihg..", "...hhg...", "..ghhhg.."], inks)
+    TK.SHADOW(8, 11, 5, 1.6)
+    TK.STAMP("Tuft of weed", ".")
+    TK.START(2, 1)
+    TK.LETTERS(2, 3, ["....jj..........j...", "..jjiijj.....jjji...", ".ihh..hijj..jihh....", "gg......hiijih......", ".........ghhg...jj..", "..........gg.hijih..", "............gghh...."], inks)
+    TK.STAMP("Ribbon weed", "..")
+    TK.START(2, 1)
+    TK.LETTERS(1, 5, ["..ff......................", ".fdeeffffeeffff...fff.....", "edddddeedddddddeeeeddff...", ".bcccccccccbbccccccccccb..", "...aaabbb....aaaabbb.aa...", "......cb.................."], inks)
+    TK.SHADOW(15, 11, 13, 2)
+    TK.STAMP("Driftwood", "xx")
+    ' an anchor half in the sand
+    TK.START(2, 2)
+    TK.OVAL(16, 5, 3.4, 3.4, stone[2])
+    TK.OVAL(16, 5, 1.6, 1.6, 0)
+    TK.BEAM(15, 8, 15, 26, 3, stone, 2)
+    TK.BEAM(9, 11, 22, 11, 2, stone, 2)
+    TK.STROKE(5, 19, 8, 25, stone[3])
+    TK.STROKE(6, 19, 9, 25, stone[2])
+    TK.STROKE(8, 25, 16, 28, stone[2])
+    TK.STROKE(16, 28, 24, 25, stone[1])
+    TK.STROKE(24, 25, 27, 18, stone[2])
+    TK.STROKE(25, 25, 28, 18, stone[1])
+    TK.LETTERS(2, 17, ["..r", ".rr", "rr.", ".r."], inks)
+    TK.LETTERS(26, 16, ["r..", "rr.", ".rq", ".q."], inks)
+    TK.LETTERS(13, 24, ["dedded", "cdddcc"], inks)
+    TK.LETTERS(12, 14, ["ih", ".hi", "..g"], inks)
+    TK.OUTLINE(1)
+    TK.SHADOW(17, 29, 12, 2)
+    TK.STAMP("Old anchor", "xxxx")
+    ' a find that shines
+    DIM turns AS ARRAY = []
+    DIM k AS INTEGER
+    FOR k = 0 TO 3
+        TK.START(1, 1)
+        TK.LETTERS(3, 5, ["..sttts...", ".stVVvts..", "stVxVvvts.", "stvVvvuts.", ".stuuuts..", "..sssss..."], inks)
+        TK.LETTERS(3 + [0, 1, 1, 0][k], 3 + [0, 0, 0, 0][k], [["...", ".x."], [".x.", "xxx", ".x."], ["..x..", "..x..", "xxxxx", "..x..", "..x.."], [".x.", "xxx", ".x."]][k], inks)
+        TK.SHADOW(8, 11, 6, 2)
+        PUSH(turns, TK.TAKEN())
+    NEXT k
+    TK.GIVE(turns[0])
+    TK.STAMP("Sea glass", ".", DROP(1, turns), 4)
+ENDSUB
+
+' The ribs and planks of a ship that went down long ago. The mast and the bow
+' stand higher than the water.
+SUB Wreck()
+    DIM k AS INTEGER
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    TK.START(9, 7)
+    ' the hollow of the hull
+    FOR x = 14 TO 132
+        DIM u AS DOUBLE = (x - 14) / 118
+        DIM rim AS DOUBLE = 74 - 8 * SIN(u * 3.14159) - 26 * u ^ 4
+        DIM keel AS DOUBLE = 104 - 6 * (1 - u) ^ 3 - 26 * u ^ 3
+        FOR y = rim TO keel
+            DIM row_no AS INTEGER = INT((y - rim) / 6)
+            DIM f AS INTEGER = INT(y - rim) MOD 6
+            DIM t AS INTEGER = IIF(f = 0, 4, IIF(f = 5, 0, 3 - IIF(TK.GRAIN(INT(x / 14), row_no, 151) > 0.6, 1, 0)))
+            IF (x + row_no * 9) MOD 34 = 0 THEN t = 1
+            DIM c AS INTEGER = drift[t]
+            IF y > keel - 9 ANDALSO TK.GRAIN(INT(x / 2), INT(y / 2), 152) > 0.4 THEN c = kelp[CLAMP(t, 1, 3)]
+            TK.DOT(x, y, c)
+        NEXT y
+        ' the inside behind the near side
+        DIM back AS DOUBLE = rim - 13 * SIN(MIN([1, u * 1.06]) * 3.14159) - 1
+        FOR y = back TO rim - 1
+            TK.DOT(x, y, IIF(y < back + 2, drift[3], night[IIF(y < back + 5, 2, 1)]))
+        NEXT y
+    NEXT x
+    ' ribs that have lost their planks at the stern
+    FOR k = 0 TO 4
+        DIM rx AS INTEGER = 16 + k * 11
+        TK.BEAM(rx, 88, rx - 4 + k, 58 + k, 4, drift, 3)
+        TK.BEAM(rx - 4 + k, 58 + k, rx + 1 + k, 54 + k, 3, drift, 3)
+    NEXT k
+    ' holes with the dark in them
+    TK.OVAL(54, 88, 9, 6, night[0])
+    TK.OVAL(55, 87, 7.4, 4.6, night[1])
+    TK.LETTERS(44, 82, ["dd.", ".dd", "..d"], inks)
+    TK.OVAL(92, 84, 3.4, 3.4, night[0])
+    TK.OVAL(108, 80, 3.4, 3.4, night[0])
+    ' bow with its spar
+    TK.BEAM(126, 60, 134, 40, 5, drift, 3)
+    TK.BEAM(130, 44, 143, 30, 3, drift, 3)
+    TK.LETTERS(124, 56, [".nn.", "nMMn", "nmmn", ".ll."], inks)
+    ' the mast leans, with a rag of sail
+    TK.BEAM(78, 66, 66, 4, 5, drift, 3)
+    TK.BEAM(50, 20, 90, 13, 3, drift, 2)
+    TK.SHAPE([[54, 21], [84, 16], [86, 30], [80, 27], [78, 40], [71, 31], [66, 44], [62, 33], [55, 37]], snow[2])
+    TK.SHAPE([[58, 22], [70, 20], [69, 32], [62, 30]], snow[4])
+    TK.STROKE(74, 19, 76, 32, snow[1])
+    TK.STROKE(66, 21, 65, 36, snow[1])
+    TK.STROKE(89, 14, 126, 58, drift[1])
+    TK.OUTLINE(0)
+    TK.LETTERS(30, 96, ["..j.i.", ".jihi.", "ihghig"], inks)
+    TK.LETTERS(112, 90, [".j..j", "ji.ih", ".hihg"], inks)
+    TK.SHADOW(74, 104, 62, 6)
+    TK.STAMP("Wreck", ".xxxxxxx. .xxxxxxx.")
+ENDSUB
+
+EXPORT SUB THINGS()
+    Pier("Pier", 12)
+    QuaySteps
+    QuayThings
+    FloorThings
+    Wreck
+ENDSUB

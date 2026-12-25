@@ -1,0 +1,366 @@
+' Draws the Giant Crab, the last crew of Tentacle Toni, in four parts that the
+' game moves on their own: body claw_l claw_r eyes.
+'   jdBasic tools/bunnies/gen_sprites_bay_crab.jdb look <part> <clips or all> [zoom] [per row] [picture]
+'   jdBasic tools/bunnies/gen_sprites_bay_crab.jdb make <part> [folder]
+' Run from the root of the worktree. bigcrab_parts.json holds the place of each
+' part. The claws bring the legs of their side; arms and legs go on behind the
+' shell, and the stalks of the eyes go on before it, so parts that are out of
+' step leave no gap.
+OPTION "EXPLICIT"
+IMPORT SPRITE_KIT
+IMPORT SPR
+
+CONST BODY = 0
+CONST CLOTHES = 1
+CONST FACE = 2
+CONST GEAR = 3
+CONST CENTRE = 31.5
+CONST GROUND = 59
+CONST SKIN = "red"
+
+DIM shared_clips AS ARRAY = ["idle", "attack", "special", "hurt", "down"]
+DIM claw_clips AS ARRAY = ["hold", "open"]
+DIM counts AS MAP = {"idle": 4, "attack": 5, "special": 6, "hurt": 2, "down": 4, "hold": 4, "open": 3}
+DIM speeds AS MAP = {"idle": 4, "attack": 9, "special": 9, "hurt": 8, "down": 6, "hold": 4, "open": 8}
+' How many steps each picture stays, the same for all parts and the rider.
+DIM holds AS MAP = {"idle": [4, 2, 4, 1], "attack": [1, 1, 1, 1, 1], "special": [1, 1, 1, 1, 1, 1], "hurt": [1, 2], "down": [1, 1, 1, 2], "hold": [2, 1, 2, 1], "open": [1, 2, 1]}
+
+' How far the shell sinks in each picture; legs and stalks follow it.
+DIM sinks AS MAP = {"idle": [0, 1, 1, 0], "attack": [2, -2, 1, 2, 0], "special": [3, 5, -2, 4, 2, 0], "hurt": [2, 1], "down": [3, 7, 10, 10], "hold": [0, 1, 1, 0], "open": [1, 2, 0]}
+
+' ---- the shell ----
+
+SUB Barnacle(x, y, r)
+    SPR.ADD(CLOTHES, SPR.RO([[x - r * 0.6, y - r], [x + r * 0.6, y - r], [x + r * 1.2, y + r], [x - r * 1.2, y + r]]), "ash", 4, 1)
+    SPR.FLAT(CLOTHES, SPR.OV(x, y - r * 0.8, MAX([r * 0.5, 1]), 1), "night", 2)
+ENDSUB
+
+SUB Shell(clip$, f)
+    DIM k AS INTEGER
+    DIM j AS INTEGER
+    DIM d AS DOUBLE = sinks{clip$}[f]
+    DIM jaw AS DOUBLE = 0
+    DIM swing AS DOUBLE = 0
+    IF clip$ = "idle" THEN swing = [0, 0, 1, 1][f]
+    IF clip$ = "attack" THEN jaw = [0, 1, 5, 3, 0][f]
+    IF clip$ = "attack" THEN swing = [-1, -2, 3, 2, -1][f]
+    IF clip$ = "special" THEN jaw = [0, 0, 2, 6, 5, 1][f]
+    IF clip$ = "special" THEN swing = [0, 1, -3, 3, -2, 0][f]
+    IF clip$ = "hurt" THEN jaw = [4, 2][f]
+    IF clip$ = "hurt" THEN swing = [-4, -2][f]
+    IF clip$ = "down" THEN jaw = [4, 1, 2, 2][f]
+    ' the front below the shell, with the mouth
+    DIM front AS ARRAY = SPR.RO([[CENTRE - 20, 28 + d], [CENTRE + 20, 28 + d], [CENTRE + 22, 38 + d], [CENTRE + 13, 47 + d * 0.9], [CENTRE - 13, 47 + d * 0.9], [CENTRE - 22, 38 + d]])
+    SPR.ADD(BODY, front, "coral", 4, 3)
+    SPR.OVER(BODY, SPR.BX(0, 0, 63, 34 + d), "coral", 3)
+    DIM mx AS DOUBLE = CENTRE + 3
+    DIM my AS DOUBLE = 39 + d
+    ' plates at the sides of the belly
+    FOR j = -1 TO 1 STEP 2
+        SPR.OVER(BODY, SPR.LI([[CENTRE + j * 15, 35 + d, 0.8], [CENTRE + j * 14, 41 + d, 0.8], [CENTRE + j * 9, 46 + d, 0.8]]), "coral", 2)
+    NEXT j
+    IF jaw > 0 THEN
+        SPR.ADD(FACE, SPR.OV(mx, my + jaw * 0.3, 6.4, 1.6 + jaw * 0.7), SKIN, 1, 0)
+        SPR.OVER(FACE, SPR.OV(mx, my + jaw * 0.3, 6.4, 1.6 + jaw * 0.7), SKIN, 0)
+        IF jaw > 2 THEN SPR.OVER(FACE, SPR.OV(mx, my + jaw * 0.9, 3.8, 1.8), "pink", 2)
+        SPR.ART(FACE, mx - 4, my - jaw * 0.4 - 1, ["ww..www", ".w...w."])
+        IF clip$ = "down" ANDALSO f >= 1 THEN SPR.ADD(FACE, SPR.LI([[mx + 3, my + 1, 1.8], [mx + 5, my + 6, 2.2]]), "pink", 3, 1)
+    ELSE
+        ' it sulks
+        SPR.ART(FACE, mx - 4, my, ["..00000..", ".000.000.", "00.....00"], SKIN)
+        SPR.ART(FACE, mx - 2, my + 2, ["w...w"])
+    ENDIF
+    ' two small feelers that never stop
+    FOR j = -1 TO 1 STEP 2
+        SPR.ADD(BODY, SPR.LI([[mx + j * 8, my - 2, 2.2], [mx + j * (10 + swing * 0.2), my + 4, 2], [mx + j * (6 - jaw * 0.3), my + 7 + ((f + (j + 1) / 2) MOD 2), 1.4]]), SKIN, 3, 1)
+    NEXT j
+    ' the shell, broad, with points along its edge
+    DIM parts AS ARRAY = [SPR.RO([[CENTRE - 11, 6 + d], [CENTRE, 4.4 + d], [CENTRE + 11, 6 + d], [CENTRE + 23, 12 + d], [CENTRE + 29.4, 22 + d], [CENTRE + 25, 31 + d], [CENTRE + 13, 34.4 + d], [CENTRE, 35.4 + d], [CENTRE - 13, 34.4 + d], [CENTRE - 25, 31 + d], [CENTRE - 29.4, 22 + d], [CENTRE - 23, 12 + d]])]
+    FOR j = -1 TO 1 STEP 2
+        PUSH(parts, SPR.SH([[CENTRE + j * 17, 10 + d], [CENTRE + j * 24, 5.6 + d], [CENTRE + j * 24, 15 + d]]))
+        PUSH(parts, SPR.SH([[CENTRE + j * 23, 13 + d], [CENTRE + j * 30, 11.6 + d], [CENTRE + j * 28, 22 + d]]))
+    NEXT j
+    DIM shell_m AS ARRAY = SPR.ANYOF(parts)
+    SPR.ADD(BODY, shell_m, SKIN, 3, 4)
+    ' a lighter crown, dark dents, a rim
+    SPR.OVER(BODY, SPR.OV(CENTRE - 4, 13 + d, 17, 6.4) * (1 - SPR.OV(CENTRE - 1, 16.4 + d, 18, 7)), SKIN, 4)
+    DIM q AS ARRAY
+    FOR EACH q IN [[-12, 23, 2.6, 1.8], [-5, 19, 1.8, 1.4], [3, 24, 3, 1.8], [12, 21, 2.2, 1.6], [-20, 25, 1.8, 1.6], [17, 26, 1.6, 1.4]]
+        SPR.OVER(BODY, SPR.OV(CENTRE + q[0], q[1] + d, q[2], q[3]), SKIN, 2)
+        SPR.OVER(BODY, SPR.OV(CENTRE + q[0] + 0.6, q[1] + d + 1, q[2] - 0.8, q[3] - 0.8), SKIN, 4)
+    NEXT q
+    FOR k = -5 TO 5
+        SPR.OVER(BODY, SPR.OV(CENTRE + k * 4.8, 32.4 + d - k * k * 0.14, 1.4, 1.2), SKIN, 5)
+    NEXT k
+    ' what has settled on it in all the years: barnacles, weed, a patched crack
+    Barnacle(CENTRE - 22, 15 + d, 2.4)
+    Barnacle(CENTRE - 17.6, 12.4 + d, 1.8)
+    Barnacle(CENTRE + 24, 27 + d, 1.8)
+    FOR k = 0 TO 2
+        SPR.ADD(CLOTHES, SPR.LI([[CENTRE + 19 + k * 2.6, 12 + d + k * 1.4, 1.3], [CENTRE + 21 + k * 3 + swing * 0.4, 17 + d + k, 1.4], [CENTRE + 19 + k * 3 + swing * 0.8, 21 + d + k * 1.4, 1]]), "kelp", 3 + (k MOD 2), 1)
+    NEXT k
+    SPR.ADD(CLOTHES, SPR.SH([[CENTRE + 5, 9 + d], [CENTRE + 15, 11 + d], [CENTRE + 14.4, 15.6 + d], [CENTRE + 4.4, 13.6 + d]]), "drift", 3, 1)
+    SPR.DOT(CLOTHES, CENTRE + 6.5, 11 + d, "stone", 1)
+    SPR.DOT(CLOTHES, CENTRE + 12.5, 13 + d, "stone", 1)
+    ' a rope round the shell: Toni ties up what he does not want to lose
+    DIM rope AS ARRAY = SPR.LI([[CENTRE - 30, 24 + d, 1.7], [CENTRE - 14, 31.4 + d, 1.7], [CENTRE + 14, 31.4 + d, 1.7], [CENTRE + 30, 24 + d, 1.7]]) * SPRITE_KIT.CORE(shell_m)
+    SPR.ADD(GEAR, rope, "drift", 4, 0)
+    SPR.OVER(GEAR, (((IOTA(4096, 0) MOD 64) + INT(IOTA(4096, 0) / 64)) MOD 4 = 0) * 1, "drift", 2)
+    ' and an anchor on it
+    DIM ax AS DOUBLE = CENTRE - 14 + swing * 0.5
+    SPR.ART(GEAR, ax - 4, 29 + d, ["...000...", "..04440..", "..04.40..", ".0044400.", ".0444430.", "...040...", "...040...", "00.040.00", "040.40040", "044444430", ".0044300.", "...000..."], "stone")
+    IF clip$ = "special" ANDALSO f >= 3 ORELSE (clip$ = "down" ANDALSO f = 3) THEN
+        ' foam before the mouth
+        FOR EACH q IN [[-6, 3, 2], [7, 2, 2.4], [0, 6, 1.6], [11, 6, 1.4], [-10, 6, 1.4]]
+            DIM blob AS ARRAY = SPR.OV(mx + q[0], my + q[1] + (f - 3) * 1.4, q[2], q[2])
+            SPR.FLAT(GEAR, blob, "water", 4)
+            SPR.FLAT(GEAR, SPR.MOVED(blob, 0, 0) * SPR.OV(mx + q[0] - 0.6, my + q[1] - 0.6 + (f - 3) * 1.4, q[2] * 0.7, q[2] * 0.7), "snow", 5)
+        NEXT q
+    ENDIF
+ENDSUB
+
+' ---- a claw and the legs of its side, drawn as on the right ----
+
+' u goes along the claw, v across it, both seen from the palm at x, y that
+' points to angle a.
+FUNC Along(x, y, a, u, v) AS ARRAY
+    RETURN [x + COS(a) * u - SIN(a) * v, y + SIN(a) * u + COS(a) * v]
+ENDFUNC
+FUNC Horn(x, y, a, points AS ARRAY, n) AS ARRAY
+    RETURN SPR.LI(SELECT(LAMBDA USE(x, y, a, n) q -> FLATTEN([Along(x, y, a, q[0] * n, q[1] * n), [q[2] * n]]), points))
+ENDFUNC
+
+' The claw: palm at x, y, pointing to deg degrees, 0 to the right and -90 up;
+' gap is how far it is open, n its size.
+SUB Pincer(x, y, deg, gap, n)
+    DIM a AS DOUBLE = deg * 0.0174533
+    DIM k AS INTEGER
+    DIM q AS ARRAY
+    ' the finger that moves lies behind
+    DIM thumb AS ARRAY = Horn(x, y, a, [[4, 5, 6], [14, 12 + gap * 7, 6], [24, 4 + gap * 11, 1.6]], n)
+    SPR.ADD(BODY, thumb, SKIN, 2, 2)
+    FOR k = 0 TO 1
+        q = Along(x, y, a, (14 + k * 4) * n, (3.4 + gap * 6.4 + k * 0.4) * n)
+        SPR.ADD(BODY, SPR.OV(q[0], q[1], 1.9, 1.9), "cream", 4, 0)
+    NEXT k
+    DIM palm AS ARRAY = SPR.ANYOF([Horn(x, y, a, [[-4, 0, 9.4], [3, -1, 11.4]], n), Horn(x, y, a, [[4, -4, 8], [17, -14 - gap * 3, 7], [28, 0 - gap * 6, 1.8]], n)])
+    FOR k = 0 TO 2
+        q = Along(x, y, a, (12 + k * 4.4) * n, (-3 - gap * 3.4 + k * 0.4) * n)
+        SPR.ADD(BODY, SPR.OV(q[0], q[1], 2.1, 2.1), "cream", 4, 0)
+    NEXT k
+    SPR.ADD(BODY, palm, SKIN, 3, 4)
+    FOR EACH q IN [[-3, -4, 2], [3, -6, 1.5], [0, 3, 2.2], [7, -9, 1.3]]
+        DIM at AS ARRAY = Along(x, y, a, q[0] * n, q[1] * n)
+        SPR.OVER(BODY, SPR.OV(at[0], at[1], q[2], q[2]), SKIN, 4)
+    NEXT q
+    ' the point of the great finger is worn pale
+    q = Along(x, y, a, 25 * n, (-2 - gap * 5) * n)
+    SPR.OVER(BODY, SPR.OV(q[0], q[1], 4, 4), "coral", 4)
+ENDSUB
+
+' Three legs; lift raises the first or the last of them, wide spreads them.
+SUB SideLegs(d, lift AS ARRAY, wide)
+    DIM k AS INTEGER
+    FOR k = 0 TO 2
+        DIM fx AS DOUBLE = [42, 29, 16][k] + wide * [1, 0.8, 0.5][k]
+        DIM kx AS DOUBLE = [32, 22, 13][k] + wide * 0.6
+        DIM ky AS DOUBLE = [36, 39, 42][k] + d * 0.9
+        DIM fy AS DOUBLE = GROUND - 0.6 - lift[k]
+        SPR.ADD(BODY, SPR.LI([[8, 38 + d * 0.8 + k * 1.6, 4], [kx, ky, 4]]) * SPR.BX(0, 0, 63, GROUND), SKIN, 2 - IIF(k = 2, 1, 0), 2)
+        SPR.ADD(BODY, SPR.LI([[kx, ky, 4], [fx + 1, (ky + fy) / 2 - 1, 3.2], [fx, fy, 1.5]]) * SPR.BX(0, 0, 63, GROUND), SKIN, 3 - IIF(k = 2, 1, 0), 2)
+        SPR.OVER(BODY, SPR.BX(0, fy - 3, 63, 63), SKIN, 1)
+    NEXT k
+ENDSUB
+
+' Palm x and y, angle, gap for each picture; the right claw is the great one.
+DIM blows AS MAP = { _
+    "idle_r": [[36, 32, -58, 0.5], [36, 33, -56, 0.4], [36.4, 33.4, -54, 0.2], [36, 32.4, -57, 0.35]], _
+    "idle_l": [[33, 36, -48, 0.3], [33, 37, -46, 0.4], [33, 37, -44, 0.55], [33, 36.4, -47, 0.4]], _
+    "attack_r": [[28, 30, -84, 0.5], [24, 31, -100, 1], [29, 33, 6, 0.9], [30, 34, 8, 0], [34, 33, -40, 0.3]], _
+    "attack_l": [[34, 34, -58, 0.2], [34, 33, -62, 0.1], [30, 37, -30, 0.5], [31, 37, -36, 0.4], [33, 36, -46, 0.3]], _
+    "special_r": [[34, 37, -30, 0.1], [34, 40, -20, 0], [30, 31, -80, 1], [31, 38, 20, 0.2], [30.6, 39, 6, 0.4], [36, 33, -50, 0.5]], _
+    "special_l": [[34, 38, -30, 0.1], [34, 40, -20, 0], [31, 29, -78, 1], [34, 40, 20, 0.2], [34, 39, 6, 0.4], [33, 36, -46, 0.3]], _
+    "hurt_r": [[31, 31, -72, 1.1], [34, 31, -64, 0.8]], _
+    "hurt_l": [[31, 31, -70, 1], [33, 34, -58, 0.7]], _
+    "down_r": [[33, 33, -40, 0.9], [31, 40, -10, 0.6], [30.6, 43, 0, 0.3], [30.6, 44, 0, 0.2]], _
+    "down_l": [[34, 35, -36, 0.8], [34, 42, -8, 0.6], [33, 44, 0, 0.4], [33, 45, 0, 0.3]], _
+    "hold_r": [[23, 28, -4, 0.72], [23, 27, -6, 0.62], [23, 26.4, -8, 0.72], [23, 27, -6, 0.66]], _
+    "hold_l": [[23, 30, -4, 0.72], [23, 29, -6, 0.62], [23, 28.4, -8, 0.72], [23, 29, -6, 0.66]], _
+    "open_r": [[23, 27, -10, 1.1], [24, 25, -26, 1.4], [32, 30, -48, 0.8]], _
+    "open_l": [[23, 29, -10, 1.1], [24, 27, -26, 1.4], [31, 33, -44, 0.7]]}
+
+SUB Claw(clip$, f, on_right AS BOOLEAN)
+    DIM q AS ARRAY = blows{clip$ + IIF(on_right, "_r", "_l")}[f]
+    DIM d AS DOUBLE = sinks{clip$}[f]
+    DIM lift AS ARRAY = [0, 0, 0]
+    DIM wide AS DOUBLE = 0
+    IF clip$ = "idle" ANDALSO f = 1 THEN lift = IIF(on_right, [1.6, 0, 0], [0, 0, 0])
+    IF clip$ = "idle" ANDALSO f = 3 THEN lift = IIF(on_right, [0, 0, 0], [0, 1.6, 0])
+    IF clip$ = "attack" THEN wide = [-1, -2.2, 4, 3, 0][f]
+    IF clip$ = "attack" ANDALSO f = 1 THEN lift = [5, 2, 0]
+    IF clip$ = "special" THEN wide = [2, 4, -2, 6, 3, 0][f]
+    IF clip$ = "special" ANDALSO f = 2 THEN lift = [6, 5, 0]
+    IF clip$ = "hurt" THEN lift = IIF(on_right, [[6, 2, 0], [2, 0, 0]][f], [0, 0, 0])
+    IF clip$ = "down" THEN wide = [3, 8, 13, 13][f]
+    SideLegs(d, lift, wide)
+    ' the arm
+    DIM n AS DOUBLE = IIF(on_right, 1, 0.86)
+    DIM a AS DOUBLE = q[2] * 0.0174533
+    DIM back AS ARRAY = Along(q[0], q[1], a, -8 * n, 0)
+    SPR.ADD(BODY, SPR.LI([[7, 32 + d * 0.8, 5], [14, 42 + d * 0.4, 5], [back[0], back[1], 5]]), SKIN, 2, 2)
+    Pincer(q[0], q[1], q[2], q[3], n)
+    IF NOT on_right THEN
+        ' a rag round the small claw, somebody has nursed it
+        DIM at AS ARRAY = Along(q[0], q[1], a, -5, -6.4)
+        DIM to_at AS ARRAY = Along(q[0], q[1], a, -5, 6.4)
+        SPR.ADD(CLOTHES, SPR.LI([[at[0], at[1], 2.4], [to_at[0], to_at[1], 2.4]]), "snow", 4, 1)
+        SPR.OVER(CLOTHES, (((IOTA(4096, 0) MOD 64) - INT(IOTA(4096, 0) / 64) + 64) MOD 5 = 0) * 1, "snow", 2)
+    ENDIF
+    ' sand and splinters where a blow lands
+    IF clip$ = "attack" ANDALSO f = 3 ANDALSO on_right THEN SPR.ART(GEAR, 52, 45, ["4..4.", ".5...", "...54", "4.5.."], "sand")
+    IF clip$ = "special" ANDALSO (f = 3 ORELSE f = 4) THEN SPR.ART(GEAR, 48, 50 - (f - 3) * 4, ["..4....5.", "5...5....", "...4..4.5", ".5...5..."], "sand")
+ENDSUB
+
+' ---- eyes on their stalks ----
+
+' tilt lowers the lid towards the middle, lid 0 is open and 1 shut.
+SUB Ball(x, y, j, r, lid, tilt, look AS ARRAY, state$)
+    DIM ball AS ARRAY = SPR.OV(x, y, r, r)
+    SPR.ADD(FACE, ball, "snow", 5, 2, 0)
+    SPR.FLAT(FACE, ball - SPRITE_KIT.CORE(ball), SKIN, 0)
+    DIM inside AS ARRAY = SPRITE_KIT.CORE(ball)
+    IF state$ = "squeeze" THEN
+        SPR.FLAT(FACE, inside, SKIN, 3)
+        SPR.FLAT(FACE, SPR.ANYOF([SPR.LI([[x + j * 4, y - 3.4, 1.1], [x - j * 3, y, 1.1]]), SPR.LI([[x + j * 4, y + 3.4, 1.1], [x - j * 3, y, 1.1]])]), "night", 0)
+        EXITSUB
+    ENDIF
+    IF state$ = "dizzy" THEN
+        SPR.FLAT(FACE, SPR.ANYOF([SPR.LI([[x - 3, y - 3, 1], [x + 3, y + 3, 1]]), SPR.LI([[x + 3, y - 3, 1], [x - 3, y + 3, 1]])]), "night", 0)
+        EXITSUB
+    ENDIF
+    SPR.FLAT(FACE, SPR.OV(x + look[0], y + look[1], 3.9, 4.2) * inside, "sea", 2)
+    SPR.FLAT(FACE, SPR.OV(x + look[0], y + look[1], 2.7, 3) * inside, "night", 0)
+    SPR.FLAT(FACE, SPR.OV(x + look[0] - 1.4, y + look[1] - 1.6, 1.1, 1.1) * inside, "snow", 5)
+    IF lid > 0 THEN
+        DIM slope AS DOUBLE = -j * tilt
+        DIM flap AS ARRAY = ball * SPRITE_KIT.ABOVE(y - r + 2 * r * lid - slope * x, slope)
+        SPR.FLAT(FACE, flap, SKIN, 3)
+        SPR.FLAT(FACE, flap * SPR.LIT(ball, 2), SKIN, 4)
+        SPR.FLAT(FACE, flap * (1 - SPR.MOVED(flap, 0, -1)), SKIN, 0)
+        SPR.FLAT(FACE, flap * (ball - inside), SKIN, 0)
+    ENDIF
+ENDSUB
+
+SUB Eyes(clip$, f)
+    DIM j AS INTEGER
+    DIM d AS DOUBLE = sinks{clip$}[f]
+    DIM lids AS ARRAY = [0.32, 0.32]
+    DIM tilt AS DOUBLE = 0.3
+    DIM look AS ARRAY = [1.6, 0.8]
+    DIM state$ AS STRING = "open"
+    DIM rise AS ARRAY = [0, 0]
+    DIM lean AS DOUBLE = 0
+    DIM q AS DOUBLE
+    SWITCH clip$
+        CASE "idle"
+            ' the eyes do not always agree
+            lids = [[0.32, 0.32], [0.32, 0.4], [0.4, 0.34], [0.95, 0.32]][f]
+            rise = [[0, 0], [-1, 1], [0, 1.6], [1, 0]][f]
+            look = [[1.6, 0.8], [1.6, 0.8], [2.4, 1.4], [1.6, 0.8]][f]
+        CASE "attack"
+            tilt = 0.5
+            lids = [[0.4, 0.4], [0.3, 0.3], [0.26, 0.26], [0.3, 0.3], [0.32, 0.32]][f]
+            lean = [-2, -4, 4, 3, 0][f]
+            look = [2.6, 1.2]
+            rise = [[0, 0], [1, 1], [-1, -1], [0, 0], [0, 0]][f]
+        CASE "special"
+            lids = [[0.5, 0.5], [0.6, 0.6], [0, 0], [0.24, 0.24], [0.28, 0.28], [0.32, 0.32]][f]
+            tilt = [0.3, 0.3, 0, 0.6, 0.5, 0.3][f]
+            rise = [[-2, -2], [-4, -4], [4, 4], [-2, -2], [0, 0], [0, 0]][f]
+            look = [[1, 2], [0, 3], [0, -1.4], [2.4, 1.6], [2, 1], [1.6, 0.8]][f]
+        CASE "hurt"
+            state$ = "squeeze"
+            lean = [-5, -2][f]
+            rise = [[2, -2], [0, 0]][f]
+        CASE "down"
+            state$ = ["squeeze", "dizzy", "dizzy", "dizzy"][f]
+            rise = [[0, 0], [-4, -8], [-10, -12], [-10, -13]][f]
+            lean = [-2, 1, 2, 2][f]
+    ENDSWITCH
+    ' the right eye lies nearer to who is looked at
+    FOR j = -1 TO 1 STEP 2
+        DIM up AS DOUBLE = rise[IIF(j < 0, 0, 1)]
+        DIM spread AS DOUBLE = IIF(clip$ = "down" ANDALSO f > 0, 4, 0)
+        DIM ex AS DOUBLE = CLAMP(CENTRE + j * (21 + spread) + lean, 9, 54)
+        DIM ey AS DOUBLE = 19 + d - up
+        SPR.ADD(BODY, SPR.LI([[CENTRE + j * 15, 47 + d, 3.6], [CENTRE + j * (15 + spread), 36 + d, 3], [ex, ey + 4, 3]]), SKIN, 3, 2)
+        SPR.OVER(BODY, SPR.OV(CENTRE + j * 15, 46 + d, 6, 2.2), SKIN, 2)
+        FOR EACH q IN [0.3, 0.55]
+            SPR.OVER(BODY, SPR.OV(CENTRE + j * (15.5 + q * 4), 44 + d - q * 18, 4, 0.9), SKIN, 2)
+        NEXT q
+        Ball(ex, ey, j, IIF(j > 0, 7.8, 7.2), lids[IIF(j < 0, 0, 1)], tilt, look, state$)
+    NEXT j
+    IF clip$ = "down" ANDALSO f >= 2 THEN SPR.ART(GEAR, 20 + (f - 2) * 18, 6 + d, ["..5..", ".555.", "55555", ".5.5."], "snow")
+ENDSUB
+
+' ---- frames and files ----
+
+FUNC ClipsOf(part$) AS ARRAY
+    RETURN IIF(LEFT$(part$, 4) = "claw", FLATTEN([shared_clips, claw_clips]), shared_clips)
+ENDFUNC
+
+FUNC Frames(part$, clip$) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM f AS INTEGER
+    FOR f = 0 TO counts{clip$} - 1
+        SWITCH part$
+            CASE "body"
+                Shell(clip$, f)
+            CASE "claw_r"
+                Claw(clip$, f, TRUE)
+            CASE "claw_l"
+                SPRITE_KIT.MIRROR(TRUE)
+                Claw(clip$, f, FALSE)
+                SPRITE_KIT.MIRROR(FALSE)
+            CASE "eyes"
+                Eyes(clip$, f)
+        ENDSWITCH
+        PUSH(out, SPR.TAKEN())
+    NEXT f
+    RETURN out
+ENDFUNC
+
+SUB Make(part$, folder$)
+    DIM pictures AS ARRAY = []
+    DIM clips AS ARRAY = []
+    DIM clip$ AS STRING
+    DIM one AS ARRAY
+    FOR EACH clip$ IN ClipsOf(part$)
+        FOR EACH one IN Frames(part$, clip$)
+            PUSH(pictures, one)
+        NEXT one
+        DIM c AS MAP = SPR.CLIP(clip$, counts{clip$}, speeds{clip$}, clip$ = "idle" ORELSE clip$ = "hold")
+        c{"times"} = holds{clip$}
+        PUSH(clips, c)
+    NEXT clip$
+    SPR.SAVE(folder$ + "/foe_bigcrab_" + part$ + ".png", 64, ["body", "clothes", "face", "tool"], pictures, clips)
+ENDSUB
+
+SPR.OPEN(64, 64)
+SPR.FRESH()
+DIM part$ AS STRING = SPR.WORD$(2, "body")
+IF SPR.WORD$(1, "") = "look" THEN
+    DIM clip$ AS STRING
+    DIM shown AS ARRAY = []
+    DIM one AS ARRAY
+    FOR EACH clip$ IN IIF(SPR.WORD$(3, "all") = "all", ClipsOf(part$), SPLIT(SPR.WORD$(3, ""), ","))
+        FOR EACH one IN Frames(part$, clip$)
+            PUSH(shown, one)
+        NEXT one
+    NEXT clip$
+    SPR.LOOK(SPR.WORD$(6, "tmp/bunnies/look_crab.png"), shown, 64, 64, VAL(SPR.WORD$(4, "3")), VAL(SPR.WORD$(5, "7")), "sand", 3)
+ELSEIF SPR.WORD$(1, "") = "make" THEN
+    Make(part$, SPR.WORD$(3, "wasm/programs/bunnies"))
+ELSE
+    PRINT "look <part> <clips or all> [zoom] [per row] [picture]  or  make <part> [folder]"
+ENDIF

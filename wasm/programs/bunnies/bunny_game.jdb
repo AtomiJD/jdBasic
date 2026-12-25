@@ -47,8 +47,10 @@ EXPORT SUB PREPARE(program_folder$, own_folder$, title$)
     BUNNY_PLAY.SETHOOK("chapter", HOOKCHAPTER@)
 ENDSUB
 
+' Where a file of the sound lies. It does not wait for a pack that is on its
+' way: what is not there yet stays silent and is asked for again.
 EXPORT FUNC FINDER(name$)
-    RETURN BUNNY_CORE.FIND$(name$)
+    RETURN BUNNY_CORE.PLACEOF$(name$)
 ENDFUNC
 
 ' ---- what the steps of a scene start ----
@@ -64,11 +66,55 @@ EXPORT SUB HOOKSHOP(words)
     BUNNY_MENU.OPENSHOP(words[0])
 ENDSUB
 
+' "pot" is the kitchen; "pot forge" the same two-in, one-out at the anvil.
 EXPORT SUB HOOKPOT(words)
+    BUNNY_MENU.POT_TITLE$ = "cook.title"
+    IF LEN(words) > 0 THEN BUNNY_MENU.POT_TITLE$ = "cook.title." + words[0]
     BUNNY_MENU.OPENPOT()
 ENDSUB
 
+' The pack of the chapter a map belongs to, "" when it came with the game.
+FUNC PackOf$(map$)
+    DIM ch = NONE
+    FOR EACH ch IN MAP.VALUES(G{"chapters"})
+        IF FIND_IN_ARRAY(ch{"maps"} ?? [], map$) >= 0 THEN RETURN ch{"pack"} ?? ""
+    NEXT ch
+    RETURN ""
+ENDFUNC
+
+' The first pack that is still on its way and is needed now: that of the map,
+' or that of a chapter the story has reached, whose figures walk on every map.
+FUNC PackMissing$(map$)
+    DIM ch = NONE
+    IF NOT BUNNY_CORE.PACKTHERE(PackOf$(map$)) THEN RETURN PackOf$(map$)
+    FOR EACH ch IN MAP.VALUES(G{"chapters"})
+        IF MAP.EXISTS(ch, "pack") ANDALSO BUNNY_RULES.HOLDS(ch{"flag"} ?? "") ANDALSO NOT BUNNY_CORE.PACKTHERE(ch{"pack"}) THEN RETURN ch{"pack"}
+    NEXT ch
+    RETURN ""
+ENDFUNC
+
+' Waits at a door while a pack that is needed behind it is on its way.
+SUB WAITSCENE()
+    BUNNY_CORE.GLASS(0, 0, 640, 360, [18, 14, 34], 255)
+ENDSUB
+
+' The world stands still meanwhile.
+SUB AwaitChapter(map$)
+    IF PackMissing$(map$) = "" THEN EXITSUB
+    DIM start = BUNNY_CORE.NOW_MS
+    DIM before = BUNNY_CORE.SCENEFUNC()
+    BUNNY_CORE.SETSCENE(WAITSCENE@)
+    DO WHILE PackMissing$(map$) <> ""
+        BUNNY_PLAY.BEGINFRAME()
+        BUNNY_CORE.SAYOVER(168, BUNNY_CORE.T$("chapter.loading") + LEFT$("...", INT((BUNNY_CORE.NOW_MS - start) / 400) MOD 4), BUNNY_CORE.COLOR_OF("text"))
+        IF BUNNY_CORE.NOW_MS - start > 45000 THEN BUNNY_CORE.SAYOVER(196, BUNNY_CORE.T$("chapter.loading_slow"), BUNNY_CORE.COLOR_OF("gold"))
+        BUNNY_PLAY.FINISHFRAME()
+    LOOP
+    BUNNY_CORE.SETSCENE(before)
+ENDSUB
+
 EXPORT SUB HOOKDOOR(words)
+    AwaitChapter(words[0])
     BUNNY_WORLD.OPENMAP(words[0], words[1])
     door_ready = FALSE
     NAMEPLACE
@@ -111,7 +157,13 @@ ENDSUB
 
 SUB RIGHTSONG()
     DIM here = BUNNY_WORLD.MAPDATA()
-    DIM want$ = BUNNY_WORLD.PLACEINFO(){"song"} ?? here{"song"}
+    DIM want$ = here{"song"}
+    ' A map may name songs with conditions; the first that holds is played.
+    DIM choice = NONE
+    FOR EACH choice IN REVERSE(here{"songs"} ?? [])
+        IF BUNNY_RULES.HOLDS(choice[0]) THEN want$ = choice[1]
+    NEXT choice
+    want$ = BUNNY_WORLD.PLACEINFO(){"song"} ?? want$
     IF BUNNY_RULES.ISNIGHT() ANDALSO MAP.EXISTS(here, "song_night") THEN want$ = here{"song_night"}
     IF want$ <> song_now$ THEN
         song_now$ = want$

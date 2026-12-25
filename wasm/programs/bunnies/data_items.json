@@ -8,4 +8,10 @@
 "shark_tooth":{"type":"trinket","who":"vally","price":0,"atk":3,"spd":2,"luck":4,"rank":3},"owl_feather":{"type":"trinket","price":0,"mag":3,"mp":6,"rank":3},
 "mushroom_blue":{"type":"stuff","price":5},"mushroom_red":{"type":"stuff","price":6},"mushroom_poison":{"type":"key"},"rum":{"type":"stuff","price":14},"soup":{"type":"use","price":40,"heal":200,"mp":60,"cure":true},"letter":{"type":"key"},"bass_horn":{"type":"key"},"lantern":{"type":"key","price":45},"felt_slippers":{"type":"key"},
 "flour":{"type":"stuff","price":6},"honey":{"type":"stuff","price":9},
+"beer":{"type":"use","price":16,"heal":90,"mp":20},"ice":{"type":"key"},"shell":{"type":"stuff","price":6},"crab_shell":{"type":"stuff","price":12},"sea_glass":{"type":"stuff","price":9},
+"rum_cake":{"type":"use","price":38,"heal":160,"mp":40},"fish_soup":{"type":"use","price":34,"heal":140,"cure":true},"kraki_ink":{"type":"stuff","price":20},
+"spyglass":{"type":"trinket","price":0,"spd":3,"luck":10,"rank":3},"sea_boots":{"type":"trinket","price":0,"def":3,"spd":3,"rank":3},"pearl_ring":{"type":"trinket","price":0,"mag":4,"mp":10,"rank":3},
+"shell_blade":{"type":"weapon","who":"vally","price":0,"atk":9,"spd":1,"rank":3},"tide_stamp":{"type":"weapon","who":"moehrchen","price":0,"atk":8,"def":2,"rank":3},"coral_wand":{"type":"weapon","who":"hasi","price":0,"atk":3,"mag":8,"rank":3},
+"crab_vest":{"type":"armour","price":0,"def":7,"rank":3},"net_vest":{"type":"armour","price":0,"def":5,"spd":2,"rank":3},
+"ship_bell":{"type":"key"},"licence":{"type":"key"},"key_cage":{"type":"key"},"key_warehouse":{"type":"key"},"bottle_letter":{"type":"key"},"bay_tile":{"type":"key"},
 "ledger":{"type":"key"},"map_blank":{"type":"key"},"key_mill":{"type":"key"},"first_tile":{"type":"key"},"second_tile":{"type":"key"}}

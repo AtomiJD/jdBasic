@@ -342,6 +342,18 @@ FUNC DoStep$(text$)
             a = BUNNY_WORLD.ACTOR(w[1])
             IF NOT ISNONE(a) ANDALSO a{"name"} <> BUNNY_WORLD.PLAYER{"name"} ANDALSO a{"kind"} = "person" ANDALSO ISNONE(a{"goal"}) THEN BUNNY_WORLD.TURNTO(a, BUNNY_WORLD.PLAYER{"x"}, BUNNY_WORLD.PLAYER{"y"})
             SAYTEXT(w[1], w[2], BUNNY_CORE.T$(w[3]))
+        CASE "fib"
+            ' Caught at something silly: a whistle, a look away, then the line.
+            DIM fib = BUNNY_RULES.D{"world"}{"fib"}
+            a = BUNNY_WORLD.ACTOR(w[1])
+            IF NOT ISNONE(a) THEN
+                a{"face"} = fib{"face"}
+                a{"emote"} = fib{"emote"}
+                a{"emote_ms"} = BUNNY_CORE.NOW_MS
+            ENDIF
+            BUNNY_SOUND.SFX(fib{"sound"}, 0.5, 1)
+            WAITFOR(fib{"wait"})
+            SAYTEXT(w[1], IIF(BUNNY_CORE.HASCLIP("face_" + w[1], fib{"mood"}), fib{"mood"}, "neutral"), BUNNY_CORE.T$(w[2]))
         CASE "tell"
             SAYTEXT("", "", BUNNY_CORE.T$(w[1]))
         CASE "ask"
@@ -427,6 +439,12 @@ FUNC DoStep$(text$)
             Who(w[1]){"hidden"} = TRUE
         CASE "refresh"
             BUNNY_WORLD.REFRESH()
+        CASE "tide"
+            ' "tide high", "tide low" or "tide turn"; who stood in the sea is
+            ' set on dry ground and the scene "tide_caught" says so.
+            DIM rises = IIF(w[1] = "turn", NOT BUNNY_RULES.HOLDS("tide.high"), w[1] = "high")
+            BUNNY_RULES.S{"flags"}{"tide_high"} = IIF(rises, 1, 0)
+            IF BUNNY_WORLD.TURNTIDE() ANDALSO MAP.EXISTS(BUNNY_RULES.D{"scenes"}, "tide_caught") THEN RUNSTEPS(BUNNY_RULES.D{"scenes"}{"tide_caught"}, "")
         CASE "scene"
             DIM inner = BUNNY_RULES.D{"scenes"}{w[1]}
             RUNSTEPS(inner, "")
@@ -625,6 +643,21 @@ EXPORT SUB USENEAR(near)
                 BUNNY_WORLD.TURNTO(a, BUNNY_WORLD.PLAYER{"x"}, BUNNY_WORLD.PLAYER{"y"})
             ENDIF
             TALK(IIF(MAP.EXISTS(p, "talk"), p{"talk"}, near{"name"}), p{"id"} ?? "")
+        CASE "bell"
+            TALK(p{"talk"} ?? "tide_bell", "")
+        CASE "pier"
+            IF BUNNY_WORLD.SAILING() THEN
+                BUNNY_SOUND.SFX("splash_boat", 0.5, 1)
+                BUNNY_WORLD.LAND(near{"name"})
+            ELSEIF NOT BUNNY_RULES.HOLDS(BUNNY_RULES.D{"world"}{"boat_when"} ?? "") THEN
+                RUNSTEPS(["tell boat.locked"], "")
+            ELSEIF BUNNY_WORLD.BOATAT$() <> near{"name"} THEN
+                RUNSTEPS(["tell boat.away"], "")
+            ELSEIF BUNNY_WORLD.BOARD(near{"name"}) THEN
+                BUNNY_SOUND.SFX("splash_boat", 0.5, 1)
+            ELSE
+                RUNSTEPS(["tell boat.dry"], "")
+            ENDIF
         CASE "sign"
             IF MAP.EXISTS(BUNNY_RULES.D{"talk"}, near{"name"}) THEN
                 TALK(near{"name"}, "")

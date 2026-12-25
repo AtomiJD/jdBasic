@@ -18,7 +18,7 @@ SUB Check(what$, got AS VARIANT, want AS VARIANT)
 ENDSUB
 
 BUNNY_RULES.SETDATA("game", JSON.PARSE(TXTREADER$(folder$ + "data_game.json")))
-FOR EACH name$ IN ["rules", "heroes", "items", "skills", "foes", "quests", "shop"]
+FOR EACH name$ IN ["rules", "heroes", "items", "skills", "foes", "quests", "shop", "battle"]
     BUNNY_RULES.SETDATA(name$, JSON.PARSE(TXTREADER$(folder$ + "data_" + name$ + ".json")))
 NEXT name$
 DIM game = JSON.PARSE(TXTREADER$(folder$ + "data_game.json"))
@@ -115,6 +115,7 @@ ENDFUNC
 
 DIM better = FALSE                ' the heroines carry the better things
 DIM sold = {"vally": "iron_sword", "moehrchen": "steel_stamp", "hasi": "star_wand"}
+DIM squid = FALSE
 DIM friends = FALSE               ' everybody they were kind to helps
 DIM times = 60
 
@@ -131,6 +132,7 @@ FUNC Weigh(what$, party, level, foes)
             BUNNY_RULES.JOINPARTY(id$)
         NEXT id$
         DIM h = NONE
+        IF squid THEN known = BUNNY_RULES.EFFECT("flag kraki_with")
         FOR EACH id$ IN IIF(friends, ["boon strong 12", "boon firm 12", "boon regen 12"], [])
             known = BUNNY_RULES.EFFECT(id$)
         NEXT id$
@@ -167,6 +169,83 @@ DIM eyes = BUNNY_RULES.NEWFIGHT([["blobb", 1]], "")
 DIM asleep_events = BUNNY_RULES.FOEACTION(eyes, 1, {"id": "bump", "kind": "hit", "power": 1, "after": "closed"}, 0, 1)
 Check("a move can leave a state", MAP.EXISTS(eyes{"units"}[1]{"states"}, "closed"), TRUE)
 Check("shut eyes keep blows off", BUNNY_RULES.FACTOR(eyes{"units"}[1], "take"), 0.15)
+
+' ---- chapter 3: a helper without a turn ----
+Fresh()
+BUNNY_RULES.JOINPARTY("moehrchen")
+DIM alone = BUNNY_RULES.NEWFIGHT([["blobb", 1], ["blobb", 1]], "")
+Check("nobody helps before she is freed", LEN(alone{"helpers"}), 0)
+known = BUNNY_RULES.EFFECT("flag kraki_with")
+DIM bay = BUNNY_RULES.NEWFIGHT([["blobb", 1], ["blobb", 1]], "")
+Check("the squid comes along once she is freed", bay{"helpers"}, ["kraki"])
+DIM helps = []
+DIM bay_turn = NONE
+DIM e = NONE
+DIM n_turns = 0
+DO
+    bay_turn = BUNNY_RULES.NEXTTURN(bay)
+    n_turns = n_turns + 1
+    FOR EACH e IN bay_turn[1]
+        IF e{"do"} = "helper" THEN PUSH(helps, [bay{"round"}, e{"act"}, e{"to"}])
+    NEXT e
+LOOP UNTIL bay{"round"} >= 5 ORELSE n_turns > 60
+Check("she helps in every second round", SELECT(LAMBDA q -> q[0], helps), [2, 4])
+Check("first a hug that holds one foe, then ink for all", SELECT(LAMBDA q -> q[1], helps), ["hug", "ink"])
+Check("the hug went to a foe", helps[0][2] >= 2, TRUE)
+Check("ink makes both foes weak", SELECT(LAMBDA u -> MAP.EXISTS(u{"states"}, "weak"), DROP(2, bay{"units"})), [TRUE, TRUE])
+bay = BUNNY_RULES.NEWFIGHT([["blobb", 1]], "")
+bay{"units"}[1]{"hp"} = 1
+helps = []
+n_turns = 0
+DO
+    bay_turn = BUNNY_RULES.NEXTTURN(bay)
+    n_turns = n_turns + 1
+    FOR EACH e IN bay_turn[1]
+        IF e{"do"} = "helper" THEN PUSH(helps, [e{"act"}, e{"to"}])
+    NEXT e
+LOOP UNTIL bay{"round"} >= 2 ORELSE n_turns > 60
+Check("a heroine who is badly hurt is hugged first", helps, [["cuddle", 1]])
+Check("and the hug heals", bay{"units"}[1]{"hp"} > 1, TRUE)
+bay = BUNNY_RULES.NEWFIGHT([["owl", 6]], "")
+helps = []
+n_turns = 0
+DO
+    bay_turn = BUNNY_RULES.NEXTTURN(bay)
+    n_turns = n_turns + 1
+    FOR EACH e IN bay_turn[1]
+        IF e{"do"} = "helper" THEN PUSH(helps, e{"act"})
+    NEXT e
+LOOP UNTIL bay{"round"} >= 2 ORELSE n_turns > 60
+Check("a boss is not held by a hug", helps, ["ink"])
+
+' ---- chapter 3: the flood of the last part ----
+Fresh()
+BUNNY_RULES.JOINPARTY("moehrchen")
+BUNNY_RULES.JOINPARTY("hasi")
+DIM flood = BUNNY_RULES.NEWFIGHT([["bigcrab", 8]], "")
+DIM flood_try = 0
+DIM flood_out = NONE
+DIM crab = flood{"units"}[3]
+crab{"hp"} = INT(crab{"max"} * 0.3)
+FOR flood_try = 1 TO 6
+    IF crab{"phase"} < 3 THEN flood_out = BUNNY_RULES.ACTION(flood, 0, {"do": "attack", "to": 3}, 1)
+NEXT flood_try
+Check("at a third of its life the crab comes to its last part", crab{"phase"}, 3)
+Check("the flood sweeps the two others off", SELECT(LAMBDA u -> MAP.EXISTS(u{"states"}, "swept"), TAKE(3, flood{"units"})), [TRUE, TRUE, FALSE])
+Check("and one stands, braver than before", MAP.EXISTS(flood{"units"}[2]{"states"}, "brave") ANDALSO flood{"units"}[2]{"mp"} = flood{"units"}[2]{"maxmp"}, TRUE)
+Check("who is swept off misses a turn", BUNNY_RULES.D{"rules"}{"states"}{"swept"}{"skip"}, TRUE)
+Fresh()
+BUNNY_RULES.JOINPARTY("moehrchen")
+BUNNY_RULES.JOINPARTY("hasi")
+flood = BUNNY_RULES.NEWFIGHT([["bigcrab", 8]], "")
+crab = flood{"units"}[3]
+crab{"hp"} = INT(crab{"max"} * 0.3)
+flood{"units"}[2]{"hp"} = 0
+FOR flood_try = 1 TO 6
+    IF crab{"phase"} < 3 THEN flood_out = BUNNY_RULES.ACTION(flood, 0, {"do": "attack", "to": 3}, 1)
+NEXT flood_try
+Check("without her on her feet nobody is swept off", ANY(SELECT(LAMBDA u -> MAP.EXISTS(u{"states"}, "swept"), TAKE(3, flood{"units"}))), FALSE)
+Check("and the fight goes on", BUNNY_RULES.CHECKOVER$(flood), "")
 
 ' ---- chapter 2 ----
 Fresh()
@@ -230,5 +309,17 @@ friends = TRUE
 DIM owl_friends = Weigh("owl, three at 6 with friends", all3, 6, [["owl", 6]])
 Check("the owl is hard at 5 and fair at 7", owl_low < 0.7 ANDALSO owl_mid > 0.35 ANDALSO owl_mid < 0.95 ANDALSO owl_top > 0.75, TRUE)
 Check("friends help", owl_friends > owl_mid, TRUE)
+friends = FALSE
+DIM bay_pack = Weigh("2 crabs + jelly, three at 7", all3, 7, [["crab", 7], ["crab", 7], ["jelly", 7]])
+DIM bay_pack2 = Weigh("grey sailor + gull + barnacle, three at 8", all3, 8, [["greysailor", 8], ["gull", 8], ["barnacle", 8]])
+Check("the beach is fair at 7 and 8", bay_pack > 0.8 ANDALSO bay_pack2 > 0.8, TRUE)
+DIM crab_low = Weigh("giant crab, three at 7", all3, 7, [["bigcrab", 8]])
+DIM crab_mid = Weigh("giant crab, three at 8", all3, 8, [["bigcrab", 8]])
+DIM crab_top = Weigh("giant crab, three at 9", all3, 9, [["bigcrab", 8]])
+squid = TRUE
+DIM crab_squid = Weigh("giant crab, three at 8 with the squid", all3, 8, [["bigcrab", 8]])
+squid = FALSE
+Check("the giant crab is hard at 7 and fair at 9", crab_low < 0.7 ANDALSO crab_mid > 0.35 ANDALSO crab_mid < 0.95 ANDALSO crab_top > 0.75, TRUE)
+Check("the squid helps", crab_squid > crab_mid, TRUE)
 PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
 IF failed > 0 THEN END 1

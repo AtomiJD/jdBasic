@@ -1,0 +1,175 @@
+' Checks low and high water and the boat on a small map made for it.
+'   jdBasic tools/bunnies/test_bay.jdb <folder with own files>
+' Run from the repository root with JDBASIC_PATH naming lib and
+' wasm/programs/bunnies.
+OPTION "EXPLICIT"
+IMPORT BUNNY_CORE
+IMPORT BUNNY_RULES
+IMPORT BUNNY_WORLD
+IMPORT BUNNY_PLAY
+IMPORT BUNNY_GAME
+IMPORT BUNNY_MENU
+
+DIM own$ AS STRING = OS.ARGS()[1]
+DIM folder$ AS STRING = "wasm/programs/bunnies/"
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM k = 0
+CONST COLS = 20
+CONST ROWS = 12
+CONST SHORE = 160                ' the sea of high water begins at this x
+
+SUB Check(what$, good)
+    IF good THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL "; what$
+    ENDIF
+ENDSUB
+
+SUB Frames(n)
+    DIM j = 0
+    FOR j = 1 TO n
+        BUNNY_CORE.STARTFRAME()
+        BUNNY_WORLD.PLAY()
+        BUNNY_WORLD.DRAW()
+        BUNNY_CORE.ENDFRAME()
+    NEXT j
+ENDSUB
+
+' The player stands in a cell and looks one way.
+SUB Stand(c, r, face$)
+    BUNNY_WORLD.PutParty(c * 16 + 8, r * 16 + 13, face$)
+ENDSUB
+
+SUB Sail(dx, dy, n)
+    DIM j = 0
+    FOR j = 1 TO n
+        BUNNY_CORE.STARTFRAME()
+        BUNNY_WORLD.StepPlayer(dx, dy, FALSE)
+        BUNNY_CORE.ENDFRAME()
+    NEXT j
+ENDSUB
+
+FUNC Thing(name$, c, r, w, h, props)
+    RETURN {"kind": "own", "name": name$, "x": c * 16, "y": r * 16, "w": w, "h": h, "props": props}
+ENDFUNC
+
+' Land on the left, the floor of the harbour on the right, a wreck on it.
+DIM land = ONES([ROWS, COLS])
+DIM bare = ZEROS([ROWS, COLS])
+DIM tide = ZEROS([ROWS, COLS])
+DIM things = ZEROS([ROWS, COLS])
+FOR k = 0 TO ROWS - 1
+    tide[k] = IIF(IOTA(COLS, 0) >= 10, 1, 0)
+NEXT k
+things[2][15] = 2
+DIM m = {"format": "jdbasic-tilemap", "tileset": "set_vale.png", "tile_w": 16, "tile_h": 16, "cols": COLS, "rows": ROWS, "solid": [2], _
+    "layers": [{"name": "ground", "data": land}, {"name": "detail", "data": bare}, {"name": "things", "data": things}, _
+               {"name": "tide", "data": tide}, {"name": "solid", "data": bare, "alpha": 0}], _
+    "objects": [Thing("start", 5, 6, 0, 0, {"type": "start", "face": "right"}), _
+                Thing("bell", 7, 6, 16, 16, {"type": "bell", "id": "harbour"}), _
+                Thing("pier_a", 9, 5, 16, 16, {"type": "pier", "face": "right", "home": 1}), _
+                Thing("pier_b", 9, 9, 16, 16, {"type": "pier", "face": "right"}), _
+                Thing("find_low", 14, 6, 16, 16, {"type": "search", "coins": 5, "when": "tide.low"})]}
+IF NOT FILE.ISDIR(own$) THEN MKDIR own$
+TXTWRITER own$ + "map_bay_sample.json", JSON.STRINGIFY$(m)
+
+BUNNY_CORE.FAST = TRUE
+BUNNY_PLAY.AUTO = TRUE
+BUNNY_GAME.PREPARE(folder$, own$, "test")
+BUNNY_MENU.USESETTINGS()
+BUNNY_GAME.SHOWTITLE()
+BUNNY_GAME.BEGINNEW()
+BUNNY_RULES.JOINPARTY("moehrchen")
+BUNNY_RULES.JOINPARTY("hasi")
+DIM news = BUNNY_RULES.TAKENEWS()
+BUNNY_GAME.HOOKDOOR(["map_bay_sample", "start"])
+BUNNY_WORLD.FROZEN = FALSE
+DIM near = NONE
+
+' ---- low water ----
+Check("the water is low at first", BUNNY_RULES.HOLDS("tide.low") ANDALSO NOT BUNNY_RULES.HOLDS("tide.high") ANDALSO NOT BUNNY_WORLD.TIDEHIGH())
+Check("the floor of the harbour is walked at low water", NOT BUNNY_WORLD.STUCK(14 * 16 + 8, 6 * 16 + 13))
+Check("the wreck on the floor stops feet", BUNNY_WORLD.STUCK(15 * 16 + 8, 2 * 16 + 13))
+Stand(13, 6, "right")
+near = BUNNY_WORLD.NEARBY()
+Check("a find on the floor is offered at low water", NOT ISNONE(near) ANDALSO near{"name"} = "find_low")
+Check("no boat lies in the water at low water, it lies at its pier", NOT ISNONE(BUNNY_WORLD.ACTOR("boat")) ANDALSO BUNNY_WORLD.BOATAT$() = "pier_a")
+Stand(8, 5, "right")
+near = BUNNY_WORLD.NEARBY()
+Check("a pier is offered", NOT ISNONE(near) ANDALSO near{"type"} = "pier" ANDALSO near{"name"} = "pier_a")
+BUNNY_PLAY.USENEAR(near)
+Check("a boat on dry ground is not boarded", NOT BUNNY_WORLD.SAILING())
+Frames(3)
+
+' ---- the flood comes ----
+Stand(14, 6, "right")
+BUNNY_PLAY.RUNSTEPS(["tide high"], "")
+Check("the step tide high makes high water", BUNNY_RULES.HOLDS("tide.high") ANDALSO BUNNY_WORLD.TIDEHIGH())
+Check("who stood on the floor is set on dry ground", BUNNY_WORLD.PLAYER{"x"} < SHORE ANDALSO NOT BUNNY_WORLD.STUCK(BUNNY_WORLD.PLAYER{"x"}, BUNNY_WORLD.PLAYER{"y"}))
+Check("the sea stops feet at high water", BUNNY_WORLD.STUCK(14 * 16 + 8, 6 * 16 + 13))
+Check("the land stays land", NOT BUNNY_WORLD.STUCK(5 * 16 + 8, 6 * 16 + 13))
+Stand(9, 6, "right")
+near = BUNNY_WORLD.NEARBY()
+Check("a find of low water is not offered at high water", ISNONE(near) ORELSE near{"name"} <> "find_low")
+Frames(3)
+DIM whole = BUNNY_WORLD.MAPPICTURE()
+Check("the picture of the map is made at high water", whole[0] >= 0)
+
+' ---- the bell ----
+Stand(6, 6, "right")
+near = BUNNY_WORLD.NEARBY()
+Check("the bell is offered", NOT ISNONE(near) ANDALSO near{"type"} = "bell")
+BUNNY_PLAY.USENEAR(near)
+Check("the bell turns high water to low", BUNNY_RULES.HOLDS("tide.low"))
+Stand(6, 6, "right")
+BUNNY_PLAY.USENEAR(BUNNY_WORLD.NEARBY())
+Check("the bell turns low water to high", BUNNY_RULES.HOLDS("tide.high"))
+
+' ---- the boat ----
+Stand(8, 5, "right")
+BUNNY_PLAY.USENEAR(BUNNY_WORLD.NEARBY())
+Check("without the permit the boat stays chained", NOT BUNNY_WORLD.SAILING())
+BUNNY_RULES.S{"flags"}{"boat_ok"} = 1
+BUNNY_PLAY.USENEAR(BUNNY_WORLD.NEARBY())
+DIM p = BUNNY_WORLD.PLAYER
+Check("the party boards at the pier at high water", BUNNY_WORLD.SAILING() ANDALSO p{"x"} > SHORE)
+Check("the others sit in the boat and are not drawn", LEN(FILTER(LAMBDA q -> q{"kind"} = "hero" ANDALSO NOT q{"hidden"}, BUNNY_WORLD.ACTORS)) = 1)
+Check("the boat at the pier is gone while it sails", ISNONE(BUNNY_WORLD.ACTOR("boat")))
+Frames(3)
+DIM from_x = p{"x"}
+Sail(1, 0, 40)
+Check("the boat sails on the sea", p{"x"} > from_x + 20)
+Sail(-1, 0, 400)
+Check("the boat does not sail onto the land", p{"x"} - 9 >= SHORE)
+BUNNY_WORLD.PutParty(13 * 16 + 8, 2 * 16 + 13, "right")
+Sail(1, 0, 200)
+Check("the boat does not sail over the wreck", p{"x"} + 9 < 15 * 16 + 1)
+BUNNY_WORLD.PutParty(10 * 16 + 12, 9 * 16 + 13, "left")
+near = BUNNY_WORLD.NEARBY()
+Check("from the boat a pier is offered", NOT ISNONE(near) ANDALSO near{"name"} = "pier_b")
+BUNNY_PLAY.USENEAR(near)
+p = BUNNY_WORLD.PLAYER
+Check("the party lands at the other pier", NOT BUNNY_WORLD.SAILING() ANDALSO p{"x"} < SHORE ANDALSO NOT BUNNY_WORLD.STUCK(p{"x"}, p{"y"}))
+Check("the boat stays where it was left", BUNNY_WORLD.BOATAT$() = "pier_b" ANDALSO ABS(BUNNY_WORLD.ACTOR("boat"){"y"} - 9 * 16 - 13) < 4)
+Check("all three walk again", LEN(FILTER(LAMBDA q -> q{"kind"} = "hero" ANDALSO NOT q{"hidden"}, BUNNY_WORLD.ACTORS)) = 3)
+Stand(8, 5, "right")
+BUNNY_PLAY.USENEAR(BUNNY_WORLD.NEARBY())
+Check("a pier without the boat takes nobody", NOT BUNNY_WORLD.SAILING())
+
+' ---- the water goes under the boat ----
+Stand(8, 9, "right")
+BUNNY_PLAY.USENEAR(BUNNY_WORLD.NEARBY())
+Check("the party boards where the boat was left", BUNNY_WORLD.SAILING())
+Sail(1, 0, 60)
+BUNNY_PLAY.RUNSTEPS(["tide low"], "")
+p = BUNNY_WORLD.PLAYER
+Check("a boat that falls dry is left", NOT BUNNY_WORLD.SAILING() ANDALSO NOT BUNNY_WORLD.STUCK(p{"x"}, p{"y"}))
+Check("it lies at its pier again", NOT ISNONE(BUNNY_WORLD.ACTOR("boat")) ANDALSO BUNNY_WORLD.BOATAT$() = "pier_b")
+Frames(3)
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
+END 0

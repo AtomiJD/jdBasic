@@ -27,6 +27,7 @@ Tracked in git (source):
 Generated / vendored, NOT in git (see `.gitignore`); assemble these before deploying:
 
 - `packs/bunnies.pack`: the game in `programs/bunnies`, loaded only when it is wanted; written by `tools/web_pack.jdb`, or alone by `tools/web_pack.jdb --packs`
+- `packs/bunnies2.pack`, `packs/bunnies3.pack`: the later chapters of the game. `programs/bunnies/packs.json` names their files; the page loads them in the background once the first pack is there, and the game waits at a chapter's door only when its pack has not arrived. The list is written by `tools/bunnies/gen_packs.jdb` from the chapters in `data_game.json`; `tools/bunnies/check_texts.jdb` fails when it is old.
 - `jdbasic.js`, `jdbasic.wasm`: the runtime (core + GFX + ImGui + SQLite + FX + the SCENE 3D engine on WebGL2), demos + default font embedded
 - `vendor/xterm/`: `xterm.js`, `xterm.css`, `addon-fit.js`
 - `vendor/monaco/vs/`: Monaco editor 0.45.0 (`min/vs` tree, includes the worker)

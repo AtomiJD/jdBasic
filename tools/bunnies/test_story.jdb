@@ -1,8 +1,10 @@
-' Plays Three Bunnies from the title to the end of chapter 2 without a player.
+' Plays Three Bunnies from the title to the end of chapter 2 without a player,
+' and chapter 3 from the state in which chapter 2 ends.
 ' It goes only where a way on foot leads, so it checks the maps too.
-'   jdBasic tools/bunnies/test_story.jdb [folder with own files] [folder for pictures | -] [vale | wood]
+'   jdBasic tools/bunnies/test_story.jdb [folder with own files] [folder for pictures | -] [vale | wood | bay | baysave] [folder of the game]
 ' The last word plays only one chapter, so both can run at the same time, each
-' with a folder of its own.
+' with a folder of its own. A fifth word names another folder of the game: one
+' that holds only the first pack shows that chapter 1 needs no later file.
 OPTION "EXPLICIT"
 IMPORT BUNNY_CORE
 IMPORT BUNNY_RULES
@@ -22,6 +24,8 @@ IF LEN(args) > 1 THEN own$ = args[1]
 IF LEN(args) > 2 THEN shots$ = IIF(args[2] = "-", "", args[2])
 DIM only$ AS STRING = ""
 IF LEN(args) > 3 THEN only$ = args[3]
+DIM game$ AS STRING = "wasm/programs/bunnies/"
+IF LEN(args) > 4 THEN game$ = args[4]
 
 SUB Check(what$, ok)
     IF ok THEN
@@ -45,7 +49,8 @@ SUB Shot(name$)
     BUNNY_CORE.SNAP(shots$ + "story_" + RIGHT$("0" + STR$(shot_n), 2) + "_" + name$ + ".png")
 ENDSUB
 
-' The free cell nearest to x, y that can be reached on foot, as [x, y, distance].
+' The free cell nearest to x, y that can be reached on foot, or in the boat
+' while the party sails, as [x, y, distance].
 FUNC WayTo(x, y)
     DIM p = BUNNY_WORLD.PLAYER
     DIM start = [INT(p{"x"} / 16), INT(p{"y"} / 16)]
@@ -66,7 +71,7 @@ FUNC WayTo(x, y)
             DIM key$ = STR$(c[0] + d[0]) + "," + STR$(c[1] + d[1])
             IF NOT MAP.EXISTS(seen, key$) THEN
                 seen{key$} = 1
-                IF NOT BUNNY_WORLD.STUCK((c[0] + d[0]) * 16 + 8, (c[1] + d[1]) * 16 + 13) THEN PUSH(todo, [c[0] + d[0], c[1] + d[1]])
+                IF NOT BUNNY_WORLD.BLOCKEDAT((c[0] + d[0]) * 16 + 8, (c[1] + d[1]) * 16 + 13) THEN PUSH(todo, [c[0] + d[0], c[1] + d[1]])
             ENDIF
         NEXT d
     LOOP
@@ -148,7 +153,8 @@ SUB StepOn(name$)
     IF NOT StandAt(name$, 34) THEN EXITSUB
     DIM a = BUNNY_WORLD.ACTOR(name$) ?? BUNNY_WORLD.MAPOBJECT(name$)
     Frames(3)
-    BUNNY_WORLD.PUTPARTY(a{"x"} + (a{"w"} ?? 0) / 2, a{"y"} + (a{"h"} ?? 0) / 2, BUNNY_WORLD.PLAYER{"face"})
+    ' A cap that is close enough has thrown the party already.
+    IF NOT BUNNY_WORLD.HOPPING() THEN BUNNY_WORLD.PUTPARTY(a{"x"} + (a{"w"} ?? 0) / 2, a{"y"} + (a{"h"} ?? 0) / 2, BUNNY_WORLD.PLAYER{"face"})
     DIM j = 0
     IF (a{"props"}{"type"} ?? "") = "door" THEN BUNNY_GAME.USEDOOR(a)
     Frames(3)
@@ -306,6 +312,193 @@ FUNC Holds(text$) AS BOOLEAN
     RETURN BUNNY_RULES.HOLDS(text$)
 ENDFUNC
 
+' Uses a pier: boards the boat that lies there, or rows to it and lands.
+SUB Pier(name$)
+    DIM o = BUNNY_WORLD.MAPOBJECT(name$)
+    IF ISNONE(o) THEN
+        Check(name$ + " is on the map", FALSE)
+        EXITSUB
+    ENDIF
+    DIM was = BUNNY_WORLD.SAILING()
+    DIM px = o{"x"} + o{"w"} / 2
+    DIM py = o{"y"} + o{"h"} / 2
+    ' Who rows makes for the place where the boat can lie.
+    IF was THEN
+        px = BUNNY_WORLD.BERTH(name$)[0]
+        py = BUNNY_WORLD.BERTH(name$)[1] - 3
+    ENDIF
+    DIM w = WayTo(px, py)
+    BUNNY_WORLD.PUTPARTY(w[0], w[1], IIF(ABS(px - w[0]) > ABS(py - w[1]), IIF(px < w[0], "left", "right"), IIF(py < w[1], "up", "down")))
+    BUNNY_WORLD.FROZEN = TRUE
+    DIM near = BUNNY_WORLD.NEARBY()
+    BUNNY_WORLD.FROZEN = FALSE
+    Check(name$ + " is offered " + IIF(was, "from the boat", "from the land") + " (" + STR$(INT(w[2])) + " pixels away)", NOT ISNONE(near) ANDALSO (near ?? {"name": ""}){"name"} = name$)
+    IF NOT ISNONE(near) THEN BUNNY_GAME.USETHIS(near)
+    Frames(3)
+    Check(IIF(was, "the party lands at ", "the party boards at ") + name$, BUNNY_WORLD.SAILING() <> was)
+ENDSUB
+
+' Rings the tide bell until the water stands as wanted.
+SUB Tide(want$)
+    IF Holds("tide." + want$) THEN EXITSUB
+    Visit("bell_tide")
+    Check("the bell brings " + want$ + " water", Holds("tide." + want$))
+ENDSUB
+
+' The state in which chapter 2 ends.
+SUB AsAfterWood()
+    DIM e$ = ""
+    DIM h = NONE
+    BUNNY_RULES.JOINPARTY("moehrchen")
+    BUNNY_RULES.JOINPARTY("hasi")
+    FOR EACH e$ IN ["flag vale_saved", "flag chapter2", "flag saw_fork", "flag wood_saved", "quest tiles", "give potion 6", "give big_potion 4", "give tonic 3", "coins 150"]
+        DIM did = BUNNY_RULES.EFFECT(e$)
+    NEXT e$
+    FOR EACH h IN BUNNY_RULES.S{"party"}
+        h{"level"} = 9
+        h{"wear"}{"armour"} = "leather_vest"
+        BUNNY_RULES.RESTORE(h)
+    NEXT h
+    BUNNY_GAME.HOOKDOOR(["map_wood", "from_bay"])
+ENDSUB
+
+SUB PlayBay()
+    DIM did = FALSE
+    DIM n = 0
+    ' Who stands north of the brook hops back over it first.
+    DIM post = BUNNY_WORLD.MAPOBJECT("way_bay")
+    IF WayTo(post{"x"}, post{"y"})[2] > 34 THEN StepOn("cap_brook_n")
+    Visit("way_bay")
+    Check("the signpost tells the way to the bay", Holds("flag.read_way_bay"))
+    Through("door_bay")
+    Frames(20)
+    Check("chapter 3 begins", Holds("flag.chapter3 & quest.bay=active & step.bay=office"))
+    Check("the sea stands still", BUNNY_WORLD.STILLSEA())
+    Shot("bay")
+    Through("door_tavern")
+    Visit("gerda")
+    Check("the beer is warm", Holds("flag.met_gerda & quest.beer=active"))
+    Through("out_tavern")
+    Through("door_office")
+    Visit("britta")
+    Check("the clapper is handed over", Holds("flag.bell_free & step.bay=bell"))
+    Visit("britta")
+    Check("the application for ice is stamped", Holds("flag.beer_form"))
+    Through("out_office")
+    Visit("bell_tide")
+    Check("the first ring takes the water away", Holds("flag.rang_bell & tide.low & step.bay=exam"))
+    Shot("bay_low")
+    Visit("ship_bell")
+    Check("the bell of the Sea Swallow is found", Holds("item.ship_bell"))
+    Visit("tide_table")
+    Visit("sign_light")
+    FOR n = 1 TO 3
+        Visit("bottle" + STR$(n))
+    NEXT n
+    Check("the first bottle starts a quest", Holds("quest.bottles=active"))
+    Through("door_office")
+    Visit("britta")
+    Check("the exam is passed", Holds("flag.exam_passed & flag.boat_ok & step.bay=buoys"))
+    Through("out_office")
+    Visit("toni")
+    Visit("toni")
+    Check("the ice is handed out against the stamp", Holds("item.ice"))
+    Visit("kraki")
+    Check("somebody waves through the bars", Holds("flag.met_kraki"))
+    Visit("sailor_a")
+    Visit("sailor_c")
+    Check("two lines of the song", Holds("flag.line_a & flag.line_c & quest.shanty=active"))
+    Visit("heinz")
+    Check("the smith misses his tongs", Holds("quest.gull=active"))
+    Through("door_tavern")
+    Visit("gerda")
+    Check("the beer is ice-cold", Holds("quest.beer=done & item.beer>=3"))
+    Through("out_tavern")
+    Visit("sailor_b")
+    Check("the third line for a beer", Holds("flag.line_b"))
+    Visit("sailor_a")
+    Check("the three sing", Holds("quest.shanty=done"))
+    Visit("shellman")
+    Check("the pearl was up the sleeve", Holds("quest.shells=done"))
+    Tide("high")
+    Shot("bay_high")
+    Pier("pier_quay")
+    FOR n = 1 TO 3
+        did = StandAt("area_buoy" + STR$(n), 40)
+        Frames(3)
+    NEXT n
+    Check("three buoys rounded", Holds("flag.buoys>=3 & step.bay=licence"))
+    ' A game saved in the boat comes back in the boat, on the water.
+    DIM at_sea = [BUNNY_WORLD.PLAYER{"x"}, BUNNY_WORLD.PLAYER{"y"}]
+    BUNNY_MENU.SAVEGAME(3)
+    BUNNY_GAME.BEGINSAVED(BUNNY_MENU.SAVED(3))
+    Frames(3)
+    Check("a game saved while sailing is loaded sailing at the same place", BUNNY_WORLD.SAILING() ANDALSO ABS(BUNNY_WORLD.PLAYER{"x"} - at_sea[0]) < 2 ANDALSO ABS(BUNNY_WORLD.PLAYER{"y"} - at_sea[1]) < 2 ANDALSO NOT BUNNY_WORLD.BLOCKEDAT(at_sea[0], at_sea[1]) ANDALSO Holds("tide.high"))
+    Shot("bay_boat")
+    Pier("pier_nest")
+    Visit("nest")
+    Check("three fibs at the nest", Holds("flag.gull_nest"))
+    Pier("pier_nest")
+    Pier("pier_bottle")
+    Visit("bottle4")
+    Pier("pier_bottle")
+    Pier("pier_far")
+    Visit("bottle5")
+    Pier("pier_far")
+    Pier("pier_light")
+    Visit("keeper_light")
+    Visit("keeper_light")
+    Check("five letters are answered", Holds("quest.bottles=done & item.sea_boots"))
+    Pier("pier_light")
+    Pier("pier_quay")
+    Visit("heinz")
+    Check("the forge is open", Holds("quest.gull=done & item.spyglass"))
+    Through("door_office")
+    Visit("britta")
+    Check("the licence", Holds("item.licence & step.bay=warehouse"))
+    Through("out_office")
+    Pier("pier_quay")
+    Pier("pier_warehouse")
+    Through("door_warehouse_back")
+    Visit("ledger")
+    Check("the ledger is read", Holds("flag.saw_ledger & item.key_warehouse & step.bay=kraki"))
+    Through("stairs_up")
+    Visit("chest_key")
+    Visit("baron_letter")
+    Check("the key and the Baron's letter", Holds("item.key_cage & flag.baron_letter3"))
+    Through("stairs_down")
+    Through("out_warehouse")
+    Check("the front door opens with the key", BUNNY_RULES.S{"map"} = "map_bay")
+    Visit("kraki")
+    Check("Kraki is free and comes along", Holds("flag.kraki_with & flag.toni_gone & step.bay=ship") ANDALSO NOT ISNONE(BUNNY_WORLD.ACTOR("with_kraki")) ANDALSO ISNONE(BUNNY_WORLD.ACTOR("toni")))
+    Shot("kraki")
+    Check("Kraki makes ink", Holds("item.kraki_ink"))
+    ' The boat lies at the warehouse; the way there leads through it.
+    Through("door_warehouse")
+    Through("out_warehouse_back")
+    Pier("pier_warehouse")
+    Pier("pier_ship")
+    Through("door_ship")
+    Visit("bow")
+    Check("the recess in the bow is empty", Holds("flag.saw_bow & step.bay=den"))
+    Through("out_ship")
+    Pier("pier_ship")
+    Pier("pier_quay")
+    Tide("low")
+    did = StandAt("area_den", 40)
+    Frames(3)
+    Check("the Giant Crab is beaten", Holds("beaten.bigcrab"))
+    Check("the bay is saved", Holds("flag.bay_saved & quest.bay=done & item.bay_tile & step.tiles=sea"))
+    Check("the sea moves again and stands high", NOT BUNNY_WORLD.STILLSEA() ANDALSO Holds("tide.high"))
+    Frames(20)
+    Shot("bay_saved")
+    Pier("pier_quay")
+    Pier("pier_ship")
+    Through("door_ship")
+    Visit("bow")
+    Check("the ship has a name", Holds("quest.name=done & flag.ship_named"))
+ENDSUB
+
 ' The state in which chapter 1 ends.
 SUB AsAfterVale()
     DIM e$ = ""
@@ -319,10 +512,10 @@ ENDSUB
 
 BUNNY_CORE.FAST = TRUE
 BUNNY_PLAY.AUTO = TRUE
-BUNNY_PLAY.AUTO_PICKS = ["office.help", "hasi.kind", "miller.law", "field.lure", "baker.yes", "scare.play", "buy:flour", "buy:honey", "buy:lantern", "flunker.follow", "flunker.check", "flunker.thank", "gl.ask", "unke.laugh", "unke.pot", "lamp.cover", "word.flap"]
+BUNNY_PLAY.AUTO_PICKS = ["office.help", "hasi.kind", "miller.law", "field.lure", "baker.yes", "scare.play", "buy:flour", "buy:honey", "buy:lantern", "flunker.follow", "flunker.check", "flunker.thank", "gl.ask", "unke.laugh", "unke.pot", "lamp.cover", "word.flap", "exam.a2", "exam.b3", "exam.c1", "shell.sleeve", "name.a", "gerda.bye", "heinz.bye"]
 RANDOMSEED(11)
 TRY
-BUNNY_GAME.PREPARE("wasm/programs/bunnies/", own$, "test")
+BUNNY_GAME.PREPARE(game$, own$, "test")
 BUNNY_MENU.SETTINGS{"language"} = "en"
 BUNNY_MENU.USESETTINGS()
 BUNNY_GAME.SHOWTITLE()
@@ -332,6 +525,20 @@ Frames(5)
 IF only$ = "wood" THEN
     AsAfterVale
     PlayWood
+    THROW "done"
+ENDIF
+IF only$ = "bay" THEN
+    AsAfterWood
+    PlayBay
+    THROW "done"
+ENDIF
+' From a game saved at the end of chapter 2: the second place of the own folder.
+IF only$ = "baysave" THEN
+    BUNNY_WORLD.FROZEN = FALSE
+    BUNNY_GAME.BEGINSAVED(BUNNY_MENU.SAVED(2))
+    Frames(5)
+    Check("the saved game stands in the wood after its end", Holds("flag.wood_saved & map=map_wood"))
+    PlayBay
     THROW "done"
 ENDIF
 Shot("loft")
@@ -439,7 +646,7 @@ Frames(20)
 Shot("saved")
 IF only$ = "" THEN PlayWood
 CATCH
-    IF only$ <> "wood" ORELSE INSTR(ERRMSG$, "done") < 0 THEN
+    IF only$ = "" ORELSE INSTR(ERRMSG$, "done") < 0 THEN
         failed = failed + 1
         PRINT "FAIL stopped: "; ERRMSG$; " at "; STACK$
     ENDIF

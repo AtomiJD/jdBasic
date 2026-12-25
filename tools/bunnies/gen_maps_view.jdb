@@ -1,8 +1,10 @@
 ' Pictures of a map as the game shows it, without a window.
 '   jdBasic tools/bunnies/gen_maps_view.jdb map_vale 1                 (all of it)
-'   jdBasic tools/bunnies/gen_maps_view.jdb map_vale 2 20 30 [name] [night|marks|walls]
+'   jdBasic tools/bunnies/gen_maps_view.jdb map_vale 2 20 30 [name] [night|marks|walls|low|grey|whole]
 ' The numbers are the scale and the upper left cell of a view of 40 x 23 cells.
-' "night" lays the lit panes over the houses, "marks" shows the objects.
+' "night" lays the lit panes over the houses, "marks" shows the objects, "low"
+' leaves out the tide, "grey" takes the grey sheet. Pictures of finds are shown.
+' "whole" after the name takes the whole map in spite of the corner.
 OPTION "EXPLICIT"
 IMPORT TK
 IMPORT TKPNG
@@ -10,14 +12,17 @@ IMPORT TKPNG
 DIM cli AS ARRAY = OS.ARGS()
 DIM words$ AS STRING = JOIN(cli, " ")
 DIM m AS MAP = JSON.PARSE(TXTREADER$("wasm/programs/bunnies/" + cli[1] + ".json"))
-DIM sheet AS MAP = TKPNG.READ("wasm/programs/bunnies/" + m{"tileset"})
+DIM sheet AS MAP = TKPNG.READ("wasm/programs/bunnies/" + REPLACE$(m{"tileset"}, ".png", IIF(FIND_IN_ARRAY(cli, "grey") >= 0, "_grey.png", ".png")))
+DIM low_water AS BOOLEAN = FIND_IN_ARRAY(cli, "low") >= 0
 DIM scale AS INTEGER = VAL(cli[2])
 DIM c0 AS INTEGER = 0
 DIM r0 AS INTEGER = 0
 DIM cw AS INTEGER = m{"cols"}
 DIM rh AS INTEGER = m{"rows"}
 DIM name$ AS STRING = cli[1]
-IF LEN(cli) > 4 THEN
+IF LEN(cli) > 4 ANDALSO FIND_IN_ARRAY(cli, "whole") >= 0 THEN
+    name$ = cli[5]
+ELSEIF LEN(cli) > 4 THEN
     cw = MIN([40, cw])
     rh = MIN([23, rh])
     c0 = CLAMP(VAL(cli[3]), 0, m{"cols"} - cw)
@@ -35,21 +40,20 @@ DIM layer AS MAP
 DIM o AS MAP
 DIM k AS INTEGER
 
-IF INSTR(words$, "night") >= 0 THEN
-    FOR EACH o IN m{"objects"}
-        IF o{"props"}{"type"} = "swap" ANDALSO o{"props"}{"when"} = "night" THEN
-            DIM list AS ARRAY = SELECT(LAMBDA v$ -> VAL(v$), SPLIT(o{"props"}{"tiles"}, " "))
-            FOR EACH layer IN m{"layers"}
-                IF layer{"name"} = o{"props"}{"layer"} THEN
-                    DIM data AS ARRAY = layer{"data"}
-                    FOR k = 0 TO LEN(list) - 1
-                        IF list[k] > 0 THEN data[o{"y"} / 16 + INT(k / o{"props"}{"cols"})][o{"x"} / 16 + k MOD o{"props"}{"cols"}] = list[k]
-                    NEXT k
-                ENDIF
-            NEXT
-        ENDIF
-    NEXT
-ENDIF
+DIM by_night AS BOOLEAN = INSTR(words$, "night") >= 0
+FOR EACH o IN m{"objects"}
+    IF o{"props"}{"type"} = "swap" ANDALSO ((by_night ANDALSO (o{"props"}{"when"} ?? "") = "night") ORELSE LEFT$(o{"props"}{"when"} ?? "", 7) = "!taken.") THEN
+        DIM list AS ARRAY = SELECT(LAMBDA v$ -> VAL(v$), SPLIT(o{"props"}{"tiles"}, " "))
+        FOR EACH layer IN m{"layers"}
+            IF layer{"name"} = o{"props"}{"layer"} THEN
+                DIM data AS ARRAY = layer{"data"}
+                FOR k = 0 TO LEN(list) - 1
+                    IF list[k] > 0 THEN data[o{"y"} / 16 + INT(k / o{"props"}{"cols"})][o{"x"} / 16 + k MOD o{"props"}{"cols"}] = list[k]
+                NEXT k
+            ENDIF
+        NEXT
+    ENDIF
+NEXT
 
 DIM blocks AS ARRAY = ZEROS(5000)
 FOR EACH k IN m{"solid"}
@@ -66,6 +70,7 @@ FOR r = r0 TO r0 + rh - 1
         DIM row AS ARRAY = ZEROS(cw * 16) + backdrop
         FOR EACH layer IN m{"layers"}
             DIM tiles AS ARRAY = TAKE(cw, DROP(c0, layer{"data"}[r]))
+            IF low_water ANDALSO layer{"name"} = "tide" THEN CONTINUEFOR
             IF layer{"name"} = "solid" THEN
                 IF y = 0 THEN wall = wall + tiles
                 CONTINUEFOR

@@ -60,21 +60,36 @@ ENDIF
 
 ' Folders of wasm/programs that the page loads when they are wanted, see
 ' wasm/js/packs.js. A pack is gzip over a line of JSON, [[name, size], ...], and
-' the bytes of the files.
+' the bytes of the files. A folder with a packs.json, {pack: [file, ...]}, comes
+' in several: the files named there in packs of their own, which the page loads
+' after the pack of the folder, and the rest in the pack with the folder's name.
 DIM packs AS ARRAY = ["bunnies"]
+DIM parts AS ARRAY = []          ' [pack, folder] of every pack that is written
 MakeFolder(SRC$ + "/packs")
 FOR EACH pack$ IN packs
-    DIM list_of AS ARRAY = []
-    DIM bodies AS ARRAY = []
-    FOR EACH name$ IN SORT(FILE.LIST(SRC$ + "/programs/" + pack$ + "/*"))
-        IF INDEXOF([".jdb", ".json", ".png"], PATH.EXT$(name$)) < 0 THEN CONTINUEFOR
-        DIM body$ AS STRING = BINREADER$(SRC$ + "/programs/" + pack$ + "/" + name$)
-        list_of = APPEND(list_of, [[name$, LEN(body$)]])
-        bodies = APPEND(bodies, body$)
+    DIM shares AS MAP = {}
+    DIM piece$ AS STRING = ""
+    IF FILE.EXISTS(SRC$ + "/programs/" + pack$ + "/packs.json") THEN shares = JSON.PARSE(TXTREADER$(SRC$ + "/programs/" + pack$ + "/packs.json"))
+    DIM elsewhere AS ARRAY = []
+    FOR EACH piece$ IN MAP.KEYS(shares)
+        elsewhere = APPEND(elsewhere, shares{piece$})
     NEXT
-    DIM pack_bytes$ AS STRING = CODEC.DEFLATE$(JSON.STRINGIFY$(list_of) + nl$ + JOIN(bodies, ""), 9, "gzip")
-    BINWRITER SRC$ + "/packs/" + pack$ + ".pack", pack_bytes$
-    PRINT "packs/"; pack$; ".pack: "; LEN(bodies); " files, "; ROUND(LEN(pack_bytes$) / 1048576, 1); " MB"
+    FOR EACH piece$ IN APPEND([pack$], SORT(MAP.KEYS(shares)))
+        DIM list_of AS ARRAY = []
+        DIM bodies AS ARRAY = []
+        FOR EACH name$ IN SORT(FILE.LIST(SRC$ + "/programs/" + pack$ + "/*"))
+            IF INDEXOF([".jdb", ".json", ".png"], PATH.EXT$(name$)) < 0 THEN CONTINUEFOR
+            IF piece$ = pack$ ANDALSO INDEXOF(elsewhere, name$) >= 0 THEN CONTINUEFOR
+            IF piece$ <> pack$ ANDALSO INDEXOF(shares{piece$}, name$) < 0 THEN CONTINUEFOR
+            DIM body$ AS STRING = BINREADER$(SRC$ + "/programs/" + pack$ + "/" + name$)
+            list_of = APPEND(list_of, [[name$, LEN(body$)]])
+            bodies = APPEND(bodies, body$)
+        NEXT
+        DIM pack_bytes$ AS STRING = CODEC.DEFLATE$(JSON.STRINGIFY$(list_of) + nl$ + JOIN(bodies, ""), 9, "gzip")
+        BINWRITER SRC$ + "/packs/" + piece$ + ".pack", pack_bytes$
+        parts = APPEND(parts, [[piece$, pack$]])
+        PRINT "packs/"; piece$; ".pack: "; LEN(bodies); " files, "; ROUND(LEN(pack_bytes$) / 1048576, 1); " MB"
+    NEXT
 NEXT
 IF LEN(OS.ARGS()) > 1 ANDALSO OS.ARGS()[1] = "--packs" THEN END
 
@@ -105,9 +120,10 @@ NEXT
 
 html$ = REGEX.REPLACE$("jdbasic\.js\?v=\w+", html$, "jdbasic.js?v=" + build$)
 DIM meta$ AS STRING = "<meta name='jdb-wasm' content='jdbasic.wasm.pack?v=" + build$ + "' data-size='" + LEN(packed$) + "'>"
-FOR EACH pack$ IN packs
-    DIM pack_file$ AS STRING = "packs/" + pack$ + ".pack"
-    meta$ = meta$ + nl$ + "<meta name='jdb-pack' data-name='" + pack$ + "' content='" + pack_file$ + "?v=" + CODEC.CRC32$(BINREADER$(SRC$ + "/" + pack_file$)) + "' data-size='" + FILE.SIZE(SRC$ + "/" + pack_file$) + "'>"
+DIM one_part AS ARRAY = []
+FOR EACH one_part IN parts
+    DIM pack_file$ AS STRING = "packs/" + one_part[0] + ".pack"
+    meta$ = meta$ + nl$ + "<meta name='jdb-pack' data-name='" + one_part[0] + "' data-into='" + one_part[1] + "' content='" + pack_file$ + "?v=" + CODEC.CRC32$(BINREADER$(SRC$ + "/" + pack_file$)) + "' data-size='" + FILE.SIZE(SRC$ + "/" + pack_file$) + "'>"
 NEXT
 html$ = REPLACE$(html$, "</head>", meta$ + nl$ + "</head>")
 IF INSTR(html$, "jdbasic.js?v=" + build$) < 0 ORELSE INSTR(html$, "jdb-wasm") < 0 THEN

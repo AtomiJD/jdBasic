@@ -1,0 +1,419 @@
+' The ground of Shell Bay: wet and dry sand, quay slabs, planks, weed, tide
+' pools, the sea with its shore, and the wall of the quay.
+OPTION "EXPLICIT"
+IMPORT TK
+EXPORT MODULE TKBAY
+
+DIM sand AS ARRAY = TK.TONES("sand")
+DIM drift AS ARRAY = TK.TONES("drift")
+DIM sea AS ARRAY = TK.TONES("sea")
+DIM kelp AS ARRAY = TK.TONES("kelp")
+DIM coral AS ARRAY = TK.TONES("coral")
+DIM stone AS ARRAY = TK.TONES("stone")
+DIM ash AS ARRAY = TK.TONES("ash")
+DIM plaster AS ARRAY = TK.TONES("plaster")
+DIM snow AS ARRAY = TK.TONES("snow")
+DIM night AS ARRAY = TK.TONES("night")
+
+' Letters for the pictures of the ground: a to f drift from dark to light, 0 to
+' 5 sand, g h i j kelp, s t u v sea, k l m coral, w x snow, p q r stone.
+EXPORT FUNC INKS() AS MAP
+    RETURN {"a": drift[0], "b": drift[1], "c": drift[2], "d": drift[3], "e": drift[4], "f": drift[5], "0": sand[0], "1": sand[1], "2": sand[2], "3": sand[3], "4": sand[4], "5": sand[5], _
+        "g": kelp[1], "h": kelp[2], "i": kelp[3], "j": kelp[4], "s": sea[1], "t": sea[2], "u": sea[3], "v": sea[4], "V": sea[5], "k": coral[1], "l": coral[2], "m": coral[3], "n": coral[4], "M": coral[5], _
+        "w": snow[3], "x": snow[5], "p": stone[1], "q": stone[2], "r": stone[3], "R": stone[4], "z": night[1], "A": ash[1], "B": ash[2], "C": ash[3], "D": ash[4], "P": plaster[1], "Q": plaster[2], "S": plaster[3], "T": plaster[4]}
+ENDFUNC
+DIM letters_of AS MAP = INKS()
+
+SUB Marks(pictures)
+    DIM one AS ARRAY
+    FOR EACH one IN pictures
+        TK.WRAPPED(one[0], one[1], one[2], letters_of)
+    NEXT
+ENDSUB
+
+' The harbour floor: sand that has just been left by the water, with ripples
+' that run on from tile to tile and the shine of what is still wet.
+SUB WetSand(kind)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    TK.START(1, 1)
+    TK.BAR(0, 0, 16, 16, drift[3])
+    FOR x = 0 TO 15
+        FOR y = 0 TO 1
+            DIM at_y AS INTEGER = 4 + y * 8 + ROUND(1.3 * SIN(x * 0.3927 + y * 2))
+            DIM worn AS DOUBLE = TK.GRAIN(INT(x / 4), y + kind * 5, 61)
+            IF worn > 0.42 THEN TK.DOT(x, at_y, drift[4])
+            IF worn > 0.35 THEN TK.DOT(x, at_y + 1, drift[2])
+        NEXT y
+    NEXT x
+    DIM sets AS ARRAY = [[[11, 8, ["e"]]], [[3, 8, ["ee"]], [12, 14, ["c"]]], [[6, 0, ["c"]], [13, 9, ["e"]]], _
+        [[4, 6, [".cc..", "cuuuc", ".uvvu", "..uu."]]], [[9, 7, ["fe", "cb"]], [2, 15, ["f"]]], [[3, 7, [".j", "ih", "g."]], [12, 1, ["c"]]], [[7, 7, ["b.b", ".b."]]]]
+    Marks(sets[kind])
+ENDSUB
+
+' Sand above the high water: light, with grains and small dunes.
+SUB DrySand(kind)
+    TK.START(1, 1)
+    TK.BAR(0, 0, 16, 16, sand[3])
+    Marks([[[3, 4, ["2"]], [11, 2, ["4"]], [7, 11, ["2"]], [14, 13, ["4"]]], [[2, 3, ["444..", "..222"]], [10, 12, ["2"]], [13, 6, ["4"]]], [[8, 9, ["..444.", "222..."]], [2, 13, ["4"]], [5, 2, ["2"]]], _
+        [[4, 5, ["x4", "21"]], [12, 11, ["2"]], [10, 1, ["4"]]], [[9, 4, ["ed", ".b"]], [3, 12, ["44"]], [14, 9, ["2"]]]][kind])
+ENDSUB
+
+' Slabs of the quay: one course a tile, each stone as long as chance has it,
+' worn light by feet.
+SUB Slab(kind)
+    TK.START(1, 1)
+    TK.BAR(0, 0, 16, 16, plaster[3])
+    TK.BAR(0, 15, 16, 1, plaster[2])
+    TK.BAR(0, 0, 16, 1, plaster[4])
+    DIM joint AS INTEGER = [4, 11, 7, 2, 13, -1, -1][kind]
+    IF joint >= 0 THEN
+        TK.BAR(joint, 0, 1, 15, plaster[2])
+        TK.BAR(joint + 1, 1, 1, 13, plaster[4])
+        TK.DOT(joint, 15, plaster[1])
+    ENDIF
+    Marks([[[10, 5, ["Q"]], [12, 11, ["TT"]]], [[4, 6, ["TTT"]], [2, 12, ["Q"]]], [[11, 9, ["Q"]], [2, 4, ["T"]]], [[8, 4, ["Q..", ".Q.", ".QQ"]], [13, 11, ["T"]]], [[11, 11, [".ij.", "i.ji"]], [5, 5, ["Q"]]], [[6, 9, ["33.", ".3."]], [11, 4, ["Q"]]], [[4, 7, ["TTTT"]], [9, 11, ["Q"]]]][kind])
+ENDSUB
+
+' Boards of the pier, bleached by the sun, laid across the way.
+EXPORT SUB PLANKTILE(kind)
+    DIM r AS INTEGER
+    DIM x AS INTEGER
+    TK.START(1, 1)
+    FOR r = 0 TO 3
+        DIM tone AS INTEGER = 3 + IIF((r + kind) MOD 3 = 0, 1, 0)
+        FOR x = 0 TO 15
+            DIM veined AS DOUBLE = TK.GRAIN(INT(x / 4), r * 7 + kind, 71)
+            TK.DOT(x, r * 4, drift[MIN([5, tone + 1])])
+            TK.DOT(x, r * 4 + 1, drift[tone])
+            TK.DOT(x, r * 4 + 2, drift[tone - IIF(veined > 0.6, 1, 0)])
+            TK.DOT(x, r * 4 + 3, drift[1])
+        NEXT x
+    NEXT r
+    IF kind = 1 THEN Marks([[9, 5, ["b.", "cb"]]])
+    IF kind = 2 THEN Marks([[4, 9, ["aab"]], [12, 1, ["b"]]])
+    IF kind = 3 THEN Marks([[6, 3, ["aaaaa"]], [2, 13, ["b"]]])
+ENDSUB
+
+EXPORT SUB GROUNDS()
+    DIM k AS INTEGER
+    DIM n AS INTEGER
+    FOR k = 0 TO 6
+        WetSand(k)
+        n = TK.ADD(TK.PIXELS())
+    NEXT k
+    TK.MIX("Wet sand", IOTA(7), [12, 9, 9, 1, 2, 2, 3])
+    TK.GROUP("Wet sand", 1)
+    FOR k = 0 TO 4
+        DrySand(k)
+        n = TK.ADD(TK.PIXELS())
+    NEXT k
+    TK.MIX("Dry sand", 7 + IOTA(5), [8, 5, 5, 1, 2])
+    TK.GROUP("Dry sand", 8)
+    FOR k = 0 TO 6
+        Slab(k)
+        n = TK.ADD(TK.PIXELS())
+    NEXT k
+    TK.MIX("Quay slabs", 12 + IOTA(7), [5, 5, 4, 1, 1, 2, 7])
+    TK.GROUP("Quay slabs", 13)
+    FOR k = 0 TO 3
+        PLANKTILE(k)
+        n = TK.ADD(TK.PIXELS())
+    NEXT k
+    TK.MIX("Planks of wood", 19 + IOTA(4), [6, 3, 3, 2])
+    TK.GROUP("Planks of wood", 20)
+ENDSUB
+
+' ---- the sea ----
+
+' One tile of open sea. The even tone joins from tile to tile; short crests lie
+' on it, and in a moving tile they swell and sink where they are.
+SUB OpenSea(kind, phase)
+    TK.START(1, 1)
+    TK.BAR(0, 0, 16, 16, sea[2])
+    DIM go AS INTEGER = [0, 1, 2, 1][phase]
+    SWITCH kind
+        CASE 0
+            EXITSWITCH
+        CASE 1
+            Marks([[2, 9, ["..uuuu..", "uu....uu", "..ssss.."]], [11, 2, ["sss"]]])
+        CASE 2
+            Marks([[7, 5, ["uuu....", "...uuu.", "ssss..."]], [1, 13, ["sss"]]])
+        CASE 3
+            Marks([[3, 3, [["...uuu...", "uuu...uuu", "..ssss..."], ["..uuuuu..", "uu.....uu", "..sssss.."], ["..uvvvu..", "uu..v..uu", ".ssssss.."], ["..uuuuu..", "uu.....uu", "..sssss.."]][phase]], [9, 12, ["sss"]]])
+        CASE 4
+            Marks([[2 + go, 8, [["uuu....", "...sss."], ["uuuuu..", "....sss"], [".uvvvu.", "u.....s"], ["..uuu..", "uu...ss"]][phase]], [12, 2, ["ss"]]])
+        CASE 5
+            Marks([[6, 6, [["...", ".v.", "..."], [".v.", "vxv", ".v."], ["...", ".x.", "..."], ["...", "...", "..."]][phase]], [2, 13, ["sss"]], [10 - go, 11, ["uuu"]]])
+    ENDSWITCH
+ENDSUB
+
+' The pieces of the shore in four phases: a white seam that runs up and falls
+' back, light shallow water behind it, a second broken line further out. The
+' full piece stands still.
+SUB SeaTerrain()
+    DIM first AS INTEGER = TK.OPENTERRAIN("Sea water", 0, TRUE)
+    DIM phase AS INTEGER
+    DIM n AS INTEGER
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    DIM made AS INTEGER
+    OpenSea(0, 0)
+    DIM calm AS ARRAY = TK.PIXELS()
+    FOR phase = 0 TO 3
+        DIM up AS DOUBLE = [0, 0.8, 1.6, 0.8][phase]
+        FOR n = 0 TO 46
+            DIM deep AS ARRAY = TK.DEPTHSOF(n, 12, 0.9)
+            TK.START(1, 1)
+            FOR y = 0 TO 15
+                FOR x = 0 TO 15
+                    DIM d AS DOUBLE = deep[(y + 12) * 16 + x] - 3 + up + 0.5 * SIN((x + y) * 0.7854 + phase * 1.5708)
+                    IF n = 46 THEN d = 99
+                    DIM c AS INTEGER = calm[y * 16 + x]
+                    IF d < 0 THEN
+                        c = 0
+                    ELSEIF d < 1.5 THEN
+                        c = snow[5]
+                    ELSEIF d < 2.3 THEN
+                        c = sea[5]
+                    ELSEIF d < 4.4 THEN
+                        c = sea[4]
+                    ELSEIF d < 5.6 THEN
+                        c = IIF((x + y) MOD 2 = 0, sea[4], sea[3])
+                    ELSEIF d < 8 THEN
+                        c = sea[3]
+                    ELSEIF d < 9 ANDALSO TK.GRAIN(INT(x / 3), INT(y / 3), 81 + phase) > 0.5 THEN
+                        c = sea[4]
+                    ELSEIF d < 10.4 ANDALSO (x + y) MOD 2 = 0 THEN
+                        c = sea[3]
+                    ENDIF
+                    TK.DOT(x, y, c)
+                NEXT x
+            NEXT y
+            made = TK.ADD(TK.PIXELS())
+            TK.BLOCKS(made)
+        NEXT n
+        TK.FILLROW
+    NEXT phase
+    FOR n = 0 TO 45
+        TK.ANIM(first + n + 48 * IOTA(4, 0), 3)
+    NEXT n
+    ' what a full piece may be instead: most of it still, some of it moving
+    DIM from_no AS INTEGER = TK.NEXTTILE()
+    DIM kinds AS ARRAY = []
+    DIM k AS INTEGER
+    FOR k = 0 TO 5
+        IF k < 3 THEN
+            OpenSea(k, 0)
+            PUSH(kinds, TK.ADD(TK.PIXELS()))
+            TK.BLOCKS(kinds[k])
+        ELSE
+            DIM turns AS ARRAY = []
+            FOR phase = 0 TO 3
+                OpenSea(k, phase)
+                PUSH(turns, TK.ADD(TK.PIXELS()))
+                TK.BLOCKS(turns[phase])
+            NEXT phase
+            PUSH(kinds, turns[0])
+            TK.ANIM(turns, 2)
+        ENDIF
+    NEXT k
+    TK.MIX("Sea water, open", kinds, [14, 6, 6, 3, 2, 1])
+    ' water under a thing that stands out of it: a white seam at its upper edge
+    DIM round_it AS ARRAY = []
+    FOR phase = 0 TO 3
+        OpenSea(0, 0)
+        FOR x = 0 TO 15
+            DIM lap AS INTEGER = ROUND(1.5 + SIN(x * 0.7854 + phase * 1.5708) + 0.5 * SIN(x * 1.1781 - phase * 1.5708))
+            TK.BAR(x, 0, 1, lap + 1, snow[5])
+            TK.DOT(x, lap + 1, sea[4])
+            IF x MOD 3 > 0 THEN TK.DOT(x, lap + 3, sea[3])
+        NEXT x
+        PUSH(round_it, TK.ADD(TK.PIXELS()))
+        TK.BLOCKS(round_it[phase])
+    NEXT phase
+    TK.ANIM(round_it, 3)
+    TK.MIX("Sea water, at a thing", [round_it[0]], [1])
+    TK.GROUP("Open sea water", from_no)
+    TK.FILLROW
+ENDSUB
+
+' What the sea leaves behind: still, light, with the sky in it.
+SUB PoolTerrain()
+    DIM n AS INTEGER
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    DIM first AS INTEGER = TK.OPENTERRAIN("Tide pool water", 0, FALSE)
+    FOR n = 0 TO 46
+        DIM deep AS ARRAY = TK.DEPTHSOF(n, 14, 1.1)
+        TK.START(1, 1)
+        FOR y = 0 TO 15
+            FOR x = 0 TO 15
+                DIM d AS DOUBLE = deep[(y + 12) * 16 + x] - 2.4
+                DIM c AS INTEGER = sea[3]
+                IF d < 0 THEN
+                    c = IIF(d > -1.3, drift[1], 0)
+                ELSEIF deep[(y + 10) * 16 + x] < 2.4 THEN
+                    c = drift[0]
+                ELSEIF d < 1.2 THEN
+                    c = sea[4]
+                ELSEIF d > 4 ANDALSO ((y = 6 ANDALSO x > 3 ANDALSO x < 9) ORELSE (y = 7 ANDALSO x > 7 ANDALSO x < 12)) THEN
+                    c = sea[4]
+                ELSEIF TK.GRAIN(x, y, 91) > 0.96 THEN
+                    c = sea[2]
+                ENDIF
+                TK.DOT(x, y, c)
+            NEXT x
+        NEXT y
+        DIM made AS INTEGER = TK.ADD(TK.PIXELS())
+    NEXT n
+    TK.FILLROW
+ENDSUB
+
+' Ribbons of weed over each other, all lying the way the water ran off.
+SUB Ribbons(kind)
+    DIM k AS INTEGER
+    DIM i AS INTEGER
+    TK.START(1, 1)
+    TK.BAR(0, 0, 16, 16, kelp[1])
+    FOR k = 0 TO 9
+        DIM x0 AS INTEGER = INT(TK.GRAIN(k, kind, 171) * 16)
+        DIM y0 AS INTEGER = (k * 5 + INT(TK.GRAIN(k, kind, 172) * 3)) MOD 16
+        DIM tone AS INTEGER = 2 + IIF(k > 5, 1, 0)
+        FOR i = 0 TO 7 + k MOD 4
+            DIM y AS INTEGER = (y0 + INT(i / 3) + ROUND(SIN(i * 0.9 + k)) + 32) MOD 16
+            TK.DOT((x0 + i) MOD 16, y, kelp[MIN([5, tone + IIF(i > 2 ANDALSO i < 6, 1, 0)])])
+            TK.DOT((x0 + i) MOD 16, (y + 1) MOD 16, kelp[tone - 1])
+        NEXT i
+    NEXT k
+ENDSUB
+
+SUB WeedTerrain()
+    Ribbons(0)
+    DIM inside AS ARRAY = TK.PIXELS()
+    DIM n AS INTEGER
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    DIM first AS INTEGER = TK.OPENTERRAIN("Weed", 0, FALSE)
+    FOR n = 0 TO 46
+        DIM deep AS ARRAY = TK.DEPTHSOF(n, 14, 1.6)
+        TK.START(1, 1)
+        FOR y = 0 TO 15
+            FOR x = 0 TO 15
+                DIM d AS DOUBLE = deep[(y + 12) * 16 + x] - 1.5 - 6 * TK.GRAIN(INT((x + y) / 3), INT((y * 2 - x + 40) / 5), 95)
+                IF d >= 0 THEN TK.DOT(x, y, inside[y * 16 + x])
+            NEXT x
+        NEXT y
+        DIM made AS INTEGER = TK.ADD(TK.PIXELS())
+    NEXT n
+    DIM open_no AS INTEGER = TK.NEXTTILE()
+    FOR n = 1 TO 3
+        Ribbons(n)
+        made = TK.ADD(TK.PIXELS())
+    NEXT n
+    TK.MIX("Weed, open", open_no + IOTA(3, 0), [1, 1, 1])
+    TK.FILLROW
+ENDSUB
+
+' ---- the quay ----
+
+' The coping: long hewn stones along the edge, light on top.
+SUB CopingTerrain()
+    DIM n AS INTEGER
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    DIM first AS INTEGER = TK.OPENTERRAIN("Cliff edge", 0, FALSE)
+    FOR n = 0 TO 46
+        DIM deep AS ARRAY = TK.DEPTHSOF(n, 3, 0)
+        TK.START(1, 1)
+        FOR y = 0 TO 15
+            FOR x = 0 TO 15
+                DIM d AS DOUBLE = deep[(y + 12) * 16 + x]
+                IF d < 0 THEN
+                    TK.DOT(x, y, 0)
+                ELSEIF d < 1 THEN
+                    TK.DOT(x, y, ash[1])
+                ELSEIF d < 6 THEN
+                    DIM joint AS BOOLEAN = x = 7 ORELSE y = 7
+                    TK.DOT(x, y, ash[IIF(d < 2, 5, IIF(d > 5, 2, IIF(joint, 2, IIF(TK.GRAIN(INT(x / 2), y, 97) > 0.85, 3, 4))))])
+                ELSEIF d < 7 THEN
+                    TK.DOT(x, y, plaster[2])
+                ENDIF
+            NEXT x
+        NEXT y
+        DIM made AS INTEGER = TK.ADD(TK.PIXELS())
+    NEXT n
+    TK.FILLROW
+ENDSUB
+
+' The wall under the edge, w cells wide and three high. The upper row is dry;
+' below the line of high water it is dark and green, with barnacles.
+SUB WallPicture(w)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    TK.START(w, 3)
+    FOR y = 0 TO 47
+        DIM course AS INTEGER = INT(y / 8)
+        FOR x = 0 TO w * 16 - 1
+            DIM f AS INTEGER = y MOD 8
+            DIM q AS INTEGER = (x + course * 7) MOD 16
+            DIM g AS DOUBLE = TK.GRAIN(INT(((x + course * 7) MOD 96) / 16), course, 101)
+            DIM t AS INTEGER = IIF(g > 0.6, 3, 2)
+            IF f = 0 THEN t = t + 1
+            IF f = 7 ORELSE q = 15 THEN t = 0
+            IF q = 0 ANDALSO f < 7 THEN t = t + 1
+            IF y < 5 THEN t = MAX([0, t - 1])
+            DIM wet AS DOUBLE = 19 + 2 * SIN(x * 0.3927) + 2.5 * TK.GRAIN(INT(x / 2), 1, 103)
+            DIM c AS INTEGER = ash[MIN([4, t])]
+            IF y > wet THEN c = stone[MIN([3, t])]
+            IF y > wet ANDALSO y < wet + 2 THEN c = kelp[3]
+            IF y >= wet + 2 ANDALSO y < wet + 7 ANDALSO TK.GRAIN(x, INT(y / 4), 104) > 0.45 THEN c = kelp[2]
+            IF y > 30 ANDALSO TK.GRAIN(INT(x / 2), INT(y / 5), 105) > 0.72 THEN c = kelp[IIF(x MOD 2 = 0, 1, 2)]
+            TK.DOT(x, y, c)
+        NEXT x
+    NEXT y
+    DIM k AS INTEGER
+    FOR k = 0 TO w * 2 - 1
+        DIM bx AS INTEGER = INT(TK.GRAIN(k, 1, 107) * (w * 16 - 4))
+        DIM by AS INTEGER = 27 + INT(TK.GRAIN(k, 2, 107) * 15)
+        TK.LETTERS(bx, by, [".x.", "xzx", "Bx."], letters_of)
+    NEXT k
+    ' weed that hangs from the joints, and the damp foot
+    FOR k = 0 TO w * 2 - 1
+        DIM hx AS INTEGER = 2 + INT(TK.GRAIN(k, 3, 107) * (w * 16 - 6))
+        DIM hy AS INTEGER = 23 + (k MOD 3) * 8
+        DIM hang AS INTEGER = 4 + INT(TK.GRAIN(k, 4, 107) * 6)
+        TK.BAR(hx, hy, 1, hang, kelp[4])
+        TK.BAR(hx + 1, hy, 1, hang - 2, kelp[2])
+        TK.BAR(hx + 2, hy, 1, hang - 1, kelp[3])
+    NEXT k
+    TK.BAR(0, 46, w * 16, 2, night[1])
+ENDSUB
+
+EXPORT SUB QUAYWALL()
+    WallPicture(6)
+    TK.STAMP("Cliff", REPEAT$("x", 18))
+    DIM k AS INTEGER
+    FOR k = 0 TO 1
+        WallPicture(1)
+        TK.BAR(IIF(k = 0, 0, 13), 0, 3, 48, ash[1])
+        TK.BAR(IIF(k = 0, 1, 13), 0, 1, 48, ash[IIF(k = 0, 4, 2)])
+        TK.DIMMED(IIF(k = 0, 0, 13), 20, 3, 28, 1)
+        TK.STAMP(IIF(k = 0, "Cliff, left end", "Cliff, right end"), "xxx")
+    NEXT k
+ENDSUB
+
+EXPORT SUB TERRAINS()
+    DIM first AS INTEGER
+    WetSand(0)
+    DIM wet AS ARRAY = TK.PIXELS()
+    DrySand(0)
+    first = TK.FLAT("Dry sand", TK.PIXELS(), {"outside": wet, "outside_no": 1, "inset": 2.4, "round": 14, "wave": 1.3, "edges": [drift[4], sand[1], sand[2]], "crumbs": drift[3]})
+    WeedTerrain
+    PoolTerrain
+    SeaTerrain
+    CopingTerrain
+    TK.START(1, 1)
+    TK.BAR(0, 0, 16, 16, night[1])
+    first = TK.FLAT("Shadow", TK.PIXELS(), {"wave": 0.3, "inset": 1})
+ENDSUB

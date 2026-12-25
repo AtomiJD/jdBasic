@@ -986,6 +986,7 @@ DIM title_at = 0
 ' ---- the pot ----
 
 ' Two things go in, one comes out. What has worked once stands in the list.
+EXPORT DIM POT_TITLE$ = "cook.title"
 EXPORT SUB OPENPOT()
     DIM st = {"at": 0, "inside": TRUE, "note": T$("cook.hello")}
     DIM chosen = []
@@ -998,7 +999,7 @@ EXPORT SUB OPENPOT()
         BUNNY_CORE.GLASS(0, 0, 640, 360, [18, 14, 34], 110)
         BUNNY_CORE.PANEL("window", 40, 40, 270, 280)
         BUNNY_CORE.PANEL("window", 318, 40, 282, 280)
-        BUNNY_CORE.SAY(56, 54, T$("cook.title"), Ink())
+        BUNNY_CORE.SAY(56, 54, T$(POT_TITLE$), Ink())
         ' A thing that lies in the pot is no longer in the bag.
         DIM ids = FILTER(LAMBDA USE(chosen) q$ -> BUNNY_RULES.AMOUNT(q$) > COUNT(chosen, q$), BUNNY_RULES.FORPOT())
         st{"at"} = CLAMP(st{"at"}, 0, MAX([0, LEN(ids) - 1]))

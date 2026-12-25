@@ -1,0 +1,9 @@
+' Draws set_bay_rooms: every indoor place of Shell Bay and the grey ship.
+'   jdBasic tools/bunnies/gen_tiles_bay_rooms.jdb       (from the root of the worktree)
+OPTION "EXPLICIT"
+IMPORT TK, TKBAYROOMS
+
+TK.NEWSHEET()
+TKBAYROOMS.STRUCTURE
+TKBAYROOMS.FURNITURE
+TK.WRITESHEET("wasm/programs/bunnies", "set_bay_rooms", FALSE)

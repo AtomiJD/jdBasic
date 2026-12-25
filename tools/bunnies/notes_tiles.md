@@ -360,3 +360,166 @@ depths, 8 shelves in steps up to the window, 9 jars on threads, 10 two ladders,
 - Persons `frog_a`, `frog_b` stand on `choir_a`, `choir_b`, two cells apart.
 - `face` of a door is where somebody looks who steps out of it.
 - `map_wood`, `map_hollow` and both battles need entries in `data_world.json`.
+
+# Shell Bay (chapter 3)
+
+The sample: `set_bay` with its grey twin and `map_bay_sample`, 60 x 40.
+
+## Files
+
+| File | What it does |
+|---|---|
+| `tkbay.jdb` | sand, slabs, planks, weed, tide pools, the sea and its shore, coping and wall of the quay |
+| `tkbaythings.jdb` | pier, steps, posts, wreck, rocks, shells, goods of the quay |
+| `tkbayplaces.jdb` | harbour office, smoke house, fish stall, foot of the lighthouse |
+| `gen_tiles_bay.jdb` | writes the set |
+| `plan_map_bay_sample.json` | the plan of the sample |
+
+`gen_maps_view.jdb` knows the words `low` (without the tide), `grey` and `whole`:
+`gen_maps_view.jdb map_bay_sample 2 0 0 bay_low low whole`. It shows the
+pictures of finds that are not taken.
+
+## The layer `tide` in a plan
+
+Plans without these steps give the same maps as before.
+
+| Step | Place |
+|---|---|
+| `tide Terrain` | c,r,w,h: high water of this terrain reaches these cells, and the map gets the layer `tide` |
+| `blob Tide`, `hole Tide`, `box Tide`, `cut Tide` | as for a terrain: form the reach of high water, for example round a beach |
+| `hard` | c,r,w,h: cells the water meets without a shore and does not cover, for a pier: its deck and the first row of its front |
+
+- High land, the upper row of the wall below it and hard cells stay out of the
+  tide by themselves. A wall is three rows high; two of them are under water at
+  high water.
+- The pieces are chosen as if the sea of low water and the tide were one water.
+  Cells with the shore of low water get a tile of the tide as well, so that no
+  white seam runs through open water. Those cells are water at both levels.
+- What stands on the floor and has its upper part in `above` or `roof` rises out
+  of high water by itself: wreck, large rocks, mooring posts. The water below it
+  takes the tile `Sea water, at a thing` with a white seam.
+- A mix named `<terrain>, open` is taken for the full pieces of that terrain.
+- `houses` in a plan takes the place of `plan_houses.json` for that map.
+- The editor takes eight layers. With `tide` a map has eight, so a map of the
+  bay cannot have `pieces` as well: no `grove`, `crown`, `stand`, `canopy`.
+
+## What the game needs to know
+
+- The tiles of `tide` are in the list `solid` of the set. The walls of high water
+  are those of all layers, the walls of low water those without `tide`.
+- The boat goes on cells with a tile in `tide` and on the sea in `detail`: the
+  pieces of the terrain `Sea water` and the tiles of its mixes. `Tide pool water`
+  is shallow: feet go through it.
+- `pier`: x, y is the cell where one stands, `face` the direction of the water.
+  It is found 12 to 120 pixels further on. `pier_quay` has the front of the
+  pier between, `pier_rock` is a step above the water.
+- `bell_tide` is a `bell` with `id=tidebell`. There is no picture of it in the
+  tiles; the engine draws the prop.
+- `boat` is a `prop` before the pier. At low water it lies on the sand there.
+- `find_quay` is a `search` with `when=tide.low`; `find_quay_picture` is its `swap`
+  on `things` with `when=!taken.map_bay_sample/find_quay`, so the tide covers it.
+- `harbour_master fish_seller sailor_1 sailor_2 shell_seeker rock_keeper` are
+  spots for persons, all reached at both levels.
+- Texts still to be written: `search.sea_glass search.anchor search.wreck
+  search.tide_table`.
+
+## Moving tiles
+
+Water moves in four phases. Most of the open sea stands still: three of its six
+tiles move, and they are chosen for about one cell in five. The shore moves.
+
+| View of 40 x 23 cells with the most of them | Moving tiles |
+|---|---|
+| quay at low water | 86 |
+| quay at high water | 264: 181 in `tide`, 83 in the layers below it |
+| `map_wood`, for comparison | 488 |
+
+At high water up to 777 cells of a view hold a tile of `tide`, moving or not. An
+engine that leaves out what lies below an opaque tile of the tide saves some of
+the others. `check_tiles.jdb` counts again and allows no more than the wood has.
+
+The grey sheet has the same four phases. For a sea that stands still the engine
+has to hold the first phase in grey places.
+
+## Checks
+
+- `check_tiles.jdb map_wood=tmp/bunnies/wrong.json` checks a file in place of a map.
+- Nothing covers what can be taken, on every map. Two rules:
+  - Strict, for a find with a picture of its own (a swap with `!taken.`): no tile of
+    `above` or `roof` over any of its cells.
+  - Softer, for a `search`, a `chest` and a `dig`: `above` and `roof` together hide
+    less than half of the pixels of its cells. Exactly half fails. For a `search` the
+    upper part of the searched thing itself does not count: the stamp whose solid
+    cells lie in the box of the object or directly below it.
+  - What fails is moved, or the thing over it is. A `search` with a thing of its own
+    (barrel, sacks, beehives) moves together with that thing.
+- Two levels: from `start` everything is reached at low water on foot and at high
+  water on foot and by boat, except what carries `when=tide.low` or `tide.high`;
+  what carries `tide.low` lies on cells of the tide; every pier has water before it.
+
+## Small touches
+
+Floor: 1 ripples that run on from tile to tile, 2 a rim of dried sand, 3 pools
+with a dark bank, 4 weed combed one way, 5 shells, whole and broken, 6 mussels,
+7 a starfish or two, 8 driftwood on the beach, 9 an anchor half in the sand.
+
+Quay: 1 a green line where high water ends, 2 barnacles below it, 3 weed that
+hangs from the joints, 4 lower steps green and wet, 5 iron ladders and rings,
+6 bollards with a rope laid round them, 7 boards of the pier of unlike length,
+8 a flag that hangs down without wind.
+
+Houses: 1 a round window like a porthole, 2 a board with the tide, 3 a lifebuoy,
+4 fish on a line under the eaves, 5 fish on ice, 6 nets with floats of cork,
+7 crab pots.
+
+Sea: 1 a white seam that runs up and falls back, 2 light shallow water behind it,
+3 crests that swell and sink where they are, 4 a glint now and then, 5 foam round
+wreck, rocks, posts and pier.
+
+# Shell Bay, the whole chapter
+
+`map_bay` 112 x 80, `map_bay_rooms` 80 x 48, `map_fight_bay` and
+`map_fight_floor` 40 x 23, and a door from `map_wood`. `map_bay_sample` stays as
+it is: the first part of `set_bay` has not changed.
+
+## Files of the chapter
+
+| File | What it does |
+|---|---|
+| `tkbaytown.jdb` | tavern, smithy, warehouse, its back door, two fisher houses, each with lit windows and an open door |
+| `tkbayship.jdb` | the grey ship, boats, bell, bottle, nest, goods of the quay, signs, dunes, tent |
+| `tkbayfar.jdb` | the two backgrounds of the battle grounds |
+| `gen_tiles_bay.jdb` | writes `set_bay` and its grey twin |
+| `tkbayrooms.jdb`, `gen_tiles_bay_rooms.jdb` | write `set_bay_rooms`, which has no grey twin |
+| `plan_map_bay.json`, `plan_map_bay_rooms.json`, `plan_map_fight_bay.json`, `plan_map_fight_floor.json` | the plans |
+
+## More keys of a plan
+
+- `rolls`: `{"Terrain": n}`, the chance number at which the variety of a terrain
+  begins. `map_wood` pins `Thicket` and `Bramble hedge` with it, so that the way to
+  the bay leaves most of the other cells as they were.
+- `lamps` of a house in `houses`: lit panes within so many cells share one light,
+  3 when it is left out. The houses of the bay take 6 and 7, so that no view has
+  more than 24 lights.
+
+## What the game needs to know
+
+- Boat only, `when=tide.high`: the ship, the back of the warehouse and the three
+  islands with their piers. The headland with the lighthouse is reached on foot at
+  low water, so its door, pier and keeper have no `when`.
+- `in_warehouse` and `in_warehouse_back` are two ways into one room.
+  `out_warehouse_back` and `out_ship` carry `when=tide.high`, `hatch` carries
+  `when=tide.low`: nobody comes out where there is no way on.
+- The deck of the ship is stood on at high water. At low water the hull is in the
+  way and `under_ship` lies before it.
+- `area_den` is free floor in every cell at low water.
+- The sheets are sixteen tiles wide, so the ship is made of a bow and a stern.
+
+## Checks of the chapter
+
+- The boat of the check lies where the boat of the game lies: a hull of 18 x 9
+  pixels, 12 to 120 pixels from the pier, on water and not over a thing of the floor.
+- A pier with `when=tide.high` is not reached on foot at low water.
+- Every door of the bay has its other side, the hatch excepted.
+- Each room of the bay reaches its own doors only.
+- Busiest view of `map_bay`: 237 moving tiles at low water, 356 at high water.

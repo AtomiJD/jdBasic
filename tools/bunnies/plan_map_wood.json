@@ -1,6 +1,7 @@
 {"set":"set_wood","cols":112,"rows":80,"seed":7,
 "order":["Moonlit moss","Leaf litter","Root floor","Path","Shallow water","Deep still water","Dark water","Deep dark water","Thicket","Bramble hedge"],
 "variety":{"Path":"Worn path","Moonlit moss":"Bright moss","Leaf litter":"Leaf litter","Root floor":"Roots","Thicket":"Thicket","Bramble hedge":"Bramble hedge"},
+"rolls":{"Thicket":9110,"Bramble hedge":11847},
 "steps":[
 "fill Moss: 0,0,112,80",
 "box Thicket: 0,0,112,80",
@@ -38,6 +39,8 @@
 "clearway Thicket 3: 0,44 12,46 26,47 42,46 58,48 74,46 90,47 111,45",
 "clearway Thicket 4: 46,0 46,10 43,18 34,23 25,25",
 "clearway Thicket 2: 5,36 4,41 6,45",
+"clearway Thicket 5: 93,69 93,80",
+"cut Thicket: 82,61,4,7",
 "smooth Thicket: 2",
 "draw Bramble hedge: 4,3,2 xxxxxxxxxxxxxxxxx x...x.....x.....x x.x.x.xxx.x.xxxxx x.x...x.....x.x.. x.xxxxxxxxx.x.x.x x.........x.....x xxx.xxxxx.xxxxx.x x...x.....x.....x xxxxxx.xxxxxxxxxx",
 
@@ -79,8 +82,11 @@
 "way Path 2: 50,11 56,16 62,16",
 "way Path 2: 53,36 53,28 58,25 63,25 65,29",
 "blob Path: 56,61.6,3,1.8 47,35.6,3,1.4 59,38,2.4,1.2 76,35.4,6,2.4 81,34,3,1.6 62,16,3,1.2 25,59.6,2,1.4",
+"way Path 2: 82,58 83,61 84,65 88,67 92,70 93,74 93,80",
 "lay",
+"roll Chance: 11847",
 "vary Path",
+"roll Chance: 12121",
 
 "stand Owl's tree: 56,14",
 "stand Post tree: 42,33",
@@ -107,6 +113,7 @@
 "canopy",
 
 "put Signpost: 58,63",
+"put Signpost: 81,61",
 "bundle",
 "put Lantern post: 48,59 35,60 26,54 27,38 40,35 21,21 72,36",
 "put Boulder: 60,75 86,64 30,67 95,32 39,33",
@@ -149,8 +156,11 @@
 "roll Chance: 19253",
 
 "tuck Thicket=Wide bush/Violet bush/Bush/Wide brambles/Large fern/Fern/Brambles/Large fern: 0,0,112,40,110 0,40,112,40,110",
+"roll Chance: 39053",
 "tuck Thicket=Eyes in the dark/Small eyes in the dark/Small eyes in the dark: 2,3,108,74,34",
+"roll Chance: 41135",
 "tuck Thicket=Glow caps/Pink glow caps: 0,0,112,80,8",
+"roll Chance: 41429",
 "tuck Bramble hedge=Small eyes in the dark: 4,3,34,18,4",
 
 "flowers Night bells/Star flowers/Night bells: 60,59,2.4,1.2 20,58,3,1.4 46,39,3,1.2 101,8,3,1.2 13,29,2,1 80,22.6,3,1.2 56,18.4,2.4,1",
@@ -161,8 +171,27 @@
 "put Crossing roots: 55,69 45,56 74,60 35,37 60,39 23,56 86,24 53,31",
 "put Footprints: 56,76 53,58 33,59 41,37 25,40 64,38 89,30 60,59 68,60",
 "put_detail Snail track: 95,67 32,43 87,65 104,12",
-"scatter Fern/Rolled ferns/Toadstools/Pale toadstools/Stone/Fern: 40,68,40,11,20 8,52,46,16,34 60,54,38,22,34 14,36,36,8,24 50,22,42,20,30 90,28,20,16,14 48,10,40,14,20 92,5,18,10,10 1,24,28,15,16",
-"scatter Moss cushions/Clover of the wood/Tall blades/Fallen leaves/Fallen leaves, few/Twig/Acorns/Pebbles/Violet umbels, few/Star flowers, few/Moss cushions/Tall blades: 40,66,40,14,90 6,50,48,24,190 58,54,42,24,170 10,36,42,10,110 40,20,54,25,190 88,26,22,20,90 38,8,50,18,120 90,4,20,12,60 0,22,34,16,80 5,4,32,17,90",
+"scatter Fern/Rolled ferns/Toadstools/Pale toadstools/Stone/Fern: 40,68,40,11,20",
+"scatter Fern/Rolled ferns/Toadstools/Pale toadstools/Stone/Fern: 8,52,46,16,34",
+"scatter Fern/Rolled ferns/Toadstools/Pale toadstools/Stone/Fern: 60,54,38,22,34",
+"roll Chance: 43061",
+"scatter Fern/Rolled ferns/Toadstools/Pale toadstools/Stone/Fern: 14,36,36,8,24",
+"scatter Fern/Rolled ferns/Toadstools/Pale toadstools/Stone/Fern: 50,22,42,20,30",
+"scatter Fern/Rolled ferns/Toadstools/Pale toadstools/Stone/Fern: 90,28,20,16,14",
+"scatter Fern/Rolled ferns/Toadstools/Pale toadstools/Stone/Fern: 48,10,40,14,20",
+"scatter Fern/Rolled ferns/Toadstools/Pale toadstools/Stone/Fern: 92,5,18,10,10",
+"scatter Fern/Rolled ferns/Toadstools/Pale toadstools/Stone/Fern: 1,24,28,15,16",
+"scatter Moss cushions/Clover of the wood/Tall blades/Fallen leaves/Fallen leaves, few/Twig/Acorns/Pebbles/Violet umbels, few/Star flowers, few/Moss cushions/Tall blades: 40,66,40,14,90",
+"scatter Moss cushions/Clover of the wood/Tall blades/Fallen leaves/Fallen leaves, few/Twig/Acorns/Pebbles/Violet umbels, few/Star flowers, few/Moss cushions/Tall blades: 6,50,48,24,190",
+"scatter Moss cushions/Clover of the wood/Tall blades/Fallen leaves/Fallen leaves, few/Twig/Acorns/Pebbles/Violet umbels, few/Star flowers, few/Moss cushions/Tall blades: 58,54,42,24,170",
+"roll Chance: 84422",
+"scatter Moss cushions/Clover of the wood/Tall blades/Fallen leaves/Fallen leaves, few/Twig/Acorns/Pebbles/Violet umbels, few/Star flowers, few/Moss cushions/Tall blades: 10,36,42,10,110",
+"scatter Moss cushions/Clover of the wood/Tall blades/Fallen leaves/Fallen leaves, few/Twig/Acorns/Pebbles/Violet umbels, few/Star flowers, few/Moss cushions/Tall blades: 40,20,54,25,190",
+"scatter Moss cushions/Clover of the wood/Tall blades/Fallen leaves/Fallen leaves, few/Twig/Acorns/Pebbles/Violet umbels, few/Star flowers, few/Moss cushions/Tall blades: 88,26,22,20,90",
+"scatter Moss cushions/Clover of the wood/Tall blades/Fallen leaves/Fallen leaves, few/Twig/Acorns/Pebbles/Violet umbels, few/Star flowers, few/Moss cushions/Tall blades: 38,8,50,18,120",
+"scatter Moss cushions/Clover of the wood/Tall blades/Fallen leaves/Fallen leaves, few/Twig/Acorns/Pebbles/Violet umbels, few/Star flowers, few/Moss cushions/Tall blades: 90,4,20,12,60",
+"scatter Moss cushions/Clover of the wood/Tall blades/Fallen leaves/Fallen leaves, few/Twig/Acorns/Pebbles/Violet umbels, few/Star flowers, few/Moss cushions/Tall blades: 0,22,34,16,80",
+"scatter Moss cushions/Clover of the wood/Tall blades/Fallen leaves/Fallen leaves, few/Twig/Acorns/Pebbles/Violet umbels, few/Star flowers, few/Moss cushions/Tall blades: 5,4,32,17,90",
 
 "clear things: 59,77,1,1 9,32,1,1 31,10,1,1 84,41,1,1 96,9,1,1 20,60,1,1 95,69,1,1 25,29,1,1 99,41,1,1 92,72,1,1",
 "object start start: 56,75 face=up",
@@ -287,7 +316,7 @@
 "object animal frog3: 99,42 id=frog roam=10",
 
 "object chest -: 12,58 item=big_potion count=1 coins=20",
-"object chest -: 95,60 item=tonic count=2 coins=18",
+"object chest -: 96,60 item=tonic count=2 coins=18",
 "object chest -: 6,9 item=felt_slippers count=1 coins=0",
 "object chest -: 28,17 item=antidote count=2 coins=25",
 "object chest -: 35,6 item=potion count=3 coins=15",
@@ -389,5 +418,8 @@
 "object sound -: 60,48 id=brook size=170",
 "object sound -: 11,31 id=crickets size=200",
 "shine glow: 110 Glow_caps Glow_caps,_three Night_bells Moon_lilies Glow_troop Jar_of_light",
-"shine fungus: 100 Pink_glow_caps Pink_glow_troop"
+"shine fungus: 100 Pink_glow_caps Pink_glow_troop",
+"object door door_bay: 92,79,3,1 map=map_bay to=from_wood face=down",
+"object spot from_bay: 93,76 face=up",
+"object sign way_bay: 81,61,1,1 text=sign.to_bay"
 ]}

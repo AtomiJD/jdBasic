@@ -1,0 +1,279 @@
+' Draws the pictures of the things of Shell Bay, 24 x 24, one frame and one clip
+' each.
+'   jdBasic tools/bunnies/gen_sprites_bayicons.jdb look [zoom] [per row] [picture]
+'   jdBasic tools/bunnies/gen_sprites_bayicons.jdb make [folder]
+' Run from the root of the worktree.
+OPTION "EXPLICIT"
+IMPORT SPRITE_KIT
+IMPORT SPR
+
+CONST BODY = 0
+CONST CLOTHES = 1
+CONST FACE = 2
+CONST GEAR = 3
+
+DIM ids AS ARRAY = SPLIT("beer ice shell crab_shell sea_glass spyglass sea_boots ship_bell kraki_ink licence key_cage key_warehouse bottle_letter shell_blade coral_wand tide_stamp crab_vest net_vest pearl_ring rum_cake fish_soup bay_tile", " ")
+
+FUNC Hair(x0, y0, x1, y1) AS ARRAY
+    DIM n AS INTEGER = MAX([CEIL(ABS(x1 - x0)), CEIL(ABS(y1 - y0)), 1])
+    DIM dots AS ARRAY = []
+    DIM k AS INTEGER
+    FOR k = 0 TO n
+        DIM x AS INTEGER = ROUND(x0 + (x1 - x0) * k / n)
+        DIM y AS INTEGER = ROUND(y0 + (y1 - y0) * k / n)
+        PUSH(dots, SPR.BX(x, y, x, y))
+    NEXT k
+    RETURN SPR.ANYOF(dots)
+ENDFUNC
+
+SUB Steam(x, y)
+    SPR.ART(GEAR, x, y, [".w", "w.", ".w", "w."])
+ENDSUB
+
+SUB Shine(x, y)
+    SPR.ART(GEAR, x, y, [".w.", "www", ".w."])
+ENDSUB
+
+SUB Item(id$)
+    DIM k AS INTEGER
+    SWITCH id$
+        CASE "beer"
+            ' a wooden mug, and foam that does not fit in
+            SPR.ADD(BODY, SPR.LI([[17, 10, 1.4], [21, 11, 1.4], [21, 17, 1.4], [17, 18.4, 1.4]]), "wood", 3, 0)
+            SPR.ADD(BODY, SPR.RO([[4, 8], [17, 8], [18, 21], [3, 21]]), "wood", 4, 2)
+            FOR k = 0 TO 2
+                SPR.OVER(BODY, SPR.BX(7 + k * 4, 8, 7 + k * 4, 21), "wood", 2)
+            NEXT k
+            SPR.OVER(BODY, SPR.BX(0, 11, 18, 12) + SPR.BX(0, 18, 18, 19) > 0, "stone", 4)
+            SPR.ADD(CLOTHES, SPR.ANYOF([SPR.OV(5.4, 7, 3.2, 2.8), SPR.OV(10.4, 5.6, 4, 3.6), SPR.OV(15.4, 7, 3, 2.6), SPR.LI([[5, 8, 1.8], [4.4, 13, 1.5]])]), "snow", 5, 1)
+            SPR.ART(GEAR, 18, 2, [".w", "w.", ".w"])
+        CASE "ice"
+            SPR.ADD(BODY, SPR.SH([[3, 9], [11, 4], [21, 7.6], [20, 17], [12, 22], [4, 18]]), "blue", 5, 0)
+            SPR.FLAT(BODY, SPR.SH([[4.6, 9.4], [11.4, 5.6], [19, 8.2], [12, 12]]), "snow", 5)
+            SPR.FLAT(BODY, SPR.SH([[13, 13], [19, 9.6], [18.6, 16.4], [13, 20]]), "blue", 4)
+            SPR.FLAT(BODY, SPR.LI([[6, 12, 0.7], [6.6, 17, 0.7]]), "snow", 5)
+            ' somebody's fish is still in it
+            SPR.ART(CLOTHES, 6, 13, [".ii..", "ikii.", "iiiii", ".ii.i"])
+            Shine(18, 2)
+            SPR.FLAT(GEAR, SPR.OV(4, 21.6, 1.6, 1), "blue", 4)
+            SPR.FLAT(GEAR, SPR.OV(20.6, 20, 1.1, 1.5), "blue", 4)
+        CASE "shell"
+            SPR.ADD(BODY, SPR.RO([[8.4, 19], [2, 12], [3, 6.6], [8, 2.6], [15, 2.6], [20, 6.6], [21, 12], [14.6, 19]]), "blossom", 4, 2)
+            FOR k = -2 TO 2
+                SPR.OVER(BODY, SPR.LI([[11.5 + k * 0.9, 18, 0.6], [11.5 + k * 4, 4 + ABS(k), 0.7]]), "blossom", 2)
+            NEXT k
+            SPR.OVER(BODY, SPR.LI([[5, 8, 0.8], [8.4, 4.6, 0.8]]), "snow", 5)
+            SPR.ADD(BODY, SPR.RO([[7, 18], [16, 18], [15, 21.6], [8, 21.6]]), "blossom", 3, 0)
+            SPR.ART(GEAR, 19, 18, [".F.", "FfF", ".F."])
+        CASE "crab_shell"
+            ' an empty shell with the two holes for the eyes
+            SPR.ADD(BODY, SPR.RO([[2, 13], [5, 7], [11.6, 5], [18, 7], [21.4, 13], [17, 18.6], [11.6, 20], [6, 18.6]]), "coral", 3, 3)
+            FOR k = 0 TO 4
+                SPR.OVER(BODY, SPR.OV(5.4 + k * 3.1, 14 + (k MOD 2) * 2.4, 1.1, 0.9), "coral", 5)
+            NEXT k
+            SPR.ADD(CLOTHES, SPR.OV(8, 9.4, 1.6, 1.7), "coral", 0, 0)
+            SPR.ADD(CLOTHES, SPR.OV(15.2, 9.4, 1.6, 1.7), "coral", 0, 0)
+            FOR k = 0 TO 3
+                SPR.ADD(BODY, SPR.SH([[[1, 4, 18, 21][k], [9, 5, 5, 9][k]], [[1, 5, 19, 22][k], [5, 2, 2, 5][k]], [[4, 7, 20, 19][k], [8, 6, 7, 8][k]]]), "coral", 4, 0)
+            NEXT k
+            SPR.FLAT(CLOTHES, SPR.LI([[8, 17, 0.6], [11.6, 18, 0.6], [15, 17, 0.6]]), "coral", 1)
+        CASE "sea_glass"
+            ' three pieces the sea has rounded
+            SPR.ADD(BODY, SPR.RO([[3, 9], [8, 3], [14, 5], [13, 12], [6, 14]]), "teal", 4, 2)
+            SPR.ADD(BODY, SPR.RO([[12, 12], [18, 8], [21.6, 13], [18, 18], [13, 17]]), "blue", 4, 2)
+            SPR.ADD(BODY, SPR.RO([[5, 17], [9, 14.6], [14, 17], [12, 21.4], [6, 21]]), "leaf", 4, 2)
+            SPR.FLAT(CLOTHES, SPR.ANYOF([SPR.LI([[6, 8.4, 0.7], [8.4, 5.4, 0.7]]), SPR.LI([[15, 12, 0.6], [17.4, 10.4, 0.6]]), SPR.LI([[7.6, 17.6, 0.6], [9.4, 16.6, 0.6]])]), "snow", 5)
+            Shine(18, 2)
+        CASE "spyglass"
+            SPR.ADD(BODY, SPR.LI([[4, 19, 2.4], [8, 15.6, 2.4]]), "gold", 3, 1)
+            SPR.ADD(BODY, SPR.LI([[8.4, 15.4, 3], [13, 11.2, 3]]), "wood", 3, 1)
+            SPR.ADD(BODY, SPR.LI([[13.4, 11, 3.8], [18.4, 6.4, 4.2]]), "wood", 2, 2)
+            SPR.ADD(CLOTHES, SPR.LI([[16.6, 3.4, 1.4], [21.4, 9, 1.4]]), "gold", 3, 0)
+            SPR.ADD(CLOTHES, SPR.LI([[11, 9.4, 1], [15.4, 14.2, 1]]), "gold", 3, 0)
+            SPR.ADD(CLOTHES, SPR.LI([[6.6, 13.6, 0.9], [10, 17.4, 0.9]]), "gold", 3, 0)
+            SPR.FLAT(CLOTHES, SPR.LI([[19, 4, 0.8], [21.4, 6.8, 0.8]]), "blue", 5)
+            Shine(1, 3)
+            SPR.ART(GEAR, 19, 17, ["c.c", ".c."])
+        CASE "sea_boots"
+            FOR k = 0 TO 1
+                DIM bx AS DOUBLE = 1 + k * 9
+                DIM by AS DOUBLE = 3 - k
+                SPR.ADD(BODY, SPR.RO([[bx + 2, by], [bx + 8, by], [bx + 8, by + 11], [bx + 12, by + 14], [bx + 12, by + 18], [bx + 1.4, by + 18]]), "mustard", 3, 2)
+                SPR.ADD(CLOTHES, SPR.BX(bx + 1.6, by, bx + 8.4, by + 2), "cream", 4, 0)
+                SPR.ADD(CLOTHES, SPR.BX(bx + 1, by + 17, bx + 12, by + 18), "night", 3, 0)
+                SPR.OVER(BODY, SPR.BX(bx + 3, by + 5, bx + 3, by + 12), "mustard", 5)
+            NEXT k
+            ' a patch, and a drop that still came in
+            SPR.ART(CLOTHES, 13, 11, ["bbb", "bcb", "bbb"])
+            SPR.ART(GEAR, 20, 7, ["c", "c"])
+        CASE "ship_bell"
+            SPR.FLAT(BODY, SPR.LI([[9, 4, 0.9], [9, 1.6, 0.9], [14, 1.6, 0.9], [14, 4, 0.9]]), "wood", 2)
+            SPR.ADD(BODY, SPR.OV(11.5, 20, 2.2, 2.2), "stone", 3, 0)
+            SPR.ADD(BODY, SPR.RO([[8.6, 4], [14.4, 4], [17, 8], [17.4, 14], [21, 18.4], [2, 18.4], [5.6, 14], [6, 8]]), "gold", 3, 3)
+            SPR.OVER(BODY, SPR.BX(0, 15, 23, 15) + SPR.BX(0, 7, 23, 7) > 0, "gold", 1)
+            SPR.OVER(BODY, SPR.LI([[8.4, 9, 0.9], [8, 13, 0.9]]), "gold", 5)
+            ' sand and salt; a name was here
+            SPR.OVER(BODY, SPR.OV(17, 17, 3, 1.4), "teal", 4)
+            SPR.FLAT(CLOTHES, SPR.BX(10, 10, 14, 12), "gold", 1)
+            SPR.ART(CLOTHES, 10, 11, ["G.G.G"])
+        CASE "kraki_ink"
+            SPR.ADD(BODY, SPR.RO([[4, 11], [8, 8], [15, 8], [19, 11], [20, 20], [3, 20]]), "blue", 5, 1)
+            SPR.FLAT(BODY, SPR.RO([[4.6, 14], [18.4, 13], [18.6, 19], [4.4, 19]]), "violet", 1)
+            SPR.ADD(BODY, SPR.BX(8, 5, 15, 7), "blue", 5, 0)
+            SPR.ADD(BODY, SPR.BX(9, 2, 14, 4), "wood", 4, 0)
+            SPR.FLAT(BODY, SPR.LI([[5.6, 12, 0.6], [5.6, 17, 0.6]]), "snow", 5)
+            ' a small squid on the label
+            SPR.ADD(CLOTHES, SPR.BX(8, 11, 16, 18), "cream", 5, 0)
+            SPR.ART(CLOTHES, 9, 12, ["..444..", ".44444.", ".40404.", ".44444.", "4.4.4.4"], "coral")
+            SPR.ART(GEAR, 19, 5, [".X.", "XVX", ".X."])
+        CASE "licence"
+            ' a sheet with a seal, a wave drawn on it and one red cross too many
+            SPR.ADD(BODY, SPR.RO([[4, 3], [19, 2], [20, 18], [17, 20], [5, 21], [3, 18]]), "cream", 5, 1)
+            SPR.ADD(BODY, SPR.LI([[3.6, 3, 1.4], [19.4, 2.4, 1.4]]), "cream", 3, 0)
+            SPR.ART(BODY, 6, 6, ["nnn.nnn.nn", "..........", "nn.nnnn...", "..........", "bb..bb..bb", "..bb..bb.."])
+            SPR.ADD(CLOTHES, SPR.LI([[14, 17, 1.2], [13, 22, 1]]), "red", 2, 0)
+            SPR.ADD(CLOTHES, SPR.LI([[17, 17, 1.2], [18.6, 22, 1]]), "red", 2, 0)
+            SPR.ADD(CLOTHES, SPR.OV(15.6, 15.6, 3.6, 3.6), "gold", 3, 1)
+            SPR.ART(CLOTHES, 14, 14, [".o.", "ooo", ".o.", "ooo"])
+            SPR.ART(BODY, 6, 15, ["r.r", ".r.", "r.r"])
+        CASE "key_cage"
+            SPR.ADD(BODY, SPR.LI([[9, 13, 1.5], [18, 20, 1.5]]), "stone", 4, 0)
+            SPR.ADD(BODY, SPR.LI([[16, 18, 1.1], [18.4, 15, 1.1]]), "stone", 4, 0)
+            SPR.ADD(BODY, SPR.LI([[19, 20.6, 1.1], [21.4, 17.6, 1.1]]), "stone", 4, 0)
+            SPR.ADD(BODY, SPR.OV(7, 8.4, 5.4, 5.4), "stone", 4, 1)
+            SPR.CLEAR(SPR.OV(7, 8.4, 2.4, 2.4))
+            ' the fish on its string that tells whose it is
+            SPR.FLAT(CLOTHES, SPR.LI([[10, 5, 0.5], [14, 4, 0.5]]), "red", 3)
+            SPR.ADD(CLOTHES, SPR.ANYOF([SPR.OV(17, 5, 3, 2), SPR.SH([[19, 5], [22, 2.6], [22, 7.4]])]), "coral", 4, 0)
+            SPR.DOT(CLOTHES, 15, 4, "night", 0)
+        CASE "key_warehouse"
+            SPR.ADD(BODY, SPR.LI([[11.5, 10, 1.7], [11.5, 21, 1.7]]), "gold", 2, 0)
+            SPR.ADD(BODY, SPR.BX(12, 16, 17, 17), "gold", 2, 0)
+            SPR.ADD(BODY, SPR.BX(12, 20, 16, 21), "gold", 2, 0)
+            SPR.ADD(BODY, SPR.RO([[6, 2], [17, 2], [18, 9], [11.5, 11.4], [5, 9]]), "gold", 3, 1)
+            SPR.CLEAR(SPR.BX(9, 5, 10, 7) + SPR.BX(13, 5, 14, 7) > 0)
+            SPR.ADD(CLOTHES, SPR.SH([[2, 12], [8, 11], [9, 18], [3, 19]]), "wood", 4, 0)
+            SPR.ART(CLOTHES, 4, 14, ["WWW", "W.W", "WWW"])
+            SPR.FLAT(CLOTHES, Hair(6, 10, 5, 12), "cream", 4)
+        CASE "bottle_letter"
+            SPR.ADD(BODY, SPR.ANYOF([SPR.LI([[8, 15, 5.6], [12, 11, 5.4]]), SPR.LI([[14, 9, 2.4], [18.4, 4.8, 2]])]), "teal", 4, 2)
+            SPR.ADD(CLOTHES, SPR.LI([[6.6, 16, 2.2], [13, 10, 2.2]]), "cream", 5, 1)
+            SPR.OVER(CLOTHES, SPR.OV(9.8, 13, 1.4, 1.4), "red", 3)
+            SPR.ADD(CLOTHES, SPR.LI([[18.6, 4.4, 1.7], [20.6, 2.4, 1.6]]), "wood", 4, 0)
+            SPR.FLAT(GEAR, SPR.LI([[6.4, 10.6, 0.7], [10, 7.4, 0.7]]), "snow", 5)
+            SPR.ART(GEAR, 1, 20, [".w.ww.w...ww.w.w.", "bbbbbbbbbbbbbbbbb", ".bb..bbb..bb..bb."])
+        CASE "shell_blade"
+            ' a blade cut from a razor shell, a scallop for a guard
+            SPR.ADD(BODY, SPR.RO([[8, 13], [16, 4], [21.6, 1.4], [20.4, 7], [11, 16]]), "blossom", 5, 1)
+            FOR k = 0 TO 3
+                SPR.OVER(BODY, SPR.LI([[10 + k * 2.6, 10 - k * 2.4, 0.5], [13.4 + k * 2.2, 13.4 - k * 2.6, 0.5]]), "blossom", 3)
+            NEXT k
+            SPR.FLAT(BODY, Hair(11, 13, 20, 3), "snow", 5)
+            SPR.ADD(CLOTHES, SPR.LI([[7, 17, 1.7], [3, 21, 1.7]]), "sea", 2, 0)
+            SPR.ADD(CLOTHES, SPR.RO([[4.4, 10.6], [8, 10], [13.6, 16], [13, 19.4], [9.4, 18.6], [5.4, 14.6]]), "coral", 3, 1)
+            SPR.ADD(CLOTHES, SPR.OV(2.8, 21, 1.7, 1.7), "snow", 5, 0)
+            Shine(3, 3)
+        CASE "coral_wand"
+            SPR.ADD(BODY, SPR.LI([[4, 21, 1.6], [9, 14, 1.7], [12, 9, 1.8]]), "coral", 3, 1)
+            SPR.ADD(BODY, SPR.LI([[11, 11, 1.4], [8, 7, 1.3], [8, 3, 1.1]]), "coral", 3, 0)
+            SPR.ADD(BODY, SPR.LI([[12, 10, 1.5], [17, 9, 1.4], [20, 5.6, 1.1]]), "coral", 3, 0)
+            SPR.ADD(BODY, SPR.LI([[17, 9.4, 1.2], [20.6, 11.4, 1]]), "coral", 3, 0)
+            SPR.ADD(CLOTHES, SPR.OV(13.4, 5.4, 3.2, 3.2), "snow", 5, 1)
+            SPR.OVER(CLOTHES, SPR.OV(14.4, 6.4, 1.7, 1.6), "blossom", 5)
+            SPR.ADD(CLOTHES, SPR.LI([[6, 16.4, 1], [9, 18.4, 1]]), "teal", 4, 0)
+            SPR.ART(GEAR, 17, 15, [".c.", "cwc", ".c."])
+            SPR.ART(GEAR, 2, 9, [".w.", "www", ".w."])
+        CASE "tide_stamp"
+            ' a stamp with a wave cut into its foot
+            SPR.ADD(BODY, SPR.OV(11.6, 4.6, 4.2, 3.6), "drift", 4, 2)
+            SPR.ADD(BODY, SPR.BX(9, 8, 14, 12), "drift", 3, 1)
+            SPR.ADD(BODY, SPR.RO([[5, 12.6], [18, 12.6], [20, 17], [3, 17]]), "drift", 3, 1)
+            SPR.ADD(CLOTHES, SPR.BX(2, 17, 21, 19), "sea", 2, 0)
+            SPR.ADD(CLOTHES, SPR.BX(8, 11, 15, 12), "gold", 3, 0)
+            SPR.ART(BODY, 8, 14, ["b..b..b", ".bb.bb."])
+            SPR.ART(GEAR, 2, 21, ["b..bb..bb..bb..bb..b", ".bb..bb..bb..bb..bb."])
+            SPR.ART(BODY, 10, 3, ["J", "J"])
+        CASE "crab_vest"
+            SPR.ADD(BODY, SPR.RO([[4, 3], [8.4, 2], [11.5, 5], [14.6, 2], [19, 3], [21, 8], [18.4, 11], [19, 21], [4, 21], [4.6, 11], [2, 8]]), "coral", 3, 3)
+            FOR k = 0 TO 2
+                SPR.OVER(BODY, SPR.LI([[4, 11 + k * 3.4, 0.6], [11.5, 13 + k * 3.4, 0.6], [19, 11 + k * 3.4, 0.6]]), "coral", 1)
+            NEXT k
+            SPR.OVER(BODY, SPR.BX(11, 6, 11, 22), "coral", 0)
+            SPR.ADD(CLOTHES, SPR.OV(4.6, 5, 3, 2.2), "coral", 4, 0)
+            SPR.ADD(CLOTHES, SPR.OV(18.4, 5, 3, 2.2), "coral", 4, 0)
+            FOR k = 0 TO 1
+                SPR.ADD(CLOTHES, SPR.BX(10, 10 + k * 6, 13, 11 + k * 6), "gold", 3, 0)
+            NEXT k
+            SPR.OVER(BODY, SPR.OV(7.6, 9, 1.2, 1), "coral", 5)
+        CASE "net_vest"
+            SPR.ADD(BODY, SPR.RO([[4, 3], [8.4, 2], [11.5, 6], [14.6, 2], [19, 3], [21, 8], [18.4, 10], [19, 21], [4, 21], [4.6, 10], [2, 8]]), "sea", 1, 1)
+            FOR k = -4 TO 4
+                SPR.OVER(BODY, SPR.ANYOF([Hair(k * 6, 2, k * 6 + 19, 21), Hair(k * 6 + 7, 2, k * 6 - 12, 21)]) * SPR.BX(0, 0, 23, 23), "cream", 4)
+            NEXT k
+            SPR.ADD(CLOTHES, SPR.LI([[8.4, 2.6, 0.9], [11.5, 6.4, 0.9], [14.6, 2.6, 0.9]]), "cream", 5, 0)
+            SPR.ADD(CLOTHES, SPR.OV(5, 20.4, 1.9, 1.6), "red", 3, 0)
+            SPR.ADD(CLOTHES, SPR.OV(11.5, 20.8, 1.9, 1.6), "drift", 4, 0)
+            SPR.ADD(CLOTHES, SPR.OV(18, 20.4, 1.9, 1.6), "red", 3, 0)
+            ' a starfish that will not let go
+            SPR.ART(CLOTHES, 14, 9, ["..4..", "44444", ".444.", ".4.4."], "pumpkin")
+        CASE "pearl_ring"
+            DIM loop_of AS ARRAY = SPR.OV(11.5, 15, 7.4, 6.6)
+            SPR.ADD(BODY, loop_of, "gold", 3, 1)
+            SPR.CLEAR(SPR.OV(11.5, 15, 4.4, 3.8))
+            SPR.ADD(CLOTHES, SPR.SH([[6, 9], [9, 5.4], [14, 5.4], [17, 9], [11.5, 11.4]]), "gold", 2, 0)
+            SPR.ADD(CLOTHES, SPR.OV(11.5, 5.8, 4.2, 4.2), "snow", 5, 1)
+            SPR.OVER(CLOTHES, SPR.OV(13, 7.4, 2.2, 2), "blossom", 5)
+            SPR.OVER(CLOTHES, SPR.OV(10, 4.4, 1, 1), "snow", 5)
+            Shine(18, 1)
+            Shine(1, 6)
+        CASE "rum_cake"
+            ' a round cake that has had a bottle to itself
+            SPR.ADD(BODY, SPR.OV(11.5, 20, 10.4, 2.4), "stone", 5, 1)
+            SPR.ADD(BODY, SPR.RO([[3, 10], [20, 10], [19, 19], [4, 19]]), "wood", 2, 2)
+            SPR.ADD(BODY, SPR.OV(11.5, 9.6, 8.6, 3.6), "wood", 3, 1)
+            SPR.ADD(CLOTHES, SPR.ANYOF([SPR.OV(11.5, 8.6, 7.8, 3), SPR.LI([[5, 9, 1.6], [5, 14, 1.4]]), SPR.LI([[10, 11, 1.6], [10, 16, 1.4]]), SPR.LI([[16.4, 10, 1.6], [16.4, 13, 1.4]])]), "cream", 5, 1)
+            FOR k = 0 TO 2
+                SPR.ADD(CLOTHES, SPR.OV([8, 14.6, 11.4][k], [7.4, 7, 5][k], 1.7, 1.6), "red", 3, 0)
+            NEXT k
+            SPR.FLAT(BODY, SPR.BX(7, 15, 7, 16) + SPR.BX(13, 14, 14, 15) + SPR.BX(17, 16, 17, 17) > 0, "gold", 2)
+            SPR.ART(GEAR, 10, 0, ["..c", ".c.", "..c"])
+            SPR.ART(GEAR, 1, 3, ["c.", ".c"])
+        CASE "fish_soup"
+            ' a bowl, and a guest who looks out of it
+            SPR.ADD(BODY, SPR.RO([[1.6, 12], [21.6, 12], [19, 18.4], [15, 21.6], [8.4, 21.6], [4.4, 18.4]]), "blue", 3, 2)
+            SPR.ADD(BODY, SPR.OV(11.6, 12, 10.4, 3), "blue", 4, 0)
+            SPR.FLAT(BODY, SPR.OV(11.6, 12.2, 8.6, 2), "pumpkin", 3)
+            SPR.ADD(CLOTHES, SPR.RO([[5, 12], [6, 6], [9.4, 4.4], [12, 7], [11, 12]]), "sea", 4, 1)
+            SPR.ART(CLOTHES, 7, 6, ["ww.", "kw."])
+            SPR.ADD(CLOTHES, SPR.SH([[15, 11.4], [14, 6], [17, 8], [20, 6], [18, 11.4]]), "sea", 3, 0)
+            SPR.ART(CLOTHES, 11, 12, ["t.r.t"])
+            SPR.OVER(BODY, SPR.BX(0, 16, 23, 16) * SPRITE_KIT.EVERYX(2), "snow", 5)
+            Steam(12, 1)
+            Steam(20, 1)
+        CASE "bay_tile"
+            ' the frame of the other tiles, and the sea in it: a white sail over waves
+            SPR.ADD(BODY, SPR.BX(3, 3, 20, 20), "gold", 3, 0)
+            SPR.ART(BODY, 5, 5, ["11111111111111", "11111111511111", "11111115511111", "11111155511111", "11111555511111", "11115555511111", "11155555511111", "11111111411111", "11444444444111", "33344444433333", "24422244222442", "42244422444224", "22222222222222", "00000000000000"], "sea")
+            SPR.ART(BODY, 7, 13, [".JJJJJJJ.", "..JJJJJ.."])
+            SPR.ART(GEAR, 0, 0, ["..w..", "..w..", "wwcww", "..w..", "..w.."])
+            SPR.ART(GEAR, 19, 18, [".w.", "wcw", ".w."])
+    ENDSWITCH
+ENDSUB
+
+FUNC Frames() AS ARRAY
+    DIM out AS ARRAY = []
+    DIM id$ AS STRING
+    FOR EACH id$ IN ids
+        Item(id$)
+        PUSH(out, SPR.TAKEN())
+    NEXT id$
+    RETURN out
+ENDFUNC
+
+SPR.OPEN(24, 24)
+SPR.FRESH()
+IF SPR.WORD$(1, "") = "make" THEN
+    SPR.SAVE(SPR.WORD$(2, "wasm/programs/bunnies") + "/icon_bay.png", 24, ["body", "clothes", "face", "tool"], Frames(), SELECT(LAMBDA n$ -> SPR.CLIP(n$, 1, 1, TRUE), ids))
+ELSE
+    SPR.LOOK(SPR.WORD$(4, "tmp/bunnies/look_bayico.png"), Frames(), 24, 24, VAL(SPR.WORD$(2, "6")), VAL(SPR.WORD$(3, "11")), "plaster", 3)
+ENDIF

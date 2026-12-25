@@ -213,3 +213,185 @@ pool and one warm star.
 | `gen_sprites_figures_all.jdb` | `tmp/bunnies/samples/figures_all.png` from the finished files |
 | `sprite_plume.jdb` | module: rows of feathers, round shading, long feathers |
 | `sprite_stage.jdb` | module: puts finished sheets together on one picture |
+
+# Notes on the figures of chapter 3
+
+First samples: Kraki, Tentacle Toni and the Giant Crab.
+
+## Kraki
+
+`npc_kraki` has the clips of all persons and `hug` (5, plays once, 1 2 1 5 2
+steps at 5 a second) and `caged` (4, runs on). The sprite editor holds 32
+pictures, so clips share some: a walk is three pictures there and back, she
+stands as in the middle of a walk, `talk` has two pictures of `idle_down`.
+`face_kraki` has `neutral happy angry surprised sad`. `ally_kraki` (64, facing
+left) has `idle` 4, `hug` 6, `ink` 5, `cheer` 4; `idle` and `cheer` run on.
+
+- **hug**: the arms fly open in the second picture, close in the third and hold
+  in the fourth (in `ally_kraki` in the fifth). Who is hugged is drawn before
+  her at the same x, in the map 12 pixels higher, in battle 10, so that the face
+  looks over her head and the arms lie round both sides.
+- **caged**: she holds on to two bars, 14 pixels to the left and 15 to the right
+  of her middle, at the height of her cheeks. The cage is not in the picture.
+- **ink** leaves her mouth in the third picture and flies to the left.
+
+Touches: two fins that hang like bunches of hair and lift when she is happy, a
+gold starfish that holds one of them, lashes, freckles, light spots on the
+crown, a hem like a skirt where the arms begin, a bracelet, bubbles when she
+talks, three shells she juggles in `work`, bunches of weed in `cheer`.
+
+## Tentacle Toni
+
+`npc_toni` as all persons, `face_toni` with `neutral happy angry sad`. Whatever
+he owns is tied to him: the skipper's cap has a cord under the chin, the
+strongbox one to his belt. The life ring never comes off. Lids and brows hang
+with worry, the moustache is two small tentacles. In `work` he holds out a
+fish, cannot part with it and hugs it.
+
+## The Giant Crab
+
+Four parts and a rider, back to front, as the engine reads them (the same line
+stands in `bigcrab_parts.json`):
+
+```json
+"bigcrab":{"parts":[["claw_l",-76,-59],["claw_r",12,-59],["body",-32,-62],["eyes",-32,-94]],"rider":["foe_toni_rider",-30,-100],"held":[54,-14],"half":60,"high":84}
+```
+
+- `parts` as with the owl: upper left corner of the 64 x 64 frame, seen from the
+  middle of the feet. The feet stand on row 59 of the claws, which bring the
+  three legs of their side.
+- `rider`: sheet and place of Toni. He is drawn after `body` and before `eyes`,
+  from the second part of the battle on. With him the boss is 100 high, without
+  him 84.
+- `held`: where the middle of the feet of a heroine lies whom `claw_r` holds,
+  playing her clip `hurt`. She is drawn after `claw_l` and before `claw_r`.
+
+| Clip | Pictures | Rate | Plays | Parts |
+|---|---|---|---|---|
+| `idle` | 4, held 4 2 4 1 steps | 4 | on and on | all |
+| `attack` | 5, the blow is picture 2 | 9 | once | all |
+| `special` | 6, claws and net come down in picture 3 | 9 | once | all |
+| `hurt` | 2, held 1 2 steps | 8 | once | all |
+| `down` | 4, held 1 1 1 2 steps | 6 | once, stays on the last | all |
+| `hold` | 4, held 2 1 2 1 steps | 4 | on and on | claws |
+| `open` | 3, held 1 2 1 steps | 8 | once, lets go | claws |
+
+The parts sink and rise together, so all of them play the same clip from the
+same moment; only a claw in `hold` or `open` goes with `idle` of the others.
+`check_sprites.jdb` tests picture by picture, also one pixel off, that arms and
+legs begin behind the shell, the stalks stand on it and the rider sits on it.
+
+Touches: one claw is larger, the small one has a bandage; a rope round the shell
+with an anchor, because Toni ties up what he does not want to lose; barnacles,
+weed that swings, a crack mended with a plank; eyes that do not always agree; a
+sulking mouth, foam in `special`, crosses in the eyes at the end. The rider
+wears the tile of the bay on a cord and holds on to it when he is beaten.
+
+| Program | Makes |
+|---|---|
+| `gen_sprites_bay_kraki.jdb` | `npc_kraki`, `face_kraki`, `ally_kraki` |
+| `gen_sprites_bay_toni.jdb` | `npc_toni`, `face_toni`, `foe_toni_rider` |
+| `gen_sprites_bay_crab.jdb` | the four parts |
+| `gen_sprites_bay.jdb` | `tmp/bunnies/samples/bay_figures.png` from the finished files |
+
+## Things of the bay
+
+All are 64 x 64, the foot on row 59; all clips but `open` run on.
+
+| Sheet | Clip | Pictures | Rate |
+|---|---|---|---|
+| `prop_boat` | `idle` | 8 | 5 |
+| `prop_boat` | `sail` | 8 | 8 |
+| `prop_tidebell` | `idle` | 8 | 5 |
+| `prop_tidebell` | `on` | 8 | 10 |
+
+- **Boat**: the bow is on the right. The heroine is drawn over it with her feet
+  10 pixels higher, on the floor between far and near rim. Columns 18 to 41 are
+  free above the rim; mast and sail stand before her at the bow. `idle` has no
+  water in it, so it also lies on sand; `sail` brings its own.
+- **Tide bell**: post on the left, bell on
+  the right.
+
+Touches: an eye at the bow that blinks in `idle`, a newer plank, a rope fender,
+barnacles, a patch on the sail, a pennant; painted bands on the post that show
+how high the water came, weed up to there, green salt on the brass, a gull that
+is startled when the bell rings, a shell.
+
+`gen_sprites_bay_props.jdb` makes the sheets of the things and, with `show`,
+`tmp/bunnies/samples/bay_props.png`.
+
+- **Buoy** (`prop_buoy`, `idle`, 8 pictures at 5): it bobs with its foam
+  around it; the lamp shines in the first two pictures, the bell inside hangs
+  straight.
+- **Cage** (`prop_cage`, `idle` 8 at 5 with the door shut, `open` 5 at 8, once,
+  stays open): the gaps between the bars are empty. Whoever sits inside is
+  drawn first, at the same column and 4 pixels higher.
+
+## Persons of the bay
+
+`gen_sprites_bayfolk.jdb`; `npc_` with the clips of all persons, `face_` with
+`neutral happy angry sad`.
+
+| Id | Who | `work` |
+|---|---|---|
+| `britta` | heron, captain's cap, monocle, a list | puts red crosses on the list |
+| `gerda` | walrus, two braids, three mugs in each hand | swings the mugs |
+| `heinz` | hammerhead shark, leather apron with a flower | forges a horseshoe |
+| `sailor_a` | tall otter, white beard, pipe | splices a rope |
+| `sailor_b` | small tortoise, patch over one eye | plays the concertina |
+| `sailor_c` | puffin under a yellow sou'wester | fishes a boot |
+| `shellman` | raccoon, bowler, a tray with three shells | shuffles; a pearl shows in the first picture |
+| `keeper_light` | anglerfish in a nightshirt, his own lamp is out | the lamp burns for one picture |
+
+The three sailors sit in `idle_down` and `talk`, and `sailor_c` also shows his
+legs hanging in `work`: the edge of the wall is 7 pixels above their soles, so
+the feet of the object lie 7 pixels below the edge. All other clips stand.
+
+## Foes of the bay
+
+`gen_sprites_bayfoes.jdb`; the clips of all foes, blow in the third picture.
+
+| Id | `special` |
+|---|---|
+| `crab` | takes the scallop from its back and holds it up as a shield |
+| `jelly` | glows and gives shocks; it hovers in all clips |
+| `gull` | takes a sack and flies up with it |
+| `barnacle` | jumps and closes its feathers round somebody |
+| `greysailor` | salutes; rings of grey go out |
+
+The grey sailor stays on one picture nearly all the time; rows of him slip for
+one step. He holds the lifted arm for a moment before he strikes.
+
+## Animals of the bay
+
+`gen_sprites_bayanimals.jdb`; clips `idle move special`, 6 each.
+
+| Id | `special` |
+|---|---|
+| `gull` | cries and beats its wings |
+| `crabling` | hides below its hat, the cap of a bottle |
+| `seal` | balances a ball |
+| `pelican` | a fish looks out of its pouch |
+| `starfish` | waves and winks; in `idle` it opens one eye at the end |
+| `fishcat` | eats the fish down to its bones |
+
+## Effects and the flood
+
+`gen_sprites_bayfx.jdb`. `fx_ink`, `fx_hug`, `fx_wave`, `fx_net` play once over
+a body as all effects do.
+
+- **`fx_flood`** is one piece of 64 columns, drawn ten times side by side with
+  the same time. `play` goes on and on, 8 pictures at 7. The water stands at row
+  8. Below the foam only glints are drawn; the colour of the deep is laid by the
+  game.
+- **`hero_swept`**, clips `vally` and `moehrchen`, 6 pictures at 6: the heroine
+  lies in the water with her feet up, foot row 59, water line at row 50. She is
+  made from `hurt` of the battle sheet; when that changes, make it again.
+
+## Icons of the bay
+
+`icon_bay`, 24, one clip for each of the 22 things of the chapter, made by
+`gen_sprites_bayicons.jdb`.
+
+`gen_sprites_bay_all.jdb cast` and `foes` put the finished files together as
+`tmp/bunnies/samples/bay_cast.png` and `bay_foes.png`.

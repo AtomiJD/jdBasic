@@ -30,6 +30,7 @@ DIM fade = 0
 DIM fade_goal = 0
 DIM fade_speed = 0
 DIM fade_color = [16, 14, 40]
+DIM notes_over = []
 DIM shake_left = 0
 DIM shake_size = 0
 DIM last_ms = 0
@@ -42,10 +43,41 @@ EXPORT SUB SETFOLDERS(program_folder$, own_folder$)
     home$ = own_folder$
 ENDSUB
 
-' The visitor's own file of this name, otherwise the one of the game.
+' On the web the game comes in packs, see wasm/js/packs.js: the first leaves
+' the file .complete in the folder of the game, each further one, named in
+' packs.json, a file .complete_<pack> when it has arrived.
+DIM pack_names = NONE
+
+EXPORT FUNC PACKTHERE(pack$) AS BOOLEAN
+    IF pack$ = "" ORELSE NOT FILE.EXISTS(base$ + ".complete") THEN RETURN TRUE
+    RETURN FILE.EXISTS(base$ + ".complete_" + pack$)
+ENDFUNC
+
+FUNC PacksComing() AS BOOLEAN
+    DIM pack$ = ""
+    IF NOT FILE.EXISTS(base$ + ".complete") ORELSE NOT FILE.EXISTS(base$ + "packs.json") THEN RETURN FALSE
+    IF ISNONE(pack_names) THEN pack_names = MAP.KEYS(JSON.PARSE(TXTREADER$(base$ + "packs.json")))
+    FOR EACH pack$ IN pack_names
+        IF NOT FILE.EXISTS(base$ + ".complete_" + pack$) THEN RETURN TRUE
+    NEXT pack$
+    RETURN FALSE
+ENDFUNC
+
+' The visitor's own file of this name, otherwise the one of the game. A file
+' of a pack that is still on its way is waited for.
 EXPORT FUNC FIND$(name$)
     IF FILE.EXISTS(home$ + name$) THEN RETURN home$ + name$
+    ' A file of a pack that is on its way is waited for, a minute at most.
+    DIM since = TICK()
+    DO WHILE NOT FILE.EXISTS(base$ + name$) ANDALSO PacksComing() ANDALSO TICK() - since < 60000
+        SLEEP 50
+    LOOP
     RETURN base$ + name$
+ENDFUNC
+
+' The same without waiting.
+EXPORT FUNC PLACEOF$(name$)
+    RETURN IIF(FILE.EXISTS(home$ + name$), home$, base$) + name$
 ENDFUNC
 
 EXPORT FUNC ISMINE(name$) AS BOOLEAN
@@ -65,7 +97,7 @@ EXPORT FUNC READ(name$)
 ENDFUNC
 
 EXPORT FUNC THERE(name$) AS BOOLEAN
-    RETURN FILE.EXISTS(FIND$(name$))
+    RETURN FILE.EXISTS(home$ + name$) ORELSE FILE.EXISTS(base$ + name$)
 ENDFUNC
 
 EXPORT SUB KEEP(name$, content)
@@ -185,6 +217,11 @@ EXPORT SUB ENDFRAME()
         IF (fade - fade_goal) * way > 0 THEN fade = fade_goal
     ENDIF
     IF fade > 0 THEN GLASS(0, 0, VIEW_W, VIEW_H, fade_color, fade * 255)
+    DIM note = NONE
+    FOR EACH note IN notes_over
+        SAYMID(VIEW_W / 2, note[0], note[1], note[2])
+    NEXT note
+    notes_over = []
     GFX.TARGET
     DIM dx = 0
     DIM dy = 0
@@ -216,6 +253,11 @@ ENDSUB
 EXPORT FUNC VIEWIMAGE()
     RETURN view
 ENDFUNC
+
+' A centred line for this frame that also shows while the picture is faded out.
+EXPORT SUB SAYOVER(y, text$, c)
+    PUSH(notes_over, [y, text$, c])
+ENDSUB
 
 EXPORT SUB FADETO(goal, seconds)
     fade_goal = goal
@@ -591,15 +633,20 @@ EXPORT SUB DRAWFEET(name$, clip$, ms, x, y)
     DRAWCLIP(name$, clip$, ms, x - sh{"w"} / 2, y - sh{"h"} + 4)
 ENDSUB
 
-CONST MORE_ICONS = "icon_wood"
+DIM more_icons = ["icon_wood", "icon_bay"]
 
-' A thing that is not among the first icons is looked for in the second sheet.
+' A thing that is not among the first icons is looked for in the later sheets.
 EXPORT SUB ICON(sheet$, id$, x, y, times = 1)
-    IF sheet$ = "icon_items" ANDALSO NOT HASCLIP(sheet$, id$) ANDALSO THERE(MORE_ICONS + ".png") THEN
-        DRAWCLIP(MORE_ICONS, id$, 0, x, y, times)
-    ELSE
-        DRAWCLIP(sheet$, id$, 0, x, y, times)
+    DIM other$ = ""
+    IF sheet$ = "icon_items" ANDALSO NOT HASCLIP(sheet$, id$) THEN
+        FOR EACH other$ IN more_icons
+            IF THERE(other$ + ".png") ANDALSO HASCLIP(other$, id$) THEN
+                DRAWCLIP(other$, id$, 0, x, y, times)
+                EXITSUB
+            ENDIF
+        NEXT other$
     ENDIF
+    DRAWCLIP(sheet$, id$, 0, x, y, times)
 ENDSUB
 
 ' ---- frames from the menu tiles ----

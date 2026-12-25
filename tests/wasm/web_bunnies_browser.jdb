@@ -1,7 +1,7 @@
 ' Plays the bunny game in a browser without a window and without sound: title,
 ' a new game, a walk, a room, a saved game, and own files from the editors that
 ' take the place of the game's files. It also measures the work of a frame.
-'   jdBasic tests/wasm/web_bunnies_browser.jdb [address] [folder for pictures | -] [wood]
+'   jdBasic tests/wasm/web_bunnies_browser.jdb [address] [folder for pictures | -] [wood | bay]
 ' "wood" goes to chapter 2 instead: a walk in the wood, the kitchen and the
 ' battle with the owl.
 ' The game is taken from wasm/programs, not from the build. Start
@@ -15,7 +15,8 @@ DIM base$ AS STRING = "http://127.0.0.1:8190/"
 DIM shots$ AS STRING = ""
 IF LEN(cli) > 1 THEN base$ = cli[1]
 IF LEN(cli) > 2 THEN shots$ = IIF(cli[2] = "-", "", cli[2])
-DIM wood_only AS BOOLEAN = LEN(cli) > 3
+DIM wood_only AS BOOLEAN = LEN(cli) > 3 ANDALSO cli[3] = "wood"
+DIM bay_only AS BOOLEAN = LEN(cli) > 3 ANDALSO cli[3] = "bay"
 DIM failed AS INTEGER = 0
 DIM total AS INTEGER = 0
 DIM page AS MAP
@@ -77,7 +78,7 @@ SUB CopyGame()
     FOR EACH f$ IN FILE.LIST("wasm/programs/bunnies/*")
         IF FIND_IN_ARRAY([".jdb", ".json", ".png"], PATH.EXT$(f$)) >= 0 THEN PUSH(names, PATH.BASENAME$(f$))
     NEXT f$
-    CDP.JS(page, "window.copied=0, (async()=>{try{ide.fs.mkdir('/bunnies')}catch(e){} for(const n of " + JSON.STRINGIFY$(names) + "){const b=await (await fetch('programs/bunnies/'+n)).arrayBuffer(); ide.fs.writeFile('/bunnies/'+n,new Uint8Array(b))} ide.fs.writeFile('/bunnies/.complete',''); window.copied=1})(), 1")
+    CDP.JS(page, "window.copied=0, (async()=>{try{ide.fs.mkdir('/bunnies')}catch(e){} for(const n of " + JSON.STRINGIFY$(names) + "){const b=await (await fetch('programs/bunnies/'+n)).arrayBuffer(); ide.fs.writeFile('/bunnies/'+n,new Uint8Array(b))} ide.fs.writeFile('/bunnies/.complete',''); for(const p of Object.keys(JSON.parse(ide.fs.readFile('/bunnies/packs.json',{encoding:'utf8'})))) ide.fs.writeFile('/bunnies/.complete_'+p,''); window.copied=1})(), 1")
     Check("the game is copied, files: " + STR$(LEN(names)), CDP.WAIT_JS(page, "window.copied===1", 60000))
     ' The core writes what a frame costs, without the wait for the
     ' screen, to a file.
@@ -210,6 +211,36 @@ SUB GoToWood()
     Check("it still runs", Running())
 ENDSUB
 
+' The sample of Shell Bay at high and at low water.
+SUB GoToBay()
+    BeginIn("map_bay_sample", "['fade in','tide high']")
+    Check("the bay opens", Where(){"map"} = "map_bay_sample")
+    SLEEP 3000
+    Cost("bay at high water")
+    Shot("b1_bay_high")
+    CDP.NAVIGATE(page, base$ + "?fs=1&again=1")
+    Check("the page is ready again", CDP.WAIT_JS(page, "typeof ide!=='undefined' && !!ide.fs && !!ide.term", 30000))
+    SLEEP 1500
+    CopyGame
+    BeginIn("map_bay_sample", "['fade in']")
+    SLEEP 3000
+    Cost("bay at low water")
+    Shot("b2_bay_low")
+    Check("it still runs", Running())
+    ' The whole bay with its sea moving, at the harbour.
+    CDP.NAVIGATE(page, base$ + "?fs=1&again=2")
+    Check("the page is ready a third time", CDP.WAIT_JS(page, "typeof ide!=='undefined' && !!ide.fs && !!ide.term", 30000))
+    SLEEP 1500
+    CopyGame
+    BeginIn("map_bay", "['flag bay_saved','flag line_a','tide high','fade in']")
+    Check("the harbour opens", Where(){"map"} = "map_bay")
+    Check("the shanty has its first line", CDP.WAIT_JS(page, "(()=>{try{return JSON.parse(ide.fs.readFile('/song.json',{encoding:'utf8'})).song==='bay:2'}catch(e){return false}})()", 20000))
+    SLEEP 3000
+    Cost("harbour at high water")
+    Shot("b3_harbour")
+    Check("it runs on", Running())
+ENDSUB
+
 page = OpenMuted()
 CDP.NAVIGATE(page, base$ + "?fs=1")
 TRY
@@ -218,6 +249,10 @@ TRY
     CopyGame
     IF wood_only THEN
         GoToWood
+        THROW "all of the wood is done"
+    ENDIF
+    IF bay_only THEN
+        GoToBay
         THROW "all of the wood is done"
     ENDIF
     Check("the game starts", StartGame())
@@ -299,7 +334,7 @@ TRY
     Shot("9_won")
     Check("the game goes on after the fight", TalkOut())
 CATCH
-    IF NOT wood_only ORELSE INSTR(ERRMSG$, "all of the wood is done") < 0 THEN
+    IF NOT (wood_only ORELSE bay_only) ORELSE INSTR(ERRMSG$, "all of the wood is done") < 0 THEN
         PRINT "stopped: "; ERRMSG$; " at "; ERL
         failed = failed + 1
         PRINT Screen$()

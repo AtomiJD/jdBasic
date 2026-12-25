@@ -1,0 +1,277 @@
+' The distance of the two battles of Shell Bay, 40 x 10 tiles each: the beach
+' with the sea as a line far out, and the harbour floor between two hulls.
+OPTION "EXPLICIT"
+IMPORT TK, TKBAY
+EXPORT MODULE TKBAYFAR
+
+DIM drift AS ARRAY = TK.TONES("drift")
+DIM sea AS ARRAY = TK.TONES("sea")
+DIM kelp AS ARRAY = TK.TONES("kelp")
+DIM coral AS ARRAY = TK.TONES("coral")
+DIM stone AS ARRAY = TK.TONES("stone")
+DIM ash AS ARRAY = TK.TONES("ash")
+DIM snow AS ARRAY = TK.TONES("snow")
+DIM night AS ARRAY = TK.TONES("night")
+DIM blue AS ARRAY = TK.TONES("blue")
+DIM water AS ARRAY = TK.TONES("water")
+DIM sand AS ARRAY = TK.TONES("sand")
+DIM gold AS ARRAY = TK.TONES("gold")
+DIM cream AS ARRAY = TK.TONES("cream")
+DIM inks AS MAP = TKBAY.INKS()
+CONST PANO_W = 640
+CONST PANO_H = 160
+
+' Sky in bands with a loose mesh between them.
+SUB Sky(foot)
+    DIM y AS INTEGER
+    DIM x AS INTEGER
+    DIM bands AS ARRAY = [blue[3], water[3], blue[4], water[4], blue[5], water[5]]
+    FOR y = 0 TO foot
+        DIM t AS DOUBLE = y / foot * 5.2
+        DIM k AS INTEGER = MIN([5, INT(t)])
+        TK.BAR(0, y, PANO_W, 1, bands[k])
+        IF t - k > 0.66 ANDALSO k < 5 THEN
+            FOR x = y MOD 2 TO PANO_W - 1 STEP IIF(t - k > 0.84, 2, 4)
+                TK.DOT(x, y, bands[k + 1])
+            NEXT x
+        ENDIF
+    NEXT y
+ENDSUB
+
+SUB Cloud(cx, cy, size, salt)
+    DIM k AS INTEGER
+    FOR k = 0 TO 8
+        DIM dx AS DOUBLE = (k - 4) * size * 0.42
+        DIM r AS DOUBLE = size * (0.62 - ABS(k - 4) * 0.1) * (0.8 + 0.4 * TK.GRAIN(k, salt, 61))
+        TK.OVAL(cx + dx, cy + 2, r, r * 0.6, snow[2])
+        TK.OVAL(cx + dx - 1, cy, r - 1, r * 0.56, snow[4])
+    NEXT k
+    FOR k = 0 TO 4
+        TK.OVAL(cx + (k - 2) * size * 0.5 - 2, cy - size * 0.16, size * 0.24, size * 0.14, snow[5])
+    NEXT k
+    TK.BAR(cx - size * 1.9, cy + size * 0.34, size * 3.8, 2, snow[1])
+ENDSUB
+
+SUB Headland(x0, x1, top, foot, hues, salt)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    FOR x = x0 TO x1
+        DIM u AS DOUBLE = (x - x0) / (x1 - x0)
+        DIM h AS DOUBLE = (foot - top) * SIN(MIN([1, u * 1.1]) * 3.14159) ^ 0.5 + 3 * SIN(x * 0.11 + salt) + 1.4 * SIN(x * 0.31)
+        FOR y = foot - h TO foot
+            DIM t AS INTEGER = 1
+            IF y < foot - h + 3 THEN t = 3 ELSE t = IIF(TK.GRAIN(INT(x / 4), INT(y / 5), salt) > 0.6, 2, 1)
+            TK.DOT(x, y, hues[t])
+        NEXT y
+    NEXT x
+ENDSUB
+
+' A boat on its side in the distance.
+SUB SmallBoat(x, y, w, hues)
+    DIM px AS INTEGER
+    DIM py AS INTEGER
+    FOR px = 0 TO w
+        DIM deep AS DOUBLE = w * 0.24 * SIN(px / w * 3.14159) ^ 0.6
+        FOR py = 0 TO deep
+            TK.DOT(x + px, y - deep * 0.3 + py - px * 0.12, hues[IIF(py < 2, 4, IIF(py > deep - 2, 1, 2))])
+        NEXT py
+    NEXT px
+    TK.STROKE(x + w * 0.5, y - 4, x + w * 0.86, y - w * 0.8, drift[1])
+    TK.STROKE(x + w * 0.5 + 1, y - 4, x + w * 0.86 + 1, y - w * 0.8, drift[3])
+ENDSUB
+
+' The floor of the bay, wet at the line of the sea and darker towards us.
+SUB Flats(top, foot)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    FOR y = top TO foot
+        DIM t AS DOUBLE = (y - top) / (foot - top)
+        FOR x = 0 TO PANO_W - 1
+            DIM c AS INTEGER = drift[3]
+            DIM ripple AS INTEGER = INT(y + SIN(x * 0.05 * (1.6 - t) + y) * 1.5) MOD IIF(t < 0.4, 3, 6)
+            IF ripple = 0 ANDALSO TK.GRAIN(INT(x / (4 + t * 8)), y, 63) > 0.44 THEN c = drift[4]
+            IF ripple = 1 ANDALSO TK.GRAIN(INT(x / (4 + t * 8)), y, 63) > 0.5 THEN c = drift[2]
+            IF t < 0.22 ANDALSO TK.GRAIN(INT(x / 9), y, 64) > 0.5 THEN c = sea[4]
+            TK.DOT(x, y, c)
+        NEXT x
+    NEXT y
+ENDSUB
+
+SUB Pool(cx, cy, rx, ry)
+    TK.OVAL(cx, cy, rx + 2, ry + 1.4, drift[1])
+    TK.OVAL(cx, cy + 0.6, rx, ry, sea[3])
+    TK.OVAL(cx - rx * 0.2, cy + 0.2, rx * 0.6, ry * 0.5, sea[4])
+ENDSUB
+
+EXPORT SUB BEACH()
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    DIM k AS INTEGER
+    TK.START(40, 10)
+    Sky(74)
+    Cloud(120, 24, 26, 1)
+    Cloud(410, 36, 34, 2)
+    Cloud(560, 14, 20, 3)
+    Cloud(268, 52, 18, 4)
+    ' the line of the sea
+    TK.BAR(0, 72, PANO_W, 8, sea[2])
+    TK.BAR(0, 72, PANO_W, 1, sea[4])
+    FOR k = 0 TO 60
+        TK.BAR(INT(TK.GRAIN(k, 1, 65) * PANO_W), 74 + k MOD 5, 6 + k MOD 9, 1, sea[3])
+    NEXT k
+    Headland(396, 660, 46, 80, [sea[1], sea[2], sea[3], kelp[4]], 2)
+    Headland(-40, 116, 54, 80, [sea[1], sea[2], sea[3], kelp[4]], 5)
+    ' the lighthouse on its rock
+    FOR y = 16 TO 58
+        DIM half AS DOUBLE = 4 + (y - 16) * 0.07
+        TK.BAR(528 - half, y, half * 2, 1, IIF(INT((y - 16) / 9) MOD 2 = 0, coral[3], snow[4]))
+        TK.BAR(528 + half * 0.3, y, half * 0.7, 1, IIF(INT((y - 16) / 9) MOD 2 = 0, coral[2], snow[2]))
+    NEXT y
+    TK.BAR(522, 14, 12, 2, stone[2])
+    TK.BAR(524, 8, 8, 6, gold[4])
+    TK.SHAPE([[522, 8], [534, 8], [528, 3]], coral[1])
+    Flats(80, 159)
+    TK.BAR(0, 80, PANO_W, 1, snow[5])
+    ' the grey ship far off, upright, with bare masts
+    TK.SHAPE([[286, 82], [292, 92], [346, 92], [350, 80]], stone[3])
+    TK.SHAPE([[288, 86], [292, 92], [346, 92], [348, 86]], stone[2])
+    TK.BAR(286, 81, 64, 1, stone[5])
+    FOR EACH x IN [306, 326]
+        TK.BAR(x, 50, 2, 32, stone[2])
+        TK.BAR(x - 7, 58, 16, 1, stone[2])
+        TK.BAR(x - 5, 66, 12, 1, stone[2])
+    NEXT
+    TK.STROKE(306, 50, 278, 80, stone[3])
+    SmallBoat(176, 96, 34, coral)
+    SmallBoat(410, 102, 42, blue)
+    SmallBoat(56, 108, 52, TK.TONES("mustard"))
+    Pool(250, 116, 36, 4)
+    Pool(500, 128, 52, 6)
+    Pool(130, 140, 40, 5)
+    ' rocks at both sides and posts that lead out to the sea
+    FOR k = 0 TO 5
+        TK.BALL([4, 30, 612, 636, 588, 60][k], [130, 146, 126, 144, 150, 154][k], [28, 22, 26, 24, 14, 12][k], [22, 14, 20, 16, 9, 6][k], stone, 0, 4, 0.4)
+        TK.LETTERS([2, 26, 604, 628, 584, 56][k], [136, 148, 134, 148, 152, 154][k], [".ii.j", "ihhij", "ghhg."], inks)
+    NEXT k
+    FOR k = 0 TO 6
+        x = 372 + k * 6 + INT(k * k * 1.6)
+        DIM high AS INTEGER = 5 + k * 3
+        y = 88 + k * 9
+        TK.BLOCK(x, y - high, 2 + INT(k / 2), high, drift, 2)
+        TK.BAR(x, y - 2, 2 + INT(k / 2), 2, kelp[2])
+    NEXT k
+    FOR k = 0 TO 40
+        x = INT(TK.GRAIN(k, 7, 66) * PANO_W)
+        y = 112 + INT(TK.GRAIN(k, 8, 66) * 44)
+        TK.LETTERS(x, y, [["xw", ".x"], [".Mn", "nml"], ["ih.i", ".hh."], ["ff", "cb"]][k MOD 4], inks)
+    NEXT k
+ENDSUB
+
+' A hull that fills one side of the picture; way is 1 when its bow looks right.
+SUB BigHull(edge, way, hues, belly)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    FOR y = 0 TO 146
+        DIM v AS DOUBLE = y / 146
+        DIM reach AS DOUBLE = 196 - 118 * v ^ 2.4
+        FOR x = 0 TO reach
+            DIM px AS INTEGER = IIF(way = 1, x, PANO_W - 1 - x)
+            DIM bend AS DOUBLE = y + (x / 196) ^ 2 * 26
+            DIM row_no AS INTEGER = INT(bend / 13)
+            DIM f AS INTEGER = INT(bend) MOD 13
+            DIM t AS INTEGER = IIF(f = 0, 4, IIF(f = 12, 0, IIF(f > 9, 1, 2)))
+            IF TK.GRAIN(INT((x + row_no * 23) / 47), row_no, 67) > 0.6 THEN t = MAX([0, t - 1])
+            IF INT(x + row_no * 31) MOD 94 < 2 THEN t = 0
+            IF x > reach - 7 THEN t = IIF(x > reach - 2, 1, 4)
+            DIM c AS INTEGER = hues[t]
+            IF y > belly THEN
+                c = stone[MAX([0, t - 1])]
+                IF TK.GRAIN(INT(x / 3), INT(y / 3), 68) > 0.5 THEN c = kelp[CLAMP(t, 1, 3)]
+                IF TK.GRAIN(INT(x / 2), INT(y / 2), 69) > 0.95 THEN c = snow[3]
+            ENDIF
+            IF y > belly - 3 ANDALSO y <= belly THEN c = snow[IIF(f MOD 2 = 0, 3, 1)]
+            TK.DOT(px, y, c)
+        NEXT x
+    NEXT y
+ENDSUB
+
+EXPORT SUB FLOOR()
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    DIM k AS INTEGER
+    TK.START(40, 10)
+    Sky(72)
+    Cloud(300, 18, 24, 7)
+    Cloud(396, 40, 18, 8)
+    ' roofs of the town over the wall of the quay
+    FOR k = 0 TO 7
+        x = 176 + k * 38
+        DIM high AS INTEGER = [20, 26, 18, 30, 22, 28, 18, 24][k]
+        TK.BAR(x + 3, 66 - high + 10, 30, high, [snow[2], cream[3], ash[3], drift[2]][k MOD 4])
+        TK.SHAPE([[x, 66 - high + 11], [x + 36, 66 - high + 11], [x + 27, 66 - high - 2], [x + 9, 66 - high - 2]], [sea[2], TK.TONES("mustard")[2], coral[2], stone[2]][k MOD 4])
+        TK.BAR(x + 9, 66 - high - 2, 18, 1, [sea[4], TK.TONES("mustard")[4], coral[4], stone[4]][k MOD 4])
+        TK.BAR(x + 9, 62 - high + 20, 4, 5, blue[2])
+        TK.BAR(x + 22, 62 - high + 20, 4, 5, gold[3])
+    NEXT k
+    TK.BAR(0, 72, PANO_W, 4, ash[4])
+    TK.BAR(0, 76, PANO_W, 1, ash[1])
+    FOR y = 77 TO 104
+        FOR x = 0 TO PANO_W - 1
+            DIM course AS INTEGER = INT((y - 77) / 5)
+            DIM q AS INTEGER = (x + course * 6) MOD 12
+            DIM t AS INTEGER = IIF((y - 77) MOD 5 = 4 ORELSE q = 11, 1, IIF(TK.GRAIN(INT((x + course * 6) / 12), course, 70) > 0.6, 3, 2))
+            TK.DOT(x, y, IIF(y > 88 + INT(TK.GRAIN(INT(x / 3), 1, 71) * 3), IIF(TK.GRAIN(INT(x / 2), INT(y / 3), 72) > 0.5, kelp[2], stone[t]), ash[t]))
+        NEXT x
+    NEXT y
+    Flats(104, 159)
+    TK.BAR(0, 104, PANO_W, 2, drift[1])
+    ' the grey ship stands in the middle, its bow towards us
+    TK.SHAPE([[284, 52], [356, 52], [344, 98], [322, 118], [318, 118], [296, 98]], stone[2])
+    TK.SHAPE([[284, 52], [320, 52], [320, 118], [318, 118], [296, 98]], stone[3])
+    FOR k = 0 TO 7
+        TK.STROKE(286 + k * 1.6, 58 + k * 7, 320, 62 + k * 7, stone[1])
+        TK.STROKE(354 - k * 1.6, 58 + k * 7, 320, 62 + k * 7, stone[0])
+    NEXT k
+    TK.BAR(282, 50, 76, 3, stone[5])
+    TK.BAR(319, 48, 3, 70, stone[4])
+    TK.BAR(318, 2, 4, 48, stone[3])
+    TK.BAR(292, 12, 56, 2, stone[2])
+    TK.BAR(298, 28, 44, 2, stone[2])
+    TK.STROKE(320, 4, 284, 50, drift[1])
+    TK.STROKE(320, 4, 356, 50, drift[1])
+    TK.BLOCK(330, 62, 20, 7, ash, 4)
+    FOR EACH k IN [282, 350]
+        TK.BEAM(k, 126, k + IIF(k < 320, 18, -8), 92, 3, drift, 2)
+    NEXT
+    SmallBoat(222, 124, 46, coral)
+    Pool(420, 132, 34, 5)
+    BigHull(0, 1, drift, 84)
+    BigHull(0, 2, sea, 92)
+    ' ropes, a ladder and an anchor chain at the hulls
+    TK.STROKE(150, 0, 196, 108, sand[1])
+    TK.STROKE(151, 0, 197, 108, sand[3])
+    FOR k = 0 TO 12
+        TK.OVAL(498 - k * 2, 40 + k * 8, 2, 3.4, stone[IIF(k MOD 2 = 0, 3, 1)])
+    NEXT k
+    TK.OVAL(504, 34, 5, 4.4, night[0])
+    FOR EACH x IN [70, 84]
+        TK.BAR(x, 0, 2, 118, sand[2])
+    NEXT
+    FOR k = 0 TO 12
+        TK.BAR(70, 6 + k * 9, 16, 2, drift[4])
+        TK.BAR(70, 8 + k * 9, 16, 1, drift[0])
+    NEXT k
+    ' the shade under the hulls and props that hold them
+    FOR k = 0 TO 2
+        TK.BEAM(118 + k * 26, 158, 96 + k * 20, 118, 5, drift, 1)
+        TK.BEAM(516 - k * 26, 158, 540 - k * 20, 118, 5, drift, 1)
+    NEXT k
+    FOR y = 146 TO 159
+        FOR x = 0 TO 150
+            IF (x + y) MOD 2 = 0 ORELSE x < 120 - (y - 146) * 4 THEN
+                TK.DOT(x, y, drift[0])
+                TK.DOT(PANO_W - 1 - x, y, drift[0])
+            ENDIF
+        NEXT x
+    NEXT y
+ENDSUB

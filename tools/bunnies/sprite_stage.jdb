@@ -95,7 +95,7 @@ ENDSUB
 ' own says for single parts [clip, picture] of their own.
 EXPORT SUB BOSS(folder$, id$, own AS MAP, clip$, f, x, y)
     DIM part AS ARRAY
-    FOR EACH part IN JSON.PARSE(TXTREADER$("tools/bunnies/owl_parts.json")){id$}{"parts"}
+    FOR EACH part IN JSON.PARSE(TXTREADER$("tools/bunnies/" + id$ + "_parts.json")){id$}{"parts"}
         DIM show AS ARRAY = [clip$, f]
         IF MAP.EXISTS(own, part[0]) THEN show = own{part[0]}
         PUT(folder$, "foe_" + id$ + "_" + part[0], show[0], show[1], x + part[1], y + part[2])

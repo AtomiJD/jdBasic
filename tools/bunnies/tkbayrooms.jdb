@@ -1,0 +1,902 @@
+' The inside of Shell Bay: harbour office, tavern, smithy, warehouse with its
+' loft, lighthouse, and the belly of the grey ship.
+OPTION "EXPLICIT"
+IMPORT TK, TKBAY, TKHOUSE
+EXPORT MODULE TKBAYROOMS
+
+DIM drift AS ARRAY = TK.TONES("drift")
+DIM sea AS ARRAY = TK.TONES("sea")
+DIM coral AS ARRAY = TK.TONES("coral")
+DIM stone AS ARRAY = TK.TONES("stone")
+DIM ash AS ARRAY = TK.TONES("ash")
+DIM snow AS ARRAY = TK.TONES("snow")
+DIM night AS ARRAY = TK.TONES("night")
+DIM cream AS ARRAY = TK.TONES("cream")
+DIM red AS ARRAY = TK.TONES("red")
+DIM gold AS ARRAY = TK.TONES("gold")
+DIM wood AS ARRAY = TK.TONES("wood")
+DIM blue AS ARRAY = TK.TONES("blue")
+DIM lava AS ARRAY = TK.TONES("lava")
+DIM mustard AS ARRAY = TK.TONES("mustard")
+DIM sand AS ARRAY = TK.TONES("sand")
+DIM leaf AS ARRAY = TK.TONES("leaf")
+DIM violet AS ARRAY = TK.TONES("violet")
+DIM glass AS ARRAY = TK.TONES("teal")
+DIM pumpkin AS ARRAY = TK.TONES("pumpkin")
+DIM kelp AS ARRAY = TK.TONES("kelp")
+DIM inks AS MAP = TKBAY.INKS()
+
+' ---- floors ----
+
+SUB Boards(ramp, level, kind)
+    DIM r AS INTEGER
+    DIM x AS INTEGER
+    TK.START(1, 1)
+    FOR r = 0 TO 1
+        TK.BAR(0, r * 8, 16, 8, ramp[level])
+        TK.BAR(0, r * 8, 16, 1, ramp[level + 1])
+        TK.BAR(0, r * 8 + 7, 16, 1, ramp[level - 2])
+        FOR x = 0 TO 15
+            IF TK.GRAIN(INT(x / 5), r * 3 + kind, 13) > 0.5 THEN TK.DOT(x, r * 8 + 3, ramp[level - 1])
+            IF TK.GRAIN(INT((x + 2) / 4), r * 3 + kind, 14) > 0.7 THEN TK.DOT(x, r * 8 + 5, ramp[level + 1])
+        NEXT x
+    NEXT r
+    IF kind = 1 ORELSE kind = 3 THEN
+        x = [0, 5, 0, 11][kind]
+        TK.BAR(x, (kind - 1) * 4, 1, 7, ramp[level - 2])
+        TK.DOT(x - 2, (kind - 1) * 4 + 3, ramp[level - 2])
+        TK.DOT(x + 2, (kind - 1) * 4 + 3, ramp[level - 2])
+    ENDIF
+    IF kind = 2 THEN TK.LETTERS(7, 9, [".aa.", "abba", ".aa."], {"a": ramp[level - 1], "b": ramp[level - 2]})
+ENDSUB
+
+SUB Slabs(ramp, level, kind)
+    TK.START(1, 1)
+    TK.BAR(0, 0, 16, 16, ramp[level - 2])
+    IF kind BAND 1 THEN
+        TK.BLOCK(0, 0, 15, 7, ramp, level)
+        TK.BLOCK(0, 8, 9, 7, ramp, level)
+        TK.BLOCK(10, 8, 5, 7, ramp, level - IIF(kind = 3, 1, 0))
+    ELSE
+        TK.BLOCK(0, 0, 5, 7, ramp, level)
+        TK.BLOCK(6, 0, 9, 7, ramp, level)
+        TK.BLOCK(0, 8, 15, 7, ramp, level)
+    ENDIF
+    IF kind = 2 THEN TK.STROKE(2, 10, 8, 13, ramp[level - 2])
+ENDSUB
+
+SUB Floors()
+    DIM first AS INTEGER = TK.NEXTTILE()
+    DIM j AS INTEGER
+    DIM k AS INTEGER
+    DIM n AS INTEGER
+    DIM kinds AS ARRAY = [[drift, 3], [mustard, 2], [drift, 2], [ash, 3]]
+    DIM names AS ARRAY = ["Bleached boards", "Amber boards", "Tarred boards", "Raw ship boards"]
+    FOR j = 0 TO 3
+        DIM from_tile AS INTEGER = TK.NEXTTILE()
+        FOR k = 0 TO 3
+            Boards(kinds[j][0], kinds[j][1], k)
+            n = TK.ADD(TK.PIXELS())
+        NEXT k
+        TK.MIX(names[j], from_tile + IOTA(4, 0), [6, 3, 1, 3])
+    NEXT j
+    TK.GROUP("Wood floors", first)
+    first = TK.NEXTTILE()
+    kinds = [[stone, 2], [snow, 2]]
+    names = ["Sooty slabs", "White slabs"]
+    FOR j = 0 TO 1
+        from_tile = TK.NEXTTILE()
+        FOR k = 0 TO 3
+            Slabs(kinds[j][0], kinds[j][1], k)
+            n = TK.ADD(TK.PIXELS())
+        NEXT k
+        TK.MIX(names[j], from_tile + IOTA(4, 0), [5, 5, 1, 1])
+    NEXT j
+    TK.GROUP("Stone floors", first)
+ENDSUB
+
+' ---- terrains ----
+
+FUNC Plain(c) AS ARRAY
+    TK.START(1, 1)
+    TK.BAR(0, 0, 16, 16, c)
+    RETURN TK.PIXELS()
+ENDFUNC
+
+FUNC Woven(ramp, motif, looks) AS ARRAY
+    DIM y AS INTEGER
+    TK.START(1, 1)
+    FOR y = 0 TO 15
+        TK.BAR(0, y, 16, 1, ramp[IIF(y MOD 2 = 0, 3, 2)])
+    NEXT y
+    TK.WRAPPED(4, 3, motif, looks)
+    TK.WRAPPED(12, 11, motif, looks)
+    RETURN TK.PIXELS()
+ENDFUNC
+
+FUNC Speckled(ground_c, spots, looks) AS ARRAY
+    DIM one AS ARRAY
+    TK.START(1, 1)
+    TK.BAR(0, 0, 16, 16, ground_c)
+    FOR EACH one IN spots
+        TK.WRAPPED(one[0], one[1], one[2], looks)
+    NEXT
+    RETURN TK.PIXELS()
+ENDFUNC
+
+SUB Terrains()
+    DIM first AS INTEGER = TK.NEXTTILE()
+    DIM n AS INTEGER
+    DIM one AS ARRAY
+    FOR EACH one IN [["House wall top", drift], ["Stone wall top", stone], ["Ship wall top", ash]]
+        DIM ramp AS ARRAY = one[1]
+        n = TK.FLAT(one[0], Plain(IIF(one[0] = "Ship wall top", stone[0], ramp[0])), {"round": 3, "wave": 0, "inset": 0, "edges": [ramp[0], ramp[4], ramp[1]], "solid": TRUE})
+    NEXT
+    n = TK.FLAT("Sea carpet", Woven(sea, ["..aa..", ".a..a.", "a....a"], {"a": sea[5]}), {"round": 3, "wave": 0, "inset": 1, "edges": [sea[0], gold[3], gold[2], sea[1]]})
+    n = TK.FLAT("Coral carpet", Woven(coral, ["..a..", ".aba.", "..a.."], {"a": cream[4], "b": gold[3]}), {"round": 3, "wave": 0, "inset": 1, "edges": [coral[0], cream[4], cream[2], coral[1]]})
+    n = TK.FLAT("Soot", Speckled(night[2], [[2, 3, ["aa..a", ".aa.."]], [9, 10, [".aa", "a.."]], [5, 13, ["b"]]], {"a": night[3], "b": night[1]}), {"wave": 1.4, "inset": 2.4, "edges": [night[3], stone[1]], "crumbs": night[2]})
+    n = TK.FLAT("Sand on the floor", Speckled(sand[3], [[3, 4, ["2"]], [10, 9, ["44", ".2"]], [6, 13, ["2"]]], inks), {"wave": 1.4, "inset": 2.4, "edges": [sand[1], sand[4]], "crumbs": sand[2]})
+    n = TK.FLAT("Puddle of the sea", Speckled(sea[3], [[3, 4, ["vvv..", "...vv"]], [10, 11, ["vv", "V."]]], inks), {"wave": 0.8, "inset": 2.4, "edges": [sea[1], sea[4]]})
+    n = TK.FLAT("Shadow", Plain(night[1]), {"round": 3, "wave": 0, "inset": 0})
+    TK.GROUP("Terrain pieces", first)
+ENDSUB
+
+' ---- walls: a front is three tiles high and joins itself after four ----
+
+SUB WallFront(name$, kind)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    TK.START(4, 3)
+    IF kind = 0 THEN
+        ' white boards over sea green panels
+        TKHOUSE.WALL("board", 0, 0, 72, 48, snow, 3)
+        TK.BAR(0, 26, 64, 22, sea[2])
+        FOR x = 0 TO 63 STEP 16
+            TK.BLOCK(x + 1, 29, 14, 13, sea, 3)
+            TK.BLOCK(x + 3, 31, 10, 9, sea, 2)
+        NEXT x
+        TK.BAR(0, 25, 64, 1, gold[3])
+        TK.BAR(0, 26, 64, 1, sea[4])
+    ENDIF
+    IF kind = 1 THEN
+        ' plaster the colour of honey between beams
+        TK.BAR(0, 0, 64, 48, cream[3])
+        FOR x = 0 TO 15
+            TK.BAR(INT(TK.GRAIN(x, 1, 22) * 60), INT(TK.GRAIN(x, 2, 22) * 40), 4, 1, cream[IIF(x MOD 2 = 0, 4, 2)])
+        NEXT x
+        TK.BLOCK(0, 0, 5, 48, wood, 3)
+        TK.BLOCK(32, 0, 5, 48, wood, 3)
+        TK.BLOCK(0, 26, 64, 5, wood, 3)
+        TK.BEAM(8, 45, 28, 32, 4, wood, 2)
+        TK.BEAM(60, 45, 40, 32, 4, wood, 2)
+    ENDIF
+    IF kind = 2 THEN TKHOUSE.WALL("stone", 0, 0, 74, 48, stone, 7)
+    IF kind = 3 THEN
+        TKHOUSE.WALL("board", 0, 0, 72, 48, drift, 5)
+        TK.BLOCK(30, 0, 6, 48, drift, 4)
+        TK.BEAM(38, 20, 50, 6, 4, drift, 3)
+        TK.BEAM(28, 20, 16, 6, 4, drift, 3)
+        TK.BAR(0, 5, 64, 4, drift[1])
+        TK.BAR(0, 5, 64, 1, drift[4])
+    ENDIF
+    IF kind = 4 THEN
+        ' white stone with a band of coral
+        TKHOUSE.WALL("stone", 0, 0, 74, 48, snow, 8)
+        TK.BAR(0, 18, 64, 12, coral[3])
+        TK.BAR(0, 18, 64, 1, coral[4])
+        TK.BAR(0, 29, 64, 1, coral[1])
+        FOR x = 0 TO 63 STEP 16
+            TK.BAR(x + 7, 18, 1, 12, coral[2])
+        NEXT x
+    ENDIF
+    IF kind = 5 THEN
+        ' planks from behind, and the ribs of the ship before them
+        FOR y = 0 TO 47
+            FOR x = 0 TO 63
+                DIM f AS INTEGER = y MOD 8
+                DIM t AS INTEGER = IIF(f = 0, 3, IIF(f = 7, 0, IIF(TK.GRAIN(INT(x / 9), INT(y / 8), 23) > 0.6, 1, 2)))
+                TK.DOT(x, y, stone[t])
+            NEXT x
+        NEXT y
+        FOR x = 4 TO 63 STEP 16
+            TK.BLOCK(x, 0, 7, 48, ash, 3)
+            TK.BAR(x + 5, 0, 2, 48, ash[1])
+            FOR y = 4 TO 44 STEP 16
+                TK.DOT(x + 2, y, stone[0])
+                TK.DOT(x + 4, y + 8, stone[0])
+            NEXT y
+        NEXT x
+        ' a slit where a plank is missing
+        TK.BAR(27, 17, 9, 6, blue[4])
+        TK.BAR(27, 17, 9, 1, blue[5])
+    ENDIF
+    FOR y = 0 TO 5
+        FOR x = 0 TO 63
+            IF y < 3 ORELSE (x + y) MOD 2 = 0 THEN TK.DOT(x, y, TK.MOVED(TK.AT(x, y), -1))
+        NEXT x
+    NEXT y
+    DIM foot AS ARRAY = [drift, wood, stone, drift, ash, stone][kind]
+    TK.BAR(0, 43, 64, 5, foot[2])
+    TK.BAR(0, 43, 64, 1, foot[4])
+    TK.BAR(0, 47, 64, 1, foot[0])
+    TK.STAMP(name$, REPEAT$("x", 12))
+ENDSUB
+
+SUB Done(name$, block$, sx)
+    TK.OUTLINE(0)
+    IF sx > 0 THEN TK.SHADOW(TK.PICW() / 2 + 2, TK.PICH() - 3, sx, 2.4)
+    TK.STAMP(name$, block$)
+ENDSUB
+
+SUB Moving(name$, block$, frames, fps)
+    TK.GIVE(frames[0])
+    TK.STAMP(name$, block$, DROP(1, frames), fps)
+ENDSUB
+
+' What is seen through a window: sky over a sea that lies still.
+SUB SeaView(x0, y0, w, h)
+    DIM y AS INTEGER
+    FOR y = 0 TO h - 1
+        TK.BAR(x0, y0 + y, w, 1, IIF(y < h * 0.56, blue[IIF(y < h * 0.3, 4, 5)], sea[IIF(y < h * 0.64, 4, 3)]))
+    NEXT y
+    TK.LETTERS(x0 + 3, y0 + 3, ["..xx...", "xxxxxx."], inks)
+    TK.LETTERS(x0 + w - 9, y0 + INT(h * 0.42), ["..x..", ".xx..", "aaaaa", ".aaa."], {"x": snow[4], "a": drift[1]})
+ENDSUB
+
+SUB Windows()
+    DIM kind AS INTEGER
+    DIM y AS INTEGER
+    DIM x AS INTEGER
+    FOR kind = 0 TO 1
+        DIM cols AS INTEGER = 2 + kind
+        DIM w AS INTEGER = cols * 16 - 10
+        TK.START(cols, 2)
+        TK.BLOCK(3, 2, w + 4, 25, drift, 3)
+        SeaView(5, 5, w, 20)
+        TK.BAR(4 + INT(w / 2), 5, 2, 20, drift[4])
+        TK.BAR(5, 14, w, 1, drift[4])
+        TK.BAR(2, 26, w + 6, 3, drift[4])
+        TK.BAR(2, 28, w + 6, 1, drift[1])
+        IF kind = 1 THEN TK.LETTERS(9, 21, ["..mn..", ".mnnm.", ".lmml."], inks)
+        TK.STAMP(["Window to the sea", "Wide window to the sea"][kind], "..")
+        TK.START(cols + 1, 3)
+        FOR y = 0 TO 41
+            FOR x = 0 TO w - 1
+                IF ABS(x - w / 2) < 1.2 ORELSE ABS(y - 20) < 1.5 THEN CONTINUEFOR
+                IF y > 33 ANDALSO (x + y) MOD 2 = 0 THEN CONTINUEFOR
+                TK.DOT(4 + x + INT(y * 0.36), y, gold[4])
+            NEXT x
+        NEXT y
+        TK.STAMP(["Light from a window", "Light from a wide window"][kind], ".")
+    NEXT kind
+    TK.START(2, 2)
+    TK.OVAL(16, 14, 12, 12, gold[1])
+    TK.OVAL(16, 13.6, 11, 11, gold[3])
+    TK.OVAL(16, 14, 8.6, 8.6, sea[3])
+    TK.SHAPE([[8, 13], [24, 13], [22, 7], [10, 7]], blue[4])
+    TK.LETTERS(10, 9, ["...xx", ".xxxx"], inks)
+    FOR EACH x IN [6, 25]
+        TK.DOT(x, 14, gold[1])
+    NEXT
+    TK.OUTLINE(0)
+    TK.STAMP("Porthole", "..")
+ENDSUB
+
+SUB Doors()
+    DIM k AS INTEGER
+    DIM j AS INTEGER
+    TK.START(2, 1)
+    TK.BAR(0, 0, 32, 16, drift[1])
+    TK.BLOCK(1, 1, 30, 13, sea, 2)
+    TK.BAR(3, 3, 26, 9, sea[3])
+    TK.LETTERS(12, 3, ["...x...", "..x.x..", "...x...", ".xxxxx.", "...x...", "x..x..x", ".xxxxx."], inks)
+    TK.STAMP("Door mat", "..")
+    TK.START(2, 1)
+    FOR k = 0 TO 7
+        TK.BAR(0, k * 2, 32, 2, IIF(k > 4, gold[5], gold[4]))
+    NEXT k
+    TK.STAMP("Daylight", "..")
+    FOR k = 0 TO 1
+        TK.START(2, 3)
+        TK.BAR(0, 0, 32, 48, night[0])
+        FOR j = 0 TO 7
+            DIM t AS INTEGER = CLAMP(4 - INT(j / 2) * k - INT((7 - j) / 2) * (1 - k), 0, 4)
+            TK.BAR(3, j * 6, 26, 5, drift[t])
+            TK.BAR(3, j * 6, 26, 1, drift[MIN([5, t + 1])])
+            TK.BAR(3, j * 6 + 4, 26, 2, drift[MAX([0, t - 2])])
+        NEXT j
+        TK.BLOCK(0, 0, 3, 48, drift, 3)
+        TK.BLOCK(29, 0, 3, 48, drift, 2)
+        TK.STAMP(["Stairs up", "Stairs down"][k], "......")
+    NEXT k
+    TK.START(2, 3)
+    TK.BAR(4, 0, 24, 10, blue[5])
+    TK.BAR(6, 0, 20, 7, snow[5])
+    FOR EACH k IN [7, 22]
+        TK.BLOCK(k, 0, 3, 48, drift, 4)
+    NEXT
+    FOR k = 3 TO 46 STEP 6
+        TK.BAR(9, k, 14, 3, drift[4])
+        TK.BAR(9, k + 2, 14, 1, drift[0])
+    NEXT k
+    TK.STAMP("Ladder to the deck", "......")
+    TK.START(3, 3)
+    TK.BLOCK(4, 8, 40, 36, ash, 2)
+    TK.BAR(7, 11, 34, 30, drift[3])
+    TK.LETTERS(10, 30, ["..ee....ii..", "eee...ihhj..", "...cc..gg..."], inks)
+    TK.BAR(7, 11, 34, 5, drift[1])
+    FOR EACH k IN [18, 28]
+        TK.BLOCK(k, 9, 2, 30, sand, 3)
+    NEXT
+    FOR k = 13 TO 37 STEP 6
+        TK.BAR(18, k, 12, 2, sand[4])
+        TK.BAR(18, k + 2, 12, 1, sand[1])
+    NEXT k
+    TK.BLOCK(4, 0, 40, 9, ash, 3)
+    TK.BAR(8, 3, 32, 2, stone[1])
+    TK.STAMP("Hatch, open", ".........")
+    ' brass lamp under the ceiling
+    TK.START(1, 2)
+    TK.BAR(7, 0, 1, 10, night[3])
+    TK.SHAPE([[6, 9], [10, 9], [13, 13], [3, 13]], gold[2])
+    TK.BLOCK(4, 13, 8, 8, gold, 4)
+    TK.BAR(5, 14, 6, 6, gold[5])
+    TK.BAR(3, 21, 10, 2, gold[1])
+    TK.OUTLINE(0)
+    TK.STAMP("Ship's lamp", ".")
+ENDSUB
+
+EXPORT SUB STRUCTURE()
+    DIM names AS ARRAY = ["Wall, office", "Wall, tavern", "Wall, smithy", "Wall, warehouse", "Wall, lighthouse", "Wall, ship"]
+    DIM k AS INTEGER
+    Floors
+    Terrains
+    FOR k = 0 TO 5
+        WallFront(names[k], k)
+    NEXT k
+    TK.PLACESTAMPS("Walls")
+    Windows
+    Doors
+    TK.PLACESTAMPS("Windows and doors")
+ENDSUB
+
+' ---- furniture ----
+
+SUB Shelves(cols, rows, boards_n, ramp)
+    DIM w AS INTEGER = cols * 16
+    DIM h AS INTEGER = rows * 16
+    DIM r AS INTEGER
+    DIM high AS INTEGER = INT((h - 12) / boards_n)
+    TK.START(cols, rows)
+    TK.BAR(1, 2, w - 2, h - 4, ramp[1])
+    TK.BLOCK(0, 0, w, 6, ramp, 4)
+    FOR r = 0 TO boards_n - 1
+        TK.BAR(3, 7 + r * high, w - 6, high - 2, ramp[0])
+        TK.BAR(3, 5 + (r + 1) * high, w - 6, 2, ramp[4])
+        TK.BAR(3, 6 + (r + 1) * high, w - 6, 1, ramp[2])
+    NEXT r
+    TK.BLOCK(0, 5, 3, h - 7, ramp, 3)
+    TK.BLOCK(w - 3, 5, 3, h - 7, ramp, 2)
+    TK.BAR(1, h - 5, w - 2, 3, ramp[2])
+ENDSUB
+
+SUB TableTop(cols, ramp, top)
+    DIM w AS INTEGER = cols * 16
+    DIM x AS INTEGER
+    TK.START(cols, 2)
+    TK.BLOCK(3, 18, 4, 12, ramp, 2)
+    TK.BLOCK(w - 7, 18, 4, 12, ramp, 2)
+    TK.BLOCK(1, top, w - 2, 20 - top, ramp, 4)
+    TK.BAR(1, 20, w - 2, 4, ramp[2])
+    TK.BAR(1, 23, w - 2, 1, ramp[0])
+    FOR x = 0 TO 5
+        TK.BAR(4 + INT(TK.GRAIN(x, cols, 24) * (w - 20)), top + 2 + x * 2, 7, 1, ramp[3])
+    NEXT x
+ENDSUB
+
+SUB Mug(x, y)
+    TK.BLOCK(x, y + 2, 6, 7, mustard, 3)
+    TK.BAR(x, y, 6, 3, snow[5])
+    TK.BAR(x + 6, y + 3, 2, 1, mustard[4])
+    TK.BAR(x + 7, y + 3, 1, 4, mustard[3])
+ENDSUB
+
+SUB Books(x, y, w, h, salt)
+    DIM at_x AS INTEGER = x
+    DIM k AS INTEGER = 0
+    DO WHILE at_x < x + w - 3
+        DIM tall AS INTEGER = h - 1 - INT(TK.GRAIN(k, salt, 25) * 3)
+        DIM ramp AS ARRAY = [sea, blue, coral, drift, mustard][INT(TK.GRAIN(k, salt, 26) * 5)]
+        TK.BAR(at_x, y + h - tall, 4, tall, ramp[2])
+        TK.BAR(at_x, y + h - tall, 1, tall, ramp[4])
+        TK.BAR(at_x + 1, y + h - tall + 2, 2, 3, snow[4])
+        at_x = at_x + 4
+        k = k + 1
+    LOOP
+ENDSUB
+
+SUB OfficeThings()
+    DIM k AS INTEGER
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    TableTop(4, drift, 6)
+    TK.BLOCK(6, 8, 18, 10, cream, 4)
+    TK.BAR(15, 8, 1, 10, cream[1])
+    FOR k = 0 TO 3
+        TK.BAR(8, 10 + k * 2, 5, 1, night[3])
+        TK.BAR(17, 10 + k * 2, 5, 1, night[3])
+    NEXT k
+    TK.LETTERS(28, 6, [".55555.", "5wwzww5", "5wzwww5", "5wwwww5", ".55555."], inks)
+    TK.LETTERS(42, 4, ["......x", ".....xw", "....xw.", "zzz.x..", "zbz....", "zzz...."], inks)
+    TK.BLOCK(50, 9, 9, 5, coral, 3)
+    TK.BAR(52, 6, 5, 3, wood[3])
+    Done("Desk of the harbour master", "xxxx xxxx", 29)
+    Shelves(3, 3, 3, drift)
+    FOR k = 0 TO 2
+        Books(4, 8 + k * 12, 40, 9, k + 3)
+    NEXT k
+    Done("Shelf of logbooks", "xxx xxx", 21)
+    ' three questions with a box behind each
+    TK.START(3, 2)
+    TK.BLOCK(1, 1, 46, 28, drift, 3)
+    TK.BAR(4, 4, 40, 22, night[2])
+    TK.LETTERS(8, 6, ["zzz", "..z", ".z.", "...", ".z."], {"z": snow[5]})
+    FOR k = 0 TO 2
+        TK.BAR(14, 8 + k * 6, 17, 1, snow[4])
+        TK.BAR(14, 10 + k * 6, 11, 1, snow[2])
+        TK.BAR(36, 7 + k * 6, 4, 4, snow[4])
+        TK.BAR(37, 8 + k * 6, 2, 2, night[2])
+    NEXT k
+    TK.LETTERS(6, 15, ["...n...", "..n.n..", ".nnnnn.", "...n..."], inks)
+    TK.OUTLINE(0)
+    TK.STAMP("Examination board", "...")
+    TK.START(3, 2)
+    TK.BAR(2, 2, 44, 26, cream[4])
+    TK.OVAL(26, 18, 18, 9, sea[4])
+    TK.OVAL(28, 18, 13, 6, sea[3])
+    TK.SHAPE([[2, 2], [24, 2], [16, 10], [8, 18], [2, 18]], sand[3])
+    TK.OVAL(38, 12, 4, 2.6, sand[3])
+    TK.LETTERS(20, 14, ["n.n", ".n.", "n.n"], inks)
+    TK.STROKE(10, 14, 20, 15, coral[2])
+    TK.LETTERS(36, 21, [".a.", "aaa", ".a.", ".a."], {"a": night[2]})
+    TK.BAR(1, 1, 46, 2, wood[2])
+    TK.BAR(1, 27, 46, 2, wood[2])
+    TK.OUTLINE(0)
+    TK.STAMP("Chart of the bay", "...")
+    ' a wheel that steers nothing
+    TK.START(2, 2)
+    TK.OVAL(16, 15, 12, 12, wood[3])
+    TK.OVAL(16, 15, 9, 9, 0)
+    FOR k = 0 TO 7
+        TK.BEAM(16, 15, 16 + 14 * COS(k * 0.785), 15 + 14 * SIN(k * 0.785), 2, wood, 4)
+    NEXT k
+    TK.OVAL(16, 15, 3, 3, gold[3])
+    TK.OUTLINE(0)
+    TK.STAMP("Wheel on the wall", "..")
+    ' a ship in a bottle on its stand
+    TK.START(2, 2)
+    TK.BLOCK(3, 22, 26, 8, drift, 3)
+    TK.OVAL(15, 14, 13, 7.6, glass[3])
+    TK.OVAL(15, 14, 11.6, 6.4, blue[5])
+    TK.BAR(27, 11, 4, 6, glass[4])
+    TK.BAR(4, 17, 22, 2, sea[3])
+    TK.LETTERS(9, 9, ["....x....", "..xxax...", ".xxxaxx..", "....a....", "ccccccccc", ".ccccccc."], {"x": snow[5], "a": drift[1], "c": coral[2]})
+    Done("Ship in a bottle", "xx", 12)
+    TK.START(1, 2)
+    TK.BLOCK(3, 5, 10, 12, drift, 3)
+    TK.BLOCK(2, 17, 12, 5, sea, 3)
+    TK.BAR(3, 22, 2, 7, drift[2])
+    TK.BAR(11, 22, 2, 7, drift[2])
+    Done("Chair", "x", 6)
+ENDSUB
+
+SUB TavernThings()
+    DIM k AS INTEGER
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    DIM p AS INTEGER
+    TK.START(6, 2)
+    TK.BLOCK(0, 4, 96, 9, mustard, 4)
+    TK.BLOCK(1, 13, 94, 17, wood, 3)
+    FOR k = 0 TO 5
+        TK.BLOCK(4 + k * 15, 16, 12, 11, wood, 2)
+    NEXT k
+    TK.BAR(1, 13, 94, 1, wood[1])
+    FOR EACH x IN [10, 22, 66]
+        Mug(x, 0)
+    NEXT
+    TK.LETTERS(40, 1, [".wwwww.", "wnmnmnw", ".wwwww."], inks)
+    Done("Bar", "xxxxxx", 44)
+    ' three barrels on a rack, each with its tap
+    TK.START(4, 3)
+    TK.BLOCK(1, 38, 62, 7, wood, 2)
+    FOR k = 0 TO 2
+        x = [16, 47, 32][k]
+        y = [28, 28, 11][k]
+        TK.OVAL(x, y, 14, 11, wood[1])
+        TK.OVAL(x, y, 12.6, 9.8, wood[4])
+        TK.OVAL(x, y, 11, 8.4, wood[3])
+        FOR p = -8 TO 8 STEP 4
+            TK.BAR(x + p, y - 6, 1, 13, wood[2])
+        NEXT p
+        TK.LETTERS(x - 2, y + 1, ["5555", ".44.", ".33."], inks)
+    NEXT k
+    TK.LETTERS(27, 6, ["B...xx..", ".DDxxxx.", "...x.x.."], inks)
+    Done("Barrels with taps", "xxxx", 28)
+    TableTop(4, wood, 6)
+    Mug(12, 2)
+    Mug(43, 5)
+    TK.LETTERS(26, 7, [".wwwwwww.", "wwuuuutww", ".wwwwwww."], inks)
+    Done("Long table", "xxxx xxxx", 28)
+    TK.START(4, 1)
+    TK.BLOCK(2, 2, 60, 6, wood, 4)
+    TK.BAR(5, 8, 3, 6, wood[1])
+    TK.BAR(56, 8, 3, 6, wood[1])
+    TK.OUTLINE(0)
+    TK.STAMP("Long bench", "....")
+    TK.START(1, 1)
+    TK.OVAL(8, 6, 6, 4, wood[4])
+    TK.OVAL(8, 5.6, 4.6, 2.8, coral[3])
+    TK.BAR(4, 9, 2, 5, wood[2])
+    TK.BAR(10, 9, 2, 5, wood[2])
+    Done("Stool", ".", 5)
+    TK.START(3, 3)
+    TK.BALL(24, 38, 9, 6, wood, 1, 3, 0.2)
+    TK.OVAL(24, 22, 22, 10, wood[1])
+    TK.OVAL(24, 20, 22, 10, wood[3])
+    TK.OVAL(24, 19.4, 20, 8.4, wood[4])
+    TK.OVAL(24, 19, 7, 3.6, coral[3])
+    TK.LETTERS(20, 11, ["..y..", ".yoy.", "..o..", ".www.", ".wCw.", ".www."], {"y": gold[5], "o": gold[3], "w": cream[4], "C": cream[2]})
+    Mug(8, 12)
+    Mug(33, 13)
+    Done("Round table", "xxx xxx", 18)
+    ' a fire place with a mantel of driftwood
+    DIM frames AS ARRAY = []
+    FOR p = 0 TO 2
+        TK.START(4, 4)
+        TKHOUSE.WALL("stone", 2, 0, 60, 60, stone, 12)
+        TK.BLOCK(0, 20, 64, 6, drift, 4)
+        TK.BAR(12, 30, 40, 30, night[0])
+        FOR x = 0 TO 27
+            DIM tall AS DOUBLE = 20 * SIN(x / 27 * 3.14159) * (0.62 + 0.38 * SIN(x * 0.9 + p * 2.1))
+            FOR y = 0 TO tall
+                TK.DOT(18 + x, 56 - y, lava[CLAMP(INT(5.4 - y / 5), 2, 5)])
+            NEXT y
+        NEXT x
+        TK.BEAM(16, 58, 46, 53, 4, wood, 1)
+        TK.BEAM(16, 53, 46, 58, 4, wood, 2)
+        TK.LETTERS(8, 13, ["..x..", ".xxx.", "xwxwx", ".www."], inks)
+        TK.LETTERS(46, 14, [".mm..", "mnnm.", ".mnnm", "..mm."], inks)
+        TK.OUTLINE(0)
+        PUSH(frames, TK.TAKEN())
+    NEXT p
+    Moving("Fireplace", "xxxx xxxx xxxx xxxx", frames, 6)
+    TK.START(4, 2)
+    FOR x = 0 TO 63
+        DIM hang AS DOUBLE = 8 + 16 * SIN(x / 63 * 3.14159)
+        FOR y = 2 TO hang
+            IF (x + y) MOD 6 = 0 ORELSE (x - y + 90) MOD 6 = 0 ORELSE y = INT(hang) THEN TK.DOT(x, y, sand[2])
+        NEXT y
+    NEXT x
+    FOR EACH k IN [10, 25, 41, 54]
+        TK.OVAL(k, 9 + k MOD 7, 3, 3, IIF(k MOD 2 = 0, coral[3], glass[3]))
+        TK.DOT(k - 1, 8 + k MOD 7, snow[5])
+    NEXT
+    TK.LETTERS(30, 12, ["..uuu...u", ".uvvvu.uu", "uzvvvvuu.", ".tvvvt.tt", "..ttt...t"], inks)
+    TK.STAMP("Net on the wall", "....")
+    Shelves(3, 2, 2, wood)
+    FOR k = 0 TO 9
+        TK.LETTERS(4 + (k MOD 5) * 8, 7 + INT(k / 5) * 10, [".AAA.", "AxAAA", "AAAA."], {"A": [glass, mustard, coral, sea][k MOD 4][3], "x": snow[5]})
+        TK.BAR(5 + (k MOD 5) * 8, 10 + INT(k / 5) * 10, 4, 4, [glass, mustard, coral, sea][k MOD 4][2])
+    NEXT k
+    TK.STAMP("Shelf of mugs", "...")
+ENDSUB
+
+SUB SmithyThings()
+    DIM k AS INTEGER
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    DIM p AS INTEGER
+    DIM frames AS ARRAY = []
+    FOR p = 0 TO 2
+        TK.START(5, 5)
+        TK.SHAPE([[22, 0], [58, 0], [74, 34], [6, 34]], stone[2])
+        TK.SHAPE([[22, 0], [34, 0], [26, 34], [6, 34]], stone[3])
+        TK.BAR(5, 33, 70, 4, stone[1])
+        TK.BAR(5, 33, 70, 1, stone[4])
+        TK.BAR(8, 37, 64, 20, night[0])
+        FOR x = 0 TO 45
+            DIM tall AS DOUBLE = 17 * SIN(x / 45 * 3.14159) * (0.6 + 0.4 * SIN(x * 0.7 + p * 2.1))
+            FOR y = 0 TO tall
+                TK.DOT(17 + x, 56 - y, lava[CLAMP(INT(5.4 - y / 4), 2, 5)])
+            NEXT y
+        NEXT x
+        TKHOUSE.WALL("stone", 3, 56, 74, 22, stone, 14)
+        TK.BAR(3, 55, 74, 3, stone[4])
+        FOR k = 0 TO 9
+            TK.BLOCK(14 + k * 5, 52 + k MOD 2, 4, 3, lava, 2 + (k + p) MOD 3)
+        NEXT k
+        TK.OUTLINE(0)
+        PUSH(frames, TK.TAKEN())
+    NEXT p
+    Moving("Forge", "xxxxx xxxxx xxxxx xxxxx xxxxx", frames, 6)
+    TK.START(2, 2)
+    TK.BALL(15, 24, 10, 7, wood, 1, 3, 0.3)
+    TK.LETTERS(4, 7, ["....RRRRRRRRRRRRRR..", "Rrrrrrrrrrrrrrrrrr..", ".rqqqqqqqqqqqqqqp...", "...qqqqqqqqqqqpp....", "......qqqqqqp.......", ".......qqqqp........", "......qqqqqqp.......", ".....qqqqqqqqp......", "....ppppppppppp....."], {"R": snow[5], "r": ash[4], "q": ash[2], "p": ash[1]})
+    TK.LETTERS(13, 4, ["OoyoO", "ooooo"], {"O": lava[3], "o": lava[4], "y": lava[5]})
+    Done("Anvil", "xx", 11)
+    TK.START(2, 2)
+    TK.BALL(16, 19, 13, 11, wood, 1, 4, 0.2)
+    TK.BAR(3, 18, 26, 1, stone[3])
+    TK.BAR(4, 25, 24, 1, stone[2])
+    TK.OVAL(16, 11, 13, 5, wood[1])
+    TK.OVAL(16, 11, 11, 3.8, sea[2])
+    TK.BAR(9, 10, 7, 1, sea[4])
+    Done("Tub of water", "xx", 13)
+    ' tools, and a saw for those who will not be told
+    TK.START(4, 2)
+    TK.BLOCK(1, 3, 62, 4, drift, 3)
+    FOR k = 0 TO 5
+        x = 5 + k * 10
+        TK.BAR(x + 2, 7, 2, 14 + k MOD 3 * 2, wood[3])
+        TK.BLOCK(x, 18 + k MOD 3 * 2, 6 + k MOD 2 * 2, 5, stone, 3)
+    NEXT k
+    TK.OUTLINE(0)
+    TK.STAMP("Tools on the wall", "....")
+    TK.START(3, 3)
+    TK.BLOCK(2, 26, 44, 5, wood, 3)
+    TK.BLOCK(2, 39, 44, 6, wood, 2)
+    FOR k = 0 TO 4
+        TK.BEAM(8 + k * 8, 40, 10 + k * 8, 8, 3, IIF(k MOD 2 = 0, snow, stone), 3)
+        TK.BAR(5 + k * 8, 34, 8, 2, gold[2])
+        TK.BAR(8 + k * 8, 36, 2, 5, wood[1])
+    NEXT k
+    Done("Rack of blades", "xxx", 21)
+    TableTop(3, drift, 6)
+    TK.LETTERS(7, 8, ["r..r....RRRRR", "q..q....rqqqq", "q..q.....b...", ".qq......b...", ".........b..."], inks)
+    TK.LETTERS(28, 9, ["...rr....", "...qq....", ".qqqqqq..", "...qq....", "rq.qq..rr", ".qqqqqqq."], inks)
+    Done("Work bench", "xxx xxx", 20)
+    TK.START(2, 2)
+    TK.BALL(16, 23, 13, 9, night, 0, 3, 0.9)
+    FOR k = 0 TO 11
+        TK.BLOCK(5 + (k * 7) MOD 20, 16 + (k * 5) MOD 11, 4, 3, night, 3 + k MOD 2)
+    NEXT k
+    Done("Heap of coal", "xx", 14)
+    ' the shield with the hammerhead
+    TK.START(2, 2)
+    TK.SHAPE([[4, 3], [28, 3], [26, 20], [16, 29], [6, 20]], sea[2])
+    TK.LETTERS(7, 9, ["CCCCCCCCCCCCCCCCC", "CzDDDDDDDDDDDDDzC", "CCDDDDDDDDDDDDDCC", "....DDDDDDDDD....", ".....DDDDDDD.....", ".....DDzzzDD.....", "......DDDDD......"], inks)
+    TK.OUTLINE(0)
+    TK.STAMP("Shield of the hammerhead", "..")
+ENDSUB
+
+SUB StoreThings()
+    DIM k AS INTEGER
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    ' in each jar a wave that does not move
+    Shelves(4, 3, 2, drift)
+    FOR k = 0 TO 9
+        x = 5 + (k MOD 5) * 11
+        y = 9 + INT(k / 5) * 18
+        TK.BAR(x + 1, y, 7, 2, drift[4])
+        TK.BAR(x, y + 2, 9, 12, glass[4])
+        TK.BAR(x + 1, y + 3, 7, 10, blue[5])
+        TK.BAR(x + 1, y + 8, 7, 5, sea[3])
+        TK.LETTERS(x + 1 + k MOD 3, y + 5, [".xx..", "xvvx.", "vuuvx"], inks)
+        TK.BAR(x + 2, y + 11, 4, 2, cream[4])
+    NEXT k
+    Done("Shelf of jars", "xxxx xxxx", 28)
+    TK.START(3, 3)
+    FOR EACH x IN [1, 24]
+        TK.BLOCK(x, 25, 22, 21, drift, 3)
+        TK.BAR(x, 30, 22, 1, drift[1])
+        TK.BAR(x, 38, 22, 1, drift[1])
+        TK.LETTERS(x + 6, 32, [".tt..t", "tuut.t", "tuuutt", ".tt..t"], inks)
+    NEXT
+    TK.BLOCK(12, 5, 22, 20, drift, 4)
+    TK.BAR(12, 10, 22, 1, drift[1])
+    TK.BAR(12, 18, 22, 1, drift[2])
+    Done("Pile of crates", "xxx xxx", 22)
+    TK.START(2, 2)
+    TK.BLOCK(4, 7, 24, 22, drift, 3)
+    TK.BAR(4, 12, 24, 1, drift[1])
+    TK.BAR(4, 21, 24, 1, drift[1])
+    TK.STROKE(6, 27, 25, 14, drift[1])
+    Done("Large crate", "xx", 13)
+    ' a high desk, a book as thick as a brick
+    TK.START(3, 3)
+    TK.BLOCK(6, 26, 5, 20, wood, 2)
+    TK.BLOCK(37, 26, 5, 20, wood, 2)
+    TK.SHAPE([[3, 14], [45, 14], [47, 28], [1, 28]], wood[4])
+    TK.BAR(1, 28, 46, 4, wood[2])
+    TK.BLOCK(8, 13, 32, 13, violet, 2)
+    TK.BLOCK(9, 11, 30, 13, cream, 4)
+    TK.BAR(24, 11, 1, 13, cream[1])
+    FOR k = 0 TO 4
+        TK.BAR(11, 13 + k * 2, 10, 1, night[3])
+        TK.BAR(27, 13 + k * 2, 10, 1, IIF(k = 3, coral[2], night[3]))
+    NEXT k
+    TK.LETTERS(41, 5, ["...x", "..xw", ".xw.", "zx..", "zz.."], inks)
+    Done("Desk with the ledger", "xxx xxx", 20)
+    TK.START(3, 2)
+    TK.BALL(18, 20, 16, 10, sea, 0, 3, 0.7)
+    TK.BALL(32, 23, 13, 7, sea, 0, 3, 0.7)
+    FOR x = 2 TO 45
+        FOR y = 10 TO 30
+            IF TK.AT(x, y) > 1 ANDALSO ((x + y) MOD 5 = 0 ORELSE (x - y + 90) MOD 5 = 0) THEN TK.DOT(x, y, sea[4])
+        NEXT y
+    NEXT x
+    FOR EACH k IN [7, 19, 29, 38]
+        TK.OVAL(k, 14 + k MOD 5 * 2, 2.6, 2.6, coral[3])
+    NEXT
+    Done("New nets", "xxx", 21)
+    TK.START(1, 2)
+    TK.BALL(8, 19, 7, 10, wood, 1, 4, 0.2)
+    TK.BAR(1, 14, 14, 1, stone[3])
+    TK.BAR(1, 24, 14, 1, stone[2])
+    TK.OVAL(8, 10, 5.6, 2.4, wood[4])
+    TK.OVAL(8, 10, 4, 1.4, wood[2])
+    Done("Barrel", "x", 6)
+    ' the desk of a guest who writes on violet paper
+    TableTop(4, violet, 6)
+    TK.BLOCK(20, 7, 16, 11, violet, 5)
+    FOR k = 0 TO 3
+        TK.BAR(22, 9 + k * 2, 11 - k MOD 2 * 3, 1, night[2])
+    NEXT k
+    TK.OVAL(33, 16, 2.4, 2, red[2])
+    TK.LETTERS(44, 3, ["..y..", ".yoy.", "..o..", ".www.", ".www.", ".www.", "GGGGG"], {"y": gold[5], "o": gold[3], "w": cream[4], "G": gold[2]})
+    TK.LETTERS(6, 5, ["...x", "..xw", ".xw.", "zx..", "zz.."], inks)
+    Done("Violet desk", "xxxx xxxx", 28)
+    TK.START(2, 3)
+    TK.BLOCK(3, 3, 26, 26, violet, 2)
+    TK.BLOCK(6, 6, 20, 20, violet, 3)
+    TK.LETTERS(13, 12, ["y..y..y", "yy.y.yy", "yyyyyyy"], {"y": gold[3]})
+    TK.BLOCK(1, 27, 30, 9, violet, 4)
+    TK.BLOCK(3, 36, 5, 9, gold, 2)
+    TK.BLOCK(24, 36, 5, 9, gold, 2)
+    Done("Violet armchair", "xx xx", 13)
+    TK.START(3, 2)
+    FOR k = 0 TO 2
+        TK.BALL(24, 24 - k * 6, 20 - k * 4, 6, sand, 1, 4, 0.2)
+        TK.OVAL(24, 22 - k * 6, 8 - k, 2.4, drift[1])
+    NEXT k
+    FOR x = 4 TO 44 STEP 4
+        FOR k = 0 TO 2
+            IF TK.AT(x, 25 - k * 6) > 1 THEN TK.STROKE(x, 25 - k * 6, x + 2, 28 - k * 6, sand[0])
+        NEXT k
+    NEXT x
+    Done("Large coil of rope", "xxx", 20)
+ENDSUB
+
+SUB LightThings()
+    DIM k AS INTEGER
+    DIM p AS INTEGER
+    DIM y AS INTEGER
+    DIM frames AS ARRAY = []
+    ' the lamp of the tower, taken down to be cleaned: brass, and rings of glass
+    FOR p = 0 TO 2
+        TK.START(4, 5)
+        TK.BLOCK(12, 58, 40, 18, gold, 2)
+        TK.BLOCK(8, 72, 48, 6, gold, 3)
+        TK.OVAL(32, 34, 25, 27, gold[1])
+        TK.OVAL(32, 34, 23.6, 25.6, glass[4])
+        FOR k = 0 TO 4
+            TK.OVAL(32, 34, 21 - k * 4, 23 - k * 4, [blue[5], glass[5], blue[5], gold[4], gold[5]][k])
+        NEXT k
+        FOR y = 16 TO 52 STEP 9
+            TK.BAR(9, y, 46, 1, glass[3])
+        NEXT y
+        TK.BAR(31, 9, 2, 50, glass[3])
+        TK.OVAL(32, 34, 4 + p, 5 + p, snow[5])
+        TK.STROKE(14 + p * 3, 24, 22 + p * 3, 14, snow[5])
+        TK.SHAPE([[20, 8], [44, 8], [36, 1], [28, 1]], gold[3])
+        TK.OUTLINE(0)
+        TK.SHADOW(34, 77, 27, 3)
+        PUSH(frames, TK.TAKEN())
+    NEXT p
+    Moving("Lamp of the lighthouse", ".... .... xxxx xxxx", frames, 3)
+    TK.START(3, 5)
+    TK.BLOCK(20, 0, 7, 78, snow, 3)
+    FOR k = 0 TO 17
+        DIM a AS DOUBLE = k * 0.5
+        TK.BLOCK(24 + INT(MIN([0, COS(a) * 22])), 73 - k * 4, INT(ABS(COS(a)) * 22) + 4, 4, coral, IIF(SIN(a) > 0, 4, 2))
+    NEXT k
+    TK.BLOCK(20, 0, 7, 20, snow, 4)
+    Done("Winding stairs", "xxx xxx", 18)
+    TK.START(2, 4)
+    TK.BLOCK(2, 6, 28, 54, drift, 3)
+    TK.BLOCK(4, 10, 24, 13, snow, 4)
+    TK.BLOCK(3, 23, 26, 32, blue, 3)
+    FOR k = 0 TO 3
+        TK.BAR(3, 27 + k * 7, 26, 2, snow[4])
+    NEXT k
+    TK.BLOCK(2, 55, 28, 6, drift, 2)
+    Done("Bunk", "xx xx xx", 13)
+    TK.START(2, 4)
+    TK.BLOCK(13, 0, 6, 30, night, 3)
+    TK.BLOCK(4, 28, 24, 26, night, 2)
+    TK.BAR(9, 36, 14, 10, lava[2])
+    TK.BAR(11, 39, 10, 7, lava[4])
+    FOR k = 0 TO 3
+        TK.BAR(11 + k * 3, 36, 1, 10, night[1])
+    NEXT k
+    TK.BLOCK(9, 22, 13, 7, coral, 3)
+    TK.BAR(22, 24, 3, 2, coral[3])
+    TK.BAR(6, 54, 3, 6, night[1])
+    TK.BAR(23, 54, 3, 6, night[1])
+    Done("Iron stove", "xx xx", 12)
+    TK.START(2, 2)
+    TK.BEAM(9, 29, 15, 14, 2, drift, 3)
+    TK.BEAM(22, 29, 16, 14, 2, drift, 2)
+    TK.BEAM(5, 6, 25, 13, 5, gold, 3)
+    TK.BEAM(3, 5, 8, 7, 7, gold, 2)
+    Done("Telescope", "xx", 9)
+ENDSUB
+
+SUB ShipThings()
+    DIM k AS INTEGER
+    DIM y AS INTEGER
+    DIM x AS INTEGER
+    ' where the two sides meet
+    TK.START(4, 5)
+    FOR y = 0 TO 79
+        DIM half AS DOUBLE = 31 - 24 * (y / 79) ^ 1.6
+        FOR x = -half TO half
+            DIM f AS INTEGER = INT(y + ABS(x) * 0.4) MOD 9
+            DIM t AS INTEGER = IIF(f = 0, 4, IIF(f = 8, 0, IIF(x < 0, 3, 2)))
+            TK.DOT(32 + x, y, stone[t])
+        NEXT x
+    NEXT y
+    FOR k = 0 TO 3
+        TK.BEAM(32, 24 + k * 17, 5 + k * 5, 4 + k * 17, 4, ash, 3)
+        TK.BEAM(32, 24 + k * 17, 59 - k * 5, 4 + k * 17, 4, ash, 2)
+    NEXT k
+    TK.BLOCK(28, 0, 8, 78, ash, 4)
+    TK.BLOCK(24, 30, 16, 10, cream, 4)
+    TK.DOT(26, 34, drift[1])
+    TK.DOT(37, 34, drift[1])
+    Done("Bow from inside", "xxxx xxxx", 22)
+    TK.START(1, 4)
+    TK.BLOCK(4, 0, 8, 62, ash, 3)
+    TK.BAR(10, 0, 2, 62, ash[1])
+    TK.BLOCK(2, 56, 12, 6, stone, 2)
+    Done("Post of the ship", "x", 6)
+    TK.START(4, 1)
+    TK.BLOCK(0, 3, 64, 9, ash, 2)
+    TK.BAR(0, 3, 64, 2, ash[4])
+    FOR k = 0 TO 3
+        TK.DOT(6 + k * 16, 8, stone[0])
+    NEXT k
+    TK.STAMP("Keel beam", "....")
+    TK.START(3, 2)
+    FOR k = 0 TO 4
+        TK.BLOCK(1 + k MOD 2 * 3, 24 - k * 5, 42, 5, ash, 3 + k MOD 2)
+        TK.OVAL(2 + k MOD 2 * 3, 26 - k * 5, 1.6, 1.8, ash[5])
+    NEXT k
+    Done("Pile of planks", "xxx", 21)
+    TK.START(2, 2)
+    FOR k = 0 TO 1
+        TK.BLOCK(2 + k * 14, 14 + k * 3, 12, 13, stone, 3)
+        TK.OVAL(8 + k * 14, 14 + k * 3, 6, 2.6, stone[1])
+        TK.OVAL(8 + k * 14, 14 + k * 3, 4.6, 1.6, [coral, sea][k][3])
+        TK.BAR(5 + k * 14, 18 + k * 3, 6, 5, [coral, sea][k][3])
+    NEXT k
+    TK.BEAM(12, 9, 26, 13, 2, drift, 4)
+    Done("Pots of paint", "xx", 12)
+ENDSUB
+
+EXPORT SUB FURNITURE()
+    OfficeThings
+    TK.PLACESTAMPS("Harbour office")
+    TavernThings
+    TK.PLACESTAMPS("Tavern")
+    SmithyThings
+    TK.PLACESTAMPS("Smithy")
+    StoreThings
+    TK.PLACESTAMPS("Warehouse and loft")
+    LightThings
+    TK.PLACESTAMPS("Lighthouse")
+    ShipThings
+    TK.PLACESTAMPS("Belly of the ship")
+ENDSUB

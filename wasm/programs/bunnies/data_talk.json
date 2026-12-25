@@ -104,6 +104,100 @@
 "way_square":[
  {"when":"flag.vale_saved","do":["sound page","tell sign.to_wood","flag read_way"]},
  {"do":["sound page","tell sign.square"]}],
+"toni":[
+ {"when":"map=map_bay_sample","do":["say toni neutral toni.s1","say vally happy toni.s2","say toni angry toni.s3"]},
+ {"when":"flag.bay_saved","do":["say toni happy toni.saved","if with.moehrchen then say moehrchen neutral toni.saved2"]},
+ {"when":"!flag.met_toni","do":["say toni neutral toni.1","say vally thinking toni.2","fib toni toni.3","flag met_toni"]},
+ {"when":"quest.beer=active & flag.beer_form & !item.ice & !flag.beer_done","do":["say moehrchen neutral beer.t0","say toni angry beer.t1","give ice 1"]},
+ {"do":["say toni neutral toni.4"]}],
+"kraki":[
+ {"when":"map=map_bay_sample","do":["say kraki happy kraki.s1","sound hug","clip kraki hug","wait 900","say moehrchen surprised kraki.s2","clip kraki","say hasi happy kraki.s3"]},
+ {"when":"!flag.met_kraki","do":["say kraki sad kraki.1","say hasi sad kraki.2","say kraki neutral kraki.3","flag met_kraki"]},
+ {"when":"item.key_cage","do":["scene kraki_free"]},
+ {"do":["say kraki sad kraki.3"]}],
+"cage_kraki":[
+ {"when":"flag.kraki_with","do":["tell cage.2"]},
+ {"when":"item.key_cage & flag.met_kraki","do":["scene kraki_free"]},
+ {"do":["tell cage.1"]}],
+"britta":[
+ {"when":"!flag.met_britta","do":["say britta neutral britta.1","say vally happy britta.2","say britta neutral britta.3","say moehrchen thinking britta.4","say britta happy britta.5","flag met_britta","flag bell_free"]},
+ {"when":"quest.beer=active & !flag.beer_form","do":["say moehrchen neutral beer.f1","say britta happy beer.f2","sound stamp_paper","flag beer_form","say britta happy beer.f3"]},
+ {"when":"flag.bay_saved","do":["say britta happy britta.saved"]},
+ {"when":"!flag.rang_bell","do":["say britta neutral britta.6"]},
+ {"when":"!flag.exam_passed","do":["scene exam"]},
+ {"when":"flag.buoys>=3 & !flag.licence","do":["say britta happy britta.lic1","jingle j_licence","give licence 1","flag licence","say vally happy britta.lic2","say britta neutral britta.lic3","fib britta britta.lic4"]},
+ {"when":"!flag.licence","do":["say britta neutral britta.buoys"]},
+ {"do":["say britta neutral britta.idle"]}],
+"exam_board":[
+ {"do":["sound page","tell exam.board"]}],
+"tide_table":[
+ {"do":["sound page","tell table.tide"]}],
+"sign_light":[
+ {"do":["sound page","tell sign.light"]}],
+"ledger":[
+ {"when":"!flag.saw_ledger","do":["sound page","say moehrchen surprised ledger.1","say moehrchen angry ledger.2","say hasi thinking ledger.3","say moehrchen thinking ledger.4","flag saw_ledger","give key_warehouse 1","tell ledger.5"]},
+ {"do":["tell ledger.6"]}],
+"jars":[
+ {"do":["tell jars.1"]}],
+"baron_letter":[
+ {"when":"!flag.baron_letter3","do":["sound page","tell baron3.1","say vally angry baron3.2","say hasi sad baron3.3","flag baron_letter3"]},
+ {"do":["sound page","tell baron3.1"]}],
+"bow":[
+ {"when":"flag.bay_saved & item.kraki_ink & !flag.ship_named","do":["scene ship_name"]},
+ {"when":"flag.toni_gone & !flag.saw_bow","do":["tell bow.1","say vally sad bow.2","say moehrchen thinking bow.3","tell bow.4","flag saw_bow"]},
+ {"when":"!flag.saw_bow","do":["tell bow.1","say vally sad bow.2"]},
+ {"do":["tell bow.5"]}],
+"lamp":[
+ {"do":["tell beacon.1"]}],
+"beer_tap":[
+ {"when":"flag.beer_done","do":["tell tap.2"]},
+ {"do":["tell tap.1"]}],
+"ice_box":[
+ {"do":["tell icebox.1"]}],
+"gerda":[
+ {"when":"!flag.met_gerda","do":["say gerda neutral gerda.1","say moehrchen angry gerda.2","say hasi happy gerda.3","say vally happy gerda.4","say gerda neutral gerda.5","say moehrchen thinking gerda.6","flag met_gerda","quest beer"]},
+ {"when":"item.ice & !flag.beer_done","do":["take ice 1","flag beer_done","say gerda happy beer.g1","say moehrchen happy beer.g2","fib hasi beer.g3"]},
+ {"do":["say gerda neutral gerda.7","ask gerda.shop>shop gerda.rest>rest gerda.bye>bye",":shop","shop gerda","end",":rest","fade out","jingle j_rest","rest","wait 900","fade in","tell gerda.8","end",":bye"]}],
+"heinz":[
+ {"when":"!flag.met_heinz","do":["say heinz angry heinz.1","say vally thinking heinz.1b","flag met_heinz","quest gull"]},
+ {"when":"flag.gull_nest & !flag.forge_open","do":["say heinz happy heinz.2","flag forge_open","say heinz neutral heinz.3"]},
+ {"when":"flag.forge_open","do":["say heinz neutral heinz.3","ask heinz.forge>forge heinz.bye>bye",":forge","pot forge",":bye"]},
+ {"do":["say heinz sad heinz.4"]}],
+"anvil":[
+ {"when":"flag.forge_open","do":["pot forge"]},
+ {"do":["tell anvil.1"]}],
+"nest":[
+ {"when":"!flag.gull_nest","do":["tell nest.1","jingle j_find","tell nest.2","fib hasi nest.3","tell nest.4","fib moehrchen nest.5","tell nest.6","fib vally nest.7","flag gull_nest","give shell 2"]},
+ {"do":["tell nest.8"]}],
+"sailor_a":[
+ {"when":"flag.line_a & flag.line_b & flag.line_c & !flag.shanty","do":["scene shanty_sung"]},
+ {"when":"!flag.line_a","do":["say sailor_a sad shanty.a1","flag line_a","quest shanty"]},
+ {"do":["say sailor_a neutral shanty.a2"]}],
+"sailor_b":[
+ {"when":"flag.line_a & flag.line_b & flag.line_c & !flag.shanty","do":["scene shanty_sung"]},
+ {"when":"!flag.line_b & item.beer","do":["take beer 1","say sailor_b happy shanty.b1","flag line_b","quest shanty"]},
+ {"when":"!flag.line_b","do":["say sailor_b sad shanty.b0"]},
+ {"do":["say sailor_b happy shanty.b2"]}],
+"sailor_c":[
+ {"when":"flag.line_a & flag.line_b & flag.line_c & !flag.shanty","do":["scene shanty_sung"]},
+ {"when":"!flag.line_c & item.ship_bell","do":["say vally happy shanty.c1","say sailor_c happy shanty.c2","flag line_c","quest shanty"]},
+ {"when":"!flag.line_c","do":["fib sailor_c shanty.c0"]},
+ {"do":["say sailor_c happy shanty.c3"]}],
+"shellman":[
+ {"when":"!flag.shell_won","do":["say shellman happy shell.1","quest shells","ask shell.left>lose shell.mid>lose shell.right>lose shell.sleeve>win?with.hasi shell.no>bye",":lose","coins -5","sound locked","say shellman happy shell.lose","end",":win","say hasi happy shell.w0","fib shellman shell.w1","say shellman sad shell.w2","flag shell_won",":bye"]},
+ {"do":["say shellman sad shell.3"]}],
+"keeper_light":[
+ {"when":"!flag.met_keeper","do":["say keeper_light neutral lightkeeper.1","flag met_keeper"]},
+ {"when":"item.bottle_letter>=5 & !flag.bottles_done","do":["take bottle_letter 5","say moehrchen neutral bottle.2","say keeper_light happy bottle.3","say hasi happy bottle.4","say keeper_light happy bottle.5","flag bottles_done"]},
+ {"when":"flag.bottles_done","do":["say keeper_light happy lightkeeper.3"]},
+ {"do":["say keeper_light neutral lightkeeper.2"]}],
+"way_bay":[
+ {"do":["sound page","tell sign.to_bay","flag read_way_bay"]}],
+"tide_bell":[
+ {"when":"!flag.bell_free & !map=map_bay_sample","do":["sound locked","tell tide.bell.locked"]},
+ {"when":"!flag.rang_bell & !map=map_bay_sample","do":["sound tide_bell","tell tide.bell.first","flag rang_bell","fade out","tide low","wait 300","fade in","say vally surprised tide.bell.first2"]},
+ {"when":"tide.low","do":["sound tide_bell","tell tide.bell.rise","fade out","tide high","wait 300","fade in"]},
+ {"do":["sound tide_bell","tell tide.bell.fall","fade out","tide low","wait 300","fade in"]}],
 "way_west":[
  {"when":"flag.vale_saved","do":["sound page","tell sign.to_wood","flag read_way"]},
  {"do":["sound page","tell sign.square"]}],

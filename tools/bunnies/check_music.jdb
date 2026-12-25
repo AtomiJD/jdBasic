@@ -11,8 +11,8 @@ IMPORT BUNNY_SOUND
 CONST FOLDER = "wasm/programs/bunnies/"
 DIM passed AS INTEGER = 0
 DIM failed AS INTEGER = 0
-DIM long_songs AS ARRAY = ["title", "vale_day", "vale_night", "rooms", "battle", "king", "wood", "wood_library", "wood_fight", "owl"]
-DIM short_songs AS ARRAY = ["j_level", "j_find", "j_rest", "j_down", "j_win", "j_wood_saved", "j_choir", "j_choir_bass"]
+DIM long_songs AS ARRAY = ["title", "vale_day", "vale_night", "rooms", "battle", "king", "wood", "wood_library", "wood_fight", "owl", "bay", "bay_tavern", "bay_fight", "toni"]
+DIM short_songs AS ARRAY = ["j_level", "j_find", "j_rest", "j_down", "j_win", "j_wood_saved", "j_choir", "j_choir_bass", "j_bay_saved", "j_licence"]
 DIM parts AS ARRAY = DROP(1, OS.ARGS())
 DIM id$ AS STRING = ""
 DIM k AS INTEGER = 0
@@ -31,7 +31,15 @@ FUNC Wanted(part$) AS BOOLEAN
     RETURN LEN(parts) = 0 ORELSE FIND_IN_ARRAY(parts, part$) >= 0
 ENDFUNC
 
+' The further banks of samples can be kept back, as a page does that is still
+' loading them: "away" has no file, "half" a file that is not complete.
+CONST HALF_FILE = "tmp/bunnies/music/half_bank.json"
+DIM banks_are$ AS STRING = "there"
 FUNC Finder(name$) AS STRING
+    IF STARTSWITH(name$, "data_samples_") THEN
+        IF banks_are$ = "away" THEN RETURN FOLDER + "none"
+        IF banks_are$ = "half" THEN RETURN HALF_FILE
+    ENDIF
     RETURN FOLDER + name$
 ENDFUNC
 
@@ -66,6 +74,7 @@ CATCH
     Check("calls before the setup do nothing", FALSE, ERRMSG$)
 ENDTRY
 
+IF Wanted("sounds") THEN banks_are$ = "away"
 SOUND.INIT "PULL"
 BUNNY_SOUND.SETUP(Finder@)
 Check("the setup", BUNNY_SOUND.STATE(){"ready"})
@@ -167,6 +176,76 @@ SUB CheckParts()
     Check("owl: the parts are as long as in the order", LEN(SPLIT(BUNNY_SOUND.TEXTOF$("owl:1", 0, 0), "] [")) <= 24 ANDALSO BUNNY_SOUND.TEXTOF$("owl:1", 0, 0) <> BUNNY_SOUND.TEXTOF$("owl:2", 0, 0))
 ENDSUB
 
+' Every part of every song: it begins and ends with a cycle and at a bar that all
+' parts of the song share, goes round without a gap, and the harbour's parts
+' differ by one line of the shanty each.
+SUB CheckAllParts()
+    DIM bounds AS MAP = JSON.PARSE(TXTREADER$(FOLDER + "data_sounds.json")){"parts"}
+    DIM song$ AS STRING = ""
+    DIM n AS INTEGER = 0
+    DIM m AS INTEGER = 0
+    FOR EACH song$ IN ["bay", "toni"]
+        DIM ed AS MAP = JSON.PARSE(TXTREADER$(FOLDER + "song_" + song$ + ".json")){"edit"}
+        DIM steps_of AS ARRAY = SELECT(LAMBDA USE(ed) p -> ed{"lengths"}[p], ed{"order"})
+        DIM parts_of AS ARRAY = bounds{song$}
+        DIM bar AS INTEGER = IIF(song$ = "bay", 48, 32)
+        DIM sung AS INTEGER = -1
+        Check(song$ + ": the parts end with the order", parts_of[LEN(parts_of) - 1][1] = LEN(steps_of) - 1)
+        PlaySong(song$ + ":1")
+        FOR n = 0 TO LEN(parts_of) - 1
+            DIM part$ AS STRING = song$ + ":" + STR$(n + 1)
+            DIM first AS INTEGER = parts_of[n][0]
+            DIM size AS INTEGER = SUM(TAKE(parts_of[n][1] - first + 1, DROP(first, steps_of + 0)))
+            DIM still AS INTEGER = 0
+            DIM longest_still AS INTEGER = 0
+            Check(part$ + " is made of whole phrases", size MOD bar = 0, STR$(size))
+            PlaySong(part$)
+            FOR m = 1 TO CEIL((size * 15 / JSON.PARSE(TXTREADER$(FOLDER + "song_" + song$ + ".json")){"bpm"} + 3) * 20)
+                still = IIF(MAX(ABS(Frame(2205))) < 0.004, still + 50, 0)
+                longest_still = MAX([longest_still, still])
+            NEXT m
+            Check(part$ + " goes round without a gap", longest_still <= 150, STR$(longest_still))
+            Check(part$ + " plays", BUNNY_SOUND.STATE(){"song"} = part$)
+            IF song$ = "bay" THEN
+                DIM notes_now AS INTEGER = LEN(EventList(BUNNY_SOUND.TEXTOF$(part$, 7, 0), size / 16))
+                Check(part$ + IIF(n = 0, " has no shanty", " has more of the shanty"), IIF(n = 0, notes_now = 0, notes_now > sung), STR$(notes_now))
+                sung = notes_now
+            ENDIF
+        NEXT n
+    NEXT song$
+ENDSUB
+
+' The harbour in its grey form, and with a sea that stands still.
+SUB CheckBay()
+    DIM choice AS ARRAY = []
+    DIM n AS INTEGER = 0
+    DIM unheard AS ARRAY = []
+    FOR EACH choice IN [[2, 5], [0, 1, 2, 3, 4, 5, 7]]
+        PlaySong("vale_night")
+        FOR n = 1 TO 70
+            BUNNY_SOUND.TRACKS(choice)
+            unheard = Frame(735)
+            SLEEP 16
+        NEXT n
+        PlaySong("bay:5")
+        DIM still AS INTEGER = 0
+        DIM longest_still AS INTEGER = 0
+        unheard = SOUND.LEVELS()
+        FOR n = 1 TO 1460
+            still = IIF(MAX(ABS(Frame(2205))) < 0.004, still + 50, 0)
+            longest_still = MAX([longest_still, still])
+        NEXT n
+        unheard = SOUND.LEVELS()
+        Check("bay with tracks " + JOIN(choice, " ") + " never rests longer than half a second", longest_still <= 500, STR$(longest_still))
+        Check("bay with tracks " + JOIN(choice, " ") + " plays no others", MAX(SELECT(LAMBDA USE(choice, unheard) q -> IIF(FIND_IN_ARRAY(choice, q) < 0, unheard[q], 0), IOTA(8, 0))) < 0.001)
+    NEXT choice
+    BUNNY_SOUND.TRACKS([])
+    FOR n = 1 TO 50
+        unheard = Frame(735)
+        SLEEP 16
+    NEXT n
+ENDSUB
+
 ' Without a song a short piece may begin on the very first step of a cycle.
 SUB CheckStarts()
     DIM n AS INTEGER = 0
@@ -225,6 +304,8 @@ IF Wanted("parts") THEN
     CheckStarts
     CheckWood
     CheckParts
+    CheckBay
+    CheckAllParts
 ENDIF
 
 IF Wanted("levels") THEN
@@ -300,6 +381,129 @@ SUB CheckBank()
     Check("the bank file is as new as the descriptions", LEN(made) = 0, "run gen_samples.jdb: " + JOIN(made, ", "))
 ENDSUB
 
+' Every sample lies in one bank file, in the one its sound belongs to.
+SUB CheckBanks()
+    DIM book AS MAP = JSON.PARSE(TXTREADER$(FOLDER + "data_sounds.json"))
+    DIM files AS ARRAY = APPEND([book{"bank_file"}], SELECT(LAMBDA b -> b{"file"}, book{"more_banks"}))
+    DIM banks AS ARRAY = SELECT(LAMBDA f$ -> JSON.PARSE(TXTREADER$(FOLDER + f$)), files)
+    DIM key$ AS STRING = ""
+    DIM k AS INTEGER = 0
+    DIM wrong AS ARRAY = []
+    DIM named AS ARRAY = []
+    DIM unknown AS ARRAY = []
+    DIM one AS MAP = {}
+    FOR EACH key$ IN BUNNY_SOUND.STATE(){"samples"}
+        DIM lies_in AS ARRAY = []
+        FOR k = 0 TO LEN(files) - 1
+            IF MAP.EXISTS(banks[k], key$) THEN PUSH(lies_in, files[k])
+        NEXT k
+        IF JOIN(lies_in, " ") <> BUNNY_SOUND.BANKOF$(key$) THEN PUSH(wrong, key$ + " in " + JOIN(lies_in, " "))
+    NEXT key$
+    Check("every sample lies in exactly one bank, its own", LEN(wrong) = 0, JOIN(wrong, ", "))
+    DIM total AS INTEGER = SUM(SELECT(LAMBDA b -> MAP.SIZE(b), banks))
+    Check("the banks hold nothing else", total = LEN(BUNNY_SOUND.STATE(){"samples"}), STR$(total) + " and " + STR$(LEN(BUNNY_SOUND.STATE(){"samples"})))
+    FOR EACH one IN book{"more_banks"}
+        FOR EACH key$ IN one{"sounds"}
+            PUSH(named, key$)
+            IF NOT MAP.EXISTS(book{"sounds"}, key$) THEN PUSH(unknown, key$)
+        NEXT key$
+        FOR EACH key$ IN one{"ambients"}
+            PUSH(named, "place " + key$)
+            IF NOT MAP.EXISTS(book{"ambients"}, key$) THEN PUSH(unknown, key$)
+        NEXT key$
+        FOR EACH key$ IN one{"voices"}
+            PUSH(named, "voice " + key$)
+            IF NOT MAP.EXISTS(book{"speech"}{"speakers"}, key$) ANDALSO FIND_IN_ARRAY(book{"speech"}{"cast"}, key$) < 0 THEN PUSH(unknown, key$)
+        NEXT key$
+    NEXT one
+    Check("the lists of the banks name what there is, each once", LEN(unknown) = 0 ANDALSO LEN(UNIQUE(named)) = LEN(named), JOIN(unknown, ", "))
+ENDSUB
+
+' What chapter 1 asks for: the sounds and loops the contract names first, the
+' weather of the vale, and everybody and every loop on its maps.
+SUB CheckFirstBank()
+    DIM asked AS ARRAY = Ids("Sounds:")
+    DIM id$ AS STRING = ""
+    DIM kind$ AS STRING = ""
+    DIM one AS MAP = {}
+    DIM pair AS ARRAY = []
+    DIM elsewhere AS ARRAY = []
+    DIM book AS MAP = JSON.PARSE(TXTREADER$(FOLDER + "data_sounds.json"))
+    DIM weather AS MAP = JSON.PARSE(TXTREADER$(FOLDER + "data_weather.json"))
+    DIM loops AS ARRAY = Ids("Ambient:")
+    FOR EACH kind$ IN weather{"climates"}{"vale"}{"plan"}
+        FOR EACH pair IN weather{"kinds"}{kind$}{"ambient"} ?? []
+            PUSH(loops, pair[0])
+        NEXT pair
+    NEXT kind$
+    FOR EACH id$ IN UNIQUE(loops)
+        PUSH(asked, "place " + id$)
+        FOR EACH one IN book{"ambients"}{id$}{"events"} ?? []
+            PUSH(asked, one{"sound"})
+        NEXT one
+    NEXT id$
+    DIM who AS ARRAY = ["vally", "moehrchen", "hasi", "king"]
+    DIM f$ AS STRING = ""
+    DIM hit AS VARIANT = NONE
+    FOR EACH f$ IN ["map_vale", "map_rooms"]
+        FOR EACH hit IN REGEX.FINDALL("""id"":""[a-z_0-9]+""", TXTREADER$(FOLDER + f$ + ".json"))
+            id$ = SPLIT(IIF(ISARR(hit), "" + FLATTEN([hit])[0], "" + hit), """")[3]
+            PUSH(who, id$)
+        NEXT hit
+    NEXT f$
+    FOR EACH id$ IN UNIQUE(who)
+        PUSH(asked, "voice " + id$)
+        PUSH(asked, "place " + id$)
+    NEXT id$
+    FOR EACH id$ IN asked
+        IF BUNNY_SOUND.BANKOF$(id$ + " 0") <> book{"bank_file"} THEN PUSH(elsewhere, id$)
+    NEXT id$
+    Check("chapter 1 needs the first bank only", LEN(asked) > 100 ANDALSO LEN(elsewhere) = 0, STR$(LEN(asked)) + ": " + JOIN(elsewhere, ", "))
+ENDSUB
+
+FUNC PeakOf(id$) AS DOUBLE
+    DIM highest AS DOUBLE = 0
+    DIM n AS INTEGER = 0
+    SLEEP 350
+    FreeTracks
+    BUNNY_SOUND.SFX(id$, 0.5, 1)
+    BUNNY_SOUND.VOICE("kraki", "a")
+    BUNNY_SOUND.AMBIENT("surf_high", 1, 0.5)
+    FOR n = 1 TO 60
+        highest = MAX([highest, MAX(ABS(Frame(735)))])
+    NEXT n
+    RETURN highest
+ENDFUNC
+
+' The game goes on while a bank is not there, and has its sounds afterwards.
+SUB CheckLateBank()
+    DIM n AS INTEGER = 0
+    Check("the first bank is enough to begin", MAX(SELECT(LAMBDA b -> IIF(b, 1, 0), BUNNY_SOUND.STATE(){"banks"})) = 0)
+    Check("a sound whose bank is not there is silent", PeakOf("hug") < 0.001)
+    Check("nothing is computed in its place", BUNNY_SOUND.STATE(){"jobs"} = 0, STR$(BUNNY_SOUND.STATE(){"jobs"}))
+    TXTWRITER HALF_FILE, LEFT$(TXTREADER$(FOLDER + "data_samples_3.json"), 200000)
+    banks_are$ = "half"
+    SLEEP 3100
+    Check("half a bank is silent", PeakOf("hug") < 0.001 ANDALSO NOT BUNNY_SOUND.STATE(){"banks"}[1])
+    Check("the first bank still plays", PeakOf("door") > 0.03)
+    banks_are$ = "there"
+    SLEEP 3100
+    DIM since AS DOUBLE = TICK()
+    BUNNY_SOUND.SFX("tide_bell", 0.5, 1)
+    PRINT "reading a further bank: "; ROUND(TICK() - since, 1); " ms"
+    Check("the bank is read when it is there", BUNNY_SOUND.STATE(){"banks"}[1] ANDALSO NOT BUNNY_SOUND.STATE(){"banks"}[0])
+    Check("its sounds are heard", PeakOf("hug") > 0.03)
+    DO
+        since = MAX(ABS(Frame(64)))
+    LOOP WHILE BUNNY_SOUND.STATE(){"jobs"} > 0
+    BUNNY_SOUND.AMBIENT("surf_high", 0)
+    ' The loop fades by the clock on the wall.
+    FOR n = 1 TO 150
+        since = MAX(ABS(Frame(735)))
+        SLEEP 10
+    NEXT n
+ENDSUB
+
 ' What the steps of the talks and scenes ask for is there.
 SUB CheckAsked()
     DIM f$ AS STRING = ""
@@ -346,8 +550,10 @@ IF Wanted("sounds") THEN
     DO
     DIM idle = Frame(8)
     LOOP WHILE BUNNY_SOUND.STATE(){"jobs"} > 0
+    CheckLateBank
     DIM names AS ARRAY = APPEND(Ids("Sounds:"), ["note1", "note2", "note3", "note4", "voice_chick", "thunder", "whistle_storm", "whisper", "glow_on", "bounce", "whisper_true", "flutter", "cook", "cook_done", "owl_call", "owl_roar", _
-        "shark_fin", "shark_bite", "wake", "giggle", "shop_night", "snore"])
+        "shark_fin", "shark_bite", "wake", "giggle", "shop_night", "snore", "tide_bell", "gull", "bubbles", "hug", "fib_whistle", "splash_boat", _
+        "hull", "wave_in", "crab_click", "net_throw", "cage_open", "beer", "stamp_paper"])
     Check("the contract names the sounds", LEN(names) > 45, STR$(LEN(names)))
     DIM quiet_ids AS ARRAY = []
     DIM costs AS ARRAY = []
@@ -369,6 +575,8 @@ IF Wanted("sounds") THEN
     PRINT "loudness (LUFS):"; loud$
     PRINT "one call of SFX: "; ROUND(MEAN(costs), 2); " ms, at most "; ROUND(MAX(costs), 2); " ms"
     CheckBank
+    CheckBanks
+    CheckFirstBank
     CheckAsked
     DIM a AS ARRAY = []
     DIM b AS ARRAY = []
@@ -378,7 +586,7 @@ IF Wanted("sounds") THEN
     a = BUNNY_SOUND.SAMPLEOF("note2 0"){"wave"}
     Check("the flute is in tune", ABS(SOUND.PITCHOF(a, 16000) - 523.25) < 4, STR$(SOUND.PITCHOF(a, 16000)))
     idle = SOUND.RENDER(44100)
-    FOR EACH id$ IN ["vally", "moehrchen", "hasi", "mayor", "someone", "glimmer", "flunker", "unke", "puschel", "quabbel", "prickle", "badger", "owl"]
+    FOR EACH id$ IN ["vally", "moehrchen", "hasi", "mayor", "someone", "glimmer", "flunker", "unke", "puschel", "quabbel", "prickle", "badger", "owl", "kraki", "toni", "britta", "gerda", "heinz", "sailor_a", "sailor_b", "sailor_c", "shellman", "keeper_light"]
         SLEEP 80
         FreeTracks
         BUNNY_SOUND.VOICE(id$, "a")
@@ -388,7 +596,7 @@ IF Wanted("sounds") THEN
         NEXT k
         Check("the voice of " + id$, one_peak > 0.03 ANDALSO one_peak < 0.7, STR$(one_peak))
     NEXT id$
-    FOR EACH id$ IN APPEND(Ids("Ambient:"), ["rain", "storm"])
+    FOR EACH id$ IN APPEND(Ids("Ambient:"), ["rain", "storm", "surf_low", "surf_high", "rigging"])
         FOR k = 1 TO 2000
             BUNNY_SOUND.AMBIENT(id$, 1, 0.5)
             idle = Frame(64)

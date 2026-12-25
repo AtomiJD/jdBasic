@@ -50,6 +50,9 @@ SUB Steps(where$, list_of)
                 IF FILE.EXISTS(folder$ + "face_" + w[1] + ".json") THEN
                     IF FIND_IN_ARRAY(SELECT(LAMBDA c -> c{"name"}, Read("face_" + w[1]){"clips"}), w[2]) < 0 THEN PUSH(bad_steps, where$ + ": no face for " + s$)
                 ENDIF
+            CASE "fib"
+                PUSH(needed, w[2])
+                PUSH(needed, "name." + w[1])
             CASE "tell"
                 PUSH(needed, w[1])
             CASE "ask"
@@ -141,6 +144,7 @@ Check("every step leads somewhere", bad_steps)
 DIM letters = UNIQUE(-(JOIN(MAP.VALUES(de), "") + JOIN(MAP.VALUES(en), "")))
 Check("every letter can be drawn", FILTER(LAMBDA c$ -> INSTR("|{}", c$) < 0 ANDALSO NOT MAP.EXISTS(font, c$), letters))
 Check("stars come in pairs", FILTER(LAMBDA t$ -> (LEN(t$) - LEN(REPLACE$(t$, "*", ""))) MOD 2 = 1, APPEND(MAP.VALUES(de), MAP.VALUES(en))))
+IF OS.FEATURE("INTERPRETER") THEN Check("the pack lists are current: run tools/bunnies/gen_packs.jdb", IIF(OS.EXEC(OS.SELF$(), ["tools/bunnies/gen_packs.jdb", "--check"]){"exit_code"} = 0, [], ["packs.json"]))
 PRINT MAP.SIZE(de); " texts in each language"
 PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
 IF failed > 0 THEN END 1

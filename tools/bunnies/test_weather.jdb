@@ -111,7 +111,9 @@ DIM boss$ = ""
 DIM p = NONE
 FOR EACH boss$ IN MAP.KEYS(BUNNY_RULES.D{"battle"}{"bosses"})
     FOR EACH p IN BUNNY_RULES.D{"battle"}{"bosses"}{boss$}{"parts"}
-        Check("part " + p[0] + " of " + boss$, BUNNY_CORE.HASCLIP("foe_" + boss$ + "_" + p[0], "idle"))
+        DIM part_sheet$ = "foe_" + boss$ + "_" + p[0]
+        IF LEN(p) > 3 THEN part_sheet$ = p[3]{"sheet"} ?? part_sheet$
+        Check("part " + p[0] + " of " + boss$, BUNNY_CORE.HASCLIP(part_sheet$, "idle"))
     NEXT p
 NEXT boss$
 

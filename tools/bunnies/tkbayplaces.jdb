@@ -1,0 +1,179 @@
+' Buildings of Shell Bay: the harbour office, the smoke house, the market stall
+' and the foot of the lighthouse.
+OPTION "EXPLICIT"
+IMPORT TK, TKBAY, TKHOUSE
+EXPORT MODULE TKBAYPLACES
+
+DIM drift AS ARRAY = TK.TONES("drift")
+DIM sea AS ARRAY = TK.TONES("sea")
+DIM coral AS ARRAY = TK.TONES("coral")
+DIM stone AS ARRAY = TK.TONES("stone")
+DIM ash AS ARRAY = TK.TONES("ash")
+DIM snow AS ARRAY = TK.TONES("snow")
+DIM night AS ARRAY = TK.TONES("night")
+DIM cream AS ARRAY = TK.TONES("cream")
+DIM red AS ARRAY = TK.TONES("red")
+DIM gold AS ARRAY = TK.TONES("gold")
+DIM inks AS MAP = TKBAY.INKS()
+
+' Whitewashed, sea green roof, a round window like a porthole, tide table.
+SUB HarbourOffice()
+    TK.START(8, 9)
+    TKHOUSE.CHIMNEY(98, 10, 12, 22, ash)
+    TKHOUSE.ROOF("slate", 1, 18, 126, 52, sea, 0.24, 3)
+    TKHOUSE.GABLEROOF("slate", 64, 30, 22, 16, 12, sea, 5)
+    TKHOUSE.GABLEWALL("board", 64, 30, 20, 15, 70, snow, 2)
+    TK.OVAL(64, 53, 9, 9, drift[1])
+    TK.OVAL(64, 53, 7.8, 7.8, drift[4])
+    TK.OVAL(64, 53, 6, 6, IIF(TKHOUSE.LIGHTED(), gold[4], sea[1]))
+    TK.STROKE(61, 55, 66, 50, IIF(TKHOUSE.LIGHTED(), gold[5], sea[4]))
+    TKHOUSE.WALL("board", 6, 72, 116, 66, snow, 4)
+    TK.BAR(6, 72, 3, 66, drift[3])
+    TK.BAR(119, 72, 3, 66, drift[2])
+    TKHOUSE.PANE(18, 90, 16, 17, {"shutters": sea, "frame": drift})
+    TKHOUSE.PANE(94, 90, 16, 17, {"shutters": sea, "frame": drift})
+    TKHOUSE.FOOTING(6, 131, 116, 8, 3)
+    TKHOUSE.ENTRANCE(53, 137, {"ramp": sea, "wide": 22, "high": 40, "round": 1, "frame": drift})
+    TKHOUSE.WALLLAMP(43, 98)
+    ' the board with high and low water
+    TK.BLOCK(78, 112, 13, 16, drift, 2)
+    TK.BAR(80, 114, 9, 12, cream[4])
+    TK.LETTERS(80, 115, ["..t...t..", ".t.t.t.t.", "t...t...t"], inks)
+    TK.BAR(81, 121, 7, 1, coral[2])
+    TK.BAR(81, 123, 5, 1, cream[2])
+    ' a lifebuoy
+    TK.OVAL(39.5, 122, 6.5, 6.5, coral[2])
+    TK.OVAL(39.5, 122, 5.6, 5.6, snow[5])
+    TK.LETTERS(37, 116, ["mlmll"], inks)
+    TK.LETTERS(37, 127, ["mlmll"], inks)
+    TK.OVAL(39.5, 122, 2.8, 2.8, snow[1])
+    TK.OUTLINE(0)
+ENDSUB
+
+' Tarred boards over stone, coral tiles, fish on lines under the eaves.
+SUB SmokeHouse()
+    DIM k AS INTEGER
+    TK.START(9, 8)
+    TKHOUSE.CHIMNEY(26, 4, 16, 30, red)
+    TKHOUSE.CHIMNEY(48, 8, 12, 24, red)
+    TKHOUSE.ROOF("tile", 1, 16, 142, 50, coral, 0.2, 7)
+    TKHOUSE.WALL("board", 6, 68, 132, 32, drift, 4)
+    TKHOUSE.WALL("stone", 6, 100, 132, 22, ash, 6)
+    TK.BAR(4, 98, 136, 3, drift[1])
+    TK.BAR(4, 98, 136, 1, drift[4])
+    TKHOUSE.PANE(100, 82, 20, 14, {"frame": cream, "curtain": snow})
+    TKHOUSE.FOOTING(6, 115, 132, 8, 5)
+    TKHOUSE.ENTRANCE(58, 121, {"ramp": coral, "wide": 24, "high": 38, "frame": drift, "glass": 1})
+    FOR k = 0 TO 5
+        DIM x AS INTEGER = 14 + k * 7
+        TK.BAR(x + 1, 74, 1, 3 + k MOD 2, drift[0])
+        TK.LETTERS(x, 77 + k MOD 2, ["BDB", "DEA", "DDA", "DDA", ".B.", "B.B"], {"A": ash[1], "B": ash[2], "D": ash[4], "E": night[0]})
+    NEXT k
+    TK.BAR(11, 73, 44, 1, cream[2])
+    TKHOUSE.SIGNBOARD(84, 74, "blank")
+    TK.LETTERS(89, 82, ["..mm...m", ".mnnm.ml", "mnznnmm.", ".mnnm.ml", "..ll...l"], inks)
+    TKHOUSE.WALLLAMP(50, 84)
+    TK.OUTLINE(0)
+ENDSUB
+
+' Goods of the fish stall, seen from above and in front.
+FUNC Goods(k) AS ARRAY
+    RETURN [[".uuuu..u", "uzvvvuu.", ".tttt..t"], ["m.mm.m.", "mmnnmm.", ".lmml.."], [".ff.nn.", "feefMMn", ".dd.mm."], [".DDDD..D", "DzxxxDD.", ".BBBB..B"], [".ss.ss.", "suusuus", ".ss.ss."]][k MOD 5]
+ENDFUNC
+
+SUB FishStall()
+    DIM k AS INTEGER
+    TK.START(6, 5)
+    TK.BAR(9, 14, 3, 58, drift[3])
+    TK.BAR(9, 14, 1, 58, drift[5])
+    TK.BAR(84, 14, 3, 58, drift[2])
+    TK.BAR(12, 24, 72, 26, night[2])
+    TK.BAR(12, 24, 72, 8, night[1])
+    FOR k = 0 TO 5
+        TK.BAR(18 + k * 11, 28, 1, 4, drift[1])
+        TK.LETTERS(16 + k * 11, 31 + k MOD 2, [".u.", "uvu", "uvt", "uvt", ".t.", "t.t"], inks)
+    NEXT k
+    TKHOUSE.AWNING(4, 6, 88, 20, coral)
+    TK.BAR(2, 4, 92, 3, drift[3])
+    TK.BAR(2, 4, 92, 1, drift[5])
+    ' the table, a bed of ice, baskets in front
+    TK.BLOCK(5, 48, 86, 10, drift, 4)
+    TK.BAR(8, 49, 80, 7, snow[3])
+    FOR k = 0 TO 26
+        TK.DOT(8 + (k * 13) MOD 80, 49 + k MOD 7, snow[IIF(k MOD 3 = 0, 1, 5)])
+    NEXT k
+    FOR k = 0 TO 7
+        TK.LETTERS(10 + k * 10, 50 + k MOD 2 * 2, Goods(k * 3), inks)
+    NEXT k
+    TK.BLOCK(5, 58, 86, 15, drift, 3)
+    FOR k = 0 TO 6
+        TK.BAR(6 + k * 12, 59, 1, 13, drift[1])
+    NEXT k
+    TK.BLOCK(36, 60, 24, 10, cream, 4)
+    TK.LETTERS(41, 62, ["..uuu...u", ".uvvvu.uu", "uzvvvvuu.", ".tvvvt.tt", "..ttt...t"], inks)
+    TK.OUTLINE(0)
+    TK.SHADOW(49, 74, 45, 4)
+    TK.STAMP("Fish stall", "xxxxxx xxxxxx")
+ENDSUB
+
+' The tower rises out of the upper edge of the map; its foot has a door.
+SUB LighthouseFoot()
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    TK.START(7, 9)
+    FOR y = 0 TO 131
+        DIM half AS DOUBLE = 34 + y * 0.09 + IIF(y > 118, 4, 0)
+        FOR x = -half TO half
+            DIM u AS DOUBLE = x / half
+            ' bands run round the tower and hang lower in the middle
+            DIM band_y AS DOUBLE = y - 7 * SQR(MAX([0, 1 - u * u]))
+            DIM t AS INTEGER = CLAMP(ROUND(3.6 - u * 1.9 - u * u * 0.8), 0, 5)
+            DIM ramp AS ARRAY = IIF(FLOOR((band_y + 60) / 32) MOD 2 = 0, coral, snow)
+            IF y > 118 THEN ramp = ash
+            DIM q AS INTEGER = FLOOR((ASIN(CLAMP(u, -0.99, 0.99)) * half + INT((band_y + 80) / 8) MOD 2 * 7 + 200)) MOD 14
+            DIM edge AS INTEGER = FLOOR(band_y + 80) MOD 8
+            IF edge = 7 ORELSE q = 0 THEN t = MAX([0, t - 1])
+            IF TK.GRAIN(INT(x / 5), INT(band_y / 4), 161) > 0.93 THEN t = MAX([0, t - 1])
+            TK.DOT(56 + x, y, ramp[t])
+        NEXT x
+    NEXT y
+    TKHOUSE.PANE(51, 28, 10, 16, {"round": 1, "frame": drift})
+    TKHOUSE.ENTRANCE(44, 130, {"ramp": drift, "wide": 24, "high": 40, "round": 1, "frame": ash})
+    TKHOUSE.WALLLAMP(34, 94)
+    TK.OUTLINE(0)
+ENDSUB
+
+FUNC Drawn(which, windows_lit AS BOOLEAN, door_open AS BOOLEAN) AS ARRAY
+    TKHOUSE.STATE(windows_lit, door_open)
+    IF which = 0 THEN HarbourOffice
+    IF which = 1 THEN SmokeHouse
+    IF which = 2 THEN LighthouseFoot
+    RETURN TK.TAKEN()
+ENDFUNC
+
+DIM names AS ARRAY = ["Harbour office", "Smoke house", "Lighthouse foot"]
+
+EXPORT SUB PLACES()
+    DIM k AS INTEGER
+    FOR k = 0 TO 2
+        TK.GIVE(Drawn(k, FALSE, FALSE))
+        TK.STAMP(names[k], REPEAT$("x", [24, 27, 21][k]))
+    NEXT k
+    FishStall
+ENDSUB
+
+' The cells of the buildings that change with lit windows or an open door.
+EXPORT SUB CHANGES()
+    DIM k AS INTEGER
+    DIM first AS INTEGER = TK.NEXTTILE()
+    FOR k = 0 TO 2
+        DIM by_day AS ARRAY = Drawn(k, FALSE, FALSE)
+        TK.GIVE(Drawn(k, TRUE, FALSE))
+        TK.OVERLAY(names[k] + ", windows lit", by_day)
+        TK.GIVE(Drawn(k, FALSE, TRUE))
+        TK.OVERLAY(names[k] + ", door open", by_day)
+    NEXT k
+    TKHOUSE.STATE(FALSE, FALSE)
+    TK.FILLROW
+    TK.GROUP("Lit windows and open doors", first)
+ENDSUB
