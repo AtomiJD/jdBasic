@@ -831,6 +831,25 @@ private:
     void collect_text_slots(const Scope& scope);
     void collect_all_text_slots();
     void instrument_text_slots();
+    // The kind a variable had when a store into its slot was built: one of
+    // the TEXT_SLOT_ kinds, with the value slot and, for a runtime-tagged
+    // variable, its tag slot. A slot seen with two kinds counts by these.
+    struct TextStoreNote { int kind; LLVMValueRef value_slot; LLVMValueRef tag_slot; };
+    std::unordered_map<LLVMValueRef, TextStoreNote> text_store_notes;
+    // The scope and the name of the variable a slot belonged to at the last
+    // statement, and the slots that belonged to none then.
+    std::unordered_map<LLVMValueRef, std::pair<size_t, std::string>> text_slot_owner;
+    std::unordered_set<LLVMValueRef> text_slot_no_owner;
+    LLVMValueRef note_text_store(LLVMValueRef store);
+    LLVMValueRef text_slot_address_user(LLVMValueRef slot);
+    bool count_text_slot_by_stores(LLVMValueRef slot, std::string& why);
+    size_t text_slots_by_store = 0;
+    // The call a call statement makes, and the per-thread flag such a call
+    // of a SUB raises: a SUB entered with the flag down was reached from
+    // inside an expression and counts as a frame of its own.
+    const Expr* m_stmt_call = nullptr;
+    bool m_method_by_stmt = false;
+    LLVMValueRef text_stmt_call_flag();
     bool owns_local_string(const std::string& var_name) const;
     // Whether a store to this name writes an owned local of the current
     // function: the function owns a local of that name and the name already

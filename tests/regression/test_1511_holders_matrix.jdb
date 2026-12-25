@@ -1,0 +1,818 @@
+' Every holder of a text read out of an array cell keeps that text when the
+' cell is written over. Rows are the holders: a text variable, a variable of
+' any kind, a parameter, a loop variable, a SWITCH subject, a FUNC's answer,
+' a lambda parameter, a closure's capture, a field, a map value, another
+' cell, a channel, an operand on its way while a FUNC or a SUB runs, and a
+' global that a SUB writes above its DIM. Columns are where the cell is
+' written over: in the holder's own frame, in a called SUB, in a loop. After
+' each write Settle ends loop passes with no FUNC open, where a compiled
+' program frees what nothing holds, and allocates texts of the same size.
+' Compiled with JDB_TEXT_RC the texts are counted and given back:
+' JDB_RC_STATS=1 shows how many (TEXTRC freed=..), JDB_RC_POISON=1 marks
+' what is freed, so a holder that was passed over reads a wrong text.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+TYPE Note
+    lead AS STRING
+    footer AS STRING
+ENDTYPE
+
+DIM src AS ARRAY = ["", "", ""]
+DIM padding AS ARRAY = []
+DIM serial AS INTEGER = 0
+DIM hows AS ARRAY = ["same frame", "called SUB", "loop"]
+
+SUB SetCell(t AS ARRAY, i AS INTEGER, v AS STRING)
+    t[i] = v
+ENDSUB
+
+SUB Fill()
+    SetCell(src, 0, "alpha " + STR$(1))
+    SetCell(src, 1, "beta " + STR$(2))
+    SetCell(src, 2, "gamma " + STR$(3))
+ENDSUB
+
+' Writes over every cell of src.
+SUB Clobber()
+    serial = serial + 1
+    SetCell(src, 0, "omega " + STR$(serial MOD 10))
+    SetCell(src, 1, "omeg " + STR$(serial MOD 10))
+    SetCell(src, 2, "omega " + STR$(serial MOD 10))
+ENDSUB
+
+' Writes over every cell of src once per pass of a loop.
+SUB ClobberLoop()
+    DIM j AS INTEGER
+    FOR j = 1 TO 3
+        Clobber()
+    NEXT j
+ENDSUB
+
+' Loop passes that end with no FUNC open, then texts as long as the ones
+' the cells held.
+SUB Settle()
+    DIM j AS INTEGER
+    FOR j = 1 TO 2
+        serial = serial + 1
+    NEXT j
+    padding = []
+    FOR j = 1 TO 12
+        PUSH padding, "wrong " + STR$(j MOD 10)
+        PUSH padding, "wron " + STR$(j MOD 10)
+    NEXT j
+ENDSUB
+
+FUNC ClobberF() AS STRING
+    Clobber()
+    Settle()
+    RETURN "!"
+ENDFUNC
+
+FUNC Echo(s AS STRING, mark AS STRING) AS STRING
+    RETURN s + mark
+ENDFUNC
+
+FUNC Fetch(i AS INTEGER) AS STRING
+    RETURN src[i]
+ENDFUNC
+
+FUNC GetAny(i AS INTEGER) AS VARIANT
+    RETURN src[i]
+ENDFUNC
+
+' ---- Rows in a SUB called from the main program: no FUNC is open ----
+
+SUB RowTextLocal(how AS INTEGER)
+    DIM j AS INTEGER
+    Fill()
+    DIM s AS STRING = src[0]
+    DIM t AS STRING
+    t = src[1]
+    IF how = 0 THEN
+        src[0] = "omega " + STR$(7)
+        src[1] = "omeg " + STR$(7)
+    ELSEIF how = 1 THEN
+        Clobber()
+    ELSE
+        FOR j = 1 TO 3
+            src[0] = "omega " + STR$(j)
+            src[1] = "omeg " + STR$(j)
+        NEXT j
+    ENDIF
+    Settle()
+    Check(s = "alpha 1" AND t = "beta 2", "text local, " + hows[how] + ": " + s + "," + t)
+ENDSUB
+
+SUB RowAnyLocal(how AS INTEGER)
+    DIM j AS INTEGER
+    Fill()
+    DIM v AS VARIANT = src[0]
+    DIM w AS VARIANT
+    w = src[1]
+    IF how = 0 THEN
+        src[0] = "omega " + STR$(7)
+        src[1] = "omeg " + STR$(7)
+    ELSEIF how = 1 THEN
+        Clobber()
+    ELSE
+        FOR j = 1 TO 3
+            src[0] = "omega " + STR$(j)
+            src[1] = "omeg " + STR$(j)
+        NEXT j
+    ENDIF
+    Settle()
+    Check(STR$(v) = "alpha 1" AND STR$(w) = "beta 2", "local of any kind, " + hows[how])
+ENDSUB
+
+' A local of any kind that held a number first.
+SUB RowAnyAfterNumber(how AS INTEGER)
+    DIM j AS INTEGER
+    Fill()
+    DIM v AS VARIANT = 12
+    v = v + 1
+    v = src[0]
+    IF how = 0 THEN
+        src[0] = "omega " + STR$(7)
+    ELSEIF how = 1 THEN
+        Clobber()
+    ELSE
+        FOR j = 1 TO 3
+            src[0] = "omega " + STR$(j)
+        NEXT j
+    ENDIF
+    Settle()
+    Check(STR$(v) = "alpha 1", "local of any kind after a number, " + hows[how])
+ENDSUB
+
+SUB TextParam(p AS STRING, how AS INTEGER)
+    DIM j AS INTEGER
+    IF how = 0 THEN
+        src[0] = "omega " + STR$(7)
+    ELSEIF how = 1 THEN
+        Clobber()
+    ELSE
+        FOR j = 1 TO 3
+            src[0] = "omega " + STR$(j)
+        NEXT j
+    ENDIF
+    Settle()
+    Check(p = "alpha 1", "text parameter of a SUB, " + hows[how] + ": " + p)
+ENDSUB
+
+SUB AnyParam(p AS VARIANT, how AS INTEGER)
+    DIM j AS INTEGER
+    IF how = 0 THEN
+        src[0] = "omega " + STR$(7)
+    ELSEIF how = 1 THEN
+        Clobber()
+    ELSE
+        FOR j = 1 TO 3
+            src[0] = "omega " + STR$(j)
+        NEXT j
+    ENDIF
+    Settle()
+    Check(STR$(p) = "alpha 1", "parameter of any kind of a SUB, " + hows[how])
+ENDSUB
+
+SUB RowParams(how AS INTEGER)
+    Fill()
+    TextParam(src[0], how)
+    Fill()
+    AnyParam(src[0], how)
+ENDSUB
+
+SUB RowForEach(how AS INTEGER)
+    DIM j AS INTEGER
+    DIM seen AS STRING = ""
+    Fill()
+    FOR EACH item IN src
+        IF how = 0 THEN
+            src[0] = "omega " + STR$(7)
+            src[1] = "omeg " + STR$(7)
+            src[2] = "omega " + STR$(7)
+        ELSEIF how = 1 THEN
+            Clobber()
+        ELSE
+            FOR j = 1 TO 3
+                src[0] = "omega " + STR$(j)
+                src[1] = "omeg " + STR$(j)
+                src[2] = "omega " + STR$(j)
+            NEXT j
+        ENDIF
+        Settle()
+        seen = seen + item + "|"
+        EXITFOR
+    NEXT
+    Check(seen = "alpha 1|", "FOR EACH variable, " + hows[how] + ": " + seen)
+ENDSUB
+
+SUB RowForEachPair(how AS INTEGER)
+    DIM j AS INTEGER
+    DIM seen AS STRING = ""
+    Fill()
+    FOR EACH at, item IN src
+        IF how = 0 THEN
+            src[0] = "omega " + STR$(7)
+        ELSEIF how = 1 THEN
+            Clobber()
+        ELSE
+            FOR j = 1 TO 3
+                src[0] = "omega " + STR$(j)
+            NEXT j
+        ENDIF
+        Settle()
+        seen = seen + item + "|"
+        EXITFOR
+    NEXT
+    Check(seen = "alpha 1|", "FOR EACH variable beside a position, " + hows[how] + ": " + seen)
+ENDSUB
+
+SUB RowSwitch(how AS INTEGER)
+    DIM j AS INTEGER
+    DIM hit AS STRING = ""
+    Fill()
+    SWITCH src[0]
+        CASE ClobberF()
+            hit = "first"
+        CASE "alpha 1"
+            hit = "second"
+        DEFAULT
+            hit = "none"
+    ENDSWITCH
+    Check(hit = "second", "SWITCH subject while a CASE value writes over the cell: " + hit)
+    Fill()
+    DIM inside AS STRING = ""
+    SWITCH src[1]
+        CASE "beta 2"
+            IF how = 0 THEN
+                src[1] = "omeg " + STR$(7)
+            ELSEIF how = 1 THEN
+                Clobber()
+            ELSE
+                FOR j = 1 TO 3
+                    src[1] = "omeg " + STR$(j)
+                NEXT j
+            ENDIF
+            Settle()
+            inside = "ran"
+        DEFAULT
+            inside = "none"
+    ENDSWITCH
+    Check(inside = "ran", "SWITCH body that writes over the subject's cell, " + hows[how])
+ENDSUB
+
+SUB RowField(how AS INTEGER)
+    DIM j AS INTEGER
+    Fill()
+    DIM n AS Note
+    n.lead = src[0]
+    n.footer = src[1]
+    IF how = 0 THEN
+        src[0] = "omega " + STR$(7)
+        src[1] = "omeg " + STR$(7)
+    ELSEIF how = 1 THEN
+        Clobber()
+    ELSE
+        FOR j = 1 TO 3
+            src[0] = "omega " + STR$(j)
+            src[1] = "omeg " + STR$(j)
+        NEXT j
+    ENDIF
+    Settle()
+    Check(n.lead = "alpha 1", "text field of a TYPE, " + hows[how] + ": " + n.lead)
+    Check(n.footer = "beta 2", "second text field of a TYPE, " + hows[how])
+ENDSUB
+
+SUB RowMapValue(how AS INTEGER)
+    DIM j AS INTEGER
+    Fill()
+    DIM m AS MAP = {}
+    m{"k"} = src[0]
+    DIM lit AS MAP = {"a": src[1]}
+    IF how = 0 THEN
+        src[0] = "omega " + STR$(7)
+        src[1] = "omeg " + STR$(7)
+    ELSEIF how = 1 THEN
+        Clobber()
+    ELSE
+        FOR j = 1 TO 3
+            src[0] = "omega " + STR$(j)
+            src[1] = "omeg " + STR$(j)
+        NEXT j
+    ENDIF
+    Settle()
+    Check(m{"k"} = "alpha 1", "map value, " + hows[how])
+    Check(lit{"a"} = "beta 2", "map literal value, " + hows[how])
+ENDSUB
+
+SUB RowOtherCell(how AS INTEGER)
+    DIM j AS INTEGER
+    Fill()
+    DIM lit AS ARRAY = [src[0], "z"]
+    DIM pushed AS ARRAY = []
+    PUSH pushed, src[1]
+    DIM appended AS ARRAY = APPEND([], src[2])
+    DIM cell AS ARRAY = ["", ""]
+    cell[1] = src[0]
+    IF how = 0 THEN
+        src[0] = "omega " + STR$(7)
+        src[1] = "omeg " + STR$(7)
+        src[2] = "omega " + STR$(7)
+    ELSEIF how = 1 THEN
+        Clobber()
+    ELSE
+        FOR j = 1 TO 3
+            src[0] = "omega " + STR$(j)
+            src[1] = "omeg " + STR$(j)
+            src[2] = "omega " + STR$(j)
+        NEXT j
+    ENDIF
+    Settle()
+    Check(lit[0] = "alpha 1", "cell of an array literal, " + hows[how])
+    Check(pushed[0] = "beta 2", "pushed cell, " + hows[how])
+    Check(appended[0] = "gamma 3", "appended cell, " + hows[how])
+    Check(cell[1] = "alpha 1", "cell written from a cell, " + hows[how])
+ENDSUB
+
+SUB RowAlias(how AS INTEGER)
+    DIM j AS INTEGER
+    Fill()
+    DIM s AS STRING = src[0]
+    DIM t AS STRING = s
+    DIM v AS VARIANT = s
+    s = "other " + STR$(4)
+    IF how = 0 THEN
+        src[0] = "omega " + STR$(7)
+    ELSEIF how = 1 THEN
+        Clobber()
+    ELSE
+        FOR j = 1 TO 3
+            src[0] = "omega " + STR$(j)
+        NEXT j
+    ENDIF
+    Settle()
+    Check(t = "alpha 1" AND STR$(v) = "alpha 1", "variable set from a variable that then lets go, " + hows[how])
+ENDSUB
+
+SUB RowDestructure(how AS INTEGER)
+    DIM j AS INTEGER
+    DIM a AS STRING
+    DIM b AS STRING
+    DIM c AS STRING
+    Fill()
+    [a, b, c] = src
+    IF how = 0 THEN
+        src[0] = "omega " + STR$(7)
+        src[1] = "omeg " + STR$(7)
+    ELSEIF how = 1 THEN
+        Clobber()
+    ELSE
+        FOR j = 1 TO 3
+            src[0] = "omega " + STR$(j)
+            src[1] = "omeg " + STR$(j)
+        NEXT j
+    ENDIF
+    Settle()
+    Check(a = "alpha 1" AND b = "beta 2", "destructured variables, " + hows[how] + ": " + a + "," + b)
+ENDSUB
+
+SUB RowStatic(how AS INTEGER)
+    DIM j AS INTEGER
+    STATIC DIM kept AS STRING = ""
+    Fill()
+    kept = src[0]
+    IF how = 0 THEN
+        src[0] = "omega " + STR$(7)
+    ELSEIF how = 1 THEN
+        Clobber()
+    ELSE
+        FOR j = 1 TO 3
+            src[0] = "omega " + STR$(j)
+        NEXT j
+    ENDIF
+    Settle()
+    Check(kept = "alpha 1", "STATIC text, " + hows[how] + ": " + kept)
+ENDSUB
+
+SUB RowClosure(how AS INTEGER)
+    DIM j AS INTEGER
+    Fill()
+    DIM s AS STRING = src[0]
+    DIM tail AS VARIANT = LAMBDA USE(s) x -> s + x
+    s = "other " + STR$(4)
+    IF how = 0 THEN
+        src[0] = "omega " + STR$(7)
+    ELSEIF how = 1 THEN
+        Clobber()
+    ELSE
+        FOR j = 1 TO 3
+            src[0] = "omega " + STR$(j)
+        NEXT j
+    ENDIF
+    Settle()
+    DIM got AS STRING = tail("!")
+    Check(got = "alpha 1!", "capture of a closure, " + hows[how] + ": " + got)
+ENDSUB
+
+' Operands and arguments on their way while a FUNC writes over the cell.
+SUB RowInFlight()
+    Fill()
+    DIM c AS STRING = src[0] + ClobberF()
+    Check(c = "alpha 1!", "operand read before a call: " + c)
+    Fill()
+    c = Fetch(0) + ClobberF()
+    Check(c = "alpha 1!", "a FUNC's text answer before a call: " + c)
+    Fill()
+    Check(GetAny(1) + ClobberF() = "beta 2!", "a FUNC's answer of any kind before a call")
+    Fill()
+    c = Echo(src[2], ClobberF())
+    Check(c = "gamma 3!", "argument before a call in the next argument: " + c)
+    Fill()
+    DIM picked AS ARRAY = SELECT(LAMBDA k -> k + ClobberF(), [src[0]])
+    Check(picked[0] = "alpha 1!", "lambda parameter while the body writes over the cell")
+    Fill()
+    picked = SELECT(LAMBDA k -> src[2] + ClobberF(), [1])
+    Check(picked[0] = "gamma 3!", "operand of a lambda body")
+    Fill()
+    c = IIF(LEN(src[0]) > 0, src[0], "none") + ClobberF()
+    Check(c = "alpha 1!", "IIF answer before a call: " + c)
+ENDSUB
+
+' ---- Rows inside a FUNC ----
+
+FUNC AnswerLocal(how AS INTEGER) AS STRING
+    DIM j AS INTEGER
+    DIM s AS STRING = src[0]
+    IF how = 0 THEN
+        src[0] = "omega " + STR$(7)
+    ELSEIF how = 1 THEN
+        Clobber()
+    ELSE
+        FOR j = 1 TO 3
+            src[0] = "omega " + STR$(j)
+        NEXT j
+    ENDIF
+    Settle()
+    RETURN s
+ENDFUNC
+
+FUNC AnswerFinally(how AS INTEGER) AS STRING
+    DIM j AS INTEGER
+    TRY
+        RETURN src[0]
+    FINALLY
+        IF how = 0 THEN
+            src[0] = "omega " + STR$(7)
+        ELSEIF how = 1 THEN
+            Clobber()
+        ELSE
+            FOR j = 1 TO 3
+                src[0] = "omega " + STR$(j)
+            NEXT j
+        ENDIF
+        Settle()
+    ENDTRY
+ENDFUNC
+
+FUNC AnswerAnyFinally(how AS INTEGER) AS VARIANT
+    DIM j AS INTEGER
+    TRY
+        RETURN src[1]
+    FINALLY
+        IF how = 0 THEN
+            src[1] = "omeg " + STR$(7)
+        ELSEIF how = 1 THEN
+            Clobber()
+        ELSE
+            FOR j = 1 TO 3
+                src[1] = "omeg " + STR$(j)
+            NEXT j
+        ENDIF
+        Settle()
+    ENDTRY
+ENDFUNC
+
+' The answer is read out of a local array that FINALLY lets go of.
+FUNC AnswerOfLocalArray(how AS INTEGER) AS STRING
+    DIM j AS INTEGER
+    DIM loc AS ARRAY = ["", ""]
+    SetCell(loc, 0, "alpha " + STR$(1))
+    TRY
+        RETURN loc[0]
+    FINALLY
+        IF how = 0 THEN
+            loc[0] = "omega " + STR$(7)
+        ELSEIF how = 1 THEN
+            SetCell(loc, 0, "omega " + STR$(7))
+        ELSE
+            FOR j = 1 TO 3
+                loc = ["omega " + STR$(j), ""]
+            NEXT j
+        ENDIF
+        Settle()
+    ENDTRY
+ENDFUNC
+
+FUNC AnswerPlainLocalArray() AS STRING
+    DIM loc AS ARRAY = ["", ""]
+    SetCell(loc, 0, "alpha " + STR$(1))
+    RETURN loc[0]
+ENDFUNC
+
+SUB RowAnswers(how AS INTEGER)
+    DIM got AS STRING
+    Fill()
+    got = AnswerLocal(how)
+    Settle()
+    Check(got = "alpha 1", "FUNC answers its text local, " + hows[how] + ": " + got)
+    Fill()
+    got = AnswerFinally(how)
+    Settle()
+    Check(got = "alpha 1", "FUNC answer held across FINALLY, " + hows[how] + ": " + got)
+    Fill()
+    DIM anyGot AS VARIANT = AnswerAnyFinally(how)
+    Settle()
+    Check(STR$(anyGot) = "beta 2", "FUNC answer of any kind held across FINALLY, " + hows[how])
+    got = AnswerOfLocalArray(how)
+    Settle()
+    Check(got = "alpha 1", "FUNC answer out of a local array, held across FINALLY, " + hows[how] + ": " + got)
+    got = AnswerPlainLocalArray()
+    Settle()
+    Check(got = "alpha 1", "FUNC answer out of a local array: " + got)
+ENDSUB
+
+TYPE Person
+    label AS STRING
+    tags AS ARRAY
+ENDTYPE
+
+SUB RowDeeper(how AS INTEGER)
+    DIM j AS INTEGER
+    DIM ch AS VARIANT = CHAN.OPEN(4)
+    DIM people AS ARRAY = []
+    DIM p AS Person
+    DIM nested AS MAP = {"a": {"b": ""}}
+    DIM grid AS ARRAY = [["", ""], ["", ""]]
+    DIM a AS STRING
+    DIM b AS STRING
+    Fill()
+    CHAN.SEND(ch, src[0])
+    p.label = src[1]
+    p.tags = [src[2]]
+    PUSH people, p
+    nested{"a"}{"b"} = src[0]
+    grid[1][0] = src[1]
+    a = src[0]
+    b = src[1]
+    [a, b] = [b, a]
+    DIM m AS MAP = {"k": src[2]}
+    DIM got AS STRING = ""
+    FOR EACH entryKey, entryText IN m
+        IF how = 0 THEN
+            src[0] = "omega " + STR$(7)
+            src[1] = "omeg " + STR$(7)
+            src[2] = "omega " + STR$(7)
+        ELSEIF how = 1 THEN
+            Clobber()
+        ELSE
+            FOR j = 1 TO 3
+                src[0] = "omega " + STR$(j)
+                src[1] = "omeg " + STR$(j)
+                src[2] = "omega " + STR$(j)
+            NEXT j
+        ENDIF
+        Settle()
+        got = entryText
+    NEXT
+    Settle()
+    DIM recv AS VARIANT = CHAN.RECV(ch)
+    Check(STR$(recv) = "alpha 1", "text sent into a channel, " + hows[how])
+    Check(people[0].label = "beta 2" AND people[0].tags[0] = "gamma 3", "fields of an instance in an array, " + hows[how])
+    Check(nested{"a"}{"b"} = "alpha 1", "value of a map in a map, " + hows[how])
+    Check(grid[1][0] = "beta 2", "cell of a row, " + hows[how])
+    Check(a = "beta 2" AND b = "alpha 1", "variables swapped through an array, " + hows[how] + ": " + a + "," + b)
+    Check(got = "gamma 3", "FOR EACH value of a map, " + hows[how] + ": " + got)
+ENDSUB
+
+' ---- Rows where a SUB runs while an operand is on its way ----
+
+DIM wreckHow AS INTEGER = 0
+
+DIM sunk AS STRING = ""
+
+SUB Sink(a AS STRING, mark AS STRING)
+    sunk = LEFT$(a, 7)
+ENDSUB
+
+SUB SinkAny(a AS VARIANT, mark AS STRING)
+    sunk = LEFT$(STR$(a), 7)
+ENDSUB
+
+' Writes over the cells the way the column says, then ends loop passes.
+SUB Wreck()
+    DIM j AS INTEGER
+    IF wreckHow = 0 THEN
+        src[0] = "omega " + STR$(7)
+        src[1] = "omeg " + STR$(7)
+        src[2] = "omega " + STR$(7)
+    ELSEIF wreckHow = 1 THEN
+        Clobber()
+    ELSE
+        FOR j = 1 TO 3
+            src[0] = "omega " + STR$(j)
+            src[1] = "omeg " + STR$(j)
+            src[2] = "omega " + STR$(j)
+        NEXT j
+    ENDIF
+    FOR j = 1 TO 2
+        Settle()
+    NEXT j
+ENDSUB
+
+SUB WreckOne(x AS VARIANT)
+    Wreck()
+ENDSUB
+
+SUB WreckFold(acc AS VARIANT, x AS VARIANT)
+    Wreck()
+ENDSUB
+
+TYPE Wrecker
+    uses AS INTEGER
+    SUB Keep(a AS STRING, mark AS STRING)
+        sunk = LEFT$(a, 7)
+    ENDSUB
+    SUB Fire()
+        Wreck()
+    ENDSUB
+    FUNC RunAndAnswer() AS STRING
+        Wreck()
+        RETURN "!"
+    ENDFUNC
+ENDTYPE
+
+SUB RowSubInExpression(how AS INTEGER)
+    DIM c AS STRING = ""
+    DIM w AS Wrecker
+    DIM byRef AS VARIANT = Wreck@
+    DIM oneRef AS VARIANT = WreckOne@
+    wreckHow = how
+    Fill()
+    c = LEFT$(src[0] + STR$(Wreck()), 7)
+    Check(c = "alpha 1", "operand while a SUB is called as a value, " + hows[how] + ": " + c)
+    Fill()
+    c = LEFT$(src[0] + STR$(byRef()), 7)
+    Check(c = "alpha 1", "operand while a SUB is called through a reference, " + hows[how] + ": " + c)
+    Fill()
+    c = src[0] + STR$(LEN(SELECT(WreckOne@, [1])))
+    Check(c = "alpha 11", "operand while SELECT calls a SUB, " + hows[how] + ": " + c)
+    Fill()
+    c = src[1] + STR$(LEN(FILTER(WreckOne@, [1])))
+    Check(c = "beta 20", "operand while FILTER calls a SUB, " + hows[how] + ": " + c)
+    Fill()
+    c = LEFT$(src[2] + STR$(REDUCE(WreckFold@, [1, 2], 0)), 7)
+    Check(c = "gamma 3", "operand while REDUCE calls a SUB, " + hows[how] + ": " + c)
+    Fill()
+    c = src[0] + STR$(LEN(SELECT(LAMBDA USE(oneRef) x -> oneRef(x), [1])))
+    Check(c = "alpha 11", "operand while a lambda calls a SUB through a reference, " + hows[how] + ": " + c)
+    Fill()
+    c = LEFT$(src[0] + STR$(w.Fire()), 7)
+    Check(c = "alpha 1", "operand while a SUB method is called as a value, " + hows[how] + ": " + c)
+    Fill()
+    c = src[1] + w.RunAndAnswer()
+    Check(c = "beta 2!", "operand while a FUNC method calls a SUB, " + hows[how] + ": " + c)
+    Fill()
+    DIM lit AS ARRAY = [LEFT$(src[0] + STR$(Wreck()), 7), "z"]
+    Check(lit[0] = "alpha 1", "operand inside an array literal while a SUB is called, " + hows[how] + ": " + lit[0])
+    Fill()
+    DIM same AS BOOLEAN = LEFT$(src[2] + STR$(Wreck()), 7) = "gamma 3"
+    Check(same, "operand of a comparison while a SUB is called, " + hows[how])
+    Fill()
+    Check(LEFT$(Echo(src[0], STR$(Wreck())), 7) = "alpha 1", "argument while a SUB is called in the next argument, " + hows[how])
+    Fill()
+    Sink(src[0], STR$(Wreck()))
+    Check(sunk = "alpha 1", "argument of a SUB called by statement while a SUB is called in the next argument, " + hows[how] + ": " + sunk)
+    Fill()
+    SinkAny(src[1], STR$(Wreck()))
+    Check(sunk = "beta 2", "VARIANT argument of a SUB called by statement while a SUB is called in the next argument, " + hows[how] + ": " + sunk)
+    Fill()
+    w.Keep(src[2], STR$(Wreck()))
+    Check(sunk = "gamma 3", "argument of a SUB method called by statement while a SUB is called in the next argument, " + hows[how] + ": " + sunk)
+ENDSUB
+
+' ---- Rows where the variable has two kinds while the program compiles ----
+
+FUNC PickAny(i AS INTEGER) AS VARIANT
+    RETURN src[i]
+ENDFUNC
+
+' These two write globals that are declared further down.
+SUB GrabEarly()
+    early$ = PickAny(1)
+ENDSUB
+
+SUB GrabEarlyNumber()
+    earlyAny = PickAny(0)
+ENDSUB
+
+DIM early$ = "y"
+DIM earlyAny AS VARIANT = 7
+
+' ---- Rows at the top level: global holders ----
+
+DIM how AS INTEGER
+DIM k AS INTEGER
+DIM gText AS STRING
+DIM gAny AS VARIANT
+DIM gNote AS Note
+FOR how = 0 TO 2
+    Fill()
+    gText = src[0]
+    gAny = src[1]
+    gNote.lead = src[2]
+    IF how = 0 THEN
+        src[0] = "omega " + STR$(7)
+        src[1] = "omeg " + STR$(7)
+        src[2] = "omega " + STR$(7)
+    ELSEIF how = 1 THEN
+        Clobber()
+    ELSE
+        FOR k = 1 TO 3
+            src[0] = "omega " + STR$(k)
+            src[1] = "omeg " + STR$(k)
+            src[2] = "omega " + STR$(k)
+        NEXT k
+    ENDIF
+    Settle()
+    Check(gText = "alpha 1", "global text, " + hows[how] + ": " + gText)
+    Check(STR$(gAny) = "beta 2", "global of any kind, " + hows[how])
+    Check(gNote.lead = "gamma 3", "text field of a global TYPE, " + hows[how])
+
+    Fill()
+    GrabEarly()
+    GrabEarlyNumber()
+    IF how = 0 THEN
+        src[0] = "omega " + STR$(7)
+        src[1] = "omeg " + STR$(7)
+    ELSEIF how = 1 THEN
+        Clobber()
+    ELSE
+        FOR k = 1 TO 3
+            src[0] = "omega " + STR$(k)
+            src[1] = "omeg " + STR$(k)
+        NEXT k
+    ENDIF
+    Settle()
+    Check(early$ = "beta 2", "global text written by a SUB above its DIM, " + hows[how] + ": " + early$)
+    Check(STR$(earlyAny) = "alpha 1", "global of any kind written by a SUB above its DIM, " + hows[how])
+    early$ = "y"
+    earlyAny = 7
+
+    RowTextLocal(how)
+    RowAnyLocal(how)
+    RowAnyAfterNumber(how)
+    RowParams(how)
+    RowForEach(how)
+    RowForEachPair(how)
+    RowSwitch(how)
+    RowField(how)
+    RowMapValue(how)
+    RowOtherCell(how)
+    RowAlias(how)
+    RowDestructure(how)
+    RowStatic(how)
+    RowClosure(how)
+    RowAnswers(how)
+    RowSubInExpression(how)
+    RowDeeper(how)
+NEXT how
+RowInFlight()
+
+' A top-level FOR EACH variable is a global.
+Fill()
+DIM seenTop AS STRING = ""
+FOR EACH topItem IN src
+    Clobber()
+    Settle()
+    seenTop = seenTop + topItem + "|"
+    EXITFOR
+NEXT
+Check(seenTop = "alpha 1|", "top-level FOR EACH variable: " + seenTop)
+
+Fill()
+Check(src[0] = "alpha 1" AND src[1] = "beta 2" AND src[2] = "gamma 3", "the cells hold their texts after all of it")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
