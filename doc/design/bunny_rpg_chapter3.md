@@ -1,9 +1,8 @@
 # Three Bunnies, chapter 3: Shell Bay
 
-Status: concept of 2026-12-25, nothing built. It builds on `bunny_rpg_plan.md`,
-on `bunny_rpg_chapter2.md` and on what the play-through of chapter 2 has shown.
-Sections 2 and 3 say what is decided. Everything after them is a proposal until
-it is agreed.
+Status: agreed on 2026-12-25 with the decisions of section 12, samples next. It
+builds on `bunny_rpg_plan.md`, on `bunny_rpg_chapter2.md` and on what the
+play-through of chapter 2 has shown.
 
 ## 1. In three sentences
 
@@ -40,6 +39,7 @@ The descriptions used in chapters 1 and 2 stay. Added:
 | **Hasi** | Would never get engaged of her own will: the engagement with the Baron is forced. Cheeky when it counts. Likes beer. When it gets really hard it is always Hasi who saves everybody |
 | **Moehrchen** | Loves ice-cold beer. The other two like to tease her. She can hold her own, or she files a fitting application |
 | **Vally** | Always in front. Fearless, strong, loves storms, shark hunts and rum. Wishes for nothing more than a ship of her own |
+| **Kraki** | A girl. A small squid who loves to hug others with all eight arms at once |
 | **All three** | Fib now and then when caught at something silly: a whistle, a look at the sky, "that was not me at all" |
 
 Held against the live texts: Hasi's letter already says "They forgot to *ask*
@@ -66,8 +66,9 @@ What follows from the list for the engine, as data and not as code:
    nobody sail: no licence, no boat. Her three exam questions have answers that
    are found in the harbour, not guessed.
 3. **Kraki.** Toni sells fish that nobody has seen him catch, and keeps a small
-   squid in a cage. Kraki is no goods: he is the only one who has seen where
-   the tile is.
+   squid in a cage. Kraki is no goods: she is the only one who has seen where
+   the tile is. Freed, she hugs each of the three with eight arms at once, and
+   from then on everybody who is kind to her.
 4. **The warehouse.** Moehrchen reads Toni's books. They balance, and that is
    what is wrong with them: he books waves in and out. The tile makes the sea
    stand still so that his nets never tear and his fish never get away.
@@ -77,11 +78,17 @@ What follows from the list for the engine, as data and not as code:
    no fish. The Giant Crab is his last crew.
 6. **The grey ship.** It is no ghost and no trap. It is a ship that was never
    finished: grey because nobody has painted it, without a name on the bow. The
-   Baron left it behind when the water went.
+   Baron left it behind when the water went. Vally walks round it twice and
+   says nothing, which nobody has seen her do before.
 7. **The end.** The battle on the dry harbour floor. Then the first wave comes
-   in, the boats rise, the sails fill. 1021 are missing, and the trail goes down
-   into the Audit Vaults, which Moehrchen has feared and looked forward to since
-   chapter 1.
+   in, the boats rise, the sails fill, and the grey ship floats. 1021 are
+   missing, and the trail goes to the Audit Vaults, which Moehrchen has feared
+   and looked forward to since chapter 1.
+8. **The idea.** On the quay Vally says it aloud: a ship that belongs to nobody
+   can be taken. She already has the crew: Moehrchen as purser, Hasi as first
+   mate, Kraki for everything that needs more than two hands. Moehrchen asks for
+   the application form for piracy. The taking itself is the beginning of
+   chapter 4.
 
 **Hasi's turn in the last battle** (decision 3 below): when the flood returns in
 the middle of the fight and takes Vally and Moehrchen off their feet, Hasi is
@@ -149,6 +156,12 @@ parts as the owl is.
 Beaten, Toni is no enemy any more. He needs a crew, and there is one on the far
 island.
 
+**Kraki in the group.** She comes along on the map behind the three. In battle
+she has no bar and no turn of her own: every few turns she does one thing by
+herself. Her hug holds a foe fast for a turn (eight arms), her ink makes foes
+miss, and a hug for a heroine heals a little. Who is hugged cannot act in that
+moment either, and says so.
+
 ## 8. Proposal: places
 
 | Map | Size | What is there |
@@ -205,37 +218,31 @@ with what can be trusted.
    bay needs it: weather in the battle scene (the flood), plants that bend,
    mirrored houses and trees, the worn weapon seen.
 
-## 12. Decisions that are open
+## 12. Decided on 2026-12-25
 
-1. **Kraki as fourth member of the group.** The plan takes him over from the
-   older game. Today the battle has three places and three panels, the trail on
-   the map has three followers and the balance is set for three. Options: (a) a
-   full fourth member, with engine work and a new balance for all three
-   chapters' foes from here on; (b) Kraki comes along on the map and helps in
-   battle with one act of his own each few turns, as the guides of the wood did;
-   (c) he stays in the bay. Proposed: (b) for this chapter, (a) decided later.
-2. **Vally's ship.** The licence boat is small and belongs to the harbour.
-   Options: (a) the grey ship becomes hers at the end of this chapter, without a
-   name yet; (b) she finds it here and cannot have it: it has no sails and no
-   crew, and getting both is her thread through the chapters to come; (c) her
-   ship is another one, later. Proposed: (b), because a wish this large should
-   not be granted in the third of nine chapters.
-3. **Hasi's turn in the last battle.** Options: (a) a played turn: in the third
-   part only she can act for two turns, and what she does saves the others; (b)
-   a scene without play; (c) no fixed turn, only her skills. Proposed: (a).
+1. **Kraki** is a girl and loves to hug others eight times over. In this chapter
+   she comes along on the map and helps in battle with one act of her own every
+   few turns. Whether she becomes a full fourth member with a bar and a turn is
+   decided later.
+2. **Vally's ship.** In this chapter she only gets the idea of taking the grey
+   ship. She gets it at the beginning of chapter 4. Her crew are her friends:
+   Moehrchen as purser, Hasi as first mate, and Kraki.
+3. **Hasi's turn in the last battle** is played: the flood takes Vally and
+   Moehrchen off their feet, and for two turns only Hasi can act.
+4. The story, rules, quests and places of sections 4 to 11 are agreed as they
+   stand.
 
 ## 13. Order of work
 
-1. Decisions of section 12, changes to this concept.
-2. Main session: contract for the chapter, tide and boat with placeholder
+1. Main session: contract for the chapter, tide and boat with placeholder
    pictures, packs by chapter, the general check for hidden finds.
-3. Three lanes at the same time, one agent each: figures, tiles and maps, music.
+2. Three lanes at the same time, one agent each: figures, tiles and maps, music.
    First a sample from each: Toni, the crab and Kraki; one screen of the quay at
    both tides, measured in the browser; thirty seconds of the harbour's song.
-4. A look at the samples together, then the rest.
-5. Main session: quests, texts in both languages, the last battle, the forge.
-6. The test program plays the chapter from start to end, at both tides, also
+3. A look at the samples together, then the rest.
+4. Main session: quests, texts in both languages, the last battle, the forge.
+5. The test program plays the chapter from start to end, at both tides, also
    from a save of the end of chapter 2.
-7. Walk through it together.
+6. Walk through it together.
 
 About 35 minutes of play.
