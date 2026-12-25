@@ -2112,6 +2112,13 @@ void LLVMCodegen::declare_functions(const std::vector<StmtPtr>& program) {
                     array_array_vars.insert(s.var_name);
                 }
             }
+            // A cell given a VM value holds whatever the VM held when the
+            // line ran, so the array reads per cell wherever it is read.
+            if (rt == JD_TAG_VM_HANDLE && !is_field) {
+                bool local = !scan_fn.empty() && scan_locals.count(s.var_name);
+                local_map_cell_by_fn[local ? scan_fn : ""].insert(s.var_name);
+                if (!local) mixed_array_vars.insert(s.var_name);
+            }
         }
         // SUB/FUNC body: recurse with a fresh kinds map (params and
         // locals are scope-isolated; the outer caller's `glyph` and
@@ -11583,6 +11590,8 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
             if (!e) return false;
             if (e->kind == ExprKind::INDEX) return true;
             if (e->kind == ExprKind::MAP_LITERAL) return true;
+            // A builtin that answers a VM value: what it holds is known when it runs.
+            if (e->kind == ExprKind::CALL && is_handle_returner(e->func_name)) return true;
             if (e->kind == ExprKind::CALL && !udt_returning_funcs.count(e->func_name)) {
                 auto uf = user_functions.find(e->func_name);
                 if (uf != user_functions.end() && uf->second.return_tag == JD_TAG_NATIVE_MAP)
@@ -13399,6 +13408,8 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
             if (!e) return false;
             if (e->kind == ExprKind::INDEX) return true;
             if (e->kind == ExprKind::MAP_LITERAL) return true;
+            // A builtin that answers a VM value: what it holds is known when it runs.
+            if (e->kind == ExprKind::CALL && is_handle_returner(e->func_name)) return true;
             if (e->kind == ExprKind::CALL && !udt_returning_funcs.count(e->func_name)) {
                 auto uf = user_functions.find(e->func_name);
                 if (uf != user_functions.end() && uf->second.return_tag == JD_TAG_NATIVE_MAP)
@@ -14526,49 +14537,82 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
         return std::pair<LLVMValueRef, LLVMValueRef>{ bits, tag };
     };
 
-    // A VM value (AWAIT, CHAN.RECV) on its way into an array cell: a text
-    // becomes a copy in this program's heap, an array or a map (the channel
-    // markers are maps) stays a VM handle, any other value its number.
+    // A VM value (JSON.PARSE, AWAIT, CHAN.RECV) on its way into an array
+    // cell, by the kind the VM gives for it: a text becomes a copy in this
+    // program's heap, an array or a map (the channel markers are maps) stays
+    // a VM handle, a truth value and NONE keep their kind, any other value
+    // is its number. The kind is asked once and decides one branch, and a
+    // text in the result is always the copy made here, so the store below
+    // has nothing left to decide about it: vm_cell_value tells it so.
+    bool vm_cell_value = false;
     auto vm_value_for_cell = [&](const TypedValue& v) -> TypedValue {
         if (v.tag != JD_TAG_VM_HANDLE) return v;
-        TypedValue n = vm_scalar_as_native(v);
-        if (n.tag != JD_TAG_RUNTIME || !n.fresh_ptr) return v;
         auto* vk = get_runtime_func("__jdrt_val_kind");
+        auto* vts = get_runtime_func("__jdrt_val_to_str");
+        auto* vtf = get_runtime_func("__jdrt_val_to_f64");
+        auto* vnt = get_runtime_func("__jdrt_val_num_tag");
+        if (!vk || !vts || !vtf || !vnt) return v;
+        LLVMTypeRef i1 = LLVMInt1TypeInContext(ctx);
         LLVMValueRef ka[] = { LLVMBuildLoad2(builder, i8_ptr_type,
             LLVMGetNamedGlobal(module, "__jdrt_handle"), "rt"), v.val };
         LLVMValueRef kind = LLVMBuildCall2(builder, vk->fn_type, vk->fn, ka, 2, "cvm_kind");
-        auto is_kind = [&](int k) {
-            return LLVMBuildICmp(builder, LLVMIntEQ, kind,
-                                 LLVMConstInt(i32_type, k, 0), "cvm_iskind");
-        };
-        LLVMValueRef is_cont = LLVMBuildOr(builder, is_kind(kValKindArray),
-                                           is_kind(kValKindMap), "cvm_iscont");
-        n.val = LLVMBuildSelect(builder, is_cont, v.val, n.val, "cvm_bits");
-        n.runtime_tag = LLVMBuildSelect(builder, is_cont,
-            LLVMConstInt(i32_type, JD_TAG_VM_HANDLE, 0), n.runtime_tag, "cvm_tag");
-        LLVMValueRef is_str = LLVMBuildAnd(builder, n.fresh_ptr,
-            LLVMBuildICmp(builder, LLVMIntEQ, n.runtime_tag,
-                          LLVMConstInt(i32_type, JD_TAG_STR, 0), "cvm_isstr"), "cvm_txt");
-        LLVMBasicBlockRef bb_from = LLVMGetInsertBlock(builder);
-        LLVMBasicBlockRef bb_c = LLVMAppendBasicBlock(current_fn, "cvm.copy");
+        LLVMBasicBlockRef bb_txt = LLVMAppendBasicBlock(current_fn, "cvm.txt");
+        LLVMBasicBlockRef bb_cont = LLVMAppendBasicBlock(current_fn, "cvm.cont");
+        LLVMBasicBlockRef bb_bool = LLVMAppendBasicBlock(current_fn, "cvm.bool");
+        LLVMBasicBlockRef bb_none = LLVMAppendBasicBlock(current_fn, "cvm.none");
+        LLVMBasicBlockRef bb_num = LLVMAppendBasicBlock(current_fn, "cvm.num");
         LLVMBasicBlockRef bb_m = LLVMAppendBasicBlock(current_fn, "cvm.done");
-        LLVMBuildCondBr(builder, is_str, bb_c, bb_m);
-        LLVMPositionBuilderAtEnd(builder, bb_c);
+        LLVMValueRef sw = LLVMBuildSwitch(builder, kind, bb_num, 5);
+        LLVMAddCase(sw, LLVMConstInt(i32_type, kValKindString, 0), bb_txt);
+        LLVMAddCase(sw, LLVMConstInt(i32_type, kValKindArray, 0), bb_cont);
+        LLVMAddCase(sw, LLVMConstInt(i32_type, kValKindMap, 0), bb_cont);
+        LLVMAddCase(sw, LLVMConstInt(i32_type, kValKindBool, 0), bb_bool);
+        LLVMAddCase(sw, LLVMConstInt(i32_type, kValKindNone, 0), bb_none);
+
+        LLVMPositionBuilderAtEnd(builder, bb_txt);
         auto& own = runtime_funcs["__str_own"];
         auto& bfree = runtime_funcs["__jdrt_str_free"];
-        LLVMValueRef sp = LLVMBuildIntToPtr(builder, n.val, i8_ptr_type, "cvm_bstr");
+        LLVMValueRef sp = LLVMBuildCall2(builder, vts->fn_type, vts->fn, ka, 2, "cvm_bstr");
         LLVMValueRef copy = LLVMBuildCall2(builder, own.fn_type, own.fn, &sp, 1, "cvm_copy");
         LLVMBuildCall2(builder, bfree.fn_type, bfree.fn, &sp, 1, "");
-        LLVMValueRef copy_bits = LLVMBuildPtrToInt(builder, copy, i64_type, "cvm_copy_bits");
-        LLVMBasicBlockRef bb_c_end = LLVMGetInsertBlock(builder);
+        LLVMValueRef txt_bits = LLVMBuildPtrToInt(builder, copy, i64_type, "cvm_copy_bits");
         LLVMBuildBr(builder, bb_m);
+
+        LLVMPositionBuilderAtEnd(builder, bb_cont);
+        LLVMBuildBr(builder, bb_m);
+
+        LLVMPositionBuilderAtEnd(builder, bb_bool);
+        LLVMValueRef truth = LLVMBuildCall2(builder, vtf->fn_type, vtf->fn, ka, 2, "cvm_truth");
+        LLVMValueRef bool_bits = LLVMBuildFPToSI(builder, truth, i64_type, "cvm_bool_bits");
+        LLVMBuildBr(builder, bb_m);
+
+        LLVMPositionBuilderAtEnd(builder, bb_none);
+        LLVMBuildBr(builder, bb_m);
+
+        LLVMPositionBuilderAtEnd(builder, bb_num);
+        LLVMValueRef num = LLVMBuildCall2(builder, vtf->fn_type, vtf->fn, ka, 2, "cvm_num");
+        LLVMValueRef num_bits = LLVMBuildBitCast(builder, num, i64_type, "cvm_num_bits");
+        LLVMValueRef num_tag = LLVMBuildCall2(builder, vnt->fn_type, vnt->fn, ka, 2, "cvm_num_tag");
+        LLVMBuildBr(builder, bb_m);
+
         LLVMPositionBuilderAtEnd(builder, bb_m);
+        LLVMBasicBlockRef bbs[] = { bb_txt, bb_cont, bb_bool, bb_none, bb_num };
         LLVMValueRef pv = LLVMBuildPhi(builder, i64_type, "cvm_val");
-        LLVMValueRef vals[] = { copy_bits, n.val };
-        LLVMBasicBlockRef bbs[] = { bb_c_end, bb_from };
-        LLVMAddIncoming(pv, vals, bbs, 2);
-        TypedValue r{ pv, JD_TAG_RUNTIME, n.runtime_tag };
-        r.fresh_native = is_str;
+        LLVMValueRef vals[] = { txt_bits, v.val, bool_bits, LLVMConstInt(i64_type, 0, 0), num_bits };
+        LLVMAddIncoming(pv, vals, bbs, 5);
+        LLVMValueRef pt = LLVMBuildPhi(builder, i32_type, "cvm_tag");
+        LLVMValueRef tags[] = { LLVMConstInt(i32_type, JD_TAG_STR, 0),
+                                LLVMConstInt(i32_type, JD_TAG_VM_HANDLE, 0),
+                                LLVMConstInt(i32_type, JD_TAG_BOOL, 0),
+                                LLVMConstInt(i32_type, JD_TAG_NONE, 0), num_tag };
+        LLVMAddIncoming(pt, tags, bbs, 5);
+        LLVMValueRef pf = LLVMBuildPhi(builder, i1, "cvm_txt");
+        LLVMValueRef made[] = { LLVMConstInt(i1, 1, 0), LLVMConstInt(i1, 0, 0), LLVMConstInt(i1, 0, 0),
+                                LLVMConstInt(i1, 0, 0), LLVMConstInt(i1, 0, 0) };
+        LLVMAddIncoming(pf, made, bbs, 5);
+        TypedValue r{ pv, JD_TAG_RUNTIME, pt };
+        r.fresh_native = pf;
+        vm_cell_value = true;
         return r;
     };
 
@@ -15345,7 +15389,8 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
             LLVMValueRef copy = LLVMBuildCall2(builder, own.fn_type, own.fn, a, 1, "cell_own");
             val = pun_i64_to_f64(LLVMBuildPtrToInt(builder, copy, i64_type, "cell_own_i"));
         }
-    } else if (text_owner && val_tv.tag == JD_TAG_RUNTIME && val_tv.runtime_tag) {
+    // A text out of a VM value is already the copy made for this cell.
+    } else if (text_owner && !vm_cell_value && val_tv.tag == JD_TAG_RUNTIME && val_tv.runtime_tag) {
         LLVMValueRef is_str = LLVMBuildICmp(builder, LLVMIntEQ, val_tv.runtime_tag,
             LLVMConstInt(i32_type, JD_TAG_STR, 0), "cell_isstr");
         LLVMValueRef taken = val_tv.fresh_native
@@ -15443,6 +15488,10 @@ void LLVMCodegen::codegen_index_assign(const Stmt& stmt) {
     // map/array-iteration paths consult it to know cells hold pointers.
     // A date array given another value reads per cell from then on.
     if (val_tv.tag != JD_TAG_DATE && date_array_vars.erase(stmt.var_name))
+        mixed_array_vars.insert(stmt.var_name);
+    // A value out of the VM is whatever the VM held when the line ran, so
+    // the array reads per cell from then on.
+    if (vm_cell_value && !stmt.var_name.empty() && stmt.index_chain.size() == 1)
         mixed_array_vars.insert(stmt.var_name);
     // An array the compiler knows to hold something else keeps its other
     // cells: it reads per cell from then on, its cells carrying their tags.

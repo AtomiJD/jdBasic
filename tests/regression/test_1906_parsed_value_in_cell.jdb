@@ -1,0 +1,5957 @@
+' A value from JSON.PARSE held in a container reads back as the value it
+' is, compiled as interpreted. The matrix: the kind of value (whole number,
+' fraction, text, truth value, NONE, array of numbers, array of texts, map,
+' matrix, nested) x where it is stored (cell of a global, a local, a DYNAMIC
+' and a parameter array, by constant and by variable index, in a loop, PUSH,
+' APPEND, array literal, map value, TYPE field AS VARIANT, cell written by a
+' SUB the array is handed to) x how it is read
+' (PRINT, compare, arithmetic, a text builtin, LEN, MAP.SIZE, SUM, a cell of
+' it, an argument of a FUNC, a typed variable) x straight from JSON.PARSE and
+' through a VARIANT. Each row is named P<place>K<kind>C<carrier>R<read>.
+' The rows behind OPEN_ROWS read differently compiled; the flag is off.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM OPEN_ROWS AS BOOLEAN = FALSE
+
+' Ends the capture a row began and compares what the row printed.
+SUB Seen(want$ AS STRING, label$ AS STRING)
+    DIM got$ AS STRING = REPLACE$(REPLACE$(OUTPUT.CAPTURE_END$(), CHR$(13), ""), CHR$(10), "")
+    IF got$ = want$ THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label$; " (want ["; want$; "], got ["; got$; "])"
+    ENDIF
+ENDSUB
+
+FUNC TakeNum(x AS DOUBLE) AS DOUBLE
+    RETURN x * 2
+ENDFUNC
+
+FUNC TakeText$(s$ AS STRING) AS STRING
+    RETURN "<" + s$ + ">"
+ENDFUNC
+
+FUNC TakeFlag$(flag AS BOOLEAN) AS STRING
+    IF flag THEN RETURN "on"
+    RETURN "off"
+ENDFUNC
+
+FUNC TakeArr(a AS ARRAY) AS INTEGER
+    RETURN LEN(a)
+ENDFUNC
+
+FUNC TakeMap(m AS MAP) AS INTEGER
+    RETURN MAP.SIZE(m)
+ENDFUNC
+
+DIM J_INT$ AS STRING = "7"
+DIM J_DBL$ AS STRING = "2.5"
+DIM J_TEXT$ AS STRING = CHR$(34) + "ab" + CHR$(34)
+DIM J_BOOL$ AS STRING = "true"
+DIM J_NONE$ AS STRING = "null"
+DIM J_NUMARR$ AS STRING = "[1, 2, 3]"
+DIM J_TEXTARR$ AS STRING = "[" + CHR$(34) + "p" + CHR$(34) + ", " + CHR$(34) + "q" + CHR$(34) + "]"
+DIM J_MAP$ AS STRING = "{" + CHR$(34) + "k" + CHR$(34) + ": 1, " + CHR$(34) + "m" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}"
+DIM J_MATRIX$ AS STRING = "[[1, 2, 3], [4, 5, 6]]"
+DIM J_NESTED$ AS STRING = "{" + CHR$(34) + "a" + CHR$(34) + ": [1, {" + CHR$(34) + "b" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}]}"
+
+DIM G_P0K0C0 AS ARRAY = [0, 0]
+SUB P0K0C0()
+    G_P0K0C0[1] = JSON.PARSE(J_INT$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT G_P0K0C0[1]
+    Seen("7", "P0K0C0R0 int in global_cell, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT G_P0K0C0[1] > 1
+    Seen("TRUE", "P0K0C0R1 int in global_cell, direct: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT G_P0K0C0[1] + 1
+    Seen("8", "P0K0C0R2 int in global_cell, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT STR$(G_P0K0C0[1])
+    Seen("7", "P0K0C0R3 int in global_cell, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeNum(G_P0K0C0[1])
+    Seen("14", "P0K0C0R4 int in global_cell, direct: func")
+    DIM tv5 AS DOUBLE = G_P0K0C0[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("7", "P0K0C0R5 int in global_cell, direct: typed")
+ENDSUB
+
+DIM G_P0K0C1 AS ARRAY = [0, 0]
+SUB P0K0C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_INT$)
+    G_P0K0C1[1] = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT G_P0K0C1[1]
+    Seen("7", "P0K0C1R0 int in global_cell, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT G_P0K0C1[1] > 1
+    Seen("TRUE", "P0K0C1R1 int in global_cell, variant: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT G_P0K0C1[1] + 1
+    Seen("8", "P0K0C1R2 int in global_cell, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT STR$(G_P0K0C1[1])
+    Seen("7", "P0K0C1R3 int in global_cell, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeNum(G_P0K0C1[1])
+    Seen("14", "P0K0C1R4 int in global_cell, variant: func")
+    DIM tv5 AS DOUBLE = G_P0K0C1[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("7", "P0K0C1R5 int in global_cell, variant: typed")
+ENDSUB
+
+DIM G_P0K1C0 AS ARRAY = [0, 0]
+SUB P0K1C0()
+    G_P0K1C0[1] = JSON.PARSE(J_DBL$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT G_P0K1C0[1]
+    Seen("2.5", "P0K1C0R0 dbl in global_cell, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT G_P0K1C0[1] > 1
+    Seen("TRUE", "P0K1C0R1 dbl in global_cell, direct: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT G_P0K1C0[1] * 2
+    Seen("5", "P0K1C0R2 dbl in global_cell, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT STR$(G_P0K1C0[1])
+    Seen("2.5", "P0K1C0R3 dbl in global_cell, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeNum(G_P0K1C0[1])
+    Seen("5", "P0K1C0R4 dbl in global_cell, direct: func")
+    DIM tv5 AS DOUBLE = G_P0K1C0[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("2.5", "P0K1C0R5 dbl in global_cell, direct: typed")
+ENDSUB
+
+DIM G_P0K1C1 AS ARRAY = [0, 0]
+SUB P0K1C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_DBL$)
+    G_P0K1C1[1] = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT G_P0K1C1[1]
+    Seen("2.5", "P0K1C1R0 dbl in global_cell, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT G_P0K1C1[1] > 1
+    Seen("TRUE", "P0K1C1R1 dbl in global_cell, variant: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT G_P0K1C1[1] * 2
+    Seen("5", "P0K1C1R2 dbl in global_cell, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT STR$(G_P0K1C1[1])
+    Seen("2.5", "P0K1C1R3 dbl in global_cell, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeNum(G_P0K1C1[1])
+    Seen("5", "P0K1C1R4 dbl in global_cell, variant: func")
+    DIM tv5 AS DOUBLE = G_P0K1C1[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("2.5", "P0K1C1R5 dbl in global_cell, variant: typed")
+ENDSUB
+
+DIM G_P0K2C0 AS ARRAY = [0, 0]
+SUB P0K2C0()
+    G_P0K2C0[1] = JSON.PARSE(J_TEXT$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT G_P0K2C0[1]
+    Seen("ab", "P0K2C0R0 text in global_cell, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT G_P0K2C0[1] = "ab"
+    Seen("TRUE", "P0K2C0R1 text in global_cell, direct: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT G_P0K2C0[1] + "!"
+    Seen("ab!", "P0K2C0R2 text in global_cell, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(G_P0K2C0[1])
+    Seen("AB", "P0K2C0R3 text in global_cell, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(G_P0K2C0[1])
+    Seen("2", "P0K2C0R4 text in global_cell, direct: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeText$(G_P0K2C0[1])
+    Seen("<ab>", "P0K2C0R5 text in global_cell, direct: func")
+    DIM tv6 AS STRING = G_P0K2C0[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("ab", "P0K2C0R6 text in global_cell, direct: typed")
+ENDSUB
+
+DIM G_P0K2C1 AS ARRAY = [0, 0]
+SUB P0K2C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_TEXT$)
+    G_P0K2C1[1] = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT G_P0K2C1[1]
+    Seen("ab", "P0K2C1R0 text in global_cell, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT G_P0K2C1[1] = "ab"
+    Seen("TRUE", "P0K2C1R1 text in global_cell, variant: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT G_P0K2C1[1] + "!"
+    Seen("ab!", "P0K2C1R2 text in global_cell, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(G_P0K2C1[1])
+    Seen("AB", "P0K2C1R3 text in global_cell, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(G_P0K2C1[1])
+    Seen("2", "P0K2C1R4 text in global_cell, variant: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeText$(G_P0K2C1[1])
+    Seen("<ab>", "P0K2C1R5 text in global_cell, variant: func")
+    DIM tv6 AS STRING = G_P0K2C1[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("ab", "P0K2C1R6 text in global_cell, variant: typed")
+ENDSUB
+
+DIM G_P0K3C0 AS ARRAY = [0, 0]
+SUB P0K3C0()
+    G_P0K3C0[1] = JSON.PARSE(J_BOOL$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT G_P0K3C0[1]
+    Seen("TRUE", "P0K3C0R0 bool in global_cell, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT G_P0K3C0[1] = TRUE
+    Seen("TRUE", "P0K3C0R1 bool in global_cell, direct: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT NOT G_P0K3C0[1]
+    Seen("FALSE", "P0K3C0R2 bool in global_cell, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT IIF(G_P0K3C0[1], "yes", "no")
+    Seen("yes", "P0K3C0R3 bool in global_cell, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeFlag$(G_P0K3C0[1])
+    Seen("on", "P0K3C0R4 bool in global_cell, direct: func")
+    DIM tv5 AS BOOLEAN = G_P0K3C0[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("TRUE", "P0K3C0R5 bool in global_cell, direct: typed")
+ENDSUB
+
+DIM G_P0K3C1 AS ARRAY = [0, 0]
+SUB P0K3C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_BOOL$)
+    G_P0K3C1[1] = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT G_P0K3C1[1]
+    Seen("TRUE", "P0K3C1R0 bool in global_cell, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT G_P0K3C1[1] = TRUE
+    Seen("TRUE", "P0K3C1R1 bool in global_cell, variant: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT NOT G_P0K3C1[1]
+    Seen("FALSE", "P0K3C1R2 bool in global_cell, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT IIF(G_P0K3C1[1], "yes", "no")
+    Seen("yes", "P0K3C1R3 bool in global_cell, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeFlag$(G_P0K3C1[1])
+    Seen("on", "P0K3C1R4 bool in global_cell, variant: func")
+    DIM tv5 AS BOOLEAN = G_P0K3C1[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("TRUE", "P0K3C1R5 bool in global_cell, variant: typed")
+ENDSUB
+
+DIM G_P0K4C0 AS ARRAY = [0, 0]
+SUB P0K4C0()
+    G_P0K4C0[1] = JSON.PARSE(J_NONE$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT G_P0K4C0[1]
+    Seen("NONE", "P0K4C0R0 none in global_cell, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TYPEOF(G_P0K4C0[1])
+    Seen("NONE", "P0K4C0R1 none in global_cell, direct: textfn")
+ENDSUB
+
+DIM G_P0K4C1 AS ARRAY = [0, 0]
+SUB P0K4C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_NONE$)
+    G_P0K4C1[1] = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT G_P0K4C1[1]
+    Seen("NONE", "P0K4C1R0 none in global_cell, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TYPEOF(G_P0K4C1[1])
+    Seen("NONE", "P0K4C1R1 none in global_cell, variant: textfn")
+ENDSUB
+
+DIM G_P0K5C0 AS ARRAY = [0, 0]
+SUB P0K5C0()
+    G_P0K5C0[1] = JSON.PARSE(J_NUMARR$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT G_P0K5C0[1]
+    Seen("[1, 2, 3]", "P0K5C0R0 numarr in global_cell, direct: print")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT G_P0K5C0[1] > 1
+        Seen("[FALSE, TRUE, TRUE]", "P0K5C0R1 numarr in global_cell, direct: compare")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT G_P0K5C0[1] + 1
+    Seen("[2, 3, 4]", "P0K5C0R2 numarr in global_cell, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(G_P0K5C0[1])
+    Seen("3", "P0K5C0R3 numarr in global_cell, direct: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT SUM(G_P0K5C0[1])
+    Seen("6", "P0K5C0R4 numarr in global_cell, direct: sum")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT G_P0K5C0[1][0]
+    Seen("1", "P0K5C0R5 numarr in global_cell, direct: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(G_P0K5C0[1])
+    Seen("3", "P0K5C0R6 numarr in global_cell, direct: func")
+    DIM tv7 AS ARRAY = G_P0K5C0[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv7
+    Seen("[1, 2, 3]", "P0K5C0R7 numarr in global_cell, direct: typed")
+ENDSUB
+
+DIM G_P0K5C1 AS ARRAY = [0, 0]
+SUB P0K5C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_NUMARR$)
+    G_P0K5C1[1] = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT G_P0K5C1[1]
+    Seen("[1, 2, 3]", "P0K5C1R0 numarr in global_cell, variant: print")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT G_P0K5C1[1] > 1
+        Seen("[FALSE, TRUE, TRUE]", "P0K5C1R1 numarr in global_cell, variant: compare")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT G_P0K5C1[1] + 1
+    Seen("[2, 3, 4]", "P0K5C1R2 numarr in global_cell, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(G_P0K5C1[1])
+    Seen("3", "P0K5C1R3 numarr in global_cell, variant: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT SUM(G_P0K5C1[1])
+    Seen("6", "P0K5C1R4 numarr in global_cell, variant: sum")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT G_P0K5C1[1][0]
+    Seen("1", "P0K5C1R5 numarr in global_cell, variant: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(G_P0K5C1[1])
+    Seen("3", "P0K5C1R6 numarr in global_cell, variant: func")
+    DIM tv7 AS ARRAY = G_P0K5C1[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv7
+    Seen("[1, 2, 3]", "P0K5C1R7 numarr in global_cell, variant: typed")
+ENDSUB
+
+DIM G_P0K6C0 AS ARRAY = [0, 0]
+SUB P0K6C0()
+    G_P0K6C0[1] = JSON.PARSE(J_TEXTARR$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT G_P0K6C0[1]
+    Seen("[p, q]", "P0K6C0R0 textarr in global_cell, direct: print")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT G_P0K6C0[1] + "!"
+        Seen("[p!, q!]", "P0K6C0R1 textarr in global_cell, direct: arith")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(G_P0K6C0[1])
+    Seen("2", "P0K6C0R2 textarr in global_cell, direct: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT JOIN(G_P0K6C0[1], "-")
+    Seen("p-q", "P0K6C0R3 textarr in global_cell, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT G_P0K6C0[1][1]
+    Seen("q", "P0K6C0R4 textarr in global_cell, direct: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(G_P0K6C0[1])
+    Seen("2", "P0K6C0R5 textarr in global_cell, direct: func")
+    DIM tv6 AS ARRAY = G_P0K6C0[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("[p, q]", "P0K6C0R6 textarr in global_cell, direct: typed")
+ENDSUB
+
+DIM G_P0K6C1 AS ARRAY = [0, 0]
+SUB P0K6C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_TEXTARR$)
+    G_P0K6C1[1] = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT G_P0K6C1[1]
+    Seen("[p, q]", "P0K6C1R0 textarr in global_cell, variant: print")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT G_P0K6C1[1] + "!"
+        Seen("[p!, q!]", "P0K6C1R1 textarr in global_cell, variant: arith")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(G_P0K6C1[1])
+    Seen("2", "P0K6C1R2 textarr in global_cell, variant: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT JOIN(G_P0K6C1[1], "-")
+    Seen("p-q", "P0K6C1R3 textarr in global_cell, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT G_P0K6C1[1][1]
+    Seen("q", "P0K6C1R4 textarr in global_cell, variant: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(G_P0K6C1[1])
+    Seen("2", "P0K6C1R5 textarr in global_cell, variant: func")
+    DIM tv6 AS ARRAY = G_P0K6C1[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("[p, q]", "P0K6C1R6 textarr in global_cell, variant: typed")
+ENDSUB
+
+DIM G_P0K7C0 AS ARRAY = [0, 0]
+SUB P0K7C0()
+    G_P0K7C0[1] = JSON.PARSE(J_MAP$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT G_P0K7C0[1]
+    Seen("{" + CHR$(34) + "k" + CHR$(34) + ": 1, " + CHR$(34) + "m" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}", "P0K7C0R0 map in global_cell, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT MAP.SIZE(G_P0K7C0[1])
+    Seen("2", "P0K7C0R1 map in global_cell, direct: mapsize")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(G_P0K7C0[1])
+    Seen("2", "P0K7C0R2 map in global_cell, direct: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT G_P0K7C0[1]{"k"}
+    Seen("1", "P0K7C0R3 map in global_cell, direct: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(G_P0K7C0[1]{"m"})
+    Seen("X", "P0K7C0R4 map in global_cell, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeMap(G_P0K7C0[1])
+    Seen("2", "P0K7C0R5 map in global_cell, direct: func")
+    DIM tv6 AS MAP = G_P0K7C0[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("{" + CHR$(34) + "k" + CHR$(34) + ": 1, " + CHR$(34) + "m" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}", "P0K7C0R6 map in global_cell, direct: typed")
+ENDSUB
+
+DIM G_P0K7C1 AS ARRAY = [0, 0]
+SUB P0K7C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_MAP$)
+    G_P0K7C1[1] = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT G_P0K7C1[1]
+    Seen("{" + CHR$(34) + "k" + CHR$(34) + ": 1, " + CHR$(34) + "m" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}", "P0K7C1R0 map in global_cell, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT MAP.SIZE(G_P0K7C1[1])
+    Seen("2", "P0K7C1R1 map in global_cell, variant: mapsize")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(G_P0K7C1[1])
+    Seen("2", "P0K7C1R2 map in global_cell, variant: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT G_P0K7C1[1]{"k"}
+    Seen("1", "P0K7C1R3 map in global_cell, variant: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(G_P0K7C1[1]{"m"})
+    Seen("X", "P0K7C1R4 map in global_cell, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeMap(G_P0K7C1[1])
+    Seen("2", "P0K7C1R5 map in global_cell, variant: func")
+    DIM tv6 AS MAP = G_P0K7C1[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("{" + CHR$(34) + "k" + CHR$(34) + ": 1, " + CHR$(34) + "m" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}", "P0K7C1R6 map in global_cell, variant: typed")
+ENDSUB
+
+DIM G_P0K8C0 AS ARRAY = [0, 0]
+SUB P0K8C0()
+    G_P0K8C0[1] = JSON.PARSE(J_MATRIX$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT G_P0K8C0[1]
+    Seen("[[1, 2, 3], [4, 5, 6]]", "P0K8C0R0 matrix in global_cell, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT G_P0K8C0[1] + 1
+    Seen("[[2, 3, 4], [5, 6, 7]]", "P0K8C0R1 matrix in global_cell, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(G_P0K8C0[1])
+    Seen("2", "P0K8C0R2 matrix in global_cell, direct: len")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT SUM(G_P0K8C0[1])
+        Seen("21", "P0K8C0R3 matrix in global_cell, direct: sum")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT G_P0K8C0[1][1][0]
+    Seen("4", "P0K8C0R4 matrix in global_cell, direct: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(G_P0K8C0[1])
+    Seen("2", "P0K8C0R5 matrix in global_cell, direct: func")
+    DIM tv6 AS ARRAY = G_P0K8C0[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("[[1, 2, 3], [4, 5, 6]]", "P0K8C0R6 matrix in global_cell, direct: typed")
+ENDSUB
+
+DIM G_P0K8C1 AS ARRAY = [0, 0]
+SUB P0K8C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_MATRIX$)
+    G_P0K8C1[1] = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT G_P0K8C1[1]
+    Seen("[[1, 2, 3], [4, 5, 6]]", "P0K8C1R0 matrix in global_cell, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT G_P0K8C1[1] + 1
+    Seen("[[2, 3, 4], [5, 6, 7]]", "P0K8C1R1 matrix in global_cell, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(G_P0K8C1[1])
+    Seen("2", "P0K8C1R2 matrix in global_cell, variant: len")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT SUM(G_P0K8C1[1])
+        Seen("21", "P0K8C1R3 matrix in global_cell, variant: sum")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT G_P0K8C1[1][1][0]
+    Seen("4", "P0K8C1R4 matrix in global_cell, variant: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(G_P0K8C1[1])
+    Seen("2", "P0K8C1R5 matrix in global_cell, variant: func")
+    DIM tv6 AS ARRAY = G_P0K8C1[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("[[1, 2, 3], [4, 5, 6]]", "P0K8C1R6 matrix in global_cell, variant: typed")
+ENDSUB
+
+DIM G_P0K9C0 AS ARRAY = [0, 0]
+SUB P0K9C0()
+    G_P0K9C0[1] = JSON.PARSE(J_NESTED$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT G_P0K9C0[1]
+    Seen("{" + CHR$(34) + "a" + CHR$(34) + ": [1, {" + CHR$(34) + "b" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}]}", "P0K9C0R0 nested in global_cell, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT MAP.SIZE(G_P0K9C0[1])
+    Seen("1", "P0K9C0R1 nested in global_cell, direct: mapsize")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT G_P0K9C0[1]{"a"}[0]
+    Seen("1", "P0K9C0R2 nested in global_cell, direct: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(G_P0K9C0[1]{"a"}[1]{"b"})
+    Seen("X", "P0K9C0R3 nested in global_cell, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(G_P0K9C0[1]{"a"})
+    Seen("2", "P0K9C0R4 nested in global_cell, direct: len")
+ENDSUB
+
+DIM G_P0K9C1 AS ARRAY = [0, 0]
+SUB P0K9C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_NESTED$)
+    G_P0K9C1[1] = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT G_P0K9C1[1]
+    Seen("{" + CHR$(34) + "a" + CHR$(34) + ": [1, {" + CHR$(34) + "b" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}]}", "P0K9C1R0 nested in global_cell, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT MAP.SIZE(G_P0K9C1[1])
+    Seen("1", "P0K9C1R1 nested in global_cell, variant: mapsize")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT G_P0K9C1[1]{"a"}[0]
+    Seen("1", "P0K9C1R2 nested in global_cell, variant: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(G_P0K9C1[1]{"a"}[1]{"b"})
+    Seen("X", "P0K9C1R3 nested in global_cell, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(G_P0K9C1[1]{"a"})
+    Seen("2", "P0K9C1R4 nested in global_cell, variant: len")
+ENDSUB
+
+SUB P1K0C0()
+    DIM c AS ARRAY = [0, 0]
+    c[1] = JSON.PARSE(J_INT$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("7", "P1K0C0R0 int in local_cell, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] > 1
+    Seen("TRUE", "P1K0C0R1 int in local_cell, direct: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + 1
+    Seen("8", "P1K0C0R2 int in local_cell, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT STR$(c[1])
+    Seen("7", "P1K0C0R3 int in local_cell, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeNum(c[1])
+    Seen("14", "P1K0C0R4 int in local_cell, direct: func")
+    DIM tv5 AS DOUBLE = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("7", "P1K0C0R5 int in local_cell, direct: typed")
+ENDSUB
+
+SUB P1K0C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_INT$)
+    DIM c AS ARRAY = [0, 0]
+    c[1] = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("7", "P1K0C1R0 int in local_cell, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] > 1
+    Seen("TRUE", "P1K0C1R1 int in local_cell, variant: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + 1
+    Seen("8", "P1K0C1R2 int in local_cell, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT STR$(c[1])
+    Seen("7", "P1K0C1R3 int in local_cell, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeNum(c[1])
+    Seen("14", "P1K0C1R4 int in local_cell, variant: func")
+    DIM tv5 AS DOUBLE = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("7", "P1K0C1R5 int in local_cell, variant: typed")
+ENDSUB
+
+SUB P1K1C0()
+    DIM c AS ARRAY = [0, 0]
+    c[1] = JSON.PARSE(J_DBL$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("2.5", "P1K1C0R0 dbl in local_cell, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] > 1
+    Seen("TRUE", "P1K1C0R1 dbl in local_cell, direct: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] * 2
+    Seen("5", "P1K1C0R2 dbl in local_cell, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT STR$(c[1])
+    Seen("2.5", "P1K1C0R3 dbl in local_cell, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeNum(c[1])
+    Seen("5", "P1K1C0R4 dbl in local_cell, direct: func")
+    DIM tv5 AS DOUBLE = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("2.5", "P1K1C0R5 dbl in local_cell, direct: typed")
+ENDSUB
+
+SUB P1K1C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_DBL$)
+    DIM c AS ARRAY = [0, 0]
+    c[1] = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("2.5", "P1K1C1R0 dbl in local_cell, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] > 1
+    Seen("TRUE", "P1K1C1R1 dbl in local_cell, variant: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] * 2
+    Seen("5", "P1K1C1R2 dbl in local_cell, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT STR$(c[1])
+    Seen("2.5", "P1K1C1R3 dbl in local_cell, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeNum(c[1])
+    Seen("5", "P1K1C1R4 dbl in local_cell, variant: func")
+    DIM tv5 AS DOUBLE = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("2.5", "P1K1C1R5 dbl in local_cell, variant: typed")
+ENDSUB
+
+SUB P1K2C0()
+    DIM c AS ARRAY = [0, 0]
+    c[1] = JSON.PARSE(J_TEXT$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("ab", "P1K2C0R0 text in local_cell, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] = "ab"
+    Seen("TRUE", "P1K2C0R1 text in local_cell, direct: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + "!"
+    Seen("ab!", "P1K2C0R2 text in local_cell, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(c[1])
+    Seen("AB", "P1K2C0R3 text in local_cell, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P1K2C0R4 text in local_cell, direct: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeText$(c[1])
+    Seen("<ab>", "P1K2C0R5 text in local_cell, direct: func")
+    DIM tv6 AS STRING = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("ab", "P1K2C0R6 text in local_cell, direct: typed")
+ENDSUB
+
+SUB P1K2C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_TEXT$)
+    DIM c AS ARRAY = [0, 0]
+    c[1] = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("ab", "P1K2C1R0 text in local_cell, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] = "ab"
+    Seen("TRUE", "P1K2C1R1 text in local_cell, variant: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + "!"
+    Seen("ab!", "P1K2C1R2 text in local_cell, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(c[1])
+    Seen("AB", "P1K2C1R3 text in local_cell, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P1K2C1R4 text in local_cell, variant: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeText$(c[1])
+    Seen("<ab>", "P1K2C1R5 text in local_cell, variant: func")
+    DIM tv6 AS STRING = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("ab", "P1K2C1R6 text in local_cell, variant: typed")
+ENDSUB
+
+SUB P1K3C0()
+    DIM c AS ARRAY = [0, 0]
+    c[1] = JSON.PARSE(J_BOOL$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("TRUE", "P1K3C0R0 bool in local_cell, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] = TRUE
+    Seen("TRUE", "P1K3C0R1 bool in local_cell, direct: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT NOT c[1]
+    Seen("FALSE", "P1K3C0R2 bool in local_cell, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT IIF(c[1], "yes", "no")
+    Seen("yes", "P1K3C0R3 bool in local_cell, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeFlag$(c[1])
+    Seen("on", "P1K3C0R4 bool in local_cell, direct: func")
+    DIM tv5 AS BOOLEAN = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("TRUE", "P1K3C0R5 bool in local_cell, direct: typed")
+ENDSUB
+
+SUB P1K3C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_BOOL$)
+    DIM c AS ARRAY = [0, 0]
+    c[1] = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("TRUE", "P1K3C1R0 bool in local_cell, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] = TRUE
+    Seen("TRUE", "P1K3C1R1 bool in local_cell, variant: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT NOT c[1]
+    Seen("FALSE", "P1K3C1R2 bool in local_cell, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT IIF(c[1], "yes", "no")
+    Seen("yes", "P1K3C1R3 bool in local_cell, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeFlag$(c[1])
+    Seen("on", "P1K3C1R4 bool in local_cell, variant: func")
+    DIM tv5 AS BOOLEAN = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("TRUE", "P1K3C1R5 bool in local_cell, variant: typed")
+ENDSUB
+
+SUB P1K4C0()
+    DIM c AS ARRAY = [0, 0]
+    c[1] = JSON.PARSE(J_NONE$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("NONE", "P1K4C0R0 none in local_cell, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TYPEOF(c[1])
+    Seen("NONE", "P1K4C0R1 none in local_cell, direct: textfn")
+ENDSUB
+
+SUB P1K4C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_NONE$)
+    DIM c AS ARRAY = [0, 0]
+    c[1] = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("NONE", "P1K4C1R0 none in local_cell, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TYPEOF(c[1])
+    Seen("NONE", "P1K4C1R1 none in local_cell, variant: textfn")
+ENDSUB
+
+SUB P1K5C0()
+    DIM c AS ARRAY = [0, 0]
+    c[1] = JSON.PARSE(J_NUMARR$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("[1, 2, 3]", "P1K5C0R0 numarr in local_cell, direct: print")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT c[1] > 1
+        Seen("[FALSE, TRUE, TRUE]", "P1K5C0R1 numarr in local_cell, direct: compare")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + 1
+    Seen("[2, 3, 4]", "P1K5C0R2 numarr in local_cell, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("3", "P1K5C0R3 numarr in local_cell, direct: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT SUM(c[1])
+    Seen("6", "P1K5C0R4 numarr in local_cell, direct: sum")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1][0]
+    Seen("1", "P1K5C0R5 numarr in local_cell, direct: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(c[1])
+    Seen("3", "P1K5C0R6 numarr in local_cell, direct: func")
+    DIM tv7 AS ARRAY = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv7
+    Seen("[1, 2, 3]", "P1K5C0R7 numarr in local_cell, direct: typed")
+ENDSUB
+
+SUB P1K5C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_NUMARR$)
+    DIM c AS ARRAY = [0, 0]
+    c[1] = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("[1, 2, 3]", "P1K5C1R0 numarr in local_cell, variant: print")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT c[1] > 1
+        Seen("[FALSE, TRUE, TRUE]", "P1K5C1R1 numarr in local_cell, variant: compare")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + 1
+    Seen("[2, 3, 4]", "P1K5C1R2 numarr in local_cell, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("3", "P1K5C1R3 numarr in local_cell, variant: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT SUM(c[1])
+    Seen("6", "P1K5C1R4 numarr in local_cell, variant: sum")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1][0]
+    Seen("1", "P1K5C1R5 numarr in local_cell, variant: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(c[1])
+    Seen("3", "P1K5C1R6 numarr in local_cell, variant: func")
+    DIM tv7 AS ARRAY = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv7
+    Seen("[1, 2, 3]", "P1K5C1R7 numarr in local_cell, variant: typed")
+ENDSUB
+
+SUB P1K6C0()
+    DIM c AS ARRAY = [0, 0]
+    c[1] = JSON.PARSE(J_TEXTARR$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("[p, q]", "P1K6C0R0 textarr in local_cell, direct: print")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT c[1] + "!"
+        Seen("[p!, q!]", "P1K6C0R1 textarr in local_cell, direct: arith")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P1K6C0R2 textarr in local_cell, direct: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT JOIN(c[1], "-")
+    Seen("p-q", "P1K6C0R3 textarr in local_cell, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1][1]
+    Seen("q", "P1K6C0R4 textarr in local_cell, direct: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(c[1])
+    Seen("2", "P1K6C0R5 textarr in local_cell, direct: func")
+    DIM tv6 AS ARRAY = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("[p, q]", "P1K6C0R6 textarr in local_cell, direct: typed")
+ENDSUB
+
+SUB P1K6C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_TEXTARR$)
+    DIM c AS ARRAY = [0, 0]
+    c[1] = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("[p, q]", "P1K6C1R0 textarr in local_cell, variant: print")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT c[1] + "!"
+        Seen("[p!, q!]", "P1K6C1R1 textarr in local_cell, variant: arith")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P1K6C1R2 textarr in local_cell, variant: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT JOIN(c[1], "-")
+    Seen("p-q", "P1K6C1R3 textarr in local_cell, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1][1]
+    Seen("q", "P1K6C1R4 textarr in local_cell, variant: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(c[1])
+    Seen("2", "P1K6C1R5 textarr in local_cell, variant: func")
+    DIM tv6 AS ARRAY = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("[p, q]", "P1K6C1R6 textarr in local_cell, variant: typed")
+ENDSUB
+
+SUB P1K7C0()
+    DIM c AS ARRAY = [0, 0]
+    c[1] = JSON.PARSE(J_MAP$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("{" + CHR$(34) + "k" + CHR$(34) + ": 1, " + CHR$(34) + "m" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}", "P1K7C0R0 map in local_cell, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT MAP.SIZE(c[1])
+    Seen("2", "P1K7C0R1 map in local_cell, direct: mapsize")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P1K7C0R2 map in local_cell, direct: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]{"k"}
+    Seen("1", "P1K7C0R3 map in local_cell, direct: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(c[1]{"m"})
+    Seen("X", "P1K7C0R4 map in local_cell, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeMap(c[1])
+    Seen("2", "P1K7C0R5 map in local_cell, direct: func")
+    DIM tv6 AS MAP = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("{" + CHR$(34) + "k" + CHR$(34) + ": 1, " + CHR$(34) + "m" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}", "P1K7C0R6 map in local_cell, direct: typed")
+ENDSUB
+
+SUB P1K7C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_MAP$)
+    DIM c AS ARRAY = [0, 0]
+    c[1] = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("{" + CHR$(34) + "k" + CHR$(34) + ": 1, " + CHR$(34) + "m" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}", "P1K7C1R0 map in local_cell, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT MAP.SIZE(c[1])
+    Seen("2", "P1K7C1R1 map in local_cell, variant: mapsize")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P1K7C1R2 map in local_cell, variant: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]{"k"}
+    Seen("1", "P1K7C1R3 map in local_cell, variant: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(c[1]{"m"})
+    Seen("X", "P1K7C1R4 map in local_cell, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeMap(c[1])
+    Seen("2", "P1K7C1R5 map in local_cell, variant: func")
+    DIM tv6 AS MAP = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("{" + CHR$(34) + "k" + CHR$(34) + ": 1, " + CHR$(34) + "m" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}", "P1K7C1R6 map in local_cell, variant: typed")
+ENDSUB
+
+SUB P1K8C0()
+    DIM c AS ARRAY = [0, 0]
+    c[1] = JSON.PARSE(J_MATRIX$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("[[1, 2, 3], [4, 5, 6]]", "P1K8C0R0 matrix in local_cell, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + 1
+    Seen("[[2, 3, 4], [5, 6, 7]]", "P1K8C0R1 matrix in local_cell, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P1K8C0R2 matrix in local_cell, direct: len")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT SUM(c[1])
+        Seen("21", "P1K8C0R3 matrix in local_cell, direct: sum")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1][1][0]
+    Seen("4", "P1K8C0R4 matrix in local_cell, direct: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(c[1])
+    Seen("2", "P1K8C0R5 matrix in local_cell, direct: func")
+    DIM tv6 AS ARRAY = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("[[1, 2, 3], [4, 5, 6]]", "P1K8C0R6 matrix in local_cell, direct: typed")
+ENDSUB
+
+SUB P1K8C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_MATRIX$)
+    DIM c AS ARRAY = [0, 0]
+    c[1] = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("[[1, 2, 3], [4, 5, 6]]", "P1K8C1R0 matrix in local_cell, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + 1
+    Seen("[[2, 3, 4], [5, 6, 7]]", "P1K8C1R1 matrix in local_cell, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P1K8C1R2 matrix in local_cell, variant: len")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT SUM(c[1])
+        Seen("21", "P1K8C1R3 matrix in local_cell, variant: sum")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1][1][0]
+    Seen("4", "P1K8C1R4 matrix in local_cell, variant: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(c[1])
+    Seen("2", "P1K8C1R5 matrix in local_cell, variant: func")
+    DIM tv6 AS ARRAY = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("[[1, 2, 3], [4, 5, 6]]", "P1K8C1R6 matrix in local_cell, variant: typed")
+ENDSUB
+
+SUB P1K9C0()
+    DIM c AS ARRAY = [0, 0]
+    c[1] = JSON.PARSE(J_NESTED$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("{" + CHR$(34) + "a" + CHR$(34) + ": [1, {" + CHR$(34) + "b" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}]}", "P1K9C0R0 nested in local_cell, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT MAP.SIZE(c[1])
+    Seen("1", "P1K9C0R1 nested in local_cell, direct: mapsize")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]{"a"}[0]
+    Seen("1", "P1K9C0R2 nested in local_cell, direct: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(c[1]{"a"}[1]{"b"})
+    Seen("X", "P1K9C0R3 nested in local_cell, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1]{"a"})
+    Seen("2", "P1K9C0R4 nested in local_cell, direct: len")
+ENDSUB
+
+SUB P1K9C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_NESTED$)
+    DIM c AS ARRAY = [0, 0]
+    c[1] = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("{" + CHR$(34) + "a" + CHR$(34) + ": [1, {" + CHR$(34) + "b" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}]}", "P1K9C1R0 nested in local_cell, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT MAP.SIZE(c[1])
+    Seen("1", "P1K9C1R1 nested in local_cell, variant: mapsize")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]{"a"}[0]
+    Seen("1", "P1K9C1R2 nested in local_cell, variant: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(c[1]{"a"}[1]{"b"})
+    Seen("X", "P1K9C1R3 nested in local_cell, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1]{"a"})
+    Seen("2", "P1K9C1R4 nested in local_cell, variant: len")
+ENDSUB
+
+SUB P2K0C0()
+    DIM c AS ARRAY = [0, 0]
+    DIM ix AS INTEGER = 1
+    c[ix] = JSON.PARSE(J_INT$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[ix]
+    Seen("7", "P2K0C0R0 int in local_cell_var_index, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[ix] > 1
+    Seen("TRUE", "P2K0C0R1 int in local_cell_var_index, direct: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[ix] + 1
+    Seen("8", "P2K0C0R2 int in local_cell_var_index, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT STR$(c[ix])
+    Seen("7", "P2K0C0R3 int in local_cell_var_index, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeNum(c[ix])
+    Seen("14", "P2K0C0R4 int in local_cell_var_index, direct: func")
+    DIM tv5 AS DOUBLE = c[ix]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("7", "P2K0C0R5 int in local_cell_var_index, direct: typed")
+ENDSUB
+
+SUB P2K0C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_INT$)
+    DIM c AS ARRAY = [0, 0]
+    DIM ix AS INTEGER = 1
+    c[ix] = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[ix]
+    Seen("7", "P2K0C1R0 int in local_cell_var_index, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[ix] > 1
+    Seen("TRUE", "P2K0C1R1 int in local_cell_var_index, variant: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[ix] + 1
+    Seen("8", "P2K0C1R2 int in local_cell_var_index, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT STR$(c[ix])
+    Seen("7", "P2K0C1R3 int in local_cell_var_index, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeNum(c[ix])
+    Seen("14", "P2K0C1R4 int in local_cell_var_index, variant: func")
+    DIM tv5 AS DOUBLE = c[ix]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("7", "P2K0C1R5 int in local_cell_var_index, variant: typed")
+ENDSUB
+
+SUB P2K1C0()
+    DIM c AS ARRAY = [0, 0]
+    DIM ix AS INTEGER = 1
+    c[ix] = JSON.PARSE(J_DBL$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[ix]
+    Seen("2.5", "P2K1C0R0 dbl in local_cell_var_index, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[ix] > 1
+    Seen("TRUE", "P2K1C0R1 dbl in local_cell_var_index, direct: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[ix] * 2
+    Seen("5", "P2K1C0R2 dbl in local_cell_var_index, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT STR$(c[ix])
+    Seen("2.5", "P2K1C0R3 dbl in local_cell_var_index, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeNum(c[ix])
+    Seen("5", "P2K1C0R4 dbl in local_cell_var_index, direct: func")
+    DIM tv5 AS DOUBLE = c[ix]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("2.5", "P2K1C0R5 dbl in local_cell_var_index, direct: typed")
+ENDSUB
+
+SUB P2K1C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_DBL$)
+    DIM c AS ARRAY = [0, 0]
+    DIM ix AS INTEGER = 1
+    c[ix] = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[ix]
+    Seen("2.5", "P2K1C1R0 dbl in local_cell_var_index, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[ix] > 1
+    Seen("TRUE", "P2K1C1R1 dbl in local_cell_var_index, variant: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[ix] * 2
+    Seen("5", "P2K1C1R2 dbl in local_cell_var_index, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT STR$(c[ix])
+    Seen("2.5", "P2K1C1R3 dbl in local_cell_var_index, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeNum(c[ix])
+    Seen("5", "P2K1C1R4 dbl in local_cell_var_index, variant: func")
+    DIM tv5 AS DOUBLE = c[ix]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("2.5", "P2K1C1R5 dbl in local_cell_var_index, variant: typed")
+ENDSUB
+
+SUB P2K2C0()
+    DIM c AS ARRAY = [0, 0]
+    DIM ix AS INTEGER = 1
+    c[ix] = JSON.PARSE(J_TEXT$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[ix]
+    Seen("ab", "P2K2C0R0 text in local_cell_var_index, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[ix] = "ab"
+    Seen("TRUE", "P2K2C0R1 text in local_cell_var_index, direct: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[ix] + "!"
+    Seen("ab!", "P2K2C0R2 text in local_cell_var_index, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(c[ix])
+    Seen("AB", "P2K2C0R3 text in local_cell_var_index, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[ix])
+    Seen("2", "P2K2C0R4 text in local_cell_var_index, direct: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeText$(c[ix])
+    Seen("<ab>", "P2K2C0R5 text in local_cell_var_index, direct: func")
+    DIM tv6 AS STRING = c[ix]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("ab", "P2K2C0R6 text in local_cell_var_index, direct: typed")
+ENDSUB
+
+SUB P2K2C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_TEXT$)
+    DIM c AS ARRAY = [0, 0]
+    DIM ix AS INTEGER = 1
+    c[ix] = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[ix]
+    Seen("ab", "P2K2C1R0 text in local_cell_var_index, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[ix] = "ab"
+    Seen("TRUE", "P2K2C1R1 text in local_cell_var_index, variant: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[ix] + "!"
+    Seen("ab!", "P2K2C1R2 text in local_cell_var_index, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(c[ix])
+    Seen("AB", "P2K2C1R3 text in local_cell_var_index, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[ix])
+    Seen("2", "P2K2C1R4 text in local_cell_var_index, variant: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeText$(c[ix])
+    Seen("<ab>", "P2K2C1R5 text in local_cell_var_index, variant: func")
+    DIM tv6 AS STRING = c[ix]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("ab", "P2K2C1R6 text in local_cell_var_index, variant: typed")
+ENDSUB
+
+SUB P2K3C0()
+    DIM c AS ARRAY = [0, 0]
+    DIM ix AS INTEGER = 1
+    c[ix] = JSON.PARSE(J_BOOL$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[ix]
+    Seen("TRUE", "P2K3C0R0 bool in local_cell_var_index, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[ix] = TRUE
+    Seen("TRUE", "P2K3C0R1 bool in local_cell_var_index, direct: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT NOT c[ix]
+    Seen("FALSE", "P2K3C0R2 bool in local_cell_var_index, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT IIF(c[ix], "yes", "no")
+    Seen("yes", "P2K3C0R3 bool in local_cell_var_index, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeFlag$(c[ix])
+    Seen("on", "P2K3C0R4 bool in local_cell_var_index, direct: func")
+    DIM tv5 AS BOOLEAN = c[ix]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("TRUE", "P2K3C0R5 bool in local_cell_var_index, direct: typed")
+ENDSUB
+
+SUB P2K3C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_BOOL$)
+    DIM c AS ARRAY = [0, 0]
+    DIM ix AS INTEGER = 1
+    c[ix] = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[ix]
+    Seen("TRUE", "P2K3C1R0 bool in local_cell_var_index, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[ix] = TRUE
+    Seen("TRUE", "P2K3C1R1 bool in local_cell_var_index, variant: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT NOT c[ix]
+    Seen("FALSE", "P2K3C1R2 bool in local_cell_var_index, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT IIF(c[ix], "yes", "no")
+    Seen("yes", "P2K3C1R3 bool in local_cell_var_index, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeFlag$(c[ix])
+    Seen("on", "P2K3C1R4 bool in local_cell_var_index, variant: func")
+    DIM tv5 AS BOOLEAN = c[ix]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("TRUE", "P2K3C1R5 bool in local_cell_var_index, variant: typed")
+ENDSUB
+
+SUB P2K4C0()
+    DIM c AS ARRAY = [0, 0]
+    DIM ix AS INTEGER = 1
+    c[ix] = JSON.PARSE(J_NONE$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[ix]
+    Seen("NONE", "P2K4C0R0 none in local_cell_var_index, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TYPEOF(c[ix])
+    Seen("NONE", "P2K4C0R1 none in local_cell_var_index, direct: textfn")
+ENDSUB
+
+SUB P2K4C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_NONE$)
+    DIM c AS ARRAY = [0, 0]
+    DIM ix AS INTEGER = 1
+    c[ix] = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[ix]
+    Seen("NONE", "P2K4C1R0 none in local_cell_var_index, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TYPEOF(c[ix])
+    Seen("NONE", "P2K4C1R1 none in local_cell_var_index, variant: textfn")
+ENDSUB
+
+SUB P2K5C0()
+    DIM c AS ARRAY = [0, 0]
+    DIM ix AS INTEGER = 1
+    c[ix] = JSON.PARSE(J_NUMARR$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[ix]
+    Seen("[1, 2, 3]", "P2K5C0R0 numarr in local_cell_var_index, direct: print")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT c[ix] > 1
+        Seen("[FALSE, TRUE, TRUE]", "P2K5C0R1 numarr in local_cell_var_index, direct: compare")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[ix] + 1
+    Seen("[2, 3, 4]", "P2K5C0R2 numarr in local_cell_var_index, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[ix])
+    Seen("3", "P2K5C0R3 numarr in local_cell_var_index, direct: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT SUM(c[ix])
+    Seen("6", "P2K5C0R4 numarr in local_cell_var_index, direct: sum")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[ix][0]
+    Seen("1", "P2K5C0R5 numarr in local_cell_var_index, direct: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(c[ix])
+    Seen("3", "P2K5C0R6 numarr in local_cell_var_index, direct: func")
+    DIM tv7 AS ARRAY = c[ix]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv7
+    Seen("[1, 2, 3]", "P2K5C0R7 numarr in local_cell_var_index, direct: typed")
+ENDSUB
+
+SUB P2K5C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_NUMARR$)
+    DIM c AS ARRAY = [0, 0]
+    DIM ix AS INTEGER = 1
+    c[ix] = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[ix]
+    Seen("[1, 2, 3]", "P2K5C1R0 numarr in local_cell_var_index, variant: print")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT c[ix] > 1
+        Seen("[FALSE, TRUE, TRUE]", "P2K5C1R1 numarr in local_cell_var_index, variant: compare")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[ix] + 1
+    Seen("[2, 3, 4]", "P2K5C1R2 numarr in local_cell_var_index, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[ix])
+    Seen("3", "P2K5C1R3 numarr in local_cell_var_index, variant: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT SUM(c[ix])
+    Seen("6", "P2K5C1R4 numarr in local_cell_var_index, variant: sum")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[ix][0]
+    Seen("1", "P2K5C1R5 numarr in local_cell_var_index, variant: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(c[ix])
+    Seen("3", "P2K5C1R6 numarr in local_cell_var_index, variant: func")
+    DIM tv7 AS ARRAY = c[ix]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv7
+    Seen("[1, 2, 3]", "P2K5C1R7 numarr in local_cell_var_index, variant: typed")
+ENDSUB
+
+SUB P2K6C0()
+    DIM c AS ARRAY = [0, 0]
+    DIM ix AS INTEGER = 1
+    c[ix] = JSON.PARSE(J_TEXTARR$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[ix]
+    Seen("[p, q]", "P2K6C0R0 textarr in local_cell_var_index, direct: print")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT c[ix] + "!"
+        Seen("[p!, q!]", "P2K6C0R1 textarr in local_cell_var_index, direct: arith")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[ix])
+    Seen("2", "P2K6C0R2 textarr in local_cell_var_index, direct: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT JOIN(c[ix], "-")
+    Seen("p-q", "P2K6C0R3 textarr in local_cell_var_index, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[ix][1]
+    Seen("q", "P2K6C0R4 textarr in local_cell_var_index, direct: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(c[ix])
+    Seen("2", "P2K6C0R5 textarr in local_cell_var_index, direct: func")
+    DIM tv6 AS ARRAY = c[ix]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("[p, q]", "P2K6C0R6 textarr in local_cell_var_index, direct: typed")
+ENDSUB
+
+SUB P2K6C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_TEXTARR$)
+    DIM c AS ARRAY = [0, 0]
+    DIM ix AS INTEGER = 1
+    c[ix] = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[ix]
+    Seen("[p, q]", "P2K6C1R0 textarr in local_cell_var_index, variant: print")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT c[ix] + "!"
+        Seen("[p!, q!]", "P2K6C1R1 textarr in local_cell_var_index, variant: arith")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[ix])
+    Seen("2", "P2K6C1R2 textarr in local_cell_var_index, variant: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT JOIN(c[ix], "-")
+    Seen("p-q", "P2K6C1R3 textarr in local_cell_var_index, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[ix][1]
+    Seen("q", "P2K6C1R4 textarr in local_cell_var_index, variant: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(c[ix])
+    Seen("2", "P2K6C1R5 textarr in local_cell_var_index, variant: func")
+    DIM tv6 AS ARRAY = c[ix]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("[p, q]", "P2K6C1R6 textarr in local_cell_var_index, variant: typed")
+ENDSUB
+
+SUB P2K7C0()
+    DIM c AS ARRAY = [0, 0]
+    DIM ix AS INTEGER = 1
+    c[ix] = JSON.PARSE(J_MAP$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[ix]
+    Seen("{" + CHR$(34) + "k" + CHR$(34) + ": 1, " + CHR$(34) + "m" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}", "P2K7C0R0 map in local_cell_var_index, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT MAP.SIZE(c[ix])
+    Seen("2", "P2K7C0R1 map in local_cell_var_index, direct: mapsize")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[ix])
+    Seen("2", "P2K7C0R2 map in local_cell_var_index, direct: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[ix]{"k"}
+    Seen("1", "P2K7C0R3 map in local_cell_var_index, direct: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(c[ix]{"m"})
+    Seen("X", "P2K7C0R4 map in local_cell_var_index, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeMap(c[ix])
+    Seen("2", "P2K7C0R5 map in local_cell_var_index, direct: func")
+    DIM tv6 AS MAP = c[ix]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("{" + CHR$(34) + "k" + CHR$(34) + ": 1, " + CHR$(34) + "m" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}", "P2K7C0R6 map in local_cell_var_index, direct: typed")
+ENDSUB
+
+SUB P2K7C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_MAP$)
+    DIM c AS ARRAY = [0, 0]
+    DIM ix AS INTEGER = 1
+    c[ix] = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[ix]
+    Seen("{" + CHR$(34) + "k" + CHR$(34) + ": 1, " + CHR$(34) + "m" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}", "P2K7C1R0 map in local_cell_var_index, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT MAP.SIZE(c[ix])
+    Seen("2", "P2K7C1R1 map in local_cell_var_index, variant: mapsize")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[ix])
+    Seen("2", "P2K7C1R2 map in local_cell_var_index, variant: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[ix]{"k"}
+    Seen("1", "P2K7C1R3 map in local_cell_var_index, variant: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(c[ix]{"m"})
+    Seen("X", "P2K7C1R4 map in local_cell_var_index, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeMap(c[ix])
+    Seen("2", "P2K7C1R5 map in local_cell_var_index, variant: func")
+    DIM tv6 AS MAP = c[ix]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("{" + CHR$(34) + "k" + CHR$(34) + ": 1, " + CHR$(34) + "m" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}", "P2K7C1R6 map in local_cell_var_index, variant: typed")
+ENDSUB
+
+SUB P2K8C0()
+    DIM c AS ARRAY = [0, 0]
+    DIM ix AS INTEGER = 1
+    c[ix] = JSON.PARSE(J_MATRIX$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[ix]
+    Seen("[[1, 2, 3], [4, 5, 6]]", "P2K8C0R0 matrix in local_cell_var_index, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[ix] + 1
+    Seen("[[2, 3, 4], [5, 6, 7]]", "P2K8C0R1 matrix in local_cell_var_index, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[ix])
+    Seen("2", "P2K8C0R2 matrix in local_cell_var_index, direct: len")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT SUM(c[ix])
+        Seen("21", "P2K8C0R3 matrix in local_cell_var_index, direct: sum")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[ix][1][0]
+    Seen("4", "P2K8C0R4 matrix in local_cell_var_index, direct: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(c[ix])
+    Seen("2", "P2K8C0R5 matrix in local_cell_var_index, direct: func")
+    DIM tv6 AS ARRAY = c[ix]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("[[1, 2, 3], [4, 5, 6]]", "P2K8C0R6 matrix in local_cell_var_index, direct: typed")
+ENDSUB
+
+SUB P2K8C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_MATRIX$)
+    DIM c AS ARRAY = [0, 0]
+    DIM ix AS INTEGER = 1
+    c[ix] = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[ix]
+    Seen("[[1, 2, 3], [4, 5, 6]]", "P2K8C1R0 matrix in local_cell_var_index, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[ix] + 1
+    Seen("[[2, 3, 4], [5, 6, 7]]", "P2K8C1R1 matrix in local_cell_var_index, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[ix])
+    Seen("2", "P2K8C1R2 matrix in local_cell_var_index, variant: len")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT SUM(c[ix])
+        Seen("21", "P2K8C1R3 matrix in local_cell_var_index, variant: sum")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[ix][1][0]
+    Seen("4", "P2K8C1R4 matrix in local_cell_var_index, variant: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(c[ix])
+    Seen("2", "P2K8C1R5 matrix in local_cell_var_index, variant: func")
+    DIM tv6 AS ARRAY = c[ix]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("[[1, 2, 3], [4, 5, 6]]", "P2K8C1R6 matrix in local_cell_var_index, variant: typed")
+ENDSUB
+
+SUB P2K9C0()
+    DIM c AS ARRAY = [0, 0]
+    DIM ix AS INTEGER = 1
+    c[ix] = JSON.PARSE(J_NESTED$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[ix]
+    Seen("{" + CHR$(34) + "a" + CHR$(34) + ": [1, {" + CHR$(34) + "b" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}]}", "P2K9C0R0 nested in local_cell_var_index, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT MAP.SIZE(c[ix])
+    Seen("1", "P2K9C0R1 nested in local_cell_var_index, direct: mapsize")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[ix]{"a"}[0]
+    Seen("1", "P2K9C0R2 nested in local_cell_var_index, direct: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(c[ix]{"a"}[1]{"b"})
+    Seen("X", "P2K9C0R3 nested in local_cell_var_index, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[ix]{"a"})
+    Seen("2", "P2K9C0R4 nested in local_cell_var_index, direct: len")
+ENDSUB
+
+SUB P2K9C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_NESTED$)
+    DIM c AS ARRAY = [0, 0]
+    DIM ix AS INTEGER = 1
+    c[ix] = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[ix]
+    Seen("{" + CHR$(34) + "a" + CHR$(34) + ": [1, {" + CHR$(34) + "b" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}]}", "P2K9C1R0 nested in local_cell_var_index, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT MAP.SIZE(c[ix])
+    Seen("1", "P2K9C1R1 nested in local_cell_var_index, variant: mapsize")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[ix]{"a"}[0]
+    Seen("1", "P2K9C1R2 nested in local_cell_var_index, variant: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(c[ix]{"a"}[1]{"b"})
+    Seen("X", "P2K9C1R3 nested in local_cell_var_index, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[ix]{"a"})
+    Seen("2", "P2K9C1R4 nested in local_cell_var_index, variant: len")
+ENDSUB
+
+SUB P3K0C0()
+    DIM c AS ARRAY = [0, 0]
+    DIM lap AS INTEGER
+    FOR lap = 1 TO 3
+        c[1] = JSON.PARSE(J_INT$)
+    NEXT lap
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("7", "P3K0C0R0 int in local_cell_in_loop, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] > 1
+    Seen("TRUE", "P3K0C0R1 int in local_cell_in_loop, direct: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + 1
+    Seen("8", "P3K0C0R2 int in local_cell_in_loop, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT STR$(c[1])
+    Seen("7", "P3K0C0R3 int in local_cell_in_loop, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeNum(c[1])
+    Seen("14", "P3K0C0R4 int in local_cell_in_loop, direct: func")
+    DIM tv5 AS DOUBLE = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("7", "P3K0C0R5 int in local_cell_in_loop, direct: typed")
+ENDSUB
+
+SUB P3K0C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_INT$)
+    DIM c AS ARRAY = [0, 0]
+    DIM lap AS INTEGER
+    FOR lap = 1 TO 3
+        c[1] = pv
+    NEXT lap
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("7", "P3K0C1R0 int in local_cell_in_loop, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] > 1
+    Seen("TRUE", "P3K0C1R1 int in local_cell_in_loop, variant: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + 1
+    Seen("8", "P3K0C1R2 int in local_cell_in_loop, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT STR$(c[1])
+    Seen("7", "P3K0C1R3 int in local_cell_in_loop, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeNum(c[1])
+    Seen("14", "P3K0C1R4 int in local_cell_in_loop, variant: func")
+    DIM tv5 AS DOUBLE = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("7", "P3K0C1R5 int in local_cell_in_loop, variant: typed")
+ENDSUB
+
+SUB P3K1C0()
+    DIM c AS ARRAY = [0, 0]
+    DIM lap AS INTEGER
+    FOR lap = 1 TO 3
+        c[1] = JSON.PARSE(J_DBL$)
+    NEXT lap
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("2.5", "P3K1C0R0 dbl in local_cell_in_loop, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] > 1
+    Seen("TRUE", "P3K1C0R1 dbl in local_cell_in_loop, direct: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] * 2
+    Seen("5", "P3K1C0R2 dbl in local_cell_in_loop, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT STR$(c[1])
+    Seen("2.5", "P3K1C0R3 dbl in local_cell_in_loop, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeNum(c[1])
+    Seen("5", "P3K1C0R4 dbl in local_cell_in_loop, direct: func")
+    DIM tv5 AS DOUBLE = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("2.5", "P3K1C0R5 dbl in local_cell_in_loop, direct: typed")
+ENDSUB
+
+SUB P3K1C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_DBL$)
+    DIM c AS ARRAY = [0, 0]
+    DIM lap AS INTEGER
+    FOR lap = 1 TO 3
+        c[1] = pv
+    NEXT lap
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("2.5", "P3K1C1R0 dbl in local_cell_in_loop, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] > 1
+    Seen("TRUE", "P3K1C1R1 dbl in local_cell_in_loop, variant: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] * 2
+    Seen("5", "P3K1C1R2 dbl in local_cell_in_loop, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT STR$(c[1])
+    Seen("2.5", "P3K1C1R3 dbl in local_cell_in_loop, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeNum(c[1])
+    Seen("5", "P3K1C1R4 dbl in local_cell_in_loop, variant: func")
+    DIM tv5 AS DOUBLE = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("2.5", "P3K1C1R5 dbl in local_cell_in_loop, variant: typed")
+ENDSUB
+
+SUB P3K2C0()
+    DIM c AS ARRAY = [0, 0]
+    DIM lap AS INTEGER
+    FOR lap = 1 TO 3
+        c[1] = JSON.PARSE(J_TEXT$)
+    NEXT lap
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("ab", "P3K2C0R0 text in local_cell_in_loop, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] = "ab"
+    Seen("TRUE", "P3K2C0R1 text in local_cell_in_loop, direct: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + "!"
+    Seen("ab!", "P3K2C0R2 text in local_cell_in_loop, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(c[1])
+    Seen("AB", "P3K2C0R3 text in local_cell_in_loop, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P3K2C0R4 text in local_cell_in_loop, direct: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeText$(c[1])
+    Seen("<ab>", "P3K2C0R5 text in local_cell_in_loop, direct: func")
+    DIM tv6 AS STRING = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("ab", "P3K2C0R6 text in local_cell_in_loop, direct: typed")
+ENDSUB
+
+SUB P3K2C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_TEXT$)
+    DIM c AS ARRAY = [0, 0]
+    DIM lap AS INTEGER
+    FOR lap = 1 TO 3
+        c[1] = pv
+    NEXT lap
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("ab", "P3K2C1R0 text in local_cell_in_loop, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] = "ab"
+    Seen("TRUE", "P3K2C1R1 text in local_cell_in_loop, variant: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + "!"
+    Seen("ab!", "P3K2C1R2 text in local_cell_in_loop, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(c[1])
+    Seen("AB", "P3K2C1R3 text in local_cell_in_loop, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P3K2C1R4 text in local_cell_in_loop, variant: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeText$(c[1])
+    Seen("<ab>", "P3K2C1R5 text in local_cell_in_loop, variant: func")
+    DIM tv6 AS STRING = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("ab", "P3K2C1R6 text in local_cell_in_loop, variant: typed")
+ENDSUB
+
+SUB P3K3C0()
+    DIM c AS ARRAY = [0, 0]
+    DIM lap AS INTEGER
+    FOR lap = 1 TO 3
+        c[1] = JSON.PARSE(J_BOOL$)
+    NEXT lap
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("TRUE", "P3K3C0R0 bool in local_cell_in_loop, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] = TRUE
+    Seen("TRUE", "P3K3C0R1 bool in local_cell_in_loop, direct: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT NOT c[1]
+    Seen("FALSE", "P3K3C0R2 bool in local_cell_in_loop, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT IIF(c[1], "yes", "no")
+    Seen("yes", "P3K3C0R3 bool in local_cell_in_loop, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeFlag$(c[1])
+    Seen("on", "P3K3C0R4 bool in local_cell_in_loop, direct: func")
+    DIM tv5 AS BOOLEAN = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("TRUE", "P3K3C0R5 bool in local_cell_in_loop, direct: typed")
+ENDSUB
+
+SUB P3K3C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_BOOL$)
+    DIM c AS ARRAY = [0, 0]
+    DIM lap AS INTEGER
+    FOR lap = 1 TO 3
+        c[1] = pv
+    NEXT lap
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("TRUE", "P3K3C1R0 bool in local_cell_in_loop, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] = TRUE
+    Seen("TRUE", "P3K3C1R1 bool in local_cell_in_loop, variant: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT NOT c[1]
+    Seen("FALSE", "P3K3C1R2 bool in local_cell_in_loop, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT IIF(c[1], "yes", "no")
+    Seen("yes", "P3K3C1R3 bool in local_cell_in_loop, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeFlag$(c[1])
+    Seen("on", "P3K3C1R4 bool in local_cell_in_loop, variant: func")
+    DIM tv5 AS BOOLEAN = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("TRUE", "P3K3C1R5 bool in local_cell_in_loop, variant: typed")
+ENDSUB
+
+SUB P3K4C0()
+    DIM c AS ARRAY = [0, 0]
+    DIM lap AS INTEGER
+    FOR lap = 1 TO 3
+        c[1] = JSON.PARSE(J_NONE$)
+    NEXT lap
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("NONE", "P3K4C0R0 none in local_cell_in_loop, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TYPEOF(c[1])
+    Seen("NONE", "P3K4C0R1 none in local_cell_in_loop, direct: textfn")
+ENDSUB
+
+SUB P3K4C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_NONE$)
+    DIM c AS ARRAY = [0, 0]
+    DIM lap AS INTEGER
+    FOR lap = 1 TO 3
+        c[1] = pv
+    NEXT lap
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("NONE", "P3K4C1R0 none in local_cell_in_loop, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TYPEOF(c[1])
+    Seen("NONE", "P3K4C1R1 none in local_cell_in_loop, variant: textfn")
+ENDSUB
+
+SUB P3K5C0()
+    DIM c AS ARRAY = [0, 0]
+    DIM lap AS INTEGER
+    FOR lap = 1 TO 3
+        c[1] = JSON.PARSE(J_NUMARR$)
+    NEXT lap
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("[1, 2, 3]", "P3K5C0R0 numarr in local_cell_in_loop, direct: print")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT c[1] > 1
+        Seen("[FALSE, TRUE, TRUE]", "P3K5C0R1 numarr in local_cell_in_loop, direct: compare")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + 1
+    Seen("[2, 3, 4]", "P3K5C0R2 numarr in local_cell_in_loop, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("3", "P3K5C0R3 numarr in local_cell_in_loop, direct: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT SUM(c[1])
+    Seen("6", "P3K5C0R4 numarr in local_cell_in_loop, direct: sum")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1][0]
+    Seen("1", "P3K5C0R5 numarr in local_cell_in_loop, direct: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(c[1])
+    Seen("3", "P3K5C0R6 numarr in local_cell_in_loop, direct: func")
+    DIM tv7 AS ARRAY = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv7
+    Seen("[1, 2, 3]", "P3K5C0R7 numarr in local_cell_in_loop, direct: typed")
+ENDSUB
+
+SUB P3K5C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_NUMARR$)
+    DIM c AS ARRAY = [0, 0]
+    DIM lap AS INTEGER
+    FOR lap = 1 TO 3
+        c[1] = pv
+    NEXT lap
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("[1, 2, 3]", "P3K5C1R0 numarr in local_cell_in_loop, variant: print")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT c[1] > 1
+        Seen("[FALSE, TRUE, TRUE]", "P3K5C1R1 numarr in local_cell_in_loop, variant: compare")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + 1
+    Seen("[2, 3, 4]", "P3K5C1R2 numarr in local_cell_in_loop, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("3", "P3K5C1R3 numarr in local_cell_in_loop, variant: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT SUM(c[1])
+    Seen("6", "P3K5C1R4 numarr in local_cell_in_loop, variant: sum")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1][0]
+    Seen("1", "P3K5C1R5 numarr in local_cell_in_loop, variant: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(c[1])
+    Seen("3", "P3K5C1R6 numarr in local_cell_in_loop, variant: func")
+    DIM tv7 AS ARRAY = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv7
+    Seen("[1, 2, 3]", "P3K5C1R7 numarr in local_cell_in_loop, variant: typed")
+ENDSUB
+
+SUB P3K6C0()
+    DIM c AS ARRAY = [0, 0]
+    DIM lap AS INTEGER
+    FOR lap = 1 TO 3
+        c[1] = JSON.PARSE(J_TEXTARR$)
+    NEXT lap
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("[p, q]", "P3K6C0R0 textarr in local_cell_in_loop, direct: print")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT c[1] + "!"
+        Seen("[p!, q!]", "P3K6C0R1 textarr in local_cell_in_loop, direct: arith")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P3K6C0R2 textarr in local_cell_in_loop, direct: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT JOIN(c[1], "-")
+    Seen("p-q", "P3K6C0R3 textarr in local_cell_in_loop, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1][1]
+    Seen("q", "P3K6C0R4 textarr in local_cell_in_loop, direct: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(c[1])
+    Seen("2", "P3K6C0R5 textarr in local_cell_in_loop, direct: func")
+    DIM tv6 AS ARRAY = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("[p, q]", "P3K6C0R6 textarr in local_cell_in_loop, direct: typed")
+ENDSUB
+
+SUB P3K6C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_TEXTARR$)
+    DIM c AS ARRAY = [0, 0]
+    DIM lap AS INTEGER
+    FOR lap = 1 TO 3
+        c[1] = pv
+    NEXT lap
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("[p, q]", "P3K6C1R0 textarr in local_cell_in_loop, variant: print")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT c[1] + "!"
+        Seen("[p!, q!]", "P3K6C1R1 textarr in local_cell_in_loop, variant: arith")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P3K6C1R2 textarr in local_cell_in_loop, variant: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT JOIN(c[1], "-")
+    Seen("p-q", "P3K6C1R3 textarr in local_cell_in_loop, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1][1]
+    Seen("q", "P3K6C1R4 textarr in local_cell_in_loop, variant: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(c[1])
+    Seen("2", "P3K6C1R5 textarr in local_cell_in_loop, variant: func")
+    DIM tv6 AS ARRAY = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("[p, q]", "P3K6C1R6 textarr in local_cell_in_loop, variant: typed")
+ENDSUB
+
+SUB P3K7C0()
+    DIM c AS ARRAY = [0, 0]
+    DIM lap AS INTEGER
+    FOR lap = 1 TO 3
+        c[1] = JSON.PARSE(J_MAP$)
+    NEXT lap
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("{" + CHR$(34) + "k" + CHR$(34) + ": 1, " + CHR$(34) + "m" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}", "P3K7C0R0 map in local_cell_in_loop, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT MAP.SIZE(c[1])
+    Seen("2", "P3K7C0R1 map in local_cell_in_loop, direct: mapsize")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P3K7C0R2 map in local_cell_in_loop, direct: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]{"k"}
+    Seen("1", "P3K7C0R3 map in local_cell_in_loop, direct: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(c[1]{"m"})
+    Seen("X", "P3K7C0R4 map in local_cell_in_loop, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeMap(c[1])
+    Seen("2", "P3K7C0R5 map in local_cell_in_loop, direct: func")
+    DIM tv6 AS MAP = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("{" + CHR$(34) + "k" + CHR$(34) + ": 1, " + CHR$(34) + "m" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}", "P3K7C0R6 map in local_cell_in_loop, direct: typed")
+ENDSUB
+
+SUB P3K7C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_MAP$)
+    DIM c AS ARRAY = [0, 0]
+    DIM lap AS INTEGER
+    FOR lap = 1 TO 3
+        c[1] = pv
+    NEXT lap
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("{" + CHR$(34) + "k" + CHR$(34) + ": 1, " + CHR$(34) + "m" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}", "P3K7C1R0 map in local_cell_in_loop, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT MAP.SIZE(c[1])
+    Seen("2", "P3K7C1R1 map in local_cell_in_loop, variant: mapsize")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P3K7C1R2 map in local_cell_in_loop, variant: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]{"k"}
+    Seen("1", "P3K7C1R3 map in local_cell_in_loop, variant: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(c[1]{"m"})
+    Seen("X", "P3K7C1R4 map in local_cell_in_loop, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeMap(c[1])
+    Seen("2", "P3K7C1R5 map in local_cell_in_loop, variant: func")
+    DIM tv6 AS MAP = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("{" + CHR$(34) + "k" + CHR$(34) + ": 1, " + CHR$(34) + "m" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}", "P3K7C1R6 map in local_cell_in_loop, variant: typed")
+ENDSUB
+
+SUB P3K8C0()
+    DIM c AS ARRAY = [0, 0]
+    DIM lap AS INTEGER
+    FOR lap = 1 TO 3
+        c[1] = JSON.PARSE(J_MATRIX$)
+    NEXT lap
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("[[1, 2, 3], [4, 5, 6]]", "P3K8C0R0 matrix in local_cell_in_loop, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + 1
+    Seen("[[2, 3, 4], [5, 6, 7]]", "P3K8C0R1 matrix in local_cell_in_loop, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P3K8C0R2 matrix in local_cell_in_loop, direct: len")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT SUM(c[1])
+        Seen("21", "P3K8C0R3 matrix in local_cell_in_loop, direct: sum")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1][1][0]
+    Seen("4", "P3K8C0R4 matrix in local_cell_in_loop, direct: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(c[1])
+    Seen("2", "P3K8C0R5 matrix in local_cell_in_loop, direct: func")
+    DIM tv6 AS ARRAY = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("[[1, 2, 3], [4, 5, 6]]", "P3K8C0R6 matrix in local_cell_in_loop, direct: typed")
+ENDSUB
+
+SUB P3K8C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_MATRIX$)
+    DIM c AS ARRAY = [0, 0]
+    DIM lap AS INTEGER
+    FOR lap = 1 TO 3
+        c[1] = pv
+    NEXT lap
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("[[1, 2, 3], [4, 5, 6]]", "P3K8C1R0 matrix in local_cell_in_loop, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + 1
+    Seen("[[2, 3, 4], [5, 6, 7]]", "P3K8C1R1 matrix in local_cell_in_loop, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P3K8C1R2 matrix in local_cell_in_loop, variant: len")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT SUM(c[1])
+        Seen("21", "P3K8C1R3 matrix in local_cell_in_loop, variant: sum")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1][1][0]
+    Seen("4", "P3K8C1R4 matrix in local_cell_in_loop, variant: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(c[1])
+    Seen("2", "P3K8C1R5 matrix in local_cell_in_loop, variant: func")
+    DIM tv6 AS ARRAY = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("[[1, 2, 3], [4, 5, 6]]", "P3K8C1R6 matrix in local_cell_in_loop, variant: typed")
+ENDSUB
+
+SUB P3K9C0()
+    DIM c AS ARRAY = [0, 0]
+    DIM lap AS INTEGER
+    FOR lap = 1 TO 3
+        c[1] = JSON.PARSE(J_NESTED$)
+    NEXT lap
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("{" + CHR$(34) + "a" + CHR$(34) + ": [1, {" + CHR$(34) + "b" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}]}", "P3K9C0R0 nested in local_cell_in_loop, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT MAP.SIZE(c[1])
+    Seen("1", "P3K9C0R1 nested in local_cell_in_loop, direct: mapsize")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]{"a"}[0]
+    Seen("1", "P3K9C0R2 nested in local_cell_in_loop, direct: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(c[1]{"a"}[1]{"b"})
+    Seen("X", "P3K9C0R3 nested in local_cell_in_loop, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1]{"a"})
+    Seen("2", "P3K9C0R4 nested in local_cell_in_loop, direct: len")
+ENDSUB
+
+SUB P3K9C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_NESTED$)
+    DIM c AS ARRAY = [0, 0]
+    DIM lap AS INTEGER
+    FOR lap = 1 TO 3
+        c[1] = pv
+    NEXT lap
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("{" + CHR$(34) + "a" + CHR$(34) + ": [1, {" + CHR$(34) + "b" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}]}", "P3K9C1R0 nested in local_cell_in_loop, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT MAP.SIZE(c[1])
+    Seen("1", "P3K9C1R1 nested in local_cell_in_loop, variant: mapsize")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]{"a"}[0]
+    Seen("1", "P3K9C1R2 nested in local_cell_in_loop, variant: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(c[1]{"a"}[1]{"b"})
+    Seen("X", "P3K9C1R3 nested in local_cell_in_loop, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1]{"a"})
+    Seen("2", "P3K9C1R4 nested in local_cell_in_loop, variant: len")
+ENDSUB
+
+SUB P4K0C0()
+    DIM c AS DYNAMIC = [0, 0]
+    c[1] = JSON.PARSE(J_INT$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("7", "P4K0C0R0 int in dynamic_cell, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] > 1
+    Seen("TRUE", "P4K0C0R1 int in dynamic_cell, direct: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + 1
+    Seen("8", "P4K0C0R2 int in dynamic_cell, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT STR$(c[1])
+    Seen("7", "P4K0C0R3 int in dynamic_cell, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeNum(c[1])
+    Seen("14", "P4K0C0R4 int in dynamic_cell, direct: func")
+    DIM tv5 AS DOUBLE = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("7", "P4K0C0R5 int in dynamic_cell, direct: typed")
+ENDSUB
+
+SUB P4K0C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_INT$)
+    DIM c AS DYNAMIC = [0, 0]
+    c[1] = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("7", "P4K0C1R0 int in dynamic_cell, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] > 1
+    Seen("TRUE", "P4K0C1R1 int in dynamic_cell, variant: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + 1
+    Seen("8", "P4K0C1R2 int in dynamic_cell, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT STR$(c[1])
+    Seen("7", "P4K0C1R3 int in dynamic_cell, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeNum(c[1])
+    Seen("14", "P4K0C1R4 int in dynamic_cell, variant: func")
+    DIM tv5 AS DOUBLE = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("7", "P4K0C1R5 int in dynamic_cell, variant: typed")
+ENDSUB
+
+SUB P4K1C0()
+    DIM c AS DYNAMIC = [0, 0]
+    c[1] = JSON.PARSE(J_DBL$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("2.5", "P4K1C0R0 dbl in dynamic_cell, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] > 1
+    Seen("TRUE", "P4K1C0R1 dbl in dynamic_cell, direct: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] * 2
+    Seen("5", "P4K1C0R2 dbl in dynamic_cell, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT STR$(c[1])
+    Seen("2.5", "P4K1C0R3 dbl in dynamic_cell, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeNum(c[1])
+    Seen("5", "P4K1C0R4 dbl in dynamic_cell, direct: func")
+    DIM tv5 AS DOUBLE = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("2.5", "P4K1C0R5 dbl in dynamic_cell, direct: typed")
+ENDSUB
+
+SUB P4K1C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_DBL$)
+    DIM c AS DYNAMIC = [0, 0]
+    c[1] = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("2.5", "P4K1C1R0 dbl in dynamic_cell, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] > 1
+    Seen("TRUE", "P4K1C1R1 dbl in dynamic_cell, variant: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] * 2
+    Seen("5", "P4K1C1R2 dbl in dynamic_cell, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT STR$(c[1])
+    Seen("2.5", "P4K1C1R3 dbl in dynamic_cell, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeNum(c[1])
+    Seen("5", "P4K1C1R4 dbl in dynamic_cell, variant: func")
+    DIM tv5 AS DOUBLE = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("2.5", "P4K1C1R5 dbl in dynamic_cell, variant: typed")
+ENDSUB
+
+SUB P4K2C0()
+    DIM c AS DYNAMIC = [0, 0]
+    c[1] = JSON.PARSE(J_TEXT$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("ab", "P4K2C0R0 text in dynamic_cell, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] = "ab"
+    Seen("TRUE", "P4K2C0R1 text in dynamic_cell, direct: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + "!"
+    Seen("ab!", "P4K2C0R2 text in dynamic_cell, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(c[1])
+    Seen("AB", "P4K2C0R3 text in dynamic_cell, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P4K2C0R4 text in dynamic_cell, direct: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeText$(c[1])
+    Seen("<ab>", "P4K2C0R5 text in dynamic_cell, direct: func")
+    DIM tv6 AS STRING = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("ab", "P4K2C0R6 text in dynamic_cell, direct: typed")
+ENDSUB
+
+SUB P4K2C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_TEXT$)
+    DIM c AS DYNAMIC = [0, 0]
+    c[1] = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("ab", "P4K2C1R0 text in dynamic_cell, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] = "ab"
+    Seen("TRUE", "P4K2C1R1 text in dynamic_cell, variant: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + "!"
+    Seen("ab!", "P4K2C1R2 text in dynamic_cell, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(c[1])
+    Seen("AB", "P4K2C1R3 text in dynamic_cell, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P4K2C1R4 text in dynamic_cell, variant: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeText$(c[1])
+    Seen("<ab>", "P4K2C1R5 text in dynamic_cell, variant: func")
+    DIM tv6 AS STRING = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("ab", "P4K2C1R6 text in dynamic_cell, variant: typed")
+ENDSUB
+
+SUB P4K3C0()
+    DIM c AS DYNAMIC = [0, 0]
+    c[1] = JSON.PARSE(J_BOOL$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("TRUE", "P4K3C0R0 bool in dynamic_cell, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] = TRUE
+    Seen("TRUE", "P4K3C0R1 bool in dynamic_cell, direct: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT NOT c[1]
+    Seen("FALSE", "P4K3C0R2 bool in dynamic_cell, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT IIF(c[1], "yes", "no")
+    Seen("yes", "P4K3C0R3 bool in dynamic_cell, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeFlag$(c[1])
+    Seen("on", "P4K3C0R4 bool in dynamic_cell, direct: func")
+    DIM tv5 AS BOOLEAN = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("TRUE", "P4K3C0R5 bool in dynamic_cell, direct: typed")
+ENDSUB
+
+SUB P4K3C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_BOOL$)
+    DIM c AS DYNAMIC = [0, 0]
+    c[1] = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("TRUE", "P4K3C1R0 bool in dynamic_cell, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] = TRUE
+    Seen("TRUE", "P4K3C1R1 bool in dynamic_cell, variant: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT NOT c[1]
+    Seen("FALSE", "P4K3C1R2 bool in dynamic_cell, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT IIF(c[1], "yes", "no")
+    Seen("yes", "P4K3C1R3 bool in dynamic_cell, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeFlag$(c[1])
+    Seen("on", "P4K3C1R4 bool in dynamic_cell, variant: func")
+    DIM tv5 AS BOOLEAN = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("TRUE", "P4K3C1R5 bool in dynamic_cell, variant: typed")
+ENDSUB
+
+SUB P4K4C0()
+    DIM c AS DYNAMIC = [0, 0]
+    c[1] = JSON.PARSE(J_NONE$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("NONE", "P4K4C0R0 none in dynamic_cell, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TYPEOF(c[1])
+    Seen("NONE", "P4K4C0R1 none in dynamic_cell, direct: textfn")
+ENDSUB
+
+SUB P4K4C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_NONE$)
+    DIM c AS DYNAMIC = [0, 0]
+    c[1] = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("NONE", "P4K4C1R0 none in dynamic_cell, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TYPEOF(c[1])
+    Seen("NONE", "P4K4C1R1 none in dynamic_cell, variant: textfn")
+ENDSUB
+
+SUB P4K5C0()
+    DIM c AS DYNAMIC = [0, 0]
+    c[1] = JSON.PARSE(J_NUMARR$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("[1, 2, 3]", "P4K5C0R0 numarr in dynamic_cell, direct: print")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT c[1] > 1
+        Seen("[FALSE, TRUE, TRUE]", "P4K5C0R1 numarr in dynamic_cell, direct: compare")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + 1
+    Seen("[2, 3, 4]", "P4K5C0R2 numarr in dynamic_cell, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("3", "P4K5C0R3 numarr in dynamic_cell, direct: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT SUM(c[1])
+    Seen("6", "P4K5C0R4 numarr in dynamic_cell, direct: sum")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1][0]
+    Seen("1", "P4K5C0R5 numarr in dynamic_cell, direct: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(c[1])
+    Seen("3", "P4K5C0R6 numarr in dynamic_cell, direct: func")
+    DIM tv7 AS ARRAY = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv7
+    Seen("[1, 2, 3]", "P4K5C0R7 numarr in dynamic_cell, direct: typed")
+ENDSUB
+
+SUB P4K5C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_NUMARR$)
+    DIM c AS DYNAMIC = [0, 0]
+    c[1] = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("[1, 2, 3]", "P4K5C1R0 numarr in dynamic_cell, variant: print")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT c[1] > 1
+        Seen("[FALSE, TRUE, TRUE]", "P4K5C1R1 numarr in dynamic_cell, variant: compare")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + 1
+    Seen("[2, 3, 4]", "P4K5C1R2 numarr in dynamic_cell, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("3", "P4K5C1R3 numarr in dynamic_cell, variant: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT SUM(c[1])
+    Seen("6", "P4K5C1R4 numarr in dynamic_cell, variant: sum")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1][0]
+    Seen("1", "P4K5C1R5 numarr in dynamic_cell, variant: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(c[1])
+    Seen("3", "P4K5C1R6 numarr in dynamic_cell, variant: func")
+    DIM tv7 AS ARRAY = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv7
+    Seen("[1, 2, 3]", "P4K5C1R7 numarr in dynamic_cell, variant: typed")
+ENDSUB
+
+SUB P4K6C0()
+    DIM c AS DYNAMIC = [0, 0]
+    c[1] = JSON.PARSE(J_TEXTARR$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("[p, q]", "P4K6C0R0 textarr in dynamic_cell, direct: print")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT c[1] + "!"
+        Seen("[p!, q!]", "P4K6C0R1 textarr in dynamic_cell, direct: arith")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P4K6C0R2 textarr in dynamic_cell, direct: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT JOIN(c[1], "-")
+    Seen("p-q", "P4K6C0R3 textarr in dynamic_cell, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1][1]
+    Seen("q", "P4K6C0R4 textarr in dynamic_cell, direct: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(c[1])
+    Seen("2", "P4K6C0R5 textarr in dynamic_cell, direct: func")
+    DIM tv6 AS ARRAY = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("[p, q]", "P4K6C0R6 textarr in dynamic_cell, direct: typed")
+ENDSUB
+
+SUB P4K6C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_TEXTARR$)
+    DIM c AS DYNAMIC = [0, 0]
+    c[1] = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("[p, q]", "P4K6C1R0 textarr in dynamic_cell, variant: print")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT c[1] + "!"
+        Seen("[p!, q!]", "P4K6C1R1 textarr in dynamic_cell, variant: arith")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P4K6C1R2 textarr in dynamic_cell, variant: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT JOIN(c[1], "-")
+    Seen("p-q", "P4K6C1R3 textarr in dynamic_cell, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1][1]
+    Seen("q", "P4K6C1R4 textarr in dynamic_cell, variant: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(c[1])
+    Seen("2", "P4K6C1R5 textarr in dynamic_cell, variant: func")
+    DIM tv6 AS ARRAY = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("[p, q]", "P4K6C1R6 textarr in dynamic_cell, variant: typed")
+ENDSUB
+
+SUB P4K7C0()
+    DIM c AS DYNAMIC = [0, 0]
+    c[1] = JSON.PARSE(J_MAP$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("{" + CHR$(34) + "k" + CHR$(34) + ": 1, " + CHR$(34) + "m" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}", "P4K7C0R0 map in dynamic_cell, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT MAP.SIZE(c[1])
+    Seen("2", "P4K7C0R1 map in dynamic_cell, direct: mapsize")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P4K7C0R2 map in dynamic_cell, direct: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]{"k"}
+    Seen("1", "P4K7C0R3 map in dynamic_cell, direct: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(c[1]{"m"})
+    Seen("X", "P4K7C0R4 map in dynamic_cell, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeMap(c[1])
+    Seen("2", "P4K7C0R5 map in dynamic_cell, direct: func")
+    DIM tv6 AS MAP = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("{" + CHR$(34) + "k" + CHR$(34) + ": 1, " + CHR$(34) + "m" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}", "P4K7C0R6 map in dynamic_cell, direct: typed")
+ENDSUB
+
+SUB P4K7C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_MAP$)
+    DIM c AS DYNAMIC = [0, 0]
+    c[1] = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("{" + CHR$(34) + "k" + CHR$(34) + ": 1, " + CHR$(34) + "m" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}", "P4K7C1R0 map in dynamic_cell, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT MAP.SIZE(c[1])
+    Seen("2", "P4K7C1R1 map in dynamic_cell, variant: mapsize")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P4K7C1R2 map in dynamic_cell, variant: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]{"k"}
+    Seen("1", "P4K7C1R3 map in dynamic_cell, variant: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(c[1]{"m"})
+    Seen("X", "P4K7C1R4 map in dynamic_cell, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeMap(c[1])
+    Seen("2", "P4K7C1R5 map in dynamic_cell, variant: func")
+    DIM tv6 AS MAP = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("{" + CHR$(34) + "k" + CHR$(34) + ": 1, " + CHR$(34) + "m" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}", "P4K7C1R6 map in dynamic_cell, variant: typed")
+ENDSUB
+
+SUB P4K8C0()
+    DIM c AS DYNAMIC = [0, 0]
+    c[1] = JSON.PARSE(J_MATRIX$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("[[1, 2, 3], [4, 5, 6]]", "P4K8C0R0 matrix in dynamic_cell, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + 1
+    Seen("[[2, 3, 4], [5, 6, 7]]", "P4K8C0R1 matrix in dynamic_cell, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P4K8C0R2 matrix in dynamic_cell, direct: len")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT SUM(c[1])
+        Seen("21", "P4K8C0R3 matrix in dynamic_cell, direct: sum")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1][1][0]
+    Seen("4", "P4K8C0R4 matrix in dynamic_cell, direct: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(c[1])
+    Seen("2", "P4K8C0R5 matrix in dynamic_cell, direct: func")
+    DIM tv6 AS ARRAY = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("[[1, 2, 3], [4, 5, 6]]", "P4K8C0R6 matrix in dynamic_cell, direct: typed")
+ENDSUB
+
+SUB P4K8C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_MATRIX$)
+    DIM c AS DYNAMIC = [0, 0]
+    c[1] = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("[[1, 2, 3], [4, 5, 6]]", "P4K8C1R0 matrix in dynamic_cell, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + 1
+    Seen("[[2, 3, 4], [5, 6, 7]]", "P4K8C1R1 matrix in dynamic_cell, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P4K8C1R2 matrix in dynamic_cell, variant: len")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT SUM(c[1])
+        Seen("21", "P4K8C1R3 matrix in dynamic_cell, variant: sum")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1][1][0]
+    Seen("4", "P4K8C1R4 matrix in dynamic_cell, variant: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(c[1])
+    Seen("2", "P4K8C1R5 matrix in dynamic_cell, variant: func")
+    DIM tv6 AS ARRAY = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("[[1, 2, 3], [4, 5, 6]]", "P4K8C1R6 matrix in dynamic_cell, variant: typed")
+ENDSUB
+
+SUB P4K9C0()
+    DIM c AS DYNAMIC = [0, 0]
+    c[1] = JSON.PARSE(J_NESTED$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("{" + CHR$(34) + "a" + CHR$(34) + ": [1, {" + CHR$(34) + "b" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}]}", "P4K9C0R0 nested in dynamic_cell, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT MAP.SIZE(c[1])
+    Seen("1", "P4K9C0R1 nested in dynamic_cell, direct: mapsize")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]{"a"}[0]
+    Seen("1", "P4K9C0R2 nested in dynamic_cell, direct: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(c[1]{"a"}[1]{"b"})
+    Seen("X", "P4K9C0R3 nested in dynamic_cell, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1]{"a"})
+    Seen("2", "P4K9C0R4 nested in dynamic_cell, direct: len")
+ENDSUB
+
+SUB P4K9C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_NESTED$)
+    DIM c AS DYNAMIC = [0, 0]
+    c[1] = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("{" + CHR$(34) + "a" + CHR$(34) + ": [1, {" + CHR$(34) + "b" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}]}", "P4K9C1R0 nested in dynamic_cell, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT MAP.SIZE(c[1])
+    Seen("1", "P4K9C1R1 nested in dynamic_cell, variant: mapsize")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]{"a"}[0]
+    Seen("1", "P4K9C1R2 nested in dynamic_cell, variant: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(c[1]{"a"}[1]{"b"})
+    Seen("X", "P4K9C1R3 nested in dynamic_cell, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1]{"a"})
+    Seen("2", "P4K9C1R4 nested in dynamic_cell, variant: len")
+ENDSUB
+
+SUB P5K0C0(c AS ARRAY)
+    c[1] = JSON.PARSE(J_INT$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("7", "P5K0C0R0 int in param_cell, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] > 1
+    Seen("TRUE", "P5K0C0R1 int in param_cell, direct: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + 1
+    Seen("8", "P5K0C0R2 int in param_cell, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT STR$(c[1])
+    Seen("7", "P5K0C0R3 int in param_cell, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeNum(c[1])
+    Seen("14", "P5K0C0R4 int in param_cell, direct: func")
+    DIM tv5 AS DOUBLE = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("7", "P5K0C0R5 int in param_cell, direct: typed")
+ENDSUB
+
+SUB P5K0C1(c AS ARRAY)
+    DIM pv AS VARIANT = JSON.PARSE(J_INT$)
+    c[1] = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("7", "P5K0C1R0 int in param_cell, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] > 1
+    Seen("TRUE", "P5K0C1R1 int in param_cell, variant: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + 1
+    Seen("8", "P5K0C1R2 int in param_cell, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT STR$(c[1])
+    Seen("7", "P5K0C1R3 int in param_cell, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeNum(c[1])
+    Seen("14", "P5K0C1R4 int in param_cell, variant: func")
+    DIM tv5 AS DOUBLE = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("7", "P5K0C1R5 int in param_cell, variant: typed")
+ENDSUB
+
+SUB P5K1C0(c AS ARRAY)
+    c[1] = JSON.PARSE(J_DBL$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("2.5", "P5K1C0R0 dbl in param_cell, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] > 1
+    Seen("TRUE", "P5K1C0R1 dbl in param_cell, direct: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] * 2
+    Seen("5", "P5K1C0R2 dbl in param_cell, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT STR$(c[1])
+    Seen("2.5", "P5K1C0R3 dbl in param_cell, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeNum(c[1])
+    Seen("5", "P5K1C0R4 dbl in param_cell, direct: func")
+    DIM tv5 AS DOUBLE = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("2.5", "P5K1C0R5 dbl in param_cell, direct: typed")
+ENDSUB
+
+SUB P5K1C1(c AS ARRAY)
+    DIM pv AS VARIANT = JSON.PARSE(J_DBL$)
+    c[1] = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("2.5", "P5K1C1R0 dbl in param_cell, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] > 1
+    Seen("TRUE", "P5K1C1R1 dbl in param_cell, variant: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] * 2
+    Seen("5", "P5K1C1R2 dbl in param_cell, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT STR$(c[1])
+    Seen("2.5", "P5K1C1R3 dbl in param_cell, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeNum(c[1])
+    Seen("5", "P5K1C1R4 dbl in param_cell, variant: func")
+    DIM tv5 AS DOUBLE = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("2.5", "P5K1C1R5 dbl in param_cell, variant: typed")
+ENDSUB
+
+SUB P5K2C0(c AS ARRAY)
+    c[1] = JSON.PARSE(J_TEXT$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("ab", "P5K2C0R0 text in param_cell, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] = "ab"
+    Seen("TRUE", "P5K2C0R1 text in param_cell, direct: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + "!"
+    Seen("ab!", "P5K2C0R2 text in param_cell, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(c[1])
+    Seen("AB", "P5K2C0R3 text in param_cell, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P5K2C0R4 text in param_cell, direct: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeText$(c[1])
+    Seen("<ab>", "P5K2C0R5 text in param_cell, direct: func")
+    DIM tv6 AS STRING = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("ab", "P5K2C0R6 text in param_cell, direct: typed")
+ENDSUB
+
+SUB P5K2C1(c AS ARRAY)
+    DIM pv AS VARIANT = JSON.PARSE(J_TEXT$)
+    c[1] = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("ab", "P5K2C1R0 text in param_cell, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] = "ab"
+    Seen("TRUE", "P5K2C1R1 text in param_cell, variant: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + "!"
+    Seen("ab!", "P5K2C1R2 text in param_cell, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(c[1])
+    Seen("AB", "P5K2C1R3 text in param_cell, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P5K2C1R4 text in param_cell, variant: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeText$(c[1])
+    Seen("<ab>", "P5K2C1R5 text in param_cell, variant: func")
+    DIM tv6 AS STRING = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("ab", "P5K2C1R6 text in param_cell, variant: typed")
+ENDSUB
+
+SUB P5K3C0(c AS ARRAY)
+    c[1] = JSON.PARSE(J_BOOL$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("TRUE", "P5K3C0R0 bool in param_cell, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] = TRUE
+    Seen("TRUE", "P5K3C0R1 bool in param_cell, direct: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT NOT c[1]
+    Seen("FALSE", "P5K3C0R2 bool in param_cell, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT IIF(c[1], "yes", "no")
+    Seen("yes", "P5K3C0R3 bool in param_cell, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeFlag$(c[1])
+    Seen("on", "P5K3C0R4 bool in param_cell, direct: func")
+    DIM tv5 AS BOOLEAN = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("TRUE", "P5K3C0R5 bool in param_cell, direct: typed")
+ENDSUB
+
+SUB P5K3C1(c AS ARRAY)
+    DIM pv AS VARIANT = JSON.PARSE(J_BOOL$)
+    c[1] = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("TRUE", "P5K3C1R0 bool in param_cell, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] = TRUE
+    Seen("TRUE", "P5K3C1R1 bool in param_cell, variant: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT NOT c[1]
+    Seen("FALSE", "P5K3C1R2 bool in param_cell, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT IIF(c[1], "yes", "no")
+    Seen("yes", "P5K3C1R3 bool in param_cell, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeFlag$(c[1])
+    Seen("on", "P5K3C1R4 bool in param_cell, variant: func")
+    DIM tv5 AS BOOLEAN = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("TRUE", "P5K3C1R5 bool in param_cell, variant: typed")
+ENDSUB
+
+SUB P5K4C0(c AS ARRAY)
+    c[1] = JSON.PARSE(J_NONE$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("NONE", "P5K4C0R0 none in param_cell, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TYPEOF(c[1])
+    Seen("NONE", "P5K4C0R1 none in param_cell, direct: textfn")
+ENDSUB
+
+SUB P5K4C1(c AS ARRAY)
+    DIM pv AS VARIANT = JSON.PARSE(J_NONE$)
+    c[1] = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("NONE", "P5K4C1R0 none in param_cell, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TYPEOF(c[1])
+    Seen("NONE", "P5K4C1R1 none in param_cell, variant: textfn")
+ENDSUB
+
+SUB P5K5C0(c AS ARRAY)
+    c[1] = JSON.PARSE(J_NUMARR$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("[1, 2, 3]", "P5K5C0R0 numarr in param_cell, direct: print")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT c[1] > 1
+        Seen("[FALSE, TRUE, TRUE]", "P5K5C0R1 numarr in param_cell, direct: compare")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + 1
+    Seen("[2, 3, 4]", "P5K5C0R2 numarr in param_cell, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("3", "P5K5C0R3 numarr in param_cell, direct: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT SUM(c[1])
+    Seen("6", "P5K5C0R4 numarr in param_cell, direct: sum")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1][0]
+    Seen("1", "P5K5C0R5 numarr in param_cell, direct: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(c[1])
+    Seen("3", "P5K5C0R6 numarr in param_cell, direct: func")
+    DIM tv7 AS ARRAY = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv7
+    Seen("[1, 2, 3]", "P5K5C0R7 numarr in param_cell, direct: typed")
+ENDSUB
+
+SUB P5K5C1(c AS ARRAY)
+    DIM pv AS VARIANT = JSON.PARSE(J_NUMARR$)
+    c[1] = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("[1, 2, 3]", "P5K5C1R0 numarr in param_cell, variant: print")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT c[1] > 1
+        Seen("[FALSE, TRUE, TRUE]", "P5K5C1R1 numarr in param_cell, variant: compare")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + 1
+    Seen("[2, 3, 4]", "P5K5C1R2 numarr in param_cell, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("3", "P5K5C1R3 numarr in param_cell, variant: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT SUM(c[1])
+    Seen("6", "P5K5C1R4 numarr in param_cell, variant: sum")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1][0]
+    Seen("1", "P5K5C1R5 numarr in param_cell, variant: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(c[1])
+    Seen("3", "P5K5C1R6 numarr in param_cell, variant: func")
+    DIM tv7 AS ARRAY = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv7
+    Seen("[1, 2, 3]", "P5K5C1R7 numarr in param_cell, variant: typed")
+ENDSUB
+
+SUB P5K6C0(c AS ARRAY)
+    c[1] = JSON.PARSE(J_TEXTARR$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("[p, q]", "P5K6C0R0 textarr in param_cell, direct: print")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT c[1] + "!"
+        Seen("[p!, q!]", "P5K6C0R1 textarr in param_cell, direct: arith")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P5K6C0R2 textarr in param_cell, direct: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT JOIN(c[1], "-")
+    Seen("p-q", "P5K6C0R3 textarr in param_cell, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1][1]
+    Seen("q", "P5K6C0R4 textarr in param_cell, direct: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(c[1])
+    Seen("2", "P5K6C0R5 textarr in param_cell, direct: func")
+    DIM tv6 AS ARRAY = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("[p, q]", "P5K6C0R6 textarr in param_cell, direct: typed")
+ENDSUB
+
+SUB P5K6C1(c AS ARRAY)
+    DIM pv AS VARIANT = JSON.PARSE(J_TEXTARR$)
+    c[1] = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("[p, q]", "P5K6C1R0 textarr in param_cell, variant: print")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT c[1] + "!"
+        Seen("[p!, q!]", "P5K6C1R1 textarr in param_cell, variant: arith")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P5K6C1R2 textarr in param_cell, variant: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT JOIN(c[1], "-")
+    Seen("p-q", "P5K6C1R3 textarr in param_cell, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1][1]
+    Seen("q", "P5K6C1R4 textarr in param_cell, variant: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(c[1])
+    Seen("2", "P5K6C1R5 textarr in param_cell, variant: func")
+    DIM tv6 AS ARRAY = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("[p, q]", "P5K6C1R6 textarr in param_cell, variant: typed")
+ENDSUB
+
+SUB P5K7C0(c AS ARRAY)
+    c[1] = JSON.PARSE(J_MAP$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("{" + CHR$(34) + "k" + CHR$(34) + ": 1, " + CHR$(34) + "m" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}", "P5K7C0R0 map in param_cell, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT MAP.SIZE(c[1])
+    Seen("2", "P5K7C0R1 map in param_cell, direct: mapsize")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P5K7C0R2 map in param_cell, direct: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]{"k"}
+    Seen("1", "P5K7C0R3 map in param_cell, direct: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(c[1]{"m"})
+    Seen("X", "P5K7C0R4 map in param_cell, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeMap(c[1])
+    Seen("2", "P5K7C0R5 map in param_cell, direct: func")
+    DIM tv6 AS MAP = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("{" + CHR$(34) + "k" + CHR$(34) + ": 1, " + CHR$(34) + "m" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}", "P5K7C0R6 map in param_cell, direct: typed")
+ENDSUB
+
+SUB P5K7C1(c AS ARRAY)
+    DIM pv AS VARIANT = JSON.PARSE(J_MAP$)
+    c[1] = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("{" + CHR$(34) + "k" + CHR$(34) + ": 1, " + CHR$(34) + "m" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}", "P5K7C1R0 map in param_cell, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT MAP.SIZE(c[1])
+    Seen("2", "P5K7C1R1 map in param_cell, variant: mapsize")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P5K7C1R2 map in param_cell, variant: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]{"k"}
+    Seen("1", "P5K7C1R3 map in param_cell, variant: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(c[1]{"m"})
+    Seen("X", "P5K7C1R4 map in param_cell, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeMap(c[1])
+    Seen("2", "P5K7C1R5 map in param_cell, variant: func")
+    DIM tv6 AS MAP = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("{" + CHR$(34) + "k" + CHR$(34) + ": 1, " + CHR$(34) + "m" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}", "P5K7C1R6 map in param_cell, variant: typed")
+ENDSUB
+
+SUB P5K8C0(c AS ARRAY)
+    c[1] = JSON.PARSE(J_MATRIX$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("[[1, 2, 3], [4, 5, 6]]", "P5K8C0R0 matrix in param_cell, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + 1
+    Seen("[[2, 3, 4], [5, 6, 7]]", "P5K8C0R1 matrix in param_cell, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P5K8C0R2 matrix in param_cell, direct: len")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT SUM(c[1])
+        Seen("21", "P5K8C0R3 matrix in param_cell, direct: sum")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1][1][0]
+    Seen("4", "P5K8C0R4 matrix in param_cell, direct: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(c[1])
+    Seen("2", "P5K8C0R5 matrix in param_cell, direct: func")
+    DIM tv6 AS ARRAY = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("[[1, 2, 3], [4, 5, 6]]", "P5K8C0R6 matrix in param_cell, direct: typed")
+ENDSUB
+
+SUB P5K8C1(c AS ARRAY)
+    DIM pv AS VARIANT = JSON.PARSE(J_MATRIX$)
+    c[1] = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("[[1, 2, 3], [4, 5, 6]]", "P5K8C1R0 matrix in param_cell, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + 1
+    Seen("[[2, 3, 4], [5, 6, 7]]", "P5K8C1R1 matrix in param_cell, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P5K8C1R2 matrix in param_cell, variant: len")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT SUM(c[1])
+        Seen("21", "P5K8C1R3 matrix in param_cell, variant: sum")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1][1][0]
+    Seen("4", "P5K8C1R4 matrix in param_cell, variant: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(c[1])
+    Seen("2", "P5K8C1R5 matrix in param_cell, variant: func")
+    DIM tv6 AS ARRAY = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("[[1, 2, 3], [4, 5, 6]]", "P5K8C1R6 matrix in param_cell, variant: typed")
+ENDSUB
+
+SUB P5K9C0(c AS ARRAY)
+    c[1] = JSON.PARSE(J_NESTED$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("{" + CHR$(34) + "a" + CHR$(34) + ": [1, {" + CHR$(34) + "b" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}]}", "P5K9C0R0 nested in param_cell, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT MAP.SIZE(c[1])
+    Seen("1", "P5K9C0R1 nested in param_cell, direct: mapsize")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]{"a"}[0]
+    Seen("1", "P5K9C0R2 nested in param_cell, direct: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(c[1]{"a"}[1]{"b"})
+    Seen("X", "P5K9C0R3 nested in param_cell, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1]{"a"})
+    Seen("2", "P5K9C0R4 nested in param_cell, direct: len")
+ENDSUB
+
+SUB P5K9C1(c AS ARRAY)
+    DIM pv AS VARIANT = JSON.PARSE(J_NESTED$)
+    c[1] = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("{" + CHR$(34) + "a" + CHR$(34) + ": [1, {" + CHR$(34) + "b" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}]}", "P5K9C1R0 nested in param_cell, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT MAP.SIZE(c[1])
+    Seen("1", "P5K9C1R1 nested in param_cell, variant: mapsize")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]{"a"}[0]
+    Seen("1", "P5K9C1R2 nested in param_cell, variant: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(c[1]{"a"}[1]{"b"})
+    Seen("X", "P5K9C1R3 nested in param_cell, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1]{"a"})
+    Seen("2", "P5K9C1R4 nested in param_cell, variant: len")
+ENDSUB
+
+SUB P6K0C0()
+    DIM c AS ARRAY = [0]
+    PUSH c, JSON.PARSE(J_INT$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("7", "P6K0C0R0 int in push, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] > 1
+    Seen("TRUE", "P6K0C0R1 int in push, direct: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + 1
+    Seen("8", "P6K0C0R2 int in push, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT STR$(c[1])
+    Seen("7", "P6K0C0R3 int in push, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeNum(c[1])
+    Seen("14", "P6K0C0R4 int in push, direct: func")
+    DIM tv5 AS DOUBLE = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("7", "P6K0C0R5 int in push, direct: typed")
+ENDSUB
+
+SUB P6K0C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_INT$)
+    DIM c AS ARRAY = [0]
+    PUSH c, pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("7", "P6K0C1R0 int in push, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] > 1
+    Seen("TRUE", "P6K0C1R1 int in push, variant: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + 1
+    Seen("8", "P6K0C1R2 int in push, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT STR$(c[1])
+    Seen("7", "P6K0C1R3 int in push, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeNum(c[1])
+    Seen("14", "P6K0C1R4 int in push, variant: func")
+    DIM tv5 AS DOUBLE = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("7", "P6K0C1R5 int in push, variant: typed")
+ENDSUB
+
+SUB P6K1C0()
+    DIM c AS ARRAY = [0]
+    PUSH c, JSON.PARSE(J_DBL$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("2.5", "P6K1C0R0 dbl in push, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] > 1
+    Seen("TRUE", "P6K1C0R1 dbl in push, direct: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] * 2
+    Seen("5", "P6K1C0R2 dbl in push, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT STR$(c[1])
+    Seen("2.5", "P6K1C0R3 dbl in push, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeNum(c[1])
+    Seen("5", "P6K1C0R4 dbl in push, direct: func")
+    DIM tv5 AS DOUBLE = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("2.5", "P6K1C0R5 dbl in push, direct: typed")
+ENDSUB
+
+SUB P6K1C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_DBL$)
+    DIM c AS ARRAY = [0]
+    PUSH c, pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("2.5", "P6K1C1R0 dbl in push, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] > 1
+    Seen("TRUE", "P6K1C1R1 dbl in push, variant: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] * 2
+    Seen("5", "P6K1C1R2 dbl in push, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT STR$(c[1])
+    Seen("2.5", "P6K1C1R3 dbl in push, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeNum(c[1])
+    Seen("5", "P6K1C1R4 dbl in push, variant: func")
+    DIM tv5 AS DOUBLE = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("2.5", "P6K1C1R5 dbl in push, variant: typed")
+ENDSUB
+
+SUB P6K2C0()
+    DIM c AS ARRAY = [0]
+    PUSH c, JSON.PARSE(J_TEXT$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("ab", "P6K2C0R0 text in push, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] = "ab"
+    Seen("TRUE", "P6K2C0R1 text in push, direct: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + "!"
+    Seen("ab!", "P6K2C0R2 text in push, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(c[1])
+    Seen("AB", "P6K2C0R3 text in push, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P6K2C0R4 text in push, direct: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeText$(c[1])
+    Seen("<ab>", "P6K2C0R5 text in push, direct: func")
+    DIM tv6 AS STRING = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("ab", "P6K2C0R6 text in push, direct: typed")
+ENDSUB
+
+SUB P6K2C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_TEXT$)
+    DIM c AS ARRAY = [0]
+    PUSH c, pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("ab", "P6K2C1R0 text in push, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] = "ab"
+    Seen("TRUE", "P6K2C1R1 text in push, variant: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + "!"
+    Seen("ab!", "P6K2C1R2 text in push, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(c[1])
+    Seen("AB", "P6K2C1R3 text in push, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P6K2C1R4 text in push, variant: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeText$(c[1])
+    Seen("<ab>", "P6K2C1R5 text in push, variant: func")
+    DIM tv6 AS STRING = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("ab", "P6K2C1R6 text in push, variant: typed")
+ENDSUB
+
+SUB P6K3C0()
+    DIM c AS ARRAY = [0]
+    PUSH c, JSON.PARSE(J_BOOL$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("TRUE", "P6K3C0R0 bool in push, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] = TRUE
+    Seen("TRUE", "P6K3C0R1 bool in push, direct: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT NOT c[1]
+    Seen("FALSE", "P6K3C0R2 bool in push, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT IIF(c[1], "yes", "no")
+    Seen("yes", "P6K3C0R3 bool in push, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeFlag$(c[1])
+    Seen("on", "P6K3C0R4 bool in push, direct: func")
+    DIM tv5 AS BOOLEAN = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("TRUE", "P6K3C0R5 bool in push, direct: typed")
+ENDSUB
+
+SUB P6K3C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_BOOL$)
+    DIM c AS ARRAY = [0]
+    PUSH c, pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("TRUE", "P6K3C1R0 bool in push, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] = TRUE
+    Seen("TRUE", "P6K3C1R1 bool in push, variant: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT NOT c[1]
+    Seen("FALSE", "P6K3C1R2 bool in push, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT IIF(c[1], "yes", "no")
+    Seen("yes", "P6K3C1R3 bool in push, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeFlag$(c[1])
+    Seen("on", "P6K3C1R4 bool in push, variant: func")
+    DIM tv5 AS BOOLEAN = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("TRUE", "P6K3C1R5 bool in push, variant: typed")
+ENDSUB
+
+SUB P6K4C0()
+    DIM c AS ARRAY = [0]
+    PUSH c, JSON.PARSE(J_NONE$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("NONE", "P6K4C0R0 none in push, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TYPEOF(c[1])
+    Seen("NONE", "P6K4C0R1 none in push, direct: textfn")
+ENDSUB
+
+SUB P6K4C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_NONE$)
+    DIM c AS ARRAY = [0]
+    PUSH c, pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("NONE", "P6K4C1R0 none in push, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TYPEOF(c[1])
+    Seen("NONE", "P6K4C1R1 none in push, variant: textfn")
+ENDSUB
+
+SUB P6K5C0()
+    DIM c AS ARRAY = [0]
+    PUSH c, JSON.PARSE(J_NUMARR$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("[1, 2, 3]", "P6K5C0R0 numarr in push, direct: print")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT c[1] > 1
+        Seen("[FALSE, TRUE, TRUE]", "P6K5C0R1 numarr in push, direct: compare")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + 1
+    Seen("[2, 3, 4]", "P6K5C0R2 numarr in push, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("3", "P6K5C0R3 numarr in push, direct: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT SUM(c[1])
+    Seen("6", "P6K5C0R4 numarr in push, direct: sum")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1][0]
+    Seen("1", "P6K5C0R5 numarr in push, direct: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(c[1])
+    Seen("3", "P6K5C0R6 numarr in push, direct: func")
+    DIM tv7 AS ARRAY = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv7
+    Seen("[1, 2, 3]", "P6K5C0R7 numarr in push, direct: typed")
+ENDSUB
+
+SUB P6K5C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_NUMARR$)
+    DIM c AS ARRAY = [0]
+    PUSH c, pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("[1, 2, 3]", "P6K5C1R0 numarr in push, variant: print")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT c[1] > 1
+        Seen("[FALSE, TRUE, TRUE]", "P6K5C1R1 numarr in push, variant: compare")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + 1
+    Seen("[2, 3, 4]", "P6K5C1R2 numarr in push, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("3", "P6K5C1R3 numarr in push, variant: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT SUM(c[1])
+    Seen("6", "P6K5C1R4 numarr in push, variant: sum")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1][0]
+    Seen("1", "P6K5C1R5 numarr in push, variant: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(c[1])
+    Seen("3", "P6K5C1R6 numarr in push, variant: func")
+    DIM tv7 AS ARRAY = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv7
+    Seen("[1, 2, 3]", "P6K5C1R7 numarr in push, variant: typed")
+ENDSUB
+
+SUB P6K6C0()
+    DIM c AS ARRAY = [0]
+    PUSH c, JSON.PARSE(J_TEXTARR$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("[p, q]", "P6K6C0R0 textarr in push, direct: print")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT c[1] + "!"
+        Seen("[p!, q!]", "P6K6C0R1 textarr in push, direct: arith")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P6K6C0R2 textarr in push, direct: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT JOIN(c[1], "-")
+    Seen("p-q", "P6K6C0R3 textarr in push, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1][1]
+    Seen("q", "P6K6C0R4 textarr in push, direct: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(c[1])
+    Seen("2", "P6K6C0R5 textarr in push, direct: func")
+    DIM tv6 AS ARRAY = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("[p, q]", "P6K6C0R6 textarr in push, direct: typed")
+ENDSUB
+
+SUB P6K6C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_TEXTARR$)
+    DIM c AS ARRAY = [0]
+    PUSH c, pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("[p, q]", "P6K6C1R0 textarr in push, variant: print")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT c[1] + "!"
+        Seen("[p!, q!]", "P6K6C1R1 textarr in push, variant: arith")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P6K6C1R2 textarr in push, variant: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT JOIN(c[1], "-")
+    Seen("p-q", "P6K6C1R3 textarr in push, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1][1]
+    Seen("q", "P6K6C1R4 textarr in push, variant: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(c[1])
+    Seen("2", "P6K6C1R5 textarr in push, variant: func")
+    DIM tv6 AS ARRAY = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("[p, q]", "P6K6C1R6 textarr in push, variant: typed")
+ENDSUB
+
+SUB P6K7C0()
+    DIM c AS ARRAY = [0]
+    PUSH c, JSON.PARSE(J_MAP$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("{" + CHR$(34) + "k" + CHR$(34) + ": 1, " + CHR$(34) + "m" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}", "P6K7C0R0 map in push, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT MAP.SIZE(c[1])
+    Seen("2", "P6K7C0R1 map in push, direct: mapsize")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P6K7C0R2 map in push, direct: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]{"k"}
+    Seen("1", "P6K7C0R3 map in push, direct: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(c[1]{"m"})
+    Seen("X", "P6K7C0R4 map in push, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeMap(c[1])
+    Seen("2", "P6K7C0R5 map in push, direct: func")
+    DIM tv6 AS MAP = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("{" + CHR$(34) + "k" + CHR$(34) + ": 1, " + CHR$(34) + "m" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}", "P6K7C0R6 map in push, direct: typed")
+ENDSUB
+
+SUB P6K7C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_MAP$)
+    DIM c AS ARRAY = [0]
+    PUSH c, pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("{" + CHR$(34) + "k" + CHR$(34) + ": 1, " + CHR$(34) + "m" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}", "P6K7C1R0 map in push, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT MAP.SIZE(c[1])
+    Seen("2", "P6K7C1R1 map in push, variant: mapsize")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P6K7C1R2 map in push, variant: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]{"k"}
+    Seen("1", "P6K7C1R3 map in push, variant: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(c[1]{"m"})
+    Seen("X", "P6K7C1R4 map in push, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeMap(c[1])
+    Seen("2", "P6K7C1R5 map in push, variant: func")
+    DIM tv6 AS MAP = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("{" + CHR$(34) + "k" + CHR$(34) + ": 1, " + CHR$(34) + "m" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}", "P6K7C1R6 map in push, variant: typed")
+ENDSUB
+
+SUB P6K8C0()
+    DIM c AS ARRAY = [0]
+    PUSH c, JSON.PARSE(J_MATRIX$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("[[1, 2, 3], [4, 5, 6]]", "P6K8C0R0 matrix in push, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + 1
+    Seen("[[2, 3, 4], [5, 6, 7]]", "P6K8C0R1 matrix in push, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P6K8C0R2 matrix in push, direct: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT SUM(c[1])
+    Seen("21", "P6K8C0R3 matrix in push, direct: sum")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1][1][0]
+    Seen("4", "P6K8C0R4 matrix in push, direct: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(c[1])
+    Seen("2", "P6K8C0R5 matrix in push, direct: func")
+    DIM tv6 AS ARRAY = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("[[1, 2, 3], [4, 5, 6]]", "P6K8C0R6 matrix in push, direct: typed")
+ENDSUB
+
+SUB P6K8C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_MATRIX$)
+    DIM c AS ARRAY = [0]
+    PUSH c, pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("[[1, 2, 3], [4, 5, 6]]", "P6K8C1R0 matrix in push, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + 1
+    Seen("[[2, 3, 4], [5, 6, 7]]", "P6K8C1R1 matrix in push, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P6K8C1R2 matrix in push, variant: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT SUM(c[1])
+    Seen("21", "P6K8C1R3 matrix in push, variant: sum")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1][1][0]
+    Seen("4", "P6K8C1R4 matrix in push, variant: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(c[1])
+    Seen("2", "P6K8C1R5 matrix in push, variant: func")
+    DIM tv6 AS ARRAY = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("[[1, 2, 3], [4, 5, 6]]", "P6K8C1R6 matrix in push, variant: typed")
+ENDSUB
+
+SUB P6K9C0()
+    DIM c AS ARRAY = [0]
+    PUSH c, JSON.PARSE(J_NESTED$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("{" + CHR$(34) + "a" + CHR$(34) + ": [1, {" + CHR$(34) + "b" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}]}", "P6K9C0R0 nested in push, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT MAP.SIZE(c[1])
+    Seen("1", "P6K9C0R1 nested in push, direct: mapsize")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]{"a"}[0]
+    Seen("1", "P6K9C0R2 nested in push, direct: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(c[1]{"a"}[1]{"b"})
+    Seen("X", "P6K9C0R3 nested in push, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1]{"a"})
+    Seen("2", "P6K9C0R4 nested in push, direct: len")
+ENDSUB
+
+SUB P6K9C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_NESTED$)
+    DIM c AS ARRAY = [0]
+    PUSH c, pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("{" + CHR$(34) + "a" + CHR$(34) + ": [1, {" + CHR$(34) + "b" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}]}", "P6K9C1R0 nested in push, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT MAP.SIZE(c[1])
+    Seen("1", "P6K9C1R1 nested in push, variant: mapsize")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]{"a"}[0]
+    Seen("1", "P6K9C1R2 nested in push, variant: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(c[1]{"a"}[1]{"b"})
+    Seen("X", "P6K9C1R3 nested in push, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1]{"a"})
+    Seen("2", "P6K9C1R4 nested in push, variant: len")
+ENDSUB
+
+SUB P7K0C0()
+    DIM c AS ARRAY = [0]
+    c = APPEND(c, [JSON.PARSE(J_INT$)])
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("7", "P7K0C0R0 int in append, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] > 1
+    Seen("TRUE", "P7K0C0R1 int in append, direct: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + 1
+    Seen("8", "P7K0C0R2 int in append, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT STR$(c[1])
+    Seen("7", "P7K0C0R3 int in append, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeNum(c[1])
+    Seen("14", "P7K0C0R4 int in append, direct: func")
+    DIM tv5 AS DOUBLE = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("7", "P7K0C0R5 int in append, direct: typed")
+ENDSUB
+
+SUB P7K0C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_INT$)
+    DIM c AS ARRAY = [0]
+    c = APPEND(c, [pv])
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("7", "P7K0C1R0 int in append, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] > 1
+    Seen("TRUE", "P7K0C1R1 int in append, variant: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + 1
+    Seen("8", "P7K0C1R2 int in append, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT STR$(c[1])
+    Seen("7", "P7K0C1R3 int in append, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeNum(c[1])
+    Seen("14", "P7K0C1R4 int in append, variant: func")
+    DIM tv5 AS DOUBLE = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("7", "P7K0C1R5 int in append, variant: typed")
+ENDSUB
+
+SUB P7K1C0()
+    DIM c AS ARRAY = [0]
+    c = APPEND(c, [JSON.PARSE(J_DBL$)])
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("2.5", "P7K1C0R0 dbl in append, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] > 1
+    Seen("TRUE", "P7K1C0R1 dbl in append, direct: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] * 2
+    Seen("5", "P7K1C0R2 dbl in append, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT STR$(c[1])
+    Seen("2.5", "P7K1C0R3 dbl in append, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeNum(c[1])
+    Seen("5", "P7K1C0R4 dbl in append, direct: func")
+    DIM tv5 AS DOUBLE = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("2.5", "P7K1C0R5 dbl in append, direct: typed")
+ENDSUB
+
+SUB P7K1C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_DBL$)
+    DIM c AS ARRAY = [0]
+    c = APPEND(c, [pv])
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("2.5", "P7K1C1R0 dbl in append, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] > 1
+    Seen("TRUE", "P7K1C1R1 dbl in append, variant: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] * 2
+    Seen("5", "P7K1C1R2 dbl in append, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT STR$(c[1])
+    Seen("2.5", "P7K1C1R3 dbl in append, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeNum(c[1])
+    Seen("5", "P7K1C1R4 dbl in append, variant: func")
+    DIM tv5 AS DOUBLE = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("2.5", "P7K1C1R5 dbl in append, variant: typed")
+ENDSUB
+
+SUB P7K2C0()
+    DIM c AS ARRAY = [0]
+    c = APPEND(c, [JSON.PARSE(J_TEXT$)])
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("ab", "P7K2C0R0 text in append, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] = "ab"
+    Seen("TRUE", "P7K2C0R1 text in append, direct: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + "!"
+    Seen("ab!", "P7K2C0R2 text in append, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(c[1])
+    Seen("AB", "P7K2C0R3 text in append, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P7K2C0R4 text in append, direct: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeText$(c[1])
+    Seen("<ab>", "P7K2C0R5 text in append, direct: func")
+    DIM tv6 AS STRING = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("ab", "P7K2C0R6 text in append, direct: typed")
+ENDSUB
+
+SUB P7K2C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_TEXT$)
+    DIM c AS ARRAY = [0]
+    c = APPEND(c, [pv])
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("ab", "P7K2C1R0 text in append, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] = "ab"
+    Seen("TRUE", "P7K2C1R1 text in append, variant: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + "!"
+    Seen("ab!", "P7K2C1R2 text in append, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(c[1])
+    Seen("AB", "P7K2C1R3 text in append, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P7K2C1R4 text in append, variant: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeText$(c[1])
+    Seen("<ab>", "P7K2C1R5 text in append, variant: func")
+    DIM tv6 AS STRING = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("ab", "P7K2C1R6 text in append, variant: typed")
+ENDSUB
+
+SUB P7K3C0()
+    DIM c AS ARRAY = [0]
+    c = APPEND(c, [JSON.PARSE(J_BOOL$)])
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("TRUE", "P7K3C0R0 bool in append, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] = TRUE
+    Seen("TRUE", "P7K3C0R1 bool in append, direct: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT NOT c[1]
+    Seen("FALSE", "P7K3C0R2 bool in append, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT IIF(c[1], "yes", "no")
+    Seen("yes", "P7K3C0R3 bool in append, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeFlag$(c[1])
+    Seen("on", "P7K3C0R4 bool in append, direct: func")
+    DIM tv5 AS BOOLEAN = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("TRUE", "P7K3C0R5 bool in append, direct: typed")
+ENDSUB
+
+SUB P7K3C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_BOOL$)
+    DIM c AS ARRAY = [0]
+    c = APPEND(c, [pv])
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("TRUE", "P7K3C1R0 bool in append, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] = TRUE
+    Seen("TRUE", "P7K3C1R1 bool in append, variant: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT NOT c[1]
+    Seen("FALSE", "P7K3C1R2 bool in append, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT IIF(c[1], "yes", "no")
+    Seen("yes", "P7K3C1R3 bool in append, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeFlag$(c[1])
+    Seen("on", "P7K3C1R4 bool in append, variant: func")
+    DIM tv5 AS BOOLEAN = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("TRUE", "P7K3C1R5 bool in append, variant: typed")
+ENDSUB
+
+SUB P7K4C0()
+    DIM c AS ARRAY = [0]
+    c = APPEND(c, [JSON.PARSE(J_NONE$)])
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("NONE", "P7K4C0R0 none in append, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TYPEOF(c[1])
+    Seen("NONE", "P7K4C0R1 none in append, direct: textfn")
+ENDSUB
+
+SUB P7K4C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_NONE$)
+    DIM c AS ARRAY = [0]
+    c = APPEND(c, [pv])
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("NONE", "P7K4C1R0 none in append, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TYPEOF(c[1])
+    Seen("NONE", "P7K4C1R1 none in append, variant: textfn")
+ENDSUB
+
+SUB P7K5C0()
+    DIM c AS ARRAY = [0]
+    c = APPEND(c, [JSON.PARSE(J_NUMARR$)])
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("[1, 2, 3]", "P7K5C0R0 numarr in append, direct: print")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT c[1] > 1
+        Seen("[FALSE, TRUE, TRUE]", "P7K5C0R1 numarr in append, direct: compare")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + 1
+    Seen("[2, 3, 4]", "P7K5C0R2 numarr in append, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("3", "P7K5C0R3 numarr in append, direct: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT SUM(c[1])
+    Seen("6", "P7K5C0R4 numarr in append, direct: sum")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1][0]
+    Seen("1", "P7K5C0R5 numarr in append, direct: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(c[1])
+    Seen("3", "P7K5C0R6 numarr in append, direct: func")
+    DIM tv7 AS ARRAY = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv7
+    Seen("[1, 2, 3]", "P7K5C0R7 numarr in append, direct: typed")
+ENDSUB
+
+SUB P7K5C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_NUMARR$)
+    DIM c AS ARRAY = [0]
+    c = APPEND(c, [pv])
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("[1, 2, 3]", "P7K5C1R0 numarr in append, variant: print")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT c[1] > 1
+        Seen("[FALSE, TRUE, TRUE]", "P7K5C1R1 numarr in append, variant: compare")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + 1
+    Seen("[2, 3, 4]", "P7K5C1R2 numarr in append, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("3", "P7K5C1R3 numarr in append, variant: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT SUM(c[1])
+    Seen("6", "P7K5C1R4 numarr in append, variant: sum")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1][0]
+    Seen("1", "P7K5C1R5 numarr in append, variant: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(c[1])
+    Seen("3", "P7K5C1R6 numarr in append, variant: func")
+    DIM tv7 AS ARRAY = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv7
+    Seen("[1, 2, 3]", "P7K5C1R7 numarr in append, variant: typed")
+ENDSUB
+
+SUB P7K6C0()
+    DIM c AS ARRAY = [0]
+    c = APPEND(c, [JSON.PARSE(J_TEXTARR$)])
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("[p, q]", "P7K6C0R0 textarr in append, direct: print")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT c[1] + "!"
+        Seen("[p!, q!]", "P7K6C0R1 textarr in append, direct: arith")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P7K6C0R2 textarr in append, direct: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT JOIN(c[1], "-")
+    Seen("p-q", "P7K6C0R3 textarr in append, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1][1]
+    Seen("q", "P7K6C0R4 textarr in append, direct: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(c[1])
+    Seen("2", "P7K6C0R5 textarr in append, direct: func")
+    DIM tv6 AS ARRAY = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("[p, q]", "P7K6C0R6 textarr in append, direct: typed")
+ENDSUB
+
+SUB P7K6C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_TEXTARR$)
+    DIM c AS ARRAY = [0]
+    c = APPEND(c, [pv])
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("[p, q]", "P7K6C1R0 textarr in append, variant: print")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT c[1] + "!"
+        Seen("[p!, q!]", "P7K6C1R1 textarr in append, variant: arith")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P7K6C1R2 textarr in append, variant: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT JOIN(c[1], "-")
+    Seen("p-q", "P7K6C1R3 textarr in append, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1][1]
+    Seen("q", "P7K6C1R4 textarr in append, variant: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(c[1])
+    Seen("2", "P7K6C1R5 textarr in append, variant: func")
+    DIM tv6 AS ARRAY = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("[p, q]", "P7K6C1R6 textarr in append, variant: typed")
+ENDSUB
+
+SUB P7K7C0()
+    DIM c AS ARRAY = [0]
+    c = APPEND(c, [JSON.PARSE(J_MAP$)])
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("{" + CHR$(34) + "k" + CHR$(34) + ": 1, " + CHR$(34) + "m" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}", "P7K7C0R0 map in append, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT MAP.SIZE(c[1])
+    Seen("2", "P7K7C0R1 map in append, direct: mapsize")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P7K7C0R2 map in append, direct: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]{"k"}
+    Seen("1", "P7K7C0R3 map in append, direct: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(c[1]{"m"})
+    Seen("X", "P7K7C0R4 map in append, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeMap(c[1])
+    Seen("2", "P7K7C0R5 map in append, direct: func")
+    DIM tv6 AS MAP = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("{" + CHR$(34) + "k" + CHR$(34) + ": 1, " + CHR$(34) + "m" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}", "P7K7C0R6 map in append, direct: typed")
+ENDSUB
+
+SUB P7K7C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_MAP$)
+    DIM c AS ARRAY = [0]
+    c = APPEND(c, [pv])
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("{" + CHR$(34) + "k" + CHR$(34) + ": 1, " + CHR$(34) + "m" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}", "P7K7C1R0 map in append, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT MAP.SIZE(c[1])
+    Seen("2", "P7K7C1R1 map in append, variant: mapsize")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P7K7C1R2 map in append, variant: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]{"k"}
+    Seen("1", "P7K7C1R3 map in append, variant: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(c[1]{"m"})
+    Seen("X", "P7K7C1R4 map in append, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeMap(c[1])
+    Seen("2", "P7K7C1R5 map in append, variant: func")
+    DIM tv6 AS MAP = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("{" + CHR$(34) + "k" + CHR$(34) + ": 1, " + CHR$(34) + "m" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}", "P7K7C1R6 map in append, variant: typed")
+ENDSUB
+
+SUB P7K8C0()
+    DIM c AS ARRAY = [0]
+    c = APPEND(c, [JSON.PARSE(J_MATRIX$)])
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("[[1, 2, 3], [4, 5, 6]]", "P7K8C0R0 matrix in append, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + 1
+    Seen("[[2, 3, 4], [5, 6, 7]]", "P7K8C0R1 matrix in append, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P7K8C0R2 matrix in append, direct: len")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT SUM(c[1])
+        Seen("21", "P7K8C0R3 matrix in append, direct: sum")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1][1][0]
+    Seen("4", "P7K8C0R4 matrix in append, direct: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(c[1])
+    Seen("2", "P7K8C0R5 matrix in append, direct: func")
+    DIM tv6 AS ARRAY = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("[[1, 2, 3], [4, 5, 6]]", "P7K8C0R6 matrix in append, direct: typed")
+ENDSUB
+
+SUB P7K8C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_MATRIX$)
+    DIM c AS ARRAY = [0]
+    c = APPEND(c, [pv])
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("[[1, 2, 3], [4, 5, 6]]", "P7K8C1R0 matrix in append, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + 1
+    Seen("[[2, 3, 4], [5, 6, 7]]", "P7K8C1R1 matrix in append, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P7K8C1R2 matrix in append, variant: len")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT SUM(c[1])
+        Seen("21", "P7K8C1R3 matrix in append, variant: sum")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1][1][0]
+    Seen("4", "P7K8C1R4 matrix in append, variant: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(c[1])
+    Seen("2", "P7K8C1R5 matrix in append, variant: func")
+    DIM tv6 AS ARRAY = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("[[1, 2, 3], [4, 5, 6]]", "P7K8C1R6 matrix in append, variant: typed")
+ENDSUB
+
+SUB P7K9C0()
+    DIM c AS ARRAY = [0]
+    c = APPEND(c, [JSON.PARSE(J_NESTED$)])
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("{" + CHR$(34) + "a" + CHR$(34) + ": [1, {" + CHR$(34) + "b" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}]}", "P7K9C0R0 nested in append, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT MAP.SIZE(c[1])
+    Seen("1", "P7K9C0R1 nested in append, direct: mapsize")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]{"a"}[0]
+    Seen("1", "P7K9C0R2 nested in append, direct: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(c[1]{"a"}[1]{"b"})
+    Seen("X", "P7K9C0R3 nested in append, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1]{"a"})
+    Seen("2", "P7K9C0R4 nested in append, direct: len")
+ENDSUB
+
+SUB P7K9C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_NESTED$)
+    DIM c AS ARRAY = [0]
+    c = APPEND(c, [pv])
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("{" + CHR$(34) + "a" + CHR$(34) + ": [1, {" + CHR$(34) + "b" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}]}", "P7K9C1R0 nested in append, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT MAP.SIZE(c[1])
+    Seen("1", "P7K9C1R1 nested in append, variant: mapsize")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]{"a"}[0]
+    Seen("1", "P7K9C1R2 nested in append, variant: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(c[1]{"a"}[1]{"b"})
+    Seen("X", "P7K9C1R3 nested in append, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1]{"a"})
+    Seen("2", "P7K9C1R4 nested in append, variant: len")
+ENDSUB
+
+SUB P8K0C0()
+    DIM c AS ARRAY = [0, JSON.PARSE(J_INT$)]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("7", "P8K0C0R0 int in literal, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] > 1
+    Seen("TRUE", "P8K0C0R1 int in literal, direct: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + 1
+    Seen("8", "P8K0C0R2 int in literal, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT STR$(c[1])
+    Seen("7", "P8K0C0R3 int in literal, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeNum(c[1])
+    Seen("14", "P8K0C0R4 int in literal, direct: func")
+    DIM tv5 AS DOUBLE = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("7", "P8K0C0R5 int in literal, direct: typed")
+ENDSUB
+
+SUB P8K0C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_INT$)
+    DIM c AS ARRAY = [0, pv]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("7", "P8K0C1R0 int in literal, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] > 1
+    Seen("TRUE", "P8K0C1R1 int in literal, variant: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + 1
+    Seen("8", "P8K0C1R2 int in literal, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT STR$(c[1])
+    Seen("7", "P8K0C1R3 int in literal, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeNum(c[1])
+    Seen("14", "P8K0C1R4 int in literal, variant: func")
+    DIM tv5 AS DOUBLE = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("7", "P8K0C1R5 int in literal, variant: typed")
+ENDSUB
+
+SUB P8K1C0()
+    DIM c AS ARRAY = [0, JSON.PARSE(J_DBL$)]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("2.5", "P8K1C0R0 dbl in literal, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] > 1
+    Seen("TRUE", "P8K1C0R1 dbl in literal, direct: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] * 2
+    Seen("5", "P8K1C0R2 dbl in literal, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT STR$(c[1])
+    Seen("2.5", "P8K1C0R3 dbl in literal, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeNum(c[1])
+    Seen("5", "P8K1C0R4 dbl in literal, direct: func")
+    DIM tv5 AS DOUBLE = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("2.5", "P8K1C0R5 dbl in literal, direct: typed")
+ENDSUB
+
+SUB P8K1C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_DBL$)
+    DIM c AS ARRAY = [0, pv]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("2.5", "P8K1C1R0 dbl in literal, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] > 1
+    Seen("TRUE", "P8K1C1R1 dbl in literal, variant: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] * 2
+    Seen("5", "P8K1C1R2 dbl in literal, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT STR$(c[1])
+    Seen("2.5", "P8K1C1R3 dbl in literal, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeNum(c[1])
+    Seen("5", "P8K1C1R4 dbl in literal, variant: func")
+    DIM tv5 AS DOUBLE = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("2.5", "P8K1C1R5 dbl in literal, variant: typed")
+ENDSUB
+
+SUB P8K2C0()
+    DIM c AS ARRAY = [0, JSON.PARSE(J_TEXT$)]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("ab", "P8K2C0R0 text in literal, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] = "ab"
+    Seen("TRUE", "P8K2C0R1 text in literal, direct: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + "!"
+    Seen("ab!", "P8K2C0R2 text in literal, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(c[1])
+    Seen("AB", "P8K2C0R3 text in literal, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P8K2C0R4 text in literal, direct: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeText$(c[1])
+    Seen("<ab>", "P8K2C0R5 text in literal, direct: func")
+    DIM tv6 AS STRING = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("ab", "P8K2C0R6 text in literal, direct: typed")
+ENDSUB
+
+SUB P8K2C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_TEXT$)
+    DIM c AS ARRAY = [0, pv]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("ab", "P8K2C1R0 text in literal, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] = "ab"
+    Seen("TRUE", "P8K2C1R1 text in literal, variant: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + "!"
+    Seen("ab!", "P8K2C1R2 text in literal, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(c[1])
+    Seen("AB", "P8K2C1R3 text in literal, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P8K2C1R4 text in literal, variant: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeText$(c[1])
+    Seen("<ab>", "P8K2C1R5 text in literal, variant: func")
+    DIM tv6 AS STRING = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("ab", "P8K2C1R6 text in literal, variant: typed")
+ENDSUB
+
+SUB P8K3C0()
+    DIM c AS ARRAY = [0, JSON.PARSE(J_BOOL$)]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("TRUE", "P8K3C0R0 bool in literal, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] = TRUE
+    Seen("TRUE", "P8K3C0R1 bool in literal, direct: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT NOT c[1]
+    Seen("FALSE", "P8K3C0R2 bool in literal, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT IIF(c[1], "yes", "no")
+    Seen("yes", "P8K3C0R3 bool in literal, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeFlag$(c[1])
+    Seen("on", "P8K3C0R4 bool in literal, direct: func")
+    DIM tv5 AS BOOLEAN = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("TRUE", "P8K3C0R5 bool in literal, direct: typed")
+ENDSUB
+
+SUB P8K3C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_BOOL$)
+    DIM c AS ARRAY = [0, pv]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("TRUE", "P8K3C1R0 bool in literal, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] = TRUE
+    Seen("TRUE", "P8K3C1R1 bool in literal, variant: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT NOT c[1]
+    Seen("FALSE", "P8K3C1R2 bool in literal, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT IIF(c[1], "yes", "no")
+    Seen("yes", "P8K3C1R3 bool in literal, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeFlag$(c[1])
+    Seen("on", "P8K3C1R4 bool in literal, variant: func")
+    DIM tv5 AS BOOLEAN = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("TRUE", "P8K3C1R5 bool in literal, variant: typed")
+ENDSUB
+
+SUB P8K4C0()
+    DIM c AS ARRAY = [0, JSON.PARSE(J_NONE$)]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("NONE", "P8K4C0R0 none in literal, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TYPEOF(c[1])
+    Seen("NONE", "P8K4C0R1 none in literal, direct: textfn")
+ENDSUB
+
+SUB P8K4C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_NONE$)
+    DIM c AS ARRAY = [0, pv]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("NONE", "P8K4C1R0 none in literal, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TYPEOF(c[1])
+    Seen("NONE", "P8K4C1R1 none in literal, variant: textfn")
+ENDSUB
+
+SUB P8K5C0()
+    DIM c AS ARRAY = [0, JSON.PARSE(J_NUMARR$)]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("[1, 2, 3]", "P8K5C0R0 numarr in literal, direct: print")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT c[1] > 1
+        Seen("[FALSE, TRUE, TRUE]", "P8K5C0R1 numarr in literal, direct: compare")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + 1
+    Seen("[2, 3, 4]", "P8K5C0R2 numarr in literal, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("3", "P8K5C0R3 numarr in literal, direct: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT SUM(c[1])
+    Seen("6", "P8K5C0R4 numarr in literal, direct: sum")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1][0]
+    Seen("1", "P8K5C0R5 numarr in literal, direct: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(c[1])
+    Seen("3", "P8K5C0R6 numarr in literal, direct: func")
+    DIM tv7 AS ARRAY = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv7
+    Seen("[1, 2, 3]", "P8K5C0R7 numarr in literal, direct: typed")
+ENDSUB
+
+SUB P8K5C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_NUMARR$)
+    DIM c AS ARRAY = [0, pv]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("[1, 2, 3]", "P8K5C1R0 numarr in literal, variant: print")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT c[1] > 1
+        Seen("[FALSE, TRUE, TRUE]", "P8K5C1R1 numarr in literal, variant: compare")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + 1
+    Seen("[2, 3, 4]", "P8K5C1R2 numarr in literal, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("3", "P8K5C1R3 numarr in literal, variant: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT SUM(c[1])
+    Seen("6", "P8K5C1R4 numarr in literal, variant: sum")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1][0]
+    Seen("1", "P8K5C1R5 numarr in literal, variant: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(c[1])
+    Seen("3", "P8K5C1R6 numarr in literal, variant: func")
+    DIM tv7 AS ARRAY = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv7
+    Seen("[1, 2, 3]", "P8K5C1R7 numarr in literal, variant: typed")
+ENDSUB
+
+SUB P8K6C0()
+    DIM c AS ARRAY = [0, JSON.PARSE(J_TEXTARR$)]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("[p, q]", "P8K6C0R0 textarr in literal, direct: print")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT c[1] + "!"
+        Seen("[p!, q!]", "P8K6C0R1 textarr in literal, direct: arith")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P8K6C0R2 textarr in literal, direct: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT JOIN(c[1], "-")
+    Seen("p-q", "P8K6C0R3 textarr in literal, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1][1]
+    Seen("q", "P8K6C0R4 textarr in literal, direct: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(c[1])
+    Seen("2", "P8K6C0R5 textarr in literal, direct: func")
+    DIM tv6 AS ARRAY = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("[p, q]", "P8K6C0R6 textarr in literal, direct: typed")
+ENDSUB
+
+SUB P8K6C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_TEXTARR$)
+    DIM c AS ARRAY = [0, pv]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("[p, q]", "P8K6C1R0 textarr in literal, variant: print")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT c[1] + "!"
+        Seen("[p!, q!]", "P8K6C1R1 textarr in literal, variant: arith")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P8K6C1R2 textarr in literal, variant: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT JOIN(c[1], "-")
+    Seen("p-q", "P8K6C1R3 textarr in literal, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1][1]
+    Seen("q", "P8K6C1R4 textarr in literal, variant: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(c[1])
+    Seen("2", "P8K6C1R5 textarr in literal, variant: func")
+    DIM tv6 AS ARRAY = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("[p, q]", "P8K6C1R6 textarr in literal, variant: typed")
+ENDSUB
+
+SUB P8K7C0()
+    DIM c AS ARRAY = [0, JSON.PARSE(J_MAP$)]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("{" + CHR$(34) + "k" + CHR$(34) + ": 1, " + CHR$(34) + "m" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}", "P8K7C0R0 map in literal, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT MAP.SIZE(c[1])
+    Seen("2", "P8K7C0R1 map in literal, direct: mapsize")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P8K7C0R2 map in literal, direct: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]{"k"}
+    Seen("1", "P8K7C0R3 map in literal, direct: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(c[1]{"m"})
+    Seen("X", "P8K7C0R4 map in literal, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeMap(c[1])
+    Seen("2", "P8K7C0R5 map in literal, direct: func")
+    DIM tv6 AS MAP = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("{" + CHR$(34) + "k" + CHR$(34) + ": 1, " + CHR$(34) + "m" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}", "P8K7C0R6 map in literal, direct: typed")
+ENDSUB
+
+SUB P8K7C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_MAP$)
+    DIM c AS ARRAY = [0, pv]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("{" + CHR$(34) + "k" + CHR$(34) + ": 1, " + CHR$(34) + "m" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}", "P8K7C1R0 map in literal, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT MAP.SIZE(c[1])
+    Seen("2", "P8K7C1R1 map in literal, variant: mapsize")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P8K7C1R2 map in literal, variant: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]{"k"}
+    Seen("1", "P8K7C1R3 map in literal, variant: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(c[1]{"m"})
+    Seen("X", "P8K7C1R4 map in literal, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeMap(c[1])
+    Seen("2", "P8K7C1R5 map in literal, variant: func")
+    DIM tv6 AS MAP = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("{" + CHR$(34) + "k" + CHR$(34) + ": 1, " + CHR$(34) + "m" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}", "P8K7C1R6 map in literal, variant: typed")
+ENDSUB
+
+SUB P8K8C0()
+    DIM c AS ARRAY = [0, JSON.PARSE(J_MATRIX$)]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("[[1, 2, 3], [4, 5, 6]]", "P8K8C0R0 matrix in literal, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + 1
+    Seen("[[2, 3, 4], [5, 6, 7]]", "P8K8C0R1 matrix in literal, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P8K8C0R2 matrix in literal, direct: len")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT SUM(c[1])
+        Seen("21", "P8K8C0R3 matrix in literal, direct: sum")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1][1][0]
+    Seen("4", "P8K8C0R4 matrix in literal, direct: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(c[1])
+    Seen("2", "P8K8C0R5 matrix in literal, direct: func")
+    DIM tv6 AS ARRAY = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("[[1, 2, 3], [4, 5, 6]]", "P8K8C0R6 matrix in literal, direct: typed")
+ENDSUB
+
+SUB P8K8C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_MATRIX$)
+    DIM c AS ARRAY = [0, pv]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("[[1, 2, 3], [4, 5, 6]]", "P8K8C1R0 matrix in literal, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + 1
+    Seen("[[2, 3, 4], [5, 6, 7]]", "P8K8C1R1 matrix in literal, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P8K8C1R2 matrix in literal, variant: len")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT SUM(c[1])
+        Seen("21", "P8K8C1R3 matrix in literal, variant: sum")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1][1][0]
+    Seen("4", "P8K8C1R4 matrix in literal, variant: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(c[1])
+    Seen("2", "P8K8C1R5 matrix in literal, variant: func")
+    DIM tv6 AS ARRAY = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("[[1, 2, 3], [4, 5, 6]]", "P8K8C1R6 matrix in literal, variant: typed")
+ENDSUB
+
+SUB P8K9C0()
+    DIM c AS ARRAY = [0, JSON.PARSE(J_NESTED$)]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("{" + CHR$(34) + "a" + CHR$(34) + ": [1, {" + CHR$(34) + "b" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}]}", "P8K9C0R0 nested in literal, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT MAP.SIZE(c[1])
+    Seen("1", "P8K9C0R1 nested in literal, direct: mapsize")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]{"a"}[0]
+    Seen("1", "P8K9C0R2 nested in literal, direct: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(c[1]{"a"}[1]{"b"})
+    Seen("X", "P8K9C0R3 nested in literal, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1]{"a"})
+    Seen("2", "P8K9C0R4 nested in literal, direct: len")
+ENDSUB
+
+SUB P8K9C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_NESTED$)
+    DIM c AS ARRAY = [0, pv]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("{" + CHR$(34) + "a" + CHR$(34) + ": [1, {" + CHR$(34) + "b" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}]}", "P8K9C1R0 nested in literal, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT MAP.SIZE(c[1])
+    Seen("1", "P8K9C1R1 nested in literal, variant: mapsize")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]{"a"}[0]
+    Seen("1", "P8K9C1R2 nested in literal, variant: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(c[1]{"a"}[1]{"b"})
+    Seen("X", "P8K9C1R3 nested in literal, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1]{"a"})
+    Seen("2", "P8K9C1R4 nested in literal, variant: len")
+ENDSUB
+
+SUB P9K0C0()
+    DIM hm AS MAP = {}
+    hm{"k"} = JSON.PARSE(J_INT$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT hm{"k"}
+    Seen("7", "P9K0C0R0 int in map_value, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT hm{"k"} > 1
+    Seen("TRUE", "P9K0C0R1 int in map_value, direct: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT hm{"k"} + 1
+    Seen("8", "P9K0C0R2 int in map_value, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT STR$(hm{"k"})
+    Seen("7", "P9K0C0R3 int in map_value, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeNum(hm{"k"})
+    Seen("14", "P9K0C0R4 int in map_value, direct: func")
+    IF OPEN_ROWS THEN
+        DIM tv5 AS DOUBLE = hm{"k"}
+        OUTPUT.CAPTURE_BEGIN
+        PRINT tv5
+        Seen("7", "P9K0C0R5 int in map_value, direct: typed")
+    ENDIF
+ENDSUB
+
+SUB P9K0C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_INT$)
+    DIM hm AS MAP = {}
+    hm{"k"} = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT hm{"k"}
+    Seen("7", "P9K0C1R0 int in map_value, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT hm{"k"} > 1
+    Seen("TRUE", "P9K0C1R1 int in map_value, variant: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT hm{"k"} + 1
+    Seen("8", "P9K0C1R2 int in map_value, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT STR$(hm{"k"})
+    Seen("7", "P9K0C1R3 int in map_value, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeNum(hm{"k"})
+    Seen("14", "P9K0C1R4 int in map_value, variant: func")
+    IF OPEN_ROWS THEN
+        DIM tv5 AS DOUBLE = hm{"k"}
+        OUTPUT.CAPTURE_BEGIN
+        PRINT tv5
+        Seen("7", "P9K0C1R5 int in map_value, variant: typed")
+    ENDIF
+ENDSUB
+
+SUB P9K1C0()
+    DIM hm AS MAP = {}
+    hm{"k"} = JSON.PARSE(J_DBL$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT hm{"k"}
+    Seen("2.5", "P9K1C0R0 dbl in map_value, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT hm{"k"} > 1
+    Seen("TRUE", "P9K1C0R1 dbl in map_value, direct: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT hm{"k"} * 2
+    Seen("5", "P9K1C0R2 dbl in map_value, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT STR$(hm{"k"})
+    Seen("2.5", "P9K1C0R3 dbl in map_value, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeNum(hm{"k"})
+    Seen("5", "P9K1C0R4 dbl in map_value, direct: func")
+    IF OPEN_ROWS THEN
+        DIM tv5 AS DOUBLE = hm{"k"}
+        OUTPUT.CAPTURE_BEGIN
+        PRINT tv5
+        Seen("2.5", "P9K1C0R5 dbl in map_value, direct: typed")
+    ENDIF
+ENDSUB
+
+SUB P9K1C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_DBL$)
+    DIM hm AS MAP = {}
+    hm{"k"} = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT hm{"k"}
+    Seen("2.5", "P9K1C1R0 dbl in map_value, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT hm{"k"} > 1
+    Seen("TRUE", "P9K1C1R1 dbl in map_value, variant: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT hm{"k"} * 2
+    Seen("5", "P9K1C1R2 dbl in map_value, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT STR$(hm{"k"})
+    Seen("2.5", "P9K1C1R3 dbl in map_value, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeNum(hm{"k"})
+    Seen("5", "P9K1C1R4 dbl in map_value, variant: func")
+    IF OPEN_ROWS THEN
+        DIM tv5 AS DOUBLE = hm{"k"}
+        OUTPUT.CAPTURE_BEGIN
+        PRINT tv5
+        Seen("2.5", "P9K1C1R5 dbl in map_value, variant: typed")
+    ENDIF
+ENDSUB
+
+SUB P9K2C0()
+    DIM hm AS MAP = {}
+    hm{"k"} = JSON.PARSE(J_TEXT$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT hm{"k"}
+    Seen("ab", "P9K2C0R0 text in map_value, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT hm{"k"} = "ab"
+    Seen("TRUE", "P9K2C0R1 text in map_value, direct: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT hm{"k"} + "!"
+    Seen("ab!", "P9K2C0R2 text in map_value, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(hm{"k"})
+    Seen("AB", "P9K2C0R3 text in map_value, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(hm{"k"})
+    Seen("2", "P9K2C0R4 text in map_value, direct: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeText$(hm{"k"})
+    Seen("<ab>", "P9K2C0R5 text in map_value, direct: func")
+    DIM tv6 AS STRING = hm{"k"}
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("ab", "P9K2C0R6 text in map_value, direct: typed")
+ENDSUB
+
+SUB P9K2C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_TEXT$)
+    DIM hm AS MAP = {}
+    hm{"k"} = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT hm{"k"}
+    Seen("ab", "P9K2C1R0 text in map_value, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT hm{"k"} = "ab"
+    Seen("TRUE", "P9K2C1R1 text in map_value, variant: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT hm{"k"} + "!"
+    Seen("ab!", "P9K2C1R2 text in map_value, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(hm{"k"})
+    Seen("AB", "P9K2C1R3 text in map_value, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(hm{"k"})
+    Seen("2", "P9K2C1R4 text in map_value, variant: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeText$(hm{"k"})
+    Seen("<ab>", "P9K2C1R5 text in map_value, variant: func")
+    DIM tv6 AS STRING = hm{"k"}
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("ab", "P9K2C1R6 text in map_value, variant: typed")
+ENDSUB
+
+SUB P9K3C0()
+    DIM hm AS MAP = {}
+    hm{"k"} = JSON.PARSE(J_BOOL$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT hm{"k"}
+    Seen("TRUE", "P9K3C0R0 bool in map_value, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT hm{"k"} = TRUE
+    Seen("TRUE", "P9K3C0R1 bool in map_value, direct: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT NOT hm{"k"}
+    Seen("FALSE", "P9K3C0R2 bool in map_value, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT IIF(hm{"k"}, "yes", "no")
+    Seen("yes", "P9K3C0R3 bool in map_value, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeFlag$(hm{"k"})
+    Seen("on", "P9K3C0R4 bool in map_value, direct: func")
+    DIM tv5 AS BOOLEAN = hm{"k"}
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("TRUE", "P9K3C0R5 bool in map_value, direct: typed")
+ENDSUB
+
+SUB P9K3C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_BOOL$)
+    DIM hm AS MAP = {}
+    hm{"k"} = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT hm{"k"}
+    Seen("TRUE", "P9K3C1R0 bool in map_value, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT hm{"k"} = TRUE
+    Seen("TRUE", "P9K3C1R1 bool in map_value, variant: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT NOT hm{"k"}
+    Seen("FALSE", "P9K3C1R2 bool in map_value, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT IIF(hm{"k"}, "yes", "no")
+    Seen("yes", "P9K3C1R3 bool in map_value, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeFlag$(hm{"k"})
+    Seen("on", "P9K3C1R4 bool in map_value, variant: func")
+    DIM tv5 AS BOOLEAN = hm{"k"}
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("TRUE", "P9K3C1R5 bool in map_value, variant: typed")
+ENDSUB
+
+SUB P9K4C0()
+    DIM hm AS MAP = {}
+    hm{"k"} = JSON.PARSE(J_NONE$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT hm{"k"}
+    Seen("NONE", "P9K4C0R0 none in map_value, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TYPEOF(hm{"k"})
+    Seen("NONE", "P9K4C0R1 none in map_value, direct: textfn")
+ENDSUB
+
+SUB P9K4C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_NONE$)
+    DIM hm AS MAP = {}
+    hm{"k"} = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT hm{"k"}
+    Seen("NONE", "P9K4C1R0 none in map_value, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TYPEOF(hm{"k"})
+    Seen("NONE", "P9K4C1R1 none in map_value, variant: textfn")
+ENDSUB
+
+SUB P9K5C0()
+    DIM hm AS MAP = {}
+    hm{"k"} = JSON.PARSE(J_NUMARR$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT hm{"k"}
+    Seen("[1, 2, 3]", "P9K5C0R0 numarr in map_value, direct: print")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT hm{"k"} > 1
+        Seen("[FALSE, TRUE, TRUE]", "P9K5C0R1 numarr in map_value, direct: compare")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT hm{"k"} + 1
+    Seen("[2, 3, 4]", "P9K5C0R2 numarr in map_value, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(hm{"k"})
+    Seen("3", "P9K5C0R3 numarr in map_value, direct: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT SUM(hm{"k"})
+    Seen("6", "P9K5C0R4 numarr in map_value, direct: sum")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT hm{"k"}[0]
+    Seen("1", "P9K5C0R5 numarr in map_value, direct: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(hm{"k"})
+    Seen("3", "P9K5C0R6 numarr in map_value, direct: func")
+    DIM tv7 AS ARRAY = hm{"k"}
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv7
+    Seen("[1, 2, 3]", "P9K5C0R7 numarr in map_value, direct: typed")
+ENDSUB
+
+SUB P9K5C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_NUMARR$)
+    DIM hm AS MAP = {}
+    hm{"k"} = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT hm{"k"}
+    Seen("[1, 2, 3]", "P9K5C1R0 numarr in map_value, variant: print")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT hm{"k"} > 1
+        Seen("[FALSE, TRUE, TRUE]", "P9K5C1R1 numarr in map_value, variant: compare")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT hm{"k"} + 1
+    Seen("[2, 3, 4]", "P9K5C1R2 numarr in map_value, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(hm{"k"})
+    Seen("3", "P9K5C1R3 numarr in map_value, variant: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT SUM(hm{"k"})
+    Seen("6", "P9K5C1R4 numarr in map_value, variant: sum")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT hm{"k"}[0]
+    Seen("1", "P9K5C1R5 numarr in map_value, variant: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(hm{"k"})
+    Seen("3", "P9K5C1R6 numarr in map_value, variant: func")
+    DIM tv7 AS ARRAY = hm{"k"}
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv7
+    Seen("[1, 2, 3]", "P9K5C1R7 numarr in map_value, variant: typed")
+ENDSUB
+
+SUB P9K6C0()
+    DIM hm AS MAP = {}
+    hm{"k"} = JSON.PARSE(J_TEXTARR$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT hm{"k"}
+    Seen("[p, q]", "P9K6C0R0 textarr in map_value, direct: print")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT hm{"k"} + "!"
+        Seen("[p!, q!]", "P9K6C0R1 textarr in map_value, direct: arith")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(hm{"k"})
+    Seen("2", "P9K6C0R2 textarr in map_value, direct: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT JOIN(hm{"k"}, "-")
+    Seen("p-q", "P9K6C0R3 textarr in map_value, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT hm{"k"}[1]
+    Seen("q", "P9K6C0R4 textarr in map_value, direct: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(hm{"k"})
+    Seen("2", "P9K6C0R5 textarr in map_value, direct: func")
+    DIM tv6 AS ARRAY = hm{"k"}
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("[p, q]", "P9K6C0R6 textarr in map_value, direct: typed")
+ENDSUB
+
+SUB P9K6C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_TEXTARR$)
+    DIM hm AS MAP = {}
+    hm{"k"} = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT hm{"k"}
+    Seen("[p, q]", "P9K6C1R0 textarr in map_value, variant: print")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT hm{"k"} + "!"
+        Seen("[p!, q!]", "P9K6C1R1 textarr in map_value, variant: arith")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(hm{"k"})
+    Seen("2", "P9K6C1R2 textarr in map_value, variant: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT JOIN(hm{"k"}, "-")
+    Seen("p-q", "P9K6C1R3 textarr in map_value, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT hm{"k"}[1]
+    Seen("q", "P9K6C1R4 textarr in map_value, variant: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(hm{"k"})
+    Seen("2", "P9K6C1R5 textarr in map_value, variant: func")
+    DIM tv6 AS ARRAY = hm{"k"}
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("[p, q]", "P9K6C1R6 textarr in map_value, variant: typed")
+ENDSUB
+
+SUB P9K7C0()
+    DIM hm AS MAP = {}
+    hm{"k"} = JSON.PARSE(J_MAP$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT hm{"k"}
+    Seen("{" + CHR$(34) + "k" + CHR$(34) + ": 1, " + CHR$(34) + "m" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}", "P9K7C0R0 map in map_value, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT MAP.SIZE(hm{"k"})
+    Seen("2", "P9K7C0R1 map in map_value, direct: mapsize")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(hm{"k"})
+    Seen("2", "P9K7C0R2 map in map_value, direct: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT hm{"k"}{"k"}
+    Seen("1", "P9K7C0R3 map in map_value, direct: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(hm{"k"}{"m"})
+    Seen("X", "P9K7C0R4 map in map_value, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeMap(hm{"k"})
+    Seen("2", "P9K7C0R5 map in map_value, direct: func")
+    DIM tv6 AS MAP = hm{"k"}
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("{" + CHR$(34) + "k" + CHR$(34) + ": 1, " + CHR$(34) + "m" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}", "P9K7C0R6 map in map_value, direct: typed")
+ENDSUB
+
+SUB P9K7C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_MAP$)
+    DIM hm AS MAP = {}
+    hm{"k"} = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT hm{"k"}
+    Seen("{" + CHR$(34) + "k" + CHR$(34) + ": 1, " + CHR$(34) + "m" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}", "P9K7C1R0 map in map_value, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT MAP.SIZE(hm{"k"})
+    Seen("2", "P9K7C1R1 map in map_value, variant: mapsize")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(hm{"k"})
+    Seen("2", "P9K7C1R2 map in map_value, variant: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT hm{"k"}{"k"}
+    Seen("1", "P9K7C1R3 map in map_value, variant: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(hm{"k"}{"m"})
+    Seen("X", "P9K7C1R4 map in map_value, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeMap(hm{"k"})
+    Seen("2", "P9K7C1R5 map in map_value, variant: func")
+    DIM tv6 AS MAP = hm{"k"}
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("{" + CHR$(34) + "k" + CHR$(34) + ": 1, " + CHR$(34) + "m" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}", "P9K7C1R6 map in map_value, variant: typed")
+ENDSUB
+
+SUB P9K8C0()
+    DIM hm AS MAP = {}
+    hm{"k"} = JSON.PARSE(J_MATRIX$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT hm{"k"}
+    Seen("[[1, 2, 3], [4, 5, 6]]", "P9K8C0R0 matrix in map_value, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT hm{"k"} + 1
+    Seen("[[2, 3, 4], [5, 6, 7]]", "P9K8C0R1 matrix in map_value, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(hm{"k"})
+    Seen("2", "P9K8C0R2 matrix in map_value, direct: len")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT SUM(hm{"k"})
+        Seen("21", "P9K8C0R3 matrix in map_value, direct: sum")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT hm{"k"}[1][0]
+    Seen("4", "P9K8C0R4 matrix in map_value, direct: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(hm{"k"})
+    Seen("2", "P9K8C0R5 matrix in map_value, direct: func")
+    DIM tv6 AS ARRAY = hm{"k"}
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("[[1, 2, 3], [4, 5, 6]]", "P9K8C0R6 matrix in map_value, direct: typed")
+ENDSUB
+
+SUB P9K8C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_MATRIX$)
+    DIM hm AS MAP = {}
+    hm{"k"} = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT hm{"k"}
+    Seen("[[1, 2, 3], [4, 5, 6]]", "P9K8C1R0 matrix in map_value, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT hm{"k"} + 1
+    Seen("[[2, 3, 4], [5, 6, 7]]", "P9K8C1R1 matrix in map_value, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(hm{"k"})
+    Seen("2", "P9K8C1R2 matrix in map_value, variant: len")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT SUM(hm{"k"})
+        Seen("21", "P9K8C1R3 matrix in map_value, variant: sum")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT hm{"k"}[1][0]
+    Seen("4", "P9K8C1R4 matrix in map_value, variant: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(hm{"k"})
+    Seen("2", "P9K8C1R5 matrix in map_value, variant: func")
+    DIM tv6 AS ARRAY = hm{"k"}
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("[[1, 2, 3], [4, 5, 6]]", "P9K8C1R6 matrix in map_value, variant: typed")
+ENDSUB
+
+SUB P9K9C0()
+    DIM hm AS MAP = {}
+    hm{"k"} = JSON.PARSE(J_NESTED$)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT hm{"k"}
+    Seen("{" + CHR$(34) + "a" + CHR$(34) + ": [1, {" + CHR$(34) + "b" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}]}", "P9K9C0R0 nested in map_value, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT MAP.SIZE(hm{"k"})
+    Seen("1", "P9K9C0R1 nested in map_value, direct: mapsize")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT hm{"k"}{"a"}[0]
+    Seen("1", "P9K9C0R2 nested in map_value, direct: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(hm{"k"}{"a"}[1]{"b"})
+    Seen("X", "P9K9C0R3 nested in map_value, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(hm{"k"}{"a"})
+    Seen("2", "P9K9C0R4 nested in map_value, direct: len")
+ENDSUB
+
+SUB P9K9C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_NESTED$)
+    DIM hm AS MAP = {}
+    hm{"k"} = pv
+    OUTPUT.CAPTURE_BEGIN
+    PRINT hm{"k"}
+    Seen("{" + CHR$(34) + "a" + CHR$(34) + ": [1, {" + CHR$(34) + "b" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}]}", "P9K9C1R0 nested in map_value, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT MAP.SIZE(hm{"k"})
+    Seen("1", "P9K9C1R1 nested in map_value, variant: mapsize")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT hm{"k"}{"a"}[0]
+    Seen("1", "P9K9C1R2 nested in map_value, variant: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(hm{"k"}{"a"}[1]{"b"})
+    Seen("X", "P9K9C1R3 nested in map_value, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(hm{"k"}{"a"})
+    Seen("2", "P9K9C1R4 nested in map_value, variant: len")
+ENDSUB
+
+SUB Fill_P11K0C0(a AS ARRAY)
+    a[1] = JSON.PARSE(J_INT$)
+ENDSUB
+SUB P11K0C0()
+    DIM c AS ARRAY = [0, 0]
+    Fill_P11K0C0(c)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("7", "P11K0C0R0 int in callee_cell, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] > 1
+    Seen("TRUE", "P11K0C0R1 int in callee_cell, direct: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + 1
+    Seen("8", "P11K0C0R2 int in callee_cell, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT STR$(c[1])
+    Seen("7", "P11K0C0R3 int in callee_cell, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeNum(c[1])
+    Seen("14", "P11K0C0R4 int in callee_cell, direct: func")
+    DIM tv5 AS DOUBLE = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("7", "P11K0C0R5 int in callee_cell, direct: typed")
+ENDSUB
+
+SUB Fill_P11K0C1(a AS ARRAY)
+    DIM pv AS VARIANT = JSON.PARSE(J_INT$)
+    a[1] = pv
+ENDSUB
+SUB P11K0C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_INT$)
+    DIM c AS ARRAY = [0, 0]
+    Fill_P11K0C1(c)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("7", "P11K0C1R0 int in callee_cell, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] > 1
+    Seen("TRUE", "P11K0C1R1 int in callee_cell, variant: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + 1
+    Seen("8", "P11K0C1R2 int in callee_cell, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT STR$(c[1])
+    Seen("7", "P11K0C1R3 int in callee_cell, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeNum(c[1])
+    Seen("14", "P11K0C1R4 int in callee_cell, variant: func")
+    DIM tv5 AS DOUBLE = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("7", "P11K0C1R5 int in callee_cell, variant: typed")
+ENDSUB
+
+SUB Fill_P11K1C0(a AS ARRAY)
+    a[1] = JSON.PARSE(J_DBL$)
+ENDSUB
+SUB P11K1C0()
+    DIM c AS ARRAY = [0, 0]
+    Fill_P11K1C0(c)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("2.5", "P11K1C0R0 dbl in callee_cell, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] > 1
+    Seen("TRUE", "P11K1C0R1 dbl in callee_cell, direct: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] * 2
+    Seen("5", "P11K1C0R2 dbl in callee_cell, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT STR$(c[1])
+    Seen("2.5", "P11K1C0R3 dbl in callee_cell, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeNum(c[1])
+    Seen("5", "P11K1C0R4 dbl in callee_cell, direct: func")
+    DIM tv5 AS DOUBLE = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("2.5", "P11K1C0R5 dbl in callee_cell, direct: typed")
+ENDSUB
+
+SUB Fill_P11K1C1(a AS ARRAY)
+    DIM pv AS VARIANT = JSON.PARSE(J_DBL$)
+    a[1] = pv
+ENDSUB
+SUB P11K1C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_DBL$)
+    DIM c AS ARRAY = [0, 0]
+    Fill_P11K1C1(c)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("2.5", "P11K1C1R0 dbl in callee_cell, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] > 1
+    Seen("TRUE", "P11K1C1R1 dbl in callee_cell, variant: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] * 2
+    Seen("5", "P11K1C1R2 dbl in callee_cell, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT STR$(c[1])
+    Seen("2.5", "P11K1C1R3 dbl in callee_cell, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeNum(c[1])
+    Seen("5", "P11K1C1R4 dbl in callee_cell, variant: func")
+    DIM tv5 AS DOUBLE = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("2.5", "P11K1C1R5 dbl in callee_cell, variant: typed")
+ENDSUB
+
+SUB Fill_P11K2C0(a AS ARRAY)
+    a[1] = JSON.PARSE(J_TEXT$)
+ENDSUB
+SUB P11K2C0()
+    DIM c AS ARRAY = [0, 0]
+    Fill_P11K2C0(c)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("ab", "P11K2C0R0 text in callee_cell, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] = "ab"
+    Seen("TRUE", "P11K2C0R1 text in callee_cell, direct: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + "!"
+    Seen("ab!", "P11K2C0R2 text in callee_cell, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(c[1])
+    Seen("AB", "P11K2C0R3 text in callee_cell, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P11K2C0R4 text in callee_cell, direct: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeText$(c[1])
+    Seen("<ab>", "P11K2C0R5 text in callee_cell, direct: func")
+    DIM tv6 AS STRING = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("ab", "P11K2C0R6 text in callee_cell, direct: typed")
+ENDSUB
+
+SUB Fill_P11K2C1(a AS ARRAY)
+    DIM pv AS VARIANT = JSON.PARSE(J_TEXT$)
+    a[1] = pv
+ENDSUB
+SUB P11K2C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_TEXT$)
+    DIM c AS ARRAY = [0, 0]
+    Fill_P11K2C1(c)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("ab", "P11K2C1R0 text in callee_cell, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] = "ab"
+    Seen("TRUE", "P11K2C1R1 text in callee_cell, variant: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + "!"
+    Seen("ab!", "P11K2C1R2 text in callee_cell, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(c[1])
+    Seen("AB", "P11K2C1R3 text in callee_cell, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P11K2C1R4 text in callee_cell, variant: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeText$(c[1])
+    Seen("<ab>", "P11K2C1R5 text in callee_cell, variant: func")
+    DIM tv6 AS STRING = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("ab", "P11K2C1R6 text in callee_cell, variant: typed")
+ENDSUB
+
+SUB Fill_P11K3C0(a AS ARRAY)
+    a[1] = JSON.PARSE(J_BOOL$)
+ENDSUB
+SUB P11K3C0()
+    DIM c AS ARRAY = [0, 0]
+    Fill_P11K3C0(c)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("TRUE", "P11K3C0R0 bool in callee_cell, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] = TRUE
+    Seen("TRUE", "P11K3C0R1 bool in callee_cell, direct: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT NOT c[1]
+    Seen("FALSE", "P11K3C0R2 bool in callee_cell, direct: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT IIF(c[1], "yes", "no")
+    Seen("yes", "P11K3C0R3 bool in callee_cell, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeFlag$(c[1])
+    Seen("on", "P11K3C0R4 bool in callee_cell, direct: func")
+    IF OPEN_ROWS THEN
+        DIM tv5 AS BOOLEAN = c[1]
+        OUTPUT.CAPTURE_BEGIN
+        PRINT tv5
+        Seen("TRUE", "P11K3C0R5 bool in callee_cell, direct: typed")
+    ENDIF
+ENDSUB
+
+SUB Fill_P11K3C1(a AS ARRAY)
+    DIM pv AS VARIANT = JSON.PARSE(J_BOOL$)
+    a[1] = pv
+ENDSUB
+SUB P11K3C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_BOOL$)
+    DIM c AS ARRAY = [0, 0]
+    Fill_P11K3C1(c)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("TRUE", "P11K3C1R0 bool in callee_cell, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] = TRUE
+    Seen("TRUE", "P11K3C1R1 bool in callee_cell, variant: compare")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT NOT c[1]
+    Seen("FALSE", "P11K3C1R2 bool in callee_cell, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT IIF(c[1], "yes", "no")
+    Seen("yes", "P11K3C1R3 bool in callee_cell, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeFlag$(c[1])
+    Seen("on", "P11K3C1R4 bool in callee_cell, variant: func")
+    DIM tv5 AS BOOLEAN = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv5
+    Seen("TRUE", "P11K3C1R5 bool in callee_cell, variant: typed")
+ENDSUB
+
+SUB Fill_P11K4C0(a AS ARRAY)
+    a[1] = JSON.PARSE(J_NONE$)
+ENDSUB
+SUB P11K4C0()
+    DIM c AS ARRAY = [0, 0]
+    Fill_P11K4C0(c)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("NONE", "P11K4C0R0 none in callee_cell, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TYPEOF(c[1])
+    Seen("NONE", "P11K4C0R1 none in callee_cell, direct: textfn")
+ENDSUB
+
+SUB Fill_P11K4C1(a AS ARRAY)
+    DIM pv AS VARIANT = JSON.PARSE(J_NONE$)
+    a[1] = pv
+ENDSUB
+SUB P11K4C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_NONE$)
+    DIM c AS ARRAY = [0, 0]
+    Fill_P11K4C1(c)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("NONE", "P11K4C1R0 none in callee_cell, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TYPEOF(c[1])
+    Seen("NONE", "P11K4C1R1 none in callee_cell, variant: textfn")
+ENDSUB
+
+SUB Fill_P11K5C0(a AS ARRAY)
+    a[1] = JSON.PARSE(J_NUMARR$)
+ENDSUB
+SUB P11K5C0()
+    DIM c AS ARRAY = [0, 0]
+    Fill_P11K5C0(c)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("[1, 2, 3]", "P11K5C0R0 numarr in callee_cell, direct: print")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT c[1] > 1
+        Seen("[FALSE, TRUE, TRUE]", "P11K5C0R1 numarr in callee_cell, direct: compare")
+    ENDIF
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT c[1] + 1
+        Seen("[2, 3, 4]", "P11K5C0R2 numarr in callee_cell, direct: arith")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("3", "P11K5C0R3 numarr in callee_cell, direct: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT SUM(c[1])
+    Seen("6", "P11K5C0R4 numarr in callee_cell, direct: sum")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1][0]
+    Seen("1", "P11K5C0R5 numarr in callee_cell, direct: cell")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT TakeArr(c[1])
+        Seen("3", "P11K5C0R6 numarr in callee_cell, direct: func")
+    ENDIF
+    DIM tv7 AS ARRAY = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv7
+    Seen("[1, 2, 3]", "P11K5C0R7 numarr in callee_cell, direct: typed")
+ENDSUB
+
+SUB Fill_P11K5C1(a AS ARRAY)
+    DIM pv AS VARIANT = JSON.PARSE(J_NUMARR$)
+    a[1] = pv
+ENDSUB
+SUB P11K5C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_NUMARR$)
+    DIM c AS ARRAY = [0, 0]
+    Fill_P11K5C1(c)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("[1, 2, 3]", "P11K5C1R0 numarr in callee_cell, variant: print")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT c[1] > 1
+        Seen("[FALSE, TRUE, TRUE]", "P11K5C1R1 numarr in callee_cell, variant: compare")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + 1
+    Seen("[2, 3, 4]", "P11K5C1R2 numarr in callee_cell, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("3", "P11K5C1R3 numarr in callee_cell, variant: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT SUM(c[1])
+    Seen("6", "P11K5C1R4 numarr in callee_cell, variant: sum")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1][0]
+    Seen("1", "P11K5C1R5 numarr in callee_cell, variant: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(c[1])
+    Seen("3", "P11K5C1R6 numarr in callee_cell, variant: func")
+    DIM tv7 AS ARRAY = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv7
+    Seen("[1, 2, 3]", "P11K5C1R7 numarr in callee_cell, variant: typed")
+ENDSUB
+
+SUB Fill_P11K6C0(a AS ARRAY)
+    a[1] = JSON.PARSE(J_TEXTARR$)
+ENDSUB
+SUB P11K6C0()
+    DIM c AS ARRAY = [0, 0]
+    Fill_P11K6C0(c)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("[p, q]", "P11K6C0R0 textarr in callee_cell, direct: print")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT c[1] + "!"
+        Seen("[p!, q!]", "P11K6C0R1 textarr in callee_cell, direct: arith")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P11K6C0R2 textarr in callee_cell, direct: len")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT JOIN(c[1], "-")
+        Seen("p-q", "P11K6C0R3 textarr in callee_cell, direct: textfn")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1][1]
+    Seen("q", "P11K6C0R4 textarr in callee_cell, direct: cell")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT TakeArr(c[1])
+        Seen("2", "P11K6C0R5 textarr in callee_cell, direct: func")
+    ENDIF
+    DIM tv6 AS ARRAY = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("[p, q]", "P11K6C0R6 textarr in callee_cell, direct: typed")
+ENDSUB
+
+SUB Fill_P11K6C1(a AS ARRAY)
+    DIM pv AS VARIANT = JSON.PARSE(J_TEXTARR$)
+    a[1] = pv
+ENDSUB
+SUB P11K6C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_TEXTARR$)
+    DIM c AS ARRAY = [0, 0]
+    Fill_P11K6C1(c)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("[p, q]", "P11K6C1R0 textarr in callee_cell, variant: print")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT c[1] + "!"
+        Seen("[p!, q!]", "P11K6C1R1 textarr in callee_cell, variant: arith")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P11K6C1R2 textarr in callee_cell, variant: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT JOIN(c[1], "-")
+    Seen("p-q", "P11K6C1R3 textarr in callee_cell, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1][1]
+    Seen("q", "P11K6C1R4 textarr in callee_cell, variant: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(c[1])
+    Seen("2", "P11K6C1R5 textarr in callee_cell, variant: func")
+    DIM tv6 AS ARRAY = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("[p, q]", "P11K6C1R6 textarr in callee_cell, variant: typed")
+ENDSUB
+
+SUB Fill_P11K7C0(a AS ARRAY)
+    a[1] = JSON.PARSE(J_MAP$)
+ENDSUB
+SUB P11K7C0()
+    DIM c AS ARRAY = [0, 0]
+    Fill_P11K7C0(c)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("{" + CHR$(34) + "k" + CHR$(34) + ": 1, " + CHR$(34) + "m" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}", "P11K7C0R0 map in callee_cell, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT MAP.SIZE(c[1])
+    Seen("2", "P11K7C0R1 map in callee_cell, direct: mapsize")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P11K7C0R2 map in callee_cell, direct: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]{"k"}
+    Seen("1", "P11K7C0R3 map in callee_cell, direct: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(c[1]{"m"})
+    Seen("X", "P11K7C0R4 map in callee_cell, direct: textfn")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT TakeMap(c[1])
+        Seen("2", "P11K7C0R5 map in callee_cell, direct: func")
+    ENDIF
+    DIM tv6 AS MAP = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("{" + CHR$(34) + "k" + CHR$(34) + ": 1, " + CHR$(34) + "m" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}", "P11K7C0R6 map in callee_cell, direct: typed")
+ENDSUB
+
+SUB Fill_P11K7C1(a AS ARRAY)
+    DIM pv AS VARIANT = JSON.PARSE(J_MAP$)
+    a[1] = pv
+ENDSUB
+SUB P11K7C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_MAP$)
+    DIM c AS ARRAY = [0, 0]
+    Fill_P11K7C1(c)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("{" + CHR$(34) + "k" + CHR$(34) + ": 1, " + CHR$(34) + "m" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}", "P11K7C1R0 map in callee_cell, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT MAP.SIZE(c[1])
+    Seen("2", "P11K7C1R1 map in callee_cell, variant: mapsize")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P11K7C1R2 map in callee_cell, variant: len")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]{"k"}
+    Seen("1", "P11K7C1R3 map in callee_cell, variant: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(c[1]{"m"})
+    Seen("X", "P11K7C1R4 map in callee_cell, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeMap(c[1])
+    Seen("2", "P11K7C1R5 map in callee_cell, variant: func")
+    DIM tv6 AS MAP = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("{" + CHR$(34) + "k" + CHR$(34) + ": 1, " + CHR$(34) + "m" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}", "P11K7C1R6 map in callee_cell, variant: typed")
+ENDSUB
+
+SUB Fill_P11K8C0(a AS ARRAY)
+    a[1] = JSON.PARSE(J_MATRIX$)
+ENDSUB
+SUB P11K8C0()
+    DIM c AS ARRAY = [0, 0]
+    Fill_P11K8C0(c)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("[[1, 2, 3], [4, 5, 6]]", "P11K8C0R0 matrix in callee_cell, direct: print")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT c[1] + 1
+        Seen("[[2, 3, 4], [5, 6, 7]]", "P11K8C0R1 matrix in callee_cell, direct: arith")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P11K8C0R2 matrix in callee_cell, direct: len")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT SUM(c[1])
+        Seen("21", "P11K8C0R3 matrix in callee_cell, direct: sum")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1][1][0]
+    Seen("4", "P11K8C0R4 matrix in callee_cell, direct: cell")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT TakeArr(c[1])
+        Seen("2", "P11K8C0R5 matrix in callee_cell, direct: func")
+    ENDIF
+    DIM tv6 AS ARRAY = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("[[1, 2, 3], [4, 5, 6]]", "P11K8C0R6 matrix in callee_cell, direct: typed")
+ENDSUB
+
+SUB Fill_P11K8C1(a AS ARRAY)
+    DIM pv AS VARIANT = JSON.PARSE(J_MATRIX$)
+    a[1] = pv
+ENDSUB
+SUB P11K8C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_MATRIX$)
+    DIM c AS ARRAY = [0, 0]
+    Fill_P11K8C1(c)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("[[1, 2, 3], [4, 5, 6]]", "P11K8C1R0 matrix in callee_cell, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1] + 1
+    Seen("[[2, 3, 4], [5, 6, 7]]", "P11K8C1R1 matrix in callee_cell, variant: arith")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1])
+    Seen("2", "P11K8C1R2 matrix in callee_cell, variant: len")
+    IF OPEN_ROWS THEN
+        OUTPUT.CAPTURE_BEGIN
+        PRINT SUM(c[1])
+        Seen("21", "P11K8C1R3 matrix in callee_cell, variant: sum")
+    ENDIF
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1][1][0]
+    Seen("4", "P11K8C1R4 matrix in callee_cell, variant: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT TakeArr(c[1])
+    Seen("2", "P11K8C1R5 matrix in callee_cell, variant: func")
+    DIM tv6 AS ARRAY = c[1]
+    OUTPUT.CAPTURE_BEGIN
+    PRINT tv6
+    Seen("[[1, 2, 3], [4, 5, 6]]", "P11K8C1R6 matrix in callee_cell, variant: typed")
+ENDSUB
+
+SUB Fill_P11K9C0(a AS ARRAY)
+    a[1] = JSON.PARSE(J_NESTED$)
+ENDSUB
+SUB P11K9C0()
+    DIM c AS ARRAY = [0, 0]
+    Fill_P11K9C0(c)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("{" + CHR$(34) + "a" + CHR$(34) + ": [1, {" + CHR$(34) + "b" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}]}", "P11K9C0R0 nested in callee_cell, direct: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT MAP.SIZE(c[1])
+    Seen("1", "P11K9C0R1 nested in callee_cell, direct: mapsize")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]{"a"}[0]
+    Seen("1", "P11K9C0R2 nested in callee_cell, direct: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(c[1]{"a"}[1]{"b"})
+    Seen("X", "P11K9C0R3 nested in callee_cell, direct: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1]{"a"})
+    Seen("2", "P11K9C0R4 nested in callee_cell, direct: len")
+ENDSUB
+
+SUB Fill_P11K9C1(a AS ARRAY)
+    DIM pv AS VARIANT = JSON.PARSE(J_NESTED$)
+    a[1] = pv
+ENDSUB
+SUB P11K9C1()
+    DIM pv AS VARIANT = JSON.PARSE(J_NESTED$)
+    DIM c AS ARRAY = [0, 0]
+    Fill_P11K9C1(c)
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]
+    Seen("{" + CHR$(34) + "a" + CHR$(34) + ": [1, {" + CHR$(34) + "b" + CHR$(34) + ": " + CHR$(34) + "x" + CHR$(34) + "}]}", "P11K9C1R0 nested in callee_cell, variant: print")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT MAP.SIZE(c[1])
+    Seen("1", "P11K9C1R1 nested in callee_cell, variant: mapsize")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT c[1]{"a"}[0]
+    Seen("1", "P11K9C1R2 nested in callee_cell, variant: cell")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT UCASE$(c[1]{"a"}[1]{"b"})
+    Seen("X", "P11K9C1R3 nested in callee_cell, variant: textfn")
+    OUTPUT.CAPTURE_BEGIN
+    PRINT LEN(c[1]{"a"})
+    Seen("2", "P11K9C1R4 nested in callee_cell, variant: len")
+ENDSUB
+
+P0K0C0()
+P0K0C1()
+P0K1C0()
+P0K1C1()
+P0K2C0()
+P0K2C1()
+P0K3C0()
+P0K3C1()
+P0K4C0()
+P0K4C1()
+P0K5C0()
+P0K5C1()
+P0K6C0()
+P0K6C1()
+P0K7C0()
+P0K7C1()
+P0K8C0()
+P0K8C1()
+P0K9C0()
+P0K9C1()
+P1K0C0()
+P1K0C1()
+P1K1C0()
+P1K1C1()
+P1K2C0()
+P1K2C1()
+P1K3C0()
+P1K3C1()
+P1K4C0()
+P1K4C1()
+P1K5C0()
+P1K5C1()
+P1K6C0()
+P1K6C1()
+P1K7C0()
+P1K7C1()
+P1K8C0()
+P1K8C1()
+P1K9C0()
+P1K9C1()
+P2K0C0()
+P2K0C1()
+P2K1C0()
+P2K1C1()
+P2K2C0()
+P2K2C1()
+P2K3C0()
+P2K3C1()
+P2K4C0()
+P2K4C1()
+P2K5C0()
+P2K5C1()
+P2K6C0()
+P2K6C1()
+P2K7C0()
+P2K7C1()
+P2K8C0()
+P2K8C1()
+P2K9C0()
+P2K9C1()
+P3K0C0()
+P3K0C1()
+P3K1C0()
+P3K1C1()
+P3K2C0()
+P3K2C1()
+P3K3C0()
+P3K3C1()
+P3K4C0()
+P3K4C1()
+P3K5C0()
+P3K5C1()
+P3K6C0()
+P3K6C1()
+P3K7C0()
+P3K7C1()
+P3K8C0()
+P3K8C1()
+P3K9C0()
+P3K9C1()
+P4K0C0()
+P4K0C1()
+P4K1C0()
+P4K1C1()
+P4K2C0()
+P4K2C1()
+P4K3C0()
+P4K3C1()
+P4K4C0()
+P4K4C1()
+P4K5C0()
+P4K5C1()
+P4K6C0()
+P4K6C1()
+P4K7C0()
+P4K7C1()
+P4K8C0()
+P4K8C1()
+P4K9C0()
+P4K9C1()
+P5K0C0([0, 0])
+P5K0C1([0, 0])
+P5K1C0([0, 0])
+P5K1C1([0, 0])
+P5K2C0([0, 0])
+P5K2C1([0, 0])
+P5K3C0([0, 0])
+P5K3C1([0, 0])
+P5K4C0([0, 0])
+P5K4C1([0, 0])
+P5K5C0([0, 0])
+P5K5C1([0, 0])
+P5K6C0([0, 0])
+P5K6C1([0, 0])
+P5K7C0([0, 0])
+P5K7C1([0, 0])
+P5K8C0([0, 0])
+P5K8C1([0, 0])
+P5K9C0([0, 0])
+P5K9C1([0, 0])
+P6K0C0()
+P6K0C1()
+P6K1C0()
+P6K1C1()
+P6K2C0()
+P6K2C1()
+P6K3C0()
+P6K3C1()
+P6K4C0()
+P6K4C1()
+P6K5C0()
+P6K5C1()
+P6K6C0()
+P6K6C1()
+P6K7C0()
+P6K7C1()
+P6K8C0()
+P6K8C1()
+P6K9C0()
+P6K9C1()
+P7K0C0()
+P7K0C1()
+P7K1C0()
+P7K1C1()
+P7K2C0()
+P7K2C1()
+P7K3C0()
+P7K3C1()
+P7K4C0()
+P7K4C1()
+P7K5C0()
+P7K5C1()
+P7K6C0()
+P7K6C1()
+P7K7C0()
+P7K7C1()
+P7K8C0()
+P7K8C1()
+P7K9C0()
+P7K9C1()
+P8K0C0()
+P8K0C1()
+P8K1C0()
+P8K1C1()
+P8K2C0()
+P8K2C1()
+P8K3C0()
+P8K3C1()
+P8K4C0()
+P8K4C1()
+P8K5C0()
+P8K5C1()
+P8K6C0()
+P8K6C1()
+P8K7C0()
+P8K7C1()
+P8K8C0()
+P8K8C1()
+P8K9C0()
+P8K9C1()
+P9K0C0()
+P9K0C1()
+P9K1C0()
+P9K1C1()
+P9K2C0()
+P9K2C1()
+P9K3C0()
+P9K3C1()
+P9K4C0()
+P9K4C1()
+P9K5C0()
+P9K5C1()
+P9K6C0()
+P9K6C1()
+P9K7C0()
+P9K7C1()
+P9K8C0()
+P9K8C1()
+P9K9C0()
+P9K9C1()
+P11K0C0()
+P11K0C1()
+P11K1C0()
+P11K1C1()
+P11K2C0()
+P11K2C1()
+P11K3C0()
+P11K3C1()
+P11K4C0()
+P11K4C1()
+P11K5C0()
+P11K5C1()
+P11K6C0()
+P11K6C1()
+P11K7C0()
+P11K7C1()
+P11K8C0()
+P11K8C1()
+P11K9C0()
+P11K9C1()
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
