@@ -104,6 +104,10 @@
 "way_square":[
  {"when":"flag.vale_saved","do":["sound page","tell sign.to_wood","flag read_way"]},
  {"do":["sound page","tell sign.square"]}],
+"toni":[
+ {"do":["say toni neutral toni.s1","say vally happy toni.s2","say toni angry toni.s3"]}],
+"kraki":[
+ {"do":["say kraki happy kraki.s1","sound hug","clip kraki hug","wait 900","say moehrchen surprised kraki.s2","clip kraki","say hasi happy kraki.s3"]}],
 "tide_bell":[
  {"when":"tide.low","do":["sound tide_bell","tell tide.bell.rise","fade out","tide high","wait 300","fade in"]},
  {"do":["sound tide_bell","tell tide.bell.fall","fade out","tide low","wait 300","fade in"]}],

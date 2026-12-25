@@ -1,7 +1,7 @@
 ' Plays the bunny game in a browser without a window and without sound: title,
 ' a new game, a walk, a room, a saved game, and own files from the editors that
 ' take the place of the game's files. It also measures the work of a frame.
-'   jdBasic tests/wasm/web_bunnies_browser.jdb [address] [folder for pictures | -] [wood]
+'   jdBasic tests/wasm/web_bunnies_browser.jdb [address] [folder for pictures | -] [wood | bay]
 ' "wood" goes to chapter 2 instead: a walk in the wood, the kitchen and the
 ' battle with the owl.
 ' The game is taken from wasm/programs, not from the build. Start
@@ -15,7 +15,8 @@ DIM base$ AS STRING = "http://127.0.0.1:8190/"
 DIM shots$ AS STRING = ""
 IF LEN(cli) > 1 THEN base$ = cli[1]
 IF LEN(cli) > 2 THEN shots$ = IIF(cli[2] = "-", "", cli[2])
-DIM wood_only AS BOOLEAN = LEN(cli) > 3
+DIM wood_only AS BOOLEAN = LEN(cli) > 3 ANDALSO cli[3] = "wood"
+DIM bay_only AS BOOLEAN = LEN(cli) > 3 ANDALSO cli[3] = "bay"
 DIM failed AS INTEGER = 0
 DIM total AS INTEGER = 0
 DIM page AS MAP
@@ -210,6 +211,24 @@ SUB GoToWood()
     Check("it still runs", Running())
 ENDSUB
 
+' The sample of Shell Bay at high and at low water.
+SUB GoToBay()
+    BeginIn("map_bay_sample", "['fade in','tide high']")
+    Check("the bay opens", Where(){"map"} = "map_bay_sample")
+    SLEEP 3000
+    Cost("bay at high water")
+    Shot("b1_bay_high")
+    CDP.NAVIGATE(page, base$ + "?fs=1&again=1")
+    Check("the page is ready again", CDP.WAIT_JS(page, "typeof ide!=='undefined' && !!ide.fs && !!ide.term", 30000))
+    SLEEP 1500
+    CopyGame
+    BeginIn("map_bay_sample", "['fade in']")
+    SLEEP 3000
+    Cost("bay at low water")
+    Shot("b2_bay_low")
+    Check("it still runs", Running())
+ENDSUB
+
 page = OpenMuted()
 CDP.NAVIGATE(page, base$ + "?fs=1")
 TRY
@@ -218,6 +237,10 @@ TRY
     CopyGame
     IF wood_only THEN
         GoToWood
+        THROW "all of the wood is done"
+    ENDIF
+    IF bay_only THEN
+        GoToBay
         THROW "all of the wood is done"
     ENDIF
     Check("the game starts", StartGame())
@@ -299,7 +322,7 @@ TRY
     Shot("9_won")
     Check("the game goes on after the fight", TalkOut())
 CATCH
-    IF NOT wood_only ORELSE INSTR(ERRMSG$, "all of the wood is done") < 0 THEN
+    IF NOT (wood_only ORELSE bay_only) ORELSE INSTR(ERRMSG$, "all of the wood is done") < 0 THEN
         PRINT "stopped: "; ERRMSG$; " at "; ERL
         failed = failed + 1
         PRINT Screen$()
