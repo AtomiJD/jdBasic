@@ -512,10 +512,17 @@ std::string g_last_error;
 std::map<std::string, DirEntry> g_lan_peers;    // by node id, from beacons
 std::map<std::string, ClockOffset> g_offsets;   // by node id
 sock_t g_beacon = BAD_SOCK;
+bool g_beacon_bound = false;   // the beacon socket sits on the JDB_NODE_BIND address
+uint32_t g_beacon_ip = 0;      // that address, in network byte order
 int64_t g_next_beacon = 0;
 
 const uint16_t BEACON_PORT = 47474;
 const char* BEACON_GROUP = "239.255.74.66";
+// With JDB_NODE_BIND each program's beacon socket takes a port of its own in
+// BEACON_PORT .. BEACON_PORT + BEACON_BOUND_PORTS - 1, since a unicast datagram
+// reaches only one of several sockets that share a port; every beacon goes
+// to all of them.
+const uint16_t BEACON_BOUND_PORTS = 32;
 const int64_t BEACON_EVERY = 1000000000LL;
 const int64_t PEER_EXPIRES = 3500000000LL;
 
@@ -1709,8 +1716,84 @@ std::vector<uint32_t> seed_ips() {
     return seeds;
 }
 
-void open_beacon() {
+// The value of an environment variable as the process has it now, also when
+// the program set it after this library was loaded.
+std::string env_now(const char* name) {
+#if defined(_WIN32)
+    DWORD need = GetEnvironmentVariableA(name, nullptr, 0);
+    if (need == 0) return "";
+    std::string v(need, '\0');
+    DWORD k = GetEnvironmentVariableA(name, &v[0], need);
+    v.resize(k < need ? k : 0);
+    return v;
+#else
+    const char* v = std::getenv(name);
+    return v ? v : "";
+#endif
+}
+
+// JDB_NODE_BIND: the one IPv4 address the lan listener and the beacon
+// socket bind to. Answers false when it is unset and raises when it is no
+// IPv4 address.
+bool node_bind_ip(uint32_t& ip) {
+    std::string v = env_now("JDB_NODE_BIND");
+    if (v.empty()) return false;
+    in_addr a{};
+    if (inet_pton(AF_INET, v.c_str(), &a) != 1)
+        throw std::runtime_error("JDB_NODE_BIND must be an IPv4 address such as 127.0.0.1, not \"" + v + "\"");
+    ip = a.s_addr;
+    return true;
+}
+
+// The beacon socket on the JDB_NODE_BIND address: the first free port of
+// the bound range, held alone, without multicast.
+sock_t open_bound_beacon(uint32_t ip) {
+    for (uint16_t i = 0; i < BEACON_BOUND_PORTS; i++) {
+        sock_t s = socket(AF_INET, SOCK_DGRAM, 0);
+        if (s == BAD_SOCK) return BAD_SOCK;
+        // No SO_REUSEADDR: a port another socket holds on this address
+        // refuses the bind, and the next port is tried.
+        sockaddr_in a{};
+        a.sin_family = AF_INET;
+        a.sin_addr.s_addr = ip;
+        a.sin_port = htons((uint16_t)(BEACON_PORT + i));
+        if (bind(s, (sockaddr*)&a, sizeof(a)) == 0) return s;
+        close_sock(s);
+    }
+    char shown_ip[INET_ADDRSTRLEN] = {};
+    in_addr ia{};
+    ia.s_addr = ip;
+    inet_ntop(AF_INET, &ia, shown_ip, sizeof(shown_ip));
+    std::fprintf(stderr, "[node] no free beacon port %u to %u on %s; this program sends beacons but hears none\n",
+                 BEACON_PORT, BEACON_PORT + BEACON_BOUND_PORTS - 1, shown_ip);
+    sock_t s = socket(AF_INET, SOCK_DGRAM, 0);
+    if (s == BAD_SOCK) return BAD_SOCK;
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = ip;
+    a.sin_port = 0;
+    if (bind(s, (sockaddr*)&a, sizeof(a)) != 0) {
+        close_sock(s);
+        return BAD_SOCK;
+    }
+    return s;
+}
+
+void open_beacon(bool bound, uint32_t bind_ip) {
     if (g_beacon != BAD_SOCK) return;
+    if (bound) {
+        sock_t s = open_bound_beacon(bind_ip);
+        if (s == BAD_SOCK) return;
+#if defined(_WIN32)
+        DWORD no_reset = FALSE, ret = 0;
+        WSAIoctl(s, _WSAIOW(IOC_VENDOR, 12), &no_reset, sizeof(no_reset), nullptr, 0, &ret, nullptr, nullptr);
+#endif
+        set_nonblocking(s);
+        g_beacon = s;
+        g_beacon_bound = true;
+        g_beacon_ip = bind_ip;
+        return;
+    }
     sock_t s = socket(AF_INET, SOCK_DGRAM, 0);
     if (s == BAD_SOCK) return;
     int one = 1;
@@ -1765,19 +1848,28 @@ std::string beacon_packet(const LocalNode& n, bool leaving) {
     return "JNB1" + body_of(m);
 }
 
-void send_beacon_to(const std::string& pkt, uint32_t ip) {
+void send_beacon_to(const std::string& pkt, uint32_t ip, uint16_t port = BEACON_PORT) {
     sockaddr_in to{};
     to.sin_family = AF_INET;
     to.sin_addr.s_addr = ip;
-    to.sin_port = htons(BEACON_PORT);
+    to.sin_port = htons(port);
     sendto(g_beacon, pkt.data(), (int)pkt.size(), 0, (const sockaddr*)&to, sizeof(to));
 }
 
 // One beacon of n to the group on every interface, to the broadcast
-// address and to each seed.
+// address and to each seed. On the JDB_NODE_BIND address it goes by unicast
+// only, to every port of the bound range there and at each seed.
 void send_beacon(const LocalNode& n, bool leaving) {
     if (g_beacon == BAD_SOCK) return;
     std::string pkt = beacon_packet(n, leaving);
+    if (g_beacon_bound) {
+        std::vector<uint32_t> to = { g_beacon_ip };
+        for (uint32_t ip : seed_ips())
+            if (std::find(to.begin(), to.end(), ip) == to.end()) to.push_back(ip);
+        for (uint32_t ip : to)
+            for (uint16_t i = 0; i < BEACON_BOUND_PORTS; i++) send_beacon_to(pkt, ip, (uint16_t)(BEACON_PORT + i));
+        return;
+    }
     uint32_t group = 0;
     inet_pton(AF_INET, BEACON_GROUP, &group);
     for (uint32_t ip : local_ipv4s()) {
@@ -1866,9 +1958,15 @@ void read_beacons() {
         e.heard = now_ns();
         bool fresh = known == g_lan_peers.end();
         g_lan_peers[e.id] = e;
-        if (fresh)
+        if (fresh) {
+            // The answer goes to a beacon port only: the sender's port when it
+            // lies in the bound range, else the one beacon port.
+            uint16_t back = BEACON_PORT;
+            uint16_t fport = ntohs(from.sin_port);
+            if (g_beacon_bound && fport >= BEACON_PORT && fport < BEACON_PORT + BEACON_BOUND_PORTS) back = fport;
             for (auto& kv : g_nodes)
-                if (kv.second.lan && kv.second.fp == e.fp) send_beacon_to(beacon_packet(kv.second, false), e.ip);
+                if (kv.second.lan && kv.second.fp == e.fp) send_beacon_to(beacon_packet(kv.second, false), e.ip, back);
+        }
     }
 }
 
@@ -2216,6 +2314,8 @@ int64_t join(const std::string& display, const std::string& scope, const std::st
     }
     if (sc != "local" && sc != "lan") throw std::runtime_error("scope must be \"local\" or \"lan\", not \"" + scope + "\"");
     if (!sockets_ready()) throw std::runtime_error("the socket layer did not start");
+    uint32_t bind_ip = 0;
+    bool bound = sc == "lan" && node_bind_ip(bind_ip);
     std::string name = lower(display);
     std::lock_guard<std::mutex> lock(g_mu);
     for (auto& kv : g_nodes)
@@ -2280,7 +2380,7 @@ int64_t join(const std::string& display, const std::string& scope, const std::st
         sock_t s = socket(AF_INET, SOCK_STREAM, 0);
         sockaddr_in a{};
         a.sin_family = AF_INET;
-        a.sin_addr.s_addr = htonl(INADDR_ANY);
+        a.sin_addr.s_addr = bound ? bind_ip : htonl(INADDR_ANY);
         a.sin_port = 0;
         if (s == BAD_SOCK || bind(s, (sockaddr*)&a, sizeof(a)) != 0 || listen(s, 64) != 0) {
             close_sock(s);
@@ -2323,7 +2423,7 @@ int64_t join(const std::string& display, const std::string& scope, const std::st
     auto& stored = g_nodes[h] = std::move(n);
     write_dir_file(stored);
     if (stored.lan) {
-        open_beacon();
+        open_beacon(bound, bind_ip);
         g_next_beacon = 0;
         wake_io();
     }

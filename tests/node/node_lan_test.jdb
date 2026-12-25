@@ -4,10 +4,14 @@
 ' The first has the key, serves calls and publishes a counter; the second
 ' has another key and must stay invisible.
 '
-' Needs a network interface that carries multicast or broadcast to this
-' machine; a firewall may ask about the beacon port 47474.
+' The nodes bind to 127.0.0.1 (JDB_NODE_BIND), so the beacons and links
+' stay on the loopback interface.
 
 OPTION "EXPLICIT"
+
+' The lan nodes bind to the loopback address only (JDB_NODE_BIND): their
+' beacons go there by unicast and no firewall is asked; a child inherits it.
+SETENV "JDB_NODE_BIND", "127.0.0.1"
 
 DIM argv = OS.ARGS()
 DIM interp AS INTEGER = OS.FEATURE("INTERPRETER")

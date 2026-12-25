@@ -14,6 +14,10 @@
 
 OPTION "EXPLICIT"
 
+' The lan nodes bind to the loopback address only (JDB_NODE_BIND): their
+' beacons go there by unicast and no firewall is asked; a child inherits it.
+SETENV "JDB_NODE_BIND", "127.0.0.1"
+
 DIM argv AS ARRAY = OS.ARGS()
 DIM interp AS INTEGER = OS.FEATURE("INTERPRETER")
 

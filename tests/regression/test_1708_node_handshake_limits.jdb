@@ -12,6 +12,10 @@
 
 OPTION "EXPLICIT"
 
+' The lan nodes bind to the loopback address only (JDB_NODE_BIND): their
+' beacons go there by unicast and no firewall is asked; a child inherits it.
+SETENV "JDB_NODE_BIND", "127.0.0.1"
+
 DIM passed AS INTEGER = 0
 DIM failed AS INTEGER = 0
 

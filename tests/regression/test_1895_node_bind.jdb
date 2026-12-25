@@ -1,0 +1,130 @@
+' JDB_NODE_BIND keeps a lan node of the Node Bus on one address. A value
+' that is no IPv4 address makes NODE.OPEN in the lan scope raise and leaves
+' the local scope alone. Bound to 127.0.0.1, the node answers a beacon from
+' its beacon port in the bound range on that address, its lan port takes
+' connections there, and not on another address of this machine.
+'
+' The forging socket binds 127.0.0.2:47474, a beacon port, so the node's
+' answer to a fresh beacon reaches it by unicast. Everything stays on the
+' loopback interface.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(label$ AS STRING, cond AS BOOLEAN)
+    IF cond THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL " + label$
+    ENDIF
+ENDSUB
+
+CONST BEACON_PORT = 47474
+CONST BOUND_PORTS = 32
+
+DIM tag$ AS STRING = "b" + STR$(OS.PID())
+DIM key$ AS STRING = "bind-" + tag$
+DIM fp$ AS STRING = LEFT$(CODEC.SHA256$(key$), 16)
+DIM v_name$ AS STRING = "bv_" + tag$
+
+FUNC BODY$(v AS VARIANT) AS STRING
+    RETURN MID$(NODE.PACK$(v), 4)
+ENDFUNC
+
+FUNC VALUE_OF(body$ AS STRING) AS VARIANT
+    RETURN NODE.UNPACK("JDV" + CHR$(1) + body$)
+ENDFUNC
+
+' ── a value that is no address ───────────────────────────────
+
+SETENV "JDB_NODE_BIND", "not-an-address"
+DIM bad_msg$ AS STRING = ""
+TRY
+    DIM bad_node AS DOUBLE = NODE.OPEN("bx_" + tag$, "lan", key$)
+    NODE.LEAVE bad_node
+CATCH
+    bad_msg$ = ERRMSG$
+ENDTRY
+Check("a value that is no IPv4 address raises in the lan scope", INSTR(bad_msg$, "JDB_NODE_BIND") > 0)
+Check("the error names the value", INSTR(bad_msg$, "not-an-address") > 0)
+
+DIM local_ok AS BOOLEAN = FALSE
+TRY
+    DIM local_node AS DOUBLE = NODE.OPEN("bl_" + tag$, "local")
+    local_ok = local_node <> 0
+    NODE.LEAVE local_node
+CATCH
+    local_ok = FALSE
+ENDTRY
+Check("the local scope does not read JDB_NODE_BIND", local_ok)
+
+' ── bound to the loopback address ────────────────────────────
+
+SETENV "JDB_NODE_BIND", "127.0.0.1"
+DIM victim AS DOUBLE = NODE.OPEN(v_name$, "lan", key$)
+Check("a lan node opens on 127.0.0.1", victim <> 0)
+DIM udp AS INTEGER = NET.UDP(BEACON_PORT, "127.0.0.2")
+DIM lis AS INTEGER = NET.LISTEN(0, "127.0.0.2")
+Check("the forging socket binds 127.0.0.2:" + STR$(BEACON_PORT), udp <> 0 ANDALSO lis <> 0)
+
+DIM v_port AS INTEGER = 0
+DIM from_host$ AS STRING = ""
+DIM from_port AS INTEGER = 0
+IF udp <> 0 ANDALSO lis <> 0 THEN
+    DIM b AS MAP = {"ID": "f0" + tag$, "NAME": "bf_" + tag$, "HOST": "far-" + tag$, "PORT": NET.PORT(lis), "PID": 1, "FP": fp$, "STARTED": 0, "TOPICS": [], "LEAVE": FALSE}
+    DIM forged$ AS STRING = "JNB1" + BODY$(b)
+    DIM learn_end AS DOUBLE = TICK() + 5000
+    DIM next_send AS DOUBLE = 0
+    DIM p AS INTEGER
+    DIM sent AS INTEGER
+    DO WHILE TICK() < learn_end ANDALSO v_port = 0
+        IF TICK() >= next_send THEN
+            FOR p = 0 TO BOUND_PORTS - 1
+                sent = NET.SENDTO(udp, "127.0.0.1", BEACON_PORT + p, forged$)
+            NEXT p
+            next_send = TICK() + 500
+        ENDIF
+        DIM dg AS VARIANT = NET.RECVFROM(udp, 200)
+        IF TYPEOF(dg) = "OBJECT" THEN
+            DIM data$ AS STRING = dg{"data"}
+            IF LEFT$(data$, 4) = "JNB1" THEN
+                DIM bm AS VARIANT = VALUE_OF(MID$(data$, 4))
+                IF TYPEOF(bm) = "OBJECT" THEN
+                    IF LCASE$(STR$(bm{"NAME"} ?? "")) = v_name$ THEN
+                        v_port = bm{"PORT"}
+                        from_host$ = dg{"host"}
+                        from_port = dg{"port"}
+                    ENDIF
+                ENDIF
+            ENDIF
+        ENDIF
+    LOOP
+ENDIF
+Check("the bound node answers a beacon", v_port <> 0)
+Check("the answer comes from 127.0.0.1", from_host$ = "127.0.0.1")
+Check("the answer comes from a port of the bound range", from_port >= BEACON_PORT ANDALSO from_port < BEACON_PORT + BOUND_PORTS)
+
+DIM on_loop AS INTEGER = 0
+IF v_port <> 0 THEN on_loop = NET.CONNECT("127.0.0.1", v_port, 3000)
+Check("the lan port takes a connection on 127.0.0.1", on_loop <> 0)
+IF on_loop <> 0 THEN DIM closed_loop AS BOOLEAN = NET.CLOSE(on_loop)
+
+' Another address of this machine, when it has one: the lan port is not there.
+DIM other$ AS STRING = OS.IP$()
+IF v_port <> 0 ANDALSO other$ <> "" ANDALSO LEFT$(other$, 4) <> "127." THEN
+    DIM on_other AS INTEGER = NET.CONNECT(other$, v_port, 1500)
+    Check("the lan port is not open on " + other$, on_other = 0)
+    IF on_other <> 0 THEN DIM closed_other AS BOOLEAN = NET.CLOSE(on_other)
+ELSE
+    Check("no other address to try", TRUE)
+ENDIF
+
+IF udp <> 0 THEN DIM closed_udp AS BOOLEAN = NET.CLOSE(udp)
+IF lis <> 0 THEN DIM closed_lis AS BOOLEAN = NET.CLOSE(lis)
+NODE.LEAVE victim
+SETENV "JDB_NODE_BIND", ""
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
