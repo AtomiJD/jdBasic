@@ -136,6 +136,10 @@ SUB FreePictures()
     FOR EACH one IN swaps
         GFX.FREEIMAGE(one{"img"})
     NEXT one
+    FOR EACH one IN MAP.VALUES(carts)
+        GFX.FREEIMAGE(one{"img"})
+    NEXT one
+    carts = {}
     DIM cut = 0
     FOR EACH one IN greys
         FOR EACH cut IN MAP.VALUES(one{"cuts"})
@@ -356,6 +360,7 @@ SUB MakeSwaps()
 ENDSUB
 
 FUNC SwapOn(s) AS BOOLEAN
+    IF MAP.EXISTS(s, "switch") THEN RETURN SWITCHSET$(s{"switch"}) = s{"set"}
     IF s{"door"} THEN
         IF ISNONE(OPENDOOR) THEN RETURN FALSE
         DIM d = OPENDOOR
@@ -406,6 +411,221 @@ SUB DrawSwaps(place$, cam_x, cam_y)
     NEXT s
 ENDSUB
 
+' ---- carts and switches ----
+
+' The track is the layer "rails". The stamps of the tile set name its pieces:
+' "Rail ew" by the sides the track leaves a cell, "Buffer e" by its open side.
+' A switch is an object with `sides` (stem, through, branch) and `tiles`
+' (straight, turned); a lever names its `switch`. What is set and where a cart
+' stands is kept with the game under "track".
+DIM rail_cells = []             ' the layer "rails", [] on a map without a track
+DIM rail_kind = {}              ' tile of the track -> {"sides", "buffer"}
+DIM switch_at = {}              ' "col,row" -> the switch that lies there
+DIM carts = {}                  ' cart -> where it stands and its picture
+
+FUNC TrackState()
+    IF NOT MAP.EXISTS(BUNNY_RULES.S, "track") THEN BUNNY_RULES.S{"track"} = {}
+    RETURN BUNNY_RULES.S{"track"}
+ENDFUNC
+
+FUNC WayOf(side$)
+    DIM ways = {"n": [0, -1], "e": [1, 0], "s": [0, 1], "w": [-1, 0]}
+    RETURN ways{side$}
+ENDFUNC
+
+FUNC Across$(side$)
+    DIM other = {"n": "s", "e": "w", "s": "n", "w": "e"}
+    RETURN other{side$}
+ENDFUNC
+
+FUNC CellOf(o)
+    RETURN [INT(o{"x"} / TILE), INT(o{"y"} / TILE)]
+ENDFUNC
+
+FUNC TilesOf(o)
+    RETURN SELECT(LAMBDA t$ -> VAL(t$), SPLIT(Props(o){"tiles"}, " "))
+ENDFUNC
+
+FUNC TilePicture(tiles, cols)
+    DIM k = 0
+    DIM img = GFX.NEWTARGET(cols * TILE, INT(LEN(tiles) / cols) * TILE, FALSE)
+    GFX.TARGET img, TRUE
+    FOR k = 0 TO LEN(tiles) - 1
+        DIM t = tiles[k] - 1
+        IF t >= 0 THEN GFX.DRAWIMAGE_REGION(tiles_img, (t MOD 16) * TILE, INT(t / 16) * TILE, TILE, TILE, (k MOD cols) * TILE, INT(k / cols) * TILE)
+    NEXT k
+    GFX.TARGET BUNNY_CORE.VIEWIMAGE()
+    RETURN img
+ENDFUNC
+
+EXPORT FUNC SWITCHSET$(name$)
+    RETURN TrackState(){map_name$ + "/" + name$} ?? (Props(by_name{name$}){"set"} ?? "straight")
+ENDFUNC
+
+' Throws the switch a lever belongs to.
+EXPORT SUB PULLLEVER(name$)
+    DIM sw_name$ = Props(by_name{name$}){"switch"}
+    DIM state = TrackState()
+    state{map_name$ + "/" + sw_name$} = IIF(SWITCHSET$(sw_name$) = "turned", "straight", "turned")
+ENDSUB
+
+' The tiles of switches and levers leave the layers before the map is drawn:
+' the one that is set is shown as a picture of its own. A lever stays a wall.
+SUB LiftTrackTiles()
+    DIM o = NONE
+    DIM l = NONE
+    FOR EACH o IN APPEND(APPEND([], by_type{"switch"} ?? []), by_type{"lever"} ?? [])
+        DIM ids = TilesOf(o)
+        DIM c = CellOf(o)
+        FOR EACH l IN m{"layers"}
+            DIM grid = l{"data"}
+            IF grid[c[1]][c[0]] = ids[0] ORELSE grid[c[1]][c[0]] = ids[1] THEN
+                grid[c[1]][c[0]] = 0
+                l{"data"} = grid
+            ENDIF
+        NEXT l
+        IF Props(o){"type"} = "lever" THEN
+            walls[c[1]][c[0]] = 1
+            walls_low[c[1]][c[0]] = 1
+        ENDIF
+    NEXT o
+ENDSUB
+
+' The cell beside a buffer where a cart rests, and the side it leaves by.
+FUNC RestCell(buffer$)
+    DIM c = CellOf(by_name{buffer$})
+    DIM side$ = rail_kind{STR$(rail_cells[c[1]][c[0]])}{"sides"}
+    DIM way = WayOf(side$)
+    RETURN [c[0] + way[0], c[1] + way[1], side$]
+ENDFUNC
+
+SUB MakeTrack()
+    DIM l = NONE
+    DIM o = NONE
+    DIM st = NONE
+    DIM k = 0
+    rail_cells = []
+    rail_kind = {}
+    switch_at = {}
+    carts = {}
+    FOR EACH l IN m{"layers"}
+        IF l{"name"} = "rails" THEN rail_cells = l{"data"}
+    NEXT l
+    IF LEN(rail_cells) = 0 THEN EXITSUB
+    DIM cart_stamp = NONE
+    FOR EACH st IN BUNNY_CORE.READ(REPLACE$(m{"tileset"}, ".png", ".json")){"stamps"} ?? []
+        DIM w = SPLIT(st{"name"}, " ")
+        IF LEN(w) = 2 ANDALSO (w[0] = "Rail" ORELSE w[0] = "Buffer") THEN rail_kind{STR$(st{"tiles"}[0])} = {"sides": w[1], "buffer": w[0] = "Buffer"}
+        IF st{"name"} = (here{"cart"} ?? "Mine cart") THEN cart_stamp = st
+    NEXT st
+    FOR EACH o IN APPEND(APPEND([], by_type{"switch"} ?? []), by_type{"lever"} ?? [])
+        DIM ids = TilesOf(o)
+        DIM c = CellOf(o)
+        DIM sw_name$ = IIF(Props(o){"type"} = "lever", Props(o){"switch"}, o{"name"})
+        IF Props(o){"type"} = "switch" THEN switch_at{STR$(c[0]) + "," + STR$(c[1])} = o
+        FOR k = 0 TO 1
+            PUSH(swaps, {"img": TilePicture([ids[k]], 1), "x": c[0] * TILE, "y": c[1] * TILE, "w": TILE, "h": TILE, "place": "under", "when": "", "door": FALSE, "on": FALSE, "asked": -1000, "switch": sw_name$, "set": ["straight", "turned"][k]})
+        NEXT k
+    NEXT o
+    FOR EACH o IN by_type{"cart"} ?? []
+        IF ISNONE(cart_stamp) THEN THROW "the tile set has no picture of a cart"
+        DIM buffer$ = TrackState(){map_name$ + "/" + o{"name"}} ?? Props(o){"at"}
+        DIM rest = RestCell(buffer$)
+        carts{o{"name"}} = {"name": o{"name"}, "img": TilePicture(cart_stamp{"tiles"}, cart_stamp{"cols"}), "w": cart_stamp{"cols"} * TILE, "h": cart_stamp{"rows"} * TILE, "x": rest[0] * TILE + TILE / 2, "y": (rest[1] + 1) * TILE, "cell": [rest[0], rest[1]], "at": buffer$}
+        walls[rest[1]][rest[0]] = walls[rest[1]][rest[0]] + 1
+    NEXT o
+ENDSUB
+
+' The side a cart leaves a cell by that it entered from `came$`, "" where the
+' track ends.
+FUNC OutOf$(col, row, came$)
+    DIM key$ = STR$(col) + "," + STR$(row)
+    IF MAP.EXISTS(switch_at, key$) THEN
+        DIM sides$ = Props(switch_at{key$}){"sides"}
+        IF came$ <> LEFT$(sides$, 1) THEN RETURN LEFT$(sides$, 1)
+        RETURN IIF(SWITCHSET$(switch_at{key$}{"name"}) = "turned", MID$(sides$, 2, 1), MID$(sides$, 1, 1))
+    ENDIF
+    DIM kind = rail_kind{STR$(rail_cells[row][col])} ?? NONE
+    IF ISNONE(kind) THEN RETURN ""
+    IF LEN(kind{"sides"}) = 4 THEN RETURN Across$(came$)
+    IF INSTR(kind{"sides"}, came$) < 0 THEN RETURN ""
+    RETURN REPLACE$(kind{"sides"}, came$, "")
+ENDFUNC
+
+' The way of a cart from the buffer it stands at to the next one: the cells it
+' runs over and the name of that buffer, "" when the track leads to none.
+EXPORT FUNC CARTWAY(cart$)
+    DIM rest = RestCell(carts{cart$}{"at"})
+    DIM cells = [[rest[0], rest[1]]]
+    DIM col = rest[0]
+    DIM row = rest[1]
+    DIM came$ = Across$(rest[2])
+    DIM o = NONE
+    DIM n = 0
+    FOR n = 1 TO cols_n * rows_n
+        DIM out$ = OutOf$(col, row, came$)
+        IF out$ = "" THEN EXITFOR
+        DIM way = WayOf(out$)
+        col = col + way[0]
+        row = row + way[1]
+        IF col < 0 ORELSE row < 0 ORELSE col >= cols_n ORELSE row >= rows_n THEN EXITFOR
+        DIM kind = rail_kind{STR$(rail_cells[row][col])} ?? {"buffer": FALSE}
+        IF kind{"buffer"} THEN
+            FOR EACH o IN by_type{"buffer"} ?? []
+                IF CellOf(o)[0] = col ANDALSO CellOf(o)[1] = row THEN RETURN {"cells": cells, "to": o{"name"}}
+            NEXT o
+            EXITFOR
+        ENDIF
+        PUSH(cells, [col, row])
+        came$ = Across$(out$)
+    NEXT n
+    RETURN {"cells": cells, "to": ""}
+ENDFUNC
+
+' Shows a cart at a place of the map while it runs.
+EXPORT SUB CARTTO(cart$, x, y)
+    carts{cart$}{"x"} = x
+    carts{cart$}{"y"} = y
+ENDSUB
+
+' The cart stands at a buffer from now on, and the party beside it.
+EXPORT SUB CARTREST(cart$, buffer$)
+    DIM cart = carts{cart$}
+    DIM rest = RestCell(buffer$)
+    DIM state = TrackState()
+    walls[cart{"cell"}[1]][cart{"cell"}[0]] = walls[cart{"cell"}[1]][cart{"cell"}[0]] - 1
+    walls[rest[1]][rest[0]] = walls[rest[1]][rest[0]] + 1
+    cart{"cell"} = [rest[0], rest[1]]
+    cart{"at"} = buffer$
+    cart{"x"} = rest[0] * TILE + TILE / 2
+    cart{"y"} = (rest[1] + 1) * TILE
+    state{map_name$ + "/" + cart$} = buffer$
+    DIM dry = FREEPLACE(cart{"x"}, cart{"y"} + TILE / 2)
+    PutParty(dry[0], dry[1], "up")
+ENDSUB
+
+' The buffer a cart stands at.
+EXPORT FUNC CARTAT$(cart$)
+    RETURN carts{cart$}{"at"}
+ENDFUNC
+
+' The party is in the cart and not seen, or out of it again.
+EXPORT SUB RIDING(on_now)
+    DIM a = NONE
+    FOR EACH a IN ACTORS
+        IF a{"kind"} = "hero" ORELSE (a{"follows"} ?? FALSE) THEN a{"hidden"} = on_now
+    NEXT a
+ENDSUB
+
+SUB DrawCarts(cam_x, cam_y)
+    DIM cart = NONE
+    FOR EACH cart IN MAP.VALUES(carts)
+        DIM sx = cart{"x"} - cart{"w"} / 2 - cam_x
+        DIM sy = cart{"y"} - cart{"h"} - cam_y
+        IF sx < VIEW_W ANDALSO sx + cart{"w"} > 0 ANDALSO sy < VIEW_H ANDALSO sy + cart{"h"} > 0 THEN GFX.DRAWQUAD(cart{"img"}, [sx, sx + cart{"w"}, sx + cart{"w"}, sx], [sy, sy, sy + cart{"h"}, sy + cart{"h"}], 255, "BLEND", 1)
+    NEXT cart
+ENDSUB
+
 ' ---- opening a map ----
 
 DIM by_name = {}                ' the objects of the map by name and by type
@@ -422,7 +642,7 @@ SUB SortObjects()
         IF NOT MAP.EXISTS(by_name, o{"name"}) THEN by_name{o{"name"}} = o
         IF NOT MAP.EXISTS(by_type, kind$) THEN by_type{kind$} = []
         PUSH(by_type{kind$}, o)
-        IF kind$ = "sign" ORELSE kind$ = "search" ORELSE kind$ = "dig" ORELSE kind$ = "bell" ORELSE kind$ = "pier" ORELSE (kind$ = "spot" ANDALSO MAP.EXISTS(Props(o), "talk")) THEN PUSH(to_touch, o)
+        IF kind$ = "sign" ORELSE kind$ = "search" ORELSE kind$ = "dig" ORELSE kind$ = "bell" ORELSE kind$ = "pier" ORELSE kind$ = "lever" ORELSE kind$ = "seal" ORELSE (kind$ = "spot" ANDALSO MAP.EXISTS(Props(o), "talk")) THEN PUSH(to_touch, o)
     NEXT o
 ENDSUB
 
@@ -471,8 +691,10 @@ EXPORT SUB OPENMAP(name$, at$)
             IF Props(o){"type"} = "grey" THEN PUSH(greys, {"id": Props(o){"id"}, "x": o{"x"}, "y": o{"y"}, "w": o{"w"}, "h": o{"h"}, "ring": -1, "cx": 0, "cy": 0, "cuts": {}})
         NEXT o
         FindWalls
+        LiftTrackTiles
         Bake
         MakeSwaps
+        MakeTrack
         DIM filled = ZEROS([rows_n, cols_n])
         DIM l = NONE
         FOR EACH l IN m{"layers"}
@@ -1634,6 +1856,14 @@ EXPORT FUNC NEARBY()
             ENDIF
         ENDIF
     NEXT o
+    DIM cart = NONE
+    FOR EACH cart IN MAP.VALUES(carts)
+        far = SQR((cart{"x"} - px) ^ 2 + (cart{"y"} - TILE / 2 - py) ^ 2)
+        IF far < MIN([least, 24]) THEN
+            least = far
+            best = {"type": "cart", "name": cart{"name"}, "actor": NONE, "props": {}, "x": cart{"x"}, "y": cart{"y"} - 40}
+        ENDIF
+    NEXT cart
     RETURN best
 ENDFUNC
 
@@ -2432,6 +2662,7 @@ EXPORT SUB DRAW()
         DrawMoving(cam_x, cam_y, TRUE)
     ENDIF
     DrawSwaps("under", cam_x, cam_y)
+    DrawCarts(cam_x, cam_y)
     DrawShelves(cam_x, cam_y)
     DIM near = FILTER(LAMBDA USE(cam_x, cam_y) q -> NOT q{"hidden"} ANDALSO q{"x"} > cam_x - 40 ANDALSO q{"x"} < cam_x + 680 ANDALSO q{"y"} > cam_y - 20 ANDALSO q{"y"} < cam_y + 430 ANDALSO InView(q{"x"}, q{"y"} - 4) ANDALSO NOT Sheltered(q), Around())
     DrawWater(near, cam_x, cam_y)

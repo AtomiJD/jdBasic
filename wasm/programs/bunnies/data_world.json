@@ -22,6 +22,7 @@
  "sky":true,"grey":"set_bay_grey.png","song":"bay:1","weather":[],"ambient":[["surf_low",0.3,"all","tide.low"],["surf_high",0.35,"all","tide.high & flag.bay_saved"],["rigging",0.2,"all","flag.bay_saved"]],"steps":"step_stone","fight":"map_fight_bay","text":"place.bay"},
 "map_bay_rooms":{"sky":false,"song":"bay_tavern","weather":["motes"],"ambient":[],"steps":"step_wood","fight":"map_fight_bay","text":"place.bay_rooms"},
 "map_hollow":{"shelves":[{"shop":"badger","spots":"goods","count":8}],"sky":false,"hour":23,"song":"rooms","weather":["motes"],"ambient":[],"steps":"step_wood","fight":"map_fight_owl","text":"place.hollow"},
+"map_vault_sample":{"sky":false,"song":"vault","weather":["motes"],"ambient":[],"steps":"step_stone","fight":"map_fight_vale","text":"place.vault","grey":"set_vault_grey.png","cart":"Mine cart"},
 "map_bay_sample":{"sky":true,"song":"bay","weather":[],"ambient":[],"steps":"step_stone","fight":"map_fight_vale","text":"place.bay"},
 "map_wood_sample":{"tracks":{"list":[0,1,2,3,4,5,6],"until":"flag.frogs_sing"},"sky":false,"hour":23,"climate":"wood","rays":{"color":"moon","from":0,"to":24,"count":4,"strength":20},"grey":"set_wood_grey.png","song":"wood","weather":["spores","leaves"],"ambient":[["wind",0.2,"all"],["whisper",0.25,"all"]],"steps":"step_grass","fight":"map_fight_vale","text":"place.wood"},
 "map_rooms":{"shelves":[{"shop":"keeper","spots":"slot","count":8}],"sky":false,"song":"rooms","weather":["motes"],"ambient":[],"steps":"step_wood","fight":"map_fight_cellar","text":"place.rooms"}},

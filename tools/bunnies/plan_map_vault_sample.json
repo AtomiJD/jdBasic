@@ -37,7 +37,6 @@
 "put Vault gate: 22,28",
 "put_detail Daylight: 23,31",
 
-"put Mine cart: 6,14",
 "put Switch lever turned: 27,13",
 "put Mine lamp lit: 18,12 29,12",
 "put Mine lamp out: 30,20 41,12",
@@ -81,7 +80,7 @@
 "object grey grey_lamp3: 27,16,9,11 id=lamp3",
 "object grey grey_lamp4: 39,9,6,8 id=lamp4",
 
-"object seal seal_hall: 31,8,2,1 id=hall",
+"object seal seal_hall: 31,8,2,1 id=hall when=!flag.seal_hall",
 "object swap seal_hall_open: 31,6,2,3 layer=things cols=2 tiles=@Sealed_door_open when=flag.seal_hall",
 "object search find_buffer: 43,14 text=search.vault_box coins=30",
 "object swap find_buffer_picture: 43,14,1,1 layer=things cols=1 tiles=@Strongbox when=!taken.map_vault_sample/find_buffer",

@@ -1,11 +1,12 @@
-' Checks the rules of the vaults: the invoice with one wrong sum, and its
-' window played by hand.
+' Checks the rules of the vaults: the invoice with one wrong sum and its window
+' played by hand, and carts, switches and levers on the sample of the lamp hall.
 '   jdBasic tools/bunnies/test_vault.jdb <folder with own files> [picture]
 ' Run from the repository root with JDBASIC_PATH naming lib and
 ' wasm/programs/bunnies.
 OPTION "EXPLICIT"
 IMPORT BUNNY_CORE
 IMPORT BUNNY_RULES
+IMPORT BUNNY_WORLD
 IMPORT BUNNY_PLAY
 IMPORT BUNNY_GAME
 IMPORT BUNNY_MENU
@@ -112,5 +113,60 @@ Check("after a stamp on a right row the next one still opens it", Played(["wrong
 Check("a stamp on a right row brings a new invoice", LEN(seen) = 2 ANDALSO JSON.STRINGIFY$(seen[0]) <> JSON.STRINGIFY$(seen[1]))
 Check("shutting the window leaves the seal shut", NOT Played(["back"]))
 Check("the window leaves the game running", BUNNY_MENU.LEAVE = "" ANDALSO NOT BUNNY_PLAY.LOST)
+
+' ---- carts and switches, on the sample of the lamp hall ----
+
+DIM ride_frames = 0
+
+SUB RideScene()
+    ride_frames = ride_frames + 1
+    IF ride_frames > 2000 THEN THROW "the cart never arrives"
+    IF ride_frames = 60 ANDALSO shot$ <> "" THEN BUNNY_CORE.SNAP(REPLACE$(shot$, ".png", "_ride.png"))
+    BUNNY_GAME.WORLDSCENE()
+ENDSUB
+
+FUNC Cart()
+    RETURN {"type": "cart", "name": "cart_hall", "actor": NONE, "props": {}}
+ENDFUNC
+
+BUNNY_PLAY.AUTO = TRUE
+BUNNY_GAME.BEGINNEW()
+BUNNY_WORLD.FROZEN = FALSE
+BUNNY_GAME.HOOKDOOR(["map_vault_sample", "start"])
+FOR k = 1 TO 5
+    BUNNY_GAME.GAMEFRAME()
+NEXT k
+Check("the party stands in the lamp hall", BUNNY_WORLD.MAPNAME$() = "map_vault_sample" ANDALSO NOT BUNNY_WORLD.STUCK(BUNNY_WORLD.PLAYER{"x"}, BUNNY_WORLD.PLAYER{"y"}))
+Check("the switch lies as the map says", BUNNY_WORLD.SWITCHSET$("switch_hall") = "turned")
+Check("with the switch turned the track leads south", BUNNY_WORLD.CARTWAY("cart_hall"){"to"} = "buffer_south")
+BUNNY_WORLD.PutParty(27 * 16 + 8, 14 * 16 + 12, "up")
+DIM near_lever = BUNNY_WORLD.NEARBY()
+Check("the lever is within reach from the track", NOT ISNONE(near_lever) ANDALSO (near_lever ?? {"type": ""}){"type"} = "lever")
+IF NOT ISNONE(near_lever) THEN BUNNY_PLAY.USENEAR(near_lever)
+Check("the lever throws the switch", BUNNY_WORLD.SWITCHSET$("switch_hall") = "straight")
+Check("with the switch straight the track leads east", BUNNY_WORLD.CARTWAY("cart_hall"){"to"} = "buffer_east")
+BUNNY_PLAY.USENEAR(Cart())
+Check("the cart stands at the east buffer", BUNNY_WORLD.CARTAT$("cart_hall") = "buffer_east")
+Check("the party stands beside it, on free ground", BUNNY_WORLD.NEARTO(["buffer_east", 40]) ANDALSO NOT BUNNY_WORLD.STUCK(BUNNY_WORLD.PLAYER{"x"}, BUNNY_WORLD.PLAYER{"y"}))
+Check("the find behind the buffer is close", BUNNY_WORLD.NEARTO(["find_buffer", 48]))
+Check("the cart can be used where it stands now", (BUNNY_WORLD.NEARBY() ?? {"type": ""}){"type"} = "cart")
+BUNNY_WORLD.FORGETMAP()
+BUNNY_GAME.HOOKDOOR(["map_vault_sample", "start"])
+Check("the cart is where it was left when the map is opened again", BUNNY_WORLD.CARTAT$("cart_hall") = "buffer_east" ANDALSO BUNNY_WORLD.SWITCHSET$("switch_hall") = "straight")
+BUNNY_PLAY.USENEAR(Cart())
+Check("from the east the cart runs back to the west buffer", BUNNY_WORLD.CARTAT$("cart_hall") = "buffer_west")
+BUNNY_WORLD.PULLLEVER("lever_hall")
+BUNNY_PLAY.AUTO = FALSE
+BUNNY_CORE.SETSCENE(RideScene@)
+BUNNY_PLAY.USENEAR(Cart())
+Check("ridden frame by frame the cart reaches the south buffer", BUNNY_WORLD.CARTAT$("cart_hall") = "buffer_south" ANDALSO ride_frames > 20)
+Check("after the ride the party is seen and the world moves again", NOT BUNNY_WORLD.PLAYER{"hidden"} ANDALSO NOT BUNNY_WORLD.FROZEN ANDALSO ISNONE(BUNNY_WORLD.LOOKAT))
+BUNNY_PLAY.USENEAR(Cart())
+Check("from the south the cart runs back to the west buffer", BUNNY_WORLD.CARTAT$("cart_hall") = "buffer_west")
+BUNNY_PLAY.AUTO = TRUE
+IF shot$ <> "" THEN
+    BUNNY_GAME.GAMEFRAME()
+    BUNNY_CORE.SNAP(REPLACE$(shot$, ".png", "_hall.png"))
+ENDIF
 
 PRINT "RESULTS: "; passed; " passed, "; failed; " failed"

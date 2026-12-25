@@ -683,6 +683,37 @@ SUB GetThing(props)
     IF (props{"coins"} ?? 0) > 0 THEN done = BUNNY_RULES.EFFECT("coins " + STR$(props{"coins"}))
 ENDSUB
 
+' The party rides a cart from its buffer to the next one, as the switches lie.
+SUB RideCart(name$)
+    DIM way = BUNNY_WORLD.CARTWAY(name$)
+    DIM cells = way{"cells"}
+    IF way{"to"} = "" THEN
+        RUNSTEPS(["tell cart.stuck"], "")
+        EXITSUB
+    ENDIF
+    DIM was = BUNNY_WORLD.FROZEN
+    DIM gone = 0
+    DIM total = (LEN(cells) - 1) * 16
+    BUNNY_WORLD.FROZEN = TRUE
+    BUNNY_WORLD.RIDING(TRUE)
+    BUNNY_SOUND.SFX("door", 0.5, 0.7)
+    DO WHILE gone < total ANDALSO NOT AUTO ANDALSO NOT Over()
+        gone = MIN([total, gone + MAX([BUNNY_CORE.SPENT, 0.016]) * 150])
+        DIM k = MIN([INT(gone / 16), LEN(cells) - 2])
+        DIM part = gone / 16 - k
+        DIM x = LERP(cells[k][0], cells[k + 1][0], part) * 16 + 8
+        DIM y = LERP(cells[k][1], cells[k + 1][1], part) * 16 + 16
+        BUNNY_WORLD.CARTTO(name$, x, y)
+        BUNNY_WORLD.LOOKAT = [x, y - 8]
+        BEGINFRAME
+        FINISHFRAME
+    LOOP
+    BUNNY_WORLD.LOOKAT = NONE
+    BUNNY_WORLD.CARTREST(name$, way{"to"})
+    BUNNY_WORLD.RIDING(FALSE)
+    BUNNY_WORLD.FROZEN = was
+ENDSUB
+
 EXPORT SUB USENEAR(near)
     DIM a = near{"actor"}
     DIM p = near{"props"}
@@ -710,6 +741,18 @@ EXPORT SUB USENEAR(near)
                 BUNNY_SOUND.SFX("splash_boat", 0.5, 1)
             ELSE
                 RUNSTEPS(["tell boat.dry"], "")
+            ENDIF
+        CASE "lever"
+            BUNNY_SOUND.SFX("locked", 0.5, 1.3)
+            BUNNY_WORLD.PULLLEVER(near{"name"})
+        CASE "cart"
+            RideCart(near{"name"})
+        CASE "seal"
+            ' A seal with a talk of its own is opened by that talk.
+            IF MAP.EXISTS(BUNNY_RULES.D{"talk"}, near{"name"}) THEN
+                TALK(near{"name"}, "")
+            ELSEIF PLAYGAME(p{"game"} ?? "seal") THEN
+                DIM opened = BUNNY_RULES.EFFECT("flag seal_" + p{"id"})
             ENDIF
         CASE "sign"
             IF MAP.EXISTS(BUNNY_RULES.D{"talk"}, near{"name"}) THEN
