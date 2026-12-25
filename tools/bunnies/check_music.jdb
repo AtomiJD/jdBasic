@@ -347,7 +347,7 @@ IF Wanted("sounds") THEN
     DIM idle = Frame(8)
     LOOP WHILE BUNNY_SOUND.STATE(){"jobs"} > 0
     DIM names AS ARRAY = APPEND(Ids("Sounds:"), ["note1", "note2", "note3", "note4", "voice_chick", "thunder", "whistle_storm", "whisper", "glow_on", "bounce", "whisper_true", "flutter", "cook", "cook_done", "owl_call", "owl_roar", _
-        "shark_fin", "shark_bite", "wake", "giggle", "shop_night", "snore"])
+        "shark_fin", "shark_bite", "wake", "giggle", "shop_night", "snore", "tide_bell", "gull", "bubbles", "hug", "fib_whistle", "splash_boat"])
     Check("the contract names the sounds", LEN(names) > 45, STR$(LEN(names)))
     DIM quiet_ids AS ARRAY = []
     DIM costs AS ARRAY = []
@@ -388,7 +388,7 @@ IF Wanted("sounds") THEN
         NEXT k
         Check("the voice of " + id$, one_peak > 0.03 ANDALSO one_peak < 0.7, STR$(one_peak))
     NEXT id$
-    FOR EACH id$ IN APPEND(Ids("Ambient:"), ["rain", "storm"])
+    FOR EACH id$ IN APPEND(Ids("Ambient:"), ["rain", "storm", "surf_low", "surf_high"])
         FOR k = 1 TO 2000
             BUNNY_SOUND.AMBIENT(id$, 1, 0.5)
             idle = Frame(64)

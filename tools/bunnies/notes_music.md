@@ -165,6 +165,36 @@ Sounds of chapter 2 beside those of the weather: `flutter`, `cook`, `cook_done`,
 `giggle`, `shop_night` (three knocks, a creak, a dark bell), `snore`. The owl
 speaks on the steps of her own motif, Quabbel sings a chord.
 
+## Shell Bay (sample)
+
+`bay` is a sample of 33 seconds, twelve places of two bars, written in
+`gen_songs_bay.jdb`. It is not in the lists of `check_music.jdb` yet, because a long
+song has to last 60 seconds there, and not in `early`, because chapter 3 becomes a
+pack of its own.
+
+Sounds in A mixolydian: the seventh is g, not g sharp. Twelve steps a bar, two
+beats of six.
+
+| Who | In `bay` | Where |
+|---|---|---|
+| tune of the harbour | e5 f#5 e5 c#5 d5, a5 g5 d5 b4 | fiddle, patterns 0 to 3 |
+| Vally | a3 b3 c#4 a3 e4 | track 7, begins the shanty, patterns 4 and 8 |
+| Moehrchen | e4 e4 e4 d#4 e4 a4 c#5 | accordion, pattern 6, a pencil ticks it off |
+| Hasi | c#5 a5 g5 f#5 e5 | fiddle, pattern 7 |
+| Kraki | c#5 e5 c#5 e5 f#5 e5 c#5 a5, eight notes for eight arms | mandolin an octave up, pattern 10; the sound `bubbles` in the key of the song |
+
+- **The sea is track 6**, noise that swells: a big wave and a small one in turn,
+  the biggest at the end of the round, where the band holds still for it. The grey
+  form `TRACKS([2, 5])` therefore has no sea.
+- **The shanty is track 7.** One line of four bars: a3 b3 c#4 a3 e4, e4 f#4 e4 d4 f#4
+  e4 over A A D Em7. It ends on the fifth, open for an answer. The other lines are
+  to run over the same four chords, so that they can be sung after each other and
+  also at the same time. Without it: `TRACKS([0, 1, 2, 3, 4, 5, 6])`.
+- Loops `surf_low` (far out, every eight seconds) and `surf_high` (a breaker on the
+  quay every four and a half). Sounds `tide_bell`, `gull`, `bubbles`, `hug` (eight
+  soft pats, a squeeze, a squeak), `fib_whistle` (two innocent tones, the third
+  slides away), `splash_boat`.
+
 ## Plan, section 6: Music
 
 | # | Asked for | State |
