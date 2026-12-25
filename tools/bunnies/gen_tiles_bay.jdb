@@ -4,7 +4,7 @@
 ' keeps its tile numbers, because map_bay_sample stands on them; what is new
 ' comes after it.
 OPTION "EXPLICIT"
-IMPORT TK, TKBAY, TKBAYTHINGS, TKBAYPLACES, TKBAYTOWN, TKBAYSHIP, TKBAYFAR
+IMPORT TK, TKBAY, TKBAYTHINGS, TKBAYPLACES, TKBAYTOWN, TKBAYSHIP, TKBAYFAR, TKBAYCLIFF
 
 TK.NEWSHEET()
 TKBAY.GROUNDS
@@ -26,4 +26,6 @@ TKBAYFAR.BEACH
 TK.PANORAMA("Far bay", "Far bay")
 TKBAYFAR.FLOOR
 TK.PANORAMA("Far hulls", "Far hulls")
+TKBAYCLIFF.CLIFF
+TK.PLACESTAMPS("Cliff of the vaults")
 TK.WRITESHEET("wasm/programs/bunnies", "set_bay", TRUE)

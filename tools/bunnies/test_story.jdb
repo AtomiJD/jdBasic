@@ -563,6 +563,28 @@ SUB PlayVoyage()
     Through("door_ship")
     Visit("bow")
     Check("Kraki paints the ship in a colour that is kept", Holds("flag.paint_done & flag.ship_paint>=1 & step.voyage=cast"))
+    Visit("bow")
+    Frames(6)
+    Check("at high water the ship casts off and sails on the sea", Holds("flag.cast_off & map=map_sea & step.voyage=cross") ANDALSO BUNNY_WORLD.SAILING())
+    DIM buoy = NONE
+    DIM nr = 0
+    buoy = BUNNY_WORLD.MAPOBJECT("buoy_3")
+    BUNNY_WORLD.PUTPARTY(buoy{"x"}, buoy{"y"}, "right")
+    Frames(3)
+    Check("a buoy passed out of turn does not count", NOT Holds("flag.buoy_map_sea"))
+    FOR nr = 1 TO 4
+        buoy = BUNNY_WORLD.MAPOBJECT("buoy_" + STR$(nr))
+        BUNNY_WORLD.PUTPARTY(buoy{"x"}, buoy{"y"}, "right")
+        Frames(3)
+        Check("buoy " + STR$(nr) + " counts in its turn", (BUNNY_RULES.S{"flags"}{"buoy_map_sea"} ?? 0) = nr)
+    NEXT nr
+    DIM gust = BUNNY_WORLD.MAPOBJECT("gust_9")
+    BUNNY_WORLD.PUTPARTY(gust{"x"} + gust{"w"} / 2, gust{"y"} + gust{"h"} - 6, "right")
+    DIM before_y = BUNNY_WORLD.PLAYER{"y"}
+    Frames(20)
+    Check("a gust from the south pushes the ship north", BUNNY_WORLD.PLAYER{"y"} < before_y - 4)
+    Pier("pier_cliff")
+    Check("the door of the vaults is found from the pier", DoorFound$("door_vault") = "door_vault")
 ENDSUB
 
 ' The state in which chapter 1 ends.
