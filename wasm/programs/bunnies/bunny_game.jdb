@@ -45,6 +45,7 @@ EXPORT SUB PREPARE(program_folder$, own_folder$, title$)
     BUNNY_PLAY.SETHOOK("door", HOOKDOOR@)
     BUNNY_PLAY.SETHOOK("save", HOOKSAVE@)
     BUNNY_PLAY.SETHOOK("chapter", HOOKCHAPTER@)
+    BUNNY_PLAY.SETHOOK("song", HOOKSONG@)
 ENDSUB
 
 ' Where a file of the sound lies. It does not wait for a pack that is on its
@@ -111,6 +112,11 @@ SUB AwaitChapter(map$)
         BUNNY_PLAY.FINISHFRAME()
     LOOP
     BUNNY_CORE.SETSCENE(before)
+ENDSUB
+
+' The song of the place is begun again at the next frame.
+EXPORT SUB HOOKSONG(words)
+    song_now$ = "?"
 ENDSUB
 
 EXPORT SUB HOOKDOOR(words)

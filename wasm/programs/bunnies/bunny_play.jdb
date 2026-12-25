@@ -697,6 +697,10 @@ SUB RideCart(name$)
     BUNNY_WORLD.FROZEN = TRUE
     BUNNY_WORLD.RIDING(TRUE)
     BUNNY_SOUND.SFX("door", 0.5, 0.7)
+    ' A map may name a song for its rides and how many cells a ride needs for it.
+    DIM ride_song = BUNNY_WORLD.MAPDATA(){"cart_song"} ?? NONE
+    DIM sung = NOT ISNONE(ride_song) ANDALSO LEN(cells) >= ride_song[1]
+    IF sung THEN BUNNY_SOUND.SONG(ride_song[0])
     DO WHILE gone < total ANDALSO NOT AUTO ANDALSO NOT Over()
         gone = MIN([total, gone + MAX([BUNNY_CORE.SPENT, 0.016]) * 150])
         DIM k = MIN([INT(gone / 16), LEN(cells) - 2])
@@ -715,6 +719,10 @@ SUB RideCart(name$)
     BUNNY_WORLD.CARTREST(name$, way{"to"})
     BUNNY_WORLD.RIDING(FALSE)
     BUNNY_WORLD.FROZEN = was
+    IF sung ANDALSO MAP.EXISTS(hooks, "song") THEN
+        DIM song_back = hooks{"song"}
+        song_back([])
+    ENDIF
 ENDSUB
 
 EXPORT SUB USENEAR(near)
