@@ -566,6 +566,8 @@
 "sign.to_bay":"*Shell Bay:* follow the path south until it smells of salt. Below, smaller: *Smells of nothing at present. Still the right way.*",
 "bayshut.1":"The sea is down there. But first we put the wood right.",
 "quest.tiles.harbour":"1022 to go. In Shell Bay the sea stands still.",
+"quest.tiles.vault":"1021 to go. Every tile was booked in the Audit Vaults.",
+"quest.tiles.tooth":"1020 to go. On Vally's map: a blank square with a tooth. (Chapter 5)",
 "quest.tiles.sea":"1021 to go. Vally has an idea. (Chapter 4)",
 "quest.bay":"The Bay That Stands Still",
 "quest.bay.office":"Ask at the harbour office what is wrong with the sea.",

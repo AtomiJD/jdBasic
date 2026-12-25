@@ -1,4 +1,4 @@
-{"tiles":{"steps":[{"id":"next","until":"flag.chapter2"},{"id":"wood","until":"flag.wood_saved"},{"id":"bay","until":"flag.chapter3"},{"id":"harbour","until":"flag.bay_saved"},{"id":"sea","until":"flag.chapter4"}],"do":[]},
+{"tiles":{"steps":[{"id":"next","until":"flag.chapter2"},{"id":"wood","until":"flag.wood_saved"},{"id":"bay","until":"flag.chapter3"},{"id":"harbour","until":"flag.bay_saved"},{"id":"sea","until":"flag.chapter4"},{"id":"vault","until":"flag.vault_saved"},{"id":"tooth","until":"flag.chapter5"}],"do":[]},
 "bay":{"steps":[
  {"id":"office","until":"flag.met_britta"},{"id":"bell","until":"flag.rang_bell"},{"id":"exam","until":"flag.exam_passed"},
  {"id":"buoys","until":"flag.buoys>=3","count":["flag.buoys",3]},{"id":"licence","until":"flag.licence"},{"id":"warehouse","until":"flag.saw_ledger"},
