@@ -121,3 +121,203 @@ EXPORT FUNC VAULT() AS MAP
         "order": [0, 1, 2, 3, 4, 5, 6, 7, 6, 8, 9, 1, 10, 11]}
 
 ENDFUNC
+
+' The archive: C minor with the leading tone, 66 beats, three harpsichords.
+' Track 2 is the left hand and breaks every chord in eighths, track 3 the right
+' hand with the tune, track 5 the upper manual that answers. A page is turned on
+' track 7 at the end of every second pattern, a quill scratches on track 0, and
+' a low string goes with the tune. Moehrchen reads on the upper manual, a form
+' that needs a form is a canon, and the oldest book has the Baron's motif in the
+' bass over D flat. The turn takes the first notes of the tune of the mine.
+EXPORT FUNC ARCHIVE() AS MAP
+    DIM quill AS MAP = {"rim": "--------x-------", "sh": "--o---o---o---o-"}
+    DIM left_hand$ AS STRING = "@84 fig 48 0-2-1-2-0-2-1-2-"
+    DIM page_turn$ AS STRING = "@90 ~:28 g4:4"
+    RETURN {"id": "archive", "bpm": 66, "swing": 0, "bar": 16, "key": 0, "scale": "Harmonic minor", "lufs": -18.8, _
+        "mix": {"reverb": [0.93, 0.38, 1, 0.5], "delay": ["1/4", 0.3, 0.35, TRUE], "master": 0.4}, _
+        "motifs": "tune: g4 ab4 g4 eb5 d5 c5 / Moehrchen on the upper manual: g5 g5 g5 f#5 g5 c6 eb6 / the Baron in the bass: c3 g2 db3 c3 / tune of the mine in the turn: c5 ab4 c5 f5", _
+        "tracks": [["Drum kit", 0.8, {"reverb": 0.4}], ["Plucked bass", 0.56, {"reverb": 0.15}], ["Harpsichord", 0.56, {"pan": 0.4, "reverb": 0.4}], _
+            ["Harpsichord", 0.52, {"pan": 0.56, "reverb": 0.45, "delay": 0.12}], ["Singing violin", 0.36, {"pan": 0.3, "reverb": 0.45}], ["Harpsichord", 0.46, {"pan": 0.72, "reverb": 0.5, "delay": 0.2}], _
+            ["Moon pad", 0.3, {"reverb": 0.5}], ["Pages", 0.5, {"pan": 0.66, "reverb": 0.4}]], _
+        "form": "shelves 0, tune 1 2, sequence 3 4, Moehrchen reads 5, tune 1, a form that needs a form 6, dust in the light 7, the oldest book 8, turn 9", _
+        "patterns": [ _
+        {"name": "shelves", "harm": "Cm:16 | G7:16", "0": quill, _
+            "1": "@84 c2:12 ~:4 | g2:12 ~:4", _
+            "2": left_hand$, _
+            "3": "@92 ~:8 g4:4 eb4:4 | d4:8 ~:8", _
+            "5": "@70 fig 72 ------0-1-2-----", _
+            "6": "@70 c3.g3:16 | d3.g3:16", _
+            "7": page_turn$}, _
+        {"name": "tune 1", "harm": "Cm:16 | Fm:8 G7:8", "0": quill, _
+            "1": "@84 c2:12 ~:4 | f2:6 ~:2 g2:6 ~:2", _
+            "2": left_hand$, _
+            "3": "@100 g4:6! ab4 g4 eb5:4 d5:2 c5:2 | ab4:4! c5:2 ab4:2 g4:2 b4:2 d5:4", _
+            "4": "@70 eb4:8 g4:8 | f4:8 d4:8", _
+            "5": "@66 fig 72 ------0-1-------", _
+            "6": "@70 c3.g3:16 | c3.f3:8 d3.g3:8"}, _
+        {"name": "tune 2", "harm": "Ab:16 | G7sus4:8 G7:8", "0": quill, _
+            "1": "@84 ab2:12 ~:4 | g2:6 ~:2 g2:6 ~:2", _
+            "2": left_hand$, _
+            "3": "@100 c5:6! d5 c5 eb5:4 c5:2 ab4:2 | g4:4! c5:4 b4:6 ~:2", _
+            "4": "@70 ab4:8 eb4:8 | d4:8 d4:6 ~:2", _
+            "5": "@66 fig 72 ------0-1-------", _
+            "6": "@70 c3.ab3:16 | d3.g3:16", _
+            "7": page_turn$}, _
+        {"name": "sequence 1", "harm": "Fm:8 Bb7:8 | Eb:8 Ab:8", "0": quill, _
+            "1": "@84 f2:6 ~:2 bb2:6 ~:2 | eb2:6 ~:2 ab2:6 ~:2", _
+            "2": left_hand$, _
+            "3": "@100 ab4:2 c5:2 f5:4! d5:2 f5:2 ab5:4! | g5:2 eb5:2 bb4:4 ab4:2 c5:2 eb5:4", _
+            "4": "@70 c4:8 d4:8 | eb4:8 c4:8", _
+            "5": "@66 fig 72 ----0-1-----0-1-", _
+            "6": "@70 c3.f3:8 d3.f3:8 | eb3.g3:8 eb3.ab3:8"}, _
+        {"name": "sequence 2", "harm": "Dm7b5:8 G7:8 | Cm:16", "0": quill, _
+            "1": "@84 d2:6 ~:2 g2:6 ~:2 | c2:12 ~:4", _
+            "2": left_hand$, _
+            "3": "@100 f5:2 d5:2 ab4:4! g4:2 b4:2 d5:4! | eb5:6! d5 c5 c5:6 ~:2", _
+            "4": "@70 ab3:8 g3:8 | g3:8 eb4:6 ~:2", _
+            "5": "@66 fig 72 ----0-1-----0-1-", _
+            "6": "@70 d3.ab3:8 d3.g3:8 | c3.g3:16", _
+            "7": page_turn$}, _
+        {"name": "Moehrchen reads", "harm": "Cm:16 | Cm:8 G7:8", "0": quill, _
+            "1": "@80 c2:12 ~:4 | c2:6 ~:2 g2:6 ~:2", _
+            "2": left_hand$, _
+            "4": "@70 ~:16 | ~:8 b3:4 d4:4", _
+            "5": "@104 g5:2' g5:2' g5:2' f#5:2' g5:4 ~:4 | c6:4! eb6:4! d6:6 ~:2", _
+            "6": "@70 c3.g3:16 | c3.g3:8 d3.g3:8", _
+            "7": "@84 ~:12 g4' ~ g4' ~ | ~:12 g4:4"}, _
+        {"name": "a form that needs a form", "harm": "Cm:16 | Cm:4 G7:12", "0": quill, _
+            "1": "@84 c2:12 ~:4 | c2:4 g2:8 ~:4", _
+            "2": left_hand$, _
+            "3": "@98 g4:2 c5:2 eb5:2 d5:2 c5:4 g4:4 | g4:4 b4:2 d5:2 d5:2 b4:2 g4:4", _
+            "4": "@84 ~:8 g3:2 c4:2 eb4:2 d4:2 | c4:4 g3:4 b3:2 d4:2 c4:2 b3:2", _
+            "6": "@70 c3.g3:16 | c3.g3:4 d3.g3:12"}, _
+        {"name": "dust in the light", "harm": "Eb:16 | Bb:8 Eb:8", "0": quill, _
+            "1": "@84 eb2:12 ~:4 | bb2:6 ~:2 eb2:6 ~:2", _
+            "2": left_hand$, _
+            "3": "@98 bb4:4! g4:2 bb4:2 eb5:6 d5 eb5 | f5:4! d5:2 bb4:2 g4:6 ~:2", _
+            "4": "@70 g4:8 g4:8 | f4:8 eb4:6 ~:2", _
+            "5": "@70 fig 75 ----0-1-2---0-1-", _
+            "6": "@70 eb3.bb3:16 | d3.bb3:8 eb3.bb3:8", _
+            "7": "@84 ~:12 g4' ~:3 | ~:16"}, _
+        {"name": "the oldest book", "harm": "Abmaj7:16 | Dbmaj7:16", "0": {"rim": "--------x-------"}, _
+            "1": "@92 c3:8 g2:8 | db3:8 c3:6 ~:2", _
+            "2": left_hand$, _
+            "3": "@88 eb5:8 c5:8 | f5:8 ~:8", _
+            "4": "@66 ~:16 | ~:8 ab4:8", _
+            "5": "@66 fig 72 ------------0-1-", _
+            "6": "@74 eb3.c4:16 | f3.ab3:16", _
+            "7": page_turn$}, _
+        {"name": "turn", "harm": "Fm:16 | G7sus4:8 G7:8", "0": quill, _
+            "1": "@84 f2:12 ~:4 | g2:6 ~:2 g2:6 ~:2", _
+            "2": left_hand$, _
+            "3": "@98 c5:4! ab4:2 c5:2 f5:6 eb5:2 | d5:4! c5:4 b4:4 d5:2 f5:2", _
+            "4": "@70 ab4:8 c5:8 | g4:8 g4:6 ~:2", _
+            "5": "@70 fig 72 ----0-1-----0-1-", _
+            "6": "@70 c3.f3:16 | d3.g3:16", _
+            "7": "@84 ~:14 g4' ~ | ~:12 g4:4"}], _
+        "order": [0, 1, 2, 3, 4, 5, 1, 6, 7, 8, 9]}
+ENDFUNC
+
+' The cart ride: the tune of the mine at double speed, in the tempo and with the
+' band of the mine, so a change between the two stays on the beat. A pattern is
+' two bars, each bar a phrase of its own, and the first bar of the song is the
+' tune. The wheels knock in threes on the rim against the beads in fours. The
+' dark strings of track 5 run in sixteenths and play the tune an octave lower
+' where the mandolin has it, so the grey form keeps the tune.
+EXPORT FUNC CART() AS MAP
+    DIM wheels AS MAP = {"cl": BEAD_ROW$, "rim": "x.x---x.x---x.x-", "lt": "o-------o-------"}
+    DIM points AS MAP = {"cl": BEAD_ROW$, "rim": "x.x---x.x---x.x-x.x---x.x-x.xxxx", "lt": "o-------o-------"}
+    DIM hush AS MAP = {"cl": "X---x---X---x---", "rim": "x.x---x.x---x.x-"}
+    DIM f_bass$ AS STRING = "f2:2' c3:2' f2:2' ab2:2'"
+    DIM bb_bass$ AS STRING = "bb2:2' f3:2' bb2:2' d3:2'"
+    DIM c_bass$ AS STRING = "c3:2' g3:2' c3:2' eb3:2'"
+    DIM ab_bass$ AS STRING = "ab2:2' eb3:2' ab2:2' c3:2'"
+    DIM g_bass$ AS STRING = "g2:2' d3:2' g2:2' bb2:2'"
+    DIM sus_bass$ AS STRING = "c3:2' g2:2' bb2:2' c3:2'"
+    DIM runs$ AS STRING = "@70 fig 60 0123212301232123"
+    RETURN {"id": "cart", "bpm": 96, "swing": 0, "bar": 16, "key": 5, "scale": "Dorian", "lufs": -18.6, _
+        "mix": {"reverb": [0.9, 0.4, 1, 0.5], "delay": ["1/8.", 0.3, 0.36, TRUE], "master": 0.4}, _
+        "motifs": "tune of the mine in one bar: c5 ab4 bb4 c5 f5 d5 c5 bb4 / Moehrchen on the bars: c6 c6 c6 b5 c6 f6 ab6", _
+        "tracks": [["Drum kit", 1, {"reverb": 0.3, "delay": 0.1}], ["Plucked bass", 0.6, {"reverb": 0.12}], ["Harp", 0.36, {"pan": 0.36, "reverb": 0.36, "delay": 0.12}], _
+            ["Mandolin", 0.86, {"pan": 0.58, "reverb": 0.4, "delay": 0.2}], ["Pizzicato", 0.52, {"pan": 0.3, "reverb": 0.4, "delay": 0.2}], ["Wood strings", 0.55, {"pan": 0.68, "reverb": 0.34, "delay": 0.1}], _
+            ["Moon pad", 0.3, {"reverb": 0.5}], ["Wooden bars", 0.5, {"pan": 0.76, "reverb": 0.45, "delay": 0.3}]], _
+        "form": "tune 0, deeper 1, switch 2, downhill 3, tune 0, tune below 4, Moehrchen holds on 5, downhill 3, curve 6, tunnel 7, tune varied 8, deeper 1, switch 2, points 9", _
+        "patterns": [ _
+        {"name": "tune", "harm": "Fm7:8 Bb:8 | Fm7:8 Cm7:8", "0": wheels, _
+            "1": "@94 " + f_bass$ + " " + bb_bass$ + " | " + f_bass$ + " " + c_bass$, _
+            "2": "@80 comp x-x-x-x-x-x-x-x- ab4 bb4 ab4 g4", _
+            "3": "@102 c5:2! ab4 bb4 c5:2 f5:2 d5:3! c5 bb4:2 ~:2 | c5:2! ab4 bb4 c5 eb5 f5:2 g5:3! f5 eb5:2 ~:2", _
+            "4": "@72 ~:14 d4' bb3' | ~:14 eb4' c4'", _
+            "5": "@84 c4:2 ab3 bb3 c4:2 f4:2 d4:3 c4 bb3:2 ~:2 | c4:2 ab3 bb3 c4 eb4 f4:2 g4:3 f4 eb4:2 ~:2", _
+            "6": "@60 f3.c4:8 f3.d4:8 | f3.c4:8 g3.eb4:8"}, _
+        {"name": "deeper", "harm": "Abmaj7:8 Bb:8 | Fm7:8 Bb:8", "0": wheels, _
+            "1": "@94 " + ab_bass$ + " " + bb_bass$ + " | " + f_bass$ + " " + bb_bass$, _
+            "2": "@80 comp x-x-x-x-x-x-x-x- g4 bb4 ab4 bb4", _
+            "3": "@102 eb5:2! c5 eb5 g5:3 f5 f5:2! d5:2 bb4:3 ~ | c5:2! ab4 bb4 c5:2 f5:2 d5:3! f5 d5 bb4:2 ~", _
+            "4": "@76 c4:2 ab3 c4 eb4:3 d4 d4:2 bb3:2 f3:3 ~ | ~:14 d4' bb3'", _
+            "5": runs$, _
+            "6": "@60 eb3.c4:8 f3.d4:8 | f3.c4:8 f3.d4:8", _
+            "7": "@84 ~:16 | ~:12 c6' c6' ~:2"}, _
+        {"name": "the switch", "harm": "Gm7:8 C7sus4:8 | Gm7:8 C7sus4:8", "0": points, _
+            "1": "@94 " + g_bass$ + " " + sus_bass$ + " | " + g_bass$ + " " + sus_bass$, _
+            "2": "@80 comp x-x-x-x-x-x-x-x- bb4 g4 bb4 g4", _
+            "3": "@102 d5:2! bb4 d5 f5:3 d5 c5:3! bb4 g4:3 ~ | d5:2! f5 d5 bb4:3 d5 c5:2! g4 bb4 c5 d5 eb5 d5", _
+            "4": "@76 bb3:2 g3 bb3 d4:3 bb3 g3:3 f3 c4:3 ~ | ~:16", _
+            "5": runs$, _
+            "6": "@60 g3.d4:8 g3.c4:8 | g3.d4:8 g3.c4:8", _
+            "7": "@84 ~:16 | ~:8 c6' ~ c6' ~ c6' c6' c6' ~"}, _
+        {"name": "downhill", "harm": "Bb:8 Fm7:8 | Bb:8 Cm7:8", "0": wheels, _
+            "1": "@96 " + bb_bass$ + " " + f_bass$ + " | " + bb_bass$ + " " + c_bass$, _
+            "2": "@80 comp x-x-x-x-x-x-x-x- bb4 ab4 bb4 g4", _
+            "3": "@104 f5:2! d5 f5 bb5:2 g5 f5 ab5:2! f5 eb5 c5:3 ~ | f5:2! d5 f5 bb5:2 c6 bb5 g5:3! eb5 f5 g5 c5 ~", _
+            "4": "@74 ~:4 d4 f4 bb4:2 ~:4 c4 eb4 ab4:2 | ~:4 d4 f4 bb4:2 ~:4 eb4 g4 bb4:2", _
+            "5": runs$, _
+            "6": "@60 f3.d4:8 f3.c4:8 | f3.d4:8 g3.eb4:8"}, _
+        {"name": "the tune below", "harm": "Fm7:8 Bb:8 | Fm7:8 Bb:8", "0": wheels, _
+            "1": "@94 " + f_bass$ + " " + bb_bass$ + " | " + f_bass$ + " " + bb_bass$, _
+            "2": "@80 comp x-x-x-x-x-x-x-x- ab4 bb4 ab4 bb4", _
+            "3": "@88 ~:2 eb5 f5 ab5:2 g5 f5 ~:2 f5 d5 f5:3 ~ | ~:2 eb5 f5 ab5:2 g5 f5 ~:2 bb5 f5 d5:3 ~", _
+            "4": "@92 c4:2! ab3 bb3 c4:2 f4:2 d4:3! c4 bb3:2 ~:2 | c4:2! ab3 bb3 c4:2 f4:2 d4:2! f4 d4 bb3:3 ~", _
+            "5": runs$, _
+            "6": "@60 f3.c4:8 f3.d4:8 | f3.c4:8 f3.d4:8", _
+            "7": "@84 ~:16 | ~:12 f6' f6' ~:2"}, _
+        {"name": "Moehrchen holds on", "harm": "Fm7:16 | Fm7:8 Eb:8", "0": hush, _
+            "1": "@90 f2:2' ~:2 f2:2' ~:2 f2:2' ~:2 f2:2' c3:2' | " + f_bass$ + " eb3:2' bb2:2' eb3:2' g2:2'", _
+            "2": "@76 comp x-x-x-x-x-x-x-x- ab4 ab4 g4", _
+            "3": "@96 ~:16 | c5:2! ab4 bb4 c5:2 f5:2 g5:2 eb5:2 bb4:3 ~", _
+            "5": runs$, _
+            "6": "@60 f3.c4:16 | f3.c4:8 g3.eb4:8", _
+            "7": "@108 c6' c6' c6' b5' c6:2 ~:2 f6:2! ab6:2! ~:4 | ~:16"}, _
+        {"name": "the curve", "harm": "Abmaj7:8 Gm7:8 | C7sus4:16", "0": points, _
+            "1": "@94 " + ab_bass$ + " " + g_bass$ + " | " + sus_bass$ + " c3:2' g2:2' bb2:2' c2:2'", _
+            "2": "@80 comp x-x-x-x-x-x-x-x- g4 bb4 g4", _
+            "3": "@102 eb5:2! g5 eb5 c5:3 eb5 d5:2! bb4 d5 g4:3 ~ | c5:2! g4 bb4 c5:2 f5:2 g5:2 f5:2 c5:3 ~", _
+            "4": "@76 c4:2 eb4 c4 ab3:3 c4 bb3:2 g3 bb3 g3:3 ~ | ~:16", _
+            "5": runs$, _
+            "6": "@60 eb3.c4:8 d3.bb3:8 | c3.bb3:16"}, _
+        {"name": "the tunnel", "harm": "Dm7b5:16 | Cm7:16", "0": hush, _
+            "1": "@88 d3:2' ab2:2' d3:2' f3:2' d3:2' ab2:2' c3:2' d3:2' | " + c_bass$ + " " + c_bass$, _
+            "2": "@74 comp x-x-x-x-x-x-x-x- ab4 g4", _
+            "3": "@84 c5:2 ab4 bb4 c5:2 ~:10 | ~:8 g5:2 eb5:2 c5:3 ~", _
+            "4": "@70 ~:8 f4' d4' ~:6 | ~:16", _
+            "5": runs$, _
+            "6": "@60 f3.c4:16 | eb3.c4:16", _
+            "7": "@96 ~:16 | c6' c6' c6' b5' c6:2 ~:10"}, _
+        {"name": "tune varied", "harm": "Fm7:8 Bb:8 | Fm7:8 Cm7:8", "0": wheels, _
+            "1": "@94 " + f_bass$ + " " + bb_bass$ + " | " + f_bass$ + " " + c_bass$, _
+            "2": "@80 comp x-x-x-x-x-x-x-x- ab4 bb4 ab4 g4", _
+            "3": "@102 c5:2! ab4 bb4 c5:2 f5:2 d5:2! f5 d5 bb4:3 ~ | c5:2! ab4 bb4 c5 eb5 f5:2 g5:2! bb5 g5 eb5:2 c5 d5", _
+            "4": "@72 ~:14 d4' bb3' | ~:14 eb4' c4'", _
+            "5": "@84 c4:2 ab3 bb3 c4:2 f4:2 d4:2 f4 d4 bb3:3 ~ | c4:2 ab3 bb3 c4 eb4 f4:2 g4:2 bb4 g4 eb4:2 ~:2", _
+            "6": "@60 f3.c4:8 f3.d4:8 | f3.c4:8 g3.eb4:8", _
+            "7": "@84 ~:12 f6' f6' f6' ~ | ~:16"}, _
+        {"name": "over the points", "harm": "Bb:16 | Bb:8 C7sus4:8", "0": points, _
+            "1": "@96 " + bb_bass$ + " " + bb_bass$ + " | " + bb_bass$ + " " + sus_bass$, _
+            "2": "@80 comp x-x-x-x-x-x-x-x- bb4 bb4 g4", _
+            "3": "@100 f5:2! d5 f5 bb5:2 f5:2 d5:2 bb4:2 f5:3 ~ | d5:2! bb4 d5 f5:2 d5:2 c5:2 g4 bb4 c5 d5 eb5 d5", _
+            "4": "@74 ~:8 d4 f4 bb4:2 ~:4 | ~:8 c4 f4 g4:2 ~:4", _
+            "5": runs$, _
+            "6": "@60 f3.d4:16 | f3.d4:8 g3.c4:8", _
+            "7": "@84 ~:16 | ~:8 c6' ~ c6' ~ c6' c6' c6' c6'"}], _
+        "order": [0, 1, 2, 3, 0, 4, 5, 3, 6, 7, 8, 1, 2, 9]}
+ENDFUNC

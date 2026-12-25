@@ -1,0 +1,103 @@
+' The songs of the crossing: Vally's shanty of Shell Bay on open water, and the
+' same song in a storm.
+' A mixolydian, twelve steps a bar. Track 7 sings the four lines as the harbour
+' does, each call over A and the answer of the crew over D and Em7. What is new
+' is the band around them: the accordion holds long chords, a harp rolls up and
+' down as the swell does, the tin whistle of the boatswain has the upper voice
+' and the fiddle the lower one. In the middle the fiddle plays the tune of the
+' harbour once more, and later two lines and the whistle sing three calls at once.
+' The storm has the same notes on tracks 3, 4 and 7. Below them the bass runs,
+' the accordion strikes, a mandolin takes the place of the harp, the toms roll
+' and the sea breaks in every bar.
+OPTION "EXPLICIT"
+EXPORT MODULE GEN_SONGS_SEA
+
+CONST CALL_ONE$ = "a3:4! b3:2 c#4:4 a3:2 | e4:9! ~ e4:2"
+CONST CALL_TWO$ = "c#4:4! d4:2 e4:4 c#4:2 | a4:9! ~ g4:2"
+CONST CALL_THREE$ = "a4:4! g4:2 e4:4 c#4:2 | e4:4! c#4:2 a3:4 c#4:2"
+CONST ANSWER_OPEN$ = "f#4:4! e4:2 d4:4 f#4:2 | e4:10! ~:2"
+CONST ANSWER_HOME$ = "f#4:4! e4:2 d4:4 b3:2 | a3:10! ~:2"
+
+' What lies under a harmony: the bass on calm water, the bass in the storm and
+' the highest notes of the chords.
+DIM under AS MAP = { _
+    "A:12 | A:12": ["a2:5 ~ e2:4 a2:2 | a2:5 ~ e2:4 c#3:2", "a2:2' a2:2' e3:2' a2:2' a2:2' e2:2' | a2:2' a2:2' e3:2' a2:2' c#3:2' e3:2'", "a4 a4"], _
+    "D:12 | Em7:12": ["d3:5 ~ a2:4 d3:2 | e2:5 ~ b2:4 g2:2", "d3:2' d3:2' a2:2' d3:2' d3:2' f#2:2' | e2:2' e2:2' b2:2' e2:2' g2:2' b2:2'", "a4 b4"], _
+    "D:6 E7sus4:6 | A:12": ["d3:5 ~ e2:4 g#2:2 | a2:5 ~ a2:4 ~:2", "d3:2' d3:2' a2:2' e2:2' e2:2' g#2:2' | a2:2' a2:2' e3:2' a2:3! ~:3", "a4 b4 a4"], _
+    "A:12 | G:12": ["a2:5 ~ e2:4 a2:2 | g2:5 ~ d3:4 b2:2", "a2:2' a2:2' e3:2' a2:2' a2:2' e2:2' | g2:2' g2:2' d3:2' g2:2' b2:2' d3:2'", "a4 b4"], _
+    "A:12 | D:12": ["a2:5 ~ e2:4 g2:2 | d3:5 ~ a2:4 b2:2", "a2:2' a2:2' e3:2' a2:2' a2:2' e2:2' | d3:2' d3:2' a2:2' d3:2' f#2:2' a2:2'", "a4 a4"], _
+    "G:12 | E7sus4:12": ["g2:5 ~ d3:4 b2:2 | e2:5 ~ e2:2 f#2:2 g#2:2", "g2:2' g2:2' d3:2' g2:2' b2:2' d3:2' | e2:2' e2:2' b2:2' e2:2' f#2:2' g#2:2'", "b4 b4"]}
+
+' One pattern: the band of the calm or of the stormy sea under a harmony, and
+' the voices that are written for this place.
+FUNC SeaPattern(name$, harm$, storm AS BOOLEAN, drums AS MAP, swell AS INTEGER, voices AS MAP) AS MAP
+    DIM out AS MAP = {"name": name$, "len": 24, "harm": harm$, "0": drums}
+    DIM below AS ARRAY = under{harm$}
+    DIM key$ AS STRING = ""
+    IF storm THEN
+        out{"1"} = "@110 " + below[1]
+        out{"2"} = "@88 comp X-xx-xX-xx-x " + below[2]
+        out{"5"} = "@72 fig 69 012321012321"
+        out{"6"} = "@" + STR$(swell + 20) + " a3:10 ~:2 a3:9 ~:3"
+    ELSE
+        out{"1"} = "@100 " + below[0]
+        out{"2"} = "@80 comp x=====o===== " + below[2]
+        out{"5"} = "@76 fig 57 0-1-2-3-2-1-"
+        out{"6"} = "@" + STR$(swell) + IIF(swell > 90, " a3:16 ~:8", " a3:14 ~:10")
+    ENDIF
+    FOR EACH key$ IN MAP.KEYS(voices)
+        out{key$} = voices{key$}
+    NEXT key$
+    RETURN out
+ENDFUNC
+
+FUNC Crossing(storm AS BOOLEAN) AS MAP
+    DIM sway AS MAP = {"bd": "x-----------", "rim": "------o---.-", "sh": "o-.o-.o-.o-."}
+    DIM haul AS MAP = {"bd": "x-----x-----", "lt": "o-----------", "cp": "------o-----", "sh": "o-.o-.o-.o-."}
+    DIM full AS MAP = {"bd": "x-----x-----x-----x---x-", "lt": "o-----------o-----------", "cp": "------x-----------x-----", "sh": "o-.o-.o-.o-.", "sd": "----..x---..----..x---.."}
+    DIM home AS MAP = {"bd": "x-----o-----x-----o-----", "lt": "o-----------------------", "cp": "------x-----------x-----", "sh": "o-.o-.o-.o-.", "sd": "----..x-..oxx-----x-----"}
+    DIM turn AS MAP = {"bd": "x-----------x-----x---x-", "sh": "o-.o-.o-.o-.o-.o-.o-o-o-", "lt": "------------------o-o-x-"}
+    DIM tracks AS ARRAY = [["Drum kit", 0.62, {"reverb": 0.2}], ["Sailor bass", 0.72, {"reverb": 0.08}], ["Accordion", 0.44, {"pan": 0.38, "reverb": 0.24}], _
+        ["Tin whistle", 0.5, {"pan": 0.62, "reverb": 0.34, "delay": 0.14}], ["Fiddle", 0.6, {"pan": 0.56, "reverb": 0.28, "delay": 0.08}], ["Harp", 0.62, {"pan": 0.7, "reverb": 0.3, "delay": 0.1}], _
+        ["Sea", 0.9, {"pan": 0.5, "reverb": 0.3}], ["Sailor voice", 0.6, {"pan": 0.46, "reverb": 0.26}]]
+    DIM order AS ARRAY = [0, 1, 2, 3, 2, 4, 2, 5, 6, 8, 9, 0, 7, 2, 10, 2, 4, 2, 5, 6, 8, 11]
+    IF storm THEN
+        sway = {"bd": "X-----x---x-", "sd": "------X-----", "lt": "x-o---------", "sh": "oxoxoxoxoxox"}
+        haul = {"bd": "X-----X---x-", "sd": "------X-----", "lt": "x-o-x-------", "mt": "---------o-x", "sh": "oxoxoxoxoxox"}
+        full = {"bd": "X---x-X---x-", "sd": "------X---o-", "lt": "x-o-x-------", "cp": "------x-----", "sh": "oxoxoxoxoxox"}
+        home = {"bd": "X---x-X---x-X-----X-----", "sd": "------X---o-----x-X-xxxx", "lt": "x-o-x-------x-o-x-------", "sh": "oxoxoxoxoxoxoxoxox------", "cr": "------------X-----------"}
+        turn = {"bd": "X-----x---x-X-----X-----", "sd": "------X-----..ooooxxxxxx", "lt": "x-o-x-------------------", "sh": "oxoxoxoxoxox------------"}
+        tracks = [["Drum kit", 0.9, {"reverb": 0.16}], ["Galley bass", 1.2, {"reverb": 0.05}], ["Accordion", 0.46, {"pan": 0.38, "reverb": 0.18}], _
+            ["Tin whistle", 0.58, {"pan": 0.62, "reverb": 0.3, "delay": 0.12}], ["Fiddle", 0.72, {"pan": 0.56, "reverb": 0.24, "delay": 0.08}], ["Mandolin", 0.56, {"pan": 0.7, "reverb": 0.2}], _
+            ["Sea", 1.05, {"pan": 0.5, "reverb": 0.3}], ["Sailor voice", 0.7, {"pan": 0.46, "reverb": 0.24}]]
+        order = [0, 1, 2, 3, 2, 4, 2, 5, 6, 7, 2, 10, 2, 8, 9, 11, 1, 2, 3, 2, 4, 2, 5, 6, 10, 11]
+    ENDIF
+    RETURN {"id": IIF(storm, "sea_storm", "sea"), "bpm": IIF(storm, 144, 120), "swing": 0, "bar": 12, "key": 9, "scale": "Mixolydian", "lufs": IIF(storm, -17.9, -18.4), _
+        "mix": {"reverb": [0.84, 0.42, 1, 0.42], "delay": ["1/8.", 0.28, 0.38, TRUE], "master": 0.4}, _
+        "motifs": "shanty: a3 b3 c#4 a3 e4 e4 / c#4 d4 e4 c#4 a4 g4 / a4 g4 e4 c#4 e4 c#4 a3 c#4 / answer f#4 e4 d4 f#4 e4, home f#4 e4 d4 b3 a3 / tune of the harbour: e5 f#5 e5 c#5 d5", _
+        "tracks": tracks, _
+        "form": IIF(storm, "wind 0, line one 1 2, line two 3 2, line three 4 2, line four 5 6, whistle 7 2, three calls 10 2, harbour 8 9, turn 11, lines one to four 1 2 3 2 4 2 5 6, three calls 10, turn 11", _
+            "open water 0, line one 1 2, line two 3 2, line three 4 2, line four 5 6, harbour 8 9, open water 0, whistle 7 2, three calls 10 2, line three 4 2, line four 5 6, harbour 8, turn 11"), _
+        "patterns": [ _
+        SeaPattern("open water", "A:12 | G:12", storm, sway, 104, {"3": "@78 e5:10 ~:2 | d5:6 b4:4 ~:2"}), _
+        SeaPattern("line one", "A:12 | A:12", storm, haul, 100, {"3": "@64 e5:12 | ~:4 e5:2 a5:4 e5:2", "7": "@112 " + CALL_ONE$}), _
+        SeaPattern("the crew answers, open", "D:12 | Em7:12", storm, haul, 74, {"3": "@64 f#5:12 | ~:4 g5:2 b5:4 g5:2", "4": "@78 d4:4 d4:2 a3:4 d4:2 | b3:10 ~:2", "7": "@112 " + ANSWER_OPEN$}), _
+        SeaPattern("line two", "A:12 | A:12", storm, haul, 100, {"4": "@74 a4:4 b4:2 c#5:4 a4:2 | c#5:9 ~:3", "7": "@112 " + CALL_TWO$}), _
+        SeaPattern("line three", "A:12 | A:12", storm, haul, 96, {"3": "@84 e5:4 f#5:2 e5:4 c#5:2 | a5:4! g5:2 e5:4 c#5:2", "7": "@112 " + CALL_THREE$}), _
+        SeaPattern("line four, Vally and the band", "A:12 | A:12", storm, full, 114, {"3": "@100 a5:4! b5:2 c#6:4 a5:2 | e6:9! ~ e6:2", "4": "@92 e4:4 g4:2 a4:4 e4:2 | c#5:9 ~ c#5:2", "7": "@104 " + CALL_ONE$}), _
+        SeaPattern("the crew answers, home", "D:6 E7sus4:6 | A:12", storm, home, 96, {"3": "@100 f#5:4! e5:2 d5:4 b4:2 | a4:4 e5:2 a5:4! ~:2", "4": "@92 a4:4 a4:2 b4:4 g4:2 | e4:4 a4:2 c#5:4 ~:2", "7": "@104 " + ANSWER_HOME$}), _
+        SeaPattern("the whistle has the call", "A:12 | A:12", storm, haul, 100, {"3": "@100 a5:4! b5:2 c#6:4 a5:2 | e6:9! ~ e6:2", "4": "@88 " + CALL_THREE$}), _
+        SeaPattern("the harbour falls astern", "A:12 | D:12", storm, sway, 74, {"3": "@66 ~:12 | ~:6 f#5:2 a5:4", "4": "@88 e5:4! f#5:2 e5:4 c#5:2 | d5:4! e5:2 d5:4 a4:2"}), _
+        SeaPattern("the last of the lighthouse", "A:12 | G:12", storm, sway, 100, {"3": "@70 ~:12 | b5:4 d6:2 b5:4 g5:2", "4": "@88 c#5:4 d5:2 e5:4 a5:2! | g5:5! ~ d5:4 b4:2"}), _
+        SeaPattern("three calls at once", "A:12 | A:12", storm, full, 100, {"3": "@84 a5:4! g5:2 e5:4 c#5:2 | e5:4! c#5:2 a4:4 c#5:2", "4": "@84 a4:4! b4:2 c#5:4 a4:2 | e5:9! ~ e5:2", "7": "@108 " + CALL_TWO$}), _
+        SeaPattern("the long swell", "G:12 | E7sus4:12", storm, turn, 110, {"3": "@84 d5:6 b4:6 | b4:6 a4:2 b4:2 d5:2", "4": "@76 b4:6 g4:6 | e4:9 ~:3"})], _
+        "order": order}
+ENDFUNC
+
+EXPORT FUNC SEA() AS MAP
+    RETURN Crossing(FALSE)
+ENDFUNC
+
+EXPORT FUNC STORM() AS MAP
+    RETURN Crossing(TRUE)
+ENDFUNC

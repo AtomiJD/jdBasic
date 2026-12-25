@@ -256,6 +256,74 @@ is first asked for.
 | vault | ledgers: D half diminished, a held bass, every second bead; the tune breaks off and Moehrchen counts without the leap at the end |
 | vault | turn: the mandolin climbs c5 d5 eb5 d5 into the first note of the tune, the beads fill the last beat |
 
+### The other songs of the chapter
+
+Written in `gen_songs_sea.jdb` (both forms of the crossing), `gen_songs_vault.jdb`
+(archive, cart) and `gen_songs_golem.jdb` (both fights). The instruments
+`Harpsichord` and `Pages` (a band of noise that swells and stops, a page being
+turned) stand in `gen_songs_sounds.jdb`.
+
+| Id | Key | Tempo | Length | Form (numbers are patterns) |
+|---|---|---|---|---|
+| sea | A mixolydian, 12 steps a bar | 120 | 66 s | open water 0, line one 1 2, line two 3 2, line three 4 2, line four 5 6, harbour 8 9, open water 0, whistle 7 2, three calls 10 2, line three 4 2, line four 5 6, harbour 8, turn 11 |
+| sea_storm | A mixolydian, 12 steps a bar | 144 | 65 s | wind 0, line one 1 2, line two 3 2, line three 4 2, line four 5 6, whistle 7 2, three calls 10 2, harbour 8 9, turn 11, lines one to four 1 2 3 2 4 2 5 6, three calls 10, turn 11 |
+| archive | C minor with the leading tone | 66 | 80 s | shelves 0, tune 1 2, sequence 3 4, Moehrchen reads 5, tune 1, a form that needs a form 6, dust in the light 7, the oldest book 8, turn 9 |
+| cart | F dorian | 96 | 70 s | tune 0, deeper 1, switch 2, downhill 3, tune 0, tune below 4, Moehrchen holds on 5, downhill 3, curve 6, tunnel 7, tune varied 8, deeper 1, switch 2, points 9 |
+| vault_fight | F dorian | 138 | 77 s | intro 0, A 1 2 1 3, B 4 5 4 6, rails 7 8, count 9, Hasi 10, A 1 2 1 3, B 4 5 4 6, stop 11 |
+| golem | F minor, the last stretch in A flat | 132 | 29 s + 29 s + 15 s + 29 s | sheets 0 1 0 2 0 1 0 2, the sum 3 4 3 5 3 4 6 5, buried 7 8 7 8, out of the paper 9 10 9 11 9 10 9 11 |
+
+`sea` and `sea_storm` are one score, built by one function: tracks 3, 4 and 7
+hold the same notes in both, the storm changes tempo, drums, bass, the rhythm of
+the accordion, the plucked instrument and the sea of track 6. Track 7 sings the
+four lines of the shanty as `bay` does, note for note. A map names the storm as a
+second song with a condition, the way `map_bay` names the parts of `bay` in its
+list `songs`.
+
+`cart` has the tempo, the key and the band of `vault`. A ride lasts 3 to 10
+seconds, a bar 2.5 seconds, and the first bar is the tune. Measured from `vault`
+at eight places of a bar, the change took 0.5 to 2.7 seconds as the lists stand
+and 0.5 to 1.0 seconds with `cart` in the list `urgent` of `data_sounds.json`.
+
+### Stretches of `golem`
+
+The song is not cut by itself: the bounds belong into the list `parts` of
+`data_sounds.json`, as those of `owl` and `toni` do. Each stretch begins and ends
+with a cycle and leads back into its own beginning.
+
+| Places | Cycles | Patterns | What is heard |
+|---|---|---|---|
+| 0 to 7 | 0 to 15 | 0 to 2 | sheets: the march of the Golem; in every second pattern notes of its tune are torn off and sound high above, then they fly back in a run |
+| 8 to 15 | 16 to 31 | 3 to 6 | the sum: the wooden bars read out lines, the third ends on g flat; Moehrchen's count answers and Vally's rise follows it |
+| 16 to 19 | 32 to 39 | 7 and 8 | buried: a held chord, a soft shaker and Moehrchen's count on the wooden bars, alone |
+| 20 to 27 | 40 to 55 | 9 to 11 | out of the paper: A flat major, Hasi's leap in the violin, Vally's rise in the trumpet, Moehrchen's count in major |
+
+With `[[0, 7], [8, 15], [16, 27]]` the third part holds the buried stretch and the
+return in one round of 44 seconds. With `[[0, 7], [8, 15], [16, 19], [20, 27]]`
+the buried stretch goes round by itself and the game asks for part four on the
+turn Hasi breaks out; the change falls on a cycle and took 0.6 to 2.1 seconds
+when measured at eight places.
+
+### Motifs and touches of these songs
+
+| Piece | Touch |
+|---|---|
+| sea | the accordion holds its chords, a harp rolls up and down in every bar, the whistle has the upper voice and the fiddle the lower one |
+| sea | the fiddle plays the tune of the harbour once in each round (patterns 8 and 9) |
+| sea | pattern 10: the voice sings line two, the fiddle line one and the whistle line three at once; pattern 7: whistle and fiddle call, the crew answers |
+| sea_storm | the bass runs in eighths, the accordion strikes, toms roll, the sea of track 6 breaks in every bar |
+| archive | three harpsichords: track 2 the left hand in eighths, track 3 the tune g4 ab4 g4 eb5 d5 c5, track 5 the upper manual |
+| archive | a page is turned on track 7 at the end of every second pattern, a quill scratches on track 0 |
+| archive | Moehrchen reads on the upper manual: g5 g5 g5 f#5 g5 c6 eb6 |
+| archive | a form that needs a form: the low string follows the tune half a bar later |
+| archive | the oldest book: the bass plays the Baron's c3 g2 db3 c3 over A flat and D flat |
+| archive | the turn begins with c5 ab4 c5 f5, the first notes of the tune of the mine |
+| cart | the tune of the mine in one bar: c5 ab4 bb4 c5 f5 d5 c5 bb4; the wheels knock in threes on the rim against the beads in fours |
+| cart | the dark strings of track 5 have the tune an octave lower in patterns 0 and 8, so the grey form keeps it |
+| vault_fight | the tune of the mine over a drum kit, the beads go on between the drums; Vally's rise ab4 bb4 c5 ab4 eb5 in the trumpet over the carts |
+| vault_fight | the bridge runs on rails: wheels on the rim, the head of the tune, then Moehrchen's count on the wooden bars |
+| golem | the tune of the Golem f4 c5 ab4 g4 f4, gb4 db5 c5 bb4 c5: its f, c and g flat are the Baron's fifth and wrong note |
+| golem | the harpsichord of the archive plays the chords |
+
 ## Plan, section 6: Music
 
 | # | Asked for | State |
