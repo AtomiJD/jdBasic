@@ -845,6 +845,19 @@ private:
     LLVMValueRef text_slot_address_user(LLVMValueRef slot);
     bool count_text_slot_by_stores(LLVMValueRef slot, std::string& why);
     size_t text_slots_by_store = 0;
+    // Under JDB_TEXT_RC: the entry of a made text into the counts, and the
+    // mark a loop inside a FUNC or SUB takes for its texts, kept by the mark
+    // of its containers.
+    void text_made(LLVMValueRef text, LLVMValueRef is_text, int count);
+    void text_made_handed(const TypedValue& tv, LLVMValueRef handed, int count);
+    void text_let_go(LLVMValueRef text, LLVMValueRef is_text);
+    LLVMValueRef text_made_for_call(const TypedValue& tv, LLVMValueRef handed);
+    void enter_method_args(const std::string& fn_name, const std::vector<TypedValue>& vals);
+    std::unordered_map<LLVMValueRef, LLVMValueRef> method_args_entered;
+    bool takes_runtime_str(const TypedValue& rhs, const Expr* src);
+    LLVMValueRef text_loop_mark();
+    std::unordered_map<LLVMValueRef, LLVMValueRef> text_mark_of;
+    LLVMValueRef text_mark_pending = nullptr;
     // The call a call statement makes, and the per-thread flag such a call
     // of a SUB raises: a SUB entered with the flag down was reached from
     // inside an expression and counts as a frame of its own.

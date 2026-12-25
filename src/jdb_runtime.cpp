@@ -745,7 +745,10 @@ static char* text_out(const std::string& s) {
 
 static void trc_forget_dropped(const char* s);
 
+static void trc_note_owned_copy(const char* s);
+
 char* jdb_str_own(const char* s) {
+    trc_note_owned_copy(s);
     return jdb_str_dup_binary(s);
 }
 
@@ -1054,7 +1057,7 @@ static void rc_drop_popped_text(const void* arr, const char* s);
 // A string cell about to be written over, in an array that owns its texts.
 static void rc_drop_cell_text(JdbArray* arr, int64_t idx);
 static bool trc_on();
-static char* trc_into_cell(const JdbArray* arr, const char* s, bool handed);
+static char* trc_into_cell(const JdbArray* arr, const char* s, int handed);
 static bool trc_release(const char* s);
 static void trc_retain_cells(JdbArray* a);
 static void trc_retain_pushed(JdbArray* a, double bits);
@@ -2168,8 +2171,7 @@ static void array_set_tagged(JdbArray* arr, int64_t idx, double val, int32_t tag
     if (rc_holds_rows(arr)) rc_implicit_overwrite(arr, idx);
     if (tag == JD_TAG_STR && trc_on()) {
         union { double d; int64_t i; } u; u.d = val;
-        u.i = (int64_t)(intptr_t)trc_into_cell(arr, (const char*)(intptr_t)u.i,
-                                               handed == JDB_TEXT_HANDED);
+        u.i = (int64_t)(intptr_t)trc_into_cell(arr, (const char*)(intptr_t)u.i, handed);
         val = u.d;
     } else if (tag == JD_TAG_STR && cell_copies_text(arr, handed)) {
         union { double d; int64_t i; } u; u.d = val;
@@ -2338,7 +2340,7 @@ static bool tagged_arr_put(int64_t base, int32_t base_tag, int64_t idx, int64_t 
         // cells, and no cell may share them.
         bool kept = tag == JD_TAG_STR && handed == JDB_TEXT_HANDED;
         if (tag == JD_TAG_STR && trc_on()) {
-            char* t = trc_into_cell(arr, (const char*)(intptr_t)bits, kept);
+            char* t = trc_into_cell(arr, (const char*)(intptr_t)bits, handed);
             memcpy(&d, &t, sizeof d);
         } else if (tag == JD_TAG_STR && cell_copies_text(arr, handed)) {
             char* copy = jdb_str_dup_binary((const char*)(intptr_t)bits);
@@ -5424,11 +5426,22 @@ static uint64_t g_trc_entered = 0, g_trc_freed = 0, g_trc_foreign = 0;
 // how many of those cells let go again, and how many such counts an array
 // took along when the counts came to know it.
 static uint64_t g_trc_outside = 0, g_trc_outside_gone = 0, g_trc_outside_kept = 0;
+// Copies made where a text passes from one regime to the other: a text the
+// table does not know copied for a counted cell, and a counted text copied
+// for an owner that frees with jdb_str_drop.
+static uint64_t g_trc_cross_in = 0, g_trc_cross_out = 0;
+// Texts the compiled program entered as made for a holder, and counted
+// texts freed by a loop pass while a frame was open.
+static uint64_t g_trc_made = 0, g_trc_framed = 0;
 
 static void trc_debug_stats() {
-    fprintf(stderr, "TEXTRC live=%zu entered=%llu freed=%llu foreign_drops=%llu\n", g_trc.live,
+    fprintf(stderr, "TEXTRC live=%zu entered=%llu freed=%llu foreign_drops=%llu crossings=%llu\n", g_trc.live,
             (unsigned long long)g_trc_entered, (unsigned long long)g_trc_freed,
-            (unsigned long long)g_trc_foreign);
+            (unsigned long long)g_trc_foreign,
+            (unsigned long long)(g_trc_cross_in + g_trc_cross_out));
+    fprintf(stderr, "TEXTRC_ENTRY made=%llu into_counts=%llu out_of_counts=%llu freed_in_frame=%llu\n",
+            (unsigned long long)g_trc_made, (unsigned long long)g_trc_cross_in,
+            (unsigned long long)g_trc_cross_out, (unsigned long long)g_trc_framed);
     fprintf(stderr, "TEXTRC_OUTSIDE entered=%llu let_go=%llu taken_along=%llu\n",
             (unsigned long long)g_trc_outside, (unsigned long long)g_trc_outside_gone,
             (unsigned long long)g_trc_outside_kept);
@@ -5533,8 +5546,12 @@ static inline bool trc_array_counted(const void* arr) {
 // else a copy, entered with a count of one. In an array the container
 // counts do not know, the entry names the array as the holder of that one
 // count (`owner`), so the cell can give it back when it is written over.
-static char* trc_into_cell(const JdbArray* arr, const char* s, bool handed) {
-    char* t = handed && s ? (char*)s : jdb_str_dup_binary(s);
+static char* trc_into_cell(const JdbArray* arr, const char* s, int handed) {
+    bool mine = handed == JDB_TEXT_HANDED && s;
+    // A lent text the table does not know belongs to an owner outside the
+    // counts: the copy is where it crosses over. A literal has no owner.
+    if (!mine && handed == JDB_TEXT_LENT && s && !trc_find((uintptr_t)s)) g_trc_cross_in++;
+    char* t = mine ? (char*)s : jdb_str_dup_binary(s);
     RcEntry* e = trc_enter(t);
     if (!trc_array_counted(arr)) {
         e->owner = (uintptr_t)arr;
@@ -5661,6 +5678,61 @@ static void trc_cells_gone(JdbArray* a) {
     }
 }
 
+// The text of a let-go entry goes, unless a guest call may not free it yet.
+static void trc_free_entry(RcEntry* e) {
+    char* s = (char*)e->key;
+    uint64_t gen = e->gen;
+    trc_remove(e);
+    g_trc_freed++;
+    if (!rc_guest_may_free(gen)) { g_rc.str_later.push_back(s); return; }
+    if (rc_poison()) { if (*s) s[0] = '\x7f'; }
+    else jdb_str_drop(s);
+}
+
+// A text the compiled program made and handed to a holder that no slot
+// with a shadow owns. With `count` 0 a holder that counts takes it next
+// (the store of a counted slot, an array the counts come to know) and the
+// text is entered with no count yet; with 1 the statement that made it
+// holds the one count and lets go of it itself (an argument, for the
+// length of the call). `is_text` is what the value's tag said.
+extern "C" void jdb_text_made(int64_t bits, int32_t is_text, int32_t count) {
+    if (!is_text || (uint64_t)bits < 2 || !trc_on() || !rc_on_owner()) return;
+    RcEntry* e = trc_enter((char*)(intptr_t)bits);
+    e->rc = count ? 1 : 0;
+    g_trc_made++;
+}
+
+// The start of a loop inside a FUNC or SUB: what the counts have entered so
+// far and how long the list of let-go texts is.
+extern "C" void jdb_text_rc_mark(int64_t* mark) {
+    mark[0] = trc_on() ? (int64_t)g_rc.next_gen : -1;
+    mark[1] = mark[0] < 0 ? 0 : (int64_t)g_trc_zero.size();
+}
+
+// The end of a pass of that loop while a frame is open. A text entered
+// since the loop began that no holder counts any more goes now: a caller
+// half way through an expression holds only texts that were there before
+// this frame began, and the answer of a RETURN leaves the loop without
+// coming here. A text entered earlier waits for a drain with no frame open,
+// and moves below the mark so this loop does not look at it again.
+extern "C" void jdb_text_rc_drain(int64_t* mark) {
+    if (mark[0] < 0 || g_rc.func_depth == 0 || g_trc_zero.empty() || !trc_on() || !rc_on_owner()) return;
+    size_t from = (size_t)mark[1];
+    if (from >= g_trc_zero.size()) { mark[1] = (int64_t)g_trc_zero.size(); return; }
+    size_t keep = from;
+    for (size_t i = from; i < g_trc_zero.size(); i++) {
+        RcPoolItem it = g_trc_zero[i];
+        if (it.gen < (uint64_t)mark[0]) { g_trc_zero[keep++] = it; continue; }
+        RcEntry* e = trc_find(it.key);
+        if (!e || e->gen != it.gen || e->rc != 0) continue;
+        if (!rc_guest_may_free(it.gen)) { g_trc_zero[keep++] = it; continue; }
+        trc_free_entry(e);
+        g_trc_framed++;
+    }
+    g_trc_zero.resize(keep);
+    mark[1] = (int64_t)keep;
+}
+
 static void trc_sweep_zero() {
     for (auto& it : g_trc_zero) {
         RcEntry* e = trc_find(it.key);
@@ -5714,12 +5786,26 @@ extern "C" void jdb_text_slot_leave(int64_t old_bits) {
     trc_release_later((const char*)(intptr_t)old_bits);
 }
 
+// jdb_str_own of a counted text: the copy belongs to an owner outside the
+// counts, which is where the text crosses over.
+static void trc_note_owned_copy(const char* s) {
+    if (!g_trc.live || !s || !rc_on_owner()) return;
+    if (trc_find((uintptr_t)s)) g_trc_cross_out++;
+}
+
 // jdb_str_drop of a text the table still counts: a holder the counts do not
 // see freed it. The entry goes so the address can be used again; the number
 // shows in JDB_RC_STATS.
 static void trc_forget_dropped(const char* s) {
     if (!g_trc.live || !rc_on_owner()) return;
-    if (RcEntry* e = trc_find((uintptr_t)s)) { trc_remove(e); g_trc_foreign++; }
+    RcEntry* e = trc_find((uintptr_t)s);
+    if (!e) return;
+    // JDB_TEXT_RC_ABORT=1 at run time ends the program here, for tests.
+    static int stop = -1;
+    if (stop < 0) stop = std::getenv("JDB_TEXT_RC_ABORT") ? 1 : 0;
+    if (stop == 1) trc_broken("a counted text reached jdb_str_drop", s);
+    trc_remove(e);
+    g_trc_foreign++;
 }
 // The arrays the last IIF over an array condition built (jdb_array_iif): its
 // answer and the rows it made. A row of an arm that IIF put into the answer

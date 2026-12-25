@@ -1,0 +1,221 @@
+' A handed text passed for a parameter the callee keeps, by every route a
+' callee can keep it, checked after later work has made and let go of other
+' texts; and holders of a text across the passes of a loop inside a FUNC.
+OPTION "EXPLICIT"
+
+DIM g_i AS INTEGER = 0
+DIM g_sink AS INTEGER = 0
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+FUNC Made(k AS INTEGER) AS STRING
+    RETURN "made-text-number-" + STR$(k)
+ENDFUNC
+
+FUNC MadeV(k AS INTEGER) AS VARIANT
+    RETURN "made-variant-number-" + STR$(k)
+ENDFUNC
+
+' Later work that makes and lets go of texts, at main level and in a FUNC.
+FUNC Churn(rounds AS INTEGER) AS INTEGER
+    DIM k AS INTEGER = 0
+    DIM t AS VARIANT = 0
+    DIM cells AS ARRAY = ["", ""]
+    FOR k = 1 TO rounds
+        t = "churn-text-number-" + STR$(k)
+        cells[k MOD 2] = "churn-cell-number-" + STR$(k)
+    NEXT k
+    RETURN LEN(t) + LEN(cells[0])
+ENDFUNC
+SUB Later()
+    DIM k AS INTEGER = 0
+    FOR k = 1 TO 5
+        g_sink = Churn(20)
+    NEXT k
+ENDSUB
+
+DIM g_left$ = ""
+FUNC KeepLeft(t AS STRING) AS INTEGER
+    g_left$ = t
+    RETURN 1
+ENDFUNC
+
+DIM g_stack AS ARRAY = []
+FUNC KeepPush(t AS STRING) AS INTEGER
+    PUSH g_stack, t
+    RETURN 1
+ENDFUNC
+
+DIM g_map AS MAP = {}
+FUNC KeepMap(t AS STRING) AS INTEGER
+    g_map{"k"} = t
+    RETURN 1
+ENDFUNC
+
+DIM g_fn AS VARIANT = 0
+FUNC KeepLambda(t AS STRING) AS INTEGER
+    g_fn = LAMBDA USE(t) x -> t + x
+    RETURN 1
+ENDFUNC
+
+FUNC KeepStatic(t AS STRING, ask AS BOOLEAN) AS STRING
+    STATIC DIM kept AS STRING = ""
+    IF NOT ask THEN kept = t
+    RETURN kept
+ENDFUNC
+
+DIM g_ch AS VARIANT = CHAN.OPEN(4)
+FUNC KeepChan(t AS STRING) AS INTEGER
+    CHAN.SEND(g_ch, t)
+    RETURN 1
+ENDFUNC
+
+FUNC PassOn(t AS STRING) AS STRING
+    RETURN t
+ENDFUNC
+
+FUNC PassOnV(t AS VARIANT) AS VARIANT
+    RETURN t
+ENDFUNC
+
+FUNC Either(t AS VARIANT, u AS VARIANT) AS VARIANT
+    RETURN t ?? u
+ENDFUNC
+
+DIM g_cells AS ARRAY = ["", ""]
+FUNC KeepCell(t AS VARIANT) AS INTEGER
+    g_cells[1] = t
+    RETURN 1
+ENDFUNC
+
+DIM g_var AS VARIANT = 0
+FUNC KeepVar(t AS VARIANT) AS INTEGER
+    g_var = t
+    RETURN 1
+ENDFUNC
+
+FOR g_i = 1 TO 3
+    g_sink = KeepLeft(Made(g_i))
+    Later()
+    Check(g_left$ = "made-text-number-" + STR$(g_i), "kept in a $ global without AS")
+
+    g_stack = []
+    g_sink = KeepPush(Made(g_i))
+    Later()
+    Check(g_stack[0] = "made-text-number-" + STR$(g_i), "kept by PUSH")
+
+    g_sink = KeepMap(Made(g_i))
+    Later()
+    Check(g_map{"k"} = "made-text-number-" + STR$(g_i), "kept as a map value")
+
+    g_sink = KeepLambda(Made(g_i))
+    Later()
+    Check(g_fn("!") = "made-text-number-" + STR$(g_i) + "!", "kept by LAMBDA USE")
+
+    g_sink = LEN(KeepStatic(Made(g_i), FALSE))
+    Later()
+    Check(KeepStatic("", TRUE) = "made-text-number-" + STR$(g_i), "kept in a STATIC")
+
+    g_sink = KeepChan(Made(g_i))
+    Later()
+    DIM got AS VARIANT = CHAN.RECV(g_ch)
+    Check(got = "made-text-number-" + STR$(g_i), "kept by CHAN.SEND")
+
+    DIM p1 AS VARIANT = PassOn(Made(g_i))
+    DIM p2 AS STRING = PassOn(Made(g_i))
+    DIM p3 AS VARIANT = PassOnV(MadeV(g_i))
+    DIM p4 AS VARIANT = Either(MadeV(g_i), "other")
+    DIM p5$ = PassOn(Made(g_i))
+    Later()
+    Check(p1 = "made-text-number-" + STR$(g_i), "passed on by a STRING FUNC into a VARIANT")
+    Check(p2 = "made-text-number-" + STR$(g_i), "passed on by a STRING FUNC into a STRING")
+    Check(p3 = "made-variant-number-" + STR$(g_i), "passed on by a VARIANT FUNC")
+    Check(p4 = "made-variant-number-" + STR$(g_i), "passed on by ??")
+    Check(p5$ = "made-text-number-" + STR$(g_i), "passed on into a $ name without AS")
+
+    g_sink = KeepCell(MadeV(g_i))
+    g_sink = KeepVar(MadeV(g_i))
+    Later()
+    Check(g_cells[1] = "made-variant-number-" + STR$(g_i), "VARIANT parameter kept in a cell")
+    Check(g_var = "made-variant-number-" + STR$(g_i), "VARIANT parameter kept in a VARIANT global")
+NEXT g_i
+
+' Inside a FUNC: a holder reads a text in one pass and uses it in the next.
+FUNC AcrossDollar(rounds AS INTEGER) AS INTEGER
+    DIM cells AS ARRAY = ["", ""]
+    DIM k AS INTEGER = 0
+    DIM bad AS INTEGER = 0
+    cells[0] = "cell-text-number-" + STR$(0)
+    DIM h$ = cells[0]
+    FOR k = 1 TO rounds
+        IF h$ <> "cell-text-number-" + STR$(k - 1) THEN bad = bad + 1
+        cells[0] = "cell-text-number-" + STR$(k)
+        h$ = cells[0]
+        cells[1] = "cell-side-number-" + STR$(k)
+    NEXT k
+    RETURN bad
+ENDFUNC
+Check(AcrossDollar(50) = 0, "in a FUNC loop: $ name without AS holds a cell text across passes")
+
+FUNC AcrossDollarOver(rounds AS INTEGER) AS INTEGER
+    DIM cells AS ARRAY = ["", ""]
+    DIM k AS INTEGER = 0
+    DIM bad AS INTEGER = 0
+    cells[0] = "cell-text-number-" + STR$(0)
+    DIM h$ = cells[0]
+    FOR k = 1 TO rounds
+        h$ = cells[0]
+        cells[0] = "cell-over-number-" + STR$(k)
+        cells[1] = "cell-side-number-" + STR$(k)
+        g_sink = Churn(3)
+        IF k > 1 ANDALSO h$ <> "cell-over-number-" + STR$(k - 1) THEN bad = bad + 1
+    NEXT k
+    RETURN bad
+ENDFUNC
+Check(AcrossDollarOver(50) = 0, "in a FUNC loop: $ name without AS holds a cell text that is written over")
+
+FUNC AcrossVariant(rounds AS INTEGER) AS INTEGER
+    DIM cells AS ARRAY = ["", ""]
+    DIM k AS INTEGER = 0
+    DIM bad AS INTEGER = 0
+    DIM h AS VARIANT = 0
+    DIM s AS STRING = ""
+    cells[0] = "cell-text-number-" + STR$(0)
+    FOR k = 1 TO rounds
+        h = cells[0]
+        s = cells[0]
+        cells[0] = "cell-over-number-" + STR$(k)
+        g_sink = Churn(3)
+        IF k > 1 ANDALSO h <> "cell-over-number-" + STR$(k - 1) THEN bad = bad + 1
+        IF k > 1 ANDALSO s <> "cell-over-number-" + STR$(k - 1) THEN bad = bad + 1
+    NEXT k
+    RETURN bad
+ENDFUNC
+Check(AcrossVariant(50) = 0, "in a FUNC loop: VARIANT and STRING hold a cell text that is written over")
+
+FUNC WhileLoop(rounds AS INTEGER) AS INTEGER
+    DIM cells AS ARRAY = ["", ""]
+    DIM k AS INTEGER = 0
+    DIM bad AS INTEGER = 0
+    DIM h AS VARIANT = "start"
+    WHILE k < rounds
+        k = k + 1
+        cells[0] = "while-cell-number-" + STR$(k)
+        IF k > 1 ANDALSO h <> "while-held-number-" + STR$(k - 1) THEN bad = bad + 1
+        h = "while-held-number-" + STR$(k)
+    WEND
+    RETURN bad
+ENDFUNC
+Check(WhileLoop(50) = 0, "in a FUNC: WHILE WEND")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

@@ -1,0 +1,504 @@
+' A text made for a holder that no owner takes, and a text let go of inside
+' a FUNC: the forms the entry of made texts and the sweep at the end of a
+' loop pass inside a frame have to keep right.
+'
+' Part 1: a FUNC AS VARIANT that lends (a global, a cell) or makes its text,
+' into every kind of consumer. Each row runs its statement in rounds, writes
+' the lender over, and checks the value the consumer holds, the lender, and
+' that the heap stayed flat over the later rounds.
+' Part 2: loops inside a FUNC that let go of texts while callers below are
+' half way through a statement.
+'
+' The heap checks are open rows: a program compiled without JDB_TEXT_RC
+' grows in several of them. They count as passed unless ENTRY_HEAP is set,
+' and under JDB_RC_POISON, which keeps what it frees. ENTRY_N sets the calls
+' of a round.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+DIM g_n AS INTEGER = 20000
+IF GETENV$("ENTRY_N") <> "" THEN g_n = CLNG(VAL(GETENV$("ENTRY_N")))
+DIM g_no_heap AS BOOLEAN = GETENV$("JDB_RC_POISON") <> "" OR GETENV$("ENTRY_HEAP") = ""
+DIM g_i AS INTEGER = 0
+DIM g_round AS INTEGER = 0
+DIM g_heap AS INTEGER = 0
+DIM g_sink AS INTEGER = 0
+DIM g_slack AS INTEGER = 64000
+
+DIM g_text AS STRING = "lender-" + STR$(1000)
+DIM g_cells AS ARRAY = ["cell-" + STR$(2000), "other"]
+
+FUNC LendGlobal() AS VARIANT
+    RETURN g_text
+ENDFUNC
+
+FUNC LendCell() AS VARIANT
+    RETURN g_cells[0]
+ENDFUNC
+
+FUNC MakeText() AS VARIANT
+    RETURN "made-" + STR$(g_i MOD 7)
+ENDFUNC
+
+FUNC MakeOrLend(pick AS INTEGER) AS VARIANT
+    IF pick = 0 THEN RETURN g_text
+    RETURN "mixed-" + STR$(pick)
+ENDFUNC
+
+SUB Restore()
+    g_text = "lender-" + STR$(1000)
+    g_cells[0] = "cell-" + STR$(2000)
+ENDSUB
+
+SUB Disturb()
+    g_text = "written-over-" + STR$(1)
+    g_cells[0] = "written-over-" + STR$(2)
+ENDSUB
+
+SUB Lap()
+    IF g_round = 1 THEN g_heap = SYS.HEAP()
+ENDSUB
+
+SUB Flat(label AS STRING)
+    DIM grew AS INTEGER = SYS.HEAP() - g_heap
+    IF g_no_heap THEN grew = 0
+    IF grew > g_slack THEN PRINT "  heap grew "; grew; " in "; label
+    Check(grew <= g_slack, label + ": heap flat")
+ENDSUB
+
+' ---- Part 1: consumers ----
+
+DIM g_s1 AS STRING = ""
+FOR g_round = 0 TO 3
+    Lap()
+    FOR g_i = 1 TO g_n
+        g_s1 = LendGlobal()
+    NEXT g_i
+NEXT g_round
+Disturb()
+Check(g_s1 = "lender-1000", "STRING global <- lends a global")
+Flat("STRING global <- lends a global")
+Restore()
+
+DIM g_v2 AS VARIANT = 0
+FOR g_round = 0 TO 3
+    Lap()
+    FOR g_i = 1 TO g_n
+        g_v2 = LendGlobal()
+    NEXT g_i
+NEXT g_round
+Disturb()
+Check(g_v2 = "lender-1000", "VARIANT global <- lends a global")
+Flat("VARIANT global <- lends a global")
+Restore()
+
+DIM g_v3 AS VARIANT = 0
+FOR g_round = 0 TO 3
+    Lap()
+    FOR g_i = 1 TO g_n
+        g_v3 = LendCell()
+    NEXT g_i
+NEXT g_round
+Disturb()
+Check(g_v3 = "cell-2000", "VARIANT global <- lends a cell")
+Flat("VARIANT global <- lends a cell")
+Restore()
+
+FUNC LocalVariant(rounds AS INTEGER) AS INTEGER
+    DIM v AS VARIANT = 0
+    DIM k AS INTEGER = 0
+    DIM total AS INTEGER = 0
+    FOR k = 1 TO rounds
+        v = LendCell()
+        total = total + LEN(v)
+        v = LendGlobal()
+        total = total + LEN(v)
+        v = MakeText()
+        total = total + LEN(v)
+    NEXT k
+    RETURN total
+ENDFUNC
+FOR g_round = 0 TO 3
+    Lap()
+    g_sink = LocalVariant(g_n)
+NEXT g_round
+Check(g_sink = g_n * (9 + 11 + 6), "VARIANT local of a FUNC <- lends and makes")
+Check(g_text = "lender-1000" AND g_cells[0] = "cell-2000", "VARIANT local of a FUNC: lenders kept")
+Flat("VARIANT local of a FUNC <- lends and makes")
+
+FUNC LoopDim(rounds AS INTEGER) AS INTEGER
+    DIM k AS INTEGER = 0
+    DIM total AS INTEGER = 0
+    FOR k = 1 TO rounds
+        DIM w AS VARIANT = MakeOrLend(k MOD 2)
+        total = total + LEN(w)
+    NEXT k
+    RETURN total
+ENDFUNC
+FOR g_round = 0 TO 3
+    Lap()
+    g_sink = LoopDim(g_n)
+NEXT g_round
+Check(g_sink = (g_n / 2) * (11 + 7), "DIM AS VARIANT in a loop <- makes or lends")
+Check(g_text = "lender-1000", "DIM AS VARIANT in a loop: lender kept")
+Flat("DIM AS VARIANT in a loop <- makes or lends")
+
+DIM g_a6 AS ARRAY = ["", ""]
+FOR g_round = 0 TO 3
+    Lap()
+    FOR g_i = 1 TO g_n
+        g_a6[0] = LendGlobal()
+        g_a6[1] = LendCell()
+    NEXT g_i
+NEXT g_round
+Disturb()
+Check(g_a6[0] = "lender-1000" AND g_a6[1] = "cell-2000", "array cell <- lends")
+Flat("array cell <- lends")
+Restore()
+
+FUNC Glance(t AS STRING) AS INTEGER
+    RETURN LEN(t)
+ENDFUNC
+g_sink = 0
+FOR g_round = 0 TO 3
+    Lap()
+    FOR g_i = 1 TO g_n
+        g_sink = g_sink + Glance(LendGlobal()) + Glance(LendCell())
+    NEXT g_i
+NEXT g_round
+Check(g_sink = 4 * g_n * (11 + 9), "argument only read <- lends")
+Check(g_text = "lender-1000" AND g_cells[0] = "cell-2000", "argument only read: lenders kept")
+Flat("argument only read <- lends")
+
+DIM g_kept AS STRING = ""
+DIM g_kept_v AS VARIANT = 0
+FUNC Keep(t AS STRING) AS INTEGER
+    g_kept = t
+    RETURN LEN(t)
+ENDFUNC
+FUNC KeepV(t AS VARIANT) AS INTEGER
+    g_kept_v = t
+    RETURN 1
+ENDFUNC
+FOR g_round = 0 TO 3
+    Lap()
+    FOR g_i = 1 TO g_n
+        g_sink = Keep(LendGlobal()) + Keep(MakeText())
+        g_sink = KeepV(LendCell())
+        g_sink = KeepV(MakeText())
+    NEXT g_i
+NEXT g_round
+g_i = 3
+g_sink = Keep(LendGlobal())
+g_sink = KeepV(LendCell())
+Disturb()
+Check(g_kept = "lender-1000", "parameter the FUNC keeps <- lends a global")
+Check(g_kept_v = "cell-2000", "VARIANT parameter the FUNC keeps <- lends a cell")
+Flat("parameter the FUNC keeps <- lends and makes")
+Restore()
+g_i = 3
+g_sink = KeepV(MakeText())
+FOR g_round = 1 TO 3
+    g_sink = Glance("filler-" + STR$(g_round))
+NEXT g_round
+Check(g_kept_v = "made-3", "VARIANT parameter the FUNC keeps <- makes, after later passes")
+
+DIM g_ap AS ARRAY = []
+DIM g_seed AS ARRAY = ["q"]
+SUB Peek(a AS ARRAY)
+    g_sink = LEN(a)
+ENDSUB
+FOR g_round = 0 TO 3
+    Lap()
+    FOR g_i = 1 TO g_n
+        g_ap = APPEND(g_seed, LendGlobal())
+        Peek(g_ap)
+        g_ap = APPEND(g_seed, MakeText())
+    NEXT g_i
+NEXT g_round
+g_ap = APPEND(g_seed, LendCell())
+Peek(g_ap)
+Disturb()
+Check(g_ap[1] = "cell-2000", "APPEND <- lends a cell")
+Flat("APPEND <- lends and makes")
+Restore()
+
+DIM g_lit AS ARRAY = []
+FOR g_round = 0 TO 3
+    Lap()
+    FOR g_i = 1 TO g_n
+        g_lit = [LendGlobal(), MakeText(), LendCell()]
+        Peek([MakeText(), LendGlobal()])
+    NEXT g_i
+NEXT g_round
+g_i = 5
+g_lit = [LendGlobal(), MakeText(), LendCell()]
+Disturb()
+Check(g_lit[0] = "lender-1000" AND g_lit[1] = "made-5" AND g_lit[2] = "cell-2000", "array literal <- lends and makes")
+Flat("array literal <- lends and makes")
+Restore()
+
+DIM g_same AS VARIANT = LAMBDA x -> x
+DIM g_ls AS STRING = ""
+DIM g_lv AS VARIANT = 0
+FOR g_round = 0 TO 3
+    Lap()
+    FOR g_i = 1 TO g_n
+        g_ls = g_same(MakeText())
+        g_lv = g_same(LendGlobal())
+    NEXT g_i
+NEXT g_round
+g_i = 4
+g_ls = g_same(MakeText())
+g_lv = g_same(LendGlobal())
+Disturb()
+Check(g_ls = "made-4", "LAMBDA that answers its argument <- makes")
+Check(g_lv = "lender-1000", "LAMBDA that answers its argument <- lends")
+Flat("LAMBDA that answers its argument")
+Restore()
+
+' ---- Part 2: letting go inside a frame ----
+
+' A cell written over in a loop of a FUNC.
+FUNC CellLoop(rounds AS INTEGER) AS STRING
+    DIM cells AS ARRAY = ["", "", "", ""]
+    DIM k AS INTEGER = 0
+    FOR k = 1 TO rounds
+        cells[k MOD 4] = "v" + STR$(k)
+    NEXT k
+    RETURN cells[rounds MOD 4]
+ENDFUNC
+DIM g_r AS STRING = ""
+FOR g_round = 0 TO 3
+    Lap()
+    g_r = CellLoop(g_n)
+NEXT g_round
+Check(g_r = "v" + STR$(g_n), "cell written over in a loop of a FUNC")
+Flat("cell written over in a loop of a FUNC")
+
+' The text made in a pass is the answer of the FUNC.
+FUNC AnswerFromLoop(stop_at AS INTEGER) AS VARIANT
+    DIM k AS INTEGER = 0
+    DIM v AS VARIANT = 0
+    FOR k = 1 TO stop_at + 5
+        v = "pass-" + STR$(k)
+        IF k = stop_at THEN RETURN v
+    NEXT k
+    RETURN "none"
+ENDFUNC
+DIM g_ok AS BOOLEAN = TRUE
+FOR g_round = 0 TO 3
+    Lap()
+    FOR g_i = 1 TO g_n / 10
+        IF AnswerFromLoop(g_i MOD 9 + 1) <> "pass-" + STR$(g_i MOD 9 + 1) THEN g_ok = FALSE
+    NEXT g_i
+NEXT g_round
+Check(g_ok, "answer made in a pass of a loop")
+Flat("answer made in a pass of a loop")
+
+' A text held across passes by a local, then answered after the loop.
+FUNC HeldAcross(rounds AS INTEGER) AS VARIANT
+    DIM k AS INTEGER = 0
+    DIM first AS VARIANT = 0
+    DIM last AS VARIANT = 0
+    FOR k = 1 TO rounds
+        IF k = 2 THEN first = "second-" + STR$(k)
+        last = "last-" + STR$(k)
+    NEXT k
+    RETURN first + "/" + last
+ENDFUNC
+FOR g_round = 0 TO 3
+    Lap()
+    g_r = HeldAcross(g_n)
+NEXT g_round
+Check(g_r = "second-2/last-" + STR$(g_n), "text held across passes")
+Flat("text held across passes")
+
+' RETURN waits for a FINALLY that runs a loop of its own.
+DIM g_fin AS ARRAY = ["", ""]
+FUNC ThroughFinally(tag_no AS INTEGER) AS VARIANT
+    DIM k AS INTEGER = 0
+    DIM v AS VARIANT = 0
+    FOR k = 1 TO 3
+        TRY
+            v = "answer-" + STR$(tag_no + k)
+            IF k = 2 THEN RETURN v
+        FINALLY
+            DIM m AS INTEGER = 0
+            FOR m = 1 TO 6
+                g_fin[m MOD 2] = "fin-" + STR$(m + tag_no)
+                v = "scratch-" + STR$(m)
+            NEXT m
+        ENDTRY
+    NEXT k
+    RETURN "none"
+ENDFUNC
+g_ok = TRUE
+FOR g_round = 0 TO 3
+    Lap()
+    FOR g_i = 1 TO g_n / 10
+        IF ThroughFinally(g_i) <> "answer-" + STR$(g_i + 2) THEN g_ok = FALSE
+    NEXT g_i
+NEXT g_round
+Check(g_ok, "RETURN before a FINALLY that loops")
+Flat("RETURN before a FINALLY that loops")
+
+FUNC TextThroughFinally(tag_no AS INTEGER) AS STRING
+    DIM k AS INTEGER = 0
+    FOR k = 1 TO 3
+        TRY
+            IF k = 2 THEN RETURN "text-" + STR$(tag_no)
+        FINALLY
+            DIM m AS INTEGER = 0
+            FOR m = 1 TO 6
+                g_fin[m MOD 2] = "fin-" + STR$(m + tag_no)
+            NEXT m
+        ENDTRY
+    NEXT k
+    RETURN "none"
+ENDFUNC
+g_ok = TRUE
+FOR g_round = 0 TO 3
+    Lap()
+    FOR g_i = 1 TO g_n / 10
+        IF TextThroughFinally(g_i) <> "text-" + STR$(g_i) THEN g_ok = FALSE
+    NEXT g_i
+NEXT g_round
+Check(g_ok, "STRING RETURN before a FINALLY that loops")
+Flat("STRING RETURN before a FINALLY that loops")
+
+' The caller reads a cell, then calls a FUNC that writes the cell over in a
+' loop, in one expression.
+DIM g_board AS ARRAY = ["start-" + STR$(0), ""]
+FUNC Overwrite(rounds AS INTEGER) AS STRING
+    DIM k AS INTEGER = 0
+    FOR k = 1 TO rounds
+        g_board[0] = "over-" + STR$(k)
+        g_board[1] = "side-" + STR$(k)
+    NEXT k
+    RETURN "!"
+ENDFUNC
+FUNC ReadThenCall(rounds AS INTEGER) AS STRING
+    DIM v AS VARIANT = 0
+    DIM k AS INTEGER = 0
+    DIM bad AS INTEGER = 0
+    FOR k = 1 TO rounds
+        g_board[0] = "start-" + STR$(k)
+        v = g_board[0] + Overwrite(8)
+        IF v <> "start-" + STR$(k) + "!" THEN bad = bad + 1
+    NEXT k
+    RETURN STR$(bad)
+ENDFUNC
+FOR g_round = 0 TO 3
+    Lap()
+    g_r = ReadThenCall(g_n / 10)
+NEXT g_round
+Check(g_r = "0", "cell read, then a FUNC that writes the cell over in a loop")
+Flat("cell read, then a FUNC that writes the cell over in a loop")
+
+' The same from the main program, and with the cell's text as an argument.
+FUNC Both(a AS STRING, b AS STRING) AS STRING
+    RETURN a + b
+ENDFUNC
+g_ok = TRUE
+FOR g_round = 0 TO 3
+    Lap()
+    FOR g_i = 1 TO g_n / 10
+        g_board[0] = "start-" + STR$(g_i)
+        g_r = Both(g_board[0], Overwrite(8))
+        IF g_r <> "start-" + STR$(g_i) + "!" THEN g_ok = FALSE
+    NEXT g_i
+NEXT g_round
+Check(g_ok, "cell text as an argument beside a FUNC that writes the cell over")
+Flat("cell text as an argument beside a FUNC that writes the cell over")
+
+' A local text of an outer FUNC stays while an inner FUNC loops and lets go.
+FUNC InnerWork(rounds AS INTEGER) AS INTEGER
+    DIM k AS INTEGER = 0
+    DIM t AS VARIANT = 0
+    DIM total AS INTEGER = 0
+    FOR k = 1 TO rounds
+        t = "inner-" + STR$(k)
+        total = total + LEN(t)
+    NEXT k
+    RETURN total
+ENDFUNC
+FUNC OuterWork(rounds AS INTEGER) AS STRING
+    DIM k AS INTEGER = 0
+    DIM mine AS VARIANT = 0
+    DIM bad AS INTEGER = 0
+    FOR k = 1 TO rounds
+        mine = "outer-" + STR$(k)
+        g_sink = InnerWork(12)
+        IF mine <> "outer-" + STR$(k) THEN bad = bad + 1
+        g_sink = LEN(mine + STR$(InnerWork(3)))
+        IF mine <> "outer-" + STR$(k) THEN bad = bad + 1
+    NEXT k
+    RETURN STR$(bad)
+ENDFUNC
+FOR g_round = 0 TO 3
+    Lap()
+    g_r = OuterWork(g_n / 10)
+NEXT g_round
+Check(g_r = "0", "local text of an outer FUNC while an inner FUNC loops")
+Flat("local text of an outer FUNC while an inner FUNC loops")
+
+' A FUNC that calls itself from inside its loop.
+FUNC Deep(depth AS INTEGER) AS STRING
+    DIM k AS INTEGER = 0
+    DIM acc AS VARIANT = ""
+    FOR k = 1 TO 3
+        DIM part AS VARIANT = "d" + STR$(depth) + "k" + STR$(k)
+        IF depth > 0 THEN part = part + Deep(depth - 1)
+        acc = acc + LEFT$(part, 4)
+    NEXT k
+    RETURN acc
+ENDFUNC
+g_ok = TRUE
+FOR g_round = 0 TO 3
+    Lap()
+    FOR g_i = 1 TO g_n / 40
+        IF Deep(3) <> "d3k1d3k2d3k3" THEN g_ok = FALSE
+    NEXT g_i
+NEXT g_round
+Check(g_ok, "FUNC that calls itself from inside its loop")
+Flat("FUNC that calls itself from inside its loop")
+
+' DO loops and FOR EACH inside a FUNC.
+FUNC DoLoops(rounds AS INTEGER) AS STRING
+    DIM k AS INTEGER = 0
+    DIM t AS VARIANT = ""
+    DIM words AS ARRAY = ["a", "b", "c"]
+    DO WHILE k < rounds
+        k = k + 1
+        t = "while-" + STR$(k)
+    LOOP
+    DO
+        k = k - 1
+        t = "until-" + STR$(k)
+    LOOP UNTIL k <= 0
+    FOR EACH w IN words
+        t = t + w + STR$(LEN(t))
+    NEXT w
+    RETURN t
+ENDFUNC
+FOR g_round = 0 TO 3
+    Lap()
+    g_r = DoLoops(g_n)
+NEXT g_round
+Check(g_r = "until-0a7b9c11", "DO loops and FOR EACH inside a FUNC")
+Flat("DO loops and FOR EACH inside a FUNC")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

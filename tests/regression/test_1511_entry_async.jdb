@@ -1,0 +1,82 @@
+' A made text and an ASYNC FUNC: the task answers a text it lends or makes,
+' and keeps a made text it was passed while the caller goes on and makes and
+' lets go of other texts before it awaits the answer.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+DIM g_i AS INTEGER = 0
+DIM g_sink AS INTEGER = 0
+DIM g_text AS STRING = "lender-" + STR$(1000)
+
+FUNC Made(k AS INTEGER) AS STRING
+    RETURN "made-text-number-" + STR$(k)
+ENDFUNC
+
+FUNC MadeV(k AS INTEGER) AS VARIANT
+    RETURN "made-variant-number-" + STR$(k)
+ENDFUNC
+
+FUNC Churn(rounds AS INTEGER) AS INTEGER
+    DIM k AS INTEGER = 0
+    DIM t AS VARIANT = 0
+    DIM cells AS ARRAY = ["", ""]
+    FOR k = 1 TO rounds
+        t = "churn-text-number-" + STR$(k)
+        cells[k MOD 2] = "churn-cell-number-" + STR$(k)
+    NEXT k
+    RETURN LEN(t) + LEN(cells[0])
+ENDFUNC
+
+ASYNC FUNC LendLater(t AS STRING) AS VARIANT
+    DIM k AS INTEGER = 0
+    DIM v AS VARIANT = 0
+    FOR k = 1 TO 200
+        v = "task-text-number-" + STR$(k)
+    NEXT k
+    RETURN t
+ENDFUNC
+
+ASYNC FUNC MakeLater(t AS VARIANT) AS VARIANT
+    DIM k AS INTEGER = 0
+    DIM v AS VARIANT = 0
+    FOR k = 1 TO 200
+        v = "task-text-number-" + STR$(k)
+    NEXT k
+    RETURN t + "!"
+ENDFUNC
+
+ASYNC FUNC TextLater(t AS STRING) AS STRING
+    RETURN t
+ENDFUNC
+
+FOR g_i = 1 TO 40
+    DIM t1 AS VARIANT = LendLater(Made(g_i))
+    DIM t2 AS VARIANT = MakeLater(MadeV(g_i))
+    DIM t3 AS VARIANT = TextLater(Made(g_i))
+    DIM t4 AS VARIANT = LendLater(g_text)
+    g_sink = Churn(50)
+    DIM a1 AS VARIANT = AWAIT t1
+    DIM a2 AS VARIANT = AWAIT t2
+    DIM a3 AS STRING = AWAIT t3
+    DIM a4 AS VARIANT = AWAIT t4
+    g_sink = Churn(50)
+    Check(a1 = "made-text-number-" + STR$(g_i), "made text passed to a task that answers it")
+    Check(a2 = "made-variant-number-" + STR$(g_i) + "!", "made VARIANT text passed to a task that builds on it")
+    Check(a3 = "made-text-number-" + STR$(g_i), "made text passed to a STRING task that answers it")
+    Check(a4 = "lender-1000", "lent text passed to a task that answers it")
+NEXT g_i
+Check(g_text = "lender-1000", "lender kept")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
