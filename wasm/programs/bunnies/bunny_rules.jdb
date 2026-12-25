@@ -754,6 +754,7 @@ FUNC BeginTurn(fight, k, events) AS BOOLEAN
     DIM id$ = ""
     DIM can = NOT Marked(u, "skip")
     DIM skip_by$ = ""
+    SheetsBack(fight, k, events)
     FOR EACH id$ IN MAP.KEYS(u{"states"})
         IF D{"rules"}{"states"}{id$}{"skip"} ?? FALSE THEN skip_by$ = id$
     NEXT id$
@@ -771,6 +772,7 @@ FUNC BeginTurn(fight, k, events) AS BOOLEAN
         IF u{"states"}{id$} <= 0 THEN
             MAP.DELETE(u{"states"}, id$)
             PUSH(events, {"do": "ends", "to": k, "state": id$})
+            AfterPhase(fight, k, id$, events)
         ENDIF
     NEXT id$
     IF u{"side"} = "hero" THEN u{"mp"} = MIN([u{"maxmp"}, u{"mp"} + D{"rules"}{"mp_back"}])
@@ -808,7 +810,25 @@ SUB PhaseStates(fight, boss, phase, events)
             SetState(u, k, plan{"state"}, plan{"turns"}, events)
         ENDIF
     NEXT k
+    IF MAP.EXISTS(plan, "after") THEN fight{"after"} = {"wait": plan{"state"}, "boss": boss{"id"}, "plan": plan{"after"}}
 ENDSUB
+
+' When the state a phase put on a heroine ends, she may come back with more:
+' "after" of the phase names her, a state for her and one for the boss.
+SUB AfterPhase(fight, k, id$, events)
+    IF NOT MAP.EXISTS(fight, "after") THEN EXITSUB
+    DIM u = fight{"units"}[k]
+    DIM plan = fight{"after"}{"plan"}
+    DIM j = 0
+    IF id$ <> fight{"after"}{"wait"} ORELSE u{"id"} <> plan{"hero"} THEN EXITSUB
+    PUSH(events, {"do": "after", "by": k, "tell": plan{"tell"} ?? ""})
+    SetState(u, k, plan{"state"}, plan{"turns"}, events)
+    FOR EACH j IN STANDING(fight, "foe")
+        IF fight{"units"}[j]{"id"} = fight{"after"}{"boss"} THEN SetState(fight{"units"}[j], j, plan{"foe_state"}, plan{"foe_turns"}, events)
+    NEXT j
+    MAP.DELETE(fight, "after")
+ENDSUB
+
 
 SUB Hurt(fight, k, n, events, how$)
     DIM u = fight{"units"}[k]
@@ -870,6 +890,57 @@ SUB SetState(u, k, id$, turns, events)
     PUSH(events, {"do": "state", "to": k, "state": id$})
 ENDSUB
 
+' Sheets that a blow tears off a foe of paper lie on the floor. A blow on its
+' weak point stamps all of them, and they stay there.
+SUB Torn(fight, k, n, weak, events)
+    DIM u = fight{"units"}[k]
+    IF u{"side"} <> "foe" ORELSE u{"hp"} <= 0 THEN EXITSUB
+    DIM rule = D{"foes"}{u{"id"}}{"sheets"} ?? NONE
+    IF ISNONE(rule) THEN EXITSUB
+    IF u{"phase"} > (rule{"to"} ?? 9) THEN EXITSUB
+    IF NOT MAP.EXISTS(u, "torn") THEN u{"torn"} = []
+    IF weak THEN
+        PUSH(events, {"do": "stamped", "to": k})
+        u{"torn"} = []
+    ELSE
+        PUSH(u{"torn"}, [fight{"round"}, n])
+    ENDIF
+ENDSUB
+
+' Sheets that have lain for the rounds the foe names fly back and mend it.
+SUB SheetsBack(fight, k, events)
+    DIM u = fight{"units"}[k]
+    IF u{"side"} <> "foe" ORELSE LEN(u{"torn"} ?? []) = 0 THEN EXITSUB
+    DIM rule = D{"foes"}{u{"id"}}{"sheets"}
+    DIM lying = []
+    DIM back = 0
+    DIM one = NONE
+    FOR EACH one IN u{"torn"}
+        IF fight{"round"} - one[0] >= rule{"after"} THEN
+            back = back + one[1]
+        ELSE
+            PUSH(lying, one)
+        ENDIF
+    NEXT one
+    u{"torn"} = lying
+    IF back > 0 THEN
+        PUSH(events, {"do": "sheets", "to": k})
+        Healed(u, k, INT(back * rule{"back"}), events)
+    ENDIF
+ENDSUB
+
+' The invoice a foe shows on itself, or NONE: a foe with "sum" shows one from
+' the phase named there on, made by the game it names.
+EXPORT FUNC SUMOF(fight, k)
+    DIM u = fight{"units"}[k]
+    IF u{"side"} <> "foe" ORELSE u{"hp"} <= 0 THEN RETURN NONE
+    DIM rule = D{"foes"}{u{"id"}}{"sum"} ?? NONE
+    IF ISNONE(rule) THEN RETURN NONE
+    IF u{"phase"} < rule{"from"} THEN RETURN NONE
+    IF NOT MAP.EXISTS(u, "sum") THEN u{"sum"} = INVOICE(D{"games"}{rule{"game"}})
+    RETURN u{"sum"}
+ENDFUNC
+
 ' One blow. bonus is 1, or more for a well-timed key; it lessens what the
 ' heroines take when they guard in time.
 SUB Blow(fight, by, k, power, stat$, el$, bonus, events)
@@ -894,6 +965,7 @@ SUB Blow(fight, by, k, power, stat$, el$, bonus, events)
     n = MAX([r{"least"}, INT(n + 0.5)])
     PUSH(events, {"do": "blow", "by": by, "to": k, "crit": crit, "weak": weak})
     Hurt(fight, k, n, events, "blow")
+    Torn(fight, k, n, weak, events)
     DIM back = 0
     FOR EACH id$ IN MAP.KEYS(u{"states"})
         back = back + (D{"rules"}{"states"}{id$}{"back"} ?? 0)
@@ -961,6 +1033,7 @@ EXPORT FUNC ACTION(fight, by, act, bonus)
         CASE "flee"
             Flee(fight, by, 0, events)
         CASE "skill"
+            fight{"line"} = act{"line"} ?? -1
             UseSkill(fight, by, act{"id"}, k, bonus, events)
     ENDSWITCH
     RETURN events
@@ -1053,8 +1126,24 @@ SUB UseSkill(fight, by, id$, k, bonus, events)
                 u{"mp"} = MIN([u{"maxmp"}, u{"mp"} + sk{"power"}])
                 PUSH(events, {"do": "mp", "to": t, "n": sk{"power"}})
             CASE "strip"
-                u{"states"} = {}
-                PUSH(events, {"do": "ends", "to": t, "state": ""})
+                ' On a foe that shows an invoice the line named by the act is
+                ' stamped: the wrong line hurts it, a right one mends it.
+                DIM shown = SUMOF(fight, t)
+                IF ISNONE(shown) THEN
+                    u{"states"} = {}
+                    PUSH(events, {"do": "ends", "to": t, "state": ""})
+                ELSE
+                    DIM audit = D{"foes"}{u{"id"}}{"sum"}
+                    DIM found = fight{"line"} = shown{"wrong"}
+                    PUSH(events, {"do": "audit", "by": by, "to": t, "right": found, "line": fight{"line"}})
+                    MAP.DELETE(u, "sum")
+                    IF found THEN
+                        Hurt(fight, t, INT(a{"mag"} * FACTOR(a, "mag") * audit{"power"} * bonus), events, "blow")
+                        SetState(u, t, audit{"state"}, audit{"turns"}, events)
+                    ELSE
+                        Healed(u, t, INT(u{"max"} * audit{"heal"}), events)
+                    ENDIF
+                ENDIF
             CASE "again"
                 fight{"queue"} = APPEND([t], fight{"queue"})
             CASE "team"
