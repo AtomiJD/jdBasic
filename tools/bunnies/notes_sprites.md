@@ -395,3 +395,44 @@ a body as all effects do.
 
 `gen_sprites_bay_all.jdb cast` and `foes` put the finished files together as
 `tmp/bunnies/samples/bay_cast.png` and `bay_foes.png`.
+
+## The Paper Golem
+
+Eight parts, back to front, as the engine reads them from `data_battle.json`:
+
+```json
+"golem":{"half":60,"high":120,"parts":[["arm_l",-88,-59],["arm_r",24,-59],["body_b",-32,-59],["body_t",-32,-97],["chest",-32,-97,{"phase":2}],["shoulder_l",-80,-100],["shoulder_r",16,-100],["head",-32,-125]]}
+```
+
+- `parts` as with the owl: upper left corner of the 64 x 64 frame, seen from the
+  middle of the feet. The feet stand on row 59 of `body_b`.
+- `chest`, the invoice, is drawn from the second part of the battle on. Its
+  clip `letter` (4 pictures, held 4 2 4 1 steps, rate 4, on and on) is in the
+  sheet; no entry of the data plays it.
+- The idle pictures reach from -83 (a loose leaf; the fist ends at -58) to 58
+  beside the middle of the feet and 114 up; all clips together from -83 to 86
+  and 124 up.
+
+All parts play `idle attack special hurt down` in step, with the pictures, rates
+and steps of the Giant Crab.
+
+## Bosses of parts in check_sprites.jdb
+
+`check_sprites.jdb [folder] [what] [battle data]` takes the bosses and the
+places of their parts from the battle data. For every boss with `parts`:
+
+- every part has its sheet and can play `idle attack special hurt down`, the
+  clip `rest` names for it and the clip of its `state_clip`;
+- every picture of every clip, put together, holds at its joints: all parts
+  whose frames lie over another are reached from the first over parts that
+  share a pixel, also when one of the two lies one pixel off. A part with a clip
+  the others lack plays it over each of their idle pictures. Parts that come
+  with a later part of the battle are tested with and without;
+- the idle pictures are one figure, no part more than one free pixel away, and
+  stand on the line of the feet (lowest row 0 or -1);
+- no picture reaches below the line of the feet;
+- all pictures lie inside the battle picture of 640 x 360 at the place `boss`.
+
+The quarters of the king have no joints, their frames lie side by side. What
+only one boss has stays in `CheckJoints` (owl), `CheckCrab` and `CheckGolem`:
+which part covers the edge of which.
