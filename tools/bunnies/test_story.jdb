@@ -585,6 +585,10 @@ SUB PlayVoyage()
     Check("a gust from the south pushes the ship north", BUNNY_WORLD.PLAYER{"y"} < before_y - 4)
     Pier("pier_cliff")
     Check("the door of the vaults is found from the pier", DoorFound$("door_vault") = "door_vault")
+    Through("door_vault")
+    Frames(6)
+    Check("the crossing ends on the pier of the vaults, in the dark", Holds("flag.crossed & map=map_vault & step.voyage=gate") ANDALSO BUNNY_WORLD.INGLOOM() ANDALSO NOT BUNNY_WORLD.SAILING())
+    Check("the gate is sealed: nothing behind it is reached", DoorFound$("door_gatehouse") = "door_gatehouse")
 ENDSUB
 
 ' The state in which chapter 1 ends.

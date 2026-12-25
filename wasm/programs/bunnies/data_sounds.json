@@ -14,8 +14,8 @@
    "ambients": ["surf_low", "surf_high", "rigging"], "voices": ["kraki", "toni", "britta", "gerda", "heinz", "sailor_a", "sailor_b", "sailor_c", "shellman", "keeper_light"]}],
  "moods": {"Major": "Major", "Minor": "Minor", "Harmonic minor": "Minor", "Dorian": "Minor", "Mixolydian": "Major"},
  "early": ["title", "vale_day", "vale_night", "rooms", "battle", "king", "wood", "wood_library", "wood_fight", "owl"],
- "parts": {"owl": [[0, 11], [12, 25]], "bay": [[0, 11], [0, 13], [0, 15], [0, 17], [0, 25]], "toni": [[0, 7], [8, 15], [16, 23]]},
- "urgent": ["battle", "king", "wood_fight", "owl"],
+ "parts": {"owl": [[0, 11], [12, 25]], "bay": [[0, 11], [0, 13], [0, 15], [0, 17], [0, 25]], "toni": [[0, 7], [8, 15], [16, 23]], "golem": [[0, 7], [8, 15], [16, 27]]},
+ "urgent": ["battle", "king", "wood_fight", "owl", "vault_fight", "golem"],
  "scales": {"Major": [0, 2, 4, 5, 7, 9, 11], "Minor": [0, 2, 3, 5, 7, 8, 10], "Harmonic minor": [0, 2, 3, 5, 7, 8, 11], "Dorian": [0, 2, 3, 5, 7, 9, 10], "Mixolydian": [0, 2, 4, 5, 7, 9, 10]},
  "jingles": {
   "j_level": {"song": "j_level", "level": 1}, "j_find": {"song": "j_find", "level": 1}, "j_rest": {"song": "j_rest", "level": 1},

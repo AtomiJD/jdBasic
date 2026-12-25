@@ -63,7 +63,7 @@ DIM kinds AS MAP = {"person": Words("mayor keeper baker miller granny kid farmer
     "foe": Words("blobb dustbunny greycarrot papermoth king wisp morel owlet bramble fogshark crab jelly gull barnacle greysailor"), _
     "prop": Words("chest millwheel windsail scarecrow bell tile_first well_bucket sign_shop smoke_chimney scale glowcap bouncecap lantern buoy cage"), "sound": Words("wind brook birds crickets mill clock fire surf_low surf_high")}
 DIM needs AS MAP = {"person": ["id"], "animal": ["id", "roam"], "foe": ["id", "level", "roam"], "chest": ["item", "count", "coins"], "door": ["map", "to", "face"], "sign": ["text"], "search": ["text"], "light": ["color", "size", "flicker", "night"], "sound": ["id", "size"], _
-    "area": ["id"], "grey": ["id"], "prop": ["id"], "push": ["id", "tile"], "plate": ["id"], "swap": ["layer", "cols", "tiles"], "pier": ["face"], "bell": ["id"]}
+    "area": ["id"], "grey": ["id"], "prop": ["id"], "push": ["id", "tile"], "plate": ["id"], "swap": ["layer", "cols", "tiles"], "pier": ["face"], "bell": ["id"], "gust": ["dir", "force"], "wave": ["dir"]}
 DIM items AS MAP = ReadJson("data_items")
 IF MAP.EXISTS(items, "items") THEN items = items{"items"}
 DIM texts AS MAP = ReadJson("text_en")
@@ -71,7 +71,7 @@ DIM texts AS MAP = ReadJson("text_en")
 ' ---- the sets ----
 
 DIM story_maps AS ARRAY = ["map_vale", "map_rooms", "map_wood", "map_hollow", "map_bay", "map_bay_rooms"]
-DIM set_names AS ARRAY = ["set_vale", "set_rooms", "set_menu", "set_wood", "set_hollow", "set_bay", "set_bay_rooms", "set_vault"]
+DIM set_names AS ARRAY = ["set_vale", "set_rooms", "set_menu", "set_wood", "set_hollow", "set_bay", "set_bay_rooms", "set_vault", "set_vault_rooms"]
 DIM set$ AS STRING
 FOR EACH set$ IN set_names
     DIM size AS ARRAY = IMAGE.SIZE(HOME_DIR$ + set$ + ".png")
@@ -110,7 +110,7 @@ DIM walls_of AS MAP = {}
 DIM form$ AS STRING
 DIM map_sizes AS MAP = {"map_vale": [96, 72], "map_rooms": [80, 48], "map_fight_vale": [40, 23], "map_fight_cellar": [40, 23], "map_wood_sample": [48, 32], _
     "map_wood": [112, 80], "map_hollow": [80, 48], "map_fight_wood": [40, 23], "map_fight_owl": [40, 23], "map_bay_sample": [60, 40], _
-    "map_bay": [112, 80], "map_bay_rooms": [80, 48], "map_fight_bay": [40, 23], "map_fight_floor": [40, 23], "map_vault_sample": [48, 32]}
+    "map_bay": [112, 80], "map_bay_rooms": [80, 48], "map_fight_bay": [40, 23], "map_fight_floor": [40, 23], "map_vault_sample": [48, 32], "map_vault": [112, 80], "map_vault_rooms": [80, 48], "map_fight_vault": [40, 23], "map_fight_archive": [40, 23], "map_sea": [64, 48]}
 ' On a map with a layer "tide" the walls of low water, and the tiles of high
 ' water; walls_of holds the walls of high water.
 DIM low_walls AS MAP = {}
@@ -429,7 +429,7 @@ Tell("eight rooms, each with its place to arrive", IIF(rooms_n = 8 ANDALSO LEN(U
 DIM sound_words AS ARRAY = MAP.KEYS(ReadJson("data_world"){"step_groups"})
 DIM floor_no AS INTEGER
 DIM group AS MAP
-FOR EACH form$ IN ["map_rooms", "map_bay_rooms"]
+FOR EACH form$ IN ["map_rooms", "map_bay_rooms", "map_vault_rooms"]
     DIM rooms_kit AS MAP = ReadJson(REPLACE$(maps{form$}{"tileset"}, ".png", ""))
     DIM silent AS ARRAY = []
     FOR EACH floor_no IN UNIQUE(FLATTEN(maps{form$}{"layers"}[0]{"data"}))
@@ -449,7 +449,7 @@ NEXT
 
 ' ---- the battle grounds ----
 
-FOR EACH form$ IN ["map_fight_vale", "map_fight_cellar", "map_fight_wood", "map_fight_owl", "map_fight_bay", "map_fight_floor"]
+FOR EACH form$ IN ["map_fight_vale", "map_fight_cellar", "map_fight_wood", "map_fight_owl", "map_fight_bay", "map_fight_floor", "map_fight_vault", "map_fight_archive"]
     DIM stands AS ARRAY = []
     DIM r AS INTEGER
     FOR EACH layer IN maps{form$}{"layers"}
@@ -1034,6 +1034,16 @@ FUNC OwnWalk(form$) AS MAP
     DIM need$ AS STRING
     DIM gone AS MAP = {}
     DIM again AS BOOLEAN = TRUE
+    DIM c AS INTEGER
+    DIM r AS INTEGER
+    ' The walk is that of a game in which every seal is open.
+    FOR EACH q IN OfKind(form$, "seal")
+        FOR r = INT(q{"y"} / 16) TO INT((q{"y"} + q{"h"} - 1) / 16)
+            FOR c = INT(q{"x"} / 16) TO INT((q{"x"} + q{"w"} - 1) / 16)
+                walls_of{form$}[r][c] = 0
+            NEXT c
+        NEXT r
+    NEXT
     Arrive(form$, by_name{form$}{"start"})
     DO WHILE again
         again = RideCarts(form$)
@@ -1495,7 +1505,7 @@ FOR EACH find_name$ IN Words("ship_bell bottle1 bottle2 bottle3 bottle4 bottle5 
 NEXT
 Tell("map_bay: the finds that vanish have their picture", bay_finds)
 
-FOR EACH form$ IN ["map_bay", "map_bay_rooms"]
+FOR EACH form$ IN ["map_bay", "map_bay_rooms", "map_vault_rooms"]
     DIM odd AS ARRAY = []
     lamps = []
     FOR EACH o IN OfKind(form$, "light")
@@ -1525,7 +1535,7 @@ FOR EACH form$ IN MAP.KEYS(rails_of)
     Tell(form$ + ": from every buffer a cart gets to a buffer, however the switches lie", track_faults{"ways"})
 NEXT
 DIM own_walk AS MAP
-FOR EACH form$ IN ["map_vault_sample"]
+FOR EACH form$ IN ["map_vault_sample", "map_vault"]
     own_walk = OwnWalk(form$)
     Tell(form$ + ": a way leads from the start to everything, on foot or by cart", own_walk{"away"})
     Tell(form$ + ": values that exist", own_walk{"poor"})

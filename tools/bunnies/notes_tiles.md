@@ -577,3 +577,136 @@ from where the party gets off. In `map_vault_sample` the east bank with
 
 `check_tiles.jdb map_vault_sample=<file>` checks another file in place of the
 map.
+
+## The rooms of the Audit Vaults (`set_vault_rooms`)
+
+`gen_tiles_vault_rooms.jdb` draws the set from four modules and writes
+`set_vault_rooms.png` and `.json` (1024 tiles, no grey twin):
+
+| Module | Holds |
+| --- | --- |
+| `tkvaultrooms.jdb` | floors, wall tops, the four walls, stairs, the ladder to the deck, porthole, hanging lamp, door mat and daylight |
+| `tkvaultroomthings.jdb` | the furniture of the archive, the counting room and the gate house |
+| `tkvaultship.jdb` | the insides of the ship |
+| `tkvaultroomsfar.jdb` | the far view `Far shelves` (40 x 10) of the fight in the archive |
+
+- Floors are mixes in the groups `Wood floors` (`Dark boards`, `Worn boards`,
+  `Ship planks`) and `Stone floors` (`Hewn slabs`); the step sound comes from
+  the word in the group name.
+- A room is `room <floor>/<wall>/<top>`; the walls are `Wall, archive`,
+  `Wall, counting room`, `Wall, gate house`, `Wall, ship`, the tops
+  `Timber wall top`, `Rock wall top`, `Hull wall top`.
+- Stamps for the wall: `Stairs up`, `Stairs down` and `Ladder to the deck`
+  take `clear things` and `put_detail`; `Shelf ladder`, `Mouse hole`,
+  `Notice board`, `Wage board`, `Slips on a line`, `Key board`, `Porthole`,
+  `Oilskins`, `Galley shelf` and `Sea chart` are laid with `put` over the wall
+  or a shelf, which stays solid below them; `Brass lamp` takes `put_above`.
+- `Sea chart` shows the coast with one square left blank.
+- Moving tiles: `Iron stove`, `Galley stove` (3 frames each).
+
+`map_vault_rooms` (80 x 48) holds five rooms, each closed off from the others:
+
+| Room | Cells c,r,w,h | Way in | Way out |
+| --- | --- | --- | --- |
+| Archive, ground floor | 0,0,30,17 | `in_archive` | `out_archive` to `map_vault`/`from_archive`, `stairs_up` |
+| Archive, upper floor | 32,0,26,17 | `archive_up` | `stairs_down` to `archive_down` |
+| Counting room | 60,0,20,15 | `in_counting` | `out_counting` to `map_vault`/`from_counting` |
+| Gate house | 0,19,20,14 | `in_gatehouse` | `out_gatehouse` to `map_vault`/`from_gatehouse` |
+| Ship | 22,19,36,13 | `in_ship` | `door_deck_bay` (`when=!flag.crossed`, to `map_bay`/`pier_quay`), `door_deck_vault` (`when=flag.crossed`, to `map_vault`/`from_ship`) |
+
+The two doors of the ship lie on the same cells at the head of the ladder.
+
+`map_fight_archive` uses this set, `map_fight_vault` uses `set_vault`. Both
+keep rows 11 to 19 free; their lamps are `light` objects that burn from the
+start.
+
+## The sea map of chapter 4 (`map_sea`, on `set_bay`)
+
+`set_bay` has one more group at its end, `Cliff of the vaults` (tiles 3457 to
+3520, drawn by `tkbaycliff.jdb`). No tile before it moved; none of the new
+tiles is solid or moves.
+
+- `Sea cliff` (4 x 4) is a dark rock face that repeats in both directions;
+  `Sea cliff, brow` (4 x 1) goes over it, `Sea cliff, foot` (4 x 1) under it,
+  `Sea cliff, left end` (1 x 4), `Sea cliff, brow, left end` and
+  `Sea cliff, foot, left end` close it on the west side.
+- `Gate of the vaults` (4 x 4) is the sealed gate in the face,
+  `Sea cliff, steps` (2 x 1) the stairs below it, `Cliff lamp` (1 x 2) a lamp
+  on the rock.
+- All of them are laid with `put`; the face is made a wall with `block`, and
+  `clear solid` opens the steps.
+
+`map_sea` (64 x 48) is sailed, never walked, apart from two landings. Its
+water is one `draw Sea water` picture of 48 rows in `plan_map_sea.json`; no
+water in it is narrower than four cells. The map has no tide layer.
+
+| Leg | Cells c,r,w,h | Ends at |
+| --- | --- | --- |
+| 1, calm water | 0,0,13,48 | `buoy_1` 11,6 |
+| 2, the storm begins | 13,0,17,48 | `buoy_2` 30,39 |
+| 3, the heart | 30,28,19,20 | `buoy_3` 48.5,39 |
+| 4, under the cliff | 50,23,14,25 | `buoy_4` 54.5,29, then `pier_cliff` 58.5,23 |
+
+- The ship starts at `from_bay` (2.5,38). Every buoy is a `spot` in the middle
+  of a gap of five cells; a `prop` with `id=buoy` and the name
+  `buoy_<n>_float` stands on the same cell.
+- `area_storm` (13,0,37,48, `id=storm`) lies over legs 2 and 3, `area_lee`
+  (50,23,14,25, `id=lee`) over the still water under the cliff.
+- `gust_1` to `gust_9` and `wave_1` to `wave_3` are boxes of cells with `dir`
+  (`n`, `e`, `s`, `w`) and, for a gust, `force` in pixels a second (40 to 60).
+  No gust reaches a buoy or blows against the edge of the map.
+- `door_vault` (58,20,2,1) lies on the steps and leads to `map_vault` /
+  `from_sea`. `pier_isle` (16,41) is the landing of the small island with
+  `chest_isle`; the way to it leads against `gust_5`.
+- The narrowest water of the course is four cells wide (rows 30 and 31,
+  cols 0 to 3). The hull of the ship is 18 pixels wide.
+
+## The mine of the Audit Vaults (`map_vault`)
+
+`plan_map_vault.json` makes `map_vault.json` (112 x 80) on `set_vault`.
+
+**Rock from open places.** `gen_maps` knows only how to raise rock (`fill
+Rock`, `high`), so the plan names its caves instead: the key `open` holds the
+boxes of all caves and passages, `closed` the pillars and notches inside
+them. `tools/bunnies/gen_maps_rock.jdb map_vault` writes the two steps
+`fill Rock:` and `high:` of the plan from them (every cell outside `open`,
+and inside `closed`). After a change of a cave: `gen_maps_rock.jdb`, then `gen_maps`.
+`cliffs` lays three rows of face under every edge of rock that looks south,
+so the upper three rows of a box of `open` are wall, not floor.
+
+**Tiles the mine added.** They stand after the group "Hall and office", so
+the tiles of the first hall keep their numbers and `map_vault_sample.json`
+comes out as before. None of them is solid and none moves: the list of solid
+tiles and the animations of a set are written into every map made from it.
+A thing made of them blocks through a `block:` step of the plan. Grounds:
+"Cold floor", "Quay slabs". Stamps: the doors in the face ("Office door",
+"Archive door", "Mole door, green/red"), "Open seal, lintel" and "Open seal,
+way", what hangs on a face ("Icicles", "Tool rack", "Washing line", "Round
+window, lit"), the village (table, bench, fire, well, beds, rug, hay, trough),
+the cellar (vat, kegs, ice, frost), the shed (workbench, wheels, railing),
+"Bat roost", stalagmites, paper ("Paper drift", "Heap of forms", "Red
+runner" with its ends), the pier ("Ship at the pier", "Gangplank",
+"Bollard"), "Brazier", "Candle", "Signpost".
+
+**A seal.** The stamp "Sealed door" (2 x 3, all solid) stands in the face;
+the object `seal` has the same box. Two swaps show it open when
+`flag.seal_<id>` holds: "Open seal, way" on `things` for the two lower rows,
+under the feet, and "Open seal, lintel" on `above` for the upper row, over
+the heads.
+
+**A lamp that is out.** `lamp lamp_N: c,r lit=0` on the foot of the stamp
+"Mine lamp out", a `light lamp_N_light` two rows higher with
+`when=flag.lamp_N`, and a swap `lamp_N_lit` of "Mine lamp light" on `above`
+with the same `when`. A `grey` with `id=lamp_N` hides a find until then.
+
+**The order of the mine.** pier - `seal_gate` - lamp hall, village, cellar -
+`seal_a` - hall a - `seal_b` - hall b - `cart_bat` to the dock of hall a -
+`lever_a` - `cart_shed` to the forecourt - `seal_c` - hall c - `seal_deep` -
+the deepest hall. Water under a trestle is a wall on foot, so the east bank
+of the lamp hall, the dock, the island and everything east of the stream of
+hall a are reached by cart only.
+
+**Checks.** `check_tiles.jdb` walks with all seals shut and so reaches the
+pier only; `tmp/bunnies/vault_agent/verify.jdb open` walks seal by seal,
+tries the eight settings of the three switches and writes a copy of the map
+with the seals cleared for `check_tiles.jdb map_vault=<copy>`.

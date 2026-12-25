@@ -1,5 +1,5 @@
 ' Draws the foes of the Audit Vaults, 64 x 64 and facing right: inkbat,
-' clipbeetle, tapesnake, stamp, clerk. One file serves map and battle.
+' clipbeetle, tapesnake, stamp, greyclerk. One file serves map and battle.
 '   IMPORT GEN_SPRITES_VAULT_FOES
 '   GEN_SPRITES_VAULT_FOES.MAKE_ALL("wasm/programs/bunnies")
 ' or alone, from the root of the worktree:
@@ -22,7 +22,7 @@ CONST CLIP_WORDS$ = "idle move attack special hurt down"
 
 DIM counts AS MAP = {"idle": 4, "move": 4, "attack": 5, "special": 6, "hurt": 2, "down": 5}
 DIM speeds AS MAP = {"idle": 5, "move": 8, "attack": 9, "special": 9, "hurt": 8, "down": 9}
-DIM all_ids AS ARRAY = ["inkbat", "clipbeetle", "tapesnake", "stamp", "clerk"]
+DIM all_ids AS ARRAY = ["inkbat", "clipbeetle", "tapesnake", "stamp", "greyclerk"]
 ' How long the pictures of the clerk stay: he stands on one of them nearly all
 ' the time and holds the file up before it comes down.
 DIM heavy AS MAP = {"idle": [7, 1, 7, 1], "move": [4, 1, 4, 1], "attack": [2, 1, 3, 2, 1], "special": [1, 1, 1, 1, 1, 1], "hurt": [1, 3], "down": [2, 1, 1, 1, 2]}
@@ -698,7 +698,7 @@ SUB Draw(id$, clip$, f)
             TapeSnake(clip$, f)
         CASE "stamp"
             DeniedStamp(clip$, f)
-        CASE "clerk"
+        CASE "greyclerk"
             GreyClerk(clip$, f)
     ENDSWITCH
 ENDSUB
@@ -724,7 +724,7 @@ SUB MakeOne(id$, folder$)
             PUSH(pictures, one)
         NEXT one
         DIM c AS MAP = SPR.CLIP(clip$, counts{clip$}, speeds{clip$}, clip$ = "idle" ORELSE clip$ = "move")
-        IF id$ = "clerk" THEN
+        IF id$ = "greyclerk" THEN
             c{"times"} = heavy{clip$}
             c{"fps"} = heavy_speeds{clip$}
         ENDIF

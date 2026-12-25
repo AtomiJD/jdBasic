@@ -1,0 +1,75 @@
+' Writes the rock of a plan from its open places: the steps "fill Rock" and
+' "high" become every cell outside the boxes of "open", and inside the boxes
+' of "closed".
+'   jdBasic tools/bunnies/gen_maps_rock.jdb map_vault
+OPTION "EXPLICIT"
+DIM cli AS ARRAY = OS.ARGS()
+DIM path$ AS STRING = "tools/bunnies/plan_" + cli[1] + ".json"
+DIM text$ AS STRING = TXTREADER$(path$)
+DIM plan AS MAP = JSON.PARSE(text$)
+DIM cols AS INTEGER = plan{"cols"}
+DIM rows AS INTEGER = plan{"rows"}
+DIM rock AS ARRAY = ZEROS([rows, cols]) + 1
+DIM word$ AS STRING
+DIM r AS INTEGER
+DIM c AS INTEGER
+DIM pass AS INTEGER
+FOR pass = 0 TO 1
+    FOR EACH word$ IN plan{["open", "closed"][pass]}
+        DIM p AS ARRAY = SELECT(LAMBDA v$ -> VAL(v$), SPLIT(word$, ","))
+        FOR r = p[1] TO p[1] + p[3] - 1
+            FOR c = p[0] TO p[0] + p[2] - 1
+                rock[r][c] = pass
+            NEXT c
+        NEXT r
+    NEXT
+NEXT pass
+' runs of rock in each row; a run that stands under the same run grows its box
+DIM boxes AS ARRAY = []
+DIM grows AS MAP = {}
+FOR r = 0 TO rows
+    DIM now_runs AS MAP = {}
+    IF r < rows THEN
+        c = 0
+        DO WHILE c < cols
+            IF rock[r][c] = 1 THEN
+                DIM c0 AS INTEGER = c
+                DO WHILE c < cols ANDALSO rock[r][MIN([c, cols - 1])] = 1
+                    c = c + 1
+                LOOP
+                now_runs{STR$(c0) + "," + STR$(c - c0)} = 1
+            ELSE
+                c = c + 1
+            ENDIF
+        LOOP
+    ENDIF
+    DIM key$ AS STRING
+    FOR EACH key$ IN MAP.KEYS(grows)
+        IF NOT MAP.EXISTS(now_runs, key$) THEN
+            DIM q AS ARRAY = SPLIT(key$, ",")
+            PUSH(boxes, q[0] + "," + STR$(grows{key$}) + "," + q[1] + "," + STR$(r - grows{key$}))
+        ENDIF
+    NEXT
+    DIM next_grows AS MAP = {}
+    FOR EACH key$ IN MAP.KEYS(now_runs)
+        next_grows{key$} = grows{key$} ?? r
+    NEXT
+    grows = next_grows
+NEXT r
+DIM list$ AS STRING = JOIN(boxes, " ")
+DIM head$ AS STRING
+FOR EACH head$ IN ["fill Rock: ", "high: "]
+    DIM from_at AS INTEGER = INSTR(text$, CHR$(34) + head$)
+    IF from_at < 0 THEN
+        PRINT "no step "; head$
+        END 1
+    ENDIF
+    DIM rest$ AS STRING = MID$(text$, from_at + 1)
+    DIM to_at AS INTEGER = INSTR(rest$, CHR$(34))
+    text$ = LEFT$(text$, from_at + 1) + head$ + list$ + MID$(rest$, to_at)
+NEXT
+TXTWRITER path$, text$
+PRINT cli[1]; ": "; LEN(boxes); " boxes of rock, "; SUM(FLATTEN(rock)); " cells"
+' no open cell on the border
+DIM edge AS INTEGER = SUM(rock[0]) + SUM(rock[rows - 1]) + SUM(SELECT(LAMBDA row_of -> row_of[0] + row_of[LEN(row_of) - 1], rock))
+PRINT "rock on the border: "; edge; " of "; 2 * cols + 2 * rows

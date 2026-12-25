@@ -361,3 +361,56 @@ EXPORT SUB WALLS()
     ' a vein in the rock seen from above
     VeinStamp("Gold in the rock", 2, 1, [[[4, 10], [10, 6], [17, 8], [24, 4]]])
 ENDSUB
+
+' ---- grounds of single places ----
+
+DIM blue AS ARRAY = TK.TONES("blue")
+
+' Flagstones in two courses a tile, their joints out of step. base, seam and
+' lit are the colours of a slab, its joint and its upper edge; fleck is the
+' colour of what lies on it here and there.
+SUB Slabs(kind, base, seam, lit, fleck, salt)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    DIM course AS INTEGER
+    TK.START(1, 1)
+    TK.BAR(0, 0, 16, 16, base)
+    FOR y = 0 TO 15
+        FOR x = 0 TO 15
+            DIM g AS DOUBLE = TK.GRAIN(x, y, salt + kind)
+            IF g > 0.93 THEN TK.DOT(x, y, fleck)
+            IF g < 0.04 THEN TK.DOT(x, y, seam)
+        NEXT x
+    NEXT y
+    FOR course = 0 TO 1
+        DIM joint AS INTEGER = (3 + course * 8 + kind * 5) MOD 16
+        TK.BAR(0, course * 8, 16, 1, lit)
+        TK.BAR(0, course * 8 + 7, 16, 1, seam)
+        TK.BAR(joint, course * 8, 1, 8, seam)
+        TK.DOT((joint + 1) MOD 16, course * 8, seam)
+    NEXT course
+ENDSUB
+
+' The floor of the cold cellar and the paving of the quay under the cliff.
+EXPORT SUB MOREGROUNDS()
+    DIM k AS INTEGER
+    DIM n AS INTEGER
+    DIM first AS INTEGER = TK.NEXTTILE()
+    FOR k = 0 TO 3
+        Slabs(k, stone[1], night[2], blue[1], IIF(k = 3, snow[2], blue[1]), 311)
+        IF k = 2 THEN Marks([[4, 3, ["X.X", ".w.", "X.X"]], [11, 11, ["X"]]])
+        IF k = 3 THEN Marks([[9, 2, ["Xw", "wX"]], [3, 10, ["X.X", ".X."]], [12, 12, ["w"]]])
+        n = TK.ADD(TK.PIXELS())
+    NEXT k
+    TK.MIX("Cold floor", first + IOTA(4, 0), [8, 6, 3, 2])
+    TK.GROUP("Cold floor", first)
+    first = TK.NEXTTILE()
+    FOR k = 0 TO 2
+        Slabs(k, stone[2], stone[1], stone[3], stone[1], 331)
+        IF k = 2 THEN Marks([[5, 10, ["1.", "01"]], [11, 3, ["0"]]])
+        n = TK.ADD(TK.PIXELS())
+    NEXT k
+    TK.MIX("Quay slabs", first + IOTA(3, 0), [6, 5, 2])
+    TK.GROUP("Quay slabs", first)
+    TK.FILLROW
+ENDSUB

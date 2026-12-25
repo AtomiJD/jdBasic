@@ -16,4 +16,9 @@ TKVAULT.WALLS
 TKVAULTRAILS.BESIDE
 TKVAULTTHINGS.THINGS
 TK.PLACESTAMPS("Hall and office")
+' what the whole mine has more than its first hall; these come last, so that
+' the tiles of the first hall keep their numbers
+TKVAULT.MOREGROUNDS
+TKVAULTTHINGS.PLACES
+TK.PLACESTAMPS("Places of the mine")
 TK.WRITESHEET("wasm/programs/bunnies", "set_vault", TRUE)

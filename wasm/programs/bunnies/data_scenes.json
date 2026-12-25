@@ -50,5 +50,6 @@
 "ship_name_now":["say vally thinking name.1b","ask name.a>a name.b>b name.c>c",":a","flag ship_name 1","goto done",":b","flag ship_name 2","goto done",":c","flag ship_name 3",":done","sound search","tell name.2","say vally happy name.3","flag ship_named"],
 "ship_paint":["say kraki happy paint.1","ask paint.red>r paint.blue>b paint.green>g",":r","flag ship_paint 1","goto done",":b","flag ship_paint 2","goto done",":g","flag ship_paint 3",":done","sound splash_boat","fade out","wait 500","fade in","tell paint.2","say moehrchen thinking paint.3","flag paint_done"],
 "cast_off":["sound tide_bell","tell cast.1","say vally happy cast.2","say moehrchen neutral cast.3","fib vally cast.4","say hasi happy cast.5","flag cast_off","flag sailing","fade out","door map_sea from_bay","fade in","scene sea_in"],
+"vault_in":["flag crossed","flag sailing 0","wait 400","tell vault.in.1","say moehrchen happy vault.in.2","say vally neutral vault.in.3","say moehrchen sad vault.in.4","say hasi happy vault.in.5"],
 "sea_in":["wait 400","say vally happy sea.1","say moehrchen sad sea.2","say hasi surprised sea.3","tell storm.rule","tell sea.4"],
 "lost_bay":["if flag.met_gerda then say gerda neutral lostb.1","if !flag.met_gerda then say vally sad lostb.2"]}
