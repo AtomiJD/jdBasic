@@ -1,0 +1,182 @@
+' A text taken from a cell of another array and pushed, appended or written
+' in a literal into an array that is replaced in a loop stays the source
+' array's: replacing the array lets go of its own copy only. The checks mean
+' most compiled, and run with JDB_RC_POISON, which overwrites what is freed.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+DIM src AS ARRAY = ["", "", ""]
+
+SUB Put(t AS ARRAY, i AS INTEGER, v AS STRING)
+    t[i] = v
+ENDSUB
+
+SUB Pad()
+    DIM pad AS ARRAY = ["p1 " + STR$(1), "p2 " + STR$(2), "p3 " + STR$(3), "p4 " + STR$(4)]
+ENDSUB
+
+SUB Fill()
+    Put(src, 0, "alpha " + STR$(1))
+    Put(src, 1, "beta " + STR$(2))
+    Put(src, 2, "gamma " + STR$(3))
+ENDSUB
+
+FUNC Intact() AS BOOLEAN
+    RETURN src[0] = "alpha 1" AND src[1] = "beta 2" AND src[2] = "gamma 3"
+ENDFUNC
+
+' PUSH of a parameter's cell into a local that is replaced in a loop.
+SUB Pushes(t AS ARRAY)
+    DIM j AS INTEGER
+    DIM r AS ARRAY = []
+    FOR j = 1 TO 3
+        r = []
+        PUSH r, t[1]
+    NEXT j
+ENDSUB
+
+' The same with a computed position and two cells per round.
+SUB PushesAt(t AS ARRAY, k AS INTEGER)
+    DIM j AS INTEGER
+    DIM r AS ARRAY = []
+    FOR j = 1 TO 3
+        r = []
+        PUSH r, t[k]
+        PUSH r, t[k + 1]
+    NEXT j
+ENDSUB
+
+' APPEND of a parameter's cell, the array replaced in a loop.
+SUB Appends(t AS ARRAY)
+    DIM j AS INTEGER
+    DIM r AS ARRAY = []
+    FOR j = 1 TO 3
+        r = []
+        r = APPEND(r, t[2])
+    NEXT j
+ENDSUB
+
+' An array literal that holds a parameter's cell, replaced in a loop.
+SUB Literals(t AS ARRAY)
+    DIM j AS INTEGER
+    DIM r AS ARRAY = []
+    FOR j = 1 TO 3
+        r = [t[0], "z"]
+    NEXT j
+ENDSUB
+
+' A FUNC that pushes cells into a local and answers what it holds.
+FUNC Pushed(t AS ARRAY) AS STRING
+    DIM j AS INTEGER
+    DIM r AS ARRAY = []
+    FOR j = 0 TO 2
+        r = []
+        PUSH r, t[j]
+    NEXT j
+    RETURN r[0]
+ENDFUNC
+
+' A FUNC that answers the array the cells were pushed into.
+FUNC Collected(t AS ARRAY) AS ARRAY
+    DIM j AS INTEGER
+    DIM r AS ARRAY = []
+    FOR j = 0 TO 2
+        PUSH r, t[j]
+    NEXT j
+    RETURN r
+ENDFUNC
+
+Fill()
+Pushes(src)
+Pad()
+Check(Intact(), "PUSH of a cell in a SUB")
+
+Fill()
+PushesAt(src, 0)
+Pad()
+Check(Intact(), "PUSH of computed cells in a SUB")
+
+Fill()
+Appends(src)
+Pad()
+Check(Intact(), "APPEND of a cell in a SUB")
+
+Fill()
+Literals(src)
+Pad()
+Check(Intact(), "array literal holding a cell in a SUB")
+
+Fill()
+DIM got AS STRING = Pushed(src)
+Pad()
+Check(got = "gamma 3", "FUNC answers the pushed cell")
+Check(Intact(), "FUNC that pushes cells")
+
+Fill()
+DIM col AS ARRAY = Collected(src)
+Pad()
+Check(LEN(col) = 3, "collected array has three cells")
+Check(col[0] = "alpha 1" AND col[1] = "beta 2" AND col[2] = "gamma 3", "collected cells read back")
+Check(Intact(), "FUNC that answers the pushed cells")
+
+' A VARIANT that holds a cell's text, and a VARIANT FUNC's answer, pushed.
+FUNC CellV(t AS ARRAY, i AS INTEGER) AS VARIANT
+    RETURN t[i]
+ENDFUNC
+
+FUNC FreshV(i AS INTEGER) AS VARIANT
+    RETURN "made " + STR$(i)
+ENDFUNC
+
+SUB PushesVariant(t AS ARRAY)
+    DIM j AS INTEGER
+    DIM x AS VARIANT
+    DIM r AS ARRAY = []
+    FOR j = 1 TO 3
+        r = []
+        x = t[1]
+        PUSH r, x
+        PUSH r, CellV(t, 2)
+        PUSH r, FreshV(j)
+    NEXT j
+    Check(r[0] = "beta 2" AND r[1] = "gamma 3" AND r[2] = "made 3", "VARIANT pushes read back")
+ENDSUB
+
+Fill()
+PushesVariant(src)
+Pad()
+Check(Intact(), "PUSH of VARIANT values that hold cell texts")
+
+' The main program pushes cells into a global replaced in a loop.
+Fill()
+DIM g AS ARRAY = []
+DIM gi AS INTEGER
+FOR gi = 1 TO 3
+    g = []
+    PUSH g, src[gi - 1]
+NEXT gi
+Pad()
+Check(g[0] = "gamma 3", "global holds the last pushed cell")
+Check(Intact(), "PUSH of a cell in the main program")
+
+' The source is written over after the push: the pushed text stays.
+Fill()
+DIM kept AS ARRAY = []
+PUSH kept, src[0]
+Put(src, 0, "other " + STR$(9))
+Pad()
+Check(kept[0] = "alpha 1", "pushed text survives a write over its cell")
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

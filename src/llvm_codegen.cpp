@@ -10887,6 +10887,18 @@ LLVMValueRef LLVMCodegen::emit_push_cell(const Expr& target, const Expr& item,
         val_tv.val = LLVMBuildCall2(builder, own.fn_type, own.fn, &val_tv.val, 1, "push_own");
         text_made = true;
     }
+    // A value whose kind only the run knows (a cell read, a VARIANT) goes
+    // into such an array the same way: a text as the array's own copy,
+    // unless the read made it for this push. dyn_text_mine holds at run
+    // time when the cell's text is then this program's to let go of.
+    LLVMValueRef dyn_text_mine = nullptr;
+    if (rc_on && val_tv.tag == JD_TAG_RUNTIME && val_tv.runtime_tag &&
+        target.kind == ExprKind::VARIABLE &&
+        cell_owner_vars.count(owner_key_here(target.str_val))) {
+        val_tv = own_dyn_text_answer(val_tv, item);
+        dyn_text_mine = val_tv.fresh_native;
+        val_tv.fresh_native = nullptr;
+    }
     // VM-handle / runtime-tagged pushes must preserve raw i64 bits -
     // coerce_to(tag=7, f64) would CONVERT a VM handle via __jdrt_val_to_f64
     // (yielding 0 for a map object), erasing the handle. Pun directly so
@@ -10973,6 +10985,22 @@ LLVMValueRef LLVMCodegen::emit_push_cell(const Expr& target, const Expr& item,
             }
             LLVMBuildBr(builder, bb_end);
             LLVMPositionBuilderAtEnd(builder, bb_end);
+        }
+        if (dyn_text_mine) {
+            // A VM array took its own copy of the cell; the text of this
+            // program's own is left over.
+            LLVMValueRef in_vm = LLVMBuildICmp(builder, LLVMIntEQ, tagged_tag,
+                LLVMConstInt(i32_type, JD_TAG_VM_HANDLE, 0), "tpush_vm");
+            LLVMBasicBlockRef bb_dd = LLVMAppendBasicBlock(current_fn, "tpush.dyndrop");
+            LLVMBasicBlockRef bb_de = LLVMAppendBasicBlock(current_fn, "tpush.dynend");
+            LLVMBuildCondBr(builder, LLVMBuildAnd(builder, in_vm, dyn_text_mine, "tpush_dyn_left"),
+                            bb_dd, bb_de);
+            LLVMPositionBuilderAtEnd(builder, bb_dd);
+            auto& drop = runtime_funcs["__str_drop"];
+            LLVMValueRef d[] = { LLVMBuildIntToPtr(builder, val_tv.val, i8_ptr_type, "tpush_dyn_p") };
+            LLVMBuildCall2(builder, drop.fn_type, drop.fn, d, 1, "");
+            LLVMBuildBr(builder, bb_de);
+            LLVMPositionBuilderAtEnd(builder, bb_de);
         }
         return result;
     }
