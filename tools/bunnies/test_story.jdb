@@ -601,6 +601,15 @@ BUNNY_MENU.SAVEGAME(1)
 BUNNY_MENU.SLOT_NOW = 0
 met = BUNNY_RULES.EFFECT("coins 1")
 Check("a game without a place leaves the others alone", BUNNY_MENU.SAVEOWN() = (BUNNY_MENU.SLOT_NOW > 0) ANDALSO BUNNY_MENU.SLOT_NOW <> 1 ANDALSO BUNNY_MENU.SLOT_NOW <> 3 ANDALSO BUNNY_MENU.SAVED(1){"coins"} = coins_1 ANDALSO BUNNY_MENU.SAVED(3){"coins"} = coins_1)
+BUNNY_MENU.SAVEGAME(2)
+BUNNY_MENU.SAVEGAME(3)
+BUNNY_MENU.SLOT_NOW = 0
+met = BUNNY_RULES.EFFECT("coins 1")
+Check("with every place taken there is something to save", NOT BUNNY_MENU.SAVEOWN() ANDALSO BUNNY_RULES.UNSAVED())
+BUNNY_CORE.KEYCAME("Return")
+BUNNY_MENU.SAVESURE()
+Check("and the game is saved for certain to a place that is picked", BUNNY_MENU.SLOT_NOW > 0 ANDALSO NOT BUNNY_RULES.UNSAVED() ANDALSO BUNNY_MENU.SAVED(BUNNY_MENU.SLOT_NOW){"coins"} = BUNNY_RULES.S{"coins"})
+BUNNY_GAME.BEGINSAVED(BUNNY_MENU.SAVED(3))
 Through("door_mill")
 Shot("mill")
 ThroughTo("in_cellar1")
@@ -630,6 +639,7 @@ DO WHILE NOT Holds("beaten.king") ANDALSO tries < 4
     tries = tries + 1
     IF tries > 1 THEN
         ' A lost fight ends in the loft.
+        IF BUNNY_WORLD.MAPNAME$() = "map_rooms" THEN Through("out_loft")
         Through("door_mill")
         ThroughTo("in_cellar1")
         ThroughTo("in_cellar2")

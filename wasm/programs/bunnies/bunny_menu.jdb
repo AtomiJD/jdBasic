@@ -98,7 +98,7 @@ EXPORT SUB OPENBOOK(first$)
         ENDIF
         BUNNY_PLAY.FINISHFRAME()
         IF to_title THEN
-            IF MayLeave() THEN LEAVE = "title"
+            IF MAYLEAVE("leave") THEN LEAVE = "title"
             to_title = FALSE
             st{"inside"} = FALSE
         ENDIF
@@ -106,8 +106,9 @@ EXPORT SUB OPENBOOK(first$)
     BUNNY_WORLD.FROZEN = FALSE
 ENDSUB
 
-' Asks what to do with a game that is not saved. TRUE when the title may come.
-FUNC MayLeave() AS BOOLEAN
+' Asks what to do with a game that is not saved, on the way to the title
+' ("leave") or out of the program ("quit"). TRUE when the game may be left.
+EXPORT FUNC MAYLEAVE(way$) AS BOOLEAN
     DIM kinds = ["save", "drop", "stay"]
     DIM at = 0
     DIM slot = -1
@@ -118,7 +119,7 @@ FUNC MayLeave() AS BOOLEAN
         BUNNY_CORE.PANEL("paper", 170, 96, 300, 60)
         Rows(186, 108, BUNNY_CORE.WRAPPED(T$("leave.ask"), 268), Ink())
         at = BUNNY_PLAY.MOVEDCHOICE(at, LEN(kinds))
-        DIM c = BUNNY_PLAY.DRAWLIST(SELECT(LAMBDA q$ -> BUNNY_CORE.T$("leave." + q$), kinds), 210, 164, 220, at)
+        DIM c = BUNNY_PLAY.DRAWLIST(SELECT(LAMBDA q$ -> BUNNY_CORE.T$(IIF(q$ = "stay", "leave", way$) + "." + q$), kinds), 210, 164, 220, at)
         IF c >= 0 THEN at = c
         DIM sure = c >= 0 ORELSE BUNNY_CORE.HIT("ok")
         DIM no_now = BUNNY_CORE.HIT("back")
@@ -578,6 +579,19 @@ EXPORT FUNC SAVEOWN() AS BOOLEAN
     SAVEGAME(slot)
     RETURN TRUE
 ENDFUNC
+
+' Saves for certain: to the place of this game or a free one, else to a place
+' the player must pick.
+EXPORT SUB SAVESURE()
+    DIM slot = -1
+    IF SAVEOWN() THEN EXITSUB
+    slot_ask$ = BUNNY_CORE.T$("save.must")
+    DO
+        slot = AskSlot(TRUE)
+    LOOP UNTIL slot >= 0 ORELSE BUNNY_CORE.QUIT_ASKED
+    slot_ask$ = ""
+    IF slot >= 0 THEN SAVEGAME(slot + 1)
+ENDSUB
 
 EXPORT FUNC SAVED(slot)
     DIM name$ = "bunnies_save" + STR$(slot) + ".json"
@@ -1130,6 +1144,8 @@ FUNC PickSlot()
 ENDFUNC
 
 ' Answers the number of a slot from 0, or -1.
+DIM slot_ask$ = ""               ' a line above the places while one must be picked
+
 FUNC AskSlot(empty_too)
     DIM at = 0
     slot_cache = NONE
@@ -1138,6 +1154,10 @@ FUNC AskSlot(empty_too)
         at = BUNNY_PLAY.MOVEDCHOICE(at, BUNNY_RULES.D{"game"}{"slots"})
         BUNNY_CORE.PANEL("window", 85, 46, 470, 244)
         DrawSlots(100, 62, at, TRUE)
+        IF slot_ask$ <> "" THEN
+            BUNNY_CORE.GLASS(0, 14, 640, 22, [18, 14, 34], 200)
+            BUNNY_CORE.SAYMID(320, 20, slot_ask$, BUNNY_CORE.COLOR_OF("gold"))
+        ENDIF
         DIM c = SlotClicked(100, 62)
         DIM sure = c >= 0 ORELSE BUNNY_CORE.HIT("ok")
         DIM leave_now = BUNNY_CORE.HIT("back")

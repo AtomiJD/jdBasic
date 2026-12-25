@@ -130,6 +130,10 @@ EXPORT SUB HOOKCHAPTER(words)
     DIM done$ = BUNNY_CORE.T$(BUNNY_RULES.CHAPTER(){"done"})
     DIM more$ = BUNNY_CORE.T$(BUNNY_RULES.CHAPTER(){"more"})
     IF BUNNY_PLAY.AUTO THEN EXITSUB
+    ' The game is saved before the end of a chapter shows.
+    BUNNY_MENU.SAVESURE()
+    DIM kept$ = BUNNY_CORE.T$("chapter.saved", STR$(BUNNY_MENU.SLOT_NOW))
+    start = BUNNY_CORE.NOW_MS
     BUNNY_SOUND.JINGLE(BUNNY_RULES.CHAPTER(){"jingle"} ?? "j_win")
     DO
         BUNNY_PLAY.BEGINFRAME()
@@ -139,10 +143,10 @@ EXPORT SUB HOOKCHAPTER(words)
         BUNNY_CORE.SAYBIG(320 - BUNNY_CORE.WIDTHOF(done$), 190, done$, BUNNY_CORE.COLOR_OF("text"), 2)
         BUNNY_CORE.SAYMID(320, 226, more$, BUNNY_CORE.COLOR_OF("text"))
         BUNNY_CORE.SAYMID(320, 262, BUNNY_CORE.T$("ui.next", BUNNY_CORE.KEYNAME$("ok")), BUNNY_CORE.COLOR_OF("gold"))
-        DIM on_now = share >= 1 ANDALSO (BUNNY_CORE.HIT("ok") ORELSE NOT ISNONE(BUNNY_CORE.CLICKED))
+        IF NOT BUNNY_RULES.UNSAVED() THEN BUNNY_CORE.SAYMID(320, 244, kept$, BUNNY_CORE.COLOR_OF("text"))
+        DIM on_now = share >= 1 ANDALSO (BUNNY_CORE.HIT("ok") ORELSE BUNNY_CORE.HIT("back") ORELSE NOT ISNONE(BUNNY_CORE.CLICKED))
         BUNNY_PLAY.FINISHFRAME()
     LOOP UNTIL on_now ORELSE BUNNY_CORE.QUIT_ASKED
-    DIM kept = BUNNY_MENU.SAVEOWN()
 ENDSUB
 
 ' ---- the display ----
@@ -355,6 +359,12 @@ EXPORT SUB GAMEFRAME()
     DIM book = BUNNY_CORE.HIT("menu")
     DIM chart = BUNNY_CORE.HIT("map")
     BUNNY_PLAY.FINISHFRAME()
+    ' The window is closed while walking about: a game that is not saved asks.
+    IF BUNNY_CORE.QUIT_ASKED ANDALSO BUNNY_RULES.UNSAVED() THEN
+        BUNNY_CORE.QUIT_ASKED = FALSE
+        IF BUNNY_MENU.MAYLEAVE("quit") THEN BUNNY_CORE.QUIT_ASKED = TRUE
+        EXITSUB
+    ENDIF
     REACT(use_it, book, chart)
 ENDSUB
 

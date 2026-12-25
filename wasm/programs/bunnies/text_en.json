@@ -759,4 +759,8 @@
 "search.bay_telescope":"A telescope, trained on the sand bank. On the spot where the bottles come to rest.",
 "search.bay_pots":"Empty paint pots in the belly of the grey ship. Somebody once wanted it blue.",
 "chapter.loading":"The next chapter is loading",
-"chapter.loading_slow":"This is taking long. Is the connection still there?"}
+"chapter.loading_slow":"This is taking long. Is the connection still there?",
+"chapter.saved":"Saved to place {1}.",
+"quit.save":"Save and quit",
+"quit.drop":"Quit without saving",
+"save.must":"Every place is taken. Pick a place for this game."}

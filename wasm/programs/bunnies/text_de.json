@@ -759,4 +759,8 @@
 "search.bay_telescope":"Ein Fernrohr, auf die Sandbank gerichtet. Auf die Stelle, wo die Flaschen liegen bleiben.",
 "search.bay_pots":"Leere Farbtöpfe im Bauch des grauen Schiffs. Jemand wollte es einmal blau haben.",
 "chapter.loading":"Das nächste Kapitel wird geladen",
-"chapter.loading_slow":"Das dauert lange. Besteht die Verbindung noch?"}
+"chapter.loading_slow":"Das dauert lange. Besteht die Verbindung noch?",
+"chapter.saved":"Gespeichert auf Platz {1}.",
+"quit.save":"Speichern und beenden",
+"quit.drop":"Ohne Speichern beenden",
+"save.must":"Alle Plätze sind belegt. Wähle einen Platz für diesen Spielstand."}
