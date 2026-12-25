@@ -400,9 +400,10 @@ SUB House(name$, c, foot)
             DIM over AS MAP = StampOf(name$ + ", " + one[0])
             DIM parts AS ARRAY = [[], []]
             DIM lamps AS MAP = {}
+            DIM apart AS INTEGER = about{"lamps"} ?? 3      ' lit panes within so many cells share a light
             FOR k = 0 TO LEN(over{"tiles"}) - 1
                 IF over{"tiles"}[k] > 0 THEN
-                    DIM key$ AS STRING = STR$(INT((k MOD w) / 3)) + "," + STR$(INT(k / w / 3))
+                    DIM key$ AS STRING = STR$(INT((k MOD w) / apart)) + "," + STR$(INT(k / w / apart))
                     IF NOT MAP.EXISTS(lamps, key$) THEN lamps{key$} = [0, 0, 0]
                     lamps{key$} = lamps{key$} + [k MOD w + 0.5, INT(k / w) + 0.5, 1]
                 ENDIF
@@ -783,6 +784,8 @@ SUB LayRegions()
     DIM name$ AS STRING
     FOR EACH name$ IN order
         k = TerrainNo(name$)
+        ' a plan can name the chance a terrain begins with, so that a change of one leaves the others
+        IF MAP.EXISTS(plan, "rolls") THEN rolls = plan{"rolls"}{name$} ?? rolls
         DIM about AS MAP = kit{"terrains"}[k]
         DIM pieces AS ARRAY = PiecesOf(regions[k])
         DIM first AS INTEGER = about{"first"}

@@ -363,7 +363,7 @@ depths, 8 shelves in steps up to the window, 9 jars on threads, 10 two ladders,
 
 # Shell Bay (chapter 3)
 
-State: a sample. `set_bay` with its grey twin and `map_bay_sample`, 60 x 40.
+The sample: `set_bay` with its grey twin and `map_bay_sample`, 60 x 40.
 
 ## Files
 
@@ -411,7 +411,7 @@ Plans without these steps give the same maps as before.
   pieces of the terrain `Sea water` and the tiles of its mixes. `Tide pool water`
   is shallow: feet go through it.
 - `pier`: x, y is the cell where one stands, `face` the direction of the water.
-  It is found one to three cells further on. `pier_quay` has the front of the
+  It is found 12 to 120 pixels further on. `pier_quay` has the front of the
   pier between, `pier_rock` is a step above the water.
 - `bell_tide` is a `bell` with `id=tidebell`. There is no picture of it in the
   tiles; the engine draws the prop.
@@ -475,3 +475,51 @@ Houses: 1 a round window like a porthole, 2 a board with the tide, 3 a lifebuoy,
 Sea: 1 a white seam that runs up and falls back, 2 light shallow water behind it,
 3 crests that swell and sink where they are, 4 a glint now and then, 5 foam round
 wreck, rocks, posts and pier.
+
+# Shell Bay, the whole chapter
+
+`map_bay` 112 x 80, `map_bay_rooms` 80 x 48, `map_fight_bay` and
+`map_fight_floor` 40 x 23, and a door from `map_wood`. `map_bay_sample` stays as
+it is: the first part of `set_bay` has not changed.
+
+## Files of the chapter
+
+| File | What it does |
+|---|---|
+| `tkbaytown.jdb` | tavern, smithy, warehouse, its back door, two fisher houses, each with lit windows and an open door |
+| `tkbayship.jdb` | the grey ship, boats, bell, bottle, nest, goods of the quay, signs, dunes, tent |
+| `tkbayfar.jdb` | the two backgrounds of the battle grounds |
+| `gen_tiles_bay.jdb` | writes `set_bay` and its grey twin |
+| `tkbayrooms.jdb`, `gen_tiles_bay_rooms.jdb` | write `set_bay_rooms`, which has no grey twin |
+| `plan_map_bay.json`, `plan_map_bay_rooms.json`, `plan_map_fight_bay.json`, `plan_map_fight_floor.json` | the plans |
+
+## More keys of a plan
+
+- `rolls`: `{"Terrain": n}`, the chance number at which the variety of a terrain
+  begins. `map_wood` pins `Thicket` and `Bramble hedge` with it, so that the way to
+  the bay leaves most of the other cells as they were.
+- `lamps` of a house in `houses`: lit panes within so many cells share one light,
+  3 when it is left out. The houses of the bay take 6 and 7, so that no view has
+  more than 24 lights.
+
+## What the game needs to know
+
+- Boat only, `when=tide.high`: the ship, the back of the warehouse and the three
+  islands with their piers. The headland with the lighthouse is reached on foot at
+  low water, so its door, pier and keeper have no `when`.
+- `in_warehouse` and `in_warehouse_back` are two ways into one room.
+  `out_warehouse_back` and `out_ship` carry `when=tide.high`, `hatch` carries
+  `when=tide.low`: nobody comes out where there is no way on.
+- The deck of the ship is stood on at high water. At low water the hull is in the
+  way and `under_ship` lies before it.
+- `area_den` is free floor in every cell at low water.
+- The sheets are sixteen tiles wide, so the ship is made of a bow and a stern.
+
+## Checks of the chapter
+
+- The boat of the check lies where the boat of the game lies: a hull of 18 x 9
+  pixels, 12 to 120 pixels from the pier, on water and not over a thing of the floor.
+- A pier with `when=tide.high` is not reached on foot at low water.
+- Every door of the bay has its other side, the hatch excepted.
+- Each room of the bay reaches its own doors only.
+- Busiest view of `map_bay`: 237 moving tiles at low water, 356 at high water.

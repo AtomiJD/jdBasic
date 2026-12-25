@@ -1,0 +1,238 @@
+' More buildings of Shell Bay: the tavern "The Salty Gull", the smithy, the
+' warehouse with its back on the water side, and the houses of the fishers.
+OPTION "EXPLICIT"
+IMPORT TK, TKBAY, TKHOUSE
+EXPORT MODULE TKBAYTOWN
+
+DIM drift AS ARRAY = TK.TONES("drift")
+DIM sea AS ARRAY = TK.TONES("sea")
+DIM coral AS ARRAY = TK.TONES("coral")
+DIM stone AS ARRAY = TK.TONES("stone")
+DIM ash AS ARRAY = TK.TONES("ash")
+DIM snow AS ARRAY = TK.TONES("snow")
+DIM night AS ARRAY = TK.TONES("night")
+DIM cream AS ARRAY = TK.TONES("cream")
+DIM red AS ARRAY = TK.TONES("red")
+DIM gold AS ARRAY = TK.TONES("gold")
+DIM wood AS ARRAY = TK.TONES("wood")
+DIM blue AS ARRAY = TK.TONES("blue")
+DIM lava AS ARRAY = TK.TONES("lava")
+DIM mustard AS ARRAY = TK.TONES("mustard")
+DIM sand AS ARRAY = TK.TONES("sand")
+DIM pink AS ARRAY = TK.TONES("pink")
+DIM inks AS MAP = TKBAY.INKS()
+
+SUB Keg(x, y)
+    TK.BALL(x + 6, y + 8, 6, 8, wood, 1, 4, 0.2)
+    TK.BAR(x + 1, y + 3, 11, 1, stone[3])
+    TK.BAR(x, y + 11, 12, 1, stone[2])
+    TK.OVAL(x + 6, y + 2, 5, 2, wood[4])
+    TK.OVAL(x + 6, y + 2, 3.6, 1.2, wood[2])
+ENDSUB
+
+' Cream walls between beams, a yellow roof, two bay windows, a gull for a sign.
+SUB Tavern()
+    DIM k AS INTEGER
+    TK.START(11, 9)
+    TKHOUSE.CHIMNEY(140, 6, 16, 30, red)
+    TKHOUSE.ROOF("tile", 1, 14, 174, 54, mustard, 0.24, 9)
+    TKHOUSE.GABLEROOF("tile", 52, 24, 34, 24, 14, mustard, 5)
+    TKHOUSE.GABLEWALL("plaster", 52, 24, 32, 23, 70, cream, 2)
+    TK.BEAM(24, 46, 81, 46, 3, wood, 2)
+    TK.BEAM(51, 28, 51, 68, 3, wood, 2)
+    TKHOUSE.PANE(34, 52, 12, 13, {"frame": wood})
+    TKHOUSE.PANE(60, 52, 12, 13, {"frame": wood})
+    TKHOUSE.WALL("plaster", 6, 70, 164, 68, cream, 4)
+    TKHOUSE.TIMBER(6, 70, 164, 62, [0, 34, 78, 112, 161], [0, 30], [[4, 32, 32, 58], [140, 32, 116, 58]], wood)
+    TKHOUSE.PANE(16, 84, 20, 18, {"frame": wood, "box": coral})
+    TKHOUSE.PANE(92, 84, 20, 18, {"frame": wood, "box": coral})
+    TKHOUSE.PANE(130, 84, 20, 18, {"frame": wood, "curtain": red})
+    TKHOUSE.FOOTING(6, 130, 164, 9, 6)
+    TKHOUSE.ENTRANCE(52, 137, {"ramp": sea, "wide": 26, "high": 42, "round": 1, "frame": wood, "glass": 1})
+    TKHOUSE.WALLLAMP(43, 96)
+    TKHOUSE.WALLLAMP(84, 96)
+    ' the gull on a board over the door, a mug under its wing
+    TK.BLOCK(44, 73, 42, 16, wood, 3)
+    TK.BAR(46, 75, 38, 12, cream[4])
+    TK.LETTERS(52, 74, ["...........xx.......", ".........xxxzxx.....", "BB......xxxxxmmm....", "BDBB...xxxxxxm..5555", ".BDDDDxxxxxx....4454", "..BBDDDxxxx.....4544", "....BBDDxx......5455", "......m..m......4444", ".....mm.mm.........."], inks)
+    ' kegs beside the door
+    Keg(118, 122)
+    Keg(131, 122)
+    Keg(124, 110)
+    FOR k = 0 TO 5
+        TK.LETTERS(9 + k * 27, 67 + k MOD 2, [".n.", "nMn"], inks)
+    NEXT k
+    TK.OUTLINE(0)
+ENDSUB
+
+' Grey stone, a slate roof and a forge that is open to the quay.
+SUB Smithy()
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    DIM k AS INTEGER
+    TK.START(10, 8)
+    TKHOUSE.CHIMNEY(108, 2, 26, 46, stone)
+    TKHOUSE.ROOF("slate", 1, 18, 158, 46, stone, 0.22, 11)
+    TKHOUSE.CHIMNEY(108, 6, 26, 38, stone)
+    TKHOUSE.WALL("stone", 6, 66, 148, 57, ash, 6)
+    TK.BAR(4, 64, 152, 4, drift[1])
+    TK.BAR(4, 64, 152, 1, drift[4])
+    ' the open forge
+    TK.BAR(78, 80, 66, 43, night[1])
+    TK.BAR(78, 80, 66, 5, night[0])
+    FOR y = 0 TO 22
+        FOR x = 0 TO 27
+            DIM far AS DOUBLE = SQR(((x - 14) / 14) ^ 2 + ((y - 20) / 20) ^ 2)
+            IF far < 1 THEN TK.DOT(108 + x, 88 + y, lava[CLAMP(INT(5.6 - far * 5 + TK.GRAIN(x, y, 7)), 0, 5)])
+        NEXT x
+    NEXT y
+    TK.BLOCK(104, 109, 36, 13, stone, 2)
+    TK.BAR(104, 109, 36, 2, lava[3])
+    TK.BLOCK(76, 76, 70, 5, drift, 3)
+    TK.BLOCK(74, 78, 5, 45, drift, 3)
+    TK.BLOCK(143, 78, 5, 45, drift, 2)
+    ' tools that hang from the beam, an anchor in work
+    FOR k = 0 TO 3
+        TK.BAR(83 + k * 6, 81, 1, 8 + k MOD 2 * 3, stone[3])
+        TK.BAR(82 + k * 6, 88 + k MOD 2 * 3, 3, 3, stone[4])
+    NEXT k
+    TK.LETTERS(84, 101, ["...rr....", "...qq....", ".qqqqqq..", "...qq....", "r..qq...r", "rq.qq..rr", ".qqqqqqq.", "...qq...."], inks)
+    TKHOUSE.FOOTING(6, 115, 70, 8, 9)
+    TKHOUSE.ENTRANCE(38, 121, {"ramp": stone, "wide": 24, "high": 38, "frame": ash})
+    TKHOUSE.PANE(14, 84, 14, 16, {"frame": drift})
+    TKHOUSE.SIGNBOARD(20, 68, "blank")
+    TK.LETTERS(25, 75, ["..kkkk...", ".kkkk....", "...qr....", "..rrrrrq.", ".qrrrrq..", "...rq....", "..rrrq..."], inks)
+    ' horseshoes over the door
+    TK.LETTERS(46, 72, ["r..r", "q..q", "q..q", ".qq."], inks)
+    TK.OUTLINE(0)
+ENDSUB
+
+' The tall store: tarred boards, a crane beam under the gable, two wings of a
+' gate with a small door in it, and the sign of its owner.
+SUB Warehouse()
+    DIM k AS INTEGER
+    DIM y AS INTEGER
+    TK.START(12, 12)
+    TKHOUSE.GABLEROOF("slate", 95, 24, 94, 62, 22, drift, 13)
+    TKHOUSE.GABLEWALL("board", 95, 24, 90, 60, 100, drift, 5)
+    TKHOUSE.WALL("board", 6, 96, 180, 86, drift, 5)
+    TK.DIMMED(6, 96, 180, 86, 1)
+    TK.BAR(6, 94, 180, 4, drift[1])
+    TK.BAR(6, 94, 180, 1, drift[4])
+    ' crane, rope and a net full of crates
+    TK.BLOCK(90, 34, 11, 8, drift, 4)
+    TK.BAR(95, 42, 1, 26, sand[2])
+    TK.BLOCK(84, 74, 23, 20, night, 1)
+    TK.BLOCK(82, 70, 27, 4, drift, 3)
+    TK.BLOCK(88, 68, 14, 12, drift, 4)
+    TK.BAR(88, 73, 14, 1, drift[1])
+    TK.STROKE(95, 60, 88, 69, sand[1])
+    TK.STROKE(95, 60, 101, 69, sand[1])
+    TKHOUSE.PANE(44, 76, 14, 14, {"frame": cream})
+    TKHOUSE.PANE(132, 76, 14, 14, {"frame": cream})
+    ' the sign: a fish and a net
+    TK.BLOCK(56, 102, 80, 18, sea, 2)
+    TK.BAR(58, 104, 76, 14, cream[4])
+    TK.LETTERS(66, 106, ["....ttttt...t", "..ttuuuuut.tt", ".tzuuvvvuuttt", ".tuuuuuuut.tt", "...ttttt....t"], inks)
+    FOR k = 0 TO 11
+        TK.STROKE(88 + k * 4, 105, 84 + k * 4, 116, coral[1])
+        TK.STROKE(84 + k * 4, 105, 88 + k * 4, 116, coral[2])
+    NEXT k
+    ' the gate
+    FOR EACH k IN [58, 97]
+        TK.BLOCK(k, 126, 38, 55, drift, 2)
+        FOR y = 0 TO 5
+            TK.BAR(k + 1 + y * 6, 127, 1, 53, drift[0])
+        NEXT y
+        TK.BEAM(k + 2, 130, k + 34, 130, 4, drift, 4)
+        TK.BEAM(k + 2, 172, k + 34, 172, 4, drift, 4)
+        TK.BEAM(k + 3, 171, k + 32, 134, 4, drift, 3)
+    NEXT
+    TKHOUSE.ENTRANCE(84, 180, {"ramp": coral, "wide": 22, "high": 36, "frame": drift})
+    ' lock and chain
+    IF NOT TKHOUSE.OPENED() THEN TK.LETTERS(98, 160, [".ooo.", ".o.o.", "OOOOO", "OOzOO", "OOOOO"], {"o": stone[4], "O": gold[2], "z": night[0]})
+    TKHOUSE.PANE(20, 122, 22, 18, {"frame": cream})
+    TKHOUSE.PANE(150, 122, 22, 18, {"frame": cream})
+    TKHOUSE.FOOTING(6, 174, 50, 9, 8)
+    TKHOUSE.FOOTING(136, 174, 50, 9, 9)
+    TKHOUSE.WALLLAMP(70, 98)
+    TKHOUSE.WALLLAMP(118, 98)
+    TK.OUTLINE(0)
+ENDSUB
+
+' The shed at the back, over the water: a low roof with moss and a narrow door.
+SUB WarehouseBack()
+    TK.START(6, 7)
+    TKHOUSE.ROOF("board", 1, 12, 94, 40, drift, 0.06, 15)
+    TKHOUSE.WALL("board", 5, 54, 86, 52, drift, 8)
+    TK.DIMMED(5, 54, 86, 52, 1)
+    TKHOUSE.MOSS(4, 50, 88, 3)
+    TKHOUSE.PANE(12, 68, 14, 12, {"frame": drift})
+    TKHOUSE.ENTRANCE(40, 104, {"ramp": sea, "wide": 22, "high": 38, "frame": drift})
+    TKHOUSE.WALLLAMP(68, 70)
+    TK.LETTERS(70, 88, ["BDB", "DEA", "DDA", "DDA", ".B.", "B.B"], {"A": ash[1], "B": ash[2], "D": ash[4], "E": night[0]})
+    TK.LETTERS(78, 86, ["BDB", "DEA", "DDA", "DDA", ".B.", "B.B"], {"A": ash[1], "B": ash[2], "D": ash[4], "E": night[0]})
+    TK.BAR(66, 85, 20, 1, cream[2])
+    TK.OUTLINE(0)
+ENDSUB
+
+' A small house with a rope of floats at the eaves; hues tell one from another.
+SUB FisherHouse(walls, roofs, doors, salt)
+    DIM k AS INTEGER
+    TK.START(6, 7)
+    TKHOUSE.CHIMNEY(70, 4, 11, 20, ash)
+    TKHOUSE.GABLEROOF("shingle", 47, 12, 46, 34, 10, roofs, salt)
+    TKHOUSE.GABLEWALL("board", 47, 12, 42, 32, 70, walls, salt)
+    TKHOUSE.WALL("board", 7, 54, 81, 52, walls, salt)
+    TK.OVAL(47, 38, 6, 6, drift[4])
+    TK.OVAL(47, 38, 4.6, 4.6, IIF(TKHOUSE.LIGHTED(), gold[4], blue[2]))
+    TK.BAR(47, 33, 1, 10, drift[4])
+    TKHOUSE.PANE(14, 66, 14, 15, {"frame": cream, "shutters": doors, "curtain": snow})
+    TKHOUSE.PANE(66, 66, 14, 15, {"frame": cream, "shutters": doors, "box": coral})
+    TKHOUSE.FOOTING(7, 98, 81, 8, salt)
+    TKHOUSE.ENTRANCE(37, 104, {"ramp": doors, "wide": 20, "high": 36, "frame": drift, "heart": 1})
+    TK.BAR(8, 55, 79, 1, sand[1])
+    FOR k = 0 TO 8
+        TK.OVAL(12 + k * 9, 57 + k MOD 2, 2.2, 2.4, [coral[3], snow[4], sea[3]][k MOD 3])
+    NEXT k
+    TK.OUTLINE(0)
+ENDSUB
+
+FUNC Drawn(which, windows_lit AS BOOLEAN, door_open AS BOOLEAN) AS ARRAY
+    TKHOUSE.STATE(windows_lit, door_open)
+    IF which = 0 THEN Tavern
+    IF which = 1 THEN Smithy
+    IF which = 2 THEN Warehouse
+    IF which = 3 THEN WarehouseBack
+    IF which = 4 THEN FisherHouse(blue, coral, snow, 4)
+    IF which = 5 THEN FisherHouse(coral, stone, sea, 7)
+    RETURN TK.TAKEN()
+ENDFUNC
+
+DIM names AS ARRAY = ["Tavern", "Smithy", "Warehouse", "Warehouse, back", "Fisher house, blue", "Fisher house, coral"]
+
+EXPORT SUB TOWN()
+    DIM k AS INTEGER
+    FOR k = 0 TO 5
+        TK.GIVE(Drawn(k, FALSE, FALSE))
+        TK.STAMP(names[k], REPEAT$("x", TK.PICW() / 16 * 3))
+    NEXT k
+ENDSUB
+
+' The cells that change with lit windows or an open door.
+EXPORT SUB CHANGES()
+    DIM k AS INTEGER
+    DIM first AS INTEGER = TK.NEXTTILE()
+    FOR k = 0 TO 5
+        DIM by_day AS ARRAY = Drawn(k, FALSE, FALSE)
+        TK.GIVE(Drawn(k, TRUE, FALSE))
+        TK.OVERLAY(names[k] + ", windows lit", by_day)
+        IF k < 4 THEN
+            TK.GIVE(Drawn(k, FALSE, TRUE))
+            TK.OVERLAY(names[k] + ", door open", by_day)
+        ENDIF
+    NEXT k
+    TKHOUSE.STATE(FALSE, FALSE)
+    TK.FILLROW
+    TK.GROUP("Lit windows and open doors of the town", first)
+ENDSUB

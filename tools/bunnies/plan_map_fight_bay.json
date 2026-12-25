@@ -1,0 +1,23 @@
+{"set":"set_bay","cols":40,"rows":23,"seed":4,
+"order":["Dry sand","Tide pool water"],"variety":{"Dry sand":"Dry sand"},
+"steps":[
+"fill Wet sand: 0,0,40,23",
+"box Dry sand: 0,15,40,8",
+"blob Dry sand: 6,15,7,2 20,15.4,6,1 33,15,7,2.4",
+"smooth Dry sand: 1",
+"blob Tide pool water: 14,11.6,3,0.8 27,12,2.4,0.8",
+"lay",
+"put_ground Far bay: 0,9",
+"put Sea rock: 0,10 38,10",
+"put Wide sea rock: 16,10",
+"put Small sea rock: 9,10 30,10",
+"put Boat with its keel up: 23,10",
+"put Rowing boat: 34,22",
+"put Wide boulder: 0,22",
+"put Boulder: 26,22",
+"put Driftwood: 8,22 20,21",
+"put Marram grass, thick: 4,22 13,22 31,21 38,21",
+"put Marram grass: 6,21 14,22 25,22 30,22",
+"scatter Fan shell/Spiral shell/Cone shell/Starfish/Broken shells/Shell crumbs/Tuft of weed: 0,11,40,4,22",
+"scatter Pebbles of the beach/Fan shell/Shell crumbs/Marram grass, thin/Feather of a gull/Spiral shell: 0,16,40,7,34"
+]}
