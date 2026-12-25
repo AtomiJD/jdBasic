@@ -40,6 +40,12 @@ DIM pic_above = -1
 DIM pic_grey = -1
 DIM pic_grey_above = -1
 DIM moving_layers = []
+DIM pic_tide = -1                ' the sea of high water, what does not move of it
+DIM tide_k = -1                  ' which of the moving layers belongs to it
+DIM tide_cells = []              ' 1 where the layer "tide" has a tile
+DIM tide_high = FALSE
+DIM walls_low = []
+DIM ground_low = []
 DIM shown = []
 DIM anim_ms = -1000
 DIM anim_ids = []
@@ -116,7 +122,7 @@ ENDFUNC
 
 SUB FreePictures()
     DIM one = NONE
-    FOR EACH one IN [pic_under, pic_over, pic_above, pic_grey, pic_grey_above, tiles_img, grey_img]
+    FOR EACH one IN [pic_under, pic_over, pic_above, pic_grey, pic_grey_above, pic_tide, tiles_img, grey_img]
         IF one >= 0 THEN GFX.FREEIMAGE(one)
     NEXT one
     FOR EACH one IN roofs
@@ -144,6 +150,8 @@ SUB FreePictures()
     pic_above = -1
     pic_grey = -1
     pic_grey_above = -1
+    pic_tide = -1
+    tide_k = -1
     tiles_img = -1
     grey_img = -1
 ENDSUB
@@ -199,7 +207,15 @@ SUB Bake()
     FOR EACH l IN m{"layers"}
         DIM data = l{"data"}
         DIM alpha = LayerAlpha(l)
-        IF l{"name"} = "roof" THEN
+        IF l{"name"} = "tide" THEN
+            DIM flows = moves[data]
+            IF MAX(flows) > 0 THEN
+                tide_k = LEN(moving_layers)
+                PUSH(moving_layers, data * flows)
+            ENDIF
+            pic_tide = NewPic()
+            BakeLayer(pic_tide, tiles_img, data * (1 - flows), alpha)
+        ELSEIF l{"name"} = "roof" THEN
             BakeRoofs(data, PieceCells(data))
             IF grey_img >= 0 THEN BakeLayer(pic_grey_above, grey_img, data, 255)
         ELSEIF alpha > 0 ANDALSO l{"name"} <> "solid" THEN
@@ -401,7 +417,7 @@ SUB SortObjects()
         IF NOT MAP.EXISTS(by_name, o{"name"}) THEN by_name{o{"name"}} = o
         IF NOT MAP.EXISTS(by_type, kind$) THEN by_type{kind$} = []
         PUSH(by_type{kind$}, o)
-        IF kind$ = "sign" ORELSE kind$ = "search" ORELSE kind$ = "dig" ORELSE (kind$ = "spot" ANDALSO MAP.EXISTS(Props(o), "talk")) THEN PUSH(to_touch, o)
+        IF kind$ = "sign" ORELSE kind$ = "search" ORELSE kind$ = "dig" ORELSE kind$ = "bell" ORELSE (kind$ = "spot" ANDALSO MAP.EXISTS(Props(o), "talk")) THEN PUSH(to_touch, o)
     NEXT o
 ENDSUB
 
@@ -487,9 +503,12 @@ SUB FindWalls()
         blocked[t] = 1
     NEXT t
     walls = ZEROS([rows_n, cols_n])
+    tide_cells = []
     FOR EACH l IN m{"layers"}
         IF l{"name"} = "solid" THEN
             walls = walls + IIF(l{"data"} > 0, 1, 0)
+        ELSEIF l{"name"} = "tide" THEN
+            tide_cells = IIF(l{"data"} > 0, 1, 0)
         ELSEIF NOT (l{"above"} ?? FALSE) THEN
             walls = walls + blocked[l{"data"}]
         ENDIF
@@ -515,8 +534,42 @@ SUB FindWalls()
             ENDIF
         NEXT word$
     NEXT g
+    walls_low = walls
     FindGround(named)
+    ApplyTide
 ENDSUB
+
+' At high water the cells of the layer "tide" are sea: they stop feet and count
+' as water. At low water the ground below them is what the map says.
+SUB ApplyTide()
+    tide_high = FALSE
+    IF LEN(tide_cells) = 0 THEN EXITSUB
+    tide_high = BUNNY_RULES.HOLDS("tide.high")
+    walls = walls_low
+    ground_kind = ground_low
+    IF tide_high THEN
+        walls = walls_low + tide_cells
+        ground_kind = IIF(FLATTEN(tide_cells) > 0, WATERY, ground_low)
+    ENDIF
+    water_n = SUM(IIF(ground_kind = WATERY, 1, 0))
+ENDSUB
+
+' The water has come or gone: ways, pictures and what stands about follow. TRUE
+' when the party stood where the sea is now and was set on dry ground.
+EXPORT FUNC TURNTIDE() AS BOOLEAN
+    ApplyTide
+    map_pic_sign$ = ""
+    DIM keep = [PLAYER{"x"}, PLAYER{"y"}, PLAYER{"face"}]
+    DIM caught = STUCK(keep[0], keep[1])
+    DIM dry = FREEPLACE(keep[0], keep[1])
+    MakeActors(BUNNY_RULES.S{"at"})
+    PutParty(dry[0], dry[1], keep[2])
+    RETURN caught
+ENDFUNC
+
+EXPORT FUNC TIDEHIGH() AS BOOLEAN
+    RETURN tide_high
+ENDFUNC
 
 DIM GRASSY = 0
 DIM WATERY = 1
@@ -549,13 +602,14 @@ SUB FindGround(named)
         IF l{"name"} = "ground" ORELSE l{"name"} = "detail" THEN
             DIM here_kind = of_tile[l{"data"}]
             grid = IIF(here_kind > 0, here_kind, grid)
-        ELSEIF l{"name"} <> "solid" ANDALSO l{"name"} <> "pieces" THEN
+        ELSEIF l{"name"} <> "solid" ANDALSO l{"name"} <> "pieces" ANDALSO l{"name"} <> "tide" THEN
             free = free * IIF(l{"data"} > 0, 0, 1)
         ENDIF
     NEXT l
     ' A bridge or a stone over the water is no water.
     grid = IIF(grid = WATERY, grid * free, grid)
     ground_kind = FLATTEN(grid)
+    ground_low = ground_kind
     water_n = SUM(IIF(ground_kind = WATERY, 1, 0))
     DIM dry = IIF(grid = EARTHY, 1, 0) * free * IIF(walls > 0, 0, 1)
     DIM inner = dry * SHIFT(dry, [1, 0]) * SHIFT(dry, [-1, 0]) * SHIFT(dry, [0, 1]) * SHIFT(dry, [0, -1])
@@ -1404,7 +1458,7 @@ EXPORT FUNC NEARBY()
             DIM ox = CLAMP(px, o{"x"}, o{"x"} + (o{"w"} ?? 0))
             DIM oy = CLAMP(py, o{"y"}, o{"y"} + (o{"h"} ?? 0))
             far = SQR((ox - px) ^ 2 + (oy - py) ^ 2) + 3
-            IF far < MIN([least, 22]) ANDALSO NOT Taken(o{"name"}) THEN
+            IF far < MIN([least, 22]) ANDALSO NOT Taken(o{"name"}) ANDALSO BUNNY_RULES.HOLDS(Props(o){"when"} ?? "") THEN
                 least = far
                 best = {"type": kind$, "name": o{"name"}, "actor": NONE, "props": Props(o), "x": o{"x"} + (o{"w"} ?? 0) / 2, "y": o{"y"} - 14}
             ENDIF
@@ -2035,7 +2089,7 @@ EXPORT SUB PLAY()
     LIVE
 ENDSUB
 
-SUB DrawMoving(cam_x, cam_y)
+SUB DrawMoving(cam_x, cam_y, of_tide)
     DIM k = 0
     DIM laid = FALSE
     DIM now = BUNNY_CORE.NOW_MS
@@ -2048,6 +2102,7 @@ SUB DrawMoving(cam_x, cam_y)
     DIM r_end = MIN([rows_n, r0 + 24])
     FOR k = 0 TO LEN(moving_layers) - 1
         IF k >= LEN(layer_at) THEN PUSH(layer_at, [-99, -99, -9999, FALSE])
+        IF (k = tide_k) <> of_tide THEN CONTINUEFOR
         DIM at = layer_at[k]
         DIM covers = at[0] <= c0 ANDALSO at[1] <= r0 ANDALSO at[0] + 46 >= c_end ANDALSO at[1] + 28 >= r_end
         IF NOT covers ORELSE (NOT laid ANDALSO now - at[2] > 125) THEN
@@ -2182,8 +2237,12 @@ EXPORT SUB DRAW()
     LookAround(cam_x, cam_y)
     CLS 14, 12, 28
     DrawPic(pic_under, cam_x, cam_y)
-    DrawMoving(cam_x, cam_y)
+    DrawMoving(cam_x, cam_y, FALSE)
     DrawPic(pic_over, cam_x, cam_y)
+    IF tide_high THEN
+        DrawPic(pic_tide, cam_x, cam_y)
+        DrawMoving(cam_x, cam_y, TRUE)
+    ENDIF
     DrawSwaps("under", cam_x, cam_y)
     DrawShelves(cam_x, cam_y)
     DIM near = FILTER(LAMBDA USE(cam_x, cam_y) q -> NOT q{"hidden"} ANDALSO q{"x"} > cam_x - 40 ANDALSO q{"x"} < cam_x + 680 ANDALSO q{"y"} > cam_y - 20 ANDALSO q{"y"} < cam_y + 430 ANDALSO InView(q{"x"}, q{"y"} - 4) ANDALSO NOT Sheltered(q), Around())
@@ -2237,7 +2296,7 @@ ENDSUB
 ' A picture of the whole map for the menu, and the part of it to show. It is
 ' made again when a grey region has got its colours back.
 EXPORT FUNC MAPPICTURE()
-    DIM sign$ = "map" + JOIN(SELECT(LAMBDA g -> IIF(IsGrey(g), "1", "0"), greys), "")
+    DIM sign$ = "map" + JOIN(SELECT(LAMBDA g -> IIF(IsGrey(g), "1", "0"), greys), "") + IIF(tide_high, "h", "")
     DIM k = 0
     DIM r = NONE
     DIM g = NONE
@@ -2247,10 +2306,19 @@ EXPORT FUNC MAPPICTURE()
     map_pic = NewPic()
     GFX.DRAWIMAGE(pic_under, 0, 0)
     FOR k = 0 TO LEN(moving_layers) - 1
-        TILEMAP.CREATE("bake", tiles_img, moving_layers[k], TILE, TILE)
-        TILEMAP.DRAW("bake", 0, 0)
+        IF k <> tide_k THEN
+            TILEMAP.CREATE("bake", tiles_img, moving_layers[k], TILE, TILE)
+            TILEMAP.DRAW("bake", 0, 0)
+        ENDIF
     NEXT k
     GFX.DRAWIMAGE(pic_over, 0, 0)
+    IF tide_high THEN
+        GFX.DRAWIMAGE(pic_tide, 0, 0)
+        IF tide_k >= 0 THEN
+            TILEMAP.CREATE("bake", tiles_img, moving_layers[tide_k], TILE, TILE)
+            TILEMAP.DRAW("bake", 0, 0)
+        ENDIF
+    ENDIF
     GFX.DRAWIMAGE(pic_above, 0, 0)
     FOR EACH r IN roofs
         GFX.DRAWIMAGE(r[0], r[1], r[2])

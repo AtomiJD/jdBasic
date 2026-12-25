@@ -402,6 +402,8 @@ EXPORT FUNC VALUEOF(key$)
             RETURN STEPOF$(id$)
         CASE "night"
             RETURN IIF(ISNIGHT(), 1, 0)
+        CASE "tide"
+            RETURN IIF(((S{"flags"}{"tide_high"} ?? 0) > 0) = (id$ = "high"), 1, 0)
         CASE "level"
             RETURN S{"party"}[0]{"level"}
         CASE "coins", "map", "lang", "day"
