@@ -10509,6 +10509,14 @@ void LLVMCodegen::codegen_return(const Stmt& stmt) {
         if (rv.tag == JD_TAG_STR && rv.owned) return_text_fresh = true;
         if (type_report)
             type_note_key("R\t" + upper_name(current_fn_name), rv, stmt.expr.get());
+        if (variant_report && !in_lambda && current_fn_stmt && !current_fn_stmt->declares_variant &&
+            current_fn_stmt->kind == StmtKind::FUNCTION) {
+            auto vf = user_functions.find(current_fn_name);
+            if (vf != user_functions.end() && vf->second.return_tag != JD_TAG_RUNTIME &&
+                vf->second.return_tag != JD_TAG_VM_HANDLE && vf->second.return_tag != JD_TAG_FUNCREF)
+                variant_store_site("return", stmt.source_file(), stmt.line, current_fn_name,
+                                   type_tag_name(vf->second.return_tag), rv, stmt.expr.get());
+        }
         // An owned local the result may be (a bare read, either side of ??,
         // whatever the result kind) leaves the frame with the caller; its
         // shadow is cleared so the exit block keeps it.
@@ -12062,6 +12070,10 @@ void LLVMCodegen::codegen_let_or_assign(const Stmt& stmt) {
             if (!same_source) vi = nullptr;
         }
     }
+    if (variant_report && vi && stmt.expr && vi->tag != JD_TAG_RUNTIME &&
+        vi->tag != JD_TAG_VM_HANDLE && vi->tag != JD_TAG_FUNCREF && !var_udt_type.count(stmt.var_name))
+        variant_store_site("assign", stmt.source_file(), stmt.line, stmt.var_name,
+                           type_tag_name(vi->tag), rhs, stmt.expr.get());
     // A declared string slot is the exception to the rule below: retagging it
     // leaves every function body that reads the variable emitting the runtime
     // dispatch, and the non-string arm of that dispatch answers 0 for LEN.
@@ -13961,6 +13973,10 @@ void LLVMCodegen::codegen_dim(const Stmt& stmt) {
     }
     if (stmt.expr) copy_field_text(*stmt.expr, rhs);
     refuse_none_number(rhs, nn_word);
+    if (variant_report && stmt.expr && !stmt.declares_variant && stmt.var_type != VarType::NONE &&
+        stmt.var_type != VarType::ANY && (stmt.label.empty() || stmt.label == "__EXPORT__"))
+        variant_store_site("dim", stmt.source_file(), stmt.line, stmt.var_name,
+                           variant_slot_word(stmt.var_type), rhs, stmt.expr.get());
     if (rhs.tag == JD_TAG_VM_HANDLE && !stmt.declares_variant &&
         (stmt.label.empty() || stmt.label == "__EXPORT__") &&
         (stmt.var_type == VarType::ARRAY || stmt.var_type == VarType::OBJECT)) {
@@ -25640,6 +25656,11 @@ LLVMCodegen::TypedValue LLVMCodegen::codegen_call_body(const Expr& expr) {
             if (type_report)
                 type_note_key("P\t" + upper_name(name) + "\t" + std::to_string(i),
                               av, call_args[i]);
+            if (variant_report && call_args[i] && expected_tag != JD_TAG_RUNTIME &&
+                expected_tag != JD_TAG_VM_HANDLE && expected_tag != JD_TAG_FUNCREF)
+                variant_store_site("arg", m_current_stmt_file, m_current_stmt_line,
+                                   upper_name(name) + "#" + std::to_string(i + 1),
+                                   type_tag_name(expected_tag), av, call_args[i]);
             if (av.tag == JD_TAG_STR && !std::getenv("JDB_NO_STROWN") &&
                 (av.owned || expr_yields_fresh_string(*call_args[i])) &&
                 !param_escapes_at(name, i))
@@ -33028,6 +33049,80 @@ void LLVMCodegen::type_site_dim(const Stmt& stmt) {
     type_site_of_slot[vi->alloca_val] = type_sites.size();
     type_sites.push_back(site);
 }
+
+std::string LLVMCodegen::variant_slot_word(VarType t) {
+    switch (t) {
+    case VarType::BOOLEAN: return "BOOLEAN";
+    case VarType::STRING: return "STRING";
+    case VarType::OBJECT: return "MAP";
+    case VarType::ARRAY: case VarType::TENSOR: return "ARRAY";
+    case VarType::FLOAT16: case VarType::FLOAT32: case VarType::FLOAT64: return "DOUBLE";
+    default: return "INTEGER";
+    }
+}
+
+// What the source says about a value whose kind it does not name: the
+// kind of read it is, or empty when the declarations name the kind.
+std::string LLVMCodegen::variant_source(const Expr& e) {
+    static const std::unordered_set<std::string> conversions = {
+        "CINT", "CLNG", "CSNG", "CDBL", "CBOOL", "CSTR$", "STR$", "VAL", "TONUM", "CDATE", "CVDATE"
+    };
+    switch (e.kind) {
+    case ExprKind::VARIABLE: {
+        VarInfo* vi = lookup_var(e.str_val);
+        if (vi && (vi->tag == JD_TAG_RUNTIME || vi->tag == JD_TAG_VM_HANDLE)) return "variant variable";
+        return "";
+    }
+    case ExprKind::INDEX: {
+        if (!e.left || e.left->kind != ExprKind::VARIABLE) return "nested read";
+        VarInfo* vi = lookup_var(e.left->str_val);
+        if (!vi) return "nested read";
+        if (var_udt_type.count(e.left->str_val)) return "";
+        if (vi->tag == JD_TAG_NATIVE_MAP) return "map field";
+        if (vi->tag == JD_TAG_ARR) return "array cell";
+        if (vi->tag == JD_TAG_RUNTIME || vi->tag == JD_TAG_VM_HANDLE) return "cell of a variant";
+        return "";
+    }
+    case ExprKind::CALL: {
+        std::string up = upper_name(e.func_name);
+        if (conversions.count(up)) {
+            for (auto& a : e.args)
+                if (a && !variant_source(*a).empty()) return "converted";
+            return "";
+        }
+        auto uf = user_functions.find(e.func_name);
+        if (uf == user_functions.end()) uf = user_functions.find(up);
+        if (uf != user_functions.end() &&
+            (uf->second.return_tag == JD_TAG_RUNTIME || uf->second.return_tag == JD_TAG_VM_HANDLE))
+            return "variant FUNC";
+        return "";
+    }
+    default:
+        return "";
+    }
+}
+
+void LLVMCodegen::variant_store_site(const char* sink, const std::string& file, int line,
+                                     const std::string& target, const std::string& target_type,
+                                     const TypedValue& v, const Expr* src) {
+    if (!variant_report || !src) return;
+    std::string source = variant_source(*src);
+    bool tagged = v.tag == JD_TAG_RUNTIME || v.tag == JD_TAG_VM_HANDLE;
+    if (source.empty()) {
+        if (!tagged) return;
+        source = src->kind == ExprKind::CALL ? "call " + upper_name(src->func_name)
+               : src->kind == ExprKind::BINARY || src->kind == ExprKind::UNARY ? "operator"
+               : src->kind == ExprKind::MEMBER_ACCESS ? "member" : "other";
+    }
+    FILE* f = std::fopen(std::getenv("JDB_VARIANT_REPORT"), "ab");
+    if (!f) return;
+    std::fprintf(f, "%s\t%s\t%d\t%s\t%s\t%s\t%s\t%s\n", sink,
+                 (file.empty() ? type_report_main : file).c_str(), line, current_fn_name.c_str(),
+                 target.c_str(), target_type.c_str(), source.c_str(),
+                 v.tag == JD_TAG_VM_HANDLE ? "VM" : tagged ? "TAGGED" : type_tag_name(v.tag).c_str());
+    std::fclose(f);
+}
+
 
 void LLVMCodegen::write_type_report(const std::vector<StmtPtr>& program) {
     if (!type_report) return;

@@ -1,0 +1,163 @@
+' Counts the places where a value whose kind the source does not name is
+' stored into a typed slot, over the sources compiled with -c.
+'
+'   jdBasic tools/variant_sites.jdb [--jdb EXE] [--out FILE.tsv] [--only PREFIX] [--reuse]
+'
+' Compiles every file matched by tools/native_sources.txt with
+' JDB_VARIANT_REPORT set (compile only, nothing is run), removes the
+' sites seen twice through an IMPORT, and prints the counts per set, per
+' sink and per kind of source. Run from the repository root.
+
+DIM exe$ AS STRING = OS.SELF$()
+DIM out$ AS STRING = ""
+DIM only$ AS STRING = ""
+DIM reuse AS BOOLEAN = FALSE
+DIM argv AS ARRAY = OS.ARGS()
+DIM ai AS INTEGER = 0
+FOR ai = 0 TO LEN(argv) - 1
+    IF argv[ai] = "--reuse" THEN reuse = TRUE
+NEXT ai
+FOR ai = 0 TO LEN(argv) - 2
+    IF argv[ai] = "--jdb" THEN exe$ = argv[ai + 1]
+    IF argv[ai] = "--out" THEN out$ = argv[ai + 1]
+    IF argv[ai] = "--only" THEN only$ = argv[ai + 1]
+NEXT ai
+
+FUNC Matches(glob$ AS STRING, path$ AS STRING) AS BOOLEAN
+    DIM deep AS INTEGER = INSTR(glob$, "**/")
+    IF deep >= 0 THEN
+        DIM tail$ AS STRING = REPLACE$(MID$(glob$, deep + 3), "*", "")
+        RETURN STARTSWITH(path$, LEFT$(glob$, deep)) ANDALSO ENDSWITH(path$, tail$)
+    ENDIF
+    DIM star AS INTEGER = INSTR(glob$, "*")
+    IF star < 0 THEN RETURN glob$ = path$
+    DIM head$ AS STRING = LEFT$(glob$, star)
+    IF NOT STARTSWITH(path$, head$) THEN RETURN FALSE
+    IF INSTR(MID$(path$, LEN(head$)), "/") >= 0 THEN RETURN FALSE
+    RETURN ENDSWITH(path$, MID$(glob$, star + 1))
+ENDFUNC
+
+FUNC SetOf$(path$ AS STRING) AS STRING
+    IF STARTSWITH(path$, "lib/") THEN RETURN "lib"
+    IF STARTSWITH(path$, "jdb/demos/automate_book/") THEN RETURN "book"
+    IF STARTSWITH(path$, "jdb/demos/forms/") THEN RETURN "forms tools"
+    IF STARTSWITH(path$, "fluppi/") THEN RETURN "rpg_demo"
+    IF STARTSWITH(path$, "jdb/emu/") THEN RETURN "emu"
+    IF STARTSWITH(path$, "tests/gate/") THEN RETURN "gate"
+    IF STARTSWITH(path$, "tests/") THEN RETURN "tests"
+    RETURN "other"
+ENDFUNC
+
+FUNC Bump(counts AS MAP, key$ AS STRING) AS MAP
+    IF MAP.EXISTS(counts, key$) THEN
+        counts{key$} = CINT(counts{key$}) + 1
+    ELSE
+        counts{key$} = 1
+    ENDIF
+    RETURN counts
+ENDFUNC
+
+SUB Table(title$ AS STRING, counts AS MAP)
+    PRINT ""
+    PRINT title$
+    DIM keys AS ARRAY = SORT(MAP.KEYS(counts))
+    DIM ki AS INTEGER = 0
+    FOR ki = 0 TO LEN(keys) - 1
+        PRINT "  "; RPAD$(keys[ki], 44); LPAD$(STR$(CINT(counts{keys[ki]})), 6)
+    NEXT ki
+ENDSUB
+
+DIM listed AS VARIANT = OS.EXEC("git", ["ls-files", "*.jdb"])
+DIM tracked AS ARRAY = SPLIT(REPLACE$(listed{"output"}, CHR$(13), ""), CHR$(10))
+DIM globs AS ARRAY = []
+DIM lines AS ARRAY = SPLIT(REPLACE$(TXTREADER$("tools/native_sources.txt"), CHR$(13), ""), CHR$(10))
+DIM li AS INTEGER = 0
+FOR li = 0 TO LEN(lines) - 1
+    DIM g$ AS STRING = TRIM$(lines[li])
+    IF g$ <> "" ANDALSO NOT STARTSWITH(g$, "#") THEN globs = APPEND(globs, g$)
+NEXT li
+
+DIM work$ AS STRING = "tmp/variant_sites"
+IF NOT FILE.EXISTS(work$) THEN MKDIR work$
+DIM report$ AS STRING = PATH.ABS$(work$ + "/report.tsv")
+IF NOT reuse THEN TXTWRITER report$, ""
+SETENV "JDB_VARIANT_REPORT", report$
+
+DIM compiled AS INTEGER = 0
+DIM refused AS ARRAY = []
+DIM ti AS INTEGER = 0
+FOR ti = 0 TO LEN(tracked) - 1
+    DIM f$ AS STRING = tracked[ti]
+    DIM wanted AS BOOLEAN = FALSE
+    DIM gi AS INTEGER = 0
+    FOR gi = 0 TO LEN(globs) - 1
+        IF Matches(globs[gi], f$) THEN wanted = TRUE
+    NEXT gi
+    IF NOT reuse ANDALSO wanted ANDALSO (only$ = "" ORELSE STARTSWITH(f$, only$)) THEN
+        IF STARTSWITH(f$, "jdb/demos/automate_book/") THEN
+            SETENV "JDBASIC_PATH", PATH.ABS$("jdb/demos/automate_book/recipes/lib")
+        ELSE
+            SETENV "JDBASIC_PATH", ""
+        ENDIF
+        DIM r AS VARIANT = OS.EXEC(exe$, ["-c", "-o", work$ + "/probe.exe", f$])
+        compiled = compiled + 1
+        IF CINT(r{"exit_code"}) <> 0 THEN refused = APPEND(refused, f$)
+    ENDIF
+NEXT ti
+
+DIM conversions AS ARRAY = ["call CINT", "call CLNG", "call CSNG", "call CDBL", "call CBOOL", "call CSTR$", "call STR$", "call VAL", "call TONUM", "call CDATE", "call CVDATE"]
+DIM seen AS MAP = {}
+DIM by_set AS MAP = {}
+DIM by_sink AS MAP = {}
+DIM by_source AS MAP = {}
+DIM by_target AS MAP = {}
+DIM by_how AS MAP = {}
+DIM kept AS ARRAY = []
+DIM open_sites AS INTEGER = 0
+DIM converted AS INTEGER = 0
+DIM root$ AS STRING = REPLACE$(PATH.ABS$("."), "\", "/") + "/"
+DIM rows AS ARRAY = SPLIT(REPLACE$(TXTREADER$(report$), CHR$(13), ""), CHR$(10))
+DIM ri AS INTEGER = 0
+FOR ri = 0 TO LEN(rows) - 1
+    DIM c AS ARRAY = SPLIT(rows[ri], CHR$(9))
+    IF LEN(c) >= 8 THEN
+        DIM file$ AS STRING = REPLACE$(c[1], "\", "/")
+        IF STARTSWITH(LCASE$(file$), LCASE$(root$)) THEN file$ = MID$(file$, LEN(root$))
+        ' build/lib is a link to lib.
+        IF STARTSWITH(file$, "build/lib/") THEN file$ = MID$(file$, 6)
+        DIM key$ AS STRING = c[0] + "|" + LCASE$(file$) + "|" + c[2] + "|" + c[4] + "|" + c[6]
+        IF NOT MAP.EXISTS(seen, key$) THEN
+            seen{key$} = 1
+            ' A conversion whose answer still carries its kind at run time is one all the same.
+            DIM conv AS BOOLEAN = c[6] = "converted" ORELSE INDEXOF(conversions, c[6]) >= 0
+            IF conv THEN
+                converted = converted + 1
+            ELSE
+                open_sites = open_sites + 1
+                by_set = Bump(by_set, SetOf$(file$))
+                by_sink = Bump(by_sink, c[0])
+                by_source = Bump(by_source, IIF(STARTSWITH(c[6], "call "), "call of a builtin", c[6]))
+                by_target = Bump(by_target, c[5])
+                by_how = Bump(by_how, c[7])
+                kept = APPEND(kept, c[0] + CHR$(9) + file$ + CHR$(9) + c[2] + CHR$(9) + c[3] + CHR$(9) + c[4] + CHR$(9) + c[5] + CHR$(9) + c[6] + CHR$(9) + c[7])
+            ENDIF
+        ENDIF
+    ENDIF
+NEXT ri
+
+PRINT "files compiled: "; compiled; ", refused by -c: "; LEN(refused)
+PRINT "sites without a conversion: "; open_sites
+PRINT "sites with a conversion:    "; converted
+Table("per set", by_set)
+Table("per sink", by_sink)
+Table("per kind of source", by_source)
+Table("per declared type of the slot", by_target)
+Table("per compiled form of the value today", by_how)
+IF LEN(refused) > 0 THEN
+    PRINT ""
+    PRINT "refused by -c:"
+    FOR ri = 0 TO LEN(refused) - 1
+        PRINT "  "; refused[ri]
+    NEXT ri
+ENDIF
+IF out$ <> "" THEN TXTWRITER out$, JOIN(kept, CHR$(10)) + CHR$(10)
