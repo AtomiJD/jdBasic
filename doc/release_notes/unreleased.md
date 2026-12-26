@@ -448,3 +448,12 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
   `CINT(m{"n"})`, `CDBL`, `VAL` or `STR$` around the read. `-c` prints how
   many such places a program has; `JDB_VARIANT_WARN=1` lists them. The
   interpreter is unchanged (#1263).
+- **Compiled, a `FOR` counter without `DIM`:** it counts as a `DOUBLE` when the
+  start value or the `STEP` is one (`FOR x = 0.5 TO 2`, `STEP 0.5`, a `DOUBLE`
+  variable, a division), as the interpreter does; else in whole numbers.
+  Before, `FOR y = 1 TO 2 STEP 0.5` without a `DIM` never ended and a
+  fractional start lost its fraction. A whole counter against an end value
+  with a fraction stops where the interpreter stops, also counting down
+  (`FOR i = 3 TO 0.5 STEP -1` ended at -1). A start value or `STEP` of unknown
+  kind (a map field, a `VARIANT`) that has a fraction raises `FOR G: the STEP
+  is not a whole number; DIM the counter AS DOUBLE` (#1264).

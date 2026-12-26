@@ -1,0 +1,1010 @@
+' A FOR counter the program does not declare counts in whole numbers (INT64),
+' or as a DOUBLE (FLOAT64) when the start value or the STEP is a DOUBLE: a
+' literal with a decimal point, a variable or FUNC answer declared AS DOUBLE,
+' a division. The end value does not decide. Where the start value or the
+' STEP has a kind only the run knows (a map field, a VARIANT), the interpreter
+' goes by the value; compiled, the counter is whole and a fractional value
+' raises an error.
+'
+' Every undeclared counter has a name of its own: the first FOR with a name
+' decides its kind for the scope.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM compiled AS BOOLEAN = TRUE
+IF OS.FEATURE("INTERPRETER") THEN
+    compiled = FALSE
+ENDIF
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+' What one loop showed: the value of each pass, the TYPEOF of the counter in
+' the last pass, and value and TYPEOF of the counter after NEXT.
+DIM seen AS ARRAY = []
+DIM kind_in AS STRING = ""
+DIM kind_after AS STRING = ""
+DIM after_val AS DOUBLE = 0
+DIM runaway AS BOOLEAN = FALSE
+DIM PASS_LIMIT AS INTEGER = 20
+
+SUB StartLoop()
+    seen = []
+    kind_in = ""
+    kind_after = ""
+    after_val = -999
+    runaway = FALSE
+ENDSUB
+
+' A loop that passes PASS_LIMIT is left by its body, so a counter that never
+' reaches its end shows as failed checks.
+SUB SawPass(v AS DOUBLE, kind_name AS STRING)
+    seen = APPEND(seen, v)
+    kind_in = kind_name
+    IF LEN(seen) > PASS_LIMIT THEN runaway = TRUE
+ENDSUB
+
+SUB EndLoop(v AS DOUBLE, kind_name AS STRING)
+    after_val = v
+    kind_after = kind_name
+ENDSUB
+
+FUNC SawIs(want AS ARRAY) AS BOOLEAN
+    IF LEN(seen) <> LEN(want) THEN RETURN FALSE
+    DIM p AS INTEGER = 0
+    FOR p = 0 TO LEN(want) - 1
+        IF seen[p] <> want[p] THEN RETURN FALSE
+    NEXT p
+    RETURN TRUE
+ENDFUNC
+
+FUNC SeenText() AS STRING
+    DIM txt AS STRING = ""
+    DIM p AS INTEGER = 0
+    FOR p = 0 TO LEN(seen) - 1
+        IF p > 0 THEN txt = txt + " "
+        txt = txt + STR$(seen[p])
+    NEXT p
+    RETURN "[" + txt + "]"
+ENDFUNC
+
+SUB Expect(want AS ARRAY, want_after AS DOUBLE, want_kind AS STRING, label AS STRING)
+    Check(SawIs(want), label + ": the passes see the expected values, got " + SeenText())
+    Check(after_val = want_after, label + ": after the loop the counter is " + STR$(want_after) + ", got " + STR$(after_val))
+    IF LEN(want) > 0 THEN
+        Check(kind_in = want_kind, label + ": TYPEOF of the counter in the body says " + want_kind + ", got " + kind_in)
+    ENDIF
+    Check(kind_after = want_kind, label + ": TYPEOF of the counter after the loop says " + want_kind + ", got " + kind_after)
+ENDSUB
+
+' A loop with no pass: only the number of passes and the kind are stated.
+SUB ExpectNoPass(want_kind AS STRING, label AS STRING)
+    Check(LEN(seen) = 0, label + ": no pass, got " + SeenText())
+    Check(kind_after = want_kind, label + ": TYPEOF of the counter after the loop says " + want_kind + ", got " + kind_after)
+ENDSUB
+
+FUNC NotWhole(counter AS STRING, part AS STRING) AS STRING
+    RETURN "FOR " + UCASE$(counter) + ": " + part + " is not a whole number; DIM the counter AS DOUBLE"
+ENDFUNC
+
+' A start value or STEP of unknown kind with a fractional part: the
+' interpreter counts as a DOUBLE, compiled code raises.
+SUB ExpectUnknownFraction(raised AS BOOLEAN, msg AS STRING, want_msg AS STRING, want AS ARRAY, want_after AS DOUBLE, label AS STRING)
+    IF compiled THEN
+        Check(raised, label + ": compiled, an error is raised that TRY catches")
+        Check(msg = want_msg, label + ": compiled, the error reads [" + want_msg + "], got [" + msg + "]")
+    ELSE
+        Check(NOT raised, label + ": the interpreter raises nothing, got [" + msg + "]")
+        Expect(want, want_after, "FLOAT64", label + " (interpreter goes by the value)")
+    ENDIF
+ENDSUB
+
+' A start value or STEP of unknown kind that is whole: whole numbers on both
+' backends, no error.
+SUB ExpectUnknownWhole(raised AS BOOLEAN, msg AS STRING, want AS ARRAY, want_after AS DOUBLE, label AS STRING)
+    Check(NOT raised, label + ": nothing is raised, got [" + msg + "]")
+    Expect(want, want_after, "INT64", label)
+ENDSUB
+
+DIM d_half AS DOUBLE = 0.5
+DIM d_one AS DOUBLE = 1
+DIM d_two AS DOUBLE = 2
+DIM d_end AS DOUBLE = 2.5
+DIM d_neg AS DOUBLE = -0.5
+DIM d_neg_one AS DOUBLE = -1
+DIM n_one AS INTEGER = 1
+DIM n_two AS INTEGER = 2
+DIM n_four AS INTEGER = 4
+
+FUNC HalfD() AS DOUBLE
+    RETURN 0.5
+ENDFUNC
+
+FUNC OneD() AS DOUBLE
+    RETURN 1.0
+ENDFUNC
+
+FUNC TimesD(a AS DOUBLE, b AS DOUBLE) AS DOUBLE
+    RETURN a * b
+ENDFUNC
+
+FUNC OneI() AS INTEGER
+    RETURN 1
+ENDFUNC
+
+FUNC TwoI() AS INTEGER
+    RETURN 2
+ENDFUNC
+
+FUNC AnyHalf() AS VARIANT
+    RETURN 0.5
+ENDFUNC
+
+FUNC AnyOne() AS VARIANT
+    RETURN 1
+ENDFUNC
+
+' ---------------------------------------------------------------- whole
+
+StartLoop()
+FOR w_plain = 1 TO 3
+    SawPass(w_plain, TYPEOF(w_plain))
+    IF runaway THEN EXITFOR
+NEXT w_plain
+EndLoop(w_plain, TYPEOF(w_plain))
+Expect([1, 2, 3], 4, "INT64", "FOR c = 1 TO 3")
+
+StartLoop()
+FOR w_step = 1 TO 6 STEP 2
+    SawPass(w_step, TYPEOF(w_step))
+    IF runaway THEN EXITFOR
+NEXT w_step
+EndLoop(w_step, TYPEOF(w_step))
+Expect([1, 3, 5], 7, "INT64", "FOR c = 1 TO 6 STEP 2")
+
+StartLoop()
+FOR w_var = n_one TO n_four STEP n_two
+    SawPass(w_var, TYPEOF(w_var))
+    IF runaway THEN EXITFOR
+NEXT w_var
+EndLoop(w_var, TYPEOF(w_var))
+Expect([1, 3], 5, "INT64", "INTEGER variables as start, end and STEP")
+
+StartLoop()
+FOR w_func = OneI() TO 5 STEP TwoI()
+    SawPass(w_func, TYPEOF(w_func))
+    IF runaway THEN EXITFOR
+NEXT w_func
+EndLoop(w_func, TYPEOF(w_func))
+Expect([1, 3, 5], 7, "INT64", "FUNC AS INTEGER answers as start and STEP")
+
+StartLoop()
+FOR w_expr = n_one + 1 TO n_two * 2
+    SawPass(w_expr, TYPEOF(w_expr))
+    IF runaway THEN EXITFOR
+NEXT w_expr
+EndLoop(w_expr, TYPEOF(w_expr))
+Expect([2, 3, 4], 5, "INT64", "whole expressions without a division as start and end")
+
+StartLoop()
+FOR w_single = 3 TO 3
+    SawPass(w_single, TYPEOF(w_single))
+    IF runaway THEN EXITFOR
+NEXT w_single
+EndLoop(w_single, TYPEOF(w_single))
+Expect([3], 4, "INT64", "FOR c = 3 TO 3 (one pass)")
+
+StartLoop()
+FOR w_none = 5 TO 1
+    SawPass(w_none, TYPEOF(w_none))
+    IF runaway THEN EXITFOR
+NEXT w_none
+EndLoop(w_none, TYPEOF(w_none))
+ExpectNoPass("INT64", "FOR c = 5 TO 1")
+
+' ------------------------------------------- DOUBLE from the start value
+
+StartLoop()
+FOR x = 0.5 TO 2
+    SawPass(x, TYPEOF(x))
+    IF runaway THEN EXITFOR
+NEXT x
+EndLoop(x, TYPEOF(x))
+Expect([0.5, 1.5], 2.5, "FLOAT64", "FOR x = 0.5 TO 2 counts 0.5, 1.5 and ends at 2.5")
+
+StartLoop()
+FOR f_lit_one = 1.0 TO 2
+    SawPass(f_lit_one, TYPEOF(f_lit_one))
+    IF runaway THEN EXITFOR
+NEXT f_lit_one
+EndLoop(f_lit_one, TYPEOF(f_lit_one))
+Expect([1, 2], 3, "FLOAT64", "a literal start with a decimal point, 1.0")
+
+StartLoop()
+FOR f_var = d_half TO 2
+    SawPass(f_var, TYPEOF(f_var))
+    IF runaway THEN EXITFOR
+NEXT f_var
+EndLoop(f_var, TYPEOF(f_var))
+Expect([0.5, 1.5], 2.5, "FLOAT64", "a variable declared AS DOUBLE (0.5) as start")
+
+StartLoop()
+FOR f_var_whole = d_one TO 3
+    SawPass(f_var_whole, TYPEOF(f_var_whole))
+    IF runaway THEN EXITFOR
+NEXT f_var_whole
+EndLoop(f_var_whole, TYPEOF(f_var_whole))
+Expect([1, 2, 3], 4, "FLOAT64", "a variable declared AS DOUBLE that holds 1 as start")
+
+StartLoop()
+FOR f_div = 1 / 2 TO 2
+    SawPass(f_div, TYPEOF(f_div))
+    IF runaway THEN EXITFOR
+NEXT f_div
+EndLoop(f_div, TYPEOF(f_div))
+Expect([0.5, 1.5], 2.5, "FLOAT64", "a division (1 / 2) as start")
+
+StartLoop()
+FOR f_div_whole = 4 / 2 TO 3
+    SawPass(f_div_whole, TYPEOF(f_div_whole))
+    IF runaway THEN EXITFOR
+NEXT f_div_whole
+EndLoop(f_div_whole, TYPEOF(f_div_whole))
+Expect([2, 3], 4, "FLOAT64", "a division with a whole answer (4 / 2) as start")
+
+StartLoop()
+FOR f_div_var = n_four / n_two TO 3
+    SawPass(f_div_var, TYPEOF(f_div_var))
+    IF runaway THEN EXITFOR
+NEXT f_div_var
+EndLoop(f_div_var, TYPEOF(f_div_var))
+Expect([2, 3], 4, "FLOAT64", "a division of two INTEGER variables as start")
+
+StartLoop()
+FOR f_func = HalfD() TO 2
+    SawPass(f_func, TYPEOF(f_func))
+    IF runaway THEN EXITFOR
+NEXT f_func
+EndLoop(f_func, TYPEOF(f_func))
+Expect([0.5, 1.5], 2.5, "FLOAT64", "a FUNC AS DOUBLE answer (0.5) as start")
+
+StartLoop()
+FOR f_func_whole = OneD() TO 2
+    SawPass(f_func_whole, TYPEOF(f_func_whole))
+    IF runaway THEN EXITFOR
+NEXT f_func_whole
+EndLoop(f_func_whole, TYPEOF(f_func_whole))
+Expect([1, 2], 3, "FLOAT64", "a FUNC AS DOUBLE answer that is 1 as start")
+
+StartLoop()
+FOR f_func_args = TimesD(d_half, 3) TO 3
+    SawPass(f_func_args, TYPEOF(f_func_args))
+    IF runaway THEN EXITFOR
+NEXT f_func_args
+EndLoop(f_func_args, TYPEOF(f_func_args))
+Expect([1.5, 2.5], 3.5, "FLOAT64", "a FUNC AS DOUBLE answer with arguments (1.5) as start")
+
+StartLoop()
+FOR f_single = 1.0 TO 1
+    SawPass(f_single, TYPEOF(f_single))
+    IF runaway THEN EXITFOR
+NEXT f_single
+EndLoop(f_single, TYPEOF(f_single))
+Expect([1], 2, "FLOAT64", "FOR c = 1.0 TO 1 (one pass)")
+
+StartLoop()
+FOR f_none = 0.5 TO 0
+    SawPass(f_none, TYPEOF(f_none))
+    IF runaway THEN EXITFOR
+NEXT f_none
+EndLoop(f_none, TYPEOF(f_none))
+ExpectNoPass("FLOAT64", "FOR c = 0.5 TO 0")
+
+' ------------------------------------------------- DOUBLE from the STEP
+
+StartLoop()
+FOR y = 1 TO 2 STEP 0.5
+    SawPass(y, TYPEOF(y))
+    IF runaway THEN EXITFOR
+NEXT y
+EndLoop(y, TYPEOF(y))
+Expect([1, 1.5, 2], 2.5, "FLOAT64", "FOR y = 1 TO 2 STEP 0.5 counts 1, 1.5, 2")
+
+StartLoop()
+FOR s_lit_one = 1 TO 3 STEP 1.0
+    SawPass(s_lit_one, TYPEOF(s_lit_one))
+    IF runaway THEN EXITFOR
+NEXT s_lit_one
+EndLoop(s_lit_one, TYPEOF(s_lit_one))
+Expect([1, 2, 3], 4, "FLOAT64", "a literal STEP with a decimal point, 1.0")
+
+StartLoop()
+FOR s_var = 1 TO 2 STEP d_half
+    SawPass(s_var, TYPEOF(s_var))
+    IF runaway THEN EXITFOR
+NEXT s_var
+EndLoop(s_var, TYPEOF(s_var))
+Expect([1, 1.5, 2], 2.5, "FLOAT64", "a variable declared AS DOUBLE (0.5) as STEP")
+
+StartLoop()
+FOR s_var_whole = 1 TO 5 STEP d_two
+    SawPass(s_var_whole, TYPEOF(s_var_whole))
+    IF runaway THEN EXITFOR
+NEXT s_var_whole
+EndLoop(s_var_whole, TYPEOF(s_var_whole))
+Expect([1, 3, 5], 7, "FLOAT64", "a variable declared AS DOUBLE that holds 2 as STEP")
+
+StartLoop()
+FOR s_div = 1 TO 2 STEP 1 / 2
+    SawPass(s_div, TYPEOF(s_div))
+    IF runaway THEN EXITFOR
+NEXT s_div
+EndLoop(s_div, TYPEOF(s_div))
+Expect([1, 1.5, 2], 2.5, "FLOAT64", "a division (1 / 2) as STEP")
+
+StartLoop()
+FOR s_div_whole = 1 TO 5 STEP n_four / n_two
+    SawPass(s_div_whole, TYPEOF(s_div_whole))
+    IF runaway THEN EXITFOR
+NEXT s_div_whole
+EndLoop(s_div_whole, TYPEOF(s_div_whole))
+Expect([1, 3, 5], 7, "FLOAT64", "a division with a whole answer as STEP")
+
+StartLoop()
+FOR s_func = 1 TO 2 STEP HalfD()
+    SawPass(s_func, TYPEOF(s_func))
+    IF runaway THEN EXITFOR
+NEXT s_func
+EndLoop(s_func, TYPEOF(s_func))
+Expect([1, 1.5, 2], 2.5, "FLOAT64", "a FUNC AS DOUBLE answer (0.5) as STEP")
+
+StartLoop()
+FOR s_func_whole = 1 TO 3 STEP OneD()
+    SawPass(s_func_whole, TYPEOF(s_func_whole))
+    IF runaway THEN EXITFOR
+NEXT s_func_whole
+EndLoop(s_func_whole, TYPEOF(s_func_whole))
+Expect([1, 2, 3], 4, "FLOAT64", "a FUNC AS DOUBLE answer that is 1 as STEP")
+
+StartLoop()
+FOR s_both = 0.5 TO 1.5 STEP 0.25
+    SawPass(s_both, TYPEOF(s_both))
+    IF runaway THEN EXITFOR
+NEXT s_both
+EndLoop(s_both, TYPEOF(s_both))
+Expect([0.5, 0.75, 1, 1.25, 1.5], 1.75, "FLOAT64", "a DOUBLE start and a DOUBLE STEP")
+
+StartLoop()
+FOR s_start_only = 0.5 TO 3 STEP 1
+    SawPass(s_start_only, TYPEOF(s_start_only))
+    IF runaway THEN EXITFOR
+NEXT s_start_only
+EndLoop(s_start_only, TYPEOF(s_start_only))
+Expect([0.5, 1.5, 2.5], 3.5, "FLOAT64", "a DOUBLE start with a whole STEP")
+
+StartLoop()
+FOR s_int_start = n_one TO 2 STEP 0.5
+    SawPass(s_int_start, TYPEOF(s_int_start))
+    IF runaway THEN EXITFOR
+NEXT s_int_start
+EndLoop(s_int_start, TYPEOF(s_int_start))
+Expect([1, 1.5, 2], 2.5, "FLOAT64", "an INTEGER variable as start with STEP 0.5")
+
+' ------------------------------------------ the end value does not decide
+
+StartLoop()
+FOR i = 1 TO 2.5
+    SawPass(i, TYPEOF(i))
+    IF runaway THEN EXITFOR
+NEXT i
+EndLoop(i, TYPEOF(i))
+Expect([1, 2], 3, "INT64", "FOR i = 1 TO 2.5 counts 1, 2 in whole numbers and ends at 3")
+
+StartLoop()
+FOR e_var = 1 TO d_end
+    SawPass(e_var, TYPEOF(e_var))
+    IF runaway THEN EXITFOR
+NEXT e_var
+EndLoop(e_var, TYPEOF(e_var))
+Expect([1, 2], 3, "INT64", "a variable declared AS DOUBLE (2.5) as end value")
+
+StartLoop()
+FOR e_whole = 1 TO 3.0
+    SawPass(e_whole, TYPEOF(e_whole))
+    IF runaway THEN EXITFOR
+NEXT e_whole
+EndLoop(e_whole, TYPEOF(e_whole))
+Expect([1, 2, 3], 4, "INT64", "a literal end value 3.0")
+
+StartLoop()
+FOR e_div = 1 TO 5 / 2
+    SawPass(e_div, TYPEOF(e_div))
+    IF runaway THEN EXITFOR
+NEXT e_div
+EndLoop(e_div, TYPEOF(e_div))
+Expect([1, 2], 3, "INT64", "a division (5 / 2) as end value")
+
+StartLoop()
+FOR e_func = 1 TO TimesD(d_half, 5)
+    SawPass(e_func, TYPEOF(e_func))
+    IF runaway THEN EXITFOR
+NEXT e_func
+EndLoop(e_func, TYPEOF(e_func))
+Expect([1, 2], 3, "INT64", "a FUNC AS DOUBLE answer (2.5) as end value")
+
+StartLoop()
+FOR e_step = 1 TO 4.5 STEP 2
+    SawPass(e_step, TYPEOF(e_step))
+    IF runaway THEN EXITFOR
+NEXT e_step
+EndLoop(e_step, TYPEOF(e_step))
+Expect([1, 3], 5, "INT64", "a DOUBLE end value with a whole STEP")
+
+StartLoop()
+FOR e_down = 3 TO 1.5 STEP -1
+    SawPass(e_down, TYPEOF(e_down))
+    IF runaway THEN EXITFOR
+NEXT e_down
+EndLoop(e_down, TYPEOF(e_down))
+Expect([3, 2], 1, "INT64", "a DOUBLE end value counting down in whole numbers")
+
+' ------------------------------------------------------- negative steps
+
+StartLoop()
+FOR n_whole = 3 TO 1 STEP -1
+    SawPass(n_whole, TYPEOF(n_whole))
+    IF runaway THEN EXITFOR
+NEXT n_whole
+EndLoop(n_whole, TYPEOF(n_whole))
+Expect([3, 2, 1], 0, "INT64", "FOR c = 3 TO 1 STEP -1")
+
+StartLoop()
+FOR n_lit = 2 TO 1 STEP -0.5
+    SawPass(n_lit, TYPEOF(n_lit))
+    IF runaway THEN EXITFOR
+NEXT n_lit
+EndLoop(n_lit, TYPEOF(n_lit))
+Expect([2, 1.5, 1], 0.5, "FLOAT64", "FOR c = 2 TO 1 STEP -0.5")
+
+StartLoop()
+FOR n_lit_one = 2 TO 0 STEP -1.0
+    SawPass(n_lit_one, TYPEOF(n_lit_one))
+    IF runaway THEN EXITFOR
+NEXT n_lit_one
+EndLoop(n_lit_one, TYPEOF(n_lit_one))
+Expect([2, 1, 0], -1, "FLOAT64", "FOR c = 2 TO 0 STEP -1.0")
+
+StartLoop()
+FOR n_var = 2 TO 1 STEP d_neg
+    SawPass(n_var, TYPEOF(n_var))
+    IF runaway THEN EXITFOR
+NEXT n_var
+EndLoop(n_var, TYPEOF(n_var))
+Expect([2, 1.5, 1], 0.5, "FLOAT64", "a variable declared AS DOUBLE (-0.5) as STEP")
+
+StartLoop()
+FOR n_var_whole = 2 TO 0 STEP d_neg_one
+    SawPass(n_var_whole, TYPEOF(n_var_whole))
+    IF runaway THEN EXITFOR
+NEXT n_var_whole
+EndLoop(n_var_whole, TYPEOF(n_var_whole))
+Expect([2, 1, 0], -1, "FLOAT64", "a variable declared AS DOUBLE that holds -1 as STEP")
+
+StartLoop()
+FOR n_start = 1.5 TO 0 STEP -1
+    SawPass(n_start, TYPEOF(n_start))
+    IF runaway THEN EXITFOR
+NEXT n_start
+EndLoop(n_start, TYPEOF(n_start))
+Expect([1.5, 0.5], -0.5, "FLOAT64", "a DOUBLE start with STEP -1")
+
+StartLoop()
+FOR n_none = 1 TO 2 STEP -0.5
+    SawPass(n_none, TYPEOF(n_none))
+    IF runaway THEN EXITFOR
+NEXT n_none
+EndLoop(n_none, TYPEOF(n_none))
+ExpectNoPass(IIF(OS.FEATURE("INTERPRETER"), "INT64", "FLOAT64"), "FOR c = 1 TO 2 STEP -0.5")
+
+' ----------------------------------------------- inside a SUB and a FUNC
+
+SUB InSub()
+    StartLoop()
+    FOR sub_whole = 1 TO 3
+        SawPass(sub_whole, TYPEOF(sub_whole))
+        IF runaway THEN EXITFOR
+    NEXT sub_whole
+    EndLoop(sub_whole, TYPEOF(sub_whole))
+    Expect([1, 2, 3], 4, "INT64", "in a SUB, FOR c = 1 TO 3")
+
+    StartLoop()
+    FOR sub_start = 0.5 TO 2
+        SawPass(sub_start, TYPEOF(sub_start))
+        IF runaway THEN EXITFOR
+    NEXT sub_start
+    EndLoop(sub_start, TYPEOF(sub_start))
+    Expect([0.5, 1.5], 2.5, "FLOAT64", "in a SUB, FOR c = 0.5 TO 2")
+
+    StartLoop()
+    FOR sub_step = 1 TO 2 STEP 0.5
+        SawPass(sub_step, TYPEOF(sub_step))
+        IF runaway THEN EXITFOR
+    NEXT sub_step
+    EndLoop(sub_step, TYPEOF(sub_step))
+    Expect([1, 1.5, 2], 2.5, "FLOAT64", "in a SUB, FOR c = 1 TO 2 STEP 0.5")
+
+    StartLoop()
+    FOR sub_end = 1 TO 2.5
+        SawPass(sub_end, TYPEOF(sub_end))
+        IF runaway THEN EXITFOR
+    NEXT sub_end
+    EndLoop(sub_end, TYPEOF(sub_end))
+    Expect([1, 2], 3, "INT64", "in a SUB, FOR c = 1 TO 2.5")
+
+    DIM local_half AS DOUBLE = 0.5
+    DIM local_end AS DOUBLE = 2.5
+    DIM local_neg AS DOUBLE = -0.5
+    StartLoop()
+    FOR sub_local = local_half TO 2
+        SawPass(sub_local, TYPEOF(sub_local))
+        IF runaway THEN EXITFOR
+    NEXT sub_local
+    EndLoop(sub_local, TYPEOF(sub_local))
+    Expect([0.5, 1.5], 2.5, "FLOAT64", "in a SUB, a local declared AS DOUBLE as start")
+
+    StartLoop()
+    FOR sub_local_step = 2 TO 1 STEP local_neg
+        SawPass(sub_local_step, TYPEOF(sub_local_step))
+        IF runaway THEN EXITFOR
+    NEXT sub_local_step
+    EndLoop(sub_local_step, TYPEOF(sub_local_step))
+    Expect([2, 1.5, 1], 0.5, "FLOAT64", "in a SUB, a local declared AS DOUBLE (-0.5) as STEP")
+
+    StartLoop()
+    FOR sub_local_end = 1 TO local_end
+        SawPass(sub_local_end, TYPEOF(sub_local_end))
+        IF runaway THEN EXITFOR
+    NEXT sub_local_end
+    EndLoop(sub_local_end, TYPEOF(sub_local_end))
+    Expect([1, 2], 3, "INT64", "in a SUB, a local declared AS DOUBLE as end value")
+
+    StartLoop()
+    FOR sub_func = HalfD() TO 1 STEP 1 / 4
+        SawPass(sub_func, TYPEOF(sub_func))
+        IF runaway THEN EXITFOR
+    NEXT sub_func
+    EndLoop(sub_func, TYPEOF(sub_func))
+    Expect([0.5, 0.75, 1], 1.25, "FLOAT64", "in a SUB, a FUNC AS DOUBLE answer as start and a division as STEP")
+ENDSUB
+InSub()
+
+' The parameters carry start, end and STEP into the loop.
+FUNC SumDoubleStart(start_at AS DOUBLE, upto AS INTEGER) AS DOUBLE
+    DIM total AS DOUBLE = 0
+    StartLoop()
+    FOR fn_start = start_at TO upto
+        SawPass(fn_start, TYPEOF(fn_start))
+        IF runaway THEN EXITFOR
+        total = total + fn_start
+    NEXT fn_start
+    EndLoop(fn_start, TYPEOF(fn_start))
+    RETURN total
+ENDFUNC
+
+FUNC SumDoubleStep(upto AS INTEGER, inc_by AS DOUBLE) AS DOUBLE
+    DIM total AS DOUBLE = 0
+    StartLoop()
+    FOR fn_step = 1 TO upto STEP inc_by
+        SawPass(fn_step, TYPEOF(fn_step))
+        IF runaway THEN EXITFOR
+        total = total + fn_step
+    NEXT fn_step
+    EndLoop(fn_step, TYPEOF(fn_step))
+    RETURN total
+ENDFUNC
+
+FUNC SumDoubleEnd(start_at AS INTEGER, upto AS DOUBLE) AS DOUBLE
+    DIM total AS DOUBLE = 0
+    StartLoop()
+    FOR fn_end = start_at TO upto
+        SawPass(fn_end, TYPEOF(fn_end))
+        IF runaway THEN EXITFOR
+        total = total + fn_end
+    NEXT fn_end
+    EndLoop(fn_end, TYPEOF(fn_end))
+    RETURN total
+ENDFUNC
+
+FUNC SumLiteral() AS DOUBLE
+    DIM total AS DOUBLE = 0
+    StartLoop()
+    FOR fn_lit = 1 TO 2 STEP 0.5
+        SawPass(fn_lit, TYPEOF(fn_lit))
+        IF runaway THEN EXITFOR
+        total = total + fn_lit
+    NEXT fn_lit
+    EndLoop(fn_lit, TYPEOF(fn_lit))
+    RETURN total
+ENDFUNC
+
+FUNC KindAfterWhole() AS STRING
+    StartLoop()
+    FOR fn_whole = 1 TO 3
+        SawPass(fn_whole, TYPEOF(fn_whole))
+        IF runaway THEN EXITFOR
+    NEXT fn_whole
+    EndLoop(fn_whole, TYPEOF(fn_whole))
+    RETURN TYPEOF(fn_whole)
+ENDFUNC
+
+DIM fn_total AS DOUBLE = 0
+fn_total = SumDoubleStart(0.5, 2)
+Expect([0.5, 1.5], 2.5, "FLOAT64", "in a FUNC, a parameter declared AS DOUBLE as start")
+Check(fn_total = 2, "in a FUNC, the passes 0.5 and 1.5 add up to 2, got " + STR$(fn_total))
+
+fn_total = SumDoubleStart(d_one, n_two + 1)
+Expect([1, 2, 3], 4, "FLOAT64", "in a FUNC, a parameter declared AS DOUBLE that holds 1 as start")
+Check(fn_total = 6, "in a FUNC, the passes 1, 2, 3 add up to 6, got " + STR$(fn_total))
+
+fn_total = SumDoubleStep(2, 0.5)
+Expect([1, 1.5, 2], 2.5, "FLOAT64", "in a FUNC, a parameter declared AS DOUBLE as STEP")
+Check(fn_total = 4.5, "in a FUNC, the passes 1, 1.5, 2 add up to 4.5, got " + STR$(fn_total))
+
+fn_total = SumDoubleStep(3, HalfD() * 2)
+Expect([1, 2, 3], 4, "FLOAT64", "in a FUNC, a parameter declared AS DOUBLE that holds 1 as STEP")
+
+fn_total = SumDoubleEnd(1, 2.5)
+Expect([1, 2], 3, "INT64", "in a FUNC, a parameter declared AS DOUBLE as end value")
+Check(fn_total = 3, "in a FUNC, the passes 1 and 2 add up to 3, got " + STR$(fn_total))
+
+fn_total = SumLiteral()
+Expect([1, 1.5, 2], 2.5, "FLOAT64", "in a FUNC, FOR c = 1 TO 2 STEP 0.5")
+Check(fn_total + SumLiteral() = 9, "in a FUNC called in an expression, twice 4.5 is 9")
+
+Check(KindAfterWhole() = "INT64", "in a FUNC, TYPEOF of a whole counter answered by the FUNC says INT64")
+Expect([1, 2, 3], 4, "INT64", "in a FUNC, FOR c = 1 TO 3")
+
+' -------------------------------- a kind only the run knows: a map field
+
+DIM m AS MAP = {"one": 1, "two": 2, "half": 0.5, "neg_half": -0.5, "neg_one": -1}
+DIM raised AS BOOLEAN = FALSE
+DIM msg AS STRING = ""
+
+StartLoop()
+raised = FALSE
+msg = ""
+TRY
+    FOR mf_start_whole = m{"one"} TO 3
+        SawPass(mf_start_whole, TYPEOF(mf_start_whole))
+        IF runaway THEN EXITFOR
+    NEXT mf_start_whole
+    EndLoop(mf_start_whole, TYPEOF(mf_start_whole))
+CATCH
+    raised = TRUE
+    msg = ERRMSG$
+ENDTRY
+ExpectUnknownWhole(raised, msg, [1, 2, 3], 4, "a map field that holds 1 as start")
+
+StartLoop()
+raised = FALSE
+msg = ""
+TRY
+    FOR mf_start_frac = m{"half"} TO 2
+        SawPass(mf_start_frac, TYPEOF(mf_start_frac))
+        IF runaway THEN EXITFOR
+    NEXT mf_start_frac
+    EndLoop(mf_start_frac, TYPEOF(mf_start_frac))
+CATCH
+    raised = TRUE
+    msg = ERRMSG$
+ENDTRY
+ExpectUnknownFraction(raised, msg, NotWhole("mf_start_frac", "the start value"), [0.5, 1.5], 2.5, "a map field that holds 0.5 as start")
+
+StartLoop()
+raised = FALSE
+msg = ""
+TRY
+    FOR mf_step_whole = 1 TO 5 STEP m{"two"}
+        SawPass(mf_step_whole, TYPEOF(mf_step_whole))
+        IF runaway THEN EXITFOR
+    NEXT mf_step_whole
+    EndLoop(mf_step_whole, TYPEOF(mf_step_whole))
+CATCH
+    raised = TRUE
+    msg = ERRMSG$
+ENDTRY
+ExpectUnknownWhole(raised, msg, [1, 3, 5], 7, "a map field that holds 2 as STEP")
+
+StartLoop()
+raised = FALSE
+msg = ""
+TRY
+    FOR g = 1 TO 2 STEP m{"half"}
+        SawPass(g, TYPEOF(g))
+        IF runaway THEN EXITFOR
+    NEXT g
+    EndLoop(g, TYPEOF(g))
+CATCH
+    raised = TRUE
+    msg = ERRMSG$
+ENDTRY
+ExpectUnknownFraction(raised, msg, "FOR G: the STEP is not a whole number; DIM the counter AS DOUBLE", [1, 1.5, 2], 2.5, "FOR g with a map field that holds 0.5 as STEP")
+
+StartLoop()
+raised = FALSE
+msg = ""
+TRY
+    FOR mf_neg_whole = 3 TO 1 STEP m{"neg_one"}
+        SawPass(mf_neg_whole, TYPEOF(mf_neg_whole))
+        IF runaway THEN EXITFOR
+    NEXT mf_neg_whole
+    EndLoop(mf_neg_whole, TYPEOF(mf_neg_whole))
+CATCH
+    raised = TRUE
+    msg = ERRMSG$
+ENDTRY
+ExpectUnknownWhole(raised, msg, [3, 2, 1], 0, "a map field that holds -1 as STEP")
+
+StartLoop()
+raised = FALSE
+msg = ""
+TRY
+    FOR mf_neg_frac = 2 TO 1 STEP m{"neg_half"}
+        SawPass(mf_neg_frac, TYPEOF(mf_neg_frac))
+        IF runaway THEN EXITFOR
+    NEXT mf_neg_frac
+    EndLoop(mf_neg_frac, TYPEOF(mf_neg_frac))
+CATCH
+    raised = TRUE
+    msg = ERRMSG$
+ENDTRY
+ExpectUnknownFraction(raised, msg, NotWhole("mf_neg_frac", "the STEP"), [2, 1.5, 1], 0.5, "a map field that holds -0.5 as STEP")
+
+' An unknown end value does not decide either.
+StartLoop()
+raised = FALSE
+msg = ""
+TRY
+    FOR mf_end = 1 TO m{"two"} + m{"half"}
+        SawPass(mf_end, TYPEOF(mf_end))
+        IF runaway THEN EXITFOR
+    NEXT mf_end
+    EndLoop(mf_end, TYPEOF(mf_end))
+CATCH
+    raised = TRUE
+    msg = ERRMSG$
+ENDTRY
+Check(NOT raised, "map fields that add up to 2.5 as end value: nothing is raised, got [" + msg + "]")
+Expect([1, 2], 3, "INT64", "map fields that add up to 2.5 as end value")
+
+' ---------------------------------- a kind only the run knows: a VARIANT
+
+DIM v_one AS VARIANT = 1
+DIM v_two AS VARIANT = 2
+DIM v_half AS VARIANT = 0.5
+DIM v_neg_half AS VARIANT = -0.5
+
+StartLoop()
+raised = FALSE
+msg = ""
+TRY
+    FOR va_start_whole = v_one TO 3
+        SawPass(va_start_whole, TYPEOF(va_start_whole))
+        IF runaway THEN EXITFOR
+    NEXT va_start_whole
+    EndLoop(va_start_whole, TYPEOF(va_start_whole))
+CATCH
+    raised = TRUE
+    msg = ERRMSG$
+ENDTRY
+ExpectUnknownWhole(raised, msg, [1, 2, 3], 4, "a VARIANT that holds 1 as start")
+
+StartLoop()
+raised = FALSE
+msg = ""
+TRY
+    FOR va_start_frac = v_half TO 2
+        SawPass(va_start_frac, TYPEOF(va_start_frac))
+        IF runaway THEN EXITFOR
+    NEXT va_start_frac
+    EndLoop(va_start_frac, TYPEOF(va_start_frac))
+CATCH
+    raised = TRUE
+    msg = ERRMSG$
+ENDTRY
+ExpectUnknownFraction(raised, msg, NotWhole("va_start_frac", "the start value"), [0.5, 1.5], 2.5, "a VARIANT that holds 0.5 as start")
+
+StartLoop()
+raised = FALSE
+msg = ""
+TRY
+    FOR va_step_whole = 1 TO 5 STEP v_two
+        SawPass(va_step_whole, TYPEOF(va_step_whole))
+        IF runaway THEN EXITFOR
+    NEXT va_step_whole
+    EndLoop(va_step_whole, TYPEOF(va_step_whole))
+CATCH
+    raised = TRUE
+    msg = ERRMSG$
+ENDTRY
+ExpectUnknownWhole(raised, msg, [1, 3, 5], 7, "a VARIANT that holds 2 as STEP")
+
+StartLoop()
+raised = FALSE
+msg = ""
+TRY
+    FOR va_step_frac = 1 TO 2 STEP v_half
+        SawPass(va_step_frac, TYPEOF(va_step_frac))
+        IF runaway THEN EXITFOR
+    NEXT va_step_frac
+    EndLoop(va_step_frac, TYPEOF(va_step_frac))
+CATCH
+    raised = TRUE
+    msg = ERRMSG$
+ENDTRY
+ExpectUnknownFraction(raised, msg, NotWhole("va_step_frac", "the STEP"), [1, 1.5, 2], 2.5, "a VARIANT that holds 0.5 as STEP")
+
+StartLoop()
+raised = FALSE
+msg = ""
+TRY
+    FOR va_neg_frac = 2 TO 1 STEP v_neg_half
+        SawPass(va_neg_frac, TYPEOF(va_neg_frac))
+        IF runaway THEN EXITFOR
+    NEXT va_neg_frac
+    EndLoop(va_neg_frac, TYPEOF(va_neg_frac))
+CATCH
+    raised = TRUE
+    msg = ERRMSG$
+ENDTRY
+ExpectUnknownFraction(raised, msg, NotWhole("va_neg_frac", "the STEP"), [2, 1.5, 1], 0.5, "a VARIANT that holds -0.5 as STEP")
+
+StartLoop()
+raised = FALSE
+msg = ""
+TRY
+    FOR va_func_whole = AnyOne() TO 2
+        SawPass(va_func_whole, TYPEOF(va_func_whole))
+        IF runaway THEN EXITFOR
+    NEXT va_func_whole
+    EndLoop(va_func_whole, TYPEOF(va_func_whole))
+CATCH
+    raised = TRUE
+    msg = ERRMSG$
+ENDTRY
+ExpectUnknownWhole(raised, msg, [1, 2], 3, "a FUNC AS VARIANT answer that is 1 as start")
+
+StartLoop()
+raised = FALSE
+msg = ""
+TRY
+    FOR va_func_frac = 1 TO 2 STEP AnyHalf()
+        SawPass(va_func_frac, TYPEOF(va_func_frac))
+        IF runaway THEN EXITFOR
+    NEXT va_func_frac
+    EndLoop(va_func_frac, TYPEOF(va_func_frac))
+CATCH
+    raised = TRUE
+    msg = ERRMSG$
+ENDTRY
+ExpectUnknownFraction(raised, msg, NotWhole("va_func_frac", "the STEP"), [1, 1.5, 2], 2.5, "a FUNC AS VARIANT answer that is 0.5 as STEP")
+
+' ------------------------------ the unknown kind inside a SUB and a FUNC
+
+SUB UnknownInSub()
+    DIM local_map AS MAP = {"one": 1, "half": 0.5}
+    DIM local_any AS VARIANT = 0.5
+    DIM did_raise AS BOOLEAN = FALSE
+    DIM err_text AS STRING = ""
+
+    StartLoop()
+    TRY
+        FOR su_whole = local_map{"one"} TO 2
+            SawPass(su_whole, TYPEOF(su_whole))
+            IF runaway THEN EXITFOR
+        NEXT su_whole
+        EndLoop(su_whole, TYPEOF(su_whole))
+    CATCH
+        did_raise =TRUE
+        err_text =ERRMSG$
+    ENDTRY
+    ExpectUnknownWhole(did_raise, err_text,[1, 2], 3, "in a SUB, a map field that holds 1 as start")
+
+    StartLoop()
+    did_raise =FALSE
+    err_text = ""
+    TRY
+        FOR su_step = 1 TO 2 STEP local_map{"half"}
+            SawPass(su_step, TYPEOF(su_step))
+            IF runaway THEN EXITFOR
+        NEXT su_step
+        EndLoop(su_step, TYPEOF(su_step))
+    CATCH
+        did_raise =TRUE
+        err_text =ERRMSG$
+    ENDTRY
+    ExpectUnknownFraction(did_raise, err_text,NotWhole("su_step", "the STEP"), [1, 1.5, 2], 2.5, "in a SUB, a map field that holds 0.5 as STEP")
+
+    StartLoop()
+    did_raise =FALSE
+    err_text = ""
+    TRY
+        FOR su_start = local_any TO 2
+            SawPass(su_start, TYPEOF(su_start))
+            IF runaway THEN EXITFOR
+        NEXT su_start
+        EndLoop(su_start, TYPEOF(su_start))
+    CATCH
+        did_raise =TRUE
+        err_text =ERRMSG$
+    ENDTRY
+    ExpectUnknownFraction(did_raise, err_text,NotWhole("su_start", "the start value"), [0.5, 1.5], 2.5, "in a SUB, a VARIANT that holds 0.5 as start")
+ENDSUB
+UnknownInSub()
+
+' Answers the error text, or "" when the loop ran to its end.
+FUNC UnknownStep(inc_by AS VARIANT) AS STRING
+    DIM err_text AS STRING = ""
+    StartLoop()
+    TRY
+        FOR fu_step = 1 TO 3 STEP inc_by
+            SawPass(fu_step, TYPEOF(fu_step))
+            IF runaway THEN EXITFOR
+        NEXT fu_step
+        EndLoop(fu_step, TYPEOF(fu_step))
+    CATCH
+        err_text ="raised: " + ERRMSG$
+    ENDTRY
+    RETURN err_text
+ENDFUNC
+
+FUNC UnknownStart(start_at AS VARIANT) AS STRING
+    DIM err_text AS STRING = ""
+    StartLoop()
+    TRY
+        FOR fu_start = start_at TO 2
+            SawPass(fu_start, TYPEOF(fu_start))
+            IF runaway THEN EXITFOR
+        NEXT fu_start
+        EndLoop(fu_start, TYPEOF(fu_start))
+    CATCH
+        err_text ="raised: " + ERRMSG$
+    ENDTRY
+    RETURN err_text
+ENDFUNC
+
+msg = UnknownStep(2)
+ExpectUnknownWhole(msg <> "", msg, [1, 3], 5, "in a FUNC, a VARIANT parameter that holds 2 as STEP")
+
+msg = UnknownStart(m{"one"})
+ExpectUnknownWhole(msg <> "", msg, [1, 2], 3, "in a FUNC, a VARIANT parameter that holds 1 as start")
+
+IF compiled THEN
+    msg = UnknownStep(0.5)
+    Check(msg = "raised: " + NotWhole("fu_step", "the STEP"), "in a FUNC, compiled, a VARIANT parameter that holds 0.5 as STEP raises the STEP error, got [" + msg + "]")
+    msg = UnknownStart(v_half)
+    Check(msg = "raised: " + NotWhole("fu_start", "the start value"), "in a FUNC, compiled, a VARIANT parameter that holds 0.5 as start raises the start value error, got [" + msg + "]")
+    PRINT "interpreter-only: a fractional start value or STEP of unknown kind counts as a DOUBLE (skipped, compiled code raises)"
+ELSE
+    ' One FUNC, called with a whole and then with a fractional value: the
+    ' interpreter decides at each start of the loop.
+    msg = UnknownStep(0.5)
+    Check(msg = "", "in a FUNC, a VARIANT parameter that holds 0.5 as STEP: the interpreter raises nothing, got [" + msg + "]")
+    Expect([1, 1.5, 2, 2.5, 3], 3.5, "FLOAT64", "in a FUNC, a VARIANT parameter that holds 0.5 as STEP (interpreter goes by the value)")
+    msg = UnknownStart(v_half)
+    Check(msg = "", "in a FUNC, a VARIANT parameter that holds 0.5 as start: the interpreter raises nothing, got [" + msg + "]")
+    Expect([0.5, 1.5], 2.5, "FLOAT64", "in a FUNC, a VARIANT parameter that holds 0.5 as start (interpreter goes by the value)")
+    msg = UnknownStep(1)
+    Check(msg = "", "in a FUNC, a VARIANT parameter that holds 1 as STEP after it held 0.5: nothing is raised, got [" + msg + "]")
+    Expect([1, 2, 3], 4, "INT64", "in a FUNC, a VARIANT parameter that holds 1 as STEP after it held 0.5 (interpreter goes by the value)")
+ENDIF
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1

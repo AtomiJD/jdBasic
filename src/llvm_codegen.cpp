@@ -16063,6 +16063,7 @@ void LLVMCodegen::codegen_for(const Stmt& stmt) {
     runtime_type_loop_vars(stmt);
     TypedValue start_val = codegen_expr(*stmt.expr);
     TypedValue end_val = codegen_expr(*stmt.end_expr);
+    TypedValue step_tv = stmt.step_expr ? codegen_expr(*stmt.step_expr) : start_val;
 
     // The counter lives in the declared variable's own slot, so a DOUBLE
     // control variable has to be driven in f64. Storing i64 counter bits into
@@ -16092,10 +16093,33 @@ void LLVMCodegen::codegen_for(const Stmt& stmt) {
         if (vi->tag == JD_TAG_RUNTIME && vi->runtime_tag_alloca)
             LLVMBuildStore(builder, LLVMConstInt(i32_type, JD_TAG_I64, 0), vi->runtime_tag_alloca);
     } else {
-        VarInfo& nv = create_var(stmt.var_name, JD_TAG_I64);
+        // A counter the program does not declare is a DOUBLE when its
+        // start value or its STEP is one, else a whole number.
+        use_f64 = jd_is_f64_tag(start_val.tag) ||
+                  (stmt.step_expr && jd_is_f64_tag(step_tv.tag));
+        VarInfo& nv = create_var(stmt.var_name, use_f64 ? JD_TAG_F64 : JD_TAG_I64);
         var_alloca = nv.alloca_val;
     }
+    const bool undeclared = !vi;
     LLVMTypeRef loop_type = use_f64 ? f64_type : i64_type;
+
+    // A value of unknown kind that drives a whole counter has to be whole.
+    auto raise_if_fraction = [&](const TypedValue& tv, LLVMValueRef whole, const std::string& text) {
+        LLVMValueRef as_f64 = jd_is_f64_tag(tv.tag) ? tv.val : coerce_to(tv, f64_type);
+        LLVMValueRef back = LLVMBuildSIToFP(builder, whole, f64_type, "wholeback");
+        LLVMValueRef frac = LLVMBuildFCmp(builder, LLVMRealONE, back, as_f64, "wholefrac");
+        LLVMBasicBlockRef bad_bb = LLVMAppendBasicBlock(current_fn, "for.frac");
+        LLVMBasicBlockRef ok_bb  = LLVMAppendBasicBlock(current_fn, "for.whole");
+        LLVMBuildCondBr(builder, frac, bad_bb, ok_bb);
+        LLVMPositionBuilderAtEnd(builder, bad_bb);
+        LLVMValueRef msg = LLVMBuildGlobalStringPtr(builder, text.c_str(), ".fracmsg");
+        auto& es = runtime_funcs["__err_set"];
+        LLVMValueRef eargs[] = { msg, LLVMConstInt(i64_type, 1, 0) };
+        LLVMBuildCall2(builder, es.fn_type, es.fn, eargs, 2, "");
+        emit_err_line(m_current_stmt_line);
+        emit_raise_exit();
+        LLVMPositionBuilderAtEnd(builder, ok_bb);
+    };
 
     auto to_loop_type = [&](TypedValue tv, const char* name) -> LLVMValueRef {
         if (use_f64) return promote_to_f64(tv).val;
@@ -16110,35 +16134,27 @@ void LLVMCodegen::codegen_for(const Stmt& stmt) {
         report_error(stmt.source_file(), stmt.line,
             "FOR " + stmt.var_name + ": the STEP is not a whole number, but the counter is declared AS INTEGER");
     if (stmt.step_expr) {
-        TypedValue sv = codegen_expr(*stmt.step_expr);
+        const TypedValue& sv = step_tv;
         step_val = to_loop_type(sv, "ftoi");
-        if (vi && vi->tag == JD_TAG_I64 && !use_f64 &&
-            (jd_is_f64_tag(sv.tag) || (sv.tag == JD_TAG_RUNTIME && sv.runtime_tag))) {
-            // A counter declared AS INTEGER counts in whole numbers, so a
-            // STEP with a fraction would never move it.
-            LLVMValueRef as_f64 = jd_is_f64_tag(sv.tag) ? sv.val : coerce_to(sv, f64_type);
-            LLVMValueRef back = LLVMBuildSIToFP(builder, step_val, f64_type, "stepback");
-            LLVMValueRef frac = LLVMBuildFCmp(builder, LLVMRealONE, back, as_f64, "stepfrac");
-            LLVMBasicBlockRef bad_bb = LLVMAppendBasicBlock(current_fn, "for.stepfrac");
-            LLVMBasicBlockRef ok_bb  = LLVMAppendBasicBlock(current_fn, "for.stepok");
-            LLVMBuildCondBr(builder, frac, bad_bb, ok_bb);
-            LLVMPositionBuilderAtEnd(builder, bad_bb);
-            std::string text = "FOR " + stmt.var_name +
-                ": the STEP is not a whole number, but the counter is declared AS INTEGER";
-            LLVMValueRef msg = LLVMBuildGlobalStringPtr(builder, text.c_str(), ".stepmsg");
-            auto& es = runtime_funcs["__err_set"];
-            LLVMValueRef eargs[] = { msg, LLVMConstInt(i64_type, 1, 0) };
-            LLVMBuildCall2(builder, es.fn_type, es.fn, eargs, 2, "");
-            emit_err_line(m_current_stmt_line);
-            emit_raise_exit();
-            LLVMPositionBuilderAtEnd(builder, ok_bb);
-        }
+        const bool unknown_step = sv.tag == JD_TAG_RUNTIME && sv.runtime_tag;
+        // A counter declared AS INTEGER counts in whole numbers, so a
+        // STEP with a fraction would never move it.
+        if (vi && vi->tag == JD_TAG_I64 && !use_f64 && (jd_is_f64_tag(sv.tag) || unknown_step))
+            raise_if_fraction(sv, step_val, "FOR " + stmt.var_name +
+                ": the STEP is not a whole number, but the counter is declared AS INTEGER");
+        else if (undeclared && !use_f64 && unknown_step)
+            raise_if_fraction(sv, step_val, "FOR " + stmt.var_name +
+                ": the STEP is not a whole number; DIM the counter AS DOUBLE");
     } else {
         step_val = use_f64 ? LLVMConstReal(f64_type, 1.0)
                            : LLVMConstInt(i64_type, 1, 0);
     }
 
-    LLVMBuildStore(builder, to_loop_type(start_val, "ftoi"), var_alloca);
+    LLVMValueRef start_slot = to_loop_type(start_val, "ftoi");
+    if (undeclared && !use_f64 && start_val.tag == JD_TAG_RUNTIME && start_val.runtime_tag)
+        raise_if_fraction(start_val, start_slot, "FOR " + stmt.var_name +
+            ": the start value is not a whole number; DIM the counter AS DOUBLE");
+    LLVMBuildStore(builder, start_slot, var_alloca);
 
     LLVMBasicBlockRef cond_bb = LLVMAppendBasicBlockInContext(ctx, current_fn, "for.cond");
     LLVMBasicBlockRef body_bb = LLVMAppendBasicBlockInContext(ctx, current_fn, "for.body");
@@ -16181,23 +16197,36 @@ void LLVMCodegen::codegen_for(const Stmt& stmt) {
     if (se && se->kind == ExprKind::UNARY && se->op == TokenType::MINUS && literal_num(se->right.get()))
         negative_step = true;
 
+    // A whole counter against an end value with a fraction: counting up
+    // stops at the whole number below it, counting down at the one above.
+    LLVMValueRef end_up = end_slot, end_down = end_slot;
+    if (!use_f64 && (jd_is_f64_tag(end_val.tag) || (end_val.tag == JD_TAG_RUNTIME && end_val.runtime_tag))) {
+        LLVMValueRef end_f = jd_is_f64_tag(end_val.tag) ? end_val.val : coerce_to(end_val, f64_type);
+        LLVMValueRef back = LLVMBuildSIToFP(builder, end_slot, f64_type, "endback");
+        LLVMValueRef one = LLVMConstInt(i64_type, 1, 0);
+        end_up = LLVMBuildSelect(builder, LLVMBuildFCmp(builder, LLVMRealOGT, back, end_f, "end.above"),
+            LLVMBuildSub(builder, end_slot, one, "end.floor"), end_slot, "end.up");
+        end_down = LLVMBuildSelect(builder, LLVMBuildFCmp(builder, LLVMRealOLT, back, end_f, "end.below"),
+            LLVMBuildAdd(builder, end_slot, one, "end.ceil"), end_slot, "end.down");
+    }
+
     LLVMValueRef cmp;
     if (step_literal) {
         cmp = use_f64
             ? LLVMBuildFCmp(builder, negative_step ? LLVMRealOGE : LLVMRealOLE,
                             cur_val, end_slot, "cmp")
             : LLVMBuildICmp(builder, negative_step ? LLVMIntSGE : LLVMIntSLE,
-                            cur_val, end_slot, "cmp");
+                            cur_val, negative_step ? end_down : end_up, "cmp");
     } else {
         LLVMValueRef down = use_f64
             ? LLVMBuildFCmp(builder, LLVMRealOLT, step_val, LLVMConstReal(f64_type, 0.0), "step.neg")
             : LLVMBuildICmp(builder, LLVMIntSLT, step_val, LLVMConstInt(loop_type, 0, 1), "step.neg");
         LLVMValueRef ge = use_f64
             ? LLVMBuildFCmp(builder, LLVMRealOGE, cur_val, end_slot, "cmp.ge")
-            : LLVMBuildICmp(builder, LLVMIntSGE, cur_val, end_slot, "cmp.ge");
+            : LLVMBuildICmp(builder, LLVMIntSGE, cur_val, end_down, "cmp.ge");
         LLVMValueRef le = use_f64
             ? LLVMBuildFCmp(builder, LLVMRealOLE, cur_val, end_slot, "cmp.le")
-            : LLVMBuildICmp(builder, LLVMIntSLE, cur_val, end_slot, "cmp.le");
+            : LLVMBuildICmp(builder, LLVMIntSLE, cur_val, end_up, "cmp.le");
         cmp = LLVMBuildSelect(builder, down, ge, le, "cmp");
     }
     LLVMBuildCondBr(builder, cmp, body_bb, exit_bb);
