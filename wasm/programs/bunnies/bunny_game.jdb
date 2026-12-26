@@ -473,7 +473,9 @@ EXPORT SUB BEGINSAVED(saved)
     BUNNY_PLAY.LOST = FALSE
     BUNNY_CORE.SETSCENE(WORLDSCENE@)
     HOOKDOOR([BUNNY_RULES.S{"map"}, BUNNY_RULES.S{"at"}])
-    BUNNY_WORLD.PUTPARTY(BUNNY_RULES.S{"x"}, BUNNY_RULES.S{"y"}, BUNNY_RULES.S{"face"})
+    ' A party saved where it cannot be now is set on the nearest place where it can.
+    DIM spot = BUNNY_WORLD.FREEPLACE(BUNNY_RULES.S{"x"}, BUNNY_RULES.S{"y"})
+    BUNNY_WORLD.PUTPARTY(spot[0], spot[1], BUNNY_RULES.S{"face"})
     BUNNY_RULES.MARKSAVED()
     auto_mark$ = StoryMark$()
     running = TRUE

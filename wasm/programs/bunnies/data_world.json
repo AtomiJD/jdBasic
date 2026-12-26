@@ -15,7 +15,7 @@
  "calls":[["way_bay","flag.wood_saved & !flag.chapter3 & !flag.read_way_bay"]],
  "marks":[["door_bay","place.bay","saw_fork","flag.wood_saved & !flag.chapter3"],["out_vale","place.vale","chapter2"],["door_post","place.post","hasi_letter"],["door_unke","place.unke","met_unke"],["door_shop","place.night_shop","met_badger"],["door_library","place.library","saw_owl_tree"],["quabbel","place.frogs","met_quabbel"]],
  "sky":false,"hour":23,"climate":"wood","rays":{"color":"moon","from":0,"to":24,"count":4,"strength":20},"grey":"set_wood_grey.png","song":"wood","weather":["spores","leaves"],"ambient":[["wind",0.2,"all"],["whisper",0.25,"all"]],"steps":"step_grass","fight":"map_fight_wood","text":"place.wood"},
-"map_bay":{"behind":[[76,33,20,2]],"stands":{"kraki":[["flag.kraki_with",""]],"toni":[["flag.toni_gone & !flag.bay_saved",""]]},"still":"!flag.bay_saved",
+"map_bay":{"behind":[[76,33,20,2],[74,38,23,3]],"stands":{"kraki":[["flag.kraki_with",""]],"toni":[["flag.toni_gone & !flag.bay_saved",""]]},"still":"!flag.bay_saved",
  "marks":[["door_wood","place.wood","chapter3"],["door_office","place.harbour_office","met_britta"],["door_tavern","place.tavern","met_gerda"],["door_smithy","place.smithy","met_heinz"],["door_lighthouse","place.lighthouse","met_keeper"],["door_warehouse","place.warehouse","licence"],["pier_ship","place.grey_ship","licence"]],
  "songs":[["flag.shanty","bay:5"],["flag.line_a & flag.line_b & flag.line_c","bay:4"],["flag.line_a & flag.line_b | flag.line_a & flag.line_c | flag.line_b & flag.line_c","bay:3"],["flag.line_a | flag.line_b | flag.line_c","bay:2"]],
  "tracks":{"list":[0,1,2,3,4,5,7],"until":"flag.bay_saved"},

@@ -1222,18 +1222,18 @@ EXPORT FUNC STUCK(x, y) AS BOOLEAN
     RETURN WallAt(x1, y - BODY_H) ORELSE WallAt(x2, y - BODY_H) ORELSE WallAt(x1, y - 0.01) ORELSE WallAt(x2, y - 0.01)
 ENDFUNC
 
-' The free cell nearest to a point, as a place for the feet.
+' The free place nearest to a point for the way the party travels now, on foot or in the boat.
 EXPORT FUNC FREEPLACE(px, py)
     DIM far = 0
     DIM r = 0
     DIM c = 0
-    IF NOT STUCK(px, py) THEN RETURN [px, py]
+    IF NOT Blocked(px, py) THEN RETURN [px, py]
     DIM c0 = INT(px / TILE)
     DIM r0 = INT(py / TILE)
     FOR far = 0 TO 12
         FOR r = r0 - far TO r0 + far
             FOR c = c0 - far TO c0 + far
-                IF MAX([ABS(r - r0), ABS(c - c0)]) = far ANDALSO NOT STUCK((c + 0.5) * TILE, (r + 0.8) * TILE) THEN RETURN [(c + 0.5) * TILE, (r + 0.8) * TILE]
+                IF MAX([ABS(r - r0), ABS(c - c0)]) = far ANDALSO NOT Blocked((c + 0.5) * TILE, (r + 0.8) * TILE) THEN RETURN [(c + 0.5) * TILE, (r + 0.8) * TILE]
             NEXT c
         NEXT r
     NEXT far
@@ -2388,7 +2388,7 @@ SUB DrawWater(near, cam_x, cam_y)
             DIM any_drawn = FALSE
             IF night ANDALSO BUNNY_WEATHER.LEVEL("dark") < 0.3 THEN any_drawn = MoonInWater(cam_x, cam_y)
             FOR EACH a IN near
-                IF a{"kind"} <> "push" ANDALSO Mirrored(a, cam_x, cam_y) THEN any_drawn = TRUE
+                IF a{"kind"} <> "push" ANDALSO NOT (sailing ANDALSO (a{"follows"} ?? FALSE)) ANDALSO Mirrored(a, cam_x, cam_y) THEN any_drawn = TRUE
             NEXT a
             GFX.TARGET BUNNY_CORE.VIEWIMAGE()
             mirror_at = [cam_x, cam_y, now, any_drawn]
