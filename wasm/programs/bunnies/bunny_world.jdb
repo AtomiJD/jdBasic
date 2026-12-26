@@ -626,8 +626,9 @@ EXPORT FUNC CARTWAY(cart$)
     RETURN {"cells": cells, "to": ""}
 ENDFUNC
 
-' Shows a cart at a place of the map while it runs.
+' Shows a cart at a place of the map while it runs, with the party in it.
 EXPORT SUB CARTTO(cart$, x, y)
+    carts{cart$}{"ride"} = IIF(ABS(y - carts{cart$}{"y"}) > ABS(x - carts{cart$}{"x"}), "ride_ns", "ride")
     carts{cart$}{"x"} = x
     carts{cart$}{"y"} = y
 ENDSUB
@@ -641,6 +642,7 @@ EXPORT SUB CARTREST(cart$, buffer$)
     walls[rest[1]][rest[0]] = walls[rest[1]][rest[0]] + 1
     cart{"cell"} = [rest[0], rest[1]]
     cart{"at"} = buffer$
+    cart{"ride"} = ""
     cart{"x"} = rest[0] * TILE + TILE / 2
     cart{"y"} = (rest[1] + 1) * TILE
     state{map_name$ + "/" + cart$} = buffer$
@@ -666,6 +668,10 @@ SUB DrawCarts(cam_x, cam_y)
     FOR EACH cart IN MAP.VALUES(carts)
         DIM sx = cart{"x"} - cart{"w"} / 2 - cam_x
         DIM sy = cart{"y"} - cart{"h"} - cam_y
+        IF (cart{"ride"} ?? "") <> "" ANDALSO BUNNY_CORE.THERE("prop_cart.png") THEN
+            BUNNY_CORE.DRAWFEET("prop_cart", cart{"ride"}, BUNNY_CORE.NOW_MS, cart{"x"} - cam_x, cart{"y"} - cam_y)
+            CONTINUEFOR
+        ENDIF
         IF sx < VIEW_W ANDALSO sx + cart{"w"} > 0 ANDALSO sy < VIEW_H ANDALSO sy + cart{"h"} > 0 THEN GFX.DRAWQUAD(cart{"img"}, [sx, sx + cart{"w"}, sx + cart{"w"}, sx], [sy, sy, sy + cart{"h"}, sy + cart{"h"}], 255, "BLEND", 1)
     NEXT cart
 ENDSUB
