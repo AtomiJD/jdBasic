@@ -33232,6 +33232,9 @@ int LLVMCodegen::variant_slot_tag(VarType t) {
 void LLVMCodegen::refuse_wrong_kind(const TypedValue& v, int slot_tag, const std::string& word,
                                     const std::function<void()>& on_err) {
     const bool vm_value = v.tag == JD_TAG_VM_HANDLE;
+    // A VM value read into a text has a check of its own, which also names
+    // a channel marker.
+    if (vm_value && slot_tag == JD_TAG_STR) return;
     if ((!vm_value && (v.tag != JD_TAG_RUNTIME || !v.runtime_tag)) ||
         LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(builder)))
         return;
