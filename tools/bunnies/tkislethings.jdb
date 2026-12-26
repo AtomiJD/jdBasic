@@ -1,0 +1,230 @@
+' Pictures of set_isle: palms, giant leaves, undergrowth, vines, and the
+' things on the beach that have turned to stone.
+OPTION "EXPLICIT"
+IMPORT TK, TKISLE
+EXPORT MODULE TKISLETHINGS
+
+DIM sand AS ARRAY = TK.TONES("sand")
+DIM drift AS ARRAY = TK.TONES("drift")
+DIM grass AS ARRAY = TK.TONES("grass")
+DIM leaf AS ARRAY = TK.TONES("leaf")
+DIM kelp AS ARRAY = TK.TONES("kelp")
+DIM ash AS ARRAY = TK.TONES("ash")
+DIM wood AS ARRAY = TK.TONES("wood")
+DIM coral AS ARRAY = TK.TONES("coral")
+DIM mustard AS ARRAY = TK.TONES("mustard")
+DIM violet AS ARRAY = TK.TONES("violet")
+DIM snow AS ARRAY = TK.TONES("snow")
+DIM inks AS MAP = TKISLE.INKS()
+
+' One large leaf from its stalk at x0, y0. turn is the angle from straight
+' up in degrees, to the right when positive; tones are four colours from the
+' shaded half to the rib.
+EXPORT SUB LEAFBLADE(x0, y0, turn, span, wide, tones)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    DIM ax AS DOUBLE = SIN(turn * 0.0174533)
+    DIM ay AS DOUBLE = -COS(turn * 0.0174533)
+    FOR y = FLOOR(y0 - span - 2) TO CEIL(y0 + span + 2)
+        FOR x = FLOOR(x0 - span - 2) TO CEIL(x0 + span + 2)
+            DIM u AS DOUBLE = (x + 0.5 - x0) * ax + (y + 0.5 - y0) * ay
+            DIM v AS DOUBLE = (x + 0.5 - x0) * ay - (y + 0.5 - y0) * ax
+            IF u >= 0 ANDALSO u < span THEN
+                ' the leaf hangs over towards its tip
+                DIM sag AS DOUBLE = (u / span) ^ 2 * wide * 0.5
+                DIM across AS DOUBLE = v + IIF(turn < 0, -sag, sag) * 0.4
+                DIM half AS DOUBLE = wide * SIN(3.14159 * (0.06 + 0.94 * u / span)) ^ 0.7
+                IF ABS(across) < half THEN
+                    DIM c AS INTEGER = tones[IIF(across < 0, 2, 1)]
+                    IF INT(u * 0.8 + ABS(across) * 0.9) MOD 4 = 0 THEN c = tones[IIF(across < 0, 1, 0)]
+                    IF ABS(across) < 0.7 THEN c = tones[3]
+                    IF half - ABS(across) < 1 ANDALSO across > 0 THEN c = tones[0]
+                    TK.DOT(x, y, c)
+                ENDIF
+            ENDIF
+        NEXT x
+    NEXT y
+ENDSUB
+
+' One frond of a palm from the head of the trunk: a rib that rises and falls,
+' with blades that hang from it. tones are three colours, dark to light.
+SUB Frond(x0, y0, side, span, rise, droop, tones, longest)
+    DIM k AS INTEGER
+    DIM i AS INTEGER
+    FOR k = 0 TO span
+        DIM t AS DOUBLE = k / span
+        DIM x AS INTEGER = ROUND(x0 + side * k)
+        DIM y AS INTEGER = ROUND(y0 - rise * 2 * t + (rise * 2 + droop) * t * t)
+        DIM hang AS INTEGER = ROUND(1 + longest * SIN(3.14159 * (0.1 + 0.9 * t)) ^ 0.8) - (k MOD 2) * 2
+        FOR i = 1 TO hang
+            TK.DOT(x, y + i, tones[IIF(i = hang, 0, 1)])
+        NEXT i
+        TK.DOT(x, y, tones[2])
+        IF k MOD 3 = 0 ANDALSO k > 2 THEN TK.DOT(x, y - 1, tones[1])
+    NEXT k
+ENDSUB
+
+' A palm in a picture of w cells and rows rows. foot_x is the middle of the
+' foot, lean how far the head stands beside it, size 1 for a young palm.
+SUB PalmPicture(w, rows, foot_x, lean, salt, size)
+    DIM y AS INTEGER
+    DIM x AS INTEGER
+    TK.START(w, rows)
+    DIM foot_y AS INTEGER = rows * 16 - 3
+    DIM head_y AS INTEGER = ROUND(26 * size)
+    DIM head_x AS DOUBLE = foot_x + lean
+    FOR y = head_y TO foot_y
+        DIM up AS DOUBLE = (foot_y - y) / (foot_y - head_y)
+        DIM mid AS DOUBLE = foot_x + lean * up ^ 1.6
+        DIM half AS DOUBLE = 1.6 + size * 0.5 + 1.6 * size * (1 - up) ^ 3 + IIF(y > foot_y - 3, 1, 0)
+        FOR x = ROUND(mid - half) TO ROUND(mid + half) - 1
+            DIM t AS INTEGER = IIF(x + 0.5 < mid - half * 0.3, 4, IIF(x + 0.5 < mid + half * 0.4, 3, 2))
+            IF (y + salt) MOD 4 = 0 THEN t = t - 2
+            IF (y + salt) MOD 4 = 1 THEN t = t + 1
+            TK.DOT(x, y, drift[CLAMP(t, 0, 5)])
+        NEXT x
+    NEXT y
+    DIM dark AS ARRAY = [leaf[0], leaf[1], leaf[2]]
+    DIM lit AS ARRAY = [leaf[1], leaf[3], grass[4]]
+    DIM mid_green AS ARRAY = [leaf[1], leaf[2], leaf[4]]
+    DIM one AS ARRAY
+    ' side, span, rise, droop, tones: the far fronds first
+    FOR EACH one IN [[-1, 20, 9, 0, dark], [1, 20, 9, 0, dark], [-0.45, 12, 9, -6, dark], [0.5, 12, 9, -6, mid_green], [-0.8, 17, 10, -2, mid_green], [0.8, 17, 10, -2, dark], _
+        [-1, 21, 3, 14, lit], [1, 21, 3, 14, mid_green], [-0.55, 15, 1, 20, mid_green], [0.6, 15, 1, 20, lit], [-0.1, 7, 7, -8, lit]]
+        Frond(head_x, head_y + IIF(one[3] > 10, 1, 0), one[0], ROUND(one[1] * size), one[2] * size, one[3] * size, one[4], 5 + size)
+    NEXT
+    TK.BALL(head_x - 2, head_y + 4, 2.6, 2.6, wood, 0, 3, 0)
+    TK.BALL(head_x + 2.5, head_y + 5, 2.6, 2.6, wood, 0, 3, 0)
+    TK.BALL(head_x + 0.5, head_y + 2, 2.4, 2.2, wood, 1, 4, 0)
+    TK.OUTLINE(1)
+    TK.SHADOW(foot_x + 3, foot_y + 0.5, 7 + size * 2, 2.6)
+ENDSUB
+
+' A plant of giant leaves in w cells and rows rows, its stalks in the middle
+' of the lowest row. leaves is a list of [turn, span, wide].
+SUB LeafPlant(w, rows, leaves, bloom AS BOOLEAN)
+    DIM one AS ARRAY
+    DIM n AS INTEGER = 0
+    TK.START(w, rows)
+    DIM x0 AS DOUBLE = w * 8
+    DIM y0 AS DOUBLE = rows * 16 - 3
+    FOR EACH one IN leaves
+        n = n + 1
+        DIM tones AS ARRAY = [leaf[1], leaf[3], grass[3], grass[5]]
+        IF n <= INT(LEN(leaves) / 2) THEN tones = [leaf[0], leaf[1], leaf[2], leaf[3]]
+        LEAFBLADE(x0 + one[0] / 30, y0, one[0], one[1], one[2], tones)
+    NEXT
+    IF bloom THEN TK.LETTERS(x0 - 2, y0 - 14, [".z.z.", "zMyMz", ".zZz.", "..Z.."], {"z": coral[3], "Z": coral[1], "M": coral[5], "y": mustard[4]})
+    TK.OUTLINE(1)
+    TK.SHADOW(x0 + 2, y0 + 1, w * 6, 2.4)
+ENDSUB
+
+SUB Small(name$, rows, block$)
+    TK.START(LEN(rows[0]) / 16, LEN(rows) / 16)
+    TK.LETTERS(0, 0, rows, inks)
+    TK.STAMP(name$, block$)
+ENDSUB
+
+' A vine that hangs down a wall: a stem that sways, leaves on both sides.
+SUB Vine(w, rows, stems)
+    DIM one AS ARRAY
+    DIM y AS INTEGER
+    TK.START(w, rows)
+    FOR EACH one IN stems
+        FOR y = 0 TO one[1]
+            DIM x AS INTEGER = ROUND(one[0] + 1.6 * SIN(y * 0.21 + one[0]))
+            TK.DOT(x, y, kelp[2])
+            IF y MOD 5 = one[0] MOD 5 THEN TK.LETTERS(x - 3, y - 1, ["ed.", "dc.", ".b."], inks)
+            IF y MOD 5 = (one[0] + 2) MOD 5 THEN TK.LETTERS(x + 1, y - 1, [".de", ".cd", ".b."], inks)
+        NEXT y
+        TK.LETTERS(ROUND(one[0] + 1.6 * SIN(one[1] * 0.21 + one[0])) - 1, one[1], ["dcd", ".e."], inks)
+    NEXT
+ENDSUB
+
+' The anchor of stone, upright in the sand: ring, stock, shank and two arms.
+SUB StoneAnchor()
+    DIM k AS INTEGER
+    TK.START(2, 2)
+    TK.OVAL(15, 5, 4, 4, ash[3])
+    TK.OVAL(15, 5, 2, 2, 0)
+    TK.BEAM(7, 10, 24, 9, 2, ash, 3)
+    TK.BAR(14, 8, 3, 19, ash[3])
+    TK.BAR(14, 8, 1, 19, ash[4])
+    FOR k = 0 TO 20
+        DIM a AS DOUBLE = 3.14159 * k / 20
+        TK.BAR(ROUND(15.5 - 11 * COS(a)) - 1, ROUND(17 + 9 * SIN(a)), 3, 2, ash[IIF(k < 9, 3, 2)])
+    NEXT k
+    TK.SHAPE([[1, 20], [5, 13], [8, 20]], ash[4])
+    TK.SHAPE([[23, 20], [27, 13], [31, 20]], ash[2])
+    TK.OUTLINE(1)
+    ' sand that lies against it
+    TK.LETTERS(6, 27, ["...2333333332...", ".23344444444332.", "2334444444444332"], inks)
+    TK.SHADOW(19, 30, 11, 2)
+ENDSUB
+
+' A row boat of stone, drawn up on the sand.
+SUB StoneBoat()
+    DIM x AS INTEGER
+    TK.START(3, 2)
+    FOR x = 3 TO 44
+        DIM u AS DOUBLE = (x - 23.5) / 21
+        DIM top AS INTEGER = ROUND(16 + 3 * u * u)
+        DIM low AS INTEGER = ROUND(30 - 6 * u * u * u * u - 2 * u * u)
+        TK.BAR(x, top, 1, low - top + 1, ash[IIF(x < 10, 4, 3)])
+        TK.DOT(x, top, ash[5])
+        TK.DOT(x, top + 1, ash[4])
+        IF low - top > 6 THEN TK.BAR(x, top + 2, 1, 3, ash[1])
+        IF (low - top) > 9 THEN TK.DOT(x, top + 9, ash[2])
+    NEXT x
+    TK.BAR(16, 17, 3, 4, ash[4])
+    TK.BAR(29, 17, 3, 4, ash[4])
+    TK.BEAM(20, 14, 40, 9, 2, ash, 3)
+    TK.OUTLINE(1)
+    TK.SHADOW(25, 30.5, 21, 1.5)
+ENDSUB
+
+EXPORT SUB THINGS()
+    DIM k AS INTEGER
+    PalmPicture(3, 5, 23, 2, 0, 1)
+    TK.STAMP("Palm", "... ... ... ... .x.")
+    PalmPicture(4, 5, 22, 14, 2, 1)
+    TK.STAMP("Leaning palm", ".... .... .... .... .x..")
+    PalmPicture(4, 5, 22, 14, 2, 1)
+    TK.MIRROR
+    TK.STAMP("Leaning palm, left", ".... .... .... .... ..x.")
+    PalmPicture(5, 7, 38, 2, 1, 1.6)
+    TK.STAMP("Tall palm", REPEAT$(".", 30) + "..x..")
+    PalmPicture(5, 7, 28, 12, 3, 1.6)
+    TK.STAMP("Tall palm, leaning", REPEAT$(".", 30) + ".x...")
+    LeafPlant(3, 3, [[-72, 21, 6], [70, 22, 6], [-38, 30, 7], [36, 31, 7], [-6, 38, 7], [-58, 16, 5], [52, 17, 5], [14, 24, 6]], FALSE)
+    TK.STAMP("Giant leaves", "... ... .x.")
+    LeafPlant(2, 2, [[-62, 14, 5], [58, 14, 5], [-24, 22, 5.5], [22, 23, 5.5], [0, 17, 5]], FALSE)
+    TK.STAMP("Leaf bush", ".. xx")
+    LeafPlant(2, 2, [[-66, 14, 4.5], [64, 14, 4.5], [-30, 20, 5], [30, 20, 5]], TRUE)
+    TK.STAMP("Bloom bush", ".. xx")
+
+    Small("Fern", ["................", "................", "......d.........", ".d...dc....d....", "..d..db...dc....", "..cd.cb..dc.....", "...cdcb.dcb.....", "d...cdbdcb...d..", ".dd..cbcb..ddc..", "..cdd.bb.ddcb...", "...bcdbbdcb.....", ".....bbbb.......", "......ab........", "................", "................", "................"], ".")
+    Small("Leaf tuft", ["................", "................", "................", "................", "......e.........", ".....ed...e.....", "..e..dc..ed.....", "..de.dc.edc.....", "...dcdcedc......", "....dccdc..e....", ".e...cccb.ed....", ".de..cbb.dc.....", "..dcbbbbcb......", "....abba........", "................", "................"], ".")
+    Small("Jungle flower", ["................", "................", "................", "................", "......z.z.......", ".....zZyZz......", "......zyz.......", ".....zZcZz......", "......zcz.......", ".......c..d.....", "....d..c.dc.....", "....cd.cdc......", ".....cdcb.......", "......bb........", "................", "................"], ".")
+    Small("Fallen coconut", ["................", "................", "................", "................", "................", "................", "................", "................", ".......ll.......", "......lmml......", ".....klmnmk.....", ".....kllmlk.....", "......kklk......", "................", "................", "................"], ".")
+    ' prints of paws: three toes and a pad, the left one ahead
+    DIM paw AS ARRAY = ["C.C.C.", "B.B.A.", "......", ".CBB..", "CBBBA.", "CBBBA.", ".BAA.."]
+    TK.START(1, 1)
+    TK.LETTERS(2, 0, paw, inks)
+    TK.LETTERS(9, 8, paw, inks)
+    TK.STAMP("Stone footprints", ".")
+    TK.START(1, 1)
+    TK.LETTERS(9, 0, paw, inks)
+    TK.LETTERS(2, 8, paw, inks)
+    TK.STAMP("Stone footprints, other", ".")
+    Vine(1, 3, [[7, 40]])
+    TK.STAMP("Vine", "")
+    Vine(2, 4, [[6, 58], [15, 36], [24, 50]])
+    TK.STAMP("Vines", "")
+    Vine(2, 2, [[5, 22], [13, 28], [22, 17], [28, 25]])
+    TK.STAMP("Short vines", "")
+    StoneAnchor
+    TK.STAMP("Stone anchor", ".. xx")
+    StoneBoat
+    TK.STAMP("Stone boat", "... xxx")
+ENDSUB

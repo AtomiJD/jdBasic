@@ -1,0 +1,186 @@
+' Draws the parrot of Dragon Tooth Isle twice, 32 x 32, facing left, feet on
+' row 27: animal_parrot alive and animal_parrot_stone as it sits in the trees.
+'   jdBasic tools/bunnies/gen_sprites_isle_parrot.jdb look <parrot|parrot_stone|all> [zoom] [per row] [picture]
+'   jdBasic tools/bunnies/gen_sprites_isle_parrot.jdb make <parrot|parrot_stone|all> [folder]
+' Run from the root of the worktree. Clips idle, move and special, 6 pictures
+' each. Alive: idle tilts its head, move flies, special hops and repeats a
+' line. Stone: idle and move are the statue, special is the waking.
+OPTION "EXPLICIT"
+IMPORT SPRITE_KIT
+IMPORT SPR
+IMPORT GEN_SPRITES_ISLE_STONE
+
+CONST GROUND = 27
+CONST BODY = 0
+CONST CLOTHES = 1
+CONST FACE = 2
+CONST GEAR = 3
+CONST OUT_FOLDER = "tmp/bunnies/isle_figures"
+
+DIM all_ids AS ARRAY = ["parrot", "parrot_stone"]
+
+' A thin line, one pixel wide.
+FUNC Hair(x0, y0, x1, y1) AS ARRAY
+    DIM n AS INTEGER = MAX([CEIL(ABS(x1 - x0)), CEIL(ABS(y1 - y0)), 1])
+    DIM dots AS ARRAY = []
+    DIM k AS INTEGER
+    FOR k = 0 TO n
+        DIM x AS INTEGER = ROUND(x0 + (x1 - x0) * k / n)
+        DIM y AS INTEGER = ROUND(y0 + (y1 - y0) * k / n)
+        PUSH(dots, SPR.BX(x, y, x, y))
+    NEXT k
+    RETURN SPR.ANYOF(dots)
+ENDFUNC
+
+' What of a mask lies on the picture with room at its edges, above the ground.
+FUNC Kept(m) AS ARRAY
+    RETURN m * SPR.BX(1, 1, 30, GROUND)
+ENDFUNC
+
+' The parrot on its feet. lift: rows above the ground. tilt: how far the head
+' leans. gape: how wide the bill is open. eye$: open, shut or blank.
+SUB Sitting(lift, tilt, gape, eye$, sway)
+    DIM y AS DOUBLE = -lift
+    DIM k AS INTEGER
+    ' the long tail
+    SPR.ADD(BODY, Kept(SPR.LI([[19, 20 + y, 2.3], [23, 24 + y, 1.8], [26 + sway, 26.2 + y, 1.2]])), "red", 2, 1)
+    SPR.OVER(BODY, SPR.LI([[21, 23.4 + y, 0.7], [25.6 + sway, 26.4 + y, 0.6]]), "blue", 3)
+    ' legs and toes
+    FOR k = 0 TO 1
+        DIM lx AS DOUBLE = 14 + k * 3
+        SPR.FLAT(BODY, Hair(lx, 22 + y, lx, 26 + y), "drift", 2 - k)
+        SPR.FLAT(BODY, SPR.BX(lx - 2, GROUND + y, lx + 1, GROUND + y), "drift", 2 - k)
+    NEXT k
+    SPR.ADD(BODY, SPR.OV(16.5, 17 + y, 5.3, 6.7), "red", 3, 2)
+    SPR.OVER(BODY, SPR.OV(14.4, 18.6 + y, 2.6, 3.8), "red", 4)
+    ' the folded wing: blue, with a yellow band
+    SPR.ADD(CLOTHES, SPR.RO([[15.6, 13 + y], [20.6, 13.4 + y], [22.4, 19 + y], [20.4, 23.6 + y], [16.6, 21 + y]]), "blue", 3, 1)
+    SPR.OVER(CLOTHES, SPR.BX(0, 15.6 + y, 31, 17.4 + y), "gold", 3)
+    SPR.OVER(CLOTHES, SPR.BX(0, 17.6 + y, 31, 18.4 + y), "kelp", 4)
+    ' head, the bare patch round the eye, the hooked bill
+    DIM hx AS DOUBLE = 13 - tilt
+    DIM hy AS DOUBLE = 9.6 + y + tilt * 0.5
+    SPR.ADD(BODY, SPR.OV(hx, hy, 4.7, 4.5), "red", 3, 1)
+    SPR.OVER(BODY, SPR.OV(hx - 1.4, hy + 0.4, 2.5, 2.4), "snow", 5)
+    SPR.ADD(FACE, SPR.SH([[hx - 3.2, hy + 1.8], [hx - 5.8, hy + 3.2 + gape], [hx - 2.6, hy + 4.2]]), "night", 3, 0)
+    SPR.ADD(FACE, SPR.RO([[hx - 3, hy - 2.4], [hx - 6.4, hy - 1.4 - gape * 0.4], [hx - 8.2, hy + 1.6 - gape * 0.4], [hx - 6.8, hy + 3.4 - gape * 0.5], [hx - 5.4, hy + 1.2], [hx - 3, hy + 2]]), "cream", 4, 1)
+    IF eye$ = "open" THEN
+        SPR.DOT(FACE, ROUND(hx - 2), ROUND(hy - 0.5), "night", 0, 1, 2)
+    ELSEIF eye$ = "shut" THEN
+        SPR.DOT(FACE, ROUND(hx - 2.5), ROUND(hy), "night", 2, 2, 1)
+    ENDIF
+ENDSUB
+
+' The parrot in the air, picture f of six.
+SUB Flight(f)
+    DIM beat AS DOUBLE = [-1, -0.7, 0.6, 1, 0.7, -0.5][f]
+    DIM y AS DOUBLE = 13 + [1, 0, -1, -1, 0, 1][f]
+    DIM tip AS DOUBLE = y + beat * 10
+    ' the far wing, the tail
+    SPR.ADD(BODY, Kept(SPR.SH([[14, y], [22, y], [27, tip + 1], [21, tip + 1]])), "blue", 2, 0)
+    SPR.ADD(BODY, Kept(SPR.LI([[20, y + 1, 2.2], [25, y + 2.4, 1.7], [29, y + 3.4 - beat, 1.1]])), "red", 2, 1)
+    SPR.OVER(BODY, SPR.LI([[23, y + 2.6, 0.7], [29, y + 3.8 - beat, 0.6]]), "blue", 3)
+    SPR.ADD(BODY, SPR.OV(16, y + 1, 6.4, 3.9), "red", 3, 2)
+    SPR.OVER(BODY, SPR.OV(14, y + 2.6, 3.6, 1.6), "red", 4)
+    ' the feet are drawn up
+    SPR.FLAT(BODY, SPR.BX(15, y + 5, 16, y + 5) + SPR.BX(18, y + 5, 19, y + 5) > 0, "drift", 1)
+    SPR.ADD(BODY, SPR.OV(9.6, y - 0.4, 4.3, 4.1), "red", 3, 1)
+    SPR.OVER(BODY, SPR.OV(8.4, y, 2.4, 2.3), "snow", 5)
+    SPR.ADD(FACE, SPR.RO([[6.6, y - 2.6], [3.4, y - 1.4], [1.8, y + 1.6], [3.2, y + 3.2], [4.6, y + 1.4], [6.6, y + 2]]), "cream", 4, 1)
+    SPR.DOT(FACE, 8, ROUND(y - 1), "night", 0, 1, 2)
+    ' the near wing
+    SPR.ADD(CLOTHES, Kept(SPR.SH([[11.6, y], [20.6, y], [25, tip], [18, tip]])), "blue", 3, 1)
+    SPR.OVER(CLOTHES, SPR.OV(16.4, y + beat * 2.6, 4.4, 1.3), "gold", 3)
+    SPR.OVER(CLOTHES, Hair(17, y + beat * 4, 21, tip - beat), "blue", 5)
+ENDSUB
+
+' What it says: marks at its bill, then a bubble with the line it heard.
+SUB Speech(f)
+    IF f = 1 ORELSE f = 2 THEN SPR.ART(GEAR, 1, 5 - f, ["w..", ".w.", "...", "ww.", "...", ".w.", "w.."])
+    IF f >= 2 ANDALSO f <= 4 THEN SPR.ART(GEAR, 17, 1, [".wwwwwwwww.", "wwwwwwwwwww", "wwkwwkwwkww", "wwwwwwwwwww", ".wwwwwwwww.", "..ww......."], "ash", TRUE)
+ENDSUB
+
+FUNC Alive(clip$, f) AS ARRAY
+    SWITCH clip$
+        CASE "idle"
+            Sitting(0, [0, 0, 1, 1, 0, 0][f], 0, IIF(f = 4, "shut", "open"), [0, 1, 0, -1, 0, 0][f])
+        CASE "move"
+            Flight(f)
+        CASE "special"
+            Sitting([0, 2, 3, 1, 0, 0][f], 0, [0, 1, 2, 2, 1, 0][f], "open", [0, -1, 1, 0, 1, 0][f])
+            Speech(f)
+    ENDSWITCH
+    RETURN SPR.TAKEN()
+ENDFUNC
+
+' The parrot as stone: blank eye, moss on head and back, a crack. cracks is
+' how far the stone has split, 0 to 2.
+FUNC Statue(cracks) AS ARRAY
+    Sitting(0, 0, 0, "blank", 0)
+    DIM drawn AS ARRAY = SPR.TAKEN()
+    DIM stone AS ARRAY = GEN_SPRITES_ISLE_STONE.STONED(drawn, 32, 5)
+    DIM solid AS ARRAY = GEN_SPRITES_ISLE_STONE.SOLID(drawn)
+    ' a carved eye
+    SPR.DOT(GEAR, 11, 9, "stone", 1, 2, 1)
+    SPR.FLAT(GEAR, SPR.ANYOF([SPR.OV(13.6, 5.6, 3.2, 1.6), SPR.OV(19.6, 13.8, 3, 2.2), SPR.BX(22, 23, 24, 23)]) * solid, "kelp", 3)
+    SPR.FLAT(GEAR, SPR.ANYOF([SPR.BX(13, 5, 14, 5), SPR.BX(19, 13, 20, 13)]) * solid, "kelp", 4)
+    SPR.FLAT(GEAR, SPR.ANYOF([Hair(15, 14, 16, 17), Hair(16, 17, 14, 20)]) * solid, "stone", 0)
+    IF cracks >= 1 THEN SPR.FLAT(GEAR, SPR.ANYOF([Hair(14, 20, 16, 23), Hair(12, 6, 14, 9), Hair(18, 15, 20, 18)]) * solid, "stone", 0)
+    IF cracks >= 2 THEN SPR.FLAT(GEAR, SPR.ANYOF([Hair(14, 9, 13, 12), Hair(20, 18, 19, 21), Hair(16, 17, 19, 16), Hair(22, 22, 24, 25)]) * solid, "stone", 0)
+    RETURN GEN_SPRITES_ISLE_STONE.OVERLAID(stone, SPR.TAKEN())
+ENDFUNC
+
+' The waking: the stone splits, trembles, and falls off from the head down.
+FUNC Waking(f) AS ARRAY
+    IF f <= 1 THEN RETURN Statue(f)
+    IF f = 2 THEN RETURN GEN_SPRITES_ISLE_STONE.SHOVED(Statue(2), -1, 0)
+    Sitting(0, [0, 0, 0, 0, 1, 0][f], IIF(f = 4, 1, 0), "open", 0)
+    DIM bird AS ARRAY = SPR.TAKEN()
+    IF f = 5 THEN RETURN bird
+    ' crumbs of stone on their way down
+    DIM q AS ARRAY
+    FOR EACH q IN [[7, 14], [24, 12], [10, 21], [26, 19], [21, 7]]
+        DIM fall AS DOUBLE = (f - 3) * 6
+        IF q[1] + fall < GROUND THEN SPR.DOT(GEAR, q[0], q[1] + fall, "stone", 3, 2, 1)
+        IF q[1] + fall < GROUND - 1 THEN SPR.DOT(GEAR, q[0], q[1] + fall + 1, "stone", 1, 1, 1)
+    NEXT q
+    DIM crumbs AS ARRAY = SPR.TAKEN()
+    DIM shell AS ARRAY = SPR.BX(0, IIF(f = 3, 15, 23), 31, 31) * (1 - SPRITE_KIT.DITHER(0) * SPR.BX(0, 0, 31, IIF(f = 3, 17, 24)))
+    RETURN GEN_SPRITES_ISLE_STONE.OVERLAID(GEN_SPRITES_ISLE_STONE.MIXED(Statue(2), bird, shell), crumbs)
+ENDFUNC
+
+FUNC Frames(id$) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM f AS INTEGER
+    DIM clip$ AS STRING
+    FOR EACH clip$ IN ["idle", "move", "special"]
+        FOR f = 0 TO 5
+            IF id$ = "parrot" THEN
+                PUSH(out, Alive(clip$, f))
+            ELSEIF clip$ = "special" THEN
+                PUSH(out, Waking(f))
+            ELSE
+                PUSH(out, Statue(0))
+            ENDIF
+        NEXT f
+    NEXT clip$
+    RETURN out
+ENDFUNC
+
+SPR.OPEN(32, 32)
+SPR.FRESH()
+DIM id$ AS STRING
+DIM shown AS ARRAY = []
+DIM one AS ARRAY
+FOR EACH id$ IN IIF(SPR.WORD$(2, "all") = "all", all_ids, SPLIT(SPR.WORD$(2, "all"), ","))
+    IF SPR.WORD$(1, "") = "make" THEN
+        SPR.FRESH()
+        DIM stony AS BOOLEAN = id$ = "parrot_stone"
+        SPR.SAVE(SPR.WORD$(3, OUT_FOLDER) + "/animal_" + id$ + ".png", 32, ["body", "clothes", "face", "tool"], Frames(id$), [SPR.CLIP("idle", 6, IIF(stony, 1, 3), TRUE), SPR.CLIP("move", 6, IIF(stony, 1, 10), TRUE), SPR.CLIP("special", 6, 6, NOT stony)])
+    ELSE
+        FOR EACH one IN Frames(id$)
+            PUSH(shown, one)
+        NEXT one
+    ENDIF
+NEXT id$
+IF SPR.WORD$(1, "") <> "make" THEN SPR.LOOK(SPR.WORD$(5, OUT_FOLDER + "/look_parrot.png"), shown, 32, 32, VAL(SPR.WORD$(3, "6")), VAL(SPR.WORD$(4, "6")), "grass", 2)

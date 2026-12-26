@@ -1,0 +1,97 @@
+' Puts the finished sample figures of Dragon Tooth Isle together as pictures.
+'   jdBasic tools/bunnies/gen_sprites_isle_show.jdb boss [folder] [zoom]
+'       the Stone Captain put together from his parts, every picture of every
+'       clip, with a heroine beside the first for her size
+'   jdBasic tools/bunnies/gen_sprites_isle_show.jdb map [folder] [zoom]
+'       statue, cook and parrot, stone and alive, beside a heroine
+' Run from the root of the worktree. The places of the parts are read from
+' isle_battle.json in the folder; the pictures go to the same folder.
+OPTION "EXPLICIT"
+IMPORT SPRITE_STAGE
+IMPORT SPR
+
+CONST GAME = "wasm/programs/bunnies"
+DIM folder$ AS STRING = SPR.WORD$(2, "tmp/bunnies/isle_figures")
+DIM zoom AS INTEGER = VAL(SPR.WORD$(3, "3"))
+
+' The captain with the middle of his feet at x, y.
+SUB Captain(clip$, f, x, y)
+    DIM part AS ARRAY
+    SPRITE_STAGE.OVAL(x, y, 60, 5, "night", 1)
+    FOR EACH part IN JSON.PARSE(TXTREADER$(folder$ + "/isle_battle.json")){"bosses"}{"captain"}{"parts"}
+        SPRITE_STAGE.PUT(folder$, "foe_captain_" + part[0], clip$, f, x + part[1], y + part[2])
+    NEXT part
+ENDSUB
+
+SUB Boss()
+    DIM clips AS ARRAY = [["idle", 4], ["attack", 5], ["special", 6], ["hurt", 2], ["down", 4]]
+    DIM row AS INTEGER
+    DIM f AS INTEGER
+    SPRITE_STAGE.OPEN(6 * 150 + 20, 5 * 140, "night", 2)
+    FOR row = 0 TO 4
+        SPRITE_STAGE.FILL(0, row * 140 + 112, 6 * 150 + 20, 28, "stone", 1)
+        FOR f = 0 TO clips[row][1] - 1
+            Captain(clips[row][0], f, 85 + f * 150, row * 140 + 126)
+        NEXT f
+    NEXT row
+    ' a heroine at her place in the row, feet on the same line
+    SPRITE_STAGE.PUT(GAME, "hero_vally_battle", "ready", 0, 4 * 150 + 60, 126 - 59)
+    SPRITE_STAGE.SAVE(folder$ + "/contact_boss.png", zoom)
+ENDSUB
+
+' A figure of side pixels whose feet stand on row foot of its frame, with the
+' middle of its feet at x, y.
+SUB Stand(from$, name$, clip$, f, side, foot, x, y)
+    SPRITE_STAGE.OVAL(x, y, side / 4, 2, "night", 3)
+    SPRITE_STAGE.PUT(from$, name$, clip$, f, x - side / 2, y - foot)
+ENDSUB
+
+SUB MapFigures()
+    DIM f AS INTEGER
+    SPRITE_STAGE.OPEN(620, 400, "grass", 2)
+    ' the floor of the temple on the right
+    SPRITE_STAGE.FILL(330, 0, 290, 400, "drift", 3)
+    ' row 1: everybody at rest
+    Stand(GAME, "hero_vally_walk", "idle_down", 0, 48, 43, 30, 70)
+    Stand(folder$, "npc_cook_stone", "idle_down", 0, 48, 43, 80, 70)
+    Stand(folder$, "npc_cook_stone", "idle_left", 0, 48, 43, 125, 70)
+    Stand(folder$, "npc_cook_stone", "idle_up", 0, 48, 43, 170, 70)
+    Stand(folder$, "npc_cook", "idle_down", 0, 48, 43, 220, 70)
+    Stand(folder$, "animal_parrot_stone", "idle", 0, 32, 27, 265, 70)
+    Stand(folder$, "animal_parrot", "idle", 0, 32, 27, 300, 70)
+    Stand(GAME, "hero_vally_walk", "idle_down", 0, 48, 43, 370, 70)
+    Stand(folder$, "prop_stonecaptain", "idle", 0, 64, 59, 420, 70)
+    Stand(folder$, "npc_cook", "idle_down", 0, 48, 43, 480, 70)
+    ' row 2: the cook wakes, then tastes
+    FOR f = 0 TO 4
+        Stand(folder$, "npc_cook_stone", "work", f, 48, 43, 30 + f * 50, 135)
+        Stand(folder$, "npc_cook", "work", f, 48, 43, 30 + f * 50, 195)
+    NEXT f
+    ' the statue cracks
+    FOR f = 0 TO 3
+        Stand(folder$, "prop_stonecaptain", "crack", f, 64, 59, 370 + f * 66, 150)
+    NEXT f
+    ' rows 3 to 5: the cook walks and talks
+    FOR f = 0 TO 3
+        Stand(folder$, "npc_cook", "walk_down", f, 48, 43, 30 + f * 50, 255)
+        Stand(folder$, "npc_cook", "walk_left", f, 48, 43, 30 + f * 50, 315)
+        Stand(folder$, "npc_cook", "walk_up", f, 48, 43, 250 + f * 50, 262)
+        Stand(folder$, "npc_cook", "talk", f, 48, 43, 250 + f * 50, 315)
+    NEXT f
+    ' the parrot: at rest, in the air, as it speaks, as it wakes
+    FOR f = 0 TO 5
+        Stand(folder$, "animal_parrot", "idle", f, 32, 27, 20 + f * 36, 350)
+        Stand(folder$, "animal_parrot", "move", f, 32, 27, 20 + f * 36, 390)
+        Stand(folder$, "animal_parrot", "special", f, 32, 27, 260 + f * 36, 350)
+        Stand(folder$, "animal_parrot_stone", "special", f, 32, 27, 260 + f * 36, 390)
+    NEXT f
+    SPRITE_STAGE.SAVE(folder$ + "/contact_map.png", zoom)
+ENDSUB
+
+IF SPR.WORD$(1, "") = "boss" THEN
+    Boss()
+ELSEIF SPR.WORD$(1, "") = "map" THEN
+    MapFigures()
+ELSE
+    PRINT "boss [folder] [zoom]  or  map [folder] [zoom]"
+ENDIF

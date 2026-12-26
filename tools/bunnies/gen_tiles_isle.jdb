@@ -1,0 +1,41 @@
+' Draws set_isle: Dragon Tooth Isle, as far as its sample screen needs it,
+' and set_isle_still.png, the same sheet while nothing on the island moves.
+'   jdBasic tools/bunnies/gen_tiles_isle.jdb [folder]     (from the root of the worktree)
+' The folder is tmp/bunnies/isle_tiles when none is named; it needs a folder
+' "work" inside it. The pictures are in the modules tkisle*.jdb beside this file.
+' The still sheet has every tile where set_isle has it: the lagoon is flat and
+' the waterfall a sheet of glass in it, all phases of a moving tile are alike,
+' and its palette is TKISLE.WASHED(): the same colour numbers, paler and greyer.
+OPTION "EXPLICIT"
+IMPORT TK, TKPNG, TKISLE, TKISLETHINGS, TKISLETEMPLE
+
+DIM cli AS ARRAY = OS.ARGS()
+DIM folder$ AS STRING = "tmp/bunnies/isle_tiles"
+IF LEN(cli) > 1 THEN folder$ = cli[1]
+
+SUB Draw()
+    TK.NEWSHEET()
+    TKISLE.GROUNDS
+    DIM from_tile AS INTEGER = TK.NEXTTILE()
+    TKISLE.TERRAINS
+    TK.GROUP("Terrain pieces", from_tile)
+    TKISLE.CLIFFS
+    TKISLETHINGS.THINGS
+    TKISLETEMPLE.PLACES
+    TK.PLACESTAMPS("Cliff, plants, stone and temple")
+    TKISLETEMPLE.CHANGES
+ENDSUB
+
+TKISLE.HOLD(TRUE)
+Draw
+TK.WRITESHEET(folder$ + "/work", "set_isle_held", FALSE)
+TKISLE.HOLD(FALSE)
+Draw
+TK.WRITESHEET(folder$, "set_isle", FALSE)
+
+DIM held AS MAP = TKPNG.READ(folder$ + "/work/set_isle_held.png")
+DIM alive AS MAP = TKPNG.READ(folder$ + "/set_isle.png")
+IF held{"wide"} <> alive{"wide"} ORELSE held{"high"} <> alive{"high"} THEN THROW "the still sheet is not as large as the sheet"
+
+TK.WRITEPNG(folder$ + "/set_isle_still.png", held{"rows"}, TKISLE.WASHED())
+PRINT "set_isle_still.png: "; held{"wide"}; " x "; held{"high"}

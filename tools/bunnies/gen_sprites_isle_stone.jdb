@@ -1,0 +1,76 @@
+' Stone for the figures of Dragon Tooth Isle: a drawn frame is turned to stone
+' tone by tone, and frames are laid over each other.
+'   IMPORT GEN_SPRITES_ISLE_STONE
+'   DIM alive = SPR.TAKEN()
+'   DIM statue = GEN_SPRITES_ISLE_STONE.STONED(alive, 48, 3)
+' A frame is its four layers of palette numbers, as SPR.TAKEN() gives them.
+OPTION "EXPLICIT"
+IMPORT COLORS
+IMPORT SPRITE_KIT
+EXPORT MODULE GEN_SPRITES_ISLE_STONE
+
+' 1 where a frame shows a pixel.
+EXPORT FUNC SOLID(four AS ARRAY) AS ARRAY
+    RETURN (SPRITE_KIT.SEEN(four) > 0) * 1
+ENDFUNC
+
+' Scattered single pixels of a square canvas, the same every time for a salt.
+EXPORT FUNC SPECKS(side, salt) AS ARRAY
+    DIM at AS ARRAY = IOTA(side * side, 0)
+    DIM x AS ARRAY = at MOD side
+    DIM y AS ARRAY = INT(at / side)
+    RETURN ((x * 7 + y * 13 + INT(x * y / 3) + salt) MOD 19 = 0) * 1
+ENDFUNC
+
+' The frame in the tones of ramp$: the tones of every ramp move together
+' towards the middle, dark ramps come out a tone darker and pale ones a tone
+' lighter, and outlines stay the darkest tone. Pores are scattered over it.
+EXPORT FUNC STONED(four AS ARRAY, side, salt, ramp$ = "stone") AS ARRAY
+    DIM first AS INTEGER = SPRITE_KIT.INK(ramp$, 0)
+    DIM pal AS ARRAY = SPRITE_KIT.PALETTE()
+    DIM table AS ARRAY = ZEROS(LEN(pal))
+    DIM c AS INTEGER
+    DIM k AS INTEGER
+    FOR c = 1 TO LEN(pal) - 1
+        DIM tone AS INTEGER = (c - 1) MOD 6
+        DIM middle AS ARRAY = pal[c - tone + 3]
+        DIM light AS DOUBLE = middle[0] * 0.3 + middle[1] * 0.59 + middle[2] * 0.11
+        DIM level AS INTEGER = tone
+        IF tone > 0 THEN level = CLAMP([0, 2, 3, 3, 4, 4][tone] + IIF(light < 90, -1, IIF(light > 200, 1, 0)), 1, 5)
+        table[c] = first + level
+    NEXT c
+    DIM out AS ARRAY = []
+    FOR k = 0 TO 3
+        PUSH(out, table[four[k]])
+    NEXT k
+    DIM seen AS ARRAY = SPRITE_KIT.SEEN(out)
+    DIM pores AS ARRAY = SPECKS(side, salt) * (seen >= first + 2) * (seen <= first + 4)
+    out[3] = out[3] * (1 - pores) + pores * (seen - 1)
+    RETURN out
+ENDFUNC
+
+' The frame top laid over the frame below: what top shows covers it.
+EXPORT FUNC OVERLAID(below AS ARRAY, top AS ARRAY) AS ARRAY
+    DIM seen AS ARRAY = SPRITE_KIT.SEEN(top)
+    RETURN [below[0] + 0, below[1] + 0, below[2] + 0, seen + (seen = 0) * below[3]]
+ENDFUNC
+
+' Frame a where the mask is 1 and frame b elsewhere.
+EXPORT FUNC MIXED(a AS ARRAY, b AS ARRAY, m AS ARRAY) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM k AS INTEGER
+    FOR k = 0 TO 3
+        PUSH(out, a[k] * m + b[k] * (1 - m))
+    NEXT k
+    RETURN out
+ENDFUNC
+
+' The frame moved by dx, dy; what leaves the canvas is lost.
+EXPORT FUNC SHOVED(four AS ARRAY, dx, dy) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM k AS INTEGER
+    FOR k = 0 TO 3
+        PUSH(out, SPRITE_KIT.SLID(four[k], dx, dy))
+    NEXT k
+    RETURN out
+ENDFUNC

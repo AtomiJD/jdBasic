@@ -1,0 +1,442 @@
+' Draws the cook of Captain Dragon Tooth's crew twice, 48 x 48, feet on row
+' 43: npc_cook as she is once woken, and npc_cook_stone as she stands at her
+' pot. She is a hamster and tastes everything; one cheek is always full.
+'   jdBasic tools/bunnies/gen_sprites_isle_cook.jdb look <cook|cook_stone> <clip or full> [zoom] [per row] [picture]
+'   jdBasic tools/bunnies/gen_sprites_isle_cook.jdb make <cook|cook_stone|all> [folder]
+' Run from the root of the worktree. Both files have the clips of all persons.
+' In the stone file every clip but work shows the statue from the side the
+' clip looks at, and work is the waking: the stone splits and falls off.
+OPTION "EXPLICIT"
+IMPORT SPRITE_KIT
+IMPORT SPR
+IMPORT GEN_SPRITES_ISLE_STONE
+
+CONST GROUND = 43
+CONST AXIS = 23.5
+CONST TOP = 27
+CONST BODY = 0
+CONST CLOTHES = 1
+CONST FACE = 2
+CONST GEAR = 3
+CONST OUT_FOLDER = "tmp/bunnies/isle_figures"
+
+' The half width of the dress in each row from row TOP on.
+DIM half AS ARRAY = [6.5, 8.5, 9.5, 10.5, 10.5, 10.5, 10.5, 10.5, 10.5, 10.5, 10.5, 9.5]
+DIM p AS MAP = {}               ' the pose
+
+FUNC Rest() AS MAP
+    RETURN {"bob": 0, "head": 0, "ha": NONE, "hb": NONE, "fa": [0, 0, 0], "fb": [0, 0, 0], "eyes": "open", "mouth": "shut", "sway": 0, "side_a": 0, "side_b": 0, "bulge": 0, "bowl": NONE, "full": TRUE, "glad": FALSE}
+ENDFUNC
+
+' A thin line, one pixel wide.
+FUNC Hair(x0, y0, x1, y1) AS ARRAY
+    DIM n AS INTEGER = MAX([CEIL(ABS(x1 - x0)), CEIL(ABS(y1 - y0)), 1])
+    DIM dots AS ARRAY = []
+    DIM k AS INTEGER
+    FOR k = 0 TO n
+        DIM x AS INTEGER = ROUND(x0 + (x1 - x0) * k / n)
+        DIM y AS INTEGER = ROUND(y0 + (y1 - y0) * k / n)
+        PUSH(dots, SPR.BX(x, y, x, y))
+    NEXT k
+    RETURN SPR.ANYOF(dots)
+ENDFUNC
+
+' What of a mask lies on the picture with room at its edges.
+FUNC Kept(m) AS ARRAY
+    RETURN m * SPR.BX(1, 1, 46, GROUND)
+ENDFUNC
+
+' ---- the head ----
+
+SUB Eye(x, y)
+    IF p{"eyes"} = "open" THEN
+        SPR.ART(FACE, x - 1, y - 1, ["wkk", "kkk", "kkk"])
+    ELSE
+        SPR.ART(FACE, x - 1, y + 1, ["k.k", ".k."])
+    ENDIF
+ENDSUB
+
+' The kerchief on the pixels of m: red with white dots.
+SUB Kerchief(m AS ARRAY)
+    SPR.ADD(CLOTHES, m, "red", 3, 2)
+    SPR.OVER(CLOTHES, GEN_SPRITES_ISLE_STONE.SPECKS(48, 4), "snow", 5)
+ENDSUB
+
+SUB HeadFront()
+    DIM y AS DOUBLE = 19 + p{"head"}
+    DIM more AS DOUBLE = p{"bulge"}
+    DIM j AS INTEGER
+    FOR j = -1 TO 1 STEP 2
+        SPR.ADD(BODY, SPR.OV(AXIS + j * 8.4, y - 8.2, 3.3, 3.3), "sand", 3, 1)
+        SPR.OVER(BODY, SPR.OV(AXIS + j * 8.4, y - 7.8, 1.7, 1.8), "pink", 3)
+    NEXT j
+    ' the cheek on the right of the picture is the full one
+    SPR.ADD(BODY, SPR.ANYOF([SPR.OV(AXIS, y, 10.2, 8.8), SPR.OV(AXIS - 7, y + 3.4, 5.2, 4.8), SPR.OV(AXIS + 7.4 + more * 0.5, y + 3.4, 5.6 + more * 0.7, 5 + more * 0.4)]), "sand", 3, 2)
+    SPR.FLAT(FACE, SPR.OV(AXIS, y + 4, 5, 3.5), "cream", 4)
+    FOR j = -1 TO 1 STEP 2
+        Eye(AXIS + j * 5.6, y - 0.6)
+        SPR.FLAT(FACE, SPR.OV(AXIS + j * 8.6, y + 3.6, 1.6, 1), "pink", 4)
+    NEXT j
+    SPR.ART(FACE, AXIS - 1.5, y + 2, ["5444", ".33."], "pink")
+    IF p{"mouth"} = "open" THEN
+        SPR.ART(FACE, AXIS - 1.5, y + 5, ["0NN0", ".rr."], "wood")
+    ELSEIF p{"glad"} THEN
+        SPR.ART(FACE, AXIS - 2.5, y + 4, ["1....1", ".1ww1.", "..11.."], "wood")
+    ELSE
+        SPR.ART(FACE, AXIS - 1.5, y + 4, [".ww.", "1..1", ".11."], "wood")
+    ENDIF
+    Kerchief(SPR.OV(AXIS, y - 4.4, 10.8, 5.8) * SPR.BX(0, 0, 47, y - 3.4))
+    ' its knot, and the two ends
+    SPR.ADD(CLOTHES, SPR.LI([[AXIS + 9.6, y - 4, 1.2], [AXIS + 13, y - 2.6 + p{"sway"} * 0.5, 1]]), "red", 2, 1)
+    SPR.ADD(CLOTHES, SPR.OV(AXIS + 9.8, y - 4.6, 2.2, 1.9), "red", 3, 1)
+ENDSUB
+
+SUB HeadBack()
+    DIM y AS DOUBLE = 19 + p{"head"}
+    DIM j AS INTEGER
+    FOR j = -1 TO 1 STEP 2
+        SPR.ADD(BODY, SPR.OV(AXIS + j * 8.4, y - 8.2, 3.3, 3.3), "sand", 2, 1)
+    NEXT j
+    SPR.ADD(BODY, SPR.ANYOF([SPR.OV(AXIS, y, 10.2, 8.8), SPR.OV(AXIS - 7.4, y + 3.4, 5.6, 5), SPR.OV(AXIS + 7, y + 3.4, 5.2, 4.8)]), "sand", 2, 2)
+    Kerchief(SPR.OV(AXIS, y - 3, 10.8, 7.4) * SPR.BX(0, 0, 47, y + 1.4))
+    ' the knot, tied behind
+    SPR.ADD(CLOTHES, SPR.LI([[AXIS - 1, y + 1.6, 1.3], [AXIS - 4 - p{"sway"} * 0.5, y + 6, 1]]), "red", 2, 1)
+    SPR.ADD(CLOTHES, SPR.LI([[AXIS + 1, y + 1.6, 1.3], [AXIS + 3.6 - p{"sway"} * 0.5, y + 6.6, 1]]), "red", 2, 1)
+    SPR.ADD(CLOTHES, SPR.OV(AXIS, y + 1.4, 2.4, 2), "red", 3, 1)
+ENDSUB
+
+' Seen from her left; the full cheek is the one that is seen.
+SUB HeadSide()
+    DIM y AS DOUBLE = 19 + p{"head"}
+    DIM more AS DOUBLE = p{"bulge"}
+    SPR.ADD(BODY, SPR.OV(19.6, y - 8.2, 3.3, 3.3), "sand", 3, 1)
+    SPR.OVER(BODY, SPR.OV(20, y - 7.8, 1.7, 1.8), "pink", 3)
+    SPR.ADD(BODY, SPR.ANYOF([SPR.OV(21.5, y, 9.4, 8.6), SPR.LI([[26, y + 2, 5], [32.4, y + 3.4, 2.7]]), SPR.OV(25 + more * 0.4, y + 4.4, 5.2 + more * 0.6, 4.6 + more * 0.4)]), "sand", 3, 2)
+    SPR.OVER(BODY, SPR.LI([[29.6, y + 3.8, 2.4], [33, y + 4, 1.7]]), "cream", 4)
+    SPR.ADD(FACE, SPR.OV(34.2, y + 3, 1.6, 1.4), "pink", 3, 0)
+    Eye(28.4, y - 0.4)
+    SPR.FLAT(FACE, SPR.OV(24.6, y + 4, 1.6, 1), "pink", 4)
+    IF p{"mouth"} = "open" THEN
+        SPR.ART(FACE, 30, y + 6, ["NN0", "rr."], "wood")
+    ELSE
+        SPR.FLAT(FACE, Hair(30, y + 6.4, 33, y + 6), "wood", 1)
+    ENDIF
+    Kerchief(SPR.OV(20.6, y - 4.4, 10, 5.8) * SPR.BX(0, 0, 47, y - 3.4))
+    SPR.ADD(CLOTHES, SPR.LI([[11.6, y - 3, 1.2], [9, y + 1.6 + p{"sway"} * 0.5, 1]]), "red", 2, 1)
+    SPR.ADD(CLOTHES, SPR.OV(11.4, y - 4, 2.2, 1.9), "red", 3, 1)
+ENDSUB
+
+' ---- the rig ----
+
+FUNC HipAt() AS DOUBLE
+    RETURN MIN([TOP + LEN(half) - 2 + p{"bob"}, 40])
+ENDFUNC
+
+' A wooden clog.
+SUB Foot(x, y, toe, side AS BOOLEAN, shade)
+    SPR.ADD(CLOTHES, IIF(side, SPR.LI([[x - 1, y - toe / 2, 2.4], [x + 2.7, y + toe / 2, 2.4]]), SPR.OV(x, y, 4.1, 2.9)), "wood", 3 - shade, 2)
+    SPR.OVER(CLOTHES, SPR.BX(0, y + 1.6, 47, 47), "wood", 1)
+ENDSUB
+
+SUB FrontLeg(j, at_foot)
+    DIM shade AS INTEGER = IIF(at_foot[1] > 1, 1, 0)
+    DIM x AS DOUBLE = AXIS + j * ROUND(5 + at_foot[0])
+    DIM y AS DOUBLE = GROUND - 2 - at_foot[1]
+    SPR.ADD(BODY, SPR.LI([[AXIS + j * 4.5, HipAt(), 2.7], [x, y - 1, 2.7]]), "sand", 2 - shade, 0)
+    Foot(x, y, 0, FALSE, shade)
+ENDSUB
+
+SUB SideLeg(at_foot, far AS BOOLEAN)
+    DIM shade AS INTEGER = IIF(far, 1, 0)
+    DIM x AS DOUBLE = 21.5 + at_foot[0] + shade
+    DIM y AS DOUBLE = GROUND - 1.9 - at_foot[1]
+    SPR.ADD(BODY, SPR.LI([[22 + shade, HipAt(), 2.9], [x, y - 1, 2.7]]), "sand", 2 - shade, 2)
+    Foot(x, y, at_foot[2], TRUE, shade)
+ENDSUB
+
+SUB Paw(x, y, shade = 0)
+    SPR.ADD(BODY, SPR.OV(x, y, 2.5, 2.4), "sand", 4 - shade, 1)
+ENDSUB
+
+SUB Arm(j, hand)
+    DIM t AS DOUBLE = TOP + p{"bob"}
+    DIM sx AS DOUBLE = AXIS + j * (half[2] - 1.6)
+    DIM ex AS DOUBLE = (sx + hand[0]) / 2 + j * 2.4
+    DIM ey AS DOUBLE = (t + 3 + hand[1]) / 2 + 0.6
+    SPR.ADD(CLOTHES, SPR.LI([[sx, t + 3, 2.5], [ex, ey, 2.5], [hand[0], hand[1] - 1, 2.3]]), "sea", 2, 2)
+    ' the sleeve is rolled up
+    SPR.OVER(CLOTHES, SPR.OV(hand[0], hand[1] - 2.8, 3.4, 1.2), "sea", 4)
+    Paw(hand[0], hand[1])
+ENDSUB
+
+FUNC HandOf(j) AS ARRAY
+    DIM given = p{IIF(j < 0, "ha", "hb")}
+    RETURN given ?? [ROUND(AXIS + j * 11.9 - 0.5) + 0.5, 36 + p{"bob"}]
+ENDFUNC
+
+' The dress and the apron over it, with the stains of the week; cx is the
+' middle of the trunk, v$ the side it is seen from.
+SUB Dress(v$, cx)
+    DIM t AS DOUBLE = TOP + p{"bob"}
+    DIM n AS DOUBLE = IIF(v$ = "side", 0.78, 1)
+    SPR.ADD(CLOTHES, SPR.SP(cx, t, ROUND(half * n - 0.5) + 0.5), "sea", 2, 2)
+    SPR.OVER(CLOTHES, SPR.BX(0, t + 10.6, 47, 47), "sea", 1)
+    IF v$ = "back" THEN
+        ' the strings of the apron, tied in a bow
+        SPR.OVER(CLOTHES, SPR.BX(0, t + 5.6, 47, t + 6.4), "snow", 4)
+        SPR.OVER(CLOTHES, SPR.ANYOF([SPR.OV(cx - 2.4, t + 6, 2, 1.7), SPR.OV(cx + 2.4, t + 6, 2, 1.7), Hair(cx - 1, t + 7, cx - 2, t + 10), Hair(cx + 1, t + 7, cx + 2, t + 10)]), "snow", 5)
+        EXITSUB
+    ENDIF
+    IF v$ = "side" THEN
+        SPR.OVER(CLOTHES, SPR.BX(cx + 2.5, t + 2.6, 47, 47), "snow", 4)
+        SPR.OVER(CLOTHES, SPR.BX(0, t + 5.6, cx + 2.4, t + 6.4), "snow", 4)
+        SPR.OVER(CLOTHES, SPR.BX(cx + 4, t + 7, cx + 5, t + 8), "pumpkin", 3)
+        EXITSUB
+    ENDIF
+    SPR.OVER(CLOTHES, SPR.ANYOF([SPR.BX(cx - 6.5, t + 3.6, cx + 6.5, 47), SPR.BX(cx - 3.5, t + 0.6, cx + 3.5, t + 4)]), "snow", 4)
+    SPR.OVER(CLOTHES, SPR.BX(cx + 5.6, t + 3.6, cx + 6.5, 47), "snow", 3)
+    SPR.OVER(CLOTHES, SPR.BX(cx - 4.5, t + 7.6, cx - 0.5, t + 7.6), "snow", 2)
+    SPR.OVER(CLOTHES, SPR.BX(cx + 2, t + 5, cx + 3.4, t + 6), "pumpkin", 3)
+    SPR.OVER(CLOTHES, SPR.BX(cx - 4, t + 9.6, cx - 3, t + 10), "kelp", 3)
+    SPR.OVER(CLOTHES, SPR.BX(cx + 1, t + 9, cx + 1.4, t + 9.4), "red", 2)
+ENDSUB
+
+' The ladle from the hand that holds it to its bowl; full shows the soup.
+SUB Ladle(hand, bowl)
+    SPR.FLAT(GEAR, Hair(hand[0], hand[1] - 1, bowl[0], bowl[1]), "stone", 3)
+    SPR.ADD(GEAR, Kept(SPR.OV(bowl[0], bowl[1], 2.9, 2.5)), "stone", 4, 1)
+    IF p{"full"} THEN SPR.OVER(GEAR, SPR.OV(bowl[0], bowl[1] - 0.2, 1.7, 1.2), "pumpkin", 3)
+ENDSUB
+
+SUB DrawFront(back AS BOOLEAN)
+    DIM a_hand AS ARRAY = HandOf(-1)
+    DIM b_hand AS ARRAY = HandOf(1)
+    IF p{"fa"}[1] >= p{"fb"}[1] THEN
+        FrontLeg(-1, p{"fa"})
+        FrontLeg(1, p{"fb"})
+    ELSE
+        FrontLeg(1, p{"fb"})
+        FrontLeg(-1, p{"fa"})
+    ENDIF
+    Arm(-1, a_hand)
+    Arm(1, b_hand)
+    Dress(IIF(back, "back", "front"), AXIS)
+    IF back THEN
+        HeadBack()
+        EXITSUB
+    ENDIF
+    HeadFront()
+    Ladle(b_hand, p{"bowl"} ?? [b_hand[0] + 1, b_hand[1] - 11])
+ENDSUB
+
+FUNC SideArm(hand, far AS BOOLEAN) AS ARRAY
+    DIM shade AS INTEGER = IIF(far, 1, 0)
+    DIM t AS DOUBLE = TOP + p{"bob"}
+    DIM hx AS DOUBLE = ROUND(22.5 + hand + shade * 2)
+    DIM hy AS DOUBLE = ROUND(MIN([t + 9, 36.4]) - ABS(hand) / 4)
+    IF NOT far THEN
+        hx = 31 + hand * 0.25
+        hy = MIN([t + 8, 36])
+    ENDIF
+    SPR.ADD(CLOTHES, SPR.LI([[21.5 + shade * 3, t + 3, 2.5], [21 + (hx - 22) / 3 + shade * 3, t + 6, 2.5], [hx, hy - 1, 2.3]]), "sea", 2 - shade, 2)
+    Paw(hx, hy, shade)
+    RETURN [hx, hy]
+ENDFUNC
+
+SUB DrawSide(to_right AS BOOLEAN)
+    DIM a AS ARRAY
+    SPRITE_KIT.MIRROR(NOT to_right)
+    a = SideArm(p{"side_b"}, TRUE)
+    SideLeg(p{"fb"}, TRUE)
+    SideLeg(p{"fa"}, FALSE)
+    Dress("side", 22.5)
+    HeadSide()
+    a = SideArm(p{"side_a"}, FALSE)
+    Ladle(a, p{"bowl"} ?? [a[0] + 2, a[1] - 11])
+    SPRITE_KIT.MIRROR(FALSE)
+ENDSUB
+
+' ---- poses ----
+
+' Frame f, 0 to 3, of a walk: a foot forward, both below the body, the other.
+FUNC Stride(f, way$) AS MAP
+    DIM q AS MAP = Rest()
+    DIM g AS INTEGER = (f + 2) MOD 4
+    q{"bob"} = [0, -1, 0, -1][f]
+    q{"head"} = [1, -1, 1, -1][f]
+    q{"sway"} = [1, -1, 1, -1][f]
+    IF way$ = "down" ORELSE way$ = "up" THEN
+        q{"fa"} = [0, [0, 0, 1, 3][f], 0]
+        q{"fb"} = [0, [0, 0, 1, 3][g], 0]
+        q{"lift"} = [[-2, -1, 1, 0][f], [-2, -1, 1, 0][g]]
+    ELSE
+        q{"fa"} = [[5.4, -1, -5.4, 0][f], [0.4, 0, 1.4, 3.4][f], [-1.6, 0, 3, 1][f]]
+        q{"fb"} = [[5.4, -1, -5.4, 0][g], [0.4, 0, 1.4, 3.4][g], [-1.6, 0, 3, 1][g]]
+        q{"side_a"} = [-4, 0, 4, 1][f]
+        q{"side_b"} = [-4, 0, 4, 1][g]
+    ENDIF
+    RETURN q
+ENDFUNC
+
+' She tastes: the ladle comes up, she shuts her eyes, the cheek fills, and it
+' is good.
+SUB Taste(f)
+    p{"hb"} = [[35.5, 36], [33.5, 32], [31.5, 29], [31.5, 29], [34.5, 33]][f]
+    p{"bowl"} = [[36.5, 25], [32, 23.6], [26.5, 25], [26.5, 25], [36, 23]][f]
+    p{"bulge"} = [0, 0, 1, 2, 1][f]
+    p{"full"} = f <= 2
+    IF f >= 3 THEN p{"eyes"} = "shut"
+    p{"glad"} = f = 4
+    p{"head"} = [0, 0, 1, 0, -1][f]
+ENDSUB
+
+' One picture of the cook alive.
+FUNC Alive(clip$, f) AS ARRAY
+    DIM way$ AS STRING = "down"
+    IF INSTR(clip$, "_") >= 0 THEN way$ = SPLIT(clip$, "_")[1]
+    p = Rest()
+    IF LEFT$(clip$, 4) = "walk" THEN
+        p = Stride(f, way$)
+        IF way$ = "down" ORELSE way$ = "up" THEN
+            DIM moved AS ARRAY = p{"lift"}
+            p{"ha"} = HandOf(-1) + [0, moved[0]]
+            p{"hb"} = HandOf(1) + [0, moved[1]]
+        ENDIF
+    ENDIF
+    IF clip$ = "idle_left" ORELSE clip$ = "idle_right" THEN
+        p{"fa"} = [-1, 0, 0]
+        p{"fb"} = [2.6, 0, 0]
+    ENDIF
+    IF clip$ = "idle_down" THEN
+        p{"head"} = [0, 1, 0, 0][f]
+        p{"sway"} = [0, 1, 0, -1][f]
+        p{"bulge"} = [0, 1, 0, 1][f]
+        IF f = 3 THEN p{"eyes"} = "shut"
+    ENDIF
+    IF clip$ = "talk" THEN
+        p{"mouth"} = ["open", "shut", "open", "shut"][f]
+        p{"head"} = [0, 1, 0, 0][f]
+        p{"hb"} = HandOf(1) + [0, [-2, -5, -3, -1][f]]
+    ENDIF
+    IF clip$ = "work" THEN Taste(f)
+    IF way$ = "down" ORELSE way$ = "up" THEN
+        DrawFront(way$ = "up")
+    ELSE
+        DrawSide(way$ = "right")
+    ENDIF
+    IF clip$ = "work" ANDALSO f = 4 THEN SPR.ART(GEAR, 9, 9, ["..y..", ".yyy.", "yywyy", ".yyy.", "..y.."])
+    RETURN SPR.TAKEN()
+ENDFUNC
+
+' ---- the statue ----
+
+' The cook as stone, seen from way$: she holds the ladle at her lips, as she
+' stood when nothing moved any more. cracks is how far the stone has split.
+FUNC Statue(way$, cracks) AS ARRAY
+    p = Rest()
+    p{"eyes"} = "shut"
+    p{"full"} = FALSE
+    IF way$ = "down" THEN
+        p{"hb"} = [31.5, 29]
+        p{"bowl"} = [26.5, 25]
+        p{"bulge"} = 1
+    ELSEIF way$ <> "up" THEN
+        p{"fa"} = [-1, 0, 0]
+        p{"fb"} = [2.6, 0, 0]
+    ENDIF
+    IF way$ = "down" ORELSE way$ = "up" THEN
+        DrawFront(way$ = "up")
+    ELSE
+        DrawSide(way$ = "right")
+    ENDIF
+    DIM drawn AS ARRAY = SPR.TAKEN()
+    DIM stone AS ARRAY = GEN_SPRITES_ISLE_STONE.STONED(drawn, 48, 7)
+    DIM solid AS ARRAY = GEN_SPRITES_ISLE_STONE.SOLID(drawn)
+    DIM cx AS DOUBLE = IIF(way$ = "left", 26, IIF(way$ = "right", 21, AXIS))
+    ' moss on the kerchief, on one shoulder and at the feet
+    SPR.FLAT(GEAR, SPR.ANYOF([SPR.OV(cx - 3, 10.4, 5.4, 2), SPR.OV(cx + 5, 12.6, 3, 1.6), SPR.OV(cx - 8, 29, 3, 2), SPR.OV(cx - 5, 42.4, 4, 1.4), SPR.OV(cx + 7, 42.8, 2.6, 1)]) * solid, "kelp", 3)
+    SPR.FLAT(GEAR, SPR.ANYOF([SPR.OV(cx - 4, 9.8, 3, 1), SPR.BX(cx - 9, 28, cx - 8, 28), SPR.BX(cx - 6, 42, cx - 4, 42)]) * solid, "kelp", 4)
+    SPR.FLAT(GEAR, SPR.ANYOF([SPR.BX(cx - 1, 11, cx - 1, 11), SPR.BX(cx - 7, 30, cx - 7, 30)]) * solid, "kelp", 2)
+    ' cracks
+    SPR.FLAT(GEAR, SPR.ANYOF([Hair(cx + 5, 30, cx + 3, 33), Hair(cx + 3, 33, cx + 5, 36), Hair(cx - 9, 17, cx - 7, 20)]) * solid, "stone", 0)
+    IF cracks >= 1 THEN SPR.FLAT(GEAR, SPR.ANYOF([Hair(cx + 5, 36, cx + 2, 39), Hair(cx - 7, 20, cx - 8, 23), Hair(cx + 2, 12, cx + 4, 15), Hair(cx - 3, 31, cx - 5, 35)]) * solid, "stone", 0)
+    IF cracks >= 2 THEN SPR.FLAT(GEAR, SPR.ANYOF([Hair(cx + 4, 15, cx + 2, 18), Hair(cx + 3, 33, cx + 8, 32), Hair(cx - 5, 35, cx - 2, 38), Hair(cx - 8, 23, cx - 4, 25), Hair(cx + 6, 20, cx + 9, 23)]) * solid, "stone", 0)
+    RETURN GEN_SPRITES_ISLE_STONE.OVERLAID(stone, SPR.TAKEN())
+ENDFUNC
+
+' The waking: the stone splits, trembles and falls off from the head down,
+' and she finds that the soup is still good.
+FUNC Waking(f) AS ARRAY
+    IF f = 0 THEN RETURN Statue("down", 1)
+    IF f = 1 THEN RETURN GEN_SPRITES_ISLE_STONE.SHOVED(Statue("down", 2), -1, 0)
+    IF f = 4 THEN RETURN Alive("work", 4)
+    DIM woken AS ARRAY = Alive("work", 3)
+    DIM q AS ARRAY
+    FOR EACH q IN [[8, 14], [38, 12], [6, 26], [40, 24], [12, 20], [36, 31], [30, 6]]
+        DIM fall AS DOUBLE = (f - 2) * 9
+        IF q[1] + fall < GROUND - 1 THEN
+            SPR.DOT(GEAR, q[0], q[1] + fall, "stone", 3, 2, 2)
+            SPR.DOT(GEAR, q[0], q[1] + fall + 1, "stone", 1, 2, 1)
+        ENDIF
+    NEXT q
+    DIM crumbs AS ARRAY = SPR.TAKEN()
+    DIM from_row AS INTEGER = IIF(f = 2, 24, 35)
+    DIM shell AS ARRAY = SPR.BX(0, from_row, 47, 47) * (1 - SPRITE_KIT.DITHER(0) * SPR.BX(0, 0, 47, from_row + 2))
+    RETURN GEN_SPRITES_ISLE_STONE.OVERLAID(GEN_SPRITES_ISLE_STONE.MIXED(Statue("down", 2), woken, shell), crumbs)
+ENDFUNC
+
+' One picture of the stone file.
+FUNC Still(clip$, f) AS ARRAY
+    IF clip$ = "work" THEN RETURN Waking(f)
+    DIM way$ AS STRING = "down"
+    IF INSTR(clip$, "_") >= 0 THEN way$ = SPLIT(clip$, "_")[1]
+    RETURN Statue(way$, 0)
+ENDFUNC
+
+' ---- the frames of a file ----
+
+DIM speeds AS MAP = {"idle": 3, "walk": 7, "work": 6, "talk": 6}
+DIM counts AS MAP = {"idle_down": 4, "idle_up": 1, "idle_left": 1, "idle_right": 1, "walk_down": 4, "walk_up": 4, "walk_left": 4, "walk_right": 4, "work": 5, "talk": 4}
+DIM order AS ARRAY = ["idle_down", "walk_down", "walk_up", "walk_left", "walk_right", "work", "talk", "idle_up", "idle_left", "idle_right"]
+
+FUNC Frames(id$, what$) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM clip$ AS STRING
+    DIM f AS INTEGER
+    FOR EACH clip$ IN IIF(what$ = "full", order, [what$])
+        FOR f = 0 TO counts{clip$} - 1
+            PUSH(out, IIF(id$ = "cook", Alive(clip$, f), Still(clip$, f)))
+        NEXT f
+    NEXT clip$
+    RETURN out
+ENDFUNC
+
+SUB Make(id$, folder$)
+    DIM clips AS ARRAY = []
+    DIM clip$ AS STRING
+    SPR.FRESH()
+    DIM pictures AS ARRAY = Frames(id$, "full")
+    FOR EACH clip$ IN order
+        ' the waking plays once, at the pace of a breath
+        IF id$ = "cook_stone" ANDALSO clip$ = "work" THEN
+            PUSH(clips, SPR.CLIP(clip$, counts{clip$}, 4, FALSE))
+        ELSE
+            PUSH(clips, SPR.CLIP(clip$, counts{clip$}, speeds{LEFT$(clip$, 4)}, TRUE))
+        ENDIF
+    NEXT clip$
+    SPR.SAVE(folder$ + "/npc_" + id$ + ".png", 48, ["body", "clothes", "face", "tool"], pictures, clips)
+ENDSUB
+
+SPR.OPEN(48, 48)
+SPR.FRESH()
+DIM id$ AS STRING = SPR.WORD$(2, "cook")
+IF SPR.WORD$(1, "") = "make" THEN
+    DIM each_id$ AS STRING
+    FOR EACH each_id$ IN IIF(id$ = "all", ["cook", "cook_stone"], [id$])
+        Make(each_id$, SPR.WORD$(3, OUT_FOLDER))
+    NEXT each_id$
+ELSEIF SPR.WORD$(1, "") = "look" THEN
+    SPR.LOOK(SPR.WORD$(6, OUT_FOLDER + "/look_" + id$ + ".png"), Frames(id$, SPR.WORD$(3, "full")), 48, 48, VAL(SPR.WORD$(4, "4")), VAL(SPR.WORD$(5, "8")), "grass", 2)
+ELSE
+    PRINT "look <cook|cook_stone> <clip or full> [zoom] [per row] [picture]  or  make <cook|cook_stone|all> [folder]"
+ENDIF

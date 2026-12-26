@@ -1,0 +1,302 @@
+' Pictures of set_isle: the front of the temple of old stone in three steps,
+' with a row of teeth on top, the relief of the captain over a door of stone,
+' and what stands before it: steps, pillars, an idol, a plate in the floor.
+OPTION "EXPLICIT"
+IMPORT TK, TKISLE
+EXPORT MODULE TKISLETEMPLE
+
+DIM ash AS ARRAY = TK.TONES("ash")
+DIM stone AS ARRAY = TK.TONES("stone")
+DIM night AS ARRAY = TK.TONES("night")
+DIM kelp AS ARRAY = TK.TONES("kelp")
+DIM gold AS ARRAY = TK.TONES("gold")
+DIM plaster AS ARRAY = TK.TONES("plaster")
+DIM inks AS MAP = TKISLE.INKS()
+
+' Courses of hewn blocks in a box, each block of its own length and tone.
+SUB Masonry(x0, y0, w, h, course, level, salt)
+    DIM row_no AS INTEGER
+    DIM y AS INTEGER = y0
+    DO WHILE y < y0 + h
+        DIM tall AS INTEGER = MIN([course, y0 + h - y])
+        DIM x AS INTEGER = x0 - INT(TK.GRAIN(row_no, salt, 401) * 12)
+        DIM k AS INTEGER = 0
+        DO WHILE x < x0 + w
+            DIM span AS INTEGER = 13 + INT(TK.GRAIN(k, row_no + salt, 402) * 12)
+            DIM from_x AS INTEGER = MAX([x, x0])
+            DIM to_x AS INTEGER = MIN([x + span, x0 + w])
+            IF to_x - from_x > 1 THEN
+                DIM tone AS INTEGER = level - IIF(TK.GRAIN(k, row_no + salt, 403) > 0.7, 1, 0)
+                TK.BAR(from_x, y, to_x - from_x, tall, ash[tone])
+                TK.BAR(from_x, y, to_x - from_x, 1, ash[tone + 1])
+                IF from_x = x THEN TK.BAR(from_x, y, 1, tall, ash[tone + 1])
+                TK.BAR(from_x, y + tall - 1, to_x - from_x, 1, ash[tone - 1])
+                IF to_x = x + span THEN TK.BAR(to_x - 1, y, 1, tall, ash[1])
+                ' pits that the years have left
+                IF TK.GRAIN(k, row_no + salt, 404) > 0.55 THEN TK.DOT(from_x + 3 + INT(TK.GRAIN(k, row_no, 405) * 6), y + 2 + INT(TK.GRAIN(row_no, k, 406) * (tall - 4)), ash[tone - 1])
+            ENDIF
+            x = x + span
+            k = k + 1
+        LOOP
+        y = y + tall
+        row_no = row_no + 1
+    LOOP
+ENDSUB
+
+' The ledge on top of a step: a light slab that stands out, dark under it.
+SUB Ledge(x0, y0, w)
+    TK.BAR(x0, y0, w, 4, ash[4])
+    TK.BAR(x0, y0, w, 1, ash[5])
+    TK.BAR(x0, y0 + 3, w, 1, ash[2])
+    TK.BAR(x0 + 2, y0 + 4, w - 4, 2, ash[0])
+    DIM x AS INTEGER
+    FOR x = x0 TO x0 + w - 1
+        IF TK.GRAIN(INT(x / 3), y0, 411) > 0.62 THEN TK.DOT(x, y0, kelp[3])
+        IF TK.GRAIN(INT(x / 3), y0, 411) > 0.8 THEN TK.DOT(x, y0 + 1, kelp[2])
+        IF x MOD 24 = 11 THEN TK.BAR(x, y0 + 1, 1, 3, ash[2])
+    NEXT x
+ENDSUB
+
+' A sunk panel with a frame, for a relief.
+SUB Panel(x0, y0, w, h)
+    TK.BAR(x0 - 1, y0 - 1, w + 2, h + 2, ash[4])
+    TK.BAR(x0, y0, w, h, ash[2])
+    TK.BAR(x0, y0, w, 2, ash[0])
+    TK.BAR(x0, y0, 1, h, ash[1])
+ENDSUB
+
+' The face of the captain in stone: his hat with the tooth, two eyes, a
+' mouth full of teeth.
+SUB CaptainRelief(x0, y0)
+    DIM k AS INTEGER
+    Panel(x0, y0, 44, 28)
+    TK.SHAPE([[x0 + 5, y0 + 13], [x0 + 12, y0 + 5], [x0 + 22, y0 + 2], [x0 + 32, y0 + 5], [x0 + 39, y0 + 13], [x0 + 22, y0 + 10]], ash[4])
+    TK.STROKE(x0 + 6, y0 + 13, x0 + 22, y0 + 10, ash[1])
+    TK.STROKE(x0 + 22, y0 + 10, x0 + 38, y0 + 13, ash[1])
+    TK.STROKE(x0 + 12, y0 + 5, x0 + 22, y0 + 2, ash[5])
+    TK.SHAPE([[x0 + 20, y0 + 4], [x0 + 25, y0 + 4], [x0 + 22.5, y0 + 9]], plaster[5])
+    TK.BAR(x0 + 10, y0 + 12, 24, 14, ash[1])
+    TK.BAR(x0 + 11, y0 + 12, 22, 13, ash[3])
+    TK.BAR(x0 + 11, y0 + 12, 1, 13, ash[4])
+    TK.BAR(x0 + 14, y0 + 14, 6, 4, night[1])
+    TK.BAR(x0 + 24, y0 + 14, 6, 4, night[1])
+    TK.DOT(x0 + 16, y0 + 16, gold[3])
+    TK.DOT(x0 + 26, y0 + 16, gold[3])
+    TK.BAR(x0 + 21, y0 + 15, 2, 5, ash[4])
+    TK.BAR(x0 + 23, y0 + 15, 1, 5, ash[1])
+    TK.BAR(x0 + 13, y0 + 21, 18, 4, night[1])
+    FOR k = 0 TO 5
+        TK.BAR(x0 + 14 + k * 3, y0 + 21, 2, 3, plaster[5])
+    NEXT k
+    ' the ends of his moustache
+    TK.BAR(x0 + 6, y0 + 19, 4, 2, ash[4])
+    TK.BAR(x0 + 34, y0 + 19, 4, 2, ash[4])
+ENDSUB
+
+' Signs cut into a panel: waves and an anchor, or a sun and a bird.
+SUB SignRelief(x0, y0, kind)
+    Panel(x0, y0, 34, 24)
+    DIM looks AS MAP = {"o": ash[4], "s": ash[0]}
+    IF kind = 0 THEN
+        TK.LETTERS(x0 + 3, y0 + 4, ["..oo....oo....oo....oo......", ".o..o..o..o..o..o..o..o.....", "o....oo....oo....oo....oo...", "............................", "..oo....oo....oo....oo......", ".o..o..o..o..o..o..o..o.....", "o....oo....oo....oo....oo..."], looks)
+        TK.LETTERS(x0 + 11, y0 + 13, ["....oo....", "....oo....", ".oooooooo.", "....oo....", "o...oo...o", "o...oo...o", ".o..oo..o.", "..oooooo.."], looks)
+    ELSE
+        TK.LETTERS(x0 + 3, y0 + 3, ["...o..o..o...", "....ooooo....", ".o.o.....o.o.", "..o..ooo..o..", "oo..o...o..oo", "..o..ooo..o..", ".o.o.....o.o.", "....ooooo....", "...o..o..o..."], looks)
+        TK.LETTERS(x0 + 18, y0 + 9, ["...ooo.....", "..ooooo....", ".oo.ooooo..", "ooo.oooooo.", "...ooooooo.", "...oooooooo", "....ooooo..", ".....o.o...", "....oo.oo.."], looks)
+    ENDIF
+ENDSUB
+
+' A niche with a small figure of stone in it.
+SUB Niche(x0, y0)
+    TK.BAR(x0 - 1, y0 - 1, 22, 31, ash[4])
+    TK.BAR(x0, y0, 20, 30, night[1])
+    TK.BAR(x0, y0, 20, 3, night[0])
+    TK.BAR(x0 + 6, y0 + 10, 9, 20, ash[2])
+    TK.BAR(x0 + 6, y0 + 10, 1, 20, ash[3])
+    TK.BAR(x0 + 5, y0 + 8, 11, 3, ash[3])
+    TK.BAR(x0 + 7, y0 + 13, 2, 2, night[0])
+    TK.BAR(x0 + 11, y0 + 13, 2, 2, night[0])
+    TK.BAR(x0 + 8, y0 + 18, 5, 1, night[0])
+    TK.BAR(x0 + 4, y0 + 22, 2, 5, ash[2])
+    TK.BAR(x0 + 15, y0 + 22, 2, 5, ash[1])
+ENDSUB
+
+' Vines that hang from a ledge.
+SUB Hanging(x0, y0, span)
+    DIM y AS INTEGER
+    FOR y = 0 TO span
+        DIM x AS INTEGER = ROUND(x0 + 1.3 * SIN(y * 0.3 + x0))
+        TK.DOT(x, y0 + y, kelp[2])
+        IF y MOD 4 = 1 THEN TK.LETTERS(x - 2, y0 + y, ["ed", "c."], inks)
+        IF y MOD 4 = 3 THEN TK.LETTERS(x + 1, y0 + y, ["de", ".c"], inks)
+    NEXT y
+ENDSUB
+
+' The whole front, 12 cells wide and 8 rows high, the door shut or open.
+SUB FrontPicture(door_open AS BOOLEAN)
+    DIM k AS INTEGER
+    DIM x AS INTEGER
+    TK.START(12, 8)
+    ' the upper step with its row of teeth
+    Masonry(56, 10, 80, 18, 9, 3, 1)
+    FOR k = 0 TO 6
+        TK.SHAPE([[59 + k * 11, 10], [64 + k * 11, 0], [69 + k * 11, 10]], plaster[4])
+        TK.STROKE(59 + k * 11, 9, 63 + k * 11, 1, plaster[5])
+        TK.STROKE(69 + k * 11, 9, 65 + k * 11, 1, plaster[2])
+    NEXT k
+    TK.BAR(56, 9, 80, 2, ash[4])
+    TK.BAR(132, 11, 4, 17, ash[2])
+    ' a tooth of gold stone in the middle of it
+    TK.BAR(88, 13, 16, 13, ash[1])
+    TK.SHAPE([[90, 14], [102, 14], [96, 25]], plaster[5])
+    TK.STROKE(101, 15, 96, 24, plaster[2])
+    ' the middle step with the reliefs
+    Ledge(20, 26, 152)
+    Masonry(24, 32, 144, 32, 11, 3, 2)
+    TK.BAR(164, 32, 4, 32, ash[2])
+    CaptainRelief(74, 33)
+    SignRelief(31, 35, 0)
+    SignRelief(127, 35, 1)
+    ' the lower step with the door
+    Ledge(0, 62, 192)
+    Masonry(0, 68, 192, 52, 13, 3, 3)
+    TK.BAR(188, 68, 4, 60, ash[2])
+    Masonry(0, 120, 192, 8, 8, 2, 4)
+    Niche(22, 82)
+    Niche(150, 82)
+    ' jambs, lintel and the leaf of stone
+    TK.BLOCK(68, 78, 10, 50, ash, 4)
+    TK.BLOCK(114, 78, 10, 50, ash, 4)
+    FOR k = 0 TO 4
+        TK.BAR(70, 84 + k * 9, 6, 1, ash[2])
+        TK.BAR(116, 84 + k * 9, 6, 1, ash[2])
+        TK.BAR(70, 87 + k * 9, 4, 2, ash[2])
+        TK.BAR(118, 87 + k * 9, 4, 2, ash[2])
+    NEXT k
+    TK.BLOCK(64, 68, 64, 11, ash, 4)
+    FOR k = 0 TO 6
+        TK.SHAPE([[70 + k * 8, 71], [76 + k * 8, 71], [73 + k * 8, 77]], ash[2])
+    NEXT k
+    IF door_open THEN
+        TK.BAR(78, 79, 36, 49, night[0])
+        FOR k = 0 TO 3
+            TK.BAR(80 + k * 2, 112 + k * 4, 32 - k * 4, 1, stone[1 + (k MOD 2)])
+        NEXT k
+        TK.BAR(78, 79, 3, 49, stone[1])
+        TK.BAR(111, 79, 3, 49, stone[0])
+    ELSE
+        TK.BAR(78, 79, 36, 49, stone[2])
+        TK.BAR(78, 79, 36, 3, stone[0])
+        TK.BAR(78, 82, 1, 46, stone[3])
+        TK.BAR(113, 82, 1, 46, stone[1])
+        TK.BAR(95, 82, 1, 46, stone[0])
+        TK.BAR(96, 82, 1, 46, stone[3])
+        ' the tooth across both halves, and a ring on each
+        TK.SHAPE([[86, 88], [106, 88], [96, 110]], stone[4])
+        TK.SHAPE([[89, 90], [103, 90], [96, 106]], stone[2])
+        TK.STROKE(86, 88, 96, 110, stone[5])
+        TK.STROKE(106, 88, 96, 110, stone[1])
+        TK.BAR(95, 88, 2, 22, stone[1])
+        TK.OVAL(87, 116, 3, 3, stone[4])
+        TK.OVAL(87, 116, 1.5, 1.5, stone[1])
+        TK.OVAL(105, 116, 3, 3, stone[4])
+        TK.OVAL(105, 116, 1.5, 1.5, stone[1])
+        FOR x = 80 TO 111
+            IF TK.GRAIN(x, 5, 421) > 0.8 THEN TK.DOT(x, 84 + INT(TK.GRAIN(x, 6, 422) * 40), stone[1])
+        NEXT x
+    ENDIF
+    ' cracks, moss at the foot, vines from the ledges
+    TK.STROKE(40, 70, 44, 78, ash[1])
+    TK.STROKE(44, 78, 41, 84, ash[1])
+    TK.STROKE(146, 34, 150, 44, ash[1])
+    TK.STROKE(150, 44, 147, 50, ash[1])
+    TK.STROKE(170, 96, 176, 108, ash[1])
+    FOR x = 0 TO 191
+        DIM high AS INTEGER = INT(TK.GRAIN(INT(x / 4), 7, 423) * 7 * IIF(x < 60 ORELSE x > 130, 1, 0.3))
+        IF high > 1 THEN TK.BAR(x, 128 - high, 1, high, kelp[IIF(TK.GRAIN(x, 8, 424) > 0.5, 3, 2)])
+        IF high > 2 THEN TK.DOT(x, 128 - high, kelp[4])
+    NEXT x
+    Hanging(8, 66, 30)
+    Hanging(14, 66, 17)
+    Hanging(57, 66, 22)
+    Hanging(136, 66, 12)
+    Hanging(182, 66, 34)
+    Hanging(27, 30, 20)
+    Hanging(121, 30, 9)
+    Hanging(165, 30, 25)
+    Hanging(60, 11, 12)
+ENDSUB
+
+' A pillar that stands alone: a shaft of drums, a tooth on top.
+SUB Pillar()
+    DIM k AS INTEGER
+    TK.START(1, 3)
+    FOR k = 0 TO 3
+        TK.BLOCK(4, 12 + k * 8, 9, 8, ash, 3)
+    NEXT k
+    TK.BLOCK(2, 9, 13, 4, ash, 4)
+    TK.BLOCK(2, 43, 13, 4, ash, 3)
+    TK.SHAPE([[4, 9], [8, 0], [12, 9]], plaster[4])
+    TK.STROKE(4, 8, 8, 1, plaster[5])
+    TK.DOT(6, 30, kelp[3])
+    TK.DOT(7, 31, kelp[2])
+    TK.BAR(5, 40, 3, 3, kelp[3])
+    TK.OUTLINE(1)
+    TK.SHADOW(11, 46, 7, 2)
+ENDSUB
+
+' A head of stone with a brow, deep eyes and teeth.
+SUB Idol()
+    DIM k AS INTEGER
+    TK.START(2, 3)
+    TK.BLOCK(5, 12, 22, 34, ash, 3)
+    TK.BLOCK(3, 8, 26, 7, ash, 4)
+    TK.BAR(8, 18, 6, 5, night[1])
+    TK.BAR(18, 18, 6, 5, night[1])
+    TK.DOT(10, 20, gold[3])
+    TK.DOT(20, 20, gold[3])
+    TK.BAR(15, 19, 2, 9, ash[4])
+    TK.BAR(17, 19, 1, 9, ash[1])
+    TK.BAR(8, 32, 16, 6, night[1])
+    FOR k = 0 TO 4
+        TK.BAR(9 + k * 3, 32, 2, 4, plaster[5])
+    NEXT k
+    TK.SHAPE([[11, 8], [16, 1], [21, 8]], plaster[4])
+    TK.BAR(6, 40, 5, 5, kelp[3])
+    TK.BAR(7, 39, 2, 1, kelp[4])
+    TK.BAR(22, 42, 4, 3, kelp[2])
+    TK.OUTLINE(1)
+    TK.SHADOW(20, 45.5, 13, 2.4)
+ENDSUB
+
+EXPORT SUB PLACES()
+    DIM k AS INTEGER
+    FrontPicture(FALSE)
+    TK.STAMP("Temple front", REPEAT$("x", 96))
+    ' three treads down to the forecourt
+    TK.START(4, 1)
+    FOR k = 0 TO 2
+        TK.BAR(k * 2, k * 5, 64 - k * 4, 3, ash[5 - (k MOD 2)])
+        TK.BAR(k * 2, k * 5 + 3, 64 - k * 4, 2, ash[2])
+        TK.BAR(k * 2, k * 5, 1, 5, ash[1])
+        TK.BAR(63 - k * 2, k * 5, 1, 5, ash[1])
+    NEXT k
+    TK.STAMP("Temple steps", "")
+    Pillar
+    TK.STAMP("Temple pillar", ". . x")
+    Idol
+    TK.STAMP("Stone idol", ".. .. xx")
+    TK.START(1, 1)
+    TK.BLOCK(1, 1, 14, 14, ash, 3)
+    TK.BLOCK(3, 3, 10, 10, ash, 2)
+    TK.SHAPE([[5, 5], [11, 5], [8, 11]], ash[4])
+    TK.STAMP("Pressure plate", ".")
+ENDSUB
+
+' The open door as the cells that differ from the shut one.
+EXPORT SUB CHANGES()
+    FrontPicture(FALSE)
+    DIM shut AS ARRAY = TK.TAKEN()
+    FrontPicture(TRUE)
+    TK.OVERLAY("Temple front, door open", shut)
+ENDSUB
