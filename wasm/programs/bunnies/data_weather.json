@@ -9,6 +9,8 @@
 "mist":{"wind":0.08,"mist":1}},
 "climates":{
 "sea":{"plan":["storm"]},
+"calm":{"plan":["clear"]},
+"isle":{"plan":["clear","breeze","clear","clear","drizzle","clear","breeze","clear"],"rainbow":true},
 "vale":{"plan":["clear","breeze","clear","clear","drizzle","breeze","clear","rain","clear","breeze","clear","mist","clear","breeze"],"mist":[[4,0],[5.5,0.7],[7,0.7],[9,0]],"rainbow":true},
 "wood":{"plan":["mist","mist","breeze","mist","drizzle","mist"],"mist_color":"44609C","mist":[[0,0.36],[24,0.36]]}},
 "rain":{"drops":120,"splashes":46,"speed":430,"long":13,"color":"BFD4F2","strength":120},

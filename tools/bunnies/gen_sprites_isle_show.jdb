@@ -1,0 +1,238 @@
+' Puts the finished figures of Dragon Tooth Isle together as pictures.
+'   jdBasic tools/bunnies/gen_sprites_isle_show.jdb boss [folder] [zoom]
+'       the Stone Captain put together from his parts, every picture of every
+'       clip, with a heroine beside the first for her size
+'   jdBasic tools/bunnies/gen_sprites_isle_show.jdb map [folder] [zoom]
+'       statue, cook and parrot, stone and alive, beside a heroine
+'   jdBasic tools/bunnies/gen_sprites_isle_show.jdb folk [folder] [zoom]
+'       the persons with their faces, the crew as statues and as they wake
+'   jdBasic tools/bunnies/gen_sprites_isle_show.jdb foes [folder] [zoom]
+'       the five foes in every picture, a heroine beside each
+'   jdBasic tools/bunnies/gen_sprites_isle_show.jdb things [folder] [zoom]
+'       animals, icons, the statue and the towed ship
+' Run from the root of the worktree. The places of the parts are read from
+' isle_battle.json in the folder; the pictures go to the same folder as
+' contact_<what>.png.
+OPTION "EXPLICIT"
+IMPORT SPRITE_STAGE
+IMPORT SPR
+
+CONST GAME = "wasm/programs/bunnies"
+' The squid is drawn with her foot point this far ahead of that of the ship.
+CONST SQUID_AHEAD = 47
+' The rope from the hawse of the ship (column 52, row 45 of its frame of 64)
+' to the rope end of her sheet (column 2, row 31 of its frame of 48), both
+' from the point the ship is drawn at, which is 4 rows below the frame.
+DIM ROPE_FROM AS ARRAY = [52 - 32, 45 - 60]
+DIM ROPE_TO AS ARRAY = [SQUID_AHEAD - 24 + 2, 31 - 44]
+DIM folder$ AS STRING = SPR.WORD$(2, "tmp/bunnies/isle_figures")
+DIM zoom AS INTEGER = VAL(SPR.WORD$(3, "3"))
+
+' The captain with the middle of his feet at x, y.
+SUB Captain(clip$, f, x, y)
+    DIM part AS ARRAY
+    SPRITE_STAGE.OVAL(x, y, 60, 5, "night", 1)
+    FOR EACH part IN JSON.PARSE(TXTREADER$(folder$ + "/isle_battle.json")){"bosses"}{"captain"}{"parts"}
+        SPRITE_STAGE.PUT(folder$, "foe_captain_" + part[0], clip$, f, x + part[1], y + part[2])
+    NEXT part
+ENDSUB
+
+SUB Boss()
+    DIM clips AS ARRAY = [["idle", 4], ["attack", 5], ["special", 6], ["hurt", 2], ["down", 4]]
+    DIM row AS INTEGER
+    DIM f AS INTEGER
+    SPRITE_STAGE.OPEN(6 * 150 + 20, 5 * 140, "night", 2)
+    FOR row = 0 TO 4
+        SPRITE_STAGE.FILL(0, row * 140 + 112, 6 * 150 + 20, 28, "stone", 1)
+        FOR f = 0 TO clips[row][1] - 1
+            Captain(clips[row][0], f, 85 + f * 150, row * 140 + 126)
+        NEXT f
+    NEXT row
+    ' a heroine at her place in the row, feet on the same line
+    SPRITE_STAGE.PUT(GAME, "hero_vally_battle", "ready", 0, 4 * 150 + 60, 126 - 59)
+    SPRITE_STAGE.SAVE(folder$ + "/contact_boss.png", zoom)
+ENDSUB
+
+' A figure of side pixels whose feet stand on row foot of its frame, with the
+' middle of its feet at x, y.
+SUB Stand(from$, name$, clip$, f, side, foot, x, y)
+    SPRITE_STAGE.OVAL(x, y, side / 4, 2, "night", 3)
+    SPRITE_STAGE.PUT(from$, name$, clip$, f, x - side / 2, y - foot)
+ENDSUB
+
+' The statue of two sheets with the middle of its plinth at x, y.
+SUB Statue(clip$, f, x, y)
+    Stand(folder$, "prop_stonecaptain", clip$, f, 64, 59, x, y)
+    SPRITE_STAGE.PUT(folder$, "prop_stonecaptain_top", clip$, f, x - 32, y - 59 - 64)
+ENDSUB
+
+' The towed ship with its feet at x, y, the squid ahead of it and the rope
+' the game draws from the hawse to the rope end of her sheet.
+SUB Towed(n, clip$, f, x, y)
+    DIM k AS INTEGER
+    SPRITE_STAGE.PUT(folder$, "prop_tow_" + STR$(n), clip$, f, x - 32, y - 60)
+    SPRITE_STAGE.PUT(folder$, "prop_kraki_tow", clip$, f, x + SQUID_AHEAD - 24, y - 44)
+    FOR k = 0 TO 5
+        SPRITE_STAGE.FILL(x + ROPE_FROM[0] + k, y + ROUND(ROPE_FROM[1] + (ROPE_TO[1] - ROPE_FROM[1]) * k / 5), 1, 1, "drift", 4)
+    NEXT k
+ENDSUB
+
+SUB MapFigures()
+    DIM f AS INTEGER
+    SPRITE_STAGE.OPEN(620, 400, "grass", 2)
+    ' the floor of the temple on the right
+    SPRITE_STAGE.FILL(330, 0, 290, 400, "drift", 3)
+    ' row 1: everybody at rest
+    Stand(GAME, "hero_vally_walk", "idle_down", 0, 48, 43, 30, 70)
+    Stand(folder$, "npc_cook_stone", "idle_down", 0, 48, 43, 80, 70)
+    Stand(folder$, "npc_cook_stone", "idle_left", 0, 48, 43, 125, 70)
+    Stand(folder$, "npc_cook_stone", "idle_up", 0, 48, 43, 170, 70)
+    Stand(folder$, "npc_cook", "idle_down", 0, 48, 43, 220, 70)
+    Stand(folder$, "animal_parrot_stone", "idle", 0, 32, 27, 265, 70)
+    Stand(folder$, "animal_parrot", "idle", 0, 32, 27, 300, 70)
+    Stand(GAME, "hero_vally_walk", "idle_down", 0, 48, 43, 370, 70)
+    Statue("idle", 0, 560, 350)
+    Stand(folder$, "npc_cook", "idle_down", 0, 48, 43, 480, 70)
+    ' row 2: the cook wakes, then tastes
+    FOR f = 0 TO 4
+        Stand(folder$, "npc_cook_stone", "work", f, 48, 43, 30 + f * 50, 135)
+        Stand(folder$, "npc_cook", "work", f, 48, 43, 30 + f * 50, 195)
+    NEXT f
+    ' the statue cracks
+    FOR f = 0 TO 3
+        Statue("crack", f, 370 + f * 66, 210)
+    NEXT f
+    ' rows 3 to 5: the cook walks and talks
+    FOR f = 0 TO 3
+        Stand(folder$, "npc_cook", "walk_down", f, 48, 43, 30 + f * 50, 255)
+        Stand(folder$, "npc_cook", "walk_left", f, 48, 43, 30 + f * 50, 315)
+        Stand(folder$, "npc_cook", "walk_up", f, 48, 43, 250 + f * 50, 262)
+        Stand(folder$, "npc_cook", "talk", f, 48, 43, 250 + f * 50, 315)
+    NEXT f
+    ' the parrot: at rest, in the air, as it speaks, as it wakes
+    FOR f = 0 TO 5
+        Stand(folder$, "animal_parrot", "idle", f, 32, 27, 20 + f * 36, 350)
+        Stand(folder$, "animal_parrot", "move", f, 32, 27, 20 + f * 36, 390)
+        Stand(folder$, "animal_parrot", "special", f, 32, 27, 260 + f * 36, 350)
+        Stand(folder$, "animal_parrot_stone", "special", f, 32, 27, 260 + f * 36, 390)
+    NEXT f
+    SPRITE_STAGE.SAVE(folder$ + "/contact_map.png", zoom)
+ENDSUB
+
+' A sheet with its feet at x, y, as the game places it.
+SUB Feet(from$, name$, clip$, f, side, x, y)
+    SPRITE_STAGE.PUT(from$, name$, clip$, f, x - side / 2, y - side + 4)
+ENDSUB
+
+' The persons of the isle: faces, then what each does; below each crew member
+' the statue from three sides and its waking.
+SUB Folk()
+    DIM ids AS ARRAY = ["captain", "cook", "lookout", "navigator"]
+    DIM shown AS ARRAY = [["idle_down", 0], ["walk_down", 1], ["idle_left", 0], ["walk_left", 1], ["idle_right", 0], ["walk_right", 0], ["idle_up", 0], ["walk_up", 1], ["talk", 0], ["work", 1], ["work", 2], ["work", 3], ["work", 4]]
+    DIM stills AS ARRAY = [["idle_down", 0], ["idle_left", 0], ["idle_right", 0], ["idle_up", 0], ["work", 0], ["work", 1], ["work", 2], ["work", 3], ["work", 4]]
+    DIM m AS INTEGER
+    DIM k AS INTEGER
+    DIM y AS INTEGER = 0
+    SPRITE_STAGE.OPEN(960, 4 * 72 + 3 * 56, "grass", 2)
+    FOR m = 0 TO 3
+        SPRITE_STAGE.FILL(0, y, 960, 72, "grass", 2 + (m MOD 2))
+        FOR k = 0 TO 3
+            SPRITE_STAGE.FILL(5 + k * 68, y + 3, 66, 66, "wood", 1)
+            SPRITE_STAGE.FILL(6 + k * 68, y + 4, 64, 64, "plaster", 3)
+            SPRITE_STAGE.PUT(folder$, "face_" + ids[m], ["neutral", "happy", "angry", "sad"][k], 0, 6 + k * 68, y + 4)
+        NEXT k
+        Stand(GAME, "hero_vally_walk", "idle_down", 0, 48, 43, 302, y + 58)
+        FOR k = 0 TO LEN(shown) - 1
+            Stand(folder$, "npc_" + ids[m], shown[k][0], shown[k][1], 48, 43, 350 + k * 46, y + 58)
+        NEXT k
+        y = y + 72
+        IF m > 0 THEN
+            SPRITE_STAGE.FILL(0, y, 960, 56, "drift", 3)
+            Stand(GAME, "hero_vally_walk", "idle_down", 0, 48, 43, 302, y + 48)
+            FOR k = 0 TO LEN(stills) - 1
+                Stand(folder$, "npc_" + ids[m] + "_stone", stills[k][0], stills[k][1], 48, 43, 350 + k * 46, y + 48)
+            NEXT k
+            y = y + 56
+        ENDIF
+    NEXT m
+    SPRITE_STAGE.SAVE(folder$ + "/contact_folk.png", zoom)
+ENDSUB
+
+' The foes of the isle, every picture of every clip, a heroine at her place.
+SUB Foes()
+    DIM ids AS ARRAY = ["monkey", "stoneparrot", "vinesnake", "cococrab", "idol"]
+    DIM clips AS ARRAY = [["idle", 4], ["move", 4], ["attack", 5], ["special", 6], ["hurt", 2], ["down", 5]]
+    DIM m AS INTEGER
+    DIM k AS INTEGER
+    DIM f AS INTEGER
+    DIM at AS INTEGER
+    SPRITE_STAGE.OPEN(26 * 62 + 80, 5 * 72, "night", 2)
+    FOR m = 0 TO 4
+        SPRITE_STAGE.FILL(0, m * 72 + 56, 26 * 62 + 80, 16, IIF(m = 1 ORELSE m = 4, "stone", "leaf"), 1)
+        at = 0
+        FOR k = 0 TO 5
+            FOR f = 0 TO clips[k][1] - 1
+                SPRITE_STAGE.PUT(folder$, "foe_" + ids[m], clips[k][0], f, 4 + at * 62 + k * 2, m * 72 + 4)
+                at = at + 1
+            NEXT f
+        NEXT k
+        SPRITE_STAGE.PUT(GAME, "hero_vally_battle", "ready", 0, 26 * 62 + 14, m * 72 + 4)
+    NEXT m
+    SPRITE_STAGE.SAVE(folder$ + "/contact_foes.png", zoom)
+ENDSUB
+
+' Animals, icons, the statue and the towed ship.
+SUB Things()
+    DIM animals AS ARRAY = ["parrot", "parrot_stone", "toucan", "turtle"]
+    DIM items AS ARRAY = SPLIT("treasure_map flower coconut isle_soup rum_keg contract answer dragon_hat warm_iron isle_tile", " ")
+    DIM m AS INTEGER
+    DIM k AS INTEGER
+    DIM f AS INTEGER
+    SPRITE_STAGE.OPEN(820, 350, "grass", 2)
+    Stand(GAME, "hero_vally_walk", "idle_down", 0, 48, 43, 28, 52)
+    FOR m = 0 TO 3
+        FOR k = 0 TO 2
+            FOR f = 0 TO 5
+                Feet(folder$, "animal_" + animals[m], ["idle", "move", "special"][k], f, 32, 70 + (k * 6 + f) * 34 + k * 6, 36 + m * 36)
+            NEXT f
+        NEXT k
+    NEXT m
+    ' the icons on the ground of a list and on that of the bag
+    SPRITE_STAGE.FILL(0, 150, 820, 30, "plaster", 3)
+    SPRITE_STAGE.FILL(0, 180, 820, 30, "night", 2)
+    FOR k = 0 TO 9
+        SPRITE_STAGE.PUT(folder$, "icon_isle", items[k], 0, 8 + k * 30, 153)
+        SPRITE_STAGE.PUT(folder$, "icon_isle", items[k], 0, 8 + k * 30, 183)
+    NEXT k
+    ' the statue of two sheets beside a heroine, and how it cracks
+    SPRITE_STAGE.FILL(0, 210, 820, 140, "drift", 3)
+    Stand(GAME, "hero_vally_walk", "idle_down", 0, 48, 43, 28, 340)
+    Statue("idle", 0, 84, 340)
+    FOR f = 0 TO 3
+        Statue("crack", f, 150 + f * 66, 340)
+    NEXT f
+    ' the ship under sail, then towed through the calm: at rest and under way
+    SPRITE_STAGE.FILL(390, 210, 430, 140, "sea", 2)
+    Feet(GAME, "prop_ship_1", "sail", 0, 64, 430, 276)
+    Towed(1, "idle", 0, 510, 276)
+    Towed(1, "sail", 3, 650, 276)
+    Feet(GAME, "npc_kraki", "idle_down", 0, 48, 780, 276)
+    Towed(2, "idle", 4, 430, 344)
+    Towed(2, "sail", 0, 570, 344)
+    Towed(3, "sail", 5, 710, 344)
+    SPRITE_STAGE.SAVE(folder$ + "/contact_things.png", zoom)
+ENDSUB
+
+IF SPR.WORD$(1, "") = "boss" THEN
+    Boss()
+ELSEIF SPR.WORD$(1, "") = "map" THEN
+    MapFigures()
+ELSEIF SPR.WORD$(1, "") = "folk" THEN
+    Folk()
+ELSEIF SPR.WORD$(1, "") = "foes" THEN
+    Foes()
+ELSEIF SPR.WORD$(1, "") = "things" THEN
+    Things()
+ELSE
+    PRINT "boss, map, folk, foes or things, then [folder] [zoom]"
+ENDIF

@@ -1,0 +1,113 @@
+' The song of the calm, the sea without wind before Dragon Tooth Isle.
+' A mixolydian and twelve steps a bar, as the songs of the crossing, but at 72
+' and with nothing that pushes. The bass lies on a under nearly every chord, so
+' G and E minor hang over it without an end. The accordion holds its chords, the
+' harp lets single notes fall, the whistle is far off, and the drum is a sail
+' that hangs and a rope that taps.
+' Vally hums the first call of her shanty and the top note dies; nobody answers.
+' Once a breath of wind brings her whole rise in the whistle, and it is gone.
+' Kraki tows: the harp has her motif of eight notes, slowly, over a bass that
+' heaves.
+OPTION "EXPLICIT"
+EXPORT MODULE GEN_SONGS_CALM
+
+EXPORT FUNC CALM() AS MAP
+    DIM slack AS MAP = {"lt": "o-----------------------", "sh": "------.-----------.-----"}
+    DIM rope AS MAP = {"lt": "o-----------------------", "rim": "------------------o---.-", "sh": "------.-----------.-----"}
+    DIM pedal$ AS STRING = "@84 a2:22 ~:2"
+    DIM flat$ AS STRING = "@60 a3:22 ~:2"
+    RETURN {"id": "calm", "bpm": 72, "swing": 0, "bar": 12, "key": 9, "scale": "Mixolydian", "lufs": -18.9, _
+        "mix": {"reverb": [0.92, 0.38, 1, 0.5], "delay": ["1/4", 0.32, 0.36, TRUE], "master": 0.4}, _
+        "motifs": "Vally hums: a3 b3 c#4 a3 e4, the e dies; her rise whole in the whistle: a4 b4 c#5 a4 e5; Kraki in the harp: c#6 e6 c#6 e6 f#6 e6 c#6 a5; the tune of the harbour: e5 f#5 e5 c#5 d5", _
+        "tracks": [["Drum kit", 0.6, {"reverb": 0.4}], ["Sailor bass", 0.66, {"reverb": 0.12}], ["Accordion", 0.4, {"pan": 0.38, "reverb": 0.34}], _
+            ["Tin whistle", 0.46, {"pan": 0.64, "reverb": 0.5, "delay": 0.24}], ["Fiddle", 0.44, {"pan": 0.4, "reverb": 0.4, "delay": 0.1}], ["Harp", 0.6, {"pan": 0.7, "reverb": 0.42, "delay": 0.2}], _
+            ["Sea", 0.5, {"pan": 0.5, "reverb": 0.3}], ["Sailor voice", 0.56, {"pan": 0.46, "reverb": 0.36}]], _
+        "form": "glass 0, the sail hangs 1, Vally hums 2, nobody answers 3, Kraki tows 4, a sleeping reef 5, the tune tries 6, it stops 7, Kraki tows 4, a breath of wind 8, and it is gone 9, Vally hums again 10, nobody answers 3, a sleeping reef 5, the sail hangs 1, the long glass 11", _
+        "patterns": [ _
+        {"name": "glass", "len": 24, "harm": "Asus2:12 | Asus2:12", "0": slack, _
+            "1": pedal$, _
+            "2": "@66 comp x=========== b4 b4", _
+            "3": "@70 e5:16 ~:2 d5:6", _
+            "5": "@62 fig 57 0-----1-----2-----------", _
+            "6": flat$}, _
+        {"name": "the sail hangs", "len": 24, "harm": "A:12 | G/A:12", "0": rope, _
+            "1": pedal$, _
+            "2": "@66 comp x=========== a4 b4", _
+            "3": "@72 c#5:10 ~:2 | b4:6 d5:4 ~:2", _
+            "4": "@60 e4:12 | d4:10 ~:2", _
+            "5": "@62 fig 57 0-----2-----1-----3-----", _
+            "6": flat$}, _
+        {"name": "Vally hums", "len": 24, "harm": "A:12 | A:12", "0": slack, _
+            "1": pedal$, _
+            "2": "@66 comp x=========== a4 a4", _
+            "3": "@60 ~:12 | ~:6 e5:6", _
+            "4": "@60 a4:12 | c#5:10 ~:2", _
+            "5": "@58 fig 57 ------0-----------1-----", _
+            "6": flat$, _
+            "7": "@86 a3:4 b3:2 c#4:4 a3:2 | e4:6?? ~:6"}, _
+        {"name": "nobody answers", "len": 24, "harm": "D/A:12 | Em7/A:12", "0": rope, _
+            "1": pedal$, _
+            "2": "@66 comp x=========== a4 b4", _
+            "3": "@64 ~:12 | ~:4 e5:6 ~:2", _
+            "4": "@72 f#4:4 e4:2 d4:6 | ~:12", _
+            "5": "@58 fig 57 0-----1-----2-----1-----", _
+            "6": flat$}, _
+        {"name": "Kraki tows", "len": 24, "harm": "A:12 | A:12", "0": {"lt": "o-----------", "sh": "------.-----"}, _
+            "1": "@88 a2:10 ~:2 | e2:10 ~:2", _
+            "2": "@66 comp x=========== a4 a4", _
+            "3": "@66 ~:12 | e5:10 ~:2", _
+            "4": "@60 a4:12 | a4:10 ~:2", _
+            "5": "@74 c#6:2 e6:2 c#6:2 e6:2 f#6:2 e6:2 | c#6:4 a5:6 ~:2", _
+            "6": "@74 a3:14 ~:10"}, _
+        {"name": "a sleeping reef", "len": 24, "harm": "G/A:12 | Asus4:12", "0": slack, _
+            "1": pedal$, _
+            "2": "@66 comp x=========== b4 a4", _
+            "3": "@70 d5:10 ~:2 | e5:4 d5:6 ~:2", _
+            "4": "@70 b3:10 ~:2 | d4:10 ~:2", _
+            "5": "@58 fig 57 ----0-----1-----0-------", _
+            "6": flat$}, _
+        {"name": "the tune tries", "len": 24, "harm": "A:12 | D/A:12", "0": rope, _
+            "1": pedal$, _
+            "2": "@66 comp x=========== a4 a4", _
+            "3": "@78 e5:4 f#5:2 e5:4 c#5:2 | d5:10 ~:2", _
+            "4": "@62 c#5:10 ~:2 | a4:10 ~:2", _
+            "5": "@62 fig 57 0-----2-----1-----3-----", _
+            "6": flat$}, _
+        {"name": "it stops", "len": 24, "harm": "G:12 | Em7:12", "0": slack, _
+            "1": "@84 g2:10 ~:2 | e2:10 ~:2", _
+            "2": "@66 comp x=========== b4 b4", _
+            "3": "@70 d5:6 b4:4 ~:2 | b4:10 ~:2", _
+            "4": "@62 g4:10 ~:2 | g4:10 ~:2", _
+            "5": "@58 fig 55 0-----1-----2-----1-----", _
+            "6": flat$}, _
+        {"name": "a breath of wind", "len": 24, "harm": "A:12 | A:12", "0": {"lt": "o-----------o-----o-----", "sh": "o-.o-.o-.o-.------------"}, _
+            "1": "@92 a2:5 ~ e2:4 a2:2 | a2:10 ~:2", _
+            "2": "@72 comp x=========== a4 a4", _
+            "3": "@88 a4:4 b4:2 c#5:4 a4:2 | e5:10! ~:2", _
+            "4": "@66 e4:12 | c#5:10 ~:2", _
+            "5": "@72 fig 57 0-1-2-3-2-1-0-----------", _
+            "6": "@106 a3:16 ~:8"}, _
+        {"name": "and it is gone", "len": 24, "harm": "Em7/A:12 | Asus4:12", "0": slack, _
+            "1": pedal$, _
+            "2": "@66 comp x=========== b4 a4", _
+            "3": "@68 g5:6 e5:4 ~:2 | d5:10 ~:2", _
+            "4": "@60 b4:10 ~:2 | a4:10 ~:2", _
+            "5": "@58 fig 57 0-----1-----------0-----", _
+            "6": "@56 a3:22 ~:2"}, _
+        {"name": "Vally hums again", "len": 24, "harm": "A:12 | G/A:12", "0": slack, _
+            "1": pedal$, _
+            "2": "@66 comp x=========== a4 b4", _
+            "3": "@64 ~:12 | b4:4 d5:6 ~:2", _
+            "4": "@60 e4:12 | d4:10 ~:2", _
+            "5": "@58 fig 57 ------0-----------1-----", _
+            "6": flat$, _
+            "7": "@84 c#4:4 d4:2 e4:4 c#4:2? | ~:12"}, _
+        {"name": "the long glass", "len": 24, "harm": "Asus4:12 | Asus2:12", "0": rope, _
+            "1": pedal$, _
+            "2": "@66 comp x=========== a4 b4", _
+            "3": "@66 d5:10 ~:2 | b4:10 ~:2", _
+            "4": "@60 a4:12 | e4:10 ~:2", _
+            "5": "@58 fig 57 0-----1-----2-----3-----", _
+            "6": flat$}], _
+        "order": [0, 1, 2, 3, 4, 5, 6, 7, 4, 8, 9, 10, 3, 5, 1, 11]}
+ENDFUNC

@@ -1,0 +1,20 @@
+' Draws set_isle_rooms: the camp of the woken crew, the cave behind the
+' waterfall, the hall of the temple and the treasure chamber from the inside,
+' and the far wall of the battle in the temple.
+'   jdBasic tools/bunnies/gen_tiles_isle_rooms.jdb [folder]     (from the root of the worktree)
+' The folder is tmp/bunnies/isle_tiles when none is named. The pictures are in
+' the modules tkislerooms.jdb, tkisleroomthings.jdb and tkisleroomsfar.jdb
+' beside this file. The set has no still sheet.
+OPTION "EXPLICIT"
+IMPORT TK, TKISLEROOMS, TKISLEROOMTHINGS, TKISLEROOMSFAR
+
+DIM cli AS ARRAY = OS.ARGS()
+DIM folder$ AS STRING = "tmp/bunnies/isle_tiles"
+IF LEN(cli) > 1 THEN folder$ = cli[1]
+
+TK.NEWSHEET()
+TKISLEROOMS.STRUCTURE
+TKISLEROOMTHINGS.FURNITURE
+TKISLEROOMSFAR.HALL
+TK.PANORAMA("Far temple hall", "Far temple hall")
+TK.WRITESHEET(folder$, "set_isle_rooms", FALSE)

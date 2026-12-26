@@ -1,0 +1,522 @@
+' The ground of Dragon Tooth Isle: white sand, jungle floor, the path, old
+' paving, the thicket, the lagoon with its shore, the cliff and the waterfall.
+' HOLD(TRUE) draws the island as it stands still: the same tiles in the same
+' places, the lagoon flat and the waterfall a sheet of glass, no tile moving.
+OPTION "EXPLICIT"
+IMPORT TK
+EXPORT MODULE TKISLE
+
+DIM sand AS ARRAY = TK.TONES("sand")
+DIM drift AS ARRAY = TK.TONES("drift")
+DIM grass AS ARRAY = TK.TONES("grass")
+DIM leaf AS ARRAY = TK.TONES("leaf")
+DIM kelp AS ARRAY = TK.TONES("kelp")
+DIM sea AS ARRAY = TK.TONES("sea")
+DIM water AS ARRAY = TK.TONES("water")
+DIM snow AS ARRAY = TK.TONES("snow")
+DIM dirt AS ARRAY = TK.TONES("dirt")
+DIM ash AS ARRAY = TK.TONES("ash")
+DIM night AS ARRAY = TK.TONES("night")
+DIM coral AS ARRAY = TK.TONES("coral")
+DIM mustard AS ARRAY = TK.TONES("mustard")
+
+DIM still_now AS BOOLEAN = FALSE
+
+EXPORT SUB HOLD(flag)
+    still_now = flag
+ENDSUB
+
+EXPORT FUNC HELD() AS BOOLEAN
+    RETURN still_now
+ENDFUNC
+
+' The palette of the still sheet: every colour of the kit paler and greyer,
+' in the same order, so that a colour number means the same in both sheets.
+' The ramp "blossom" stays as it is: it is the colour of the living flowers,
+' the only thing on the still island that has not lost its colour.
+EXPORT FUNC WASHED() AS ARRAY
+    DIM colours AS ARRAY = TK.PALETTE()
+    DIM out AS ARRAY = [colours[0], colours[1]]
+    DIM alive AS ARRAY = TK.TONES("blossom")
+    DIM k AS INTEGER
+    FOR k = 2 TO LEN(colours) - 1
+        DIM c AS ARRAY = TAKE(3, colours[k])
+        DIM bright AS DOUBLE = c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11
+        IF k >= alive[0] ANDALSO k <= alive[5] THEN
+            PUSH(out, colours[k])
+        ELSE
+            PUSH(out, APPEND(ROUND((c * 0.58 + bright * 0.42) * 0.86 + 36), [255]))
+        ENDIF
+    NEXT k
+    RETURN out
+ENDFUNC
+
+' Letters of the small pictures: 0 to 5 sand, a to f grass, g to j leaf,
+' k to n dirt, p to s drift, t to w sea, x white, y mustard, z coral, A to D ash.
+DIM inks AS MAP = {"0": sand[0], "1": sand[1], "2": sand[2], "3": sand[3], "4": sand[4], "5": sand[5], _
+    "a": grass[0], "b": grass[1], "c": grass[2], "d": grass[3], "e": grass[4], "f": grass[5], _
+    "g": leaf[0], "h": leaf[1], "i": leaf[2], "j": leaf[3], "J": leaf[4], _
+    "k": dirt[1], "l": dirt[2], "m": dirt[3], "n": dirt[4], "p": drift[1], "q": drift[2], "r": drift[3], "s": drift[4], _
+    "t": sea[2], "u": sea[3], "v": sea[4], "w": sea[5], "x": snow[5], "y": mustard[3], "z": coral[3], "Z": coral[2], _
+    "A": ash[1], "B": ash[2], "C": ash[3], "D": ash[4]}
+
+EXPORT FUNC INKS() AS MAP
+    RETURN inks
+ENDFUNC
+
+SUB Marks(pictures)
+    DIM one AS ARRAY
+    FOR EACH one IN pictures
+        TK.WRAPPED(one[0], one[1], one[2], inks)
+    NEXT
+ENDSUB
+
+' Sand of the beach: almost white, with grains, a ripple, a shell.
+SUB IsleSand(kind)
+    TK.START(1, 1)
+    TK.BAR(0, 0, 16, 16, sand[4])
+    Marks([[[3, 4, ["3"]], [11, 2, ["5"]], [7, 11, ["3"]], [14, 13, ["5"]]], _
+        [[2, 3, ["555..", "..333"]], [10, 12, ["3"]], [13, 6, ["5"]]], _
+        [[8, 9, ["..555.", "333..."]], [2, 13, ["5"]], [5, 2, ["3"]]], _
+        [[4, 5, ["x5", "32"]], [12, 11, ["3"]], [10, 1, ["5"]]], _
+        [[9, 4, [".z.", "zxz", ".Z."]], [3, 12, ["55"]], [14, 9, ["3"]]]][kind])
+ENDSUB
+
+' The floor of the jungle: deep green, tufts, a fallen leaf, a small flower.
+SUB JungleFloor(kind)
+    TK.START(1, 1)
+    TK.BAR(0, 0, 16, 16, grass[1])
+    Marks([[[2, 3, ["c.c", ".c."]], [10, 9, ["c..", ".cc"]], [13, 2, ["a"]], [5, 12, ["a"]]], _
+        [[4, 2, ["d.", "cd", ".c"]], [11, 10, ["c.c", ".a."]], [1, 9, ["a"]]], _
+        [[8, 5, ["a.a", ".a."]], [2, 12, ["c.c", ".c."]], [13, 13, ["c"]], [12, 1, ["c"]]], _
+        [[3, 6, [".jJ.", "jJJj", ".ih."]], [11, 3, ["c"]], [12, 12, ["a.", ".a"]]], _
+        [[9, 8, [".y.", "yny", ".l."]], [3, 3, ["c.c", ".c."]], [5, 13, ["a"]]], _
+        [[6, 6, [".z.", "zxz", ".c."]], [12, 11, ["d", "c"]], [2, 12, ["c"]], [13, 3, ["a"]]]][kind])
+ENDSUB
+
+' The path: trodden earth, light in the middle, with a pebble or a root.
+SUB PathTile(kind)
+    TK.START(1, 1)
+    TK.BAR(0, 0, 16, 16, dirt[3])
+    Marks([[[3, 4, ["n"]], [10, 11, ["nn"]], [12, 3, ["l"]], [5, 13, ["l"]]], _
+        [[6, 6, ["nnn.", "..nn"]], [2, 12, ["l"]], [13, 9, ["l"]]], _
+        [[9, 5, ["rs", "pq"]], [3, 10, ["l.", ".l"]], [13, 13, ["n"]]]][kind])
+ENDSUB
+
+' Slabs of the forecourt: worn, cracked, a weed in a joint.
+SUB Paving(kind)
+    TK.START(1, 1)
+    TK.BLOCK(0, 0, 16, 16, ash, 3)
+    DIM joint AS INTEGER = [7, -1, 11, 4][kind]
+    IF joint >= 0 THEN
+        TK.BAR(joint, 1, 1, 14, ash[2])
+        TK.BAR(joint + 1, 1, 1, 14, ash[4])
+    ENDIF
+    Marks([[[10, 5, ["B"]], [3, 11, ["DD"]]], [[4, 4, ["B..", ".B.", ".BB", "...B"]], [11, 11, ["D"]]], _
+        [[2, 13, ["c.", "bc"]], [5, 4, ["D"]]], [[9, 9, ["BB"]], [12, 3, [".d", "cb"]]]][kind])
+ENDSUB
+
+' A full tile of thicket: large leaves over each other in the dark.
+SUB ThicketTop(kind)
+    DIM k AS INTEGER
+    TK.START(1, 1)
+    TK.BAR(0, 0, 16, 16, leaf[0])
+    DIM shapes AS ARRAY = [["..ii.", ".ijji", "ijJji", ".hii.", "..h.."], [".ii..", "ijji.", "hiJji", ".hiih"], ["..i.", ".iji", "ijJi", "hii.", ".h.."], ["hh.", "hih", ".hh"], [".iii", "ijJj", "hiji", ".hh."]]
+    FOR k = 0 TO 5
+        DIM x AS INTEGER = (k * 7 + INT(TK.GRAIN(k, kind, 151) * 5)) MOD 16
+        DIM y AS INTEGER = (k * 6 + INT(TK.GRAIN(kind, k, 152) * 4)) MOD 16
+        TK.WRAPPED(x, y, shapes[INT(TK.GRAIN(k, kind, 153) * 5)], inks)
+    NEXT k
+    IF kind = 3 THEN TK.WRAPPED(5, 6, [".z.", "zyz", ".Z."], inks)
+    IF kind = 4 THEN TK.WRAPPED(9, 4, ["y", "y"], inks)
+ENDSUB
+
+' The front of the thicket, from its lit upper rim down into the dark.
+FUNC ThicketFace() AS ARRAY
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    TK.START(1, 1)
+    FOR y = 0 TO 15
+        FOR x = 0 TO 15
+            DIM g AS DOUBLE = TK.GRAIN(INT((x + (y BAND 1) * 2) / 3), INT(y / 2), 155)
+            DIM t AS DOUBLE = 3.2 - y * 0.34 + (g - 0.5) * 2.2
+            TK.DOT(x, y, IIF(t < 0.1, night[1], leaf[CLAMP(ROUND(t), 0, 4)]))
+        NEXT x
+    NEXT y
+    RETURN TK.PIXELS()
+ENDFUNC
+
+EXPORT SUB GROUNDS()
+    DIM k AS INTEGER
+    DIM n AS INTEGER
+    DIM from_no AS INTEGER = TK.NEXTTILE()
+    FOR k = 0 TO 4
+        IsleSand(k)
+        n = TK.ADD(TK.PIXELS())
+    NEXT k
+    TK.MIX("Isle sand", from_no + IOTA(5, 0), [9, 5, 5, 1, 1])
+    TK.GROUP("Isle sand", from_no)
+    from_no = TK.NEXTTILE()
+    FOR k = 0 TO 5
+        JungleFloor(k)
+        n = TK.ADD(TK.PIXELS())
+    NEXT k
+    TK.MIX("Jungle floor", from_no + IOTA(6, 0), [8, 5, 5, 2, 1, 1])
+    TK.GROUP("Jungle floor", from_no)
+    from_no = TK.NEXTTILE()
+    FOR k = 0 TO 2
+        PathTile(k)
+        n = TK.ADD(TK.PIXELS())
+    NEXT k
+    TK.MIX("Path, open", from_no + IOTA(3, 0), [6, 3, 1])
+    TK.GROUP("Path", from_no)
+    from_no = TK.NEXTTILE()
+    FOR k = 0 TO 3
+        Paving(k)
+        n = TK.ADD(TK.PIXELS())
+    NEXT k
+    TK.MIX("Temple paving, open", from_no + IOTA(4, 0), [5, 2, 2, 3])
+    TK.GROUP("Temple paving", from_no)
+    from_no = TK.NEXTTILE()
+    FOR k = 0 TO 4
+        ThicketTop(k)
+        n = TK.ADD(TK.PIXELS())
+        TK.BLOCKS(n)
+    NEXT k
+    TK.MIX("Thicket", from_no + IOTA(5, 0), [6, 5, 5, 1, 1])
+    TK.GROUP("Thicket", from_no)
+ENDSUB
+
+' ---- the lagoon ----
+
+' One tile of open water. Alive, short lines of light lie on it and some of
+' them swell and sink; still, it is one flat tone with a straight line or two.
+SUB OpenLagoon(kind, phase)
+    TK.START(1, 1)
+    TK.BAR(0, 0, 16, 16, sea[3])
+    IF still_now THEN
+        IF kind = 1 THEN TK.BAR(3, 5, 9, 1, sea[4])
+        IF kind = 2 THEN TK.BAR(7, 11, 7, 1, sea[4])
+        IF kind = 4 THEN TK.BAR(2, 8, 5, 1, sea[4])
+        EXITSUB
+    ENDIF
+    DIM go AS INTEGER = [0, 1, 2, 1][phase]
+    SWITCH kind
+        CASE 1
+            Marks([[2, 9, ["..vvvv..", "vv....vv", "..tttt.."]], [11, 2, ["ttt"]]])
+        CASE 2
+            Marks([[7, 5, ["vvv....", "...vvv.", "tttt..."]], [1, 13, ["ttt"]]])
+        CASE 3
+            Marks([[3, 3, [["...vvv...", "vvv...vvv", "..tttt..."], ["..vvvvv..", "vv.....vv", "..ttttt.."], ["..vwwwv..", "vv..w..vv", ".tttttt.."], ["..vvvvv..", "vv.....vv", "..ttttt.."]][phase]], [9, 12, ["ttt"]]])
+        CASE 4
+            Marks([[2 + go, 8, [["vvv....", "...ttt."], ["vvvvv..", "....ttt"], [".vwwwv.", "v.....t"], ["..vvv..", "vv...tt"]][phase]], [12, 2, ["tt"]]])
+        CASE 5
+            Marks([[6, 6, [["...", ".w.", "..."], [".w.", "wxw", ".w."], ["...", ".x.", "..."], ["...", "...", "..."]][phase]], [2, 13, ["ttt"]], [10 - go, 11, ["vvv"]]])
+    ENDSWITCH
+ENDSUB
+
+' The 47 pieces of the shore in four phases. Alive: a white seam that runs up
+' and falls back and light shallows behind it. Still: a hard light line, a
+' hard dark one and flat water, the same in all four.
+SUB LagoonTerrain()
+    DIM first AS INTEGER = TK.OPENTERRAIN("Lagoon water", 0, TRUE)
+    DIM phase AS INTEGER
+    DIM n AS INTEGER
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    DIM made AS INTEGER
+    OpenLagoon(0, 0)
+    DIM calm AS ARRAY = TK.PIXELS()
+    FOR phase = 0 TO 3
+        DIM up AS DOUBLE = IIF(still_now, 0.8, [0, 0.8, 1.6, 0.8][phase])
+        FOR n = 0 TO 46
+            DIM deep AS ARRAY = TK.DEPTHSOF(n, 12, 0.9)
+            TK.START(1, 1)
+            FOR y = 0 TO 15
+                FOR x = 0 TO 15
+                    DIM d AS DOUBLE = deep[(y + 12) * 16 + x] - 3 + up
+                    IF NOT still_now THEN d = d + 0.5 * SIN((x + y) * 0.7854 + phase * 1.5708)
+                    IF n = 46 THEN d = 99
+                    DIM c AS INTEGER = calm[y * 16 + x]
+                    IF d < 0 THEN
+                        c = 0
+                    ELSEIF still_now THEN
+                        IF d < 1 THEN
+                            c = snow[5]
+                        ELSEIF d < 2 THEN
+                            c = sea[2]
+                        ELSEIF d < 5 THEN
+                            c = sea[4]
+                        ENDIF
+                    ELSEIF d < 1.5 THEN
+                        c = snow[5]
+                    ELSEIF d < 2.3 THEN
+                        c = sea[5]
+                    ELSEIF d < 4.4 THEN
+                        c = sea[4]
+                    ELSEIF d < 5.6 THEN
+                        c = IIF((x + y) MOD 2 = 0, sea[4], sea[3])
+                    ELSEIF d > 8 ANDALSO d < 9 ANDALSO TK.GRAIN(INT(x / 3), INT(y / 3), 181 + phase) > 0.5 THEN
+                        c = sea[4]
+                    ENDIF
+                    TK.DOT(x, y, c)
+                NEXT x
+            NEXT y
+            made = TK.ADD(TK.PIXELS())
+            TK.BLOCKS(made)
+        NEXT n
+        TK.FILLROW
+    NEXT phase
+    FOR n = 0 TO 45
+        TK.ANIM(first + n + 48 * IOTA(4, 0), 3)
+    NEXT n
+    DIM from_no AS INTEGER = TK.NEXTTILE()
+    DIM kinds AS ARRAY = []
+    DIM k AS INTEGER
+    FOR k = 0 TO 5
+        IF k < 3 THEN
+            OpenLagoon(k, 0)
+            PUSH(kinds, TK.ADD(TK.PIXELS()))
+            TK.BLOCKS(kinds[k])
+        ELSE
+            DIM turns AS ARRAY = []
+            FOR phase = 0 TO 3
+                OpenLagoon(k, phase)
+                PUSH(turns, TK.ADD(TK.PIXELS()))
+                TK.BLOCKS(turns[phase])
+            NEXT phase
+            PUSH(kinds, turns[0])
+            TK.ANIM(turns, 2)
+        ENDIF
+    NEXT k
+    TK.MIX("Lagoon water, open", kinds, [12, 6, 6, 4, 3, 2])
+    TK.GROUP("Open lagoon water", from_no)
+    TK.FILLROW
+ENDSUB
+
+EXPORT SUB TERRAINS()
+    DIM first AS INTEGER
+    IsleSand(0)
+    DIM beach AS ARRAY = TK.PIXELS()
+    JungleFloor(0)
+    first = TK.FLAT("Jungle floor", TK.PIXELS(), {"outside": beach, "outside_no": 1, "inset": 2.2, "round": 13, "wave": 1.4, "edges": [grass[0], grass[2]], "blades": [grass[2], grass[1]], "crumbs": grass[2]})
+    PathTile(0)
+    first = TK.FLAT("Path", TK.PIXELS(), {"inset": 1.8, "round": 13, "wave": 1.2, "edges": [dirt[1], dirt[2]], "blades": [grass[2], grass[0]], "crumbs": dirt[2]})
+    Paving(1)
+    first = TK.FLAT("Temple paving", TK.PIXELS(), {"inset": 1, "round": 4, "wave": 0.5, "edges": [ash[1], ash[4]], "blades": [grass[2], grass[1]], "crumbs": ash[2]})
+    ThicketTop(0)
+    TK.RAISED("Thicket", TK.PIXELS(), FALSE, 1.4, leaf[4], leaf[0], ThicketFace(), 9, TRUE)
+    LagoonTerrain
+    TK.START(1, 1)
+    TK.BAR(0, 0, 16, 16, night[1])
+    first = TK.FLAT("Shadow", TK.PIXELS(), {"wave": 0.3, "inset": 1})
+ENDSUB
+
+' ---- the cliff ----
+
+' The heights in a face of 96 pixels at which a tuft can grow from the rock.
+DIM layer_y AS ARRAY = [6, 19, 33, 45, 59, 72, 85, 96]
+
+' The colour of the rock at a pixel of the face: upright ribs of rock, each
+' lit on its left flank and shaded on its right, with a cleft between two of
+' them and a ledge here and there. It comes back after 64 pixels along the face.
+FUNC RockAt(px, py) AS INTEGER
+    DIM bounds AS ARRAY = [0, 9, 20, 28, 41, 50, 64]
+    ' the clefts sway a little on their way down
+    DIM sway AS DOUBLE = 1.8 * SIN(py * 0.13 + 1) + 0.9 * SIN(py * 0.31)
+    DIM along AS INTEGER = ((INT(px + sway) MOD 64) + 64) MOD 64
+    DIM k AS INTEGER = 0
+    DIM n AS INTEGER
+    FOR n = 0 TO 5
+        IF along >= bounds[n] THEN k = n
+    NEXT n
+    DIM wide AS INTEGER = bounds[k + 1] - bounds[k]
+    DIM from_left AS INTEGER = along - bounds[k]
+    DIM to_right AS INTEGER = wide - 1 - from_left
+    DIM span AS INTEGER = 19 + (k * 7) MOD 11
+    DIM yy AS INTEGER = py + (k * 13) MOD span + 64
+    DIM in_block AS INTEGER = yy MOD span
+    DIM block_no AS INTEGER = INT(yy / span)
+    ' the flanks of a rib
+    DIM mid_tone AS INTEGER = 2 + IIF(k MOD 3 = 1, 1, 0)
+    DIM tone AS INTEGER = mid_tone
+    IF from_left < wide * 0.3 THEN tone = mid_tone + 1
+    IF to_right < wide * 0.34 THEN tone = mid_tone - 1
+    IF from_left = 0 ANDALSO TK.GRAIN(k, INT(py / 4), 303) > 0.3 THEN tone = 4
+    ' a ledge: its lit top over a part of the rib, and the shade under it
+    DIM ledge AS BOOLEAN = from_left < wide * (0.45 + 0.5 * TK.GRAIN(k, block_no, 301))
+    IF ledge ANDALSO in_block = 0 THEN tone = MIN([tone + 1, 5])
+    IF ledge ANDALSO (in_block = 1 ORELSE in_block = 2) THEN tone = tone - 1
+    IF ledge ANDALSO in_block = 1 ANDALSO from_left > 1 THEN tone = tone - 1
+    ' grain of the stone
+    IF TK.GRAIN(INT(px / 2), INT(py / 3), 302) > 0.88 THEN tone = tone - 1
+    IF to_right = 1 THEN tone = MIN([tone, 1])
+    IF to_right = 0 THEN tone = IIF(TK.GRAIN(k, INT(py / 5), 304) > 0.25, 0, 1)
+    RETURN drift[CLAMP(tone, 0, 5)]
+ENDFUNC
+
+' A face of w cells and six rows, beginning at pixel from_x of the pattern:
+' the grown brow, the layers of rock, the dark foot.
+EXPORT SUB CLIFFFACE(w, from_x)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    TK.START(w, 6)
+    FOR x = 0 TO w * 16 - 1
+        FOR y = 6 TO 95
+            TK.DOT(x, y, RockAt(x + from_x, y))
+        NEXT y
+        DIM hang AS INTEGER = 5 + INT(TK.GRAIN(INT((x + from_x) / 2), 1, 305) * 4)
+        TK.BAR(x, 0, 1, hang, grass[2])
+        TK.DOT(x, 0, grass[4])
+        IF TK.GRAIN(x + from_x, 2, 306) > 0.5 THEN TK.DOT(x, 1, grass[3])
+        TK.DOT(x, hang - 1, grass[1])
+        TK.DOT(x, hang, grass[0])
+        TK.DOT(x, hang + 1, drift[0])
+        IF TK.GRAIN(INT((x + from_x) / 3), 3, 307) > 0.45 THEN TK.DOT(x, hang + 2, drift[1])
+        TK.DOT(x, 93, drift[1])
+        TK.DOT(x, 94, drift[0])
+        TK.DOT(x, 95, night[1])
+        ' tufts that grow from a ledge
+        IF TK.GRAIN(INT((x + from_x) / 5), 4, 308) > 0.8 THEN
+            DIM ledge AS INTEGER = layer_y[1 + INT(TK.GRAIN(INT((x + from_x) / 5), 5, 309) * 5)]
+            TK.DOT(x, ledge, kelp[3])
+            IF (x + from_x) MOD 2 = 0 THEN TK.DOT(x, ledge - 1, kelp[4])
+        ENDIF
+    NEXT x
+ENDSUB
+
+' Cuts one side of the picture away along a ragged line.
+SUB RaggedEnd(left_side AS BOOLEAN)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    FOR y = 0 TO TK.PICH() - 1
+        DIM side AS INTEGER = 3 + INT(TK.GRAIN(1, INT(y / 6), 311) * 5) - IIF(y MOD 6 = 0, 1, 0)
+        FOR x = 0 TO side - 1
+            TK.DOT(IIF(left_side, x, 15 - x), y, 0)
+        NEXT x
+        IF y > 5 THEN TK.DOT(IIF(left_side, side, 15 - side), y, drift[IIF(left_side, 4, 0)])
+    NEXT y
+ENDSUB
+
+' The waterfall over the face, four cells wide and seven rows high; the upper
+' row is the stream on the plateau. Alive, bands of light run down and foam
+' boils at the foot. Still, it is a sheet of glass with hard edges that ends
+' in points above the water.
+FUNC Waterfall(phase) AS ARRAY
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    CLIFFFACE(4, 16)
+    DIM wall AS ARRAY = TK.TAKEN()
+    TK.START(4, 7)
+    TK.LAY(wall, 0, 16)
+    FOR y = 0 TO 111
+        DIM half AS DOUBLE = IIF(y < 18, 13, 14 + (y - 18) * 0.05 + SIN(y * 0.5) * 0.7)
+        IF still_now THEN half = IIF(y < 18, 13, 15)
+        FOR x = 32 - half TO 31 + half
+            DIM g AS DOUBLE = TK.GRAIN(x, 3, 316)
+            DIM t AS INTEGER = 0
+            DIM white AS BOOLEAN = FALSE
+            IF still_now THEN
+                ' panes of glass, each of one tone from top to bottom
+                DIM pane AS INTEGER = INT((x - 17) / 4)
+                DIM slant AS INTEGER = INT((x - 17 + y * 0.5) / 13)
+                t = 4 + (pane + slant) MOD 2
+                IF (x - 17) MOD 4 = 0 THEN t = 3
+                IF pane = 2 ORELSE pane = 5 THEN white = (y + pane * 9) MOD 40 < 22
+                IF y < 18 THEN
+                    t = 4
+                    white = FALSE
+                    IF y MOD 6 = 2 ANDALSO (x + INT(y / 6) * 5) MOD 11 < 6 THEN t = 5
+                ENDIF
+                ' the sheet ends in points above the lagoon
+                DIM tip AS INTEGER = 78 + ABS(((x - 17) MOD 8) - 4) * 3 + (pane MOD 3) * 2
+                IF y > tip THEN t = -1
+                IF y = tip ORELSE (y < tip ANDALSO ABS(x - 31.5) > half - 1) THEN
+                    t = 2
+                    white = FALSE
+                ENDIF
+            ELSE
+                DIM run AS INTEGER = (y * 2 - phase * 8 + INT(g * 32) + 640) MOD 32
+                t = IIF(run < 8 + g * 6, 5, IIF(run < 18, 4, 3))
+                white = run < 3
+                IF ABS(x - 31.5) > half - 2 THEN white = TRUE
+                IF y < 18 THEN
+                    t = IIF((y - phase * 2 + INT(g * 8) + 64) MOD 8 < 2, 5, 4)
+                    white = FALSE
+                    IF ABS(x - 31.5) > half - 2 THEN t = 3
+                ENDIF
+                IF y >= 16 ANDALSO y < 20 THEN white = TK.GRAIN(x, phase, 317) > 0.3
+                IF y > 92 THEN
+                    DIM foam AS DOUBLE = TK.GRAIN(x, y + phase * 7, 318)
+                    white = foam > 0.3
+                    t = 5
+                ENDIF
+            ENDIF
+            IF t >= 0 THEN TK.DOT(x, y, IIF(white, snow[5], water[t]))
+        NEXT x
+    NEXT y
+    IF still_now THEN
+        ' drops that hang in the air under the points
+        FOR x = 0 TO 6
+            TK.BAR(19 + x * 4 + (x MOD 2), 102 + (x * 5) MOD 8, 1, 2, snow[5])
+        NEXT x
+    ELSE
+        ' two rocks the water breaks on, and spray beside the fall
+        TK.BALL(24, 52, 4, 3, drift, 1, 4, 0)
+        TK.BALL(39, 74, 4.5, 3, drift, 1, 4, 0)
+        FOR x = 0 TO 9
+            DIM a AS DOUBLE = TK.GRAIN(x, phase, 319)
+            TK.DOT(13 + x * 4.2, 96 + a * 12, snow[5])
+        NEXT x
+    ENDIF
+    RETURN TK.TAKEN()
+ENDFUNC
+
+' What the fall does to the lagoon under it, four cells wide and two rows.
+' Alive: foam and rings that widen. Still: a few drops that hang.
+FUNC Spray(phase) AS ARRAY
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    TK.START(4, 2)
+    IF still_now THEN
+        FOR x = 0 TO 5
+            TK.BAR(14 + x * 7, 1 + (x * 3) MOD 5, 1, 2, snow[5])
+        NEXT x
+        RETURN TK.TAKEN()
+    ENDIF
+    FOR y = 0 TO 31
+        FOR x = 0 TO 63
+            DIM u AS DOUBLE = (x - 31.5) / 26
+            DIM v AS DOUBLE = (y + 4) / 26
+            DIM far AS DOUBLE = SQR(u * u + v * v)
+            DIM g AS DOUBLE = TK.GRAIN(x, y + phase * 5, 321)
+            IF far < 0.62 ANDALSO g > 0.25 + far * 0.6 THEN
+                TK.DOT(x, y, snow[5])
+            ELSEIF far < 0.7 ANDALSO g > 0.5 THEN
+                TK.DOT(x, y, sea[5])
+            ELSEIF far < 1.18 THEN
+                ' rings that widen with the phases
+                DIM ring AS DOUBLE = (far * 6.5 - phase * 0.5) - FLOOR(far * 6.5 - phase * 0.5)
+                IF ring < 0.22 ANDALSO far > 0.72 ANDALSO TK.GRAIN(INT(x / 5), INT(far * 6.5 - phase * 0.5), 322) > 0.3 THEN TK.DOT(x, y, sea[IIF(far < 0.95, 5, 4)])
+            ENDIF
+        NEXT x
+    NEXT y
+    RETURN TK.TAKEN()
+ENDFUNC
+
+EXPORT SUB CLIFFS()
+    DIM k AS INTEGER
+    CLIFFFACE(4, 0)
+    TK.STAMP("Isle cliff", REPEAT$("x", 24))
+    FOR k = 0 TO 1
+        CLIFFFACE(1, IIF(k = 0, 0, 48))
+        RaggedEnd(k = 0)
+        TK.STAMP(IIF(k = 0, "Isle cliff, left end", "Isle cliff, right end"), "xxxxxx")
+    NEXT k
+    DIM falls AS ARRAY = SELECT(LAMBDA p -> Waterfall(p), IOTA(4, 0))
+    TK.GIVE(falls[0])
+    TK.STAMP("Waterfall", REPEAT$("x", 28), DROP(1, falls), 6)
+    DIM mist AS ARRAY = SELECT(LAMBDA p -> Spray(p), IOTA(4, 0))
+    TK.GIVE(mist[0])
+    TK.STAMP("Waterfall spray", "", DROP(1, mist), 6)
+ENDSUB

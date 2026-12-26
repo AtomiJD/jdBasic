@@ -692,7 +692,7 @@ SUB SortObjects()
         IF NOT MAP.EXISTS(by_name, o{"name"}) THEN by_name{o{"name"}} = o
         IF NOT MAP.EXISTS(by_type, kind$) THEN by_type{kind$} = []
         PUSH(by_type{kind$}, o)
-        IF kind$ = "sign" ORELSE kind$ = "search" ORELSE kind$ = "dig" ORELSE kind$ = "bell" ORELSE kind$ = "pier" ORELSE kind$ = "lever" ORELSE kind$ = "seal" ORELSE (kind$ = "lamp" ANDALSO (Props(o){"lit"} ?? 0) = 0) ORELSE (kind$ = "spot" ANDALSO MAP.EXISTS(Props(o), "talk")) THEN PUSH(to_touch, o)
+        IF kind$ = "sign" ORELSE kind$ = "search" ORELSE kind$ = "dig" ORELSE kind$ = "bell" ORELSE kind$ = "pier" ORELSE kind$ = "lever" ORELSE kind$ = "seal" ORELSE kind$ = "landmark" ORELSE (kind$ = "lamp" ANDALSO (Props(o){"lit"} ?? 0) = 0) ORELSE (kind$ = "spot" ANDALSO MAP.EXISTS(Props(o), "talk")) THEN PUSH(to_touch, o)
     NEXT o
 ENDSUB
 
@@ -1136,9 +1136,21 @@ SUB MakeOne(o)
         CASE "foe"
             IF (BUNNY_RULES.S{"taken"}{map_name$ + "/" + o{"name"}} ?? -1) = BUNNY_RULES.S{"day"} THEN EXITSUB
             ' Some there is only one of.
-            IF (BUNNY_RULES.D{"foes"}{id$}{"once"} ?? FALSE) ANDALSO (BUNNY_RULES.S{"beaten"}{id$} ?? 0) > 0 THEN EXITSUB
+            IF ((BUNNY_RULES.D{"foes"}{id$} ?? {}){"once"} ?? FALSE) ANDALSO (BUNNY_RULES.S{"beaten"}{id$} ?? 0) > 0 THEN EXITSUB
             a = NewActor(o{"name"}, "foe", id$, "foe_" + id$, mid_x, foot_y)
             a{"asleep"} = (p{"sleep"} ?? 0) = 1
+        CASE "statue"
+            ' A figure of stone until it is woken, then the person it was.
+            IF BUNNY_RULES.HOLDS("flag.woke_" + id$) THEN
+                a = NewActor(o{"name"}, "person", id$, "npc_" + id$, mid_x, foot_y)
+            ELSE
+                a = NewActor(o{"name"}, "statue", id$, "npc_" + id$ + "_stone", mid_x, foot_y)
+                a{"clip"} = "idle_" + (p{"face"} ?? "down")
+            ENDIF
+            a{"face"} = p{"face"} ?? "down"
+            a{"solid"} = TRUE
+        CASE "parrot"
+            a = NewActor(o{"name"}, "animal", id$, "animal_parrot", mid_x, foot_y)
         CASE "chest"
             a = NewActor(o{"name"}, "chest", id$, "prop_chest", mid_x, foot_y)
             a{"clip"} = IIF(Taken(o{"name"}), "open", "idle")
@@ -1501,7 +1513,25 @@ EXPORT SUB DRIFT(dx, dy)
         ENDIF
     NEXT o
     IF gust_here$ = "" THEN gust_in$ = ""
+    ' A current carries the ship whatever is steered; a reef sets it back.
+    FOR EACH o IN by_type{"current"} ?? []
+        IF Inside(o, p{"x"}, p{"y"}) THEN
+            DIM borne = Shoved(WayOf(Props(o){"dir"}), ((W{"calm"} ?? {}){"current"} ?? 18) * spent)
+        ENDIF
+    NEXT o
+    FOR EACH o IN by_type{"reef"} ?? []
+        IF Inside(o, p{"x"}, p{"y"}) THEN
+            BackToBuoy
+            SEA_NEWS$ = "calm.back"
+            EXITSUB
+        ENDIF
+    NEXT o
 ENDSUB
+
+' The map has wind, waves, currents or reefs that move the ship.
+FUNC SeaMoves() AS BOOLEAN
+    RETURN MAP.EXISTS(by_type, "gust") ORELSE MAP.EXISTS(by_type, "wave") ORELSE MAP.EXISTS(by_type, "current") ORELSE MAP.EXISTS(by_type, "reef")
+ENDFUNC
 
 SUB WalkPlayer()
     IF HOPPING() THEN
@@ -1511,7 +1541,7 @@ SUB WalkPlayer()
     DIM dx = IIF(BUNNY_CORE.HELD("right"), 1, 0) - IIF(BUNNY_CORE.HELD("left"), 1, 0)
     DIM dy = IIF(BUNNY_CORE.HELD("down"), 1, 0) - IIF(BUNNY_CORE.HELD("up"), 1, 0)
     StepPlayer(dx, dy, BUNNY_CORE.HELD("run"))
-    IF sailing ANDALSO (MAP.EXISTS(by_type, "gust") ORELSE MAP.EXISTS(by_type, "wave")) THEN DRIFT(dx, dy)
+    IF sailing ANDALSO SeaMoves() THEN DRIFT(dx, dy)
 ENDSUB
 
 EXPORT SUB StepPlayer(dx, dy, fast)
@@ -1519,6 +1549,8 @@ EXPORT SUB StepPlayer(dx, dy, fast)
     DIM sail_speed = W{"walk"}{"sail"} ?? 104
     ' Where wind and waves are, the ship is as slow as the storm makes it.
     IF MAP.EXISTS(by_type, "gust") ORELSE MAP.EXISTS(by_type, "wave") THEN sail_speed = (W{"storm"} ?? {}){"sail"} ?? sail_speed
+    ' Where currents and reefs are, the ship is towed.
+    IF MAP.EXISTS(by_type, "current") ORELSE MAP.EXISTS(by_type, "reef") THEN sail_speed = (W{"calm"} ?? {}){"tow"} ?? sail_speed
     DIM go = SPENTNOW() * IIF(sailing, sail_speed, IIF(fast, W{"walk"}{"run"}, W{"walk"}{"speed"}))
     DIM hit_one = NONE
     p{"moving"} = dx <> 0 ORELSE dy <> 0
@@ -2483,6 +2515,11 @@ DIM gloom_asked = -1000
 DIM gloom_sign$ = ""
 
 ' What a lamp of this map needs to be lit, "" when it needs nothing.
+' The item a statue of the map is woken with, or "".
+EXPORT FUNC WAKENEEDS$()
+    RETURN here{"wake_needs"} ?? ""
+ENDFUNC
+
 EXPORT FUNC LAMPNEEDS$()
     RETURN here{"lamp_needs"} ?? ""
 ENDFUNC
@@ -2801,6 +2838,16 @@ SUB DrawActor(a, cam_x, cam_y)
         ELSE
             BUNNY_CORE.DRAWFEET(vessel$, IIF(a{"moving"} ANDALSO NOT still_sea, "sail", "idle"), ms, x, y + 5 + bob)
         ENDIF
+        ' A map may name who tows the ship: drawn before the bow, the end of
+        ' its rope at the hawse.
+        DIM tow$ = MAPDATA(){"tow"} ?? ""
+        IF tow$ <> "" THEN
+            IF sail_left THEN
+                DrawTurned(tow$, IIF(a{"moving"}, "sail", "idle"), ms, x - 43, y + 2 + bob)
+            ELSE
+                BUNNY_CORE.DRAWFEET(tow$, IIF(a{"moving"}, "sail", "idle"), ms, x + 42, y + 2 + bob)
+            ENDIF
+        ENDIF
         IF own_ship$ = "" THEN BUNNY_CORE.DRAWFEET(a{"sheet"}, "idle_" + a{"face"}, ms, x, y - 5 + bob)
         EXITSUB
     ENDIF
@@ -2832,6 +2879,8 @@ SUB DrawActor(a, cam_x, cam_y)
         DrawTurned(a{"sheet"}, ClipNow$(a), ms, x, y)
     ELSE
         BUNNY_CORE.DRAWFEET(a{"sheet"}, ClipNow$(a), ms, x, y - INT(a{"lift"} ?? 0))
+        ' A prop may have an upper sheet that stands on the lower one.
+        IF a{"kind"} = "prop" ANDALSO BUNNY_CORE.THERE(a{"sheet"} + "_top.png") THEN BUNNY_CORE.DRAWFEET(a{"sheet"} + "_top", ClipNow$(a), ms, x, y - 64)
     ENDIF
     IF a{"kind"} = "person" ORELSE (a{"kind"} = "hero" ANDALSO FIND_IN_ARRAY(W{"umbrella_heroes"}, a{"id"}) >= 0) THEN BUNNY_WEATHER.DRAWUMBRELLA(a{"id"}, x, y, ms)
     IF a{"emote"} <> "" THEN

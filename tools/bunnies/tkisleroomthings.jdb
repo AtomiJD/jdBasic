@@ -1,0 +1,622 @@
+' What stands in the rooms of Dragon Tooth Isle: the camp of the woken crew,
+' the cave behind the waterfall, the hall of the temple with its reliefs and
+' plates, and the treasure chamber with the chest and the plinth.
+OPTION "EXPLICIT"
+IMPORT TK
+EXPORT MODULE TKISLEROOMTHINGS
+
+DIM sand AS ARRAY = TK.TONES("sand")
+DIM drift AS ARRAY = TK.TONES("drift")
+DIM wood AS ARRAY = TK.TONES("wood")
+DIM ash AS ARRAY = TK.TONES("ash")
+DIM stone AS ARRAY = TK.TONES("stone")
+DIM night AS ARRAY = TK.TONES("night")
+DIM gold AS ARRAY = TK.TONES("gold")
+DIM mustard AS ARRAY = TK.TONES("mustard")
+DIM plaster AS ARRAY = TK.TONES("plaster")
+DIM kelp AS ARRAY = TK.TONES("kelp")
+DIM grass AS ARRAY = TK.TONES("grass")
+DIM sea AS ARRAY = TK.TONES("sea")
+DIM snow AS ARRAY = TK.TONES("snow")
+DIM cream AS ARRAY = TK.TONES("cream")
+DIM red AS ARRAY = TK.TONES("red")
+DIM coral AS ARRAY = TK.TONES("coral")
+DIM lava AS ARRAY = TK.TONES("lava")
+DIM blue AS ARRAY = TK.TONES("blue")
+DIM glow AS ARRAY = TK.TONES("glow")
+DIM pumpkin AS ARRAY = TK.TONES("pumpkin")
+
+' ---- the camp ----
+
+' A flame of three tongues over x0, y0; turn is its phase.
+SUB Flame(x0, y0, size, turn)
+    DIM k AS INTEGER
+    FOR k = -1 TO 1
+        DIM high AS INTEGER = size - ABS(k) * 2 + ((turn + k + 3) MOD 3) - 1
+        TK.SHAPE([[x0 + k * 3 - 2, y0], [x0 + k * 3 + 2, y0], [x0 + k * 3 + ((turn + k + 3) MOD 3) - 1, y0 - high]], lava[IIF(k = 0, 4, 3)])
+    NEXT k
+    TK.BAR(x0 - 1, y0 - 2, 2, 2, lava[5])
+ENDSUB
+
+FUNC Hammock() AS ARRAY
+    DIM x AS INTEGER
+    TK.START(3, 2)
+    FOR x = 5 TO 42
+        DIM sag AS INTEGER = ROUND(11 + 8 * SIN(3.14159 * (x - 5) / 37))
+        TK.BAR(x, sag, 1, 5, cream[IIF(x MOD 6 < 2, 2, 3)])
+        TK.DOT(x, sag, cream[4])
+        TK.DOT(x, sag + 4, cream[1])
+        IF x MOD 6 = 0 THEN TK.BAR(x, sag + 1, 1, 3, coral[2])
+    NEXT x
+    TK.BLOCK(2, 6, 3, 24, wood, 3)
+    TK.BLOCK(43, 6, 3, 24, wood, 2)
+    TK.OUTLINE(1)
+    TK.SHADOW(24, 30, 20, 1.6)
+    RETURN TK.TAKEN()
+ENDFUNC
+
+' The pot of the cook on its fire: black iron, a soup that bubbles, steam.
+FUNC CookPot(turn) AS ARRAY
+    DIM k AS INTEGER
+    TK.START(2, 2)
+    TK.BAR(6, 27, 20, 3, wood[1])
+    TK.BAR(9, 26, 5, 2, wood[2])
+    TK.BAR(19, 26, 5, 2, wood[2])
+    Flame(11, 27, 5, turn)
+    Flame(21, 27, 5, turn + 1)
+    TK.OVAL(16, 17, 11, 8, night[2])
+    TK.OVAL(15, 16, 9, 6, night[3])
+    TK.BAR(5, 9, 22, 3, night[3])
+    TK.BAR(5, 9, 22, 1, night[4])
+    TK.BAR(7, 10, 18, 2, pumpkin[3])
+    FOR k = 0 TO 2
+        TK.DOT(9 + ((k * 7 + turn * 5) MOD 15), 10 + (k + turn) MOD 2, pumpkin[5])
+    NEXT k
+    TK.DOT(4, 14, night[1])
+    TK.DOT(27, 14, night[1])
+    TK.OUTLINE(1)
+    FOR k = 0 TO 2
+        TK.DOT(12 + k * 4 + ((turn + k) MOD 2), 6 - ((turn * 2 + k * 3) MOD 6), snow[4])
+    NEXT k
+    TK.SHADOW(17, 30, 12, 1.6)
+    RETURN TK.TAKEN()
+ENDFUNC
+
+' A table of planks, and on it half a map with a torn edge and a cross.
+SUB MapTable()
+    DIM y AS INTEGER
+    TK.START(2, 2)
+    TK.BLOCK(4, 20, 3, 10, wood, 2)
+    TK.BLOCK(25, 20, 3, 10, wood, 1)
+    TK.BLOCK(1, 9, 30, 12, wood, 3)
+    TK.BAR(1, 19, 30, 2, wood[1])
+    TK.BAR(1, 13, 30, 1, wood[2])
+    FOR y = 10 TO 17
+        TK.BAR(6, y, 13 + (y MOD 3), 1, cream[4])
+    NEXT y
+    TK.BAR(6, 10, 13, 1, cream[5])
+    TK.LETTERS(8, 11, ["b.b...", ".b..x.", "..bx.x", "....x."], {"b": wood[1], "x": red[3]})
+    TK.BAR(24, 11, 3, 4, gold[2])
+    TK.OUTLINE(1)
+    TK.SHADOW(17, 30, 14, 1.6)
+ENDSUB
+
+SUB Box(name$, mark AS BOOLEAN)
+    TK.START(1, 2)
+    TK.BLOCK(1, 15, 14, 15, wood, 2)
+    TK.SHAPE([[1, 15], [3, 10], [14, 10], [14, 15]], wood[4])
+    TK.BAR(3, 10, 11, 1, wood[5])
+    TK.BAR(1, 19, 14, 1, wood[1])
+    TK.BAR(1, 25, 14, 1, wood[1])
+    TK.BAR(5, 15, 1, 15, wood[1])
+    TK.BAR(10, 15, 1, 15, wood[1])
+    IF mark THEN TK.LETTERS(6, 20, ["n.n", ".n.", "n.n"], {"n": night[1]})
+    TK.OUTLINE(1)
+    TK.SHADOW(9, 30, 7, 1.4)
+    TK.STAMP(name$, ". x")
+ENDSUB
+
+SUB Keg()
+    DIM y AS INTEGER
+    TK.START(1, 2)
+    FOR y = 10 TO 29
+        DIM half AS INTEGER = 5 + IIF(y > 13 ANDALSO y < 26, 1, 0)
+        TK.BAR(8 - half, y, half * 2, 1, wood[3])
+        TK.DOT(8 - half, y, wood[4])
+        TK.DOT(7 + half, y, wood[1])
+        TK.DOT(6, y, wood[2])
+        TK.DOT(10, y, wood[2])
+    NEXT y
+    TK.BAR(3, 10, 10, 2, wood[4])
+    TK.BAR(2, 14, 12, 1, stone[3])
+    TK.BAR(2, 25, 12, 1, stone[2])
+    TK.OUTLINE(1)
+    TK.SHADOW(9, 30, 7, 1.4)
+    TK.STAMP("Keg", ". x")
+ENDSUB
+
+' A keg of rum on its side on two chocks, with three crosses and a tap.
+SUB RumKeg()
+    TK.START(2, 2)
+    TK.BAR(6, 27, 6, 3, wood[1])
+    TK.BAR(20, 27, 6, 3, wood[1])
+    TK.OVAL(16, 18, 13, 10, wood[2])
+    TK.OVAL(15, 18, 10, 8.4, wood[3])
+    TK.OVAL(15, 18, 8, 6.6, wood[4])
+    TK.STROKE(15, 12, 15, 24, wood[2])
+    TK.LETTERS(9, 16, ["n.n.n.n.n.n", ".n...n...n.", "n.n.n.n.n.n"], {"n": night[1]})
+    TK.BAR(26, 20, 4, 2, gold[2])
+    TK.BAR(29, 20, 1, 4, gold[1])
+    TK.OUTLINE(1)
+    TK.SHADOW(17, 30, 13, 1.6)
+ENDSUB
+
+SUB SmallCamp()
+    DIM y AS INTEGER
+    DIM k AS INTEGER
+    ' a mat to sleep on, with a rolled blanket for the head
+    TK.START(1, 2)
+    FOR y = 3 TO 29
+        TK.BAR(2, y, 12, 1, kelp[IIF(y MOD 3 = 0, 2, 3)])
+    NEXT y
+    TK.BAR(2, 3, 1, 27, kelp[4])
+    TK.BAR(13, 3, 1, 27, kelp[1])
+    TK.BLOCK(3, 4, 10, 5, coral, 3)
+    TK.BAR(2, 29, 12, 1, kelp[1])
+    TK.STAMP("Sleeping mat", "..")
+    ' a lantern that hangs from the roof
+    TK.START(1, 2)
+    TK.BAR(7, 0, 1, 9, night[3])
+    TK.SHAPE([[6, 9], [10, 9], [12, 12], [4, 12]], stone[2])
+    TK.BLOCK(4, 12, 8, 8, gold, 4)
+    TK.BAR(5, 13, 6, 6, gold[5])
+    TK.BAR(7, 15, 2, 4, lava[4])
+    TK.BAR(3, 20, 10, 2, stone[1])
+    TK.OUTLINE(0)
+    TK.STAMP("Lantern", "..")
+    ' a sack of sailcloth
+    TK.START(1, 1)
+    TK.BALL(8, 9, 6, 6, cream, 1, 4, 0.1)
+    TK.BAR(6, 2, 4, 2, cream[2])
+    TK.BAR(6, 4, 4, 1, wood[1])
+    TK.OUTLINE(1)
+    TK.STAMP("Sack", "x")
+    ' herbs, peppers and a fish on a line along the wall
+    TK.START(2, 1)
+    TK.STROKE(0, 2, 31, 3, drift[3])
+    FOR k = 0 TO 4
+        DIM x AS INTEGER = 2 + k * 6
+        DIM hue AS ARRAY = [kelp, red, kelp, mustard, kelp][k]
+        TK.BAR(x, 3, 3, 7 + (k MOD 2) * 2, hue[3])
+        TK.BAR(x, 3, 1, 7 + (k MOD 2) * 2, hue[4])
+        TK.BAR(x + 2, 4, 1, 6, hue[1])
+    NEXT k
+    TK.LETTERS(24, 3, [".ss.", "sSSs", "sSSs", ".ss.", ".ss.", "s..s"], {"s": stone[4], "S": stone[2]})
+    TK.STAMP("Herbs on a line", "xx")
+    ' an opening in the wall with a flap of sailcloth, the sky and a palm in it
+    TK.START(2, 2)
+    TK.BLOCK(3, 5, 26, 22, sand, 2)
+    TK.BAR(5, 7, 22, 18, blue[4])
+    TK.BAR(5, 19, 22, 6, sea[3])
+    TK.BAR(5, 18, 22, 1, sea[5])
+    TK.LETTERS(16, 8, ["..gg.gg..", ".g..g..g.", "g...d...g", "....d....", "....d....", "...d.....", "...d....."], {"g": kelp[3], "d": drift[2]})
+    TK.SHAPE([[5, 7], [15, 7], [9, 16], [5, 18]], cream[3])
+    TK.STROKE(15, 7, 9, 16, cream[1])
+    TK.STAMP("Sailcloth window", "xxxx")
+    ' a sea chest with bands of iron
+    TK.START(2, 1)
+    TK.BLOCK(2, 3, 28, 12, wood, 2)
+    TK.BAR(2, 3, 28, 3, wood[3])
+    TK.BAR(7, 3, 2, 12, stone[2])
+    TK.BAR(23, 3, 2, 12, stone[2])
+    TK.BAR(14, 6, 4, 4, gold[3])
+    TK.OUTLINE(1)
+    TK.STAMP("Sea chest", "xx")
+ENDSUB
+
+' ---- the cave ----
+
+SUB Cone(x0, foot, half, high)
+    TK.SHAPE([[x0 - half, foot], [x0 + half, foot], [x0 + 1, foot - high], [x0, foot - high]], drift[2])
+    TK.STROKE(x0 - half + 1, foot - 1, x0, foot - high + 1, drift[4])
+    TK.STROKE(x0 + half - 1, foot - 1, x0 + 1, foot - high + 1, drift[1])
+    TK.BAR(x0 - half + 2, foot - INT(high / 3), half, 1, drift[1])
+ENDSUB
+
+SUB CaveThings()
+    TK.START(1, 2)
+    Cone(8, 30, 5, 22)
+    TK.OUTLINE(1)
+    TK.SHADOW(10, 30, 7, 1.4)
+    TK.STAMP("Stalagmite", ". x")
+    TK.START(2, 2)
+    Cone(8, 30, 5, 16)
+    Cone(21, 30, 6, 25)
+    Cone(14, 31, 4, 10)
+    TK.OUTLINE(1)
+    TK.SHADOW(18, 30.5, 13, 1.4)
+    TK.STAMP("Stalagmites", ".. xx")
+    ' crystals that shine by themselves
+    TK.START(1, 1)
+    TK.SHAPE([[3, 14], [7, 14], [5, 4]], glow[3])
+    TK.SHAPE([[7, 14], [12, 14], [10, 7]], glow[2])
+    TK.SHAPE([[11, 14], [14, 14], [13, 10]], glow[4])
+    TK.STROKE(4, 13, 5, 5, glow[5])
+    TK.OUTLINE(1)
+    TK.STAMP("Crystals", "x")
+    TK.START(2, 1)
+    TK.BALL(15, 9, 13, 6.4, drift, 1, 4, 0.2)
+    TK.OUTLINE(1)
+    TK.STAMP("Cave boulder", "xx")
+    ' what is left of a pirate: a skull with a red cloth, ribs, a cutlass
+    TK.START(2, 1)
+    TK.LETTERS(2, 4, [".rrrr.", "rwwwwr", "wnwwnw", "wwwwww", ".wnnw.", ".wwww."], {"r": red[3], "w": snow[3], "n": night[1]})
+    TK.LETTERS(11, 5, ["w.w.w.w", "wwwwwww", "w.w.w.w", "......."], {"w": snow[2]})
+    TK.STROKE(19, 12, 30, 7, stone[4])
+    TK.BAR(18, 12, 3, 2, gold[2])
+    TK.STAMP("Bones of a pirate", "..")
+ENDSUB
+
+' ---- the temple ----
+
+' A sunk panel with a frame, for a relief.
+SUB Panel(x0, y0, w, h)
+    TK.BAR(x0 - 1, y0 - 1, w + 2, h + 2, ash[4])
+    TK.BAR(x0, y0, w, h, ash[2])
+    TK.BAR(x0, y0, w, 2, ash[0])
+    TK.BAR(x0, y0, 1, h, ash[1])
+ENDSUB
+
+' The face of the captain in stone: his hat with the tooth, two eyes, a
+' mouth full of teeth.
+SUB CaptainRelief(x0, y0)
+    DIM k AS INTEGER
+    Panel(x0, y0, 44, 28)
+    TK.SHAPE([[x0 + 5, y0 + 13], [x0 + 12, y0 + 5], [x0 + 22, y0 + 2], [x0 + 32, y0 + 5], [x0 + 39, y0 + 13], [x0 + 22, y0 + 10]], ash[4])
+    TK.STROKE(x0 + 6, y0 + 13, x0 + 22, y0 + 10, ash[1])
+    TK.STROKE(x0 + 22, y0 + 10, x0 + 38, y0 + 13, ash[1])
+    TK.STROKE(x0 + 12, y0 + 5, x0 + 22, y0 + 2, ash[5])
+    TK.SHAPE([[x0 + 20, y0 + 4], [x0 + 25, y0 + 4], [x0 + 22.5, y0 + 9]], plaster[5])
+    TK.BAR(x0 + 10, y0 + 12, 24, 14, ash[1])
+    TK.BAR(x0 + 11, y0 + 12, 22, 13, ash[3])
+    TK.BAR(x0 + 11, y0 + 12, 1, 13, ash[4])
+    TK.BAR(x0 + 14, y0 + 14, 6, 4, night[1])
+    TK.BAR(x0 + 24, y0 + 14, 6, 4, night[1])
+    TK.DOT(x0 + 16, y0 + 16, gold[3])
+    TK.DOT(x0 + 26, y0 + 16, gold[3])
+    TK.BAR(x0 + 21, y0 + 15, 2, 5, ash[4])
+    TK.BAR(x0 + 23, y0 + 15, 1, 5, ash[1])
+    TK.BAR(x0 + 13, y0 + 21, 18, 4, night[1])
+    FOR k = 0 TO 5
+        TK.BAR(x0 + 14 + k * 3, y0 + 21, 2, 3, plaster[5])
+    NEXT k
+    TK.BAR(x0 + 6, y0 + 19, 4, 2, ash[4])
+    TK.BAR(x0 + 34, y0 + 19, 4, 2, ash[4])
+ENDSUB
+
+SUB Reliefs()
+    DIM looks AS MAP = {"o": ash[4], "s": ash[0]}
+    TK.START(3, 2)
+    CaptainRelief(2, 2)
+    TK.STAMP("Relief of the captain", "xxxxxx")
+    TK.START(2, 2)
+    Panel(1, 4, 30, 24)
+    TK.LETTERS(2, 7, ["..oo....oo....oo....oo......", ".o..o..o..o..o..o..o..o.....", "o....oo....oo....oo....oo..."], looks)
+    TK.LETTERS(11, 13, ["....oo....", "....oo....", ".oooooooo.", "....oo....", "o...oo...o", "o...oo...o", ".o..oo..o.", "..oooooo.."], looks)
+    TK.LETTERS(2, 23, ["..oo....oo....oo....oo......", ".o..o..o..o..o..o..o..o.....", "o....oo....oo....oo....oo..."], looks)
+    TK.STAMP("Relief of the waves", "xxxx")
+    TK.START(2, 2)
+    Panel(1, 4, 30, 24)
+    TK.LETTERS(3, 7, ["...o..o..o...", "....ooooo....", ".o.o.....o.o.", "..o..ooo..o..", "oo..o...o..oo", "..o..ooo..o..", ".o.o.....o.o.", "....ooooo....", "...o..o..o..."], looks)
+    TK.LETTERS(18, 15, ["...ooo.....", "..ooooo....", ".oo.ooooo..", "ooo.oooooo.", "...ooooooo.", "...oooooooo", "....ooooo..", ".....o.o...", "....oo.oo.."], looks)
+    TK.STAMP("Relief of the sun", "xxxx")
+    TK.START(1, 2)
+    Panel(2, 4, 12, 24)
+    TK.SHAPE([[4, 8], [12, 8], [8, 24]], plaster[5])
+    TK.STROKE(11, 9, 8, 23, plaster[2])
+    TK.STAMP("Relief of the tooth", "xx")
+    ' a half map cut into the wall: a coast, paces as dots, a cross
+    TK.START(2, 2)
+    Panel(1, 4, 30, 24)
+    TK.LETTERS(4, 8, ["..ooooo.......", ".o.....oo.....", "o........o....", "o....s...o....", ".o..s.s...o...", "..o.....s..o..", "...oo....s.o..", ".....ooo..x.x.", "........o..x..", ".........ox.x."], {"o": ash[4], "s": ash[0], "x": plaster[5]})
+    TK.STAMP("Relief of the map", "xxxx")
+ENDSUB
+
+' A pillar that stands alone: a shaft of drums, a tooth on top.
+SUB Pillar()
+    DIM k AS INTEGER
+    TK.START(1, 3)
+    FOR k = 0 TO 3
+        TK.BLOCK(4, 12 + k * 8, 9, 8, ash, 3)
+    NEXT k
+    TK.BLOCK(2, 9, 13, 4, ash, 4)
+    TK.BLOCK(2, 43, 13, 4, ash, 3)
+    TK.SHAPE([[4, 9], [8, 0], [12, 9]], plaster[4])
+    TK.STROKE(4, 8, 8, 1, plaster[5])
+    TK.DOT(6, 30, kelp[3])
+    TK.BAR(5, 40, 3, 3, kelp[3])
+    TK.OUTLINE(1)
+    TK.SHADOW(11, 46, 7, 2)
+ENDSUB
+
+' A bowl of stone on a foot, with a fire in it.
+FUNC Brazier(turn) AS ARRAY
+    TK.START(1, 2)
+    TK.BLOCK(6, 20, 4, 9, ash, 2)
+    TK.BLOCK(4, 28, 8, 3, ash, 3)
+    TK.SHAPE([[2, 15], [14, 15], [11, 21], [5, 21]], ash[3])
+    TK.BAR(2, 14, 12, 2, ash[4])
+    TK.OUTLINE(1)
+    Flame(8, 14, 7, turn)
+    TK.SHADOW(9, 30.5, 6, 1.2)
+    RETURN TK.TAKEN()
+ENDFUNC
+
+' A guard of stone: a head with a brow, deep eyes and teeth.
+SUB Guard()
+    DIM k AS INTEGER
+    TK.START(2, 3)
+    TK.BLOCK(5, 12, 22, 34, ash, 3)
+    TK.BLOCK(3, 8, 26, 7, ash, 4)
+    TK.BAR(8, 18, 6, 5, night[1])
+    TK.BAR(18, 18, 6, 5, night[1])
+    TK.DOT(10, 20, gold[3])
+    TK.DOT(20, 20, gold[3])
+    TK.BAR(15, 19, 2, 9, ash[4])
+    TK.BAR(17, 19, 1, 9, ash[1])
+    TK.BAR(8, 32, 16, 6, night[1])
+    FOR k = 0 TO 4
+        TK.BAR(9 + k * 3, 32, 2, 4, plaster[5])
+    NEXT k
+    TK.SHAPE([[11, 8], [16, 1], [21, 8]], plaster[4])
+    TK.BAR(6, 40, 5, 5, kelp[3])
+    TK.BAR(22, 42, 4, 3, kelp[2])
+    TK.OUTLINE(1)
+    TK.SHADOW(20, 45.5, 13, 2.4)
+ENDSUB
+
+' The door of stone in a wall, two cells wide and three rows: jambs and a
+' lintel, and between them either the two leaves with the tooth across them
+' or the dark way in with its steps.
+SUB DoorPicture(ajar AS BOOLEAN)
+    DIM k AS INTEGER
+    TK.START(2, 3)
+    IF ajar THEN
+        TK.BAR(3, 6, 26, 42, night[0])
+        FOR k = 0 TO 4
+            TK.BAR(3 + k, 26 + k * 4, 26 - k * 2, 4, stone[MIN([3, k])])
+            TK.BAR(3 + k, 26 + k * 4, 26 - k * 2, 1, stone[MIN([4, k + 1])])
+        NEXT k
+        TK.BAR(3, 6, 2, 42, stone[1])
+        TK.BAR(27, 6, 2, 42, stone[0])
+        TK.BAR(12, 12, 8, 1, gold[1])
+        TK.DOT(15, 14, gold[2])
+    ELSE
+        TK.BAR(3, 6, 26, 42, stone[2])
+        TK.BAR(3, 6, 26, 2, stone[0])
+        TK.BAR(3, 8, 1, 40, stone[3])
+        TK.BAR(28, 8, 1, 40, stone[1])
+        TK.BAR(15, 8, 1, 40, stone[0])
+        TK.BAR(16, 8, 1, 40, stone[3])
+        TK.SHAPE([[8, 13], [24, 13], [16, 32]], stone[4])
+        TK.SHAPE([[11, 15], [21, 15], [16, 28]], stone[2])
+        TK.STROKE(8, 13, 16, 32, stone[5])
+        TK.BAR(15, 13, 2, 19, stone[1])
+        TK.OVAL(10, 39, 2.6, 2.6, stone[4])
+        TK.OVAL(10, 39, 1.2, 1.2, stone[1])
+        TK.OVAL(22, 39, 2.6, 2.6, stone[4])
+        TK.OVAL(22, 39, 1.2, 1.2, stone[1])
+    ENDIF
+    TK.BLOCK(0, 5, 3, 43, ash, 4)
+    TK.BLOCK(29, 5, 3, 43, ash, 4)
+    FOR k = 0 TO 4
+        TK.BAR(1, 10 + k * 8, 1, 2, ash[2])
+        TK.BAR(30, 10 + k * 8, 1, 2, ash[2])
+    NEXT k
+    TK.BLOCK(0, 0, 32, 6, ash, 4)
+    FOR k = 0 TO 4
+        TK.SHAPE([[3 + k * 6, 1], [7 + k * 6, 1], [5 + k * 6, 5]], ash[2])
+    NEXT k
+ENDSUB
+
+SUB TempleThings()
+    DIM y AS INTEGER
+    Pillar
+    TK.STAMP("Temple pillar", ". . x")
+    DIM fires AS ARRAY = SELECT(LAMBDA p -> Brazier(p), IOTA(3, 0))
+    TK.GIVE(fires[0])
+    TK.STAMP("Brazier", "x x", DROP(1, fires), 6)
+    Guard
+    TK.STAMP("Guard of stone", ".. .. xx")
+    ' a plate in the floor with a tooth on it, up and pressed down
+    TK.START(1, 1)
+    TK.BLOCK(1, 1, 14, 14, ash, 3)
+    TK.BLOCK(3, 3, 10, 10, ash, 2)
+    TK.SHAPE([[5, 5], [11, 5], [8, 11]], ash[4])
+    TK.STAMP("Pressure plate", ".")
+    TK.START(1, 1)
+    TK.BAR(1, 1, 14, 14, ash[0])
+    TK.BLOCK(2, 2, 12, 12, ash, 1)
+    TK.SHAPE([[5, 5], [11, 5], [8, 11]], gold[2])
+    TK.STAMP("Pressure plate, down", ".")
+    ' a head of stone that can be pushed
+    TK.START(1, 1)
+    TK.BLOCK(1, 2, 14, 13, ash, 3)
+    TK.BAR(1, 2, 14, 2, ash[4])
+    TK.BAR(3, 6, 3, 3, night[1])
+    TK.BAR(10, 6, 3, 3, night[1])
+    TK.DOT(4, 7, gold[3])
+    TK.DOT(11, 7, gold[3])
+    TK.BAR(4, 11, 8, 2, night[1])
+    TK.DOT(5, 11, plaster[5])
+    TK.DOT(8, 11, plaster[5])
+    TK.DOT(10, 11, plaster[5])
+    TK.OUTLINE(1)
+    TK.STAMP("Idol head", ".")
+    DoorPicture(FALSE)
+    TK.STAMP("Stone door", "xxxxxx")
+    DoorPicture(TRUE)
+    TK.STAMP("Stone doorway", "......")
+    TK.START(1, 1)
+    TK.STROKE(2, 3, 7, 8, ash[0])
+    TK.STROKE(7, 8, 6, 13, ash[0])
+    TK.STROKE(7, 8, 13, 10, ash[0])
+    TK.STAMP("Cracked slab", ".")
+    ' vines that have found their way down a wall
+    TK.START(1, 3)
+    FOR y = 0 TO 40
+        DIM x AS INTEGER = ROUND(7 + 1.6 * SIN(y * 0.25))
+        TK.DOT(x, y, kelp[2])
+        IF y MOD 5 = 1 THEN TK.LETTERS(x - 3, y, ["ed.", "dc."], {"e": kelp[5], "d": kelp[4], "c": kelp[3]})
+        IF y MOD 5 = 3 THEN TK.LETTERS(x + 1, y, [".de", ".cd"], {"e": kelp[5], "d": kelp[4], "c": kelp[3]})
+    NEXT y
+    TK.STAMP("Wall vines", "xxx")
+ENDSUB
+
+' ---- the treasure chamber ----
+
+' A heap of coins in a box of w x h pixels whose foot is the lower edge.
+SUB Heap(x0, foot, half, high, salt)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    FOR x = x0 - half TO x0 + half
+        DIM top AS INTEGER = foot - ROUND(high * (1 - ((x - x0) / (half + 0.5)) ^ 2) ^ 0.7)
+        FOR y = top TO foot
+            DIM g AS DOUBLE = TK.GRAIN(x, y, salt)
+            DIM t AS INTEGER = IIF(g > 0.8, 4, IIF(g > 0.35, 3, 2))
+            IF y = top THEN t = 4
+            IF g > 0.97 THEN t = 5
+            TK.DOT(x, y, gold[t])
+            IF g < 0.015 THEN TK.DOT(x, y, red[3])
+            IF g > 0.015 ANDALSO g < 0.03 THEN TK.DOT(x, y, sea[4])
+        NEXT y
+    NEXT x
+ENDSUB
+
+' The chest of the captain, three cells wide: bound in gold, a tooth for a
+' lock; open, the lid leans back and the gold shows.
+SUB BigChest(ajar AS BOOLEAN)
+    DIM k AS INTEGER
+    TK.START(3, 2)
+    IF ajar THEN
+        TK.SHAPE([[6, 2], [42, 2], [45, 15], [3, 15]], wood[2])
+        TK.SHAPE([[8, 4], [40, 4], [42, 14], [6, 14]], red[1])
+        TK.BAR(6, 2, 36, 1, wood[4])
+        FOR k = 0 TO 2
+            TK.BAR(9 + k * 14, 2, 3, 13, gold[2])
+        NEXT k
+        Heap(24, 18, 17, 5, 531)
+    ELSE
+        TK.SHAPE([[3, 16], [5, 8], [43, 8], [45, 16]], wood[3])
+        TK.BAR(5, 8, 38, 1, wood[5])
+        TK.BAR(4, 12, 40, 1, wood[2])
+        FOR k = 0 TO 2
+            TK.BAR(9 + k * 14, 8, 3, 9, gold[2])
+            TK.BAR(9 + k * 14, 8, 1, 9, gold[3])
+        NEXT k
+    ENDIF
+    TK.BLOCK(3, 16, 42, 14, wood, 2)
+    TK.BAR(3, 16, 42, 2, gold[2])
+    TK.BAR(3, 16, 42, 1, gold[3])
+    TK.BAR(3, 28, 42, 2, gold[1])
+    FOR k = 0 TO 2
+        TK.BAR(9 + k * 14, 16, 3, 14, gold[2])
+        TK.BAR(9 + k * 14, 16, 1, 14, gold[3])
+    NEXT k
+    TK.BLOCK(20, 18, 8, 8, gold, 3)
+    TK.SHAPE([[22, 20], [26, 20], [24, 25]], plaster[5])
+    TK.OUTLINE(1)
+    TK.SHADOW(26, 30.5, 22, 1.4)
+ENDSUB
+
+FUNC Torch(turn) AS ARRAY
+    TK.START(1, 2)
+    TK.BLOCK(6, 14, 4, 12, wood, 2)
+    TK.BAR(4, 12, 8, 3, stone[2])
+    TK.BAR(4, 12, 8, 1, stone[3])
+    TK.BAR(7, 26, 2, 3, stone[1])
+    Flame(8, 12, 7, turn)
+    RETURN TK.TAKEN()
+ENDFUNC
+
+SUB TreasureThings()
+    DIM k AS INTEGER
+    TK.START(2, 2)
+    Heap(15, 29, 13, 17, 532)
+    TK.LETTERS(18, 9, [".ss.", "s..s", ".ss.", ".ss."], {"s": stone[4]})
+    TK.OUTLINE(1)
+    TK.SHADOW(17, 30.5, 14, 1.2)
+    TK.STAMP("Coin heap", ".. xx")
+    TK.START(1, 1)
+    Heap(8, 14, 6, 8, 533)
+    TK.OUTLINE(1)
+    TK.STAMP("Small coin heap", "x")
+    BigChest(FALSE)
+    TK.STAMP("Captain's chest", "... xxx")
+    ' the open lid alone: the row over the body, which stays as it is
+    BigChest(TRUE)
+    DIM whole AS ARRAY = TK.TAKEN()
+    TK.START(3, 1)
+    TK.LAY(whole, 0, 0)
+    TK.STAMP("Captain's chest, lid open", "...")
+    ' the plinth the statue stands on: two steps and a tooth on the front
+    TK.START(3, 2)
+    TK.BLOCK(5, 4, 38, 12, ash, 4)
+    TK.BAR(5, 4, 38, 1, ash[5])
+    TK.BLOCK(2, 14, 44, 16, ash, 3)
+    TK.BAR(2, 14, 44, 2, ash[4])
+    TK.SHAPE([[20, 18], [28, 18], [24, 27]], plaster[5])
+    TK.STROKE(27, 19, 24, 26, plaster[2])
+    TK.BAR(4, 27, 5, 3, kelp[3])
+    TK.BAR(38, 28, 6, 2, kelp[2])
+    TK.OUTLINE(1)
+    TK.SHADOW(26, 30.5, 23, 1.4)
+    TK.STAMP("Statue plinth", "xxx xxx")
+    ' cups and a crown
+    TK.START(1, 1)
+    TK.LETTERS(1, 4, ["y.y.y.........", "yyyyy....ggg..", "yryuy....ggg..", "yyyyy.....g...", ".........ggg.."], {"y": gold[3], "g": gold[2], "r": red[3], "u": sea[4]})
+    TK.BAR(1, 9, 5, 1, gold[1])
+    TK.OUTLINE(1)
+    TK.STAMP("Gold cups", "x")
+    ' bars of gold, three and two
+    TK.START(1, 1)
+    FOR k = 0 TO 2
+        TK.BLOCK(1 + k * 5, 10, 4, 5, gold, 3)
+    NEXT k
+    TK.BLOCK(3, 5, 4, 5, gold, 3)
+    TK.BLOCK(8, 5, 4, 5, gold, 3)
+    TK.OUTLINE(1)
+    TK.STAMP("Gold bars", "x")
+    ' papers given to the captain to keep, one with a grey seal
+    TK.START(1, 1)
+    TK.LETTERS(1, 3, ["..wwwwwww...", ".wsssswww...", "wwwwwwwwcccc", "wssswwwccccc", "wwwwwwwcsscc", ".wwwwwwccacc", "......ccccc."], {"w": snow[4], "s": snow[1], "c": cream[4], "a": stone[2]})
+    TK.STAMP("Papers", ".")
+    DIM flames AS ARRAY = SELECT(LAMBDA p -> Torch(p), IOTA(3, 0))
+    TK.GIVE(flames[0])
+    TK.STAMP("Wall torch", "xx", DROP(1, flames), 6)
+ENDSUB
+
+EXPORT SUB FURNITURE()
+    DIM k AS INTEGER
+    TK.GIVE(Hammock())
+    TK.STAMP("Hammock", "... xxx")
+    DIM pots AS ARRAY = SELECT(LAMBDA p -> CookPot(p), IOTA(3, 0))
+    TK.GIVE(pots[0])
+    TK.STAMP("Cook pot", "xx xx", DROP(1, pots), 5)
+    MapTable
+    TK.STAMP("Map table", ".. xx")
+    Box("Crate", FALSE)
+    Box("Powder crate", TRUE)
+    Keg
+    RumKeg
+    TK.STAMP("Rum keg", ".. xx")
+    SmallCamp
+    TK.PLACESTAMPS("The camp")
+    CaveThings
+    TK.PLACESTAMPS("The cave")
+    Reliefs
+    TempleThings
+    TK.PLACESTAMPS("The temple hall")
+    TreasureThings
+    TK.PLACESTAMPS("The treasure chamber")
+ENDSUB

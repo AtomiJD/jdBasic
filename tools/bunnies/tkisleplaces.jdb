@@ -1,0 +1,386 @@
+' Pictures of set_isle: what joins the levels of the island and what stands
+' at its shore: vines to climb, stairs cut into the cliff, the mouth of the
+' cave, the rope bridge, the landing pier with the ship, the hut of the camp
+' and the look-out.
+OPTION "EXPLICIT"
+IMPORT TK, TKISLE, TKVAULT
+EXPORT MODULE TKISLEPLACES
+
+DIM drift AS ARRAY = TK.TONES("drift")
+DIM grass AS ARRAY = TK.TONES("grass")
+DIM leaf AS ARRAY = TK.TONES("leaf")
+DIM kelp AS ARRAY = TK.TONES("kelp")
+DIM ash AS ARRAY = TK.TONES("ash")
+DIM wood AS ARRAY = TK.TONES("wood")
+DIM night AS ARRAY = TK.TONES("night")
+DIM snow AS ARRAY = TK.TONES("snow")
+DIM water AS ARRAY = TK.TONES("water")
+DIM mustard AS ARRAY = TK.TONES("mustard")
+DIM plaster AS ARRAY = TK.TONES("plaster")
+DIM gold AS ARRAY = TK.TONES("gold")
+DIM red AS ARRAY = TK.TONES("red")
+DIM inks AS MAP = TKISLE.INKS()
+
+' Three thick lianas down a face of six rows, tied to each other like the
+' rungs of a ladder, with leaves on both sides.
+SUB ClimbVines()
+    DIM y AS INTEGER
+    DIM x0 AS INTEGER
+    DIM n AS INTEGER = 0
+    TK.START(2, 6)
+    DIM mids AS ARRAY = [8, 16, 24]
+    FOR y = 3 TO 92 STEP 7
+        ' a rung from the left stem to the right one, sagging in the middle
+        DIM xa AS INTEGER = ROUND(8 + 1.5 * SIN(y * 0.12 + 8))
+        DIM xb AS INTEGER = ROUND(24 + 1.5 * SIN(y * 0.12 + 24))
+        TK.STROKE(xa, y, 16, y + 2, kelp[1])
+        TK.STROKE(16, y + 2, xb, y, kelp[1])
+        TK.STROKE(xa, y - 1, 16, y + 1, kelp[3])
+        TK.STROKE(16, y + 1, xb, y - 1, kelp[3])
+    NEXT y
+    FOR EACH x0 IN mids
+        n = n + 1
+        FOR y = 0 TO 94 - n * 2
+            DIM x AS INTEGER = ROUND(x0 + 1.5 * SIN(y * 0.12 + x0))
+            TK.DOT(x - 1, y, kelp[3])
+            TK.DOT(x, y, kelp[2])
+            TK.DOT(x + 1, y, kelp[1])
+            IF y MOD 9 = (x0 + 2) MOD 9 THEN TK.LETTERS(x - 4, y - 1, ["ed.", "dc.", ".b."], inks)
+            IF y MOD 9 = (x0 + 6) MOD 9 THEN TK.LETTERS(x + 2, y - 1, [".de", ".cd", ".b."], inks)
+        NEXT y
+    NEXT
+ENDSUB
+
+' Stairs of old stone cut into the cliff, four cells wide and six rows high:
+' the face at both sides, low walls, twelve treads between them.
+SUB CliffStairs()
+    DIM k AS INTEGER
+    TKISLE.CLIFFFACE(4, 32)
+    FOR k = 0 TO 11
+        TK.BAR(14, k * 8, 36, 5, ash[IIF(k MOD 2 = 0, 4, 3)])
+        TK.BAR(14, k * 8, 36, 1, ash[5])
+        TK.BAR(14, k * 8 + 5, 36, 3, ash[2])
+        TK.BAR(14, k * 8 + 7, 36, 1, ash[1])
+        IF k MOD 3 = 1 THEN TK.BAR(20 + k * 2, k * 8 + 1, 5, 1, ash[2])
+        IF k MOD 4 = 2 THEN TK.BAR(40 - k, k * 8 + 2, 2, 2, kelp[3])
+    NEXT k
+    TK.BLOCK(10, 0, 5, 96, ash, 3)
+    TK.BLOCK(49, 0, 5, 96, ash, 3)
+    FOR k = 0 TO 5
+        TK.BAR(10, k * 16 + 15, 5, 1, ash[1])
+        TK.BAR(49, k * 16 + 15, 5, 1, ash[1])
+    NEXT k
+    TK.BAR(11, 90, 3, 5, kelp[3])
+    TK.BAR(50, 86, 3, 9, kelp[2])
+ENDSUB
+
+' The mouth of a cave in the two lowest rows of the cliff: a dark arch with
+' teeth of rock in its upper lip.
+SUB CaveMouth()
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    TKISLE.CLIFFFACE(2, 40)
+    DIM face AS ARRAY = TK.TAKEN()
+    TK.START(2, 2)
+    TK.LAY(face, 0, -64)
+    FOR y = 3 TO 31
+        FOR x = 0 TO 31
+            DIM u AS DOUBLE = (x - 15.5) / 12.5
+            DIM v AS DOUBLE = (y - 31) / 27
+            DIM far AS DOUBLE = u * u + v * v
+            IF far < 1 THEN
+                TK.DOT(x, y, IIF(far > 0.8, drift[0], night[0]))
+            ELSEIF far < 1.16 THEN
+                TK.DOT(x, y, drift[IIF(u < 0, 4, 1)])
+            ENDIF
+        NEXT x
+    NEXT y
+    ' teeth of rock that hang from the lip
+    FOR x = 0 TO 3
+        TK.SHAPE([[7 + x * 5, 8 + ABS(x - 1.5) * 3], [11 + x * 5, 8 + ABS(x - 1.5) * 3], [9 + x * 5, 15 + ABS(x - 1.5) * 2]], drift[2])
+    NEXT x
+    TK.BAR(6, 30, 20, 2, drift[1])
+ENDSUB
+
+' The deck of the rope bridge and its far rail, w cells wide: posts on both
+' banks, a rope that sags between them, boards with the water between.
+SUB BridgeDeck(w)
+    DIM x AS INTEGER
+    TK.START(w, 2)
+    DIM span AS INTEGER = w * 16
+    FOR x = 4 TO span - 5
+        DIM sag AS DOUBLE = SIN(3.14159 * (x - 4) / (span - 9))
+        DIM rope_y AS INTEGER = ROUND(5 + 5 * sag)
+        TK.DOT(x, rope_y, drift[4])
+        TK.DOT(x, rope_y + 1, drift[1])
+        IF x MOD 8 = 4 ANDALSO x > 8 ANDALSO x < span - 8 THEN TK.BAR(x, rope_y + 2, 1, 17 - rope_y + ROUND(2 * sag), drift[2])
+    NEXT x
+    FOR x = 0 TO span - 1 STEP 4
+        DIM low AS INTEGER = ROUND(2 * SIN(3.14159 * x / span))
+        TK.BAR(x, 19 + low, 3, 9, wood[3])
+        TK.BAR(x, 19 + low, 3, 1, wood[4])
+        TK.BAR(x, 27 + low, 3, 1, wood[1])
+        TK.BAR(x + 2, 20 + low, 1, 7, wood[2])
+    NEXT x
+    FOR EACH x IN [1, span - 5]
+        TK.BLOCK(x, 1, 4, 18, wood, 3)
+        TK.BAR(x, 0, 4, 2, wood[4])
+    NEXT
+ENDSUB
+
+' The rail of the rope bridge on the near side, drawn over who walks on it.
+SUB BridgeRail(w)
+    DIM x AS INTEGER
+    TK.START(w, 1)
+    DIM span AS INTEGER = w * 16
+    FOR x = 4 TO span - 5
+        DIM sag AS DOUBLE = SIN(3.14159 * (x - 4) / (span - 9))
+        DIM rope_y AS INTEGER = ROUND(4 + 4 * sag)
+        TK.DOT(x, rope_y, drift[5])
+        TK.DOT(x, rope_y + 1, drift[2])
+        IF x MOD 8 = 0 ANDALSO x > 8 ANDALSO x < span - 8 THEN TK.BAR(x, rope_y + 2, 1, 12 - rope_y + ROUND(2 * sag), drift[3])
+    NEXT x
+    FOR EACH x IN [1, span - 5]
+        TK.BLOCK(x, 0, 4, 15, wood, 3)
+        TK.BAR(x, 0, 4, 1, wood[5])
+    NEXT
+ENDSUB
+
+' The landing pier from above, two cells wide and six rows long: boards
+' across, a post at each side of every second row.
+SUB LandingPier()
+    DIM y AS INTEGER
+    TK.START(2, 6)
+    FOR y = 0 TO 95 STEP 6
+        DIM t AS INTEGER = 3 - IIF(TK.GRAIN(y, 1, 501) > 0.7, 1, 0)
+        TK.BAR(0, y, 32, 6, drift[t])
+        TK.BAR(0, y, 32, 1, drift[t + 1])
+        TK.BAR(0, y + 5, 32, 1, drift[1])
+        TK.BAR(3 + INT(TK.GRAIN(y, 2, 502) * 20), y + 2, 4, 1, drift[t - 1])
+        TK.DOT(2, y + 3, drift[0])
+        TK.DOT(29, y + 3, drift[0])
+    NEXT y
+    FOR y = 12 TO 92 STEP 32
+        TK.BLOCK(0, y, 4, 6, wood, 2)
+        TK.BLOCK(28, y, 4, 6, wood, 2)
+    NEXT y
+    TK.BAR(0, 94, 32, 2, drift[0])
+ENDSUB
+
+' The ship at the pier, seen from the side, her sails furled.
+SUB ShipAtPier()
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    TK.START(9, 5)
+    FOR x = 6 TO 138
+        DIM deck_y AS INTEGER = IIF(x < 34, 37, 46)
+        IF x > 112 THEN deck_y = 46 - INT((x - 112) / 4)
+        DIM keel_y AS DOUBLE = 68
+        IF x < 18 THEN keel_y = 68 - (18 - x) * 1.5
+        IF x > 116 THEN keel_y = 68 - (x - 116) * 1.2
+        FOR y = deck_y TO INT(keel_y)
+            DIM strake AS INTEGER = INT((y - 36) / 5)
+            DIM c AS INTEGER = drift[IIF((y - 36) MOD 5 = 0, 1, IIF(strake MOD 2 = 0, 3, 2))]
+            IF y >= INT(keel_y) - 1 THEN c = drift[0]
+            IF y = deck_y THEN c = drift[4]
+            IF y = deck_y + 4 ORELSE y = deck_y + 5 THEN c = ash[IIF(y = deck_y + 4, 3, 1)]
+            TK.DOT(x, y, c)
+        NEXT y
+    NEXT x
+    TK.BAR(34, 37, 1, 9, drift[1])
+    FOR EACH x IN [12, 21]
+        TK.BAR(x, 44, 5, 5, wood[0])
+        TK.BAR(x + 1, 45, 3, 3, gold[3])
+        TK.DOT(x + 1, 45, gold[4])
+    NEXT
+    FOR EACH x IN [50, 66, 82, 98]
+        TK.OVAL(x, 56, 2.4, 2.4, drift[0])
+        TK.OVAL(x, 56, 1.4, 1.4, gold[3])
+    NEXT
+    FOR x = 36 TO 110 STEP 6
+        TK.BAR(x, 42, 1, 4, drift[1])
+    NEXT x
+    TK.BAR(36, 42, 76, 1, drift[4])
+    FOR x = 8 TO 32 STEP 6
+        TK.BAR(x, 33, 1, 4, drift[1])
+    NEXT x
+    TK.BAR(6, 33, 28, 1, drift[4])
+    TK.BAR(3, 50, 3, 16, drift[1])
+    TK.BAR(3, 50, 1, 16, drift[2])
+    ' masts, yards and the furled sails
+    TKVAULT.POST(68, 3, 4, 43)
+    TKVAULT.LINTEL(44, 11, 52, 3)
+    TKVAULT.POST(101, 15, 3, 30)
+    TKVAULT.LINTEL(88, 21, 30, 2)
+    FOR x = 46 TO 93
+        TK.BAR(x, 14, 1, 4 + IIF(x MOD 9 < 3, 1, 0), snow[IIF(x MOD 9 = 0, 2, 4)])
+        TK.DOT(x, 14, snow[5])
+    NEXT x
+    FOR x = 90 TO 115
+        TK.BAR(x, 23, 1, 3 + IIF(x MOD 7 < 2, 1, 0), snow[IIF(x MOD 7 = 0, 2, 4)])
+    NEXT x
+    TK.STROKE(132, 41, 143, 34, wood[2])
+    TK.STROKE(132, 42, 143, 35, wood[1])
+    TK.STROKE(71, 4, 141, 34, ash[1])
+    TK.STROKE(68, 4, 8, 33, ash[1])
+    TK.STROKE(103, 16, 139, 35, ash[1])
+    TK.BAR(72, 0, 8, 5, red[2])
+    TK.BAR(72, 0, 8, 1, red[3])
+    TK.BAR(78, 2, 2, 1, 0)
+    TKVAULT.POST(9, 24, 2, 9)
+    TK.LETTERS(7, 19, [".2222.", "2kGGk2", "2kGGk2", ".2222."], TKVAULT.INKS())
+    ' the line of the water along the hull
+    FOR x = 4 TO 140
+        IF TK.GRAIN(x, 7, 361) > 0.45 ANDALSO TK.AT(x, 67) > 0 THEN TK.DOT(x, 69, snow[IIF(TKISLE.HELD(), 3, 5)])
+    NEXT x
+ENDSUB
+
+' The hut of the camp: a roof of palm leaves over walls of bamboo, the door
+' in the middle with a cloth of sail half drawn.
+SUB CampHut()
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    TK.START(5, 4)
+    ' walls of canes
+    FOR x = 6 TO 73
+        DIM cane AS INTEGER = (x - 6) MOD 4
+        FOR y = 26 TO 61
+            DIM t AS INTEGER = [4, 3, 2, 1][cane]
+            IF (y + INT((x - 6) / 4) * 5) MOD 11 = 0 THEN t = 1
+            TK.DOT(x, y, mustard[t])
+        NEXT y
+    NEXT x
+    TK.BAR(4, 26, 3, 37, wood[2])
+    TK.BAR(73, 26, 3, 37, wood[1])
+    TK.BAR(4, 61, 72, 2, wood[1])
+    ' the door and its cloth
+    TK.BAR(30, 34, 20, 29, wood[2])
+    TK.BAR(32, 36, 16, 27, night[0])
+    TK.SHAPE([[32, 36], [44, 36], [38, 50], [32, 62]], snow[3])
+    TK.STROKE(44, 36, 38, 50, snow[1])
+    TK.STROKE(38, 50, 33, 62, snow[1])
+    TK.BAR(32, 36, 16, 1, snow[4])
+    ' a window with a shutter of leaves
+    TK.BAR(12, 38, 11, 10, wood[1])
+    TK.BAR(13, 39, 9, 8, night[1])
+    TK.BAR(13, 39, 9, 3, leaf[2])
+    TK.BAR(57, 38, 11, 10, wood[1])
+    TK.BAR(58, 39, 9, 8, night[1])
+    TK.BAR(58, 39, 9, 3, leaf[2])
+    ' the roof: rows of fronds, each row hanging over the next, a dry fringe
+    FOR y = 0 TO 31
+        DIM out AS INTEGER = ROUND(10 - y * 0.32)
+        FOR x = out TO 79 - out
+            DIM tier AS INTEGER = INT(y / 6)
+            DIM along AS INTEGER = (x + tier * 3) MOD 6
+            DIM c AS INTEGER = leaf[IIF(along < 2, 3, IIF(along < 4, 2, 1))]
+            IF y MOD 6 = 5 THEN c = leaf[0]
+            IF y MOD 6 = 0 THEN c = IIF(along < 3, grass[3], leaf[3])
+            IF y > 27 THEN c = IIF((x + y) MOD 3 = 0, mustard[1], mustard[3])
+            IF y > 29 ANDALSO (x * 7 + y) MOD 5 < 2 THEN c = 0
+            IF c > 0 THEN TK.DOT(x, y, c)
+        NEXT x
+    NEXT y
+    TK.BAR(12, 0, 56, 2, wood[2])
+    TK.BAR(12, 0, 56, 1, wood[4])
+    TK.SHADOWBAR(6, 32, 68, 3)
+    TK.SHADOW(42, 63, 38, 1.4)
+ENDSUB
+
+' The look-out: a mast with a basket at its head, a ladder of rope down to
+' the ground, a pennant with the tooth, stones round its foot.
+SUB LookOut()
+    DIM y AS INTEGER
+    DIM k AS INTEGER
+    TK.START(3, 6)
+    ' ladder of rope
+    TK.STROKE(21, 30, 7, 92, drift[2])
+    TK.STROKE(26, 30, 17, 92, drift[2])
+    FOR k = 0 TO 9
+        y = 34 + k * 6
+        DIM lx AS INTEGER = ROUND(21 - (y - 30) * 14 / 62)
+        DIM rx AS INTEGER = ROUND(26 - (y - 30) * 9 / 62)
+        TK.BAR(lx, y, rx - lx + 1, 1, drift[4])
+    NEXT k
+    ' the mast
+    TKVAULT.POST(22, 8, 4, 85)
+    TK.STROKE(26, 30, 40, 90, drift[1])
+    ' the basket
+    TK.BLOCK(12, 20, 24, 11, wood, 3)
+    FOR k = 0 TO 5
+        TK.BAR(13 + k * 4, 21, 1, 9, wood[1])
+    NEXT k
+    TK.BAR(11, 19, 26, 2, wood[4])
+    TK.BAR(11, 30, 26, 1, wood[0])
+    ' a spy glass on the rim
+    TK.STROKE(30, 17, 38, 13, gold[2])
+    TK.STROKE(30, 18, 38, 14, gold[1])
+    ' the pennant
+    TK.SHAPE([[26, 1], [42, 5], [26, 9]], red[2])
+    TK.SHAPE([[30, 3], [35, 3], [32.5, 7]], plaster[5])
+    TK.BAR(26, 1, 14, 1, red[3])
+    ' stones at the foot
+    TK.BALL(18, 90, 5, 3.5, drift, 1, 4, 0)
+    TK.BALL(30, 91, 5, 3, drift, 1, 4, 0)
+    TK.BALL(24, 92, 4, 3, drift, 1, 3, 0)
+    TK.OUTLINE(1)
+    TK.SHADOW(30, 93, 14, 2.4)
+ENDSUB
+
+EXPORT SUB PLACES()
+    DIM x AS INTEGER
+    ClimbVines
+    TK.STAMP("Vines to climb", "")
+    CliffStairs
+    TK.STAMP("Cliff stairs", REPEAT$("x..x", 6))
+    CaveMouth
+    TK.STAMP("Cave mouth", "xx ..")
+    BridgeDeck(6)
+    TK.STAMP("Rope bridge", "xxxxxx ......")
+    BridgeRail(6)
+    TK.STAMP("Rope bridge, near rail", "")
+    LandingPier
+    TK.STAMP("Landing pier", "")
+    ' the plank from the pier to the ship, over open water
+    TK.START(2, 1)
+    TK.BAR(0, 0, 32, 16, water[2])
+    TK.BAR(4, 13, 9, 1, water[3])
+    TK.BAR(0, 4, 32, 7, drift[3])
+    TK.BAR(0, 4, 32, 1, drift[4])
+    TK.BAR(0, 10, 32, 1, drift[1])
+    FOR x = 4 TO 28 STEP 6
+        TK.BAR(x, 5, 1, 5, drift[1])
+    NEXT x
+    TK.BAR(0, 11, 32, 1, water[1])
+    TK.STAMP("Gangplank", "")
+    ShipAtPier
+    TK.STAMP("Ship at the pier", "")
+    ' a post to moor at
+    TK.START(1, 2)
+    TKVAULT.POST(6, 8, 4, 22)
+    TK.BAR(5, 6, 6, 3, wood[3])
+    TK.BAR(5, 6, 6, 1, wood[5])
+    TK.BAR(5, 16, 6, 2, drift[4])
+    TK.BAR(5, 18, 6, 1, drift[2])
+    TK.OUTLINE(1)
+    TK.SHADOW(10, 30, 5, 1.6)
+    TK.STAMP("Mooring post", ". x")
+    ' a shaft in the ground with the head of a rope ladder: the way down into the cave
+    TK.START(2, 1)
+    TK.OVAL(16, 8, 14, 7, drift[2])
+    TK.OVAL(15.5, 7.5, 12.6, 5.8, drift[4])
+    TK.OVAL(16, 8.5, 11, 4.6, night[0])
+    TK.OVAL(16, 10, 9, 2.6, night[1])
+    TK.BAR(12, 2, 1, 9, drift[3])
+    TK.BAR(19, 2, 1, 9, drift[3])
+    FOR x = 0 TO 2
+        TK.BAR(12, 4 + x * 3, 8, 1, drift[IIF(x = 2, 1, 4)])
+    NEXT x
+    TK.BALL(3, 11, 3, 2.4, drift, 1, 4, 0)
+    TK.BALL(28, 4, 3, 2.4, drift, 1, 4, 0)
+    TK.STAMP("Cave shaft", "xx")
+    CampHut
+    TK.STAMP("Camp hut", "..... ..... xxxxx xxxxx")
+    LookOut
+    TK.STAMP("Look-out", "... ... ... ... ... .x.")
+ENDSUB

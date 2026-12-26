@@ -1,0 +1,572 @@
+' Draws Captain Dragon Tooth, a hare of stone: the statue in his temple and
+' the foe of the last battle in parts that the game moves on their own.
+'   prop_stonecaptain          64 x 64, foot on row 59: idle (1), crack (4, once);
+'                              plinth, boots and coat up to the chest
+'   prop_stonecaptain_top      64 x 64, drawn 64 rows above it, the same clips:
+'                              chest, shoulders, head, hat and the raised cutlass
+'   foe_captain_<part>         arm_l arm_r body head, the clips of all bosses of parts
+'   jdBasic tools/bunnies/gen_sprites_isle_captain.jdb look <part or statue> <clips or all> [zoom] [per row] [picture]
+'   jdBasic tools/bunnies/gen_sprites_isle_captain.jdb make <part, statue or all> [folder]
+' Run from the root of the worktree. The arms begin behind the shoulders of
+' the coat and the neckcloth of the head hangs over its collar, so parts that
+' are out of step leave no gap.
+OPTION "EXPLICIT"
+IMPORT SPRITE_KIT
+IMPORT SPR
+IMPORT GEN_SPRITES_ISLE_STONE
+
+CONST BODY = 0
+CONST CLOTHES = 1
+CONST FACE = 2
+CONST GEAR = 3
+CONST CENTRE = 31.5
+CONST GROUND = 59
+CONST TALL = 128
+CONST OUT_FOLDER = "tmp/bunnies/isle_figures"
+
+DIM part_ids AS ARRAY = ["arm_l", "arm_r", "body", "head"]
+DIM shared_clips AS ARRAY = ["idle", "attack", "special", "hurt", "down"]
+DIM counts AS MAP = {"idle": 4, "attack": 5, "special": 6, "hurt": 2, "down": 4}
+DIM speeds AS MAP = {"idle": 4, "attack": 9, "special": 9, "hurt": 8, "down": 6}
+' How many steps each picture stays, the same for all parts.
+DIM holds AS MAP = {"idle": [4, 2, 4, 1], "attack": [1, 1, 1, 1, 1], "special": [1, 1, 1, 1, 1, 1], "hurt": [1, 2], "down": [1, 1, 1, 2]}
+
+' How far the trunk sinks in each picture, and how far it leans to the right;
+' arms and head follow it.
+DIM sinks AS MAP = {"idle": [0, 1, 1, 0], "attack": [2, -2, 2, 3, 0], "special": [2, 3, -2, 1, 1, 0], "hurt": [2, 1], "down": [2, 4, 5, 5]}
+DIM leans AS MAP = {"idle": [0, 0, 0, 0], "attack": [-1, -2, 2, 2, 0], "special": [0, -1, -1, 1, 1, 0], "hurt": [-2, -1], "down": [0, 1, 1, 1]}
+
+' The pixels a part may use: one is left free at every side.
+DIM room AS ARRAY = []
+DIM floor_room AS ARRAY = []
+
+' ---- stone ----
+
+' u goes across a thing and v up from its foot at x, y; it leans by a.
+FUNC Spot(x, y, a, u, v) AS ARRAY
+    RETURN [x + COS(a) * u + SIN(a) * v, y + SIN(a) * u - COS(a) * v]
+ENDFUNC
+
+FUNC Quad(x, y, a, u0, v0, u1, v1) AS ARRAY
+    RETURN SPR.SH([Spot(x, y, a, u0, v0), Spot(x, y, a, u1, v0), Spot(x, y, a, u1, v1), Spot(x, y, a, u0, v1)])
+ENDFUNC
+
+' A thin line, one pixel wide.
+FUNC Hair(x0, y0, x1, y1) AS ARRAY
+    DIM n AS INTEGER = MAX([CEIL(ABS(x1 - x0)), CEIL(ABS(y1 - y0)), 1])
+    DIM dots AS ARRAY = []
+    DIM k AS INTEGER
+    FOR k = 0 TO n
+        DIM x AS INTEGER = ROUND(x0 + (x1 - x0) * k / n)
+        DIM y AS INTEGER = ROUND(y0 + (y1 - y0) * k / n)
+        PUSH(dots, SPR.BX(x, y, x, y))
+    NEXT k
+    RETURN SPR.ANYOF(dots)
+ENDFUNC
+
+' 1 where something is drawn so far.
+FUNC Drawn() AS ARRAY
+    RETURN GEN_SPRITES_ISLE_STONE.SOLID(SPRITE_KIT.LAYERS())
+ENDFUNC
+
+' Moss on what is drawn so far: cushions [x, y, half width, half height],
+' lit from above.
+SUB Moss(cushions AS ARRAY)
+    DIM q AS ARRAY
+    DIM masks AS ARRAY = []
+    FOR EACH q IN cushions
+        PUSH(masks, SPR.OV(q[0], q[1], q[2], q[3]))
+    NEXT q
+    DIM m AS ARRAY = SPR.ANYOF(masks) * Drawn()
+    SPR.FLAT(GEAR, m, "kelp", 3)
+    SPR.FLAT(GEAR, m * (1 - SPR.MOVED(m, 0, 1)), "kelp", 4)
+    SPR.FLAT(GEAR, m * (1 - SPR.MOVED(m, 0, -1)) * SPR.MOVED(m, 0, 1), "kelp", 2)
+ENDSUB
+
+' Cracks in what is drawn so far, each [x0, y0, x1, y1].
+SUB Cracks(lines AS ARRAY)
+    DIM q AS ARRAY
+    DIM masks AS ARRAY = []
+    FOR EACH q IN lines
+        PUSH(masks, Hair(q[0], q[1], q[2], q[3]))
+    NEXT q
+    SPR.FLAT(GEAR, SPR.ANYOF(masks) * Drawn(), "stone", 0)
+ENDSUB
+
+' A gold coin with its middle at x, y.
+SUB Coin(layer, x, y, limit AS ARRAY)
+    SPR.ADD(layer, SPR.OV(x, y, 2.6, 2.6) * limit, "gold", 3, 1)
+    SPR.OVER(layer, SPR.OV(x - 0.6, y - 0.6, 1, 1), "gold", 4)
+ENDSUB
+
+' Crumbs of stone in the air, each [x, y].
+SUB Crumbs(places AS ARRAY, limit AS ARRAY)
+    DIM q AS ARRAY
+    FOR EACH q IN places
+        SPR.FLAT(GEAR, SPR.BX(q[0], q[1], q[0] + 1, q[1] + 1) * limit, "stone", 4)
+        SPR.FLAT(GEAR, SPR.BX(q[0], q[1] + 1, q[0] + 1, q[1] + 1) * limit, "stone", 2)
+    NEXT q
+ENDSUB
+
+' ---- the body: boots, coat, belt ----
+
+SUB Trunk(clip$, f)
+    DIM d AS DOUBLE = sinks{clip$}[f]
+    DIM q AS DOUBLE = leans{clip$}[f]
+    DIM cx AS DOUBLE = CENTRE + q * 0.6
+    DIM hem AS DOUBLE = 46 + d * 0.5
+    DIM j AS INTEGER
+    DIM k AS INTEGER
+    DIM broken AS INTEGER = 0
+    IF clip$ = "hurt" THEN broken = 1
+    IF clip$ = "down" THEN broken = 1 + f
+    ' sea boots with wide tops; they stay where they stand
+    FOR j = -1 TO 1 STEP 2
+        DIM bx AS DOUBLE = CENTRE + j * 9
+        SPR.ADD(BODY, SPR.ANYOF([SPR.BX(bx - 5.5, 44, bx + 5.5, GROUND), SPR.OV(bx + j * 2, 56, 7.6, 3.6)]) * floor_room, "stone", 2, 2)
+        SPR.OVER(BODY, SPR.BX(0, 57.6, 63, 63), "stone", 1)
+        SPR.ADD(BODY, SPR.BX(bx - 7.5, 41 + d * 0.5, bx + 7.5, 46 + d * 0.5), "stone", 3, 2)
+    NEXT j
+    ' the coat, parted below the belt
+    DIM coat AS ARRAY = SPR.SH([[cx - 20, 3 + d], [cx + 20, 3 + d], [cx + 23, 30 + d], [CENTRE + 21, hem], [CENTRE + 5, hem], [cx + 1.5, 33 + d], [cx - 1.5, 33 + d], [CENTRE - 5, hem], [CENTRE - 21, hem], [cx - 23, 30 + d]]) * room
+    SPR.ADD(BODY, coat, "stone", 3, 4)
+    DIM hide AS ARRAY = SPR.INNER()
+    ' a waistcoat, the edges of the coat, three buttons
+    SPR.OVER(BODY, SPR.SH([[cx - 6, 3 + d], [cx + 6, 3 + d], [cx + 8, 29 + d], [cx - 8, 29 + d]]), "stone", 4)
+    SPR.OVER(BODY, SPR.ANYOF([Hair(cx - 6, 3 + d, cx - 9, 29 + d), Hair(cx + 6, 3 + d, cx + 9, 29 + d), Hair(cx, 12 + d, cx, 28 + d)]), "stone", 1)
+    FOR k = 0 TO 2
+        SPR.OVER(BODY, SPR.BX(cx + 2, 14 + d + k * 5, cx + 3, 15 + d + k * 5), "stone", 5)
+    NEXT k
+    SPR.OVER(BODY, SPR.BX(0, hem - 2.4, 63, 63), "stone", 2)
+    ' the strap of the cutlass, the belt and its buckle
+    SPR.OVER(BODY, SPR.LI([[cx - 18, 5 + d, 1.9], [cx + 16, 28 + d, 1.9]]), "stone", 2)
+    SPR.OVER(BODY, SPR.BX(0, 28.6 + d, 63, 32.4 + d), "stone", 1)
+    SPR.ADD(CLOTHES, SPR.BX(cx - 4.5, 27.6 + d, cx + 4.5, 33.4 + d) * hide, "stone", 5, 1)
+    SPR.OVER(CLOTHES, SPR.BX(cx - 1.5, 29.6 + d, cx + 1.5, 31.4 + d), "stone", 1)
+    ' a rift in the breast, and coins caught in it
+    DIM rift AS ARRAY = SPR.SH([[cx + 8, 8 + d], [cx + 15, 10 + d], [cx + 12 + broken, 16 + d], [cx + 17, 22 + d + broken], [cx + 11, 25 + d + broken], [cx + 8 - broken, 17 + d]]) * hide
+    SPR.FLAT(CLOTHES, rift, "night", 1)
+    SPR.FLAT(CLOTHES, rift * (1 - SPR.MOVED(rift, 1, 1)), "night", 0)
+    IF broken < 2 THEN Coin(CLOTHES, cx + 11.6, 12.6 + d, hide)
+    IF broken < 3 THEN Coin(CLOTHES, cx + 13, 20.6 + d, hide)
+    ' fringed shoulders; the arms begin behind them
+    FOR j = -1 TO 1 STEP 2
+        SPR.ADD(CLOTHES, SPR.OV(cx + j * 19, 5.4 + d, 6.6, 3.8) * room, "stone", 4, 1)
+        SPR.OVER(CLOTHES, SPRITE_KIT.EVERYX(2) * SPR.BX(0, 6.6 + d, 63, 8.4 + d), "stone", 2)
+    NEXT j
+    Moss([[cx - 19, 2.6 + d, 5.4, 2.4], [cx - 16, 38 + d, 4.4, 2.6], [CENTRE + 12, 44.6 + d * 0.5, 4.6, 1.8], [CENTRE - 10, 55, 4, 1.6]])
+    Cracks([[cx - 12, 12 + d, cx - 9, 17 + d], [cx - 9, 17 + d, cx - 13, 22 + d], [CENTRE + 14, 36 + d, CENTRE + 11, 41 + d], [CENTRE - 6, 48, CENTRE - 9, 52]])
+    IF broken >= 1 THEN Cracks([[cx - 13, 22 + d, cx - 8, 27 + d], [cx + 8, 17 + d, cx + 2, 20 + d], [CENTRE + 11, 41 + d * 0.5, CENTRE + 15, 44]])
+    IF broken >= 2 THEN Cracks([[cx + 2, 20 + d, cx - 3, 26 + d], [cx - 3, 26 + d, cx - 1, 33 + d], [cx - 16, 8 + d, cx - 12, 12 + d], [CENTRE + 7, 50, CENTRE + 11, 55]])
+    ' what he kept falls out
+    IF clip$ = "hurt" THEN Crumbs([[cx + 20 + f * 3, 12 + f * 5], [cx - 22 - f * 2, 20 + f * 4]], room)
+    IF clip$ = "down" THEN
+        IF f = 1 THEN Coin(GEAR, cx + 15, 30 + d, room)
+        IF f >= 2 THEN Coin(GEAR, CENTRE + 19, 44 + (f - 2) * 12, floor_room)
+        IF f >= 2 THEN Coin(GEAR, CENTRE + 3, 56, floor_room)
+        IF f = 3 THEN Coin(GEAR, CENTRE - 22, 56, floor_room)
+        Crumbs([[cx - 24, 14 + f * 9], [cx + 25, 10 + f * 11]], floor_room)
+    ENDIF
+ENDSUB
+
+' ---- the arms, drawn as the one on the right ----
+
+' The cutlass, the fist that holds it at x, y; it leans by a.
+SUB Cutlass(x, y, a, limit AS ARRAY)
+    DIM knob AS ARRAY = Spot(x, y, a, 0, -6)
+    DIM q AS ARRAY
+    DIM blade AS ARRAY = []
+    FOR EACH q IN [[-3.4, 6], [3.4, 6], [6.4, 16], [6.4, 25], [3, 31], [-0.6, 32], [-3, 21]]
+        PUSH(blade, Spot(x, y, a, q[0], q[1]))
+    NEXT q
+    SPR.ADD(GEAR, SPR.SH(blade) * limit, "stone", 5, 2)
+    SPR.OVER(GEAR, SPR.LI([FLATTEN([Spot(x, y, a, -1, 8), [0.6]]), FLATTEN([Spot(x, y, a, 0.6, 25), [0.6]])]), "stone", 3)
+    SPR.ADD(GEAR, SPR.OV(knob[0], knob[1], 2.4, 2.4) * limit, "stone", 2, 1)
+    SPR.ADD(GEAR, Quad(x, y, a, -7.4, 3.4, 7.4, 6.8) * limit, "stone", 2, 1)
+ENDSUB
+
+' The small chest he will not put down, its middle at x, y. open: 0 shut,
+' 1 the lid lifts, 2 it lies open.
+SUB Strongbox(x, y, open_by, limit AS ARRAY)
+    DIM lid AS DOUBLE = [0, 3, 6][open_by]
+    IF open_by > 0 THEN
+        ' what is inside
+        SPR.FLAT(GEAR, SPR.BX(x - 8, y - 5 - lid * 0.5, x + 8, y - 1) * limit, "night", 1)
+        Coin(GEAR, x - 5, y - 3.4, limit)
+        Coin(GEAR, x + 5, y - 3.4, limit)
+        Coin(GEAR, x, y - 4.6, limit)
+    ENDIF
+    SPR.ADD(GEAR, SPR.BX(x - 9.5, y - 2, x + 9.5, y + 6.5) * limit, "stone", 2, 2)
+    SPR.ADD(GEAR, SPR.ANYOF([SPR.BX(x - 9.5, y - 5 - lid, x + 9.5, y - 2 - lid), SPR.OV(x, y - 5 - lid, 9.5, 2.6)]) * limit, "stone", 3, 2)
+    ' two bands, a lock
+    SPR.OVER(GEAR, SPR.BX(x - 6.5, 0, x - 5, TALL) + SPR.BX(x + 5, 0, x + 6.5, TALL) > 0, "stone", 4)
+    SPR.FLAT(GEAR, SPR.BX(x - 1.5, y - 2.4, x + 1.5, y + 1.4) * limit, "stone", 5)
+    SPR.FLAT(GEAR, SPR.BX(x - 0.5, y - 0.6, x + 0.5, y + 0.6) * limit, "stone", 0)
+    ' a coin that did not fit
+    IF open_by = 0 THEN Coin(GEAR, x + 7.4, y - 3, limit)
+ENDSUB
+
+' The fist at x and y, the lean of the cutlass in degrees and how far the
+' elbow stands out, for each picture; the left arm has no lean.
+DIM reaches AS MAP = { _
+    "idle_r": [[24, 40, 20, 5], [24, 41, 20, 6], [24.6, 41, 22, 6], [24, 40, 20, 5]], _
+    "idle_l": [[22, 40, 0, 5], [22, 41, 0, 6], [21.6, 41, 0, 6], [22, 40, 0, 5]], _
+    "attack_r": [[20, 34, -10, 7], [22, 30, -25, 5], [29, 44, 100, 2], [29, 46, 108, 2], [27, 42, 45, 4]], _
+    "attack_l": [[22, 39, 0, 6], [21, 37, 0, 7], [24, 41, 0, 5], [24, 41, 0, 5], [22, 40, 0, 5]], _
+    "special_r": [[23, 40, 10, 6], [21, 34, -5, 7], [18, 32, -15, 5], [26, 34, 35, 4], [25, 38, 28, 5], [24, 40, 20, 5]], _
+    "special_l": [[22, 38, 0, 6], [21, 32, 0, 7], [20, 26, 0, 6], [20, 26, 0, 6], [21, 33, 0, 6], [22, 40, 0, 5]], _
+    "hurt_r": [[28, 33, 50, 4], [26, 38, 32, 5]], _
+    "hurt_l": [[27, 34, 0, 4], [25, 38, 0, 5]], _
+    "down_r": [[26, 43, 40, 5], [29, 49, 75, 5], [28, 52, 95, 4], [28, 52, 95, 4]], _
+    "down_l": [[24, 43, 0, 5], [26, 49, 0, 5], [26, 52.6, 0, 4], [26, 52.6, 0, 4]]}
+
+SUB Arm(clip$, f, on_right AS BOOLEAN)
+    DIM q AS ARRAY = reaches{clip$ + IIF(on_right, "_r", "_l")}[f]
+    DIM d AS DOUBLE = sinks{clip$}[f]
+    DIM lean AS DOUBLE = leans{clip$}[f] * IIF(on_right, 1, -1) * 0.6
+    DIM joint AS ARRAY = [9 + lean, 9 + d]
+    DIM elbow AS ARRAY = [(joint[0] + q[0]) / 2 + q[3], (joint[1] + q[1]) / 2 - 2]
+    DIM cuff AS ARRAY = [elbow[0] * 0.3 + q[0] * 0.7, elbow[1] * 0.3 + (q[1] - 3) * 0.7]
+    DIM let_go AS BOOLEAN = clip$ = "down" ANDALSO f >= 2
+    ' the sleeve, and a wide cuff
+    SPR.ADD(BODY, SPR.LI([[joint[0], joint[1], 6.6], [elbow[0], elbow[1], 6.2]]) * floor_room, "stone", 3, 3)
+    SPR.ADD(BODY, SPR.LI([[elbow[0], elbow[1], 6], [q[0], q[1] - 3, 5.4]]) * floor_room, "stone", 3, 3)
+    SPR.ADD(BODY, SPR.OV(cuff[0], cuff[1], 7.4, 3.6) * floor_room, "stone", 4, 2)
+    SPR.OVER(BODY, SPR.BX(cuff[0] - 4, cuff[1] - 0.6, cuff[0] - 3, cuff[1] + 0.6) + SPR.BX(cuff[0] + 1, cuff[1] - 0.6, cuff[0] + 2, cuff[1] + 0.6) > 0, "stone", 2)
+    Moss([[elbow[0] + 2, elbow[1] - 4, 4, 2.2]])
+    Cracks([[joint[0] + 3, joint[1] + 5, joint[0] + 6, joint[1] + 9]])
+    IF on_right THEN
+        Cutlass(q[0], q[1], q[2] * 0.0174533, floor_room)
+    ELSEIF let_go THEN
+        ' the chest lies open on the ground, and the coins roll
+        Strongbox(44, 52, 2, floor_room)
+        Coin(GEAR, 33 + (f - 2) * 2, 56, floor_room)
+        Coin(GEAR, 57, 56, floor_room)
+    ELSE
+        DIM lifted AS INTEGER = 0
+        IF clip$ = "special" ANDALSO (f = 2 ORELSE f = 3) THEN lifted = 1
+        Strongbox(q[0] + 5, q[1] - 6, lifted, floor_room)
+        IF lifted > 0 THEN
+            ' the grey that turns to stone goes out from it
+            DIM wide_by AS DOUBLE = 11 + (f - 2) * 5
+            DIM ring AS ARRAY = SPR.OV(q[0] + 5, q[1] - 10, wide_by, wide_by) * (1 - SPR.OV(q[0] + 5, q[1] - 10, wide_by - 2, wide_by - 2))
+            SPR.FLAT(GEAR, ring * SPRITE_KIT.DITHER(f) * floor_room * (1 - Drawn()), "ash", 4)
+        ENDIF
+    ENDIF
+    ' the fist; an open paw once he lets go
+    IF let_go ANDALSO NOT on_right THEN
+        SPR.ADD(GEAR, SPR.OV(q[0], q[1], 5.6, 4.4) * floor_room, "stone", 4, 2)
+        SPR.OVER(GEAR, SPR.BX(q[0] - 2, q[1] + 1, q[0] - 2, q[1] + 3) + SPR.BX(q[0] + 1, q[1] + 1, q[0] + 1, q[1] + 3) > 0, "stone", 2)
+    ELSE
+        SPR.ADD(GEAR, SPR.OV(q[0], q[1], 5.8, 5.4) * floor_room, "stone", 4, 2)
+        SPR.OVER(GEAR, SPR.BX(q[0] - 3, q[1] - 1, q[0] + 3, q[1] - 1) + SPR.BX(q[0] - 3, q[1] + 2, q[0] + 3, q[1] + 2) > 0, "stone", 2)
+    ENDIF
+    IF clip$ = "hurt" THEN Crumbs([[44 - f * 3, 14 + f * 4], [14 + f * 2, 48 + f * 3]], floor_room)
+    IF clip$ = "attack" ANDALSO on_right ANDALSO f = 3 THEN Crumbs([[52, 54], [44, 50], [58, 42]], floor_room)
+ENDSUB
+
+' ---- the head ----
+
+SUB Skull(clip$, f)
+    DIM d AS DOUBLE = sinks{clip$}[f]
+    DIM cx AS DOUBLE = CENTRE + leans{clip$}[f] * 1.5
+    DIM neck AS DOUBLE = CENTRE + leans{clip$}[f] * 0.6
+    DIM j AS INTEGER
+    DIM jaw AS DOUBLE = 0
+    DIM nod AS DOUBLE = 0
+    DIM frown AS DOUBLE = 1
+    DIM light AS INTEGER = 3
+    DIM eye$ AS STRING = "open"
+    DIM slip AS DOUBLE = 0
+    DIM droop AS DOUBLE = 0
+    DIM broken AS INTEGER = 0
+    SWITCH clip$
+        CASE "idle"
+            light = [3, 3, 4, 3][f]
+            IF f = 3 THEN eye$ = "shut"
+        CASE "attack"
+            jaw = [0, 1, 3, 2, 0][f]
+            nod = [-1, -1, 2, 1, 0][f]
+            frown = 2
+            light = 4
+        CASE "special"
+            jaw = [0, 0, 4, 4, 2, 0][f]
+            nod = [1, 1, -1, 0, 0, 0][f]
+            light = [3, 4, 5, 5, 4, 3][f]
+            frown = [1, 2, 0, 0, 1, 1][f]
+        CASE "hurt"
+            eye$ = "squeeze"
+            jaw = [2, 1][f]
+            nod = [-1, 0][f]
+            broken = 1
+        CASE "down"
+            eye$ = ["squeeze", "out", "out", "out"][f]
+            jaw = [2, 1, 1, 1][f]
+            nod = [0, 1, 2, 2][f]
+            slip = [0, 2, 4, 5][f]
+            droop = [0, 1, 3, 4][f]
+            frown = -1
+            broken = 1 + f
+    ENDSWITCH
+    DIM y AS DOUBLE = d + nod
+    ' the neckcloth hangs over the collar of the coat
+    SPR.ADD(BODY, SPR.SH([[cx - 9, 45 + y], [cx + 9, 45 + y], [neck + 11, 56 + d], [neck - 11, 56 + d]]) * room, "stone", 4, 2)
+    SPR.OVER(BODY, SPR.ANYOF([Hair(cx - 3, 48 + y, neck - 5, 55 + d), Hair(cx + 3, 48 + y, neck + 5, 55 + d)]), "stone", 2)
+    ' one ear stands, the other broke off long ago
+    SPR.ADD(BODY, SPR.LI([[cx - 8, 22 + y, 5], [cx - 11.6, 12 + y + droop * 0.5, 4.6], [cx - 9.6 - droop * 2, 5.4 + y + droop * 1.6, 3]]) * room, "stone", 3, 2)
+    SPR.OVER(BODY, SPR.LI([[cx - 8.6, 20 + y, 2], [cx - 11.4, 12 + y + droop * 0.5, 2.1], [cx - 9.8 - droop * 2, 8 + y + droop * 1.6, 1.2]]), "stone", 2)
+    SPR.ADD(BODY, SPR.SH([[cx + 4.5, 23 + y], [cx + 6, 9 + y], [cx + 9, 12.6 + y], [cx + 11.4, 8.6 + y], [cx + 13.4, 13.4 + y], [cx + 12.4, 23 + y]]) * room, "stone", 3, 2)
+    SPR.OVER(BODY, SPR.BX(cx + 8, 14 + y, cx + 9.4, 22 + y), "stone", 2)
+    ' the lower jaw, then the skull with its cheeks
+    DIM chin AS ARRAY = SPR.OV(cx, 44.6 + y + jaw, 7.4, 4.4) * room
+    SPR.ADD(BODY, chin, "stone", 3, 2)
+    DIM skull AS ARRAY = SPR.ANYOF([SPR.OV(cx, 35 + y, 17, 12.6), SPR.OV(cx - 11, 40 + y, 8, 7), SPR.OV(cx + 11, 40 + y, 8, 7)]) * room
+    SPR.ADD(BODY, skull, "stone", 4, 4)
+    DIM hide AS ARRAY = SPR.INNER()
+    IF jaw > 0 THEN SPR.FLAT(FACE, SPR.OV(cx, 47.6 + y + jaw * 0.5, 5.4, 0.8 + jaw * 0.7) * SPR.ANYOF([skull, chin]), "night", 0)
+    ' the muzzle, the nose, the whiskers
+    SPR.FLAT(FACE, SPR.ANYOF([SPR.OV(cx - 4, 43 + y, 5, 3.6), SPR.OV(cx + 4, 43 + y, 5, 3.6)]) * hide, "stone", 5)
+    SPR.FLAT(FACE, Hair(cx, 41 + y, cx, 45 + y), "stone", 3)
+    SPR.ART(FACE, cx - 2, 39 + y, ["1111", ".11."], "stone")
+    SPR.FLAT(FACE, SPR.ANYOF([Hair(cx - 10, 43 + y, cx - 17, 41 + y), Hair(cx - 10, 45 + y, cx - 17, 46 + y), Hair(cx + 10, 43 + y, cx + 17, 41 + y), Hair(cx + 10, 45 + y, cx + 17, 46 + y)]) * hide, "stone", 2)
+    ' the tooth he is named after, and what is left of the other
+    IF broken < 3 THEN
+        SPR.ADD(FACE, SPR.SH([[cx - 3.4, 45 + y], [cx + 2.4, 45 + y], [cx + 1.6, 51.4 + y], [cx - 0.6, 54.4 + y], [cx - 2.6, 51 + y]]) * room, "plaster", 5, 1)
+    ELSE
+        SPR.FLAT(FACE, SPR.BX(cx - 3, 45.6 + y, cx, 46.4 + y), "plaster", 4)
+    ENDIF
+    SPR.FLAT(FACE, SPR.BX(cx + 3, 45.6 + y, cx + 5, 47.4 + y), "plaster", 4)
+    ' the eye that is left: a hollow with a cold light deep inside
+    DIM ex AS DOUBLE = cx + 8
+    DIM ey AS DOUBLE = 34 + y
+    DIM pit AS ARRAY = SPR.OV(ex, ey, 4.6, 4.2) * hide
+    IF eye$ = "squeeze" THEN
+        SPR.FLAT(FACE, SPR.ANYOF([SPR.LI([[ex - 4, ey - 3, 0.9], [ex + 3, ey, 0.9]]), SPR.LI([[ex - 4, ey + 3, 0.9], [ex + 3, ey, 0.9]])]), "night", 1)
+    ELSE
+        SPR.FLAT(FACE, pit, "night", 0)
+        SPR.FLAT(FACE, SPR.LIT(pit, 1), "night", 2)
+        IF eye$ = "open" THEN
+            SPR.FLAT(FACE, SPR.OV(ex + 0.4, ey + 0.6, 1 + light * 0.4, 1 + light * 0.4) * pit, "glow", 2)
+            SPR.FLAT(FACE, SPR.OV(ex + 0.4, ey + 0.6, light * 0.4, light * 0.4) * pit, "glow", 4)
+        ELSEIF eye$ = "shut" THEN
+            SPR.FLAT(FACE, SPR.BX(ex - 3, ey + 0.5, ex + 3, ey + 1.5) * pit, "glow", 1)
+        ENDIF
+    ENDIF
+    SPR.FLAT(FACE, SPR.LI([[ex - 6, ey - 4.4 + frown, 1.3], [ex + 6, ey - 5.6 - frown * 0.6, 1.3]]) * hide, "stone", 2)
+    ' a patch over the other, cut from the same stone
+    DIM px AS DOUBLE = cx - 8
+    SPR.FLAT(FACE, Hair(px - 9, ey - 3, px + 12, ey - 8) * hide, "stone", 1)
+    SPR.ADD(FACE, SPR.OV(px, ey, 4.8, 4.4) * hide, "stone", 2, 2)
+    SPR.FLAT(FACE, SPR.LI([[px - 6, ey - 5.6 - frown * 0.6, 1.3], [px + 6, ey - 4.4 + frown, 1.3]]) * hide, "stone", 2)
+    ' the three-cornered hat; it slips when he lets go
+    DIM hy AS DOUBLE = y + slip
+    SPR.ADD(CLOTHES, SPR.OV(cx, 21 + hy, 12, 8) * SPR.BX(0, 0, 63, 23 + hy) * room, "stone", 2, 2)
+    DIM brim AS ARRAY = SPR.SH([[cx - 25, 17 + hy], [cx - 21, 14.6 + hy], [cx - 11, 20.6 + hy], [cx, 23 + hy], [cx + 11, 20.6 + hy], [cx + 21, 14.6 + hy + slip * 0.4], [cx + 25, 17 + hy + slip * 0.6], [cx + 19, 26 + hy + slip * 0.4], [cx, 29.6 + hy], [cx - 19, 26 + hy]]) * room
+    SPR.ADD(CLOTHES, brim, "stone", 2, 2)
+    SPR.OVER(CLOTHES, SPR.INNER() * (1 - SPR.MOVED(SPR.INNER(), 0, -2)), "stone", 4)
+    SPR.FLAT(CLOTHES, SPR.SH([[cx - 2.6, 23.6 + hy], [cx + 2.6, 23.6 + hy], [cx, 28 + hy]]), "plaster", 4)
+    Coin(GEAR, cx + 17, 21.6 + hy, room)
+    Moss([[cx - 17, 18.6 + hy, 5, 2.4], [cx + 8, 14.6 + hy, 4, 2], [cx + 9.6, 10.4 + y, 3, 1.8], [cx - 13, 44 + y, 3.4, 2]])
+    Cracks([[cx + 13, 38 + y, cx + 10, 42 + y], [cx + 10, 42 + y, cx + 13, 45 + y], [cx - 4, 29 + y, cx - 2, 32 + y]])
+    IF broken >= 1 THEN Cracks([[cx + 15, 33 + y, cx + 13, 38 + y], [cx - 2, 32 + y, cx - 4, 36 + y], [cx - 14, 36 + y, cx - 17, 40 + y]])
+    IF broken >= 2 THEN Cracks([[cx - 4, 36 + y, cx - 1, 39 + y], [cx + 3, 30 + y, cx + 6, 29 + y], [cx - 10, 14 + y, cx - 8, 18 + y]])
+    IF clip$ = "special" ANDALSO f >= 2 ANDALSO f <= 4 THEN
+        ' the look that turns to stone
+        DIM far AS DOUBLE = 8 + (f - 2) * 5
+        DIM ring AS ARRAY = SPR.OV(ex, ey, far, far) * (1 - SPR.OV(ex, ey, far - 2, far - 2))
+        SPR.FLAT(GEAR, ring * SPRITE_KIT.DITHER(f) * SPR.BX(ex + 2, 1, 62, 62) * (1 - Drawn()), "glow", 3)
+    ENDIF
+    IF clip$ = "hurt" THEN Crumbs([[cx - 22, 10 + f * 3], [cx + 23, 30 + f * 4], [cx + 16, 6 + f * 2]], room)
+    IF clip$ = "down" ANDALSO f >= 1 THEN Crumbs([[cx - 24, 8 + f * 12], [cx + 4, 56 + f]], room)
+ENDSUB
+
+' ---- the statue in the temple ----
+
+' The captain on his plinth, drawn on one canvas of 64 x TALL and cut into
+' two sheets of 64 x 64 afterwards: the strongbox under one arm, the cutlass
+' raised in the other paw, the shoulders, the strap and the hat of the foe.
+' rifts is how far the stone has cracked, 0 to 4; from 3 on the light is in
+' his eye.
+SUB Monument(rifts)
+    DIM cx AS DOUBLE = CENTRE
+    DIM j AS INTEGER
+    DIM base AS INTEGER = TALL - 5
+    DIM lot AS ARRAY = SPR.BX(1, 1, 62, base)
+    cx = cx + IIF(rifts = 2, -1, 0)
+    ' sea boots with wide tops
+    FOR j = -1 TO 1 STEP 2
+        SPR.ADD(BODY, SPR.ANYOF([SPR.BX(cx + j * 9 - 5, 88, cx + j * 9 + 5, 103), SPR.OV(cx + j * 11, 100.4, 7, 2.8)]), "stone", 2, 1)
+        SPR.OVER(BODY, SPR.BX(cx + j * 9 - 5, 92, cx + j * 9 + 5, 93), "stone", 1)
+    NEXT j
+    ' the coat, parted below the belt; the waistcoat, the strap, the belt
+    DIM coat AS ARRAY = SPR.SH([[cx - 16, 46], [cx + 16, 46], [cx + 19, 72], [cx + 20, 84], [cx + 19.4, 91], [cx + 5, 91], [cx + 1, 80], [cx - 1, 80], [cx - 5, 91], [cx - 19.4, 91], [cx - 20, 84], [cx - 19, 72]])
+    SPR.ADD(BODY, coat, "stone", 3, 3)
+    SPR.OVER(BODY, SPR.SH([[cx - 5.5, 46], [cx + 5.5, 46], [cx + 7.5, 74], [cx - 7.5, 74]]), "stone", 4)
+    SPR.OVER(BODY, SPR.ANYOF([Hair(cx - 5.5, 46, cx - 8, 74), Hair(cx + 5.5, 46, cx + 8, 74), Hair(cx, 50, cx, 73)]), "stone", 1)
+    FOR j = 0 TO 4
+        SPR.OVER(BODY, SPR.BX(cx + 2, 52 + j * 5, cx + 3, 53 + j * 5), "stone", 5)
+    NEXT j
+    SPR.OVER(BODY, SPR.LI([[cx - 14, 49, 1.6], [cx + 14, 71, 1.6]]) * coat, "stone", 2)
+    SPR.OVER(BODY, SPR.BX(0, 74, 63, 76.4) * coat, "stone", 1)
+    SPR.OVER(BODY, SPR.BX(cx - 2.5, 73, cx + 2.5, 77.4), "stone", 5)
+    SPR.OVER(BODY, SPR.BX(cx - 0.5, 74.6, cx + 0.5, 75.6), "stone", 1)
+    SPR.OVER(BODY, SPR.BX(0, 87.6, 63, 91.4) * coat, "stone", 2)
+    ' the plinth of two steps, a plate with his tooth on it
+    SPR.ADD(BODY, SPR.BX(3, 112, 60, base), "stone", 2, 3)
+    SPR.OVER(BODY, SPR.BX(3, base - 1, 60, base), "stone", 1)
+    SPR.ADD(BODY, SPR.BX(7, 103.6, 56, 112), "stone", 3, 2)
+    SPR.FLAT(BODY, SPR.BX(23, 114, 40, 119), "stone", 4)
+    SPR.FLAT(BODY, SPR.SH([[29, 114.6], [34.4, 114.6], [31.6, 118.6]]), "stone", 1)
+    ' the arm at his side holds the strongbox against the hip
+    SPR.ADD(CLOTHES, SPR.LI([[cx - 17, 50, 4.2], [cx - 21.4, 63, 4], [cx - 16, 73, 3.4]]) * lot, "stone", 3, 2)
+    Strongbox(cx - 13.4, 78.4, 0, lot)
+    SPR.ADD(GEAR, SPR.OV(cx - 11, 75.4, 3.4, 3.2), "stone", 4, 1)
+    ' the other arm is bent up, its paw around the hilt
+    SPR.ADD(CLOTHES, SPR.LI([[cx + 17, 50, 4.2], [cx + 23, 61, 4], [cx + 24.6, 50, 3.4]]) * lot, "stone", 3, 2)
+    FOR j = -1 TO 1 STEP 2
+        SPR.ADD(CLOTHES, SPR.OV(cx + j * 16.4, 46.6, 5.8, 3), "stone", 4, 1)
+        SPR.OVER(CLOTHES, SPRITE_KIT.EVERYX(2) * SPR.BX(0, 48, 63, 49.6) * SPR.OV(cx + j * 16.4, 46.6, 6.8, 4), "stone", 2)
+    NEXT j
+    ' the cutlass, its point up beside the hat
+    SPR.ADD(GEAR, SPR.SH([[cx + 21.6, 41], [cx + 27.6, 41], [cx + 29.6, 29], [cx + 29.4, 16], [cx + 26.4, 5], [cx + 24, 9], [cx + 24.6, 22], [cx + 22.6, 32]]) * lot, "stone", 5, 2)
+    SPR.OVER(GEAR, SPR.ANYOF([Hair(cx + 24.6, 38, cx + 26.4, 24), Hair(cx + 26.4, 24, cx + 26, 12)]), "stone", 3)
+    SPR.ADD(GEAR, SPR.BX(cx + 20.4, 40.6, cx + 29, 42.6) * lot, "stone", 2, 1)
+    SPR.ADD(GEAR, SPR.OV(cx + 24.6, 52.4, 2.2, 2.2), "stone", 2, 1)
+    SPR.ADD(GEAR, SPR.OV(cx + 24.6, 46.6, 3.6, 3.8), "stone", 4, 1)
+    SPR.OVER(GEAR, SPR.BX(cx + 21.4, 46, cx + 27.6, 46.4), "stone", 2)
+    ' the ears: one stands, one is a stump
+    SPR.ADD(BODY, SPR.LI([[cx - 6, 22, 3.4], [cx - 8.6, 12, 3.2], [cx - 7.2, 3.8, 2]]) * lot, "stone", 3, 1)
+    SPR.OVER(BODY, SPR.LI([[cx - 6.4, 19, 1.1], [cx - 8.4, 10, 1.1]]), "stone", 2)
+    SPR.ADD(BODY, SPR.SH([[cx + 3, 22], [cx + 4.4, 11], [cx + 6.6, 14.6], [cx + 9, 10.4], [cx + 10.6, 22]]), "stone", 3, 1)
+    ' the head, the neckcloth
+    SPR.ADD(BODY, SPR.SH([[cx - 6, 41], [cx + 6, 41], [cx + 8, 49.4], [cx - 8, 49.4]]), "stone", 4, 1)
+    DIM skull AS ARRAY = SPR.ANYOF([SPR.OV(cx, 33, 12.4, 8.6), SPR.OV(cx - 8, 36.8, 5.8, 4.8), SPR.OV(cx + 8, 36.8, 5.8, 4.8)])
+    SPR.ADD(BODY, skull, "stone", 4, 3)
+    DIM brim AS ARRAY = SPR.SH([[cx - 18, 20], [cx - 15, 17], [cx - 8, 22], [cx, 23.6], [cx + 8, 22], [cx + 15, 17], [cx + 18, 20], [cx + 14, 26.6], [cx, 29.4], [cx - 14, 26.6]])
+    DIM hide AS ARRAY = SPR.INNER() * (1 - brim)
+    SPR.FLAT(FACE, SPR.ANYOF([SPR.OV(cx - 2.8, 38.4, 3.6, 2.9), SPR.OV(cx + 2.8, 38.4, 3.6, 2.9)]) * hide, "stone", 5)
+    SPR.ART(FACE, cx - 1.5, 35, ["1111", ".11."], "stone")
+    SPR.FLAT(FACE, SPR.ANYOF([Hair(cx - 7, 37.6, cx - 12, 36.4), Hair(cx - 7, 39.6, cx - 12, 40.4), Hair(cx + 7, 37.6, cx + 12, 36.4), Hair(cx + 7, 39.6, cx + 12, 40.4)]) * hide, "stone", 2)
+    ' the tooth, the patch, the eye
+    SPR.ADD(FACE, SPR.SH([[cx - 2.6, 39.6], [cx + 1.6, 39.6], [cx + 1.2, 44], [cx - 0.5, 46.6], [cx - 2.2, 44]]), "plaster", 5, 0, 1)
+    SPR.FLAT(FACE, Hair(cx - 13, 31.4, cx + 4, 29.6) * hide, "stone", 1)
+    SPR.ADD(FACE, SPR.OV(cx - 6, 32.6, 3.8, 3.2) * hide, "stone", 2, 1, 0)
+    SPR.FLAT(FACE, SPR.BX(cx + 4.5, 30.5, cx + 8.5, 34.5) * hide, "night", IIF(rifts >= 3, 0, 2))
+    SPR.FLAT(FACE, Hair(cx + 3, 29.6, cx + 10, 29) * hide, "stone", 2)
+    IF rifts >= 3 THEN SPR.FLAT(FACE, SPR.BX(cx + 5, 31, cx + 8, 34), "glow", IIF(rifts = 4, 4, 2))
+    IF rifts = 4 THEN SPR.DOT(FACE, ROUND(cx + 6), 32, "glow", 5, 2, 2)
+    ' the three-cornered hat
+    SPR.ADD(CLOTHES, SPR.OV(cx, 21.6, 9.6, 6.6) * SPR.BX(0, 0, 63, 23), "stone", 2, 2)
+    SPR.ADD(CLOTHES, brim, "stone", 2, 2)
+    SPR.OVER(CLOTHES, SPR.INNER() * (1 - SPR.MOVED(SPR.INNER(), 0, -1)), "stone", 4)
+    SPR.FLAT(CLOTHES, SPR.SH([[cx - 2.4, 24.4], [cx + 1.6, 24.4], [cx - 0.4, 28]]), "plaster", 4)
+    ' coins nobody took from the plinth
+    Coin(GEAR, 10.6, 100.8, lot)
+    Coin(GEAR, 52.6, 100.8, lot)
+    Coin(GEAR, 5.6, 109.2, lot)
+    Coin(GEAR, 57.6, 109.2, lot)
+    Coin(GEAR, 19, 115.6, lot)
+    Coin(GEAR, 47, 121, lot)
+    Moss([[cx - 12, 19.4, 5.6, 2], [cx + 7, 11.6, 2.8, 1.6], [cx + 16.4, 45, 4, 1.9], [cx - 21, 62, 3, 2.4], [12, 104, 5.4, 1.7], [50, 121.4, 6.4, 2.2], [cx - 16, 90.4, 3.8, 1.7], [cx + 12, 25, 3, 1.3], [cx + 10, 101.6, 4, 1.5], [cx + 26, 30, 2, 2.6]])
+    Cracks([[cx + 10, 54, cx + 8, 60], [cx + 8, 60, cx + 11, 66], [44, 113, 48, 119], [cx - 12, 80, cx - 14, 86]])
+    IF rifts >= 1 THEN Cracks([[cx + 11, 66, cx + 9, 73], [cx - 9, 53, cx - 12, 60], [cx - 12, 60, cx - 10, 67], [cx + 9, 34, cx + 11, 38], [14, 113, 11, 120]])
+    IF rifts >= 2 THEN Cracks([[cx - 10, 67, cx - 13, 72], [cx + 8, 60, cx + 2, 62], [cx + 2, 62, cx + 3, 68], [cx + 11, 38, cx + 9, 42], [cx - 2, 20, cx, 24], [30, 104, 26, 110], [cx + 17, 58, cx + 20, 66]])
+    IF rifts >= 3 THEN Cracks([[cx + 2, 62, cx - 2, 56], [cx - 2, 56, cx - 1, 51], [cx + 9, 73, cx + 13, 82], [cx - 12, 32, cx - 10, 37], [38, 104, 41, 110], [cx + 3, 68, cx + 1, 79], [cx - 19, 60, cx - 17, 68], [cx + 13, 82, cx + 11, 90]])
+    IF rifts >= 1 THEN Crumbs(SELECT(LAMBDA USE(rifts) q -> [q[0], q[1] + rifts * 13], [[4, 34], [58, 50], [2, 58], [60, 26]]), SPR.BX(1, 1, 62, base - 2))
+ENDSUB
+
+' ---- frames and files ----
+
+FUNC Frames(part$, clip$) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM f AS INTEGER
+    IF part$ = "statue" THEN
+        SPR.OPEN(64, TALL)
+        FOR f = 0 TO IIF(clip$ = "idle", 0, 3)
+            Monument(IIF(clip$ = "idle", 0, f + 1))
+            PUSH(out, SPR.TAKEN())
+        NEXT f
+        SPR.OPEN(64, 64)
+        RETURN out
+    ENDIF
+    FOR f = 0 TO counts{clip$} - 1
+        SWITCH part$
+            CASE "body"
+                Trunk(clip$, f)
+            CASE "arm_r"
+                Arm(clip$, f, TRUE)
+            CASE "arm_l"
+                SPRITE_KIT.MIRROR(TRUE)
+                Arm(clip$, f, FALSE)
+                SPRITE_KIT.MIRROR(FALSE)
+            CASE "head"
+                Skull(clip$, f)
+        ENDSWITCH
+        PUSH(out, SPR.TAKEN())
+    NEXT f
+    RETURN out
+ENDFUNC
+
+FUNC ClipsOf(part$) AS ARRAY
+    IF part$ = "statue" THEN RETURN ["idle", "crack"]
+    RETURN shared_clips
+ENDFUNC
+
+SUB Make(part$, folder$)
+    DIM pictures AS ARRAY = []
+    DIM clips AS ARRAY = []
+    DIM clip$ AS STRING
+    DIM one AS ARRAY
+    SPR.FRESH()
+    FOR EACH clip$ IN ClipsOf(part$)
+        DIM made AS ARRAY = Frames(part$, clip$)
+        FOR EACH one IN made
+            PUSH(pictures, one)
+        NEXT one
+        IF part$ = "statue" THEN
+            PUSH(clips, SPR.CLIP(clip$, LEN(made), IIF(clip$ = "idle", 1, 5), clip$ = "idle"))
+        ELSE
+            DIM c AS MAP = SPR.CLIP(clip$, counts{clip$}, speeds{clip$}, clip$ = "idle")
+            c{"times"} = holds{clip$}
+            PUSH(clips, c)
+        ENDIF
+    NEXT clip$
+    DIM names AS ARRAY = ["body", "clothes", "face", "tool"]
+    IF part$ <> "statue" THEN
+        SPR.SAVE(folder$ + "/foe_captain_" + part$ + ".png", 64, names, pictures, clips)
+        EXITSUB
+    ENDIF
+    ' the upper 64 rows and the lower 64 rows of every picture, with the same clips
+    DIM upper AS ARRAY = []
+    DIM lower AS ARRAY = []
+    FOR EACH one IN pictures
+        PUSH(upper, SELECT(LAMBDA sheet -> TAKE(64 * 64, sheet), one))
+        PUSH(lower, SELECT(LAMBDA sheet -> DROP(64 * 64, sheet), one))
+    NEXT one
+    SPR.SAVE(folder$ + "/prop_stonecaptain.png", 64, names, lower, clips)
+    SPR.SAVE(folder$ + "/prop_stonecaptain_top.png", 64, names, upper, clips)
+ENDSUB
+
+SPR.OPEN(64, 64)
+SPR.FRESH()
+room = SPR.BX(1, 1, 62, 62)
+floor_room = SPR.BX(1, 1, 62, GROUND)
+DIM part$ AS STRING = SPR.WORD$(2, "statue")
+IF SPR.WORD$(1, "") = "look" THEN
+    DIM clip$ AS STRING
+    DIM shown AS ARRAY = []
+    DIM one AS ARRAY
+    FOR EACH clip$ IN IIF(SPR.WORD$(3, "all") = "all", ClipsOf(part$), SPLIT(SPR.WORD$(3, ""), ","))
+        FOR EACH one IN Frames(part$, clip$)
+            PUSH(shown, one)
+        NEXT one
+    NEXT clip$
+    SPR.LOOK(SPR.WORD$(6, OUT_FOLDER + "/look_captain_" + part$ + ".png"), shown, 64, IIF(part$ = "statue", TALL, 64), VAL(SPR.WORD$(4, "3")), VAL(SPR.WORD$(5, "7")), "leaf", 1)
+ELSEIF SPR.WORD$(1, "") = "make" THEN
+    DIM id$ AS STRING
+    FOR EACH id$ IN IIF(part$ = "all", FLATTEN([part_ids, ["statue"]]), [part$])
+        Make(id$, SPR.WORD$(3, OUT_FOLDER))
+    NEXT id$
+ELSE
+    PRINT "look <part or statue> <clips or all> [zoom] [per row] [picture]  or  make <part, statue or all> [folder]"
+ENDIF

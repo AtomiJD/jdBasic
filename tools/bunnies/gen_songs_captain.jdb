@@ -1,0 +1,119 @@
+' The battle of the Stone Captain, in three stretches that each go round by
+' themselves. G minor at 132, sixteen steps a bar; the last stretch in B flat.
+' He guards, places 0 to 7: a march of low drums. His motif leaps away from g
+' and comes back to it each time, g4 bb4 g4 d5 g4, g4 c5 g4 eb5 g4: nothing
+' leaves. Vally's rise and Hasi's leap answer it in minor.
+' He keeps, places 8 to 15: Vally's rise stops on its third note and a voice of
+' glass holds that note, a heroine of stone; Hasi's leap wakes her. Then the
+' rise is given away note by note, five, four, three and one, while the bass
+' has the captain's motif, and a crash falls where a note is missing.
+' He lets go, places 16 to 23: the ocarina breaks through with the island's
+' tune at its own pitch over the bass of the island and its claves. The
+' captain's motif rises in the trumpet and no longer comes back, the birds
+' call, Vally's rise, Hasi's leap and Moehrchen's count are heard in major.
+' The instruments Still glass and Bird pipe stand in gen_songs_isle_sounds.jdb.
+OPTION "EXPLICIT"
+EXPORT MODULE GEN_SONGS_CAPTAIN
+
+CONST MARCH_GM$ = "g2:2' ~:2 g2:2' d3:2' g2:2' ~:2 d3:2' bb2:2'"
+CONST ISLE_BB$ = "bb2:3 bb2:3 f2:2 bb2:3 f2:3 d3:2"
+CONST ISLE_FIG$ = "@66 fig 70 0-21-3-20-21-32-"
+
+EXPORT FUNC CAPTAIN() AS MAP
+    DIM guard AS MAP = {"bd": "X-------X-----x-", "sd": "----X-------X---", "lt": "--x---x---x---o-", "sh": "o-o-o-o-o-o-o-o-"}
+    DIM armour AS MAP = {"bd": "X-------X-----x-", "sd": "----X-------X---", "lt": "--x---x---x---o-", "sh": "o-o-o-o-o-o-o-o-", "rim": "--x-x---x-x-x---"}
+    DIM keep AS MAP = {"bd": "X--x--x-X--x--x-", "sd": "----X-------X--o", "hh": "x-x-x-x-x-x-x-x-"}
+    DIM let_go AS MAP = {"bd": "x--x--x-x--x--x-", "sd": "----x-------x---", "hh": "o-o-o-o-o-o-o-o-", "cl": "x--x--x---x-x---"}
+    RETURN {"id": "captain", "bpm": 132, "swing": 0, "bar": 16, "key": 7, "scale": "Minor", "lufs": -17.8, _
+        "mix": {"reverb": [0.82, 0.44, 1, 0.4], "delay": ["1/8.", 0.26, 0.32, TRUE], "master": 0.36}, _
+        "motifs": "the captain: g4 bb4 g4 d5 g4, g4 c5 g4 eb5 g4, every leap comes back to g / Vally: g4 a4 bb4 g4 d5, in major bb4 c5 d5 bb4 f5 / Hasi: bb4 g5 f5 eb5 d5, in major d5 bb5 a5 g5 f5 / Moehrchen: f6 f6 f6 e6 f6 bb6 d7 / the island: d5 f5 bb5 a5 f5, g5 eb5 g5 f5 eb5", _
+        "tracks": [["Drum kit", 0.9, {"reverb": 0.14}], ["Tuba", 1.2, {"reverb": 0.06}], ["Mandolin", 0.56, {"pan": 0.36, "reverb": 0.2}], _
+            ["Trumpet", 0.9, {"pan": 0.46, "reverb": 0.24}], ["Ocarina", 0.86, {"pan": 0.58, "reverb": 0.3, "delay": 0.1}], ["Wooden bars", 0.6, {"pan": 0.72, "reverb": 0.3, "delay": 0.12}], _
+            ["Still glass", 0.4, {"reverb": 0.5}], ["Bird pipe", 0.4, {"pan": 0.78, "reverb": 0.5, "delay": 0.3}]], _
+        "form": "he guards, places 0 to 7: 0 1 0 2 0 1 0 3; he keeps, places 8 to 15: 4 5 6 5 4 5 6 7; he lets go, places 16 to 23: 8 9 8 10 8 9 10 11", _
+        "patterns": [ _
+        {"name": "he guards", "harm": "Gm:16 | Cm:16", "0": guard, _
+            "1": "@112 " + MARCH_GM$ + " | c3:2' ~:2 c3:2' g2:2' c3:2' ~:2 g2:2' eb3:2'", _
+            "2": "@86 comp X---x-x-X---x-x- d5 eb5", _
+            "3": "@116 g4:4! bb4:2 g4:2 d5:4 g4:4 | g4:4! c5:2 g4:2 eb5:4 g4:4", _
+            "5": "@74 fig 67 0-1-2-1-0-1-2-3-", _
+            "6": "@80 g3.d4:16 | g3.eb4:16"}, _
+        {"name": "every blow is armour", "harm": "Gm:16 | Eb:8 D7:8", "0": armour, _
+            "1": "@112 " + MARCH_GM$ + " | eb3:2' ~:2 eb3:2' bb2:2' d3:2' ~:2 d3:2' f#2:2'", _
+            "2": "@86 comp X---x-x-X---x-x- d5 eb5 d5", _
+            "3": "@116 g4:4! bb4:2 g4:2 d5:4 g4:4 | g4:4! eb5:2 g4:2 d5:4 f#4:3 ~", _
+            "5": "@74 fig 67 0-1-2-1-0-1-2-3-", _
+            "6": "@80 g3.d4:16 | g3.eb4:8 f#3.d4:8"}, _
+        {"name": "the heroines", "harm": "Gm:16 | Cm:8 D7:8", "0": guard, _
+            "1": "@112 " + MARCH_GM$ + " | c3:2' ~:2 c3:2' eb3:2' d3:2' ~:2 d3:2' f#2:2'", _
+            "2": "@86 comp X---x-x-X---x-x- d5 eb5 d5", _
+            "3": "@114 g4:3! a4 bb4:2 g4:2 d5:6! ~:2 | c5:4 eb5:4 d5:6! ~:2", _
+            "4": "@100 bb4:4 g5:8! f5:4 | eb5:8 d5:6 ~:2", _
+            "5": "@74 fig 67 0-1-2-1-0-1-2-3-", _
+            "6": "@80 g3.d4:16 | g3.eb4:8 f#3.d4:8"}, _
+        {"name": "nothing leaves", "harm": "Eb:16 | D7:16", "0": {"bd": "X-------X-----x-X---X---X---X---", "sd": "----X-------X-----------x-xxxxXX", "lt": "--x---x---x---o-----------------", "sh": "o-o-o-o-o-o-o-o-----------------"}, _
+            "1": "@112 eb3:2' ~:2 eb3:2' bb2:2' eb3:2' ~:2 bb2:2' g2:2' | d3:2' ~:6 d3:2' c3:2' a2:2' f#2:2'", _
+            "2": "@86 comp X---x-x-X---x-x-X---X---X------- eb5 d5", _
+            "3": "@116 g4:4! bb4:2 g4:2 eb5:4 g4:4 | f#4:2' ~:2 a4:2' ~:2 d5:6! ~:2", _
+            "5": "@74 fig 63 0-1-2-1-0-1-2-3-", _
+            "6": "@80 g3.eb4:16 | f#3.d4:16"}, _
+        {"name": "one turns to stone", "harm": "Gm:16 | Gm:16", "0": keep, _
+            "1": "@110 g2:2' a2:2' bb2:2' c3:2' d3:4 d3:2' bb2:2' | g2:2' a2:2' bb2:2' c3:2' d3:4 d3:2' f2:2'", _
+            "2": "@84 comp x-ox-ox-x-ox-ox- d5 d5", _
+            "3": "@112 g4:3! a4 bb4:2' ~:10 | ~:16", _
+            "4": "@104 ~:16 | ~:8 bb4:2 g5:6!", _
+            "5": "@72 fig 67 0-1-2-1-3-2-1-2-", _
+            "6": "@124 ~:4 bb4:28"}, _
+        {"name": "Hasi wakes her", "harm": "Eb:16 | Cm:8 D7:8", "0": keep, _
+            "1": "@110 eb3:2' f3:2' g3:2' eb3:2' bb2:4 bb2:2' g2:2' | c3:2' d3:2' eb3:2' c3:2' d3:4 d3:2' f#2:2'", _
+            "2": "@84 comp x-ox-ox-x-ox-ox- eb5 eb5 d5", _
+            "3": "@108 ~:16 | ~:8 f#4:2 a4:2 d5:4!", _
+            "4": "@110 bb4:4 g5:8! f5:4 | eb5:6 d5:2 c5:6! ~:2", _
+            "5": "@72 fig 63 0-1-2-1-3-2-1-2-", _
+            "6": "@84 g3.eb4:16 | g3.eb4:8 f#3.d4:8"}, _
+        {"name": "a gift", "harm": "Gm:16 | Cm:16", "0": {"bd": "X--x--x-X--x--x-X--x--x-X-------", "sd": "----X-------X--o----X---X-----xx", "hh": "x-x-x-x-x-x-x-x-x-x-x-x---------", "cr": "------------------------X-------"}, _
+            "1": "@112 g2:4 bb2:2 g2:2 d3:4 g2:4 | g2:4 c3:2 g2:2 eb3:4 g2:4", _
+            "2": "@84 comp x-ox-ox-x-ox-ox- d5 eb5", _
+            "3": "@114 g4:3! a4 bb4:2 g4:2 d5:6! ~:2 | c5:3! d5 eb5:2 c5:2 ~:8", _
+            "5": "@72 fig 67 0-1-2-1-3-2-1-2-", _
+            "6": "@84 g3.d4:16 | g3.eb4:16"}, _
+        {"name": "what she gives away", "harm": "Gm:16 | D7:16", "0": {"bd": "X--x--x-X--x--x-X---X---X---X---", "sd": "----X-------X---X---X---x-xxxxXX", "hh": "x-x-x-x-x-x-x-x-----------------", "cr": "--------X-----------------------"}, _
+            "1": "@112 g2:3 ~ g2:2' d3:2' bb2:3 ~ bb2:2' g2:2' | d3:2' ~:2 d3:2' ~:2 d3:2' c3:2' a2:2' f#2:2'", _
+            "2": "@84 comp x-ox-ox-x-ox-ox-X---X---X------- d5 d5", _
+            "3": "@114 g4:3! a4 bb4:4 ~:8 | ~:8 d5:6! ~:2", _
+            "4": "@96 ~:8 bb4:4 d5:4 | d5:8 c5:4 a4:2 ~:2", _
+            "5": "@72 fig 67 0-1-2-1-3-2-1-2-", _
+            "6": "@84 g3.d4:16 | f#3.d4:16"}, _
+        {"name": "the tune breaks through", "harm": "Bb:16 | Eb:16", "0": let_go, _
+            "1": "@98 " + ISLE_BB$ + " | eb2:3 eb2:3 bb2:2 eb2:3 bb2:3 g2:2", _
+            "2": "@76 comp X--x--x-X--x--x- f5 g5", _
+            "3": "@94 bb3:4! d4:2 bb3:2 f4:4 d4:4 | eb4:4! g4:2 eb4:2 bb4:6 ~:2", _
+            "4": "@100 d5:3! f5:3 bb5:2 a5:4 f5:4 | g5:6! eb5:2 g5:4 f5:2 eb5:2", _
+            "5": ISLE_FIG$, _
+            "6": "@80 bb3.f4:16 | bb3.eb4:16", _
+            "7": "@84 ~:14 f6' bb6' | ~:13 g6' bb6' g6'"}, _
+        {"name": "the tune rises with Vally", "harm": "Bb:16 | F:16", "0": let_go, _
+            "1": "@98 " + ISLE_BB$ + " | f2:3 f2:3 c3:2 f2:3 c3:3 a2:2", _
+            "2": "@76 comp X--x--x-X--x--x- f5 f5", _
+            "3": "@98 bb4:3! c5 d5:2 bb4:2 f5:6! ~:2 | f4:6 a4:2 c5:6 ~:2", _
+            "4": "@100 d5:3! f5:3 bb5:2 c6:4 bb5:4 | a5:6! g5:2 f5:6 ~:2", _
+            "5": ISLE_FIG$, _
+            "6": "@80 bb3.f4:16 | a3.f4:16", _
+            "7": "@84 ~:16 | ~:14 c7' a6'"}, _
+        {"name": "Hasi and Moehrchen", "harm": "Bb:16 | Bb:8 F:8", "0": let_go, _
+            "1": "@98 " + ISLE_BB$ + " | bb2:3 bb2:3 f2:2 f2:3 c3:3 a2:2", _
+            "2": "@76 comp X--x--x-X--x--x- f5 f5 f5", _
+            "3": "@90 bb4:8 d5:8 | d5:8 c5:6 ~:2", _
+            "4": "@100 d5:4 bb5:8! a5:4 | g5:8 f5:6 ~:2", _
+            "5": "@98 f6:2' f6:2' f6:2' e6:2' f6:4 ~:4 | bb6:4! d7:4! ~:8", _
+            "6": "@80 bb3.f4:16 | bb3.f4:8 a3.f4:8"}, _
+        {"name": "home", "harm": "Cm7:16 | Bb:8 F7:8", "0": {"bd": "X--x--x-X--x--x-X---X---X---X---", "sd": "----X-------X-------X---x-xxxxXX", "hh": "x-x-x-x-x-x-x-x-x-x-x-x---------", "cr": "X-------------------------------", "cl": "x--x--x---x-x---"}, _
+            "1": "@98 c3:3 c3:3 g2:2 c3:3 g2:3 eb3:2 | bb2:3 bb2:3 f2:2 f2:3 c3:3 a2:2", _
+            "2": "@76 comp X--x--x-X--x--x-X--x--x-X---X--- g5 f5 f5", _
+            "3": "@94 c4:4! eb4:2 c4:2 g4:4 bb4:4 | bb4:8 a4:6 ~:2", _
+            "4": "@100 eb5:4 g5:4 f5:4 eb5:2 c5:2 | d5:8! c5:4 a4:2 c5:2", _
+            "5": ISLE_FIG$, _
+            "6": "@80 bb3.eb4:16 | bb3.f4:8 a3.eb4:8", _
+            "7": "@84 ~:16 | ~:8 f6' a6' ~:2 c7:2 a6' f6'"}], _
+        "order": [0, 1, 0, 2, 0, 1, 0, 3, 4, 5, 6, 5, 4, 5, 6, 7, 8, 9, 8, 10, 8, 9, 10, 11]}
+ENDFUNC
