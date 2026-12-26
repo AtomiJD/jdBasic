@@ -2821,6 +2821,13 @@ SUB DrawActor(a, cam_x, cam_y)
         ELSE
             BUNNY_CORE.DRAWFEET(act[0], act[1], act[2], x, y - INT(a{"lift"} ?? 0))
         ENDIF
+    ELSEIF a{"kind"} = "foe" ANDALSO MAP.EXISTS((BUNNY_RULES.D{"battle"} ?? {}){"bosses"} ?? {}, a{"id"}) ANDALSO NOT BUNNY_CORE.THERE(a{"sheet"} + ".png") THEN
+        ' A boss without a sheet of its own stands on the map in the parts of its battle.
+        DIM part = NONE
+        FOR EACH part IN BUNNY_RULES.D{"battle"}{"bosses"}{a{"id"}}{"parts"} ?? []
+            IF LEN(part) > 3 ANDALSO (part[3]{"phase"} ?? 1) > 1 THEN CONTINUEFOR
+            BUNNY_CORE.DRAWCLIP(a{"sheet"} + "_" + part[0], "idle", ms, x + part[1], y + part[2])
+        NEXT part
     ELSEIF a{"kind"} = "foe" ANDALSO a{"face"} = "left" THEN
         DrawTurned(a{"sheet"}, ClipNow$(a), ms, x, y)
     ELSE
