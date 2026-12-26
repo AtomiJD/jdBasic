@@ -505,6 +505,11 @@ SUB PlayBay()
     Visit("bow")
     Check("the recess in the bow is empty", Holds("flag.saw_bow & step.bay=den"))
     Through("out_ship")
+    ' The ladder sets the three down in the hatch; it takes them back only after they have left it.
+    BUNNY_WORLD.PLAYER{"moving"} = TRUE
+    BUNNY_GAME.RESPOND(FALSE, FALSE, FALSE)
+    BUNNY_WORLD.PLAYER{"moving"} = FALSE
+    Check("who comes up through the hatch stays on deck at the first step", BUNNY_RULES.S{"map"} = "map_bay")
     Pier("pier_ship")
     Pier("pier_quay")
     Tide("low")
@@ -565,6 +570,7 @@ SUB PlayVoyage()
     Check("Kraki paints the ship in a colour that is kept", Holds("flag.paint_done & flag.ship_paint>=1 & step.voyage=cast"))
     Visit("bow")
     Frames(6)
+    Check("the ship lies afloat where the crossing begins", BUNNY_WORLD.NEARTO(["from_bay", 24]) ANDALSO NOT BUNNY_WORLD.BLOCKEDAT(BUNNY_WORLD.PLAYER{"x"}, BUNNY_WORLD.PLAYER{"y"}))
     Check("at high water the ship casts off and sails on the sea", Holds("flag.cast_off & map=map_sea & step.voyage=cross") ANDALSO BUNNY_WORLD.SAILING())
     DIM buoy = NONE
     DIM nr = 0

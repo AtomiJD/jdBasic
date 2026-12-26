@@ -482,7 +482,8 @@ the stamp "Mine cart" of `set_vault` drawn again in the same tones, 13 rows
 lower and 8 columns to the right, without the shadow on the ground. Clips:
  `idle` (1), `roll` (4, seen from its side, track west to
 east), `roll_ns` (4, seen from its end), `ride` and `ride_ns` (4 each, the ears
-of the three over the rim).
+of the three over the rim). The game draws `ride` or `ride_ns` in place of the
+stamp while a cart runs with the party; a cart at rest is the stamp.
 
 `gen_sprites_vault_all.jdb make [folder] [folk,animals,cart,golem]` runs the
 generators of the chapter; `folk` puts persons, animals and cart together as a
