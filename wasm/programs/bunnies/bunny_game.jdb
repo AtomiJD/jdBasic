@@ -393,17 +393,18 @@ EXPORT SUB GAMEFRAME()
         IF BUNNY_MENU.MAYLEAVE("quit") THEN BUNNY_CORE.QUIT_ASKED = TRUE
         EXITSUB
     ENDIF
-    REACT(use_it, book, chart)
+    RESPOND(use_it, book, chart)
 ENDSUB
 
-SUB REACT(use_it, book, chart)
+EXPORT SUB RESPOND(use_it, book, chart)
     DIM door = BUNNY_WORLD.DOORHERE()
     IF NOT ISNONE(BUNNY_WORLD.TOUCHED) THEN
         MeetFoe(BUNNY_WORLD.TOUCHED)
     ELSEIF use_it ANDALSO NOT ISNONE(near_now) THEN
         USETHIS(near_now)
     ELSEIF ISNONE(door) THEN
-        door_ready = TRUE
+        ' A door one stands in after coming through it takes one back only after one has left it.
+        IF NOT BUNNY_WORLD.ONDOOR() THEN door_ready = TRUE
     ELSEIF door_ready THEN
         door_ready = FALSE
         UseDoor(door)

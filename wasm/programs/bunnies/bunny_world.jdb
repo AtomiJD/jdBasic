@@ -41,6 +41,7 @@ DIM pic_grey = -1
 DIM pic_grey_above = -1
 DIM moving_layers = []
 DIM pic_tide = -1                ' the sea of high water, what does not move of it
+DIM pic_behind = -1              ' what of the layers above lies over the sea and under the figures
 DIM tide_k = -1                  ' which of the moving layers belongs to it
 DIM tide_cells = []              ' 1 where the layer "tide" has a tile
 DIM tide_high = FALSE
@@ -127,7 +128,7 @@ ENDFUNC
 
 SUB FreePictures()
     DIM one = NONE
-    FOR EACH one IN [pic_under, pic_over, pic_above, pic_grey, pic_grey_above, pic_tide, tiles_img, grey_img]
+    FOR EACH one IN [pic_under, pic_over, pic_above, pic_grey, pic_grey_above, pic_tide, pic_behind, tiles_img, grey_img]
         IF one >= 0 THEN GFX.FREEIMAGE(one)
     NEXT one
     FOR EACH one IN roofs
@@ -163,6 +164,7 @@ SUB FreePictures()
     pic_grey = -1
     pic_grey_above = -1
     pic_tide = -1
+    pic_behind = -1
     tide_k = -1
     tiles_img = -1
     grey_img = -1
@@ -170,6 +172,23 @@ ENDSUB
 
 ' Cells that move are left out of the lower picture; what lies over them goes
 ' into a second one.
+' 1 in the cells the map names under "behind" as boxes [col, row, cols, rows]: what
+' lies above the figures elsewhere lies under them there.
+FUNC BehindCells()
+    DIM cells = ZEROS([rows_n, cols_n])
+    DIM b = NONE
+    DIM r = 0
+    DIM c = 0
+    FOR EACH b IN here{"behind"} ?? []
+        FOR r = MAX([0, b[1]]) TO MIN([rows_n, b[1] + b[3]]) - 1
+            FOR c = MAX([0, b[0]]) TO MIN([cols_n, b[0] + b[2]]) - 1
+                cells[r][c] = 1
+            NEXT c
+        NEXT r
+    NEXT b
+    RETURN cells
+ENDFUNC
+
 SUB Bake()
     DIM l = NONE
     DIM a = NONE
@@ -216,6 +235,7 @@ SUB Bake()
         pic_grey_above = NewPic()
     ENDIF
     DIM seen = ZEROS([rows_n, cols_n])
+    DIM back = BehindCells()
     FOR EACH l IN m{"layers"}
         DIM data = l{"data"}
         DIM alpha = LayerAlpha(l)
@@ -232,7 +252,11 @@ SUB Bake()
             IF grey_img >= 0 THEN BakeLayer(pic_grey_above, grey_img, data, 255)
         ELSEIF alpha > 0 ANDALSO l{"name"} <> "solid" THEN
             IF l{"above"} ?? FALSE THEN
-                BakeLayer(pic_above, tiles_img, data, alpha)
+                BakeLayer(pic_above, tiles_img, data * (1 - back), alpha)
+                IF MAX(back) > 0 THEN
+                    IF pic_behind < 0 THEN pic_behind = NewPic()
+                    BakeLayer(pic_behind, tiles_img, data * back, alpha)
+                ENDIF
                 IF grey_img >= 0 THEN BakeLayer(pic_grey_above, grey_img, data, alpha)
             ELSE
                 DIM live = moves[data]
@@ -1977,6 +2001,15 @@ EXPORT FUNC DOORHERE()
     RETURN NONE
 ENDFUNC
 
+' The feet stand in a door that is there.
+EXPORT FUNC ONDOOR() AS BOOLEAN
+    DIM o = NONE
+    FOR EACH o IN by_type{"door"} ?? []
+        IF BUNNY_RULES.HOLDS(Props(o){"when"} ?? "") ANDALSO Inside(o, PLAYER{"x"}, PLAYER{"y"} - 3) THEN RETURN TRUE
+    NEXT o
+    RETURN FALSE
+ENDFUNC
+
 EXPORT FUNC INAREA(name$) AS BOOLEAN
     DIM o = MAPOBJECT(name$)
     IF ISNONE(o) THEN RETURN FALSE
@@ -2831,6 +2864,7 @@ EXPORT SUB DRAW()
         DrawPic(pic_tide, cam_x, cam_y)
         DrawMoving(cam_x, cam_y, TRUE)
     ENDIF
+    IF pic_behind >= 0 THEN DrawPic(pic_behind, cam_x, cam_y)
     DrawSwaps("under", cam_x, cam_y)
     DrawCarts(cam_x, cam_y)
     DrawShelves(cam_x, cam_y)
@@ -2908,6 +2942,7 @@ EXPORT FUNC MAPPICTURE()
             TILEMAP.DRAW("bake", 0, 0)
         ENDIF
     ENDIF
+    IF pic_behind >= 0 THEN GFX.DRAWIMAGE(pic_behind, 0, 0)
     GFX.DRAWIMAGE(pic_above, 0, 0)
     FOR EACH r IN roofs
         GFX.DRAWIMAGE(r[0], r[1], r[2])

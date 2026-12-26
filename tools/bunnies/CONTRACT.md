@@ -460,6 +460,7 @@ kept with the game, by `<map>/<name>`.
 | `data_world.json` | `storm` | where a map has gusts or waves: `sail`, the speed of the ship in pixels a second; `gust`, the share of the `force` of a gust that pushes; `wave`, the speed a wave adds |
 | | `maps.<map>.ship` | the beginning of the name of the sheets of the vessel that is drawn at sea, in place of the boat; the number of the flag `ship_paint` follows it, 1 when the flag is not set |
 | | `maps.<map>.cart_song` | `[song, cells]`: a ride over at least that many cells plays the song, and the song of the place comes back at the buffer |
+| | `maps.<map>.behind` | boxes `[col, row, cols, rows]`: there the layers above the figures are drawn under them, over the sea of high water (the far rail of the grey ship) |
 | | `maps.<map>.lamp_needs` | the item a lamp of the map is lit with |
 | | `maps.<map>.gloom` | `color`, `alpha`, `until`: the map lies in the dark until the condition holds, with a hole at every light that burns |
 | | `maps.<map>.cart` | the name of the stamp of the tile set that is the picture of a cart |

@@ -505,6 +505,11 @@ SUB PlayBay()
     Visit("bow")
     Check("the recess in the bow is empty", Holds("flag.saw_bow & step.bay=den"))
     Through("out_ship")
+    ' The ladder sets the three down in the hatch; it takes them back only after they have left it.
+    BUNNY_WORLD.PLAYER{"moving"} = TRUE
+    BUNNY_GAME.RESPOND(FALSE, FALSE, FALSE)
+    BUNNY_WORLD.PLAYER{"moving"} = FALSE
+    Check("who comes up through the hatch stays on deck at the first step", BUNNY_RULES.S{"map"} = "map_bay")
     Pier("pier_ship")
     Pier("pier_quay")
     Tide("low")
