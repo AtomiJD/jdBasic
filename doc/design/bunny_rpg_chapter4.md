@@ -243,7 +243,7 @@ signs and decoration of its own; it may not rename what is listed here.
 | `law` | `flag.read_law` | Britta, harbour office |
 | `name` | `flag.ship_named` | the bow of the grey ship |
 | `fit` | `flag.sail_done & flag.pin_done & flag.paint_done` | Gerda, Heinz, Kraki |
-| `cast` | `flag.chapter4` | tide bell, then the ship at `pier_quay` |
+| `cast` | `flag.cast_off` | tide bell, then the ship at `pier_quay` |
 | `cross` | `flag.crossed` | `map_sea`, to `pier_cliff` |
 | `gate` | `flag.seal_gate` | `seal_gate` |
 | `halls` | `flag.seal_a & flag.seal_b & flag.seal_c` | the three sealed halls |
@@ -280,13 +280,13 @@ Side quests and their last flag: `lamps` (`flag.lamps>=12`), `strike`
 | `area_lamp_hall` | the first hall as on the sample: `cart_hall`, one switch, one lever, a find behind a buffer; persons `lampman`, animal `canary`; lamps `lamp_1`, `lamp_2` lit, `lamp_3`, `lamp_4` out |
 | `area_village` | the moles: persons `foreman`, `mole_a`, `mole_b`, animal `pony`, door `door_counting` |
 | `area_hall_a` | behind `seal_a`: cart shed, person `mechanic`, a lever reached only from a cart that came through hall b |
-| `area_hall_b` | behind `seal_b`: a track in a circle with three switches and the cart `cart_bat` (animal `bat` in it), the siding `buffer_home` |
+| `area_hall_b` | behind `seal_b`: a track in a circle with three switches and the cart `cart_bat` (animal `bat`, sheet `cavebat`, in it), the siding `buffer_home` |
 | `area_hall_c` | behind `seal_c`: the door `door_archive` to `map_vault_rooms`/`in_archive` |
 | `area_cellar` | the cold cellar: the spot `brew_vat`, glow worms |
 | `area_deep` | the deepest hall behind `seal_deep` (opens with `flag.met_auditor`): the spot `golem_place`, the foe `golem` |
 
 Twelve lamps that are out, `lamp_3` to `lamp_14`, spread over all areas.
-Foes on the map: `inkbat`, `clipbeetle`, `tapesnake`, `stamp`, `clerk`, levels
+Foes on the map: `inkbat`, `clipbeetle`, `tapesnake`, `stamp`, `greyclerk`, levels
 10 to 12, none in the lamp hall and the village.
 
 **`map_vault_rooms`** (80 x 48): `in_archive` (ground floor: person `clerk`,

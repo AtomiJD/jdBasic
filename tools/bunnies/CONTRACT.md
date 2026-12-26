@@ -402,3 +402,87 @@ flags `line_a line_b line_c shanty`), jingles as needed, Kraki's voice, sounds
 `data_samples.json` holds what chapter 1 needs, `data_samples_2.json` and
 `data_samples_3.json` the rest, and `bunny_sound.jdb` reads a further bank
 when a sound of it is first asked for.
+
+## Chapter 4: The Audit Vaults
+
+Story and rules: `doc/design/bunny_rpg_chapter4.md`. All that stands above goes
+on.
+
+**Ids.** npc and face: `auditor clerk foreman gatekeeper lampman mechanic mole_a
+mole_b`; their `face_` sheets also have `sad`. Animal: `canary cavebat glowworm
+mouse pony` (`bat` is the bat of Whisper Wood). Foe: `inkbat clipbeetle
+tapesnake stamp greyclerk`. Boss in parts as the owl, places in
+`notes_sprites.md`: `foe_golem_arm_l`, `foe_golem_arm_r`, `foe_golem_body_b`,
+`foe_golem_body_t`, `foe_golem_chest`, `foe_golem_shoulder_l`,
+`foe_golem_shoulder_r`, `foe_golem_head`, each 64 x 64, clips `idle attack
+special hurt down`; the chest also `letter`. Prop: `cart` (48, `idle roll
+roll_ns ride ride_ns`), `sheets` (`idle`, `on`), `formheap` (`idle`, `open`),
+`ship_1 ship_2 ship_3` (64, `idle`, `sail`, as `boat`; the number is the paint,
+and the three heroines are part of the picture).
+
+**Items of the chapter** (icons in a fourth sheet `icon_vault`): `needle taper
+malt gift_letter vault_tile miners_lamp seal_ring abacus captain_hat`. The
+sheets beside `icon_items` are listed in `more_icons` of `bunny_core.jdb`.
+
+**Tile sets and maps.** `set_vault` with `set_vault_grey.png`,
+`set_vault_rooms`; maps `map_sea` (64 x 48, `set_bay`), `map_vault` (112 x 80),
+`map_vault_rooms` (80 x 48), `map_fight_vault`, `map_fight_archive`,
+`map_vault_sample` (48 x 32).
+
+**The track.** A map with rails has one more layer, `rails`, between `detail`
+and `things`. The stamps of the tile set name its pieces: `Rail <sides>` by the
+sides the track leaves a cell by, `Buffer <side>` by its open side, sides as the
+letters `n e s w`. The picture of a cart is the stamp that the map names as
+`cart` in `data_world.json`. A plan names the track under `rails`, each entry
+one run of cells from corner to corner; `gen_maps.jdb` lays the layer and gives
+switches and levers their tiles. Where a cart stands and how a switch is set is
+kept with the game, by `<map>/<name>`.
+
+**Object types.**
+
+| type | further props | What the game does |
+|---|---|---|
+| `cart` | `at` (name of a buffer) | stands in the cell beside its buffer. Used, the party rides to the next buffer, as the switches lie; where the track leads to none, the text `cart.stuck` is shown |
+| `buffer` | | the end of a track, in the cell of a `Buffer` tile |
+| `switch` | `set` (`straight` or `turned`), `sides` (stem, straight on, branch), `tiles` (the tile of each position). A plan gives `stem` and `set`, the generator writes `sides` and `tiles` | a cart that comes from the stem leaves by the side that is set; from the other sides it leaves by the stem |
+| `lever` | `switch` (name of a switch), `tiles` (written by the generator) | used, it throws that switch. Its cell is a wall |
+| `seal` | `id`, `game` (a game of `data_games.json`, `seal` when left out), an area with `w` and `h` | used, it plays the game; won, `flag seal_<id>` is set. A seal whose name has a talk in `data_talk.json` plays that talk and no game. While `flag.seal_<id>` holds, the cells of its area are no walls. The seal carries `when=!flag.seal_<id>`, the open door is a `swap` with `when=flag.seal_<id>` |
+| `lamp` | `lit` 0 or 1 | one with `lit=0` can be used until `flag.<name>` holds. It needs the item that the map names as `lamp_needs`, else the text `lamp.no_flame` is shown. Lit, it sets `flag <name>` and `flag clear_<name>` and adds one to the flag `lamps`. Its glow is a `light` with `when=flag.<name>`, its lit picture a `swap`; a `grey` with `id=<name>` is cleared by it |
+| `gust` | `dir` (`n e s w`), `force` (40 when left out), an area with `w` and `h` | pushes the ship that way while it is inside, in swells. A gust that drives the ship on a rock sets it back to the last buoy it passed, or to where it came onto the map |
+| `wave` | `dir`, an area with `w` and `h` | carries a ship that is steered the same way |
+| `spot` named `buoy_1`, `buoy_2`, ... | | the buoys of a crossing, passed in their order; how many are passed stands in the flag `buoy_<map>` |
+| `spot` | `talk` (a talk of `data_talk.json`) | can be used and plays that talk |
+
+**Fields that came with chapter 4.**
+
+| File | Field | Meaning |
+|---|---|---|
+| `data_world.json` | `storm` | where a map has gusts or waves: `sail`, the speed of the ship in pixels a second; `gust`, the share of the `force` of a gust that pushes; `wave`, the speed a wave adds |
+| | `maps.<map>.ship` | the beginning of the name of the sheets of the vessel that is drawn at sea, in place of the boat; the number of the flag `ship_paint` follows it, 1 when the flag is not set |
+| | `maps.<map>.cart_song` | `[song, cells]`: a ride over at least that many cells plays the song, and the song of the place comes back at the buffer |
+| | `maps.<map>.lamp_needs` | the item a lamp of the map is lit with |
+| | `maps.<map>.gloom` | `color`, `alpha`, `until`: the map lies in the dark until the condition holds, with a hole at every light that burns |
+| | `maps.<map>.cart` | the name of the stamp of the tile set that is the picture of a cart |
+| `data_foes.json` | `sheets` | `to`, `after`, `back`: up to the phase `to` a blow tears sheets off the foe; after `after` rounds they fly back and mend it by the share `back` of that blow. A blow on the weak point stamps all that lie there, and they stay |
+| | `sum` | `from`, `game`, `power`, `heal`, `state`, `turns`: from the phase `from` on the foe shows an invoice of that game of `data_games.json`. A skill of kind `strip` stamps one line of it: the wrong line hurts the foe by the magic of the heroine times `power` and puts `state` on it for `turns`, a right line mends it by the share `heal`. Then a new invoice is shown |
+| | `phase_do.<phase>.after` | beside `state`, `turns`, `spare` and `spare_state` of the phase: `hero`, `state`, `turns`, `foe_state`, `foe_turns`, `tell`. When the state of the phase ends on that heroine, she gets the state named here, the boss gets `foe_state`, and the text `tell` is shown |
+| `data_battle.json` | `phase_clip` in the fourth entry of a part of a boss | by phase, the clip the part rests in |
+| `data_sounds.json` | fourth entry of `more_banks` | the sounds, loops and voices of `data_samples_4.json` |
+
+Conditions know `cart.<map>/<cart>=<buffer>`: the buffer the cart was last
+brought to, empty before its first ride. A plan writes a blank inside a value as
+`~`: `when=tide.high~&~!flag.crossed`.
+
+The rules of a battle tell these events as well: `sheets` (the sheets fly
+back), `stamped` (the sheets are stamped), `audit` with `line` and `right`
+(true when that line was the wrong one of the invoice), `after` with `tell`.
+The act of a skill may carry `line`, the line of the invoice it stamps.
+
+**Songs.** `sea sea_storm vault archive cart vault_fight golem`. `golem` has
+three parts for the three parts of the battle. `map_sea` names `sea_storm` in
+its list `songs`, as `map_bay` names the parts of `bay`: entries of
+`[condition, song]`, of which the first that holds is played, else `song`.
+
+**Sounds:** ambient `cart_roll drip`, sounds `cart_stop lever stamp seal_break
+drip_cave lamp_catch paper_1 paper_2 paper_3 storm_gust`. They lie in
+`data_samples_4.json`, with the voices of the eight persons.

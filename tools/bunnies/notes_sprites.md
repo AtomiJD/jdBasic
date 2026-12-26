@@ -408,7 +408,7 @@ Eight parts, back to front, as the engine reads them from `data_battle.json`:
   middle of the feet. The feet stand on row 59 of `body_b`.
 - `chest`, the invoice, is drawn from the second part of the battle on. Its
   clip `letter` (4 pictures, held 4 2 4 1 steps, rate 4, on and on) is in the
-  sheet; no entry of the data plays it.
+  sheet; the part plays it in the third part of the battle (`phase_clip`).
 - The idle pictures reach from -83 (a loose leaf; the fist ends at -58) to 58
   beside the middle of the feet and 114 up; all clips together from -83 to 86
   and 124 up.

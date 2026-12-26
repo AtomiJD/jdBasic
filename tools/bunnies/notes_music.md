@@ -277,16 +277,24 @@ hold the same notes in both, the storm changes tempo, drums, bass, the rhythm of
 the accordion, the plucked instrument and the sea of track 6. Track 7 sings the
 four lines of the shanty as `bay` does, note for note. A map names the storm as a
 second song with a condition, the way `map_bay` names the parts of `bay` in its
-list `songs`.
+list `songs`: `map_sea` plays `sea_storm` from the first buoy that is passed
+until the fourth, and `sea` before and after. `sea` is also the song of the
+ship's own room, `archive` that of the three places of the archive.
 
 `cart` has the tempo, the key and the band of `vault`. A ride lasts 3 to 10
 seconds, a bar 2.5 seconds, and the first bar is the tune. Measured from `vault`
 at eight places of a bar, the change took 0.5 to 2.7 seconds as the lists stand
 and 0.5 to 1.0 seconds with `cart` in the list `urgent` of `data_sounds.json`.
+That list holds `vault_fight` and `golem`, not `cart`. `map_vault` names the
+song in `data_world.json` as `"cart_song": ["cart", 14]`: a ride over 14 cells
+or more plays it, and the song of the place comes back at the buffer.
+
+`vault_fight` is the battle song of `map_fight_vault` and `map_fight_archive`
+(`songs` in `data_battle.json`).
 
 ### Stretches of `golem`
 
-The song is not cut by itself: the bounds belong into the list `parts` of
+The song is not cut by itself: the bounds stand in the list `parts` of
 `data_sounds.json`, as those of `owl` and `toni` do. Each stretch begins and ends
 with a cycle and leads back into its own beginning.
 
@@ -297,11 +305,13 @@ with a cycle and leads back into its own beginning.
 | 16 to 19 | 32 to 39 | 7 and 8 | buried: a held chord, a soft shaker and Moehrchen's count on the wooden bars, alone |
 | 20 to 27 | 40 to 55 | 9 to 11 | out of the paper: A flat major, Hasi's leap in the violin, Vally's rise in the trumpet, Moehrchen's count in major |
 
-With `[[0, 7], [8, 15], [16, 27]]` the third part holds the buried stretch and the
-return in one round of 44 seconds. With `[[0, 7], [8, 15], [16, 19], [20, 27]]`
-the buried stretch goes round by itself and the game asks for part four on the
-turn Hasi breaks out; the change falls on a cycle and took 0.6 to 2.1 seconds
-when measured at eight places.
+The list holds three parts, `[[0, 7], [8, 15], [16, 27]]`, one for each part of
+the battle: `data_battle.json` asks for `golem:1` at the start, `golem:2` and
+`golem:3` with the phases. The third part holds the buried stretch and the
+return in one round of 44 seconds. Cut as `[[0, 7], [8, 15], [16, 19], [20, 27]]`
+the buried stretch would go round by itself, with a fourth part to ask for on
+the turn Hasi breaks out; such a change falls on a cycle and took 0.6 to 2.1
+seconds when measured at eight places.
 
 ### Motifs and touches of these songs
 
@@ -323,6 +333,18 @@ when measured at eight places.
 | vault_fight | the bridge runs on rails: wheels on the rim, the head of the tune, then Moehrchen's count on the wooden bars |
 | golem | the tune of the Golem f4 c5 ab4 g4 f4, gb4 db5 c5 bb4 c5: its f, c and g flat are the Baron's fifth and wrong note |
 | golem | the harpsichord of the archive plays the chords |
+
+Loops: `cart_roll` (wheels on the rails, while a cart rides), `drip` (the cave
+of `map_vault`; single drops with an echo, `drip_cave`, come beside it by
+themselves). The loop `drip` and the sound `drip` are two entries of
+`data_sounds.json`: the sound is the drop of the rain and lies in the first
+bank, the loop lies in the bank of this chapter. Sounds: `cart_stop` (the cart
+at its buffer), `lever`, `seal_break` (a seal that its invoice opens),
+`lamp_catch` (a lamp is lit, in the key of the song), `storm_gust` (the ship
+comes into a gust), `stamp` (torn sheets are stamped in battle), `paper_1
+paper_2 paper_3`, each longer than the one before: `paper_2` when sheets fly
+back in battle, `paper_3` in the scene in which the Golem is met. The eight
+persons of the vaults have voices made from their names.
 
 ## Plan, section 6: Music
 
@@ -403,13 +425,14 @@ while the game runs; that works, but costs frames in the browser, so run
 `gen_samples.jdb` after a change. The check says when the bank is old.
 
 The bank is split by chapter. `data_samples.json` holds what chapter 1 and every
-chapter needs, `data_samples_2.json` and `data_samples_3.json` the rest; the list
+chapter needs, `data_samples_2.json`, `data_samples_3.json` and
+`data_samples_4.json` the rest, one for each later chapter; the list
 `more_banks` in `data_sounds.json` says which sounds, loops and voices lie there. A
 further bank is read when something of it is first asked for. While its file is
 not there or not complete, its sounds are silent and the file is looked for again
 every three seconds (`bank_again`). A new sound of a chapter belongs into its list.
 
-All three files have to be shipped with the game.
+All four files have to be shipped with the game.
 
 Beside the calls of the contract the module has `STATE`, `SAMPLEOF`, `TEXTOF$`
 and `WANTALL` for the checks and for the maker of the bank.
