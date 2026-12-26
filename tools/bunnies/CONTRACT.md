@@ -487,3 +487,87 @@ its list `songs`, as `map_bay` names the parts of `bay`: entries of
 **Sounds:** ambient `cart_roll drip`, sounds `cart_stop lever stamp seal_break
 drip_cave lamp_catch paper_1 paper_2 paper_3 storm_gust`. They lie in
 `data_samples_4.json`, with the voices of the eight persons.
+
+## Chapter 5: Dragon Tooth Isle
+
+Story and rules: `doc/design/bunny_rpg_chapter5.md`. All that stands above goes
+on. The sample round (generators `gen_sprites_isle_*.jdb`, `gen_tiles_isle.jdb`
+with `tkisle*.jdb`, `gen_songs_isle.jdb`) is the model for the rest.
+
+**Ids.** npc and face: `captain` (the man he was), `cook lookout navigator`;
+each of the three crew members has a stone twin `npc_<id>_stone` with the same
+clips, of which `work` is the waking. Animal: `parrot` with `animal_parrot_stone`
+(its `special` is the waking), `toucan turtle`. Foe: `monkey stoneparrot
+vinesnake cococrab idol`. Boss in parts as the Golem: `foe_captain_arm_l`,
+`foe_captain_arm_r`, `foe_captain_body`, `foe_captain_head`, each 64 x 64, clips
+`idle attack special hurt down`; in `down` he stays on his feet and lets go.
+Prop: `stonecaptain` (64, `idle`, `crack`), `tow_1 tow_2 tow_3` (the ship with
+Kraki at the rope before it, as `ship_<n>`: `idle`, `sail`).
+
+**Items of the chapter** (icons in a fifth sheet `icon_isle`): `treasure_map
+flower coconut isle_soup rum_keg contract answer dragon_hat warm_iron
+isle_tile`.
+
+**Tile sets and maps.** `set_isle` with `set_isle_still.png` (the same tiles at
+the same numbers, still and pale; it is the grey sheet of the maps of the
+isle), `set_isle_rooms`; maps `map_calm` (`set_bay`), `map_isle`,
+`map_isle_rooms`, `map_fight_isle`, `map_fight_temple`, `map_isle_sample`
+(40 x 23). A map keeps to the eight layers the editor holds.
+
+**Still and alive.** The isle is still while its grey lies on it: one `grey`
+object with `id=isle` over the map, cleared by `flag clear_isle`. Smaller greys
+(`id=<statue>`) lie round each statue and are cleared when it is woken. The
+tune of the isle is two songs, `isle_still` and `isle`; the map names
+`isle_still` as its song and `isle` in `songs` under `flag.clear_isle`. The
+chapter names `grey_tracks` `[3]`: the lead, which is the only track of the
+still form.
+
+**Object types.**
+
+| type | further props | What the game does |
+|---|---|---|
+| `statue` | `id`, `square` (a square of the chart, may be left out) | a figure of stone, drawn with the sheet `npc_<id>_stone`. Used with the item the map names as `wake_needs`, it plays the waking, sets `flag woke_<id>` and `flag clear_<id>`, adds one to the flag `woken` and fills its square; without the item the text `wake.no_flower` is shown. A talk named `woke_<id>` in `data_talk.json` follows. Woken, the object is a person with the sheet `npc_<id>` |
+| `landmark` | `id`, `square` | used, it shows the text `mark.<id>`, sets `flag mark_<id>` and fills its square. It is the place paces are counted from |
+| `dig` | as before, and `clue` (a clue of `data_world.json`) | one with `clue` is there only while `flag.clue_<clue>` holds |
+| `current` | `dir` (`n e s w`), an area with `w` and `h` | carries the ship that way while it is inside, whatever is steered |
+| `reef` | an area with `w` and `h` | a ship that touches it is set back to the last buoy it passed, or to where it came onto the map; the text `calm.back` is shown |
+| `parrot` | `id` | an animal that keeps one word. Conditions know `parrot.<id>=<word>`; the step `teach <id> <word>` of a talk or scene sets it. While `flag.with_<id>` holds it follows the party |
+
+**Paces.** `data_world.json` holds `clues`: by id `from` (a landmark), `dir`
+(`n e s w`) and `paces`. A clue is known from `flag clue_<id>`. While the party
+is nearer than 20 paces to the landmark of a known clue whose thing is not dug
+up, the game shows the paces walked from it along `dir` and how far off that
+line the party is; a pace is one cell. The thing lies `paces` cells from the
+landmark and is found by its `dig` object as any other.
+
+**The chart.** `data_world.json` holds `chart`: `item` (the item that opens
+it, `treasure_map`), `cols`, `rows`, and `squares`: by id the `cell` `[col,
+row]` on the chart, `text` (a text key for its name) and `box` `[col, row,
+cols, rows]` on `map_isle`. A square is white until `flag square_<id>` holds; a
+statue, a landmark or the step `flag square_<id>` fills it. The window shows
+the grid, the filled squares with their names, the party's place when it
+stands in a filled square, and the known clues as lines of text.
+
+**Fields that come with chapter 5.**
+
+| File | Field | Meaning |
+|---|---|---|
+| `data_world.json` | `calm` | where a map has currents or reefs: `tow`, the speed of the towed ship in pixels a second; `current`, the speed a current adds |
+| | `maps.<map>.wake_needs` | the item a statue of the map is woken with; one is used up by each waking |
+| | `clues`, `chart` | as above |
+| `data_game.json` | `grey_tracks` of the chapter | `[3]` |
+| `data_foes.json` | `gifts` | `from`, `items`, `power`: from the phase `from` on the foe takes no harm from blows. A skill of kind `give` hands over one of `items` that the party has; it leaves the bag for the battle and hurts the foe by its share `power` of the foe's life. After the battle the things are back, but for those named in `keeps` |
+| | `phase_do.<phase>.each_round` | `state`, `turns`, `pick` (`next`): each round of the phase the foe puts the state on one heroine in turn |
+| `data_sounds.json` | fifth entry of `more_banks` | the sounds, loops and voices of `data_samples_5.json`: `stone_crack`, `parrot`, the loop `waterfall` and what the lanes add |
+
+The state `stone` skips the turn of who has it; the skill `wake` of Hasi ends
+it. The rules of a battle tell these events as well: `gift` with `item`,
+`stoned` with `hero`.
+
+**Tests of the chapter** (section 10 of the concept). `test_story.jdb` has
+helpers that go the game's own way: `Walk(door)` goes through a door by
+walking into it, takes a step on the far side and checks that the map is still
+the one arrived on; `Arrived()` checks that the party stands where it can be
+and can move in at least one direction. Every door, pier, cast off and loaded
+game of the chapter is checked with them. A picture is taken at every place
+named under `behind` and with the party in every vehicle.
