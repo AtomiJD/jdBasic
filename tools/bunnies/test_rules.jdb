@@ -425,5 +425,13 @@ DIM golem_low = Weigh("paper golem, three at 10", all3, 10, [["golem", 13]])
 DIM golem_mid = Weigh("paper golem, three at 12", all3, 12, [["golem", 13]])
 DIM golem_top = Weigh("paper golem, three at 13", all3, 13, [["golem", 13]])
 Check("the paper golem is hard at 10 and fair at 13", golem_low < 0.7 ANDALSO golem_mid > 0.35 ANDALSO golem_mid < 0.95 ANDALSO golem_top > 0.75, TRUE)
+' The foes of the vaults at the levels the map gives them, against three at 9.
+times = 100
+DIM vault_foe = NONE
+DIM vault_worst = 1
+FOR EACH vault_foe IN [["tapesnake", 11], ["clipbeetle", 11], ["inkbat", 11], ["stamp", 11], ["greyclerk", 12]]
+    vault_worst = MIN([vault_worst, Weigh(vault_foe[0] + ", three at 9", all3, 9, [vault_foe])])
+NEXT vault_foe
+Check("three at 9 win against every foe of the vaults most of the time", vault_worst >= 0.85, TRUE)
 PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
 IF failed > 0 THEN END 1
