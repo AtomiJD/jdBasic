@@ -558,11 +558,21 @@ ENDSUB
 
 EXPORT DIM SLOT_NOW = 0          ' the place this game was saved to or loaded from, 0 for none
 
-EXPORT SUB SAVEGAME(slot)
+SUB KeepAt(slot)
     BUNNY_RULES.S{"x"} = BUNNY_WORLD.PLAYER{"x"}
     BUNNY_RULES.S{"y"} = BUNNY_WORLD.PLAYER{"y"}
     BUNNY_RULES.S{"face"} = BUNNY_WORLD.PLAYER{"face"}
     BUNNY_CORE.KEEP("bunnies_save" + STR$(slot) + ".json", BUNNY_RULES.S)
+ENDSUB
+
+' Place 0 is where the game saves by itself. It is no place of the player: the
+' game stays the one of SLOT_NOW, and what is not saved there stays unsaved.
+EXPORT SUB AUTOSAVE()
+    KeepAt(0)
+ENDSUB
+
+EXPORT SUB SAVEGAME(slot)
+    KeepAt(slot)
     BUNNY_RULES.MARKSAVED()
     SLOT_NOW = slot
 ENDSUB
@@ -605,11 +615,17 @@ EXPORT FUNC SAVED(slot)
     RETURN out
 ENDFUNC
 
+DIM auto_row = FALSE             ' the place of the game itself is listed below the others
+
 FUNC Slots()
-    RETURN SELECT(LAMBDA k -> SAVED(k), IOTA(BUNNY_RULES.D{"game"}{"slots"}))
+    DIM out = SELECT(LAMBDA k -> SAVED(k), IOTA(BUNNY_RULES.D{"game"}{"slots"}))
+    DIM own = SAVED(0)
+    IF auto_row ANDALSO NOT ISNONE(own) THEN PUSH(out, own)
+    RETURN out
 ENDFUNC
 
 FUNC SlotText$(k, s)
+    IF k > BUNNY_RULES.D{"game"}{"slots"} THEN RETURN T$("slot.auto", s{"party"}[0]{"level"}) + ", " + T$("ui.day", s{"day"} + 1)
     IF ISNONE(s) THEN RETURN T$("slot.empty", k)
     RETURN T$("slot.full", k, s{"party"}[0]{"level"}) + ", " + T$("ui.day", s{"day"} + 1)
 ENDFUNC
@@ -634,7 +650,9 @@ ENDSUB
 
 FUNC SlotClicked(x, y)
     DIM k = 0
-    FOR k = 0 TO BUNNY_RULES.D{"game"}{"slots"} - 1
+    DIM rows = BUNNY_RULES.D{"game"}{"slots"}
+    IF NOT ISNONE(slot_cache) THEN rows = LEN(slot_cache)
+    FOR k = 0 TO rows - 1
         IF ClickedIn(x, y + k * 72, 440, 64) THEN RETURN k
     NEXT k
     RETURN -1
@@ -1140,8 +1158,10 @@ ENDSUB
 FUNC PickSlot()
     DIM n = AskSlot(FALSE)
     IF n < 0 THEN RETURN NONE
-    SLOT_NOW = n + 1
-    RETURN slot_cache[n]
+    DIM picked = slot_cache[n]
+    SLOT_NOW = IIF(n < BUNNY_RULES.D{"game"}{"slots"}, n + 1, 0)
+    slot_cache = NONE
+    RETURN picked
 ENDFUNC
 
 ' Answers the number of a slot from 0, or -1.
@@ -1149,17 +1169,20 @@ DIM slot_ask$ = ""               ' a line above the places while one must be pic
 
 FUNC AskSlot(empty_too)
     DIM at = 0
-    slot_cache = NONE
+    auto_row = NOT empty_too
+    slot_cache = Slots()
+    auto_row = FALSE
+    DIM top = IIF(LEN(slot_cache) > 3, 22, 46)
     DO
         BUNNY_PLAY.BEGINFRAME()
-        at = BUNNY_PLAY.MOVEDCHOICE(at, BUNNY_RULES.D{"game"}{"slots"})
-        BUNNY_CORE.PANEL("window", 85, 46, 470, 244)
-        DrawSlots(100, 62, at, TRUE)
+        at = BUNNY_PLAY.MOVEDCHOICE(at, LEN(slot_cache))
+        BUNNY_CORE.PANEL("window", 85, top, 470, 28 + LEN(slot_cache) * 72)
+        DrawSlots(100, top + 16, at, TRUE)
         IF slot_ask$ <> "" THEN
             BUNNY_CORE.GLASS(0, 14, 640, 22, [18, 14, 34], 200)
             BUNNY_CORE.SAYMID(320, 20, slot_ask$, BUNNY_CORE.COLOR_OF("gold"))
         ENDIF
-        DIM c = SlotClicked(100, 62)
+        DIM c = SlotClicked(100, top + 16)
         DIM sure = c >= 0 ORELSE BUNNY_CORE.HIT("ok")
         DIM leave_now = BUNNY_CORE.HIT("back")
         IF c >= 0 THEN at = c

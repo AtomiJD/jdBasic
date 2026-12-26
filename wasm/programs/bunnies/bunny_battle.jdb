@@ -156,11 +156,13 @@ SUB DrawBoss(l, u, clip$, ms, x, y)
         DIM sheet$ = l{"sheet"} + "_" + p[0]
         DIM now$ = clip$
         ' A fourth entry of a part: "sheet" of its own, the "phase" it comes
-        ' with, and "state_clip": [state, clip] while a heroine is in that state.
+        ' with, "state_clip": [state, clip] while a heroine is in that state, and
+        ' "phase_clip": the clip it rests in, by phase.
         IF LEN(p) > 3 THEN
             IF u{"phase"} < (p[3]{"phase"} ?? 1) THEN CONTINUEFOR
             sheet$ = p[3]{"sheet"} ?? sheet$
             IF MAP.EXISTS(p[3], "state_clip") ANDALSO clip$ = "idle" ANDALSO AnyHero(p[3]{"state_clip"}[0]) THEN now$ = p[3]{"state_clip"}[1]
+            IF MAP.EXISTS(p[3], "phase_clip") ANDALSO clip$ = "idle" THEN now$ = p[3]{"phase_clip"}{STR$(u{"phase"})} ?? now$
         ENDIF
         IF now$ = "idle" ANDALSO low THEN now$ = rest{p[0]} ?? now$
         IF clip$ = "idle" ANDALSO MAP.EXISTS(u{"states"}, "closed") ANDALSO BUNNY_CORE.HASCLIP(sheet$, "closed") THEN now$ = "closed"
@@ -426,6 +428,17 @@ SUB DrawPanels()
         ENDIF
         IF k = aimed THEN BUNNY_CORE.ICON("icon_ui", "down", INT(l{"x"}) - 8, INT(TopOf(k)) - 16 + INT(BUNNY_CORE.NOW_MS / 160) MOD 3)
     NEXT k
+    ' The invoice a foe shows stands beside its name.
+    FOR k = 0 TO LEN(fight{"units"}) - 1
+        DIM bill = BUNNY_RULES.SUMOF(fight, k)
+        IF NOT ISNONE(bill) ANDALSO looks[k]{"seen"} > 0 THEN
+            DIM row_n = 0
+            BUNNY_CORE.PANEL("paper", 476, 30, 158, 16 + LEN(bill{"rows"}) * 13)
+            FOR row_n = 0 TO LEN(bill{"rows"}) - 1
+                BUNNY_CORE.SAY(484, 37 + row_n * 13, BUNNY_CORE.T$("game.audit.line", bill{"rows"}[row_n][1], BUNNY_CORE.T$(bill{"rows"}[row_n][0])) + " " + BUNNY_CORE.T$("fight.sum_each", bill{"rows"}[row_n][2], bill{"rows"}[row_n][3]), Ink())
+            NEXT row_n
+        ENDIF
+    NEXT k
     IF head$ <> "" THEN
         DIM wide = BUNNY_CORE.WIDTHOF(head$) + 40
         BUNNY_CORE.PANEL("paper", 320 - wide / 2, 4, wide, 26)
@@ -574,6 +587,28 @@ SUB ShowEvents(events)
             CASE "skips"
                 Jump(e{"to"}, BUNNY_CORE.T$(IIF(BUNNY_CORE.HASTEXT("fight.skip." + (e{"state"} ?? "")), "fight.skip." + (e{"state"} ?? ""), "fight.sleeps")), "mp", 1)
                 Pause(500)
+            CASE "sheets"
+                head$ = BUNNY_CORE.T$("fight.sheets_back")
+                BUNNY_SOUND.SFX("paper_2", 0.5, 1)
+                SetClip(e{"to"}, "special")
+                Pause(900)
+                looks[e{"to"}]{"clip"} = ""
+                head$ = ""
+            CASE "stamped"
+                BUNNY_SOUND.SFX("stamp", 0.5, 1)
+                Jump(e{"to"}, BUNNY_CORE.T$("fight.stamped"), "crit", 1, 320)
+                Pause(300)
+            CASE "audit"
+                head$ = BUNNY_CORE.T$(IIF(e{"right"}, "fight.audit_right", "fight.audit_wrong"))
+                BUNNY_SOUND.SFX(IIF(e{"right"}, "quest_done", "miss"), 0.5, 0.8)
+                Pause(1100)
+                head$ = ""
+            CASE "after"
+                BUNNY_SOUND.SFX("chest_open", 0.5, 1)
+                BUNNY_CORE.SHAKE(3, 0.4)
+                IF e{"tell"} <> "" THEN head$ = BUNNY_CORE.T$(e{"tell"})
+                Pause(2600)
+                head$ = ""
             CASE "stolen"
                 head$ = BUNNY_CORE.T$("fight.stolen", BUNNY_CORE.T$("item." + e{"id"}))
                 BUNNY_SOUND.SFX("chest_find", 0.5, 0.8)
@@ -817,6 +852,43 @@ FUNC ChooseAct(k)
     LOOP
 ENDFUNC
 
+' The line of the invoice a foe shows that the audit stamps; -1 when left.
+FUNC PickLine(to_k)
+    DIM rows = BUNNY_RULES.SUMOF(fight, to_k){"rows"}
+    DIM at = 0
+    DIM k = 0
+    DO
+        BUNNY_PLAY.BEGINFRAME()
+        DIM pick = -1
+        BUNNY_CORE.GLASS(0, 0, 640, 360, [20, 14, 30], 110)
+        BUNNY_CORE.PANEL("paper", 150, 70, 340, 40 + LEN(rows) * 30)
+        at = BUNNY_PLAY.MOVEDCHOICE(at, LEN(rows))
+        FOR k = 0 TO LEN(rows) - 1
+            DIM y = 94 + k * 30
+            IF k = at THEN BUNNY_CORE.PANEL("button on", 162, y - 8, 316, 26)
+            BUNNY_CORE.SAY(176, y, BUNNY_CORE.T$("game.audit.line", rows[k][1], BUNNY_CORE.T$(rows[k][0])), Ink())
+            BUNNY_CORE.SAY(322, y, BUNNY_CORE.T$("game.audit.each", rows[k][2]), Ink())
+            BUNNY_CORE.SAY(436, y, STR$(rows[k][3]), Ink())
+            IF NOT ISNONE(BUNNY_CORE.CLICKED) THEN
+                IF BUNNY_CORE.CLICKED[0] > 162 ANDALSO BUNNY_CORE.CLICKED[0] < 478 ANDALSO BUNNY_CORE.CLICKED[1] >= y - 8 ANDALSO BUNNY_CORE.CLICKED[1] < y + 18 THEN pick = k
+            ENDIF
+        NEXT k
+        IF BUNNY_CORE.HIT("ok") THEN pick = at
+        BUNNY_CORE.SAYMID(320, 130 + LEN(rows) * 30, BUNNY_CORE.T$("game.audit.hint"), BUNNY_CORE.COLOR_OF("text"))
+        DIM leave = BUNNY_CORE.HIT("back")
+        BUNNY_PLAY.FINISHFRAME()
+        IF pick >= 0 THEN
+            BUNNY_SOUND.SFX("ok", 0.5, 0.6)
+            RETURN pick
+        ENDIF
+        IF leave THEN
+            BUNNY_SOUND.SFX("cancel", 0.5, 0.6)
+            RETURN -1
+        ENDIF
+    LOOP UNTIL BUNNY_CORE.QUIT_ASKED
+    RETURN -1
+ENDFUNC
+
 FUNC ChooseSkill(k)
     DIM u = fight{"units"}[k]
     DIM own = BUNNY_RULES.SKILLSOF(u)
@@ -841,6 +913,11 @@ FUNC ChooseSkill(k)
     IF sk{"to"} = "foe" THEN to_k = PickTarget("foe", FALSE)
     IF sk{"to"} = "ally" THEN to_k = PickTarget("hero", sk{"kind"} = "revive")
     IF to_k < 0 THEN RETURN NONE
+    IF sk{"kind"} = "strip" ANDALSO NOT ISNONE(BUNNY_RULES.SUMOF(fight, to_k)) THEN
+        DIM line_at = PickLine(to_k)
+        IF line_at < 0 THEN RETURN NONE
+        RETURN {"do": "skill", "id": own[n], "to": to_k, "line": line_at}
+    ENDIF
     RETURN {"do": "skill", "id": own[n], "to": to_k}
 ENDFUNC
 
@@ -874,6 +951,8 @@ FUNC AutoAct(k)
         FOR EACH id$ IN BUNNY_RULES.SKILLSOF(u)
             DIM sk = BUNNY_RULES.SKILL(id$)
             IF u{"mp"} >= BUNNY_RULES.COST(u, id$) THEN
+                ' A test stamps the wrong line of an invoice that is shown.
+                IF sk{"kind"} = "strip" ANDALSO NOT ISNONE(BUNNY_RULES.SUMOF(fight, foe)) THEN RETURN {"do": "skill", "id": id$, "to": foe, "line": BUNNY_RULES.SUMOF(fight, foe){"wrong"}}
                 IF sk{"kind"} = "heal" ANDALSO MIN(share) < 0.6 THEN RETURN {"do": "skill", "id": id$, "to": low}
                 IF sk{"kind"} = "hit" THEN RETURN {"do": "skill", "id": id$, "to": foe}
             ENDIF

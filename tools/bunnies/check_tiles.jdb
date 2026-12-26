@@ -1,7 +1,8 @@
 ' Checks the tile sets and maps of Three Bunnies: they open in the tile map
 ' editor and come out of it unchanged, every tile exists, every object of the
 ' contract is there with values that exist, and a walk from the start reaches
-' every person, door, chest and place.
+' every person, door, chest and place, on foot, by boat or by cart. A track
+' joins up, and a cart gets from every buffer to a buffer.
 '   jdBasic tools/bunnies/check_tiles.jdb [map=file]        (from the root of the worktree)
 ' "map_wood=tmp/bunnies/wrong.json" checks that file in place of the map, to
 ' see that the checks find what is wrong with it.
@@ -62,7 +63,7 @@ DIM kinds AS MAP = {"person": Words("mayor keeper baker miller granny kid farmer
     "foe": Words("blobb dustbunny greycarrot papermoth king wisp morel owlet bramble fogshark crab jelly gull barnacle greysailor"), _
     "prop": Words("chest millwheel windsail scarecrow bell tile_first well_bucket sign_shop smoke_chimney scale glowcap bouncecap lantern buoy cage"), "sound": Words("wind brook birds crickets mill clock fire surf_low surf_high")}
 DIM needs AS MAP = {"person": ["id"], "animal": ["id", "roam"], "foe": ["id", "level", "roam"], "chest": ["item", "count", "coins"], "door": ["map", "to", "face"], "sign": ["text"], "search": ["text"], "light": ["color", "size", "flicker", "night"], "sound": ["id", "size"], _
-    "area": ["id"], "grey": ["id"], "prop": ["id"], "push": ["id", "tile"], "plate": ["id"], "swap": ["layer", "cols", "tiles"], "pier": ["face"], "bell": ["id"]}
+    "area": ["id"], "grey": ["id"], "prop": ["id"], "push": ["id", "tile"], "plate": ["id"], "swap": ["layer", "cols", "tiles"], "pier": ["face"], "bell": ["id"], "gust": ["dir", "force"], "wave": ["dir"]}
 DIM items AS MAP = ReadJson("data_items")
 IF MAP.EXISTS(items, "items") THEN items = items{"items"}
 DIM texts AS MAP = ReadJson("text_en")
@@ -70,7 +71,7 @@ DIM texts AS MAP = ReadJson("text_en")
 ' ---- the sets ----
 
 DIM story_maps AS ARRAY = ["map_vale", "map_rooms", "map_wood", "map_hollow", "map_bay", "map_bay_rooms"]
-DIM set_names AS ARRAY = ["set_vale", "set_rooms", "set_menu", "set_wood", "set_hollow", "set_bay", "set_bay_rooms"]
+DIM set_names AS ARRAY = ["set_vale", "set_rooms", "set_menu", "set_wood", "set_hollow", "set_bay", "set_bay_rooms", "set_vault", "set_vault_rooms"]
 DIM set$ AS STRING
 FOR EACH set$ IN set_names
     DIM size AS ARRAY = IMAGE.SIZE(HOME_DIR$ + set$ + ".png")
@@ -109,11 +110,13 @@ DIM walls_of AS MAP = {}
 DIM form$ AS STRING
 DIM map_sizes AS MAP = {"map_vale": [96, 72], "map_rooms": [80, 48], "map_fight_vale": [40, 23], "map_fight_cellar": [40, 23], "map_wood_sample": [48, 32], _
     "map_wood": [112, 80], "map_hollow": [80, 48], "map_fight_wood": [40, 23], "map_fight_owl": [40, 23], "map_bay_sample": [60, 40], _
-    "map_bay": [112, 80], "map_bay_rooms": [80, 48], "map_fight_bay": [40, 23], "map_fight_floor": [40, 23]}
+    "map_bay": [112, 80], "map_bay_rooms": [80, 48], "map_fight_bay": [40, 23], "map_fight_floor": [40, 23], "map_vault_sample": [48, 32], "map_vault": [112, 80], "map_vault_rooms": [80, 48], "map_fight_vault": [40, 23], "map_fight_archive": [40, 23], "map_sea": [64, 48]}
 ' On a map with a layer "tide" the walls of low water, and the tiles of high
 ' water; walls_of holds the walls of high water.
 DIM low_walls AS MAP = {}
 DIM tide_of AS MAP = {}
+' On a map with a track its layer "rails".
+DIM rails_of AS MAP = {}
 FOR EACH form$ IN MAP.KEYS(map_sizes)
     DIM m AS MAP = ReadJson(form$)
     maps{form$} = m
@@ -147,6 +150,7 @@ FOR EACH form$ IN MAP.KEYS(map_sizes)
     Tell(form$ + ": the editor loses nothing", lost)
     walls_of{form$} = EVAL("WallGrid(first_doc)")
     FOR k = 0 TO LEN(m{"layers"}) - 1
+        IF m{"layers"}[k]{"name"} = "rails" THEN rails_of{form$} = m{"layers"}[k]{"data"}
         IF m{"layers"}[k]{"name"} = "tide" THEN
             tide_of{form$} = m{"layers"}[k]{"data"}
             Run("first_doc{""layers""}[" + STR$(k) + "]{""data""} = ZEROS([first_doc{""rows""}, first_doc{""cols""}])")
@@ -156,7 +160,7 @@ FOR EACH form$ IN MAP.KEYS(map_sizes)
         ENDIF
     NEXT k
     DIM seen_names AS ARRAY = SELECT(LAMBDA l -> l{"name"}, m{"layers"})
-    Tell(form$ + ": the layers", IIF(REPLACE$(REPLACE$(JOIN(seen_names, " "), " roof pieces", " roof"), "shade tide solid", "shade solid") = JOIN(layer_names, " "), [], seen_names))
+    Tell(form$ + ": the layers", IIF(REPLACE$(REPLACE$(REPLACE$(JOIN(seen_names, " "), " roof pieces", " roof"), "shade tide solid", "shade solid"), "detail rails things", "detail things") = JOIN(layer_names, " "), [], seen_names))
     Tell(form$ + ": no more layers than the editor takes", IIF(LEN(seen_names) <= EVAL("MAX_LAYERS"), [], [LEN(seen_names)]))
     DIM last AS INTEGER = high
     DIM wrong AS ARRAY = []
@@ -425,7 +429,7 @@ Tell("eight rooms, each with its place to arrive", IIF(rooms_n = 8 ANDALSO LEN(U
 DIM sound_words AS ARRAY = MAP.KEYS(ReadJson("data_world"){"step_groups"})
 DIM floor_no AS INTEGER
 DIM group AS MAP
-FOR EACH form$ IN ["map_rooms", "map_bay_rooms"]
+FOR EACH form$ IN ["map_rooms", "map_bay_rooms", "map_vault_rooms"]
     DIM rooms_kit AS MAP = ReadJson(REPLACE$(maps{form$}{"tileset"}, ".png", ""))
     DIM silent AS ARRAY = []
     FOR EACH floor_no IN UNIQUE(FLATTEN(maps{form$}{"layers"}[0]{"data"}))
@@ -445,7 +449,7 @@ NEXT
 
 ' ---- the battle grounds ----
 
-FOR EACH form$ IN ["map_fight_vale", "map_fight_cellar", "map_fight_wood", "map_fight_owl", "map_fight_bay", "map_fight_floor"]
+FOR EACH form$ IN ["map_fight_vale", "map_fight_cellar", "map_fight_wood", "map_fight_owl", "map_fight_bay", "map_fight_floor", "map_fight_vault", "map_fight_archive"]
     DIM stands AS ARRAY = []
     DIM r AS INTEGER
     FOR EACH layer IN maps{form$}{"layers"}
@@ -755,6 +759,318 @@ FUNC MostMoving(m, high_water AS BOOLEAN) AS INTEGER
     RETURN best
 ENDFUNC
 
+' ---- tracks ----
+' The track is the layer "rails". A cart runs from the buffer it stands at to
+' the next one as the switches lie, and sets the party down beside it.
+
+limits{"lever"} = 20
+needs{"lever"} = ["switch"]
+needs{"cart"} = ["at"]
+needs{"switch"} = ["sides", "tiles"]
+DIM tracks AS MAP = {}          ' the track of a map, read once
+DIM ridden AS MAP = {}          ' the carts the walk has used
+
+FUNC SideWay(side$) AS ARRAY
+    RETURN [[0, -1], [1, 0], [0, 1], [-1, 0]][INSTR("nesw", side$)]
+ENDFUNC
+
+FUNC Across$(side$) AS STRING
+    RETURN MID$("swne", INSTR("nesw", side$), 1)
+ENDFUNC
+
+FUNC CellKey(c, r) AS STRING
+    RETURN STR$(c) + "," + STR$(r)
+ENDFUNC
+
+' The track of a map: its cells, the pieces of its set by tile (the sides the
+' track leaves a cell by, and whether it is a rail, a buffer or a switch), the
+' tile of each piece by name, and the switches and buffers by their cell.
+FUNC TrackOf(form$) AS MAP
+    IF MAP.EXISTS(tracks, form$) THEN RETURN tracks{form$}
+    DIM pieces AS MAP = {}
+    DIM tile_of AS MAP = {}
+    DIM switch_at AS MAP = {}
+    DIM buffer_at AS MAP = {}
+    DIM st AS MAP
+    DIM q AS MAP
+    FOR EACH st IN ReadJson(REPLACE$(maps{form$}{"tileset"}, ".png", "")){"stamps"}
+        DIM w AS ARRAY = SPLIT(st{"name"}, " ")
+        tile_of{st{"name"}} = st{"tiles"}[0]
+        IF LEN(w) = 2 ANDALSO (w[0] = "Rail" ORELSE w[0] = "Buffer") THEN pieces{STR$(st{"tiles"}[0])} = {"sides": w[1], "piece": LCASE$(w[0])}
+        IF LEN(w) = 3 ANDALSO w[0] = "Switch" ANDALSO w[1] <> "lever" THEN pieces{STR$(st{"tiles"}[0])} = {"sides": w[1], "piece": "switch"}
+    NEXT
+    FOR EACH q IN maps{form$}{"objects"}
+        IF q{"props"}{"type"} = "switch" THEN switch_at{CellKey(INT(q{"x"} / 16), INT(q{"y"} / 16))} = q
+        IF q{"props"}{"type"} = "buffer" THEN buffer_at{CellKey(INT(q{"x"} / 16), INT(q{"y"} / 16))} = q
+    NEXT
+    tracks{form$} = {"cells": rails_of{form$}, "pieces": pieces, "tile_of": tile_of, "switch_at": switch_at, "buffer_at": buffer_at}
+    RETURN tracks{form$}
+ENDFUNC
+
+' The piece of track in a cell; one without sides where there is none.
+FUNC PieceAt(track, c, r) AS MAP
+    DIM grid AS ARRAY = track{"cells"}
+    IF c < 0 ORELSE r < 0 ORELSE r >= LEN(grid) ORELSE c >= LEN(grid[0]) THEN RETURN {"sides": "", "piece": ""}
+    RETURN track{"pieces"}{STR$(grid[r][c])} ?? {"sides": "", "piece": ""}
+ENDFUNC
+
+' The cell beside a buffer where a cart rests, with the open side of the
+' buffer; [] when the object lies on no buffer.
+FUNC RestCell(track, buffer_o) AS ARRAY
+    DIM c AS INTEGER = INT(buffer_o{"x"} / 16)
+    DIM r AS INTEGER = INT(buffer_o{"y"} / 16)
+    DIM piece AS MAP = PieceAt(track, c, r)
+    IF piece{"piece"} <> "buffer" THEN RETURN []
+    DIM way AS ARRAY = SideWay(piece{"sides"})
+    RETURN [c + way[0], r + way[1], piece{"sides"}]
+ENDFUNC
+
+' The side a cart leaves a cell by that it entered from came$, "" where the
+' track ends. sets holds how each switch lies.
+FUNC OutOf$(track, col, row, came$, sets) AS STRING
+    DIM key$ AS STRING = CellKey(col, row)
+    IF MAP.EXISTS(track{"switch_at"}, key$) THEN
+        DIM sw AS MAP = track{"switch_at"}{key$}
+        DIM sides$ AS STRING = sw{"props"}{"sides"} ?? ""
+        IF came$ <> LEFT$(sides$, 1) THEN RETURN LEFT$(sides$, 1)
+        RETURN IIF(sets{sw{"name"}} = "turned", MID$(sides$, 2, 1), MID$(sides$, 1, 1))
+    ENDIF
+    DIM piece AS MAP = PieceAt(track, col, row)
+    IF piece{"piece"} <> "rail" ANDALSO piece{"piece"} <> "buffer" THEN RETURN ""
+    IF LEN(piece{"sides"}) = 4 THEN RETURN Across$(came$)
+    IF INSTR(piece{"sides"}, came$) < 0 THEN RETURN ""
+    RETURN REPLACE$(piece{"sides"}, came$, "")
+ENDFUNC
+
+' Where a cart gets to that is in a cell it entered from came$. A switch it
+' meets by the stem, and that is not set yet, is tried both ways. Each end is
+' {"to", "sets", "at"}: the buffer reached, "" where the cart stops in the
+' open, how the switches on its way lay, and the last cell.
+FUNC Follow(track, col0, row0, from$, sets, steps_left) AS ARRAY
+    DIM ends AS ARRAY = []
+    DIM col AS INTEGER = col0
+    DIM row AS INTEGER = row0
+    DIM came$ AS STRING = from$
+    DIM n AS INTEGER
+    DIM state$ AS STRING
+    DIM one_end AS MAP
+    FOR n = 1 TO steps_left
+        DIM key$ AS STRING = CellKey(col, row)
+        IF MAP.EXISTS(track{"switch_at"}, key$) THEN
+            DIM sw AS MAP = track{"switch_at"}{key$}
+            IF came$ = LEFT$(sw{"props"}{"sides"} ?? "", 1) ANDALSO NOT MAP.EXISTS(sets, sw{"name"}) THEN
+                FOR EACH state$ IN ["straight", "turned"]
+                    DIM tried AS MAP = JSON.PARSE(JSON.STRINGIFY$(sets))
+                    tried{sw{"name"}} = state$
+                    FOR EACH one_end IN Follow(track, col, row, came$, tried, steps_left - n + 1)
+                        PUSH(ends, one_end)
+                    NEXT
+                NEXT
+                RETURN ends
+            ENDIF
+        ENDIF
+        DIM out$ AS STRING = OutOf$(track, col, row, came$, sets)
+        IF out$ = "" THEN RETURN [{"to": "", "sets": sets, "at": [col, row], "why": "the track ends"}]
+        DIM way AS ARRAY = SideWay(out$)
+        col = col + way[0]
+        row = row + way[1]
+        IF PieceAt(track, col, row){"piece"} = "buffer" THEN
+            IF MAP.EXISTS(track{"buffer_at"}, CellKey(col, row)) THEN RETURN [{"to": track{"buffer_at"}{CellKey(col, row)}{"name"}, "sets": sets, "at": [col, row]}]
+            RETURN [{"to": "", "sets": sets, "at": [col, row], "why": "the buffer is no object"}]
+        ENDIF
+        came$ = Across$(out$)
+    NEXT n
+    RETURN [{"to": "", "sets": sets, "at": [col, row], "why": "the cart goes round and round"}]
+ENDFUNC
+
+' The ends of all runs of a cart from a buffer.
+FUNC RunsFrom(form$, buffer_o) AS ARRAY
+    DIM track AS MAP = TrackOf(form$)
+    DIM rest AS ARRAY = RestCell(track, buffer_o)
+    IF LEN(rest) = 0 THEN RETURN []
+    RETURN Follow(track, rest[0], rest[1], Across$(rest[2]), {}, maps{form$}{"cols"} * maps{form$}{"rows"})
+ENDFUNC
+
+' The cell where the party gets off a cart at a buffer, as the game finds it:
+' the free cell nearest to the one below the cart, ring by ring. [] when there
+' is none within 12 cells.
+FUNC LandingCell(form$, buffer_o) AS ARRAY
+    DIM rest AS ARRAY = RestCell(TrackOf(form$), buffer_o)
+    DIM walls AS ARRAY = walls_of{form$}
+    DIM far AS INTEGER
+    DIM r AS INTEGER
+    DIM c AS INTEGER
+    IF LEN(rest) = 0 THEN RETURN []
+    FOR far = 0 TO 12
+        FOR r = rest[1] + 1 - far TO rest[1] + 1 + far
+            FOR c = rest[0] - far TO rest[0] + far
+                IF MAX([ABS(r - rest[1] - 1), ABS(c - rest[0])]) = far ANDALSO r >= 0 ANDALSO c >= 0 ANDALSO r < LEN(walls) ANDALSO c < LEN(walls[0]) ANDALSO NOT (r = rest[1] ANDALSO c = rest[0]) THEN
+                    IF walls[r][c] = 0 THEN RETURN [c, r]
+                ENDIF
+            NEXT c
+        NEXT r
+    NEXT far
+    RETURN []
+ENDFUNC
+
+FUNC SetsText(sets) AS STRING
+    IF LEN(MAP.KEYS(sets)) = 0 THEN RETURN ""
+    RETURN " with " + JOIN(SELECT(LAMBDA USE(sets) s$ -> s$ + " " + sets{s$}, MAP.KEYS(sets)), " and ")
+ENDFUNC
+
+' What is wrong with the track of a map, by subject.
+FUNC TrackFaults(form$) AS MAP
+    DIM track AS MAP = TrackOf(form$)
+    DIM grid AS ARRAY = track{"cells"}
+    DIM side_names AS MAP = {"n": "north", "e": "east", "s": "south", "w": "west"}
+    DIM out AS MAP = {"track": [], "switches": [], "levers": [], "carts": [], "ways": []}
+    DIM r AS INTEGER
+    DIM c AS INTEGER
+    DIM k AS INTEGER
+    DIM q AS MAP
+    DIM one_end AS MAP
+    FOR r = 0 TO LEN(grid) - 1
+        FOR c = 0 TO LEN(grid[0]) - 1
+            IF grid[r][c] > 0 THEN
+                DIM piece AS MAP = PieceAt(track, c, r)
+                IF piece{"piece"} = "" THEN PUSH(out{"track"}, "tile " + STR$(grid[r][c]) + " at " + CellKey(c, r) + " is no piece of track")
+                FOR k = 0 TO LEN(piece{"sides"}) - 1
+                    DIM side$ AS STRING = MID$(piece{"sides"}, k, 1)
+                    IF INSTR(PieceAt(track, c + SideWay(side$)[0], r + SideWay(side$)[1]){"sides"}, Across$(side$)) < 0 THEN PUSH(out{"track"}, "loose end at " + CellKey(c, r) + " to the " + side_names{side$})
+                NEXT k
+                IF piece{"piece"} = "switch" ANDALSO NOT MAP.EXISTS(track{"switch_at"}, CellKey(c, r)) THEN PUSH(out{"switches"}, "the switch at " + CellKey(c, r) + " is no object")
+                IF piece{"piece"} = "buffer" ANDALSO NOT MAP.EXISTS(track{"buffer_at"}, CellKey(c, r)) THEN PUSH(out{"carts"}, "the buffer at " + CellKey(c, r) + " is no object")
+            ENDIF
+        NEXT c
+    NEXT r
+    FOR EACH q IN maps{form$}{"objects"}
+        DIM p AS MAP = q{"props"}
+        c = INT(q{"x"} / 16)
+        r = INT(q{"y"} / 16)
+        IF p{"type"} = "switch" THEN
+            DIM sides$ AS STRING = p{"sides"} ?? ""
+            DIM lies_on AS MAP = PieceAt(track, c, r)
+            IF grid[r][c] = 0 THEN
+                PUSH(out{"switches"}, q{"name"} + " lies on no track")
+            ELSEIF LEN(sides$) <> 3 ORELSE LEN(FILTER(LAMBDA USE(sides$) s$ -> INSTR(sides$, s$) >= 0, ["n", "e", "s", "w"])) <> 3 THEN
+                PUSH(out{"switches"}, q{"name"} + " has the sides " + CHR$(34) + sides$ + CHR$(34))
+            ELSE
+                FOR k = 0 TO 2
+                    DIM toward$ AS STRING = MID$(sides$, k, 1)
+                    IF INSTR(PieceAt(track, c + SideWay(toward$)[0], r + SideWay(toward$)[1]){"sides"}, Across$(toward$)) < 0 THEN PUSH(out{"switches"}, q{"name"} + " has no track to the " + side_names{toward$})
+                NEXT k
+                DIM lies$ AS STRING = lies_on{"sides"}
+                IF lies_on{"piece"} <> "switch" ORELSE LEN(FILTER(LAMBDA USE(sides$, lies$) s$ -> (INSTR(sides$, s$) < 0) <> (INSTR(lies$, s$) < 0), ["n", "e", "s", "w"])) > 0 THEN PUSH(out{"switches"}, q{"name"} + " lies on a piece that is no switch of its sides")
+                IF (p{"tiles"} ?? "") <> STR$(track{"tile_of"}{"Switch " + sides$ + " straight"} ?? 0) + " " + STR$(track{"tile_of"}{"Switch " + sides$ + " turned"} ?? 0) THEN PUSH(out{"switches"}, q{"name"} + " has tiles that are not the pieces of its sides")
+            ENDIF
+        ENDIF
+        IF p{"type"} = "lever" THEN
+            IF NOT MAP.EXISTS(by_name{form$}, p{"switch"} ?? "") THEN
+                PUSH(out{"levers"}, q{"name"} + " names no switch: " + (p{"switch"} ?? ""))
+            ELSEIF by_name{form$}{p{"switch"}}{"props"}{"type"} <> "switch" THEN
+                PUSH(out{"levers"}, q{"name"} + " names " + p{"switch"} + ", which is no switch")
+            ENDIF
+        ENDIF
+        IF p{"type"} = "buffer" THEN
+            IF PieceAt(track, c, r){"piece"} <> "buffer" THEN
+                PUSH(out{"carts"}, q{"name"} + " lies on no buffer")
+            ELSE
+                IF LEN(LandingCell(form$, q)) = 0 THEN PUSH(out{"ways"}, "no free place to get off at " + q{"name"})
+                FOR EACH one_end IN RunsFrom(form$, q)
+                    IF one_end{"to"} = "" THEN PUSH(out{"ways"}, "from " + q{"name"} + SetsText(one_end{"sets"}) + " " + one_end{"why"} + " at " + CellKey(one_end{"at"}[0], one_end{"at"}[1]))
+                NEXT
+            ENDIF
+        ENDIF
+        IF p{"type"} = "cart" THEN
+            IF NOT MAP.EXISTS(by_name{form$}, p{"at"} ?? "") THEN
+                PUSH(out{"carts"}, q{"name"} + " stands at no buffer: " + (p{"at"} ?? ""))
+            ELSEIF by_name{form$}{p{"at"}}{"props"}{"type"} <> "buffer" THEN
+                PUSH(out{"carts"}, q{"name"} + " stands at " + p{"at"} + ", which is no buffer")
+            ENDIF
+        ENDIF
+    NEXT
+    RETURN out
+ENDFUNC
+
+' Takes every cart the walk has come to, and that it has not used yet, to all
+' the buffers it can get to, however the switches lie, and walks on from where
+' the party gets off. TRUE when a cart was used.
+FUNC RideCarts(form$) AS BOOLEAN
+    DIM used_one AS BOOLEAN = FALSE
+    DIM cart AS MAP
+    DIM one_end AS MAP
+    FOR EACH cart IN OfKind(form$, "cart")
+        DIM at$ AS STRING = cart{"props"}{"at"} ?? ""
+        IF MAP.EXISTS(ridden, form$ + "/" + cart{"name"}) ORELSE NOT MAP.EXISTS(by_name{form$}, at$) THEN CONTINUEFOR
+        DIM rest AS ARRAY = RestCell(TrackOf(form$), by_name{form$}{at$})
+        IF LEN(rest) = 0 THEN CONTINUEFOR
+        ' a cart is used from within 24 pixels of the middle of its cell
+        IF NearestTo(form$, {"x": rest[0] * 16 + 8, "y": rest[1] * 16 + 8, "w": 0, "h": 0}) >= 24 THEN CONTINUEFOR
+        ridden{form$ + "/" + cart{"name"}} = 1
+        used_one = TRUE
+        DIM seen AS MAP = {}
+        DIM todo AS ARRAY = [at$]
+        seen{at$} = 1
+        DO WHILE LEN(todo) > 0
+            DIM stop_o AS MAP = by_name{form$}{POP(todo)}
+            DIM landing AS ARRAY = LandingCell(form$, stop_o)
+            IF LEN(landing) > 0 THEN WalkFrom(form$, landing[0], landing[1])
+            FOR EACH one_end IN RunsFrom(form$, stop_o)
+                IF one_end{"to"} <> "" ANDALSO NOT MAP.EXISTS(seen, one_end{"to"}) THEN
+                    seen{one_end{"to"}} = 1
+                    PUSH(todo, one_end{"to"})
+                ENDIF
+            NEXT
+        LOOP
+    NEXT
+    RETURN used_one
+ENDFUNC
+
+' What a walk from the start of a map that is no part of the story misses,
+' on foot, through its own doors and by cart, and the values it lacks.
+FUNC OwnWalk(form$) AS MAP
+    DIM out AS MAP = {"away": [], "poor": []}
+    DIM q AS MAP
+    DIM need$ AS STRING
+    DIM gone AS MAP = {}
+    DIM again AS BOOLEAN = TRUE
+    DIM c AS INTEGER
+    DIM r AS INTEGER
+    ' The walk is that of a game in which every seal is open.
+    FOR EACH q IN OfKind(form$, "seal")
+        FOR r = INT(q{"y"} / 16) TO INT((q{"y"} + q{"h"} - 1) / 16)
+            FOR c = INT(q{"x"} / 16) TO INT((q{"x"} + q{"w"} - 1) / 16)
+                walls_of{form$}[r][c] = 0
+            NEXT c
+        NEXT r
+    NEXT
+    Arrive(form$, by_name{form$}{"start"})
+    DO WHILE again
+        again = RideCarts(form$)
+        FOR EACH q IN OfKind(form$, "door")
+            IF NOT MAP.EXISTS(gone, q{"name"}) ANDALSO q{"props"}{"map"} = form$ ANDALSO MAP.EXISTS(by_name{form$}, q{"props"}{"to"} ?? "") THEN
+                IF NearestTo(form$, q) <= 20 THEN
+                    gone{q{"name"}} = 1
+                    again = TRUE
+                    Arrive(form$, by_name{form$}{q{"props"}{"to"}})
+                ENDIF
+            ENDIF
+        NEXT
+    LOOP
+    FOR EACH q IN maps{form$}{"objects"}
+        DIM p AS MAP = q{"props"}
+        FOR EACH need$ IN needs{p{"type"}} ?? []
+            IF NOT MAP.EXISTS(p, need$) THEN PUSH(out{"poor"}, q{"name"} + " has no " + need$)
+        NEXT
+        IF MAP.EXISTS(limits, p{"type"}) ANDALSO (p{"flies"} ?? 0) = 0 ANDALSO (p{"far"} ?? 0) = 0 THEN
+            DIM far AS DOUBLE = NearestTo(form$, q)
+            IF far > limits{p{"type"}} THEN PUSH(out{"away"}, q{"name"} + " " + STR$(INT(MIN([far, 999]))))
+        ENDIF
+        IF p{"type"} = "cart" ANDALSO NOT MAP.EXISTS(ridden, form$ + "/" + q{"name"}) THEN PUSH(out{"away"}, q{"name"} + " is not reached")
+    NEXT
+    RETURN out
+ENDFUNC
+
 ' ---- the walk through the story ----
 
 DIM bay_faults AS ARRAY = TideFaults("map_bay")
@@ -784,6 +1100,10 @@ DO WHILE more
                 ENDIF
             ENDIF
         NEXT
+        ' a cart leads to the buffers of its track
+        IF MAP.EXISTS(rails_of, form$) THEN
+            IF RideCarts(form$) THEN more = TRUE
+        ENDIF
     NEXT
 LOOP
 FOR EACH form$ IN story_maps
@@ -871,7 +1191,7 @@ ENDSUB
 FOR EACH form$ IN ["map_wood", "map_hollow", "map_bay"]
     FOR EACH o IN maps{form$}{"objects"}
         IF FIND_IN_ARRAY(["start", "door", "pier"], o{"props"}{"type"}) >= 0 ORELSE (o{"props"}{"shore"} ?? 0) = 1 THEN WayIn(form$, o{"name"})
-        IF o{"props"}{"type"} = "door" THEN WayIn(o{"props"}{"map"}, o{"props"}{"to"})
+        IF o{"props"}{"type"} = "door" ANDALSO MAP.EXISTS(ways_in, o{"props"}{"map"}) THEN WayIn(o{"props"}{"map"}, o{"props"}{"to"})
         IF (o{"props"}{"id"} ?? "") = "bouncecap" THEN
             WayIn(form$, o{"name"})
             WayIn(form$, o{"props"}{"to"})
@@ -1185,7 +1505,7 @@ FOR EACH find_name$ IN Words("ship_bell bottle1 bottle2 bottle3 bottle4 bottle5 
 NEXT
 Tell("map_bay: the finds that vanish have their picture", bay_finds)
 
-FOR EACH form$ IN ["map_bay", "map_bay_rooms"]
+FOR EACH form$ IN ["map_bay", "map_bay_rooms", "map_vault_rooms"]
     DIM odd AS ARRAY = []
     lamps = []
     FOR EACH o IN OfKind(form$, "light")
@@ -1201,6 +1521,25 @@ FOR EACH form$ IN ["map_bay", "map_bay_rooms"]
     NEXT rr
     Tell(form$ + ": at most 24 lights in any view", IIF(most <= 24, [], [most]))
     Tell(form$ + " has ground everywhere it is walked on", IIF(MIN(FLATTEN(IIF(walls_of{form$} = 0, IIF(maps{form$}{"layers"}[0]{"data"} + (IIF(form$ = "map_bay_rooms", 1, 0)) > 0, 1, 0), 1))) = 1, [], ["holes"]))
+NEXT
+
+' ---- the vaults ----
+
+DIM track_faults AS MAP
+FOR EACH form$ IN MAP.KEYS(rails_of)
+    track_faults = TrackFaults(form$)
+    Tell(form$ + ": every piece of track joins its neighbours", track_faults{"track"})
+    Tell(form$ + ": every switch lies on the track and has track on its three sides", track_faults{"switches"})
+    Tell(form$ + ": every lever names a switch", track_faults{"levers"})
+    Tell(form$ + ": every cart stands at a buffer, and every buffer is an object on its piece", track_faults{"carts"})
+    Tell(form$ + ": from every buffer a cart gets to a buffer, however the switches lie", track_faults{"ways"})
+NEXT
+DIM own_walk AS MAP
+FOR EACH form$ IN ["map_vault_sample", "map_vault"]
+    own_walk = OwnWalk(form$)
+    Tell(form$ + ": a way leads from the start to everything, on foot or by cart", own_walk{"away"})
+    Tell(form$ + ": values that exist", own_walk{"poor"})
+    PRINT "cells to walk on in "; form$; ": "; SUM(FLATTEN(reached{form$})); " of "; SUM(FLATTEN(IIF(walls_of{form$} = 0, 1, 0))); " free ones"
 NEXT
 
 DIM free_cells AS INTEGER = SUM(FLATTEN(IIF(walls_of{"map_vale"} = 0, 1, 0)))

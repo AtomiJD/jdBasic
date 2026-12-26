@@ -1,0 +1,416 @@
+' The ground and the walls of the Audit Vaults: trodden mine floor, the rock
+' seen from above, the bed of the track, boards, the stream under the hall,
+' the rim of the rock and its timbered face with gold in it.
+OPTION "EXPLICIT"
+IMPORT TK
+EXPORT MODULE TKVAULT
+
+DIM stone AS ARRAY = TK.TONES("stone")
+DIM night AS ARRAY = TK.TONES("night")
+DIM drift AS ARRAY = TK.TONES("drift")
+DIM wood AS ARRAY = TK.TONES("wood")
+DIM gold AS ARRAY = TK.TONES("gold")
+DIM moss AS ARRAY = TK.TONES("moss")
+DIM snow AS ARRAY = TK.TONES("snow")
+DIM cream AS ARRAY = TK.TONES("cream")
+DIM red AS ARRAY = TK.TONES("red")
+DIM ash AS ARRAY = TK.TONES("ash")
+DIM lava AS ARRAY = TK.TONES("lava")
+
+' Letters for the pictures: a to f drift from dark to light, 0 to 5 stone,
+' A to F timber, g to k gold and G its white, n m o p night, r s t R sealing
+' wax, w x paper, y z parchment, u v U water, S T ash, l L flame.
+EXPORT FUNC INKS() AS MAP
+    RETURN {"a": drift[0], "b": drift[1], "c": drift[2], "d": drift[3], "e": drift[4], "f": drift[5], "0": stone[0], "1": stone[1], "2": stone[2], "3": stone[3], "4": stone[4], "5": stone[5], _
+        "A": wood[0], "B": wood[1], "C": wood[2], "D": wood[3], "E": wood[4], "F": wood[5], "g": gold[0], "h": gold[1], "i": gold[2], "j": gold[3], "k": gold[4], "G": gold[5], _
+        "n": night[0], "m": night[1], "o": night[2], "p": night[3], "r": red[1], "s": red[2], "t": red[3], "R": red[4], "w": snow[5], "x": snow[3], "X": snow[1], "y": cream[4], "z": cream[3], _
+        "u": moss[1], "v": moss[2], "U": moss[3], "S": ash[2], "T": ash[3], "V": ash[1], "l": lava[3], "L": lava[4]}
+ENDFUNC
+DIM letters_of AS MAP = INKS()
+
+SUB Marks(pictures)
+    DIM one AS ARRAY
+    FOR EACH one IN pictures
+        TK.WRAPPED(one[0], one[1], one[2], letters_of)
+    NEXT
+ENDSUB
+
+' ---- timber ----
+
+' A standing timber, lit from the left.
+EXPORT SUB POST(x, y, w, h)
+    DIM k AS INTEGER
+    DIM px AS INTEGER
+    FOR k = 0 TO h - 1
+        FOR px = 0 TO w - 1
+            DIM t AS INTEGER = IIF(px = 0, 3, IIF(px = w - 1, 0, IIF(px >= w - 2, 1, 2)))
+            IF px > 0 ANDALSO px < w - 1 ANDALSO TK.GRAIN(x + px, INT((y + k) / 6), 211) > 0.78 THEN t = t - 1
+            TK.DOT(x + px, y + k, wood[MAX([0, t])])
+        NEXT px
+    NEXT k
+ENDSUB
+
+' A lying timber, lit from above.
+EXPORT SUB LINTEL(x, y, w, h)
+    DIM k AS INTEGER
+    DIM px AS INTEGER
+    FOR px = 0 TO w - 1
+        FOR k = 0 TO h - 1
+            DIM t AS INTEGER = IIF(k = 0, 3, IIF(k = h - 1, 0, IIF(k >= h - 2, 1, 2)))
+            IF k > 0 ANDALSO k < h - 1 ANDALSO TK.GRAIN(INT((x + px) / 7), y + k, 212) > 0.74 THEN t = t - 1
+            TK.DOT(x + px, y + k, wood[MAX([0, t])])
+        NEXT k
+    NEXT px
+ENDSUB
+
+' ---- grounds ----
+
+' The floor of the mine: earth and stone dust trodden flat, with what the carts
+' and the boots have left.
+SUB MineFloor(kind)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    TK.START(1, 1)
+    TK.BAR(0, 0, 16, 16, drift[1])
+    FOR y = 0 TO 15
+        FOR x = 0 TO 15
+            DIM g AS DOUBLE = TK.GRAIN(x, y, 221 + kind)
+            IF g > 0.955 THEN TK.DOT(x, y, drift[2])
+            IF g < 0.035 THEN TK.DOT(x, y, drift[0])
+        NEXT x
+    NEXT y
+    Marks([[[3, 4, ["cc"]], [11, 10, ["a"]]], [[9, 3, ["a.", "ca"]], [2, 12, ["cc"]]], [[5, 9, ["ccc", ".aa"]], [13, 2, ["a"]]], _
+        [[4, 5, [".12.", "1221", ".00."]], [12, 12, ["a"]]], [[2, 7, ["a...", ".aa.", "...a"]], [11, 3, ["c"]]], [[8, 8, ["1", "0"]], [3, 3, ["21", "10"]], [12, 13, ["c"]]], _
+        [[6, 6, ["j"]], [7, 7, ["h"]], [12, 4, ["c"]]]][kind])
+ENDSUB
+
+' The rock itself, seen from above: what nobody has dug through.
+SUB RockTop(kind)
+    TK.START(1, 1)
+    TK.BAR(0, 0, 16, 16, night[1])
+    Marks([[[3, 5, ["oo"]], [11, 11, ["n"]]], [[8, 3, [".oo.", "o..o", ".nn."]], [2, 12, ["o"]]], [[4, 9, ["ooo", "nn."]], [12, 3, ["o"]]], _
+        [[2, 2, ["n..", ".n.", ".nn"]], [10, 9, ["oo", ".n"]]], [[6, 6, [".0.", "0oo", ".n."]], [13, 13, ["o"]], [1, 10, ["n"]]]][kind])
+ENDSUB
+
+' Gravel under the sleepers.
+SUB Gravel(kind)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    TK.START(1, 1)
+    TK.BAR(0, 0, 16, 16, drift[0])
+    FOR y = 0 TO 15
+        FOR x = 0 TO 15
+            DIM g AS DOUBLE = TK.GRAIN(x, y, 231 + kind)
+            IF g > 0.72 THEN TK.DOT(x, y, stone[1])
+            IF g > 0.93 THEN TK.DOT(x, y, stone[2])
+            IF g < 0.1 THEN TK.DOT(x, y, night[2])
+        NEXT x
+    NEXT y
+ENDSUB
+
+' Dark boards, laid along the hall.
+SUB Boards(kind)
+    DIM r AS INTEGER
+    DIM x AS INTEGER
+    TK.START(1, 1)
+    FOR r = 0 TO 3
+        FOR x = 0 TO 15
+            DIM veined AS DOUBLE = TK.GRAIN(INT(x / 5), r * 7 + kind, 241)
+            TK.DOT(x, r * 4, wood[IIF(veined > 0.8, 2, 1)])
+            TK.DOT(x, r * 4 + 1, wood[1])
+            TK.DOT(x, r * 4 + 2, wood[IIF(veined < 0.25, 0, 1)])
+            TK.DOT(x, r * 4 + 3, wood[0])
+        NEXT x
+        DIM joint AS INTEGER = (r * 7 + kind * 5) MOD 16
+        TK.BAR(joint, r * 4, 1, 3, wood[0])
+    NEXT r
+ENDSUB
+
+EXPORT SUB GROUNDS()
+    DIM k AS INTEGER
+    DIM n AS INTEGER
+    FOR k = 0 TO 6
+        MineFloor(k)
+        n = TK.ADD(TK.PIXELS())
+    NEXT k
+    TK.MIX("Mine floor", IOTA(7), [14, 8, 8, 2, 3, 2, 1])
+    TK.GROUP("Mine floor", 1)
+    FOR k = 0 TO 4
+        RockTop(k)
+        n = TK.ADD(TK.PIXELS())
+    NEXT k
+    TK.MIX("Rock", 7 + IOTA(5), [10, 4, 4, 3, 2])
+    TK.GROUP("Rock", 8)
+ENDSUB
+
+' ---- terrains ----
+
+' One tile of the stream: dark, slow, with a line of light now and then.
+SUB Stream(kind, phase)
+    TK.START(1, 1)
+    TK.BAR(0, 0, 16, 16, moss[1])
+    DIM go AS INTEGER = [0, 1, 2, 1][phase]
+    TK.BAR(2, 3, 5, 1, moss[0])
+    TK.BAR(9, 11, 4, 1, moss[0])
+    IF kind = 1 THEN Marks([[3, 6, ["vvv"]], [10, 13, ["vv"]]])
+    IF kind = 2 THEN Marks([[5 + go, 4, [["vv..", "...."], ["vvv.", "...."], [".UUv", "v..."], ["vvv.", "...."]][phase]], [2, 12 + go, ["vv"]]])
+ENDSUB
+
+' The stream runs in a cut of its own, three rows of dark bank above it.
+SUB StreamTerrain()
+    Stream(0, 0)
+    TK.SUNKEN("Mine water", [TK.PIXELS()], TRUE, [night[0], night[1], stone[0], stone[1]], 3, [moss[0], moss[2], moss[2]], moss[3], [drift[0], drift[2]], 2)
+    DIM from_no AS INTEGER = TK.NEXTTILE()
+    DIM kinds AS ARRAY = []
+    DIM k AS INTEGER
+    DIM phase AS INTEGER
+    FOR k = 0 TO 1
+        Stream(k, 0)
+        PUSH(kinds, TK.ADD(TK.PIXELS()))
+        TK.BLOCKS(kinds[k])
+    NEXT k
+    DIM turns AS ARRAY = []
+    FOR phase = 0 TO 3
+        Stream(2, phase)
+        PUSH(turns, TK.ADD(TK.PIXELS()))
+        TK.BLOCKS(turns[phase])
+    NEXT phase
+    PUSH(kinds, turns[0])
+    TK.ANIM(turns, 2)
+    TK.MIX("Mine water, open", kinds, [3, 3, 2])
+    TK.GROUP("Open mine water", from_no)
+    TK.FILLROW
+ENDSUB
+
+' Where many feet go the floor is lighter; the way thins out towards its rim.
+SUB WornTerrain()
+    DIM n AS INTEGER
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    DIM first AS INTEGER = TK.OPENTERRAIN("Worn floor", 0, FALSE)
+    FOR n = 0 TO 46
+        DIM deep AS ARRAY = TK.DEPTHSOF(n, 12, 1.2)
+        TK.START(1, 1)
+        FOR y = 0 TO 15
+            FOR x = 0 TO 15
+                DIM d AS DOUBLE = deep[(y + 12) * 16 + x] - 1 - 7 * TK.GRAIN(x, y, 246)
+                IF d >= 0 THEN TK.DOT(x, y, drift[2])
+                IF d >= 4 ANDALSO TK.GRAIN(x, y, 247) > 0.95 THEN TK.DOT(x, y, drift[3])
+            NEXT x
+        NEXT y
+        DIM made AS INTEGER = TK.ADD(TK.PIXELS())
+    NEXT n
+    TK.FILLROW
+ENDSUB
+
+' The rim of the rock above the hall: a broken light edge, then the dark.
+SUB RimTerrain()
+    DIM n AS INTEGER
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    DIM first AS INTEGER = TK.OPENTERRAIN("Cliff edge", 0, FALSE)
+    FOR n = 0 TO 46
+        DIM deep AS ARRAY = TK.DEPTHSOF(n, 4, 0.45)
+        TK.START(1, 1)
+        FOR y = 0 TO 15
+            FOR x = 0 TO 15
+                DIM d AS DOUBLE = deep[(y + 12) * 16 + x]
+                DIM g AS DOUBLE = TK.GRAIN(INT(x / 2), INT(y / 2), 251)
+                IF d < 0 THEN
+                    TK.DOT(x, y, 0)
+                ELSEIF d < 1 THEN
+                    TK.DOT(x, y, night[0])
+                ELSEIF d < 2 THEN
+                    TK.DOT(x, y, stone[IIF(g > 0.3, 2, 1)])
+                ELSEIF d < 3.4 THEN
+                    TK.DOT(x, y, stone[IIF(g > 0.55, 1, 0)])
+                ELSEIF d < 5 ANDALSO g > 0.5 THEN
+                    TK.DOT(x, y, night[2])
+                ENDIF
+            NEXT x
+        NEXT y
+        DIM made AS INTEGER = TK.ADD(TK.PIXELS())
+    NEXT n
+    TK.FILLROW
+ENDSUB
+
+EXPORT SUB TERRAINS()
+    DIM first AS INTEGER
+    Gravel(0)
+    first = TK.FLAT("Track bed", TK.PIXELS(), {"inset": 1.2, "round": 6, "wave": 0.7, "edges": [night[2], drift[0]], "crumbs": stone[1]})
+    DIM open_no AS INTEGER = TK.NEXTTILE()
+    DIM k AS INTEGER
+    DIM n AS INTEGER
+    FOR k = 1 TO 3
+        Gravel(k)
+        n = TK.ADD(TK.PIXELS())
+    NEXT k
+    TK.MIX("Track bed, open", open_no + IOTA(3, 0), [1, 1, 1])
+    TK.FILLROW
+    Boards(0)
+    first = TK.FLAT("Plank floor", TK.PIXELS(), {"inset": 0.5, "round": 2, "wave": 0, "edges": [wood[0]]})
+    open_no = TK.NEXTTILE()
+    FOR k = 1 TO 3
+        Boards(k)
+        n = TK.ADD(TK.PIXELS())
+    NEXT k
+    TK.MIX("Plank floor, open", open_no + IOTA(3, 0), [1, 1, 1])
+    TK.FILLROW
+    WornTerrain
+    StreamTerrain
+    RimTerrain
+    TK.START(1, 1)
+    TK.BAR(0, 0, 16, 16, night[1])
+    first = TK.FLAT("Shadow", TK.PIXELS(), {"wave": 0.3, "inset": 1})
+ENDSUB
+
+' ---- the face of the rock ----
+
+' The face under the rim, w cells wide and three high: strata of stone that
+' run on from tile to tile, a lintel along the top and a post every three cells.
+EXPORT SUB FACE(w, timbered AS BOOLEAN)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    DIM k AS INTEGER
+    TK.START(w, 3)
+    FOR y = 0 TO 47
+        FOR x = 0 TO w * 16 - 1
+            DIM lifted AS INTEGER = y + ROUND(1.6 * SIN((x MOD 96) * 0.1309 + 1))
+            DIM course AS INTEGER = INT(lifted / 7)
+            DIM along AS INTEGER = (x + course * 11) MOD 96
+            DIM g AS DOUBLE = TK.GRAIN(INT(along / 8), course, 201)
+            DIM t AS INTEGER = IIF(g > 0.62, 2, 1)
+            IF g < 0.14 THEN t = 0
+            IF lifted MOD 7 = 0 THEN t = t + 1
+            IF lifted MOD 7 = 6 ANDALSO TK.GRAIN(INT(along / 3), course, 202) > 0.25 THEN t = 0
+            IF along MOD 8 = 7 ANDALSO TK.GRAIN(INT(along / 8), course, 203) > 0.45 THEN t = t - 1
+            IF y > 39 THEN t = t - 1
+            TK.DOT(x, y, stone[CLAMP(t, 0, 3)])
+        NEXT x
+    NEXT y
+    TK.BAR(0, 0, w * 16, 1, night[0])
+    TK.BAR(0, 46, w * 16, 2, night[0])
+    IF NOT timbered THEN EXITSUB
+    FOR k = 0 TO INT((w - 1) / 3)
+        DIM px AS INTEGER = k * 48
+        POST(px, 7, 5, 39)
+        TK.BAR(px + 5, 8, 1, 38, night[0])
+        ' a strut from the post up to the lintel
+        TK.STROKE(px + 5, 17, px + 11, 8, wood[1])
+        TK.STROKE(px + 5, 18, px + 12, 8, wood[0])
+        TK.STROKE(px + 5, 16, px + 10, 8, wood[2])
+    NEXT k
+    LINTEL(0, 1, w * 16, 7)
+    FOR k = 0 TO INT((w - 1) / 3)
+        TK.DOT(k * 48 + 2, 4, ash[3])
+        TK.DOT(k * 48 + 2, 5, night[0])
+        IF k * 48 + 30 < w * 16 THEN TK.BAR(k * 48 + 30, 2, 1, 5, wood[0])
+    NEXT k
+ENDSUB
+
+' A vein of gold over the face, as a crooked line through points. shining is
+' the phase of its glints, 0 for none.
+SUB Vein(points, shining)
+    DIM k AS INTEGER
+    FOR k = 0 TO LEN(points) - 2
+        DIM a AS ARRAY = points[k]
+        DIM b AS ARRAY = points[k + 1]
+        TK.STROKE(a[0], a[1] + 1, b[0], b[1] + 1, gold[1])
+        TK.STROKE(a[0], a[1], b[0], b[1], gold[IIF(k MOD 2 = 0, 3, 2)])
+    NEXT k
+    FOR k = 0 TO LEN(points) - 1
+        TK.DOT(points[k][0], points[k][1], gold[4])
+        IF shining > 0 ANDALSO (k + shining) MOD 3 = 0 THEN
+            TK.DOT(points[k][0], points[k][1], gold[5])
+            TK.DOT(points[k][0] - 1, points[k][1], gold[4])
+            TK.DOT(points[k][0] + 1, points[k][1], gold[4])
+            TK.DOT(points[k][0], points[k][1] - 1, gold[4])
+            TK.DOT(points[k][0], points[k][1] + 1, gold[4])
+        ENDIF
+    NEXT k
+ENDSUB
+
+SUB VeinStamp(name$, w, h, strokes)
+    DIM phase AS INTEGER
+    DIM one AS ARRAY
+    DIM frames AS ARRAY = []
+    FOR phase = 3 TO 0 STEP -1
+        TK.START(w, h)
+        FOR EACH one IN strokes
+            Vein(one, phase)
+        NEXT
+        IF phase > 0 THEN PUSH(frames, TK.TAKEN())
+    NEXT phase
+    TK.STAMP(name$, "", frames, 2)
+ENDSUB
+
+EXPORT SUB WALLS()
+    DIM k AS INTEGER
+    FACE(6, TRUE)
+    TK.STAMP("Cliff", REPEAT$("x", 18))
+    FOR k = 0 TO 1
+        FACE(1, FALSE)
+        TK.BAR(IIF(k = 0, 0, 13), 0, 3, 48, night[0])
+        TK.BAR(IIF(k = 0, 1, 13), 0, 1, 46, stone[IIF(k = 0, 2, 0)])
+        TK.STAMP(IIF(k = 0, "Cliff, left end", "Cliff, right end"), "xxx")
+    NEXT k
+    VeinStamp("Gold vein", 2, 2, [[[3, 6], [8, 10], [12, 9], [18, 15], [23, 14], [28, 21]], [[12, 9], [14, 16], [11, 22]]])
+    VeinStamp("Long gold vein", 3, 2, [[[2, 20], [9, 15], [15, 17], [22, 10], [30, 12], [37, 6], [44, 8]], [[22, 10], [25, 18], [31, 22]]])
+    VeinStamp("Steep gold vein", 1, 2, [[[4, 3], [7, 9], [5, 15], [10, 21], [8, 28]], [[7, 9], [12, 12]]])
+    VeinStamp("Small gold vein", 1, 1, [[[3, 5], [7, 8], [12, 7]], [[7, 8], [8, 12]]])
+    ' a vein in the rock seen from above
+    VeinStamp("Gold in the rock", 2, 1, [[[4, 10], [10, 6], [17, 8], [24, 4]]])
+ENDSUB
+
+' ---- grounds of single places ----
+
+DIM blue AS ARRAY = TK.TONES("blue")
+
+' Flagstones in two courses a tile, their joints out of step. base, seam and
+' lit are the colours of a slab, its joint and its upper edge; fleck is the
+' colour of what lies on it here and there.
+SUB Slabs(kind, base, seam, lit, fleck, salt)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    DIM course AS INTEGER
+    TK.START(1, 1)
+    TK.BAR(0, 0, 16, 16, base)
+    FOR y = 0 TO 15
+        FOR x = 0 TO 15
+            DIM g AS DOUBLE = TK.GRAIN(x, y, salt + kind)
+            IF g > 0.93 THEN TK.DOT(x, y, fleck)
+            IF g < 0.04 THEN TK.DOT(x, y, seam)
+        NEXT x
+    NEXT y
+    FOR course = 0 TO 1
+        DIM joint AS INTEGER = (3 + course * 8 + kind * 5) MOD 16
+        TK.BAR(0, course * 8, 16, 1, lit)
+        TK.BAR(0, course * 8 + 7, 16, 1, seam)
+        TK.BAR(joint, course * 8, 1, 8, seam)
+        TK.DOT((joint + 1) MOD 16, course * 8, seam)
+    NEXT course
+ENDSUB
+
+' The floor of the cold cellar and the paving of the quay under the cliff.
+EXPORT SUB MOREGROUNDS()
+    DIM k AS INTEGER
+    DIM n AS INTEGER
+    DIM first AS INTEGER = TK.NEXTTILE()
+    FOR k = 0 TO 3
+        Slabs(k, stone[1], night[2], blue[1], IIF(k = 3, snow[2], blue[1]), 311)
+        IF k = 2 THEN Marks([[4, 3, ["X.X", ".w.", "X.X"]], [11, 11, ["X"]]])
+        IF k = 3 THEN Marks([[9, 2, ["Xw", "wX"]], [3, 10, ["X.X", ".X."]], [12, 12, ["w"]]])
+        n = TK.ADD(TK.PIXELS())
+    NEXT k
+    TK.MIX("Cold floor", first + IOTA(4, 0), [8, 6, 3, 2])
+    TK.GROUP("Cold floor", first)
+    first = TK.NEXTTILE()
+    FOR k = 0 TO 2
+        Slabs(k, stone[2], stone[1], stone[3], stone[1], 331)
+        IF k = 2 THEN Marks([[5, 10, ["1.", "01"]], [11, 3, ["0"]]])
+        n = TK.ADD(TK.PIXELS())
+    NEXT k
+    TK.MIX("Quay slabs", first + IOTA(3, 0), [6, 5, 2])
+    TK.GROUP("Quay slabs", first)
+    TK.FILLROW
+ENDSUB

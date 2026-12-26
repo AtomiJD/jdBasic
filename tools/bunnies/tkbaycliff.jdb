@@ -1,0 +1,232 @@
+' Pictures of set_bay: the cliff of the Audit Vaults as the sea map shows it.
+' A dark rock face of columns, its brow and wet foot, the left end of all
+' three, the sealed gate, steps cut into the rock and a lamp on the wall.
+' None of these tiles blocks or moves: a map blocks the cliff by itself.
+OPTION "EXPLICIT"
+IMPORT TK
+EXPORT MODULE TKBAYCLIFF
+
+DIM night AS ARRAY = TK.TONES("night")
+DIM stone AS ARRAY = TK.TONES("stone")
+DIM ash AS ARRAY = TK.TONES("ash")
+DIM kelp AS ARRAY = TK.TONES("kelp")
+DIM gold AS ARRAY = TK.TONES("gold")
+DIM red AS ARRAY = TK.TONES("red")
+DIM wood AS ARRAY = TK.TONES("wood")
+DIM snow AS ARRAY = TK.TONES("snow")
+
+' The left sides of the seven columns of rock in 64 pixels, and 64 again.
+DIM col_x AS ARRAY = [0, 9, 17, 28, 36, 47, 55, 64]
+' Whether a column lies deeper than its neighbours.
+DIM col_deep AS ARRAY = [0, 1, 0, 0, 1, 0, 1]
+' Where each column is broken across, three times in 64 pixels.
+DIM col_breaks AS ARRAY = [[7, 29, 50], [14, 37, 58], [3, 22, 44], [11, 33, 55], [18, 40, 61], [5, 26, 47], [12, 35, 53]]
+
+' The colour of the rock face at a pixel. The pattern comes back after 64
+' pixels both ways.
+FUNC FaceAt(px, py) AS INTEGER
+    DIM x AS INTEGER = ((px MOD 64) + 64) MOD 64
+    DIM y AS INTEGER = ((py MOD 64) + 64) MOD 64
+    DIM k AS INTEGER = 0
+    DIM n AS INTEGER
+    FOR n = 0 TO 6
+        ' the side of a column leans a pixel now and then
+        DIM lean AS INTEGER = IIF(TK.GRAIN(n, INT(y / 8), 211) > 0.6, 1, 0)
+        IF x >= col_x[n] + IIF(n = 0, 0, lean) THEN k = n
+    NEXT n
+    DIM lean_k AS INTEGER = IIF(k = 0, 0, IIF(TK.GRAIN(k, INT(y / 8), 211) > 0.6, 1, 0))
+    DIM lean_next AS INTEGER = IIF(k = 6, 0, IIF(TK.GRAIN(k + 1, INT(y / 8), 211) > 0.6, 1, 0))
+    DIM from_left AS INTEGER = x - col_x[k] - lean_k
+    DIM to_right AS INTEGER = col_x[k + 1] + lean_next - 1 - x
+    DIM body AS INTEGER = IIF(col_deep[k] = 1, 2, 3)
+    DIM shade_no AS INTEGER = body
+    IF TK.GRAIN(x, y, 212) > 0.84 THEN shade_no = body - 1
+    IF TK.GRAIN(x, y, 213) > 0.965 THEN shade_no = body + 1
+    IF from_left = 0 THEN shade_no = body + 1
+    IF to_right = 1 THEN shade_no = body - 1
+    IF to_right = 0 THEN shade_no = 0
+    DIM b AS INTEGER
+    FOR EACH b IN col_breaks[k]
+        DIM below AS INTEGER = (y - b + 64) MOD 64
+        IF below = 0 ANDALSO to_right > 0 THEN shade_no = IIF(from_left < 2, 1, 0)
+        IF below = 1 ANDALSO from_left > 0 ANDALSO to_right > 0 THEN shade_no = body + 1
+        IF below = 63 ANDALSO to_right > 0 THEN shade_no = body - 1
+    NEXT
+    RETURN night[CLAMP(shade_no, 0, 5)]
+ENDFUNC
+
+' Fills the picture with the rock face, beginning at a row of the pattern.
+SUB Face(from_y)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    FOR y = 0 TO TK.PICH() - 1
+        FOR x = 0 TO TK.PICW() - 1
+            TK.DOT(x, y, FaceAt(x, y + from_y))
+        NEXT x
+    NEXT y
+ENDSUB
+
+' The brow: the lit lip of the plateau and the dark under it.
+SUB Brow()
+    DIM x AS INTEGER
+    FOR x = 0 TO TK.PICW() - 1
+        DIM dip AS INTEGER = IIF(TK.GRAIN(INT(x / 3), 1, 221) > 0.62, 1, 0)
+        TK.BAR(x, 0, 1, 2 + dip, stone[3])
+        TK.DOT(x, 0, stone[4])
+        TK.DOT(x, 2 + dip, stone[2])
+        TK.DOT(x, 3 + dip, stone[1])
+        TK.DOT(x, 4 + dip, night[1])
+        IF TK.GRAIN(x, 2, 222) > 0.5 THEN TK.DOT(x, 5 + dip, night[1])
+    NEXT x
+ENDSUB
+
+' The foot: the rock is wet and darker below the line of high water, with
+' weed along the line and barnacles under it.
+SUB Foot()
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    FOR x = 0 TO TK.PICW() - 1
+        DIM mark AS INTEGER = 6 + INT(1.5 + 1.5 * SIN(x * 0.3927)) + IIF(TK.GRAIN(INT(x / 2), 3, 231) > 0.6, 1, 0)
+        FOR y = mark TO 15
+            TK.DOT(x, y, TK.MOVED(TK.AT(x, y), -1))
+        NEXT y
+        TK.DOT(x, mark, kelp[2])
+        IF TK.GRAIN(x, 4, 232) > 0.45 THEN TK.DOT(x, mark + 1, kelp[1])
+        IF TK.GRAIN(x, 5, 233) > 0.8 THEN TK.DOT(x, mark - 1, kelp[3])
+        IF TK.GRAIN(INT(x / 2), 6, 234) > 0.8 THEN TK.DOT(x, 12 + INT(TK.GRAIN(x, 7, 235) * 3), ash[2])
+        TK.DOT(x, 15, night[0])
+    NEXT x
+ENDSUB
+
+' Cuts the left of the picture away along a ragged side, one tile wide.
+SUB LeftEnd(salt)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    FOR y = 0 TO TK.PICH() - 1
+        DIM side AS INTEGER = 4 + INT(TK.GRAIN(1, INT((y + salt) / 5), 241) * 4) - IIF((y + salt) MOD 5 = 0, 1, 0)
+        FOR x = 0 TO side - 1
+            TK.DOT(x, y, 0)
+        NEXT x
+        TK.DOT(side, y, night[0])
+        TK.DOT(side + 1, y, night[4])
+    NEXT y
+ENDSUB
+
+' The gate: an arch of hewn stone, two leaves of dark wood with iron bands
+' and the seal of the audit office over the joint.
+SUB Gate()
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    TK.START(4, 4)
+    Face(0)
+    FOR y = 4 TO 63
+        FOR x = 6 TO 57
+            DIM rise AS DOUBLE = 0
+            IF y < 30 THEN rise = SQR(MAX([0, 26 * 26 - (30 - y) * (30 - y)]))
+            DIM half AS DOUBLE = IIF(y < 30, rise, 26)
+            DIM off AS DOUBLE = ABS(x + 0.5 - 32)
+            IF off < half THEN
+                ' the frame of stone, eight pixels wide
+                DIM inner AS DOUBLE = IIF(y < 30, SQR(MAX([0, 18 * 18 - (30 - y) * (30 - y)])), 18)
+                IF y < 12 THEN inner = 0
+                IF off >= inner THEN
+                    DIM joint AS BOOLEAN = (y MOD 9 = 3 ANDALSO y >= 30) ORELSE (y < 30 ANDALSO (INT(x / 2) + INT(y / 2)) MOD 7 = 0)
+                    DIM hue AS INTEGER = IIF(x < 32, 3, 2)
+                    IF off > half - 1.5 THEN hue = IIF(x < 32, 4, 1)
+                    IF off < inner + 1.5 THEN hue = 1
+                    TK.DOT(x, y, ash[IIF(joint, 1, hue)])
+                ELSE
+                    ' the leaves: boards with a joint in the middle
+                    DIM board AS INTEGER = wood[IIF(INT(x / 4) MOD 2 = 0, 1, 2)]
+                    IF x MOD 4 = 0 THEN board = wood[0]
+                    IF x = 31 ORELSE x = 32 THEN board = night[0]
+                    IF y = 26 ORELSE y = 27 ORELSE y = 50 ORELSE y = 51 THEN board = night[IIF(y MOD 2 = 0, 3, 1)]
+                    TK.DOT(x, y, board)
+                ENDIF
+            ENDIF
+        NEXT x
+    NEXT y
+    ' the keystone with a golden tile
+    TK.BLOCK(28, 3, 8, 8, ash, 3)
+    TK.BLOCK(30, 5, 4, 4, gold, 3)
+    ' the seal: gold with red wax in its middle, and its two ribbons
+    TK.BAR(29, 44, 2, 7, red[1])
+    TK.BAR(33, 44, 2, 7, red[2])
+    TK.OVAL(32, 38, 6.5, 6.5, gold[1])
+    TK.OVAL(32, 38, 5.5, 5.5, gold[3])
+    TK.OVAL(31, 37, 3.5, 3.5, gold[4])
+    TK.OVAL(32, 38, 2.6, 2.6, red[2])
+    TK.DOT(31, 37, red[4])
+    ' the threshold
+    TK.BAR(12, 60, 40, 4, ash[2])
+    TK.BAR(12, 60, 40, 1, ash[4])
+    TK.BAR(12, 63, 40, 1, ash[0])
+    TK.STAMP("Gate of the vaults", "................")
+ENDSUB
+
+' Steps cut into the rock, two tiles wide: four to a tile, lit from above.
+SUB Steps()
+    DIM y AS INTEGER
+    TK.START(2, 1)
+    Face(0)
+    FOR y = 0 TO 15
+        DIM part AS INTEGER = y MOD 4
+        TK.BAR(3, y, 26, 1, [ash[3], ash[2], stone[1], night[1]][part])
+        IF part = 0 THEN TK.BAR(3, y, 26, 1, ash[3])
+        TK.DOT(3, y, night[0])
+        TK.DOT(2, y, night[1])
+        TK.DOT(28, y, night[0])
+        TK.DOT(29, y, night[4])
+    NEXT y
+    TK.STAMP("Sea cliff, steps", "..")
+ENDSUB
+
+' A lamp on an iron arm, on the rock.
+SUB Lamp()
+    TK.START(1, 2)
+    Face(32)
+    TK.BAR(3, 9, 6, 1, night[0])
+    TK.BAR(3, 10, 1, 4, night[0])
+    TK.BAR(8, 10, 1, 2, night[0])
+    TK.BAR(5, 12, 7, 1, night[0])
+    TK.BAR(6, 11, 5, 1, night[1])
+    TK.BAR(6, 13, 5, 7, gold[3])
+    TK.BAR(7, 14, 3, 5, gold[4])
+    TK.BAR(8, 15, 1, 3, gold[5])
+    TK.BAR(5, 13, 1, 7, night[0])
+    TK.BAR(11, 13, 1, 7, night[0])
+    TK.BAR(5, 20, 7, 1, night[0])
+    TK.BAR(7, 21, 3, 1, night[1])
+    TK.STAMP("Cliff lamp", "..")
+ENDSUB
+
+EXPORT SUB CLIFF()
+    TK.START(4, 4)
+    Face(0)
+    TK.STAMP("Sea cliff", "................")
+    TK.START(4, 1)
+    Face(48)
+    Brow
+    TK.STAMP("Sea cliff, brow", "....")
+    TK.START(4, 1)
+    Face(0)
+    Foot
+    TK.STAMP("Sea cliff, foot", "....")
+    TK.START(1, 4)
+    Face(0)
+    LeftEnd(0)
+    TK.STAMP("Sea cliff, left end", "....")
+    TK.START(1, 1)
+    Face(48)
+    Brow
+    LeftEnd(48)
+    TK.STAMP("Sea cliff, brow, left end", ".")
+    TK.START(1, 1)
+    Face(0)
+    Foot
+    LeftEnd(0)
+    TK.STAMP("Sea cliff, foot, left end", ".")
+    Gate
+    Steps
+    Lamp
+ENDSUB

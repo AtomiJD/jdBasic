@@ -45,6 +45,7 @@ EXPORT SUB PREPARE(program_folder$, own_folder$, title$)
     BUNNY_PLAY.SETHOOK("door", HOOKDOOR@)
     BUNNY_PLAY.SETHOOK("save", HOOKSAVE@)
     BUNNY_PLAY.SETHOOK("chapter", HOOKCHAPTER@)
+    BUNNY_PLAY.SETHOOK("song", HOOKSONG@)
 ENDSUB
 
 ' Where a file of the sound lies. It does not wait for a pack that is on its
@@ -111,6 +112,11 @@ SUB AwaitChapter(map$)
         BUNNY_PLAY.FINISHFRAME()
     LOOP
     BUNNY_CORE.SETSCENE(before)
+ENDSUB
+
+' The song of the place is begun again at the next frame.
+EXPORT SUB HOOKSONG(words)
+    song_now$ = "?"
 ENDSUB
 
 EXPORT SUB HOOKDOOR(words)
@@ -316,6 +322,28 @@ FUNC WakeAt()
     THROW "a chapter has no place to wake"
 ENDFUNC
 
+DIM auto_mark$ = ""
+
+' Where the main quests of the chapters stand.
+FUNC StoryMark$()
+    DIM ch = NONE
+    DIM out$ = ""
+    FOR EACH ch IN MAP.VALUES(G{"chapters"})
+        DIM quest = BUNNY_RULES.S{"quests"}{REPLACE$(ch{"quest"}, "quest.", "")} ?? NONE
+        IF NOT ISNONE(quest) THEN out$ = out$ + quest{"state"} + STR$(quest{"at"}) + " "
+    NEXT ch
+    RETURN out$
+ENDFUNC
+
+' The game saves by itself when a main quest has moved on.
+SUB AutoSave()
+    DIM mark$ = StoryMark$()
+    IF mark$ = auto_mark$ THEN EXITSUB
+    auto_mark$ = mark$
+    BUNNY_MENU.AUTOSAVE()
+    BUNNY_PLAY.TOAST("icon_ui", "save", BUNNY_CORE.T$("news.autosaved"))
+ENDSUB
+
 ' Everyone wakes in a safe place; nothing is lost but a part of the day.
 SUB AfterDefeat()
     BUNNY_PLAY.LOST = FALSE
@@ -381,11 +409,16 @@ SUB REACT(use_it, book, chart)
         UseDoor(door)
     ENDIF
     Triggers
+    IF BUNNY_WORLD.SEA_NEWS$ <> "" THEN
+        BUNNY_PLAY.TOAST("icon_ui", "save", BUNNY_CORE.T$(BUNNY_WORLD.SEA_NEWS$))
+        BUNNY_WORLD.SEA_NEWS$ = ""
+    ENDIF
     BUNNY_PLAY.SHOWNEWS()
     AskTraits
     IF book THEN BUNNY_MENU.OPENBOOK("party")
     IF chart THEN BUNNY_MENU.OPENBOOK("map")
     IF BUNNY_PLAY.LOST THEN AfterDefeat
+    IF BUNNY_MENU.LEAVE = "" ANDALSO NOT BUNNY_CORE.QUIT_ASKED THEN AutoSave
 ENDSUB
 
 EXPORT SUB USETHIS(near)
@@ -430,6 +463,7 @@ EXPORT SUB BEGINNEW()
     HOOKDOOR([BUNNY_RULES.S{"map"}, "start"])
     DIM news = BUNNY_RULES.TAKENEWS()
     BUNNY_PLAY.SCENENOW(G{"start_scene"})
+    auto_mark$ = StoryMark$()
     running = TRUE
 ENDSUB
 
@@ -440,6 +474,7 @@ EXPORT SUB BEGINSAVED(saved)
     HOOKDOOR([BUNNY_RULES.S{"map"}, BUNNY_RULES.S{"at"}])
     BUNNY_WORLD.PUTPARTY(BUNNY_RULES.S{"x"}, BUNNY_RULES.S{"y"}, BUNNY_RULES.S{"face"})
     BUNNY_RULES.MARKSAVED()
+    auto_mark$ = StoryMark$()
     running = TRUE
 ENDSUB
 

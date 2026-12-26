@@ -633,7 +633,7 @@ EXPORT SUB DRAWFEET(name$, clip$, ms, x, y)
     DRAWCLIP(name$, clip$, ms, x - sh{"w"} / 2, y - sh{"h"} + 4)
 ENDSUB
 
-DIM more_icons = ["icon_wood", "icon_bay"]
+DIM more_icons = ["icon_wood", "icon_bay", "icon_vault"]
 
 ' A thing that is not among the first icons is looked for in the later sheets.
 EXPORT SUB ICON(sheet$, id$, x, y, times = 1)

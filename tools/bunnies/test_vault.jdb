@@ -1,0 +1,234 @@
+' Checks the rules of the vaults: the invoice with one wrong sum and its window
+' played by hand, and carts, switches and levers on the sample of the lamp hall.
+'   jdBasic tools/bunnies/test_vault.jdb <folder with own files> [picture]
+' Run from the repository root with JDBASIC_PATH naming lib and
+' wasm/programs/bunnies.
+OPTION "EXPLICIT"
+IMPORT BUNNY_CORE
+IMPORT BUNNY_RULES
+IMPORT BUNNY_WORLD
+IMPORT BUNNY_PLAY
+IMPORT BUNNY_GAME
+IMPORT BUNNY_MENU
+
+DIM own$ AS STRING = OS.ARGS()[1]
+DIM shot$ AS STRING = ""
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM k = 0
+IF LEN(OS.ARGS()) > 2 THEN shot$ = OS.ARGS()[2]
+
+SUB Check(what$, good)
+    IF good THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL "; what$
+    ENDIF
+ENDSUB
+
+' ---- the hand at the window ----
+
+' What the hand does frame by frame: "wrong" and "right" move to such a row of
+' the invoice on the table and stamp it, "back" shuts the window, "-" waits.
+DIM plan = []
+DIM seen = []
+DIM frame_n = 0
+
+FUNC RowsWrong(inv)
+    RETURN FILTER(LAMBDA USE(inv) r -> inv{"rows"}[r][1] * inv{"rows"}[r][2] <> inv{"rows"}[r][3], IOTA(LEN(inv{"rows"}), 0))
+ENDFUNC
+
+SUB HandScene()
+    frame_n = frame_n + 1
+    IF frame_n > 400 THEN THROW "the window stays open"
+    ' The picture of the frame before is still on the canvas here.
+    IF frame_n = 3 ANDALSO shot$ <> "" THEN BUNNY_CORE.SNAP(shot$)
+    BUNNY_GAME.TITLESCENE()
+    IF frame_n MOD 4 <> 0 ORELSE LEN(plan) = 0 THEN EXITSUB
+    DIM inv = BUNNY_PLAY.INVOICE_NOW
+    DIM todo$ = plan[0]
+    plan = DROP(1, plan)
+    IF todo$ = "back" ORELSE todo$ = "down" ORELSE todo$ = "ok" THEN BUNNY_CORE.PRESS(todo$)
+    IF todo$ = "wrong" ORELSE todo$ = "right" THEN
+        PUSH(seen, inv)
+        DIM row = inv{"wrong"}
+        IF todo$ = "wrong" THEN row = (row + 1) MOD LEN(inv{"rows"})
+        DIM keys = []
+        DIM n = 0
+        FOR n = 1 TO row
+            PUSH(keys, "down")
+        NEXT n
+        PUSH(keys, "ok")
+        FOR EACH todo$ IN plan
+            PUSH(keys, todo$)
+        NEXT todo$
+        plan = keys
+    ENDIF
+ENDSUB
+
+FUNC Played(steps) AS BOOLEAN
+    plan = steps
+    frame_n = 0
+    RETURN BUNNY_PLAY.PLAYGAME("seal")
+ENDFUNC
+
+BUNNY_CORE.FAST = TRUE
+RANDOMSEED(7)
+BUNNY_GAME.PREPARE("wasm/programs/bunnies/", own$, "test")
+BUNNY_MENU.SETTINGS{"language"} = "en"
+BUNNY_MENU.USESETTINGS()
+BUNNY_GAME.SHOWTITLE()
+
+' ---- the invoice ----
+
+DIM seal = BUNNY_RULES.D{"games"}{"seal"}
+DIM one_wrong = 0
+DIM told = 0
+DIM in_range = 0
+DIM above_zero = 0
+DIM firsts = []
+FOR k = 1 TO 200
+    DIM inv = BUNNY_RULES.INVOICE(seal)
+    DIM bad = RowsWrong(inv)
+    IF LEN(bad) = 1 THEN one_wrong = one_wrong + 1
+    IF LEN(bad) = 1 ANDALSO bad[0] = inv{"wrong"} THEN told = told + 1
+    IF LEN(inv{"rows"}) = seal{"lines"} ANDALSO ALL(SELECT(LAMBDA USE(seal) r -> r[1] >= seal{"amount"}[0] ANDALSO r[1] <= seal{"amount"}[1] ANDALSO r[2] >= seal{"price"}[0] ANDALSO r[2] <= seal{"price"}[1], inv{"rows"})) THEN in_range = in_range + 1
+    IF ALL(SELECT(LAMBDA r -> r[3] > 0, inv{"rows"})) THEN above_zero = above_zero + 1
+    PUSH(firsts, inv{"rows"}[0][0] + STR$(inv{"rows"}[0][3]))
+NEXT k
+Check("an invoice has exactly one wrong sum", one_wrong = 200)
+Check("the invoice names its wrong row", told = 200)
+Check("amounts and prices stay in the range of the data", in_range = 200)
+Check("no sum is zero or less", above_zero = 200)
+Check("the invoices differ", LEN(UNIQUE(firsts)) > 20)
+Check("every thing of an invoice has a name", ALL(SELECT(LAMBDA t$ -> LEFT$(BUNNY_CORE.T$(t$), 1) <> "[", seal{"goods"})))
+
+' ---- the window, by hand ----
+
+BUNNY_CORE.SETSCENE(HandScene@)
+Check("the stamp on the wrong row opens the seal", Played(["right"]))
+seen = []
+Check("after a stamp on a right row the next one still opens it", Played(["wrong", "right"]))
+Check("a stamp on a right row brings a new invoice", LEN(seen) = 2 ANDALSO JSON.STRINGIFY$(seen[0]) <> JSON.STRINGIFY$(seen[1]))
+Check("shutting the window leaves the seal shut", NOT Played(["back"]))
+Check("the window leaves the game running", BUNNY_MENU.LEAVE = "" ANDALSO NOT BUNNY_PLAY.LOST)
+
+' ---- carts and switches, on the sample of the lamp hall ----
+
+DIM ride_frames = 0
+
+SUB RideScene()
+    ride_frames = ride_frames + 1
+    IF ride_frames > 2000 THEN THROW "the cart never arrives"
+    IF ride_frames = 60 ANDALSO shot$ <> "" THEN BUNNY_CORE.SNAP(REPLACE$(shot$, ".png", "_ride.png"))
+    BUNNY_GAME.WORLDSCENE()
+ENDSUB
+
+FUNC Cart()
+    RETURN {"type": "cart", "name": "cart_hall", "actor": NONE, "props": {}}
+ENDFUNC
+
+BUNNY_PLAY.AUTO = TRUE
+BUNNY_GAME.BEGINNEW()
+BUNNY_WORLD.FROZEN = FALSE
+BUNNY_GAME.HOOKDOOR(["map_vault_sample", "start"])
+FOR k = 1 TO 5
+    BUNNY_GAME.GAMEFRAME()
+NEXT k
+Check("the party stands in the lamp hall", BUNNY_WORLD.MAPNAME$() = "map_vault_sample" ANDALSO NOT BUNNY_WORLD.STUCK(BUNNY_WORLD.PLAYER{"x"}, BUNNY_WORLD.PLAYER{"y"}))
+Check("the switch lies as the map says", BUNNY_WORLD.SWITCHSET$("switch_hall") = "turned")
+Check("with the switch turned the track leads south", BUNNY_WORLD.CARTWAY("cart_hall"){"to"} = "buffer_south")
+BUNNY_WORLD.PutParty(27 * 16 + 8, 14 * 16 + 12, "up")
+DIM near_lever = BUNNY_WORLD.NEARBY()
+Check("the lever is within reach from the track", NOT ISNONE(near_lever) ANDALSO (near_lever ?? {"type": ""}){"type"} = "lever")
+IF NOT ISNONE(near_lever) THEN BUNNY_PLAY.USENEAR(near_lever)
+Check("the lever throws the switch", BUNNY_WORLD.SWITCHSET$("switch_hall") = "straight")
+Check("with the switch straight the track leads east", BUNNY_WORLD.CARTWAY("cart_hall"){"to"} = "buffer_east")
+BUNNY_PLAY.USENEAR(Cart())
+Check("the cart stands at the east buffer", BUNNY_WORLD.CARTAT$("cart_hall") = "buffer_east")
+Check("the party stands beside it, on free ground", BUNNY_WORLD.NEARTO(["buffer_east", 40]) ANDALSO NOT BUNNY_WORLD.STUCK(BUNNY_WORLD.PLAYER{"x"}, BUNNY_WORLD.PLAYER{"y"}))
+Check("the find behind the buffer is close", BUNNY_WORLD.NEARTO(["find_buffer", 48]))
+Check("the cart can be used where it stands now", (BUNNY_WORLD.NEARBY() ?? {"type": ""}){"type"} = "cart")
+BUNNY_WORLD.FORGETMAP()
+BUNNY_GAME.HOOKDOOR(["map_vault_sample", "start"])
+Check("the cart is where it was left when the map is opened again", BUNNY_WORLD.CARTAT$("cart_hall") = "buffer_east" ANDALSO BUNNY_WORLD.SWITCHSET$("switch_hall") = "straight")
+BUNNY_PLAY.USENEAR(Cart())
+Check("from the east the cart runs back to the west buffer", BUNNY_WORLD.CARTAT$("cart_hall") = "buffer_west")
+BUNNY_WORLD.PULLLEVER("lever_hall")
+BUNNY_PLAY.AUTO = FALSE
+BUNNY_CORE.SETSCENE(RideScene@)
+BUNNY_PLAY.USENEAR(Cart())
+Check("ridden frame by frame the cart reaches the south buffer", BUNNY_WORLD.CARTAT$("cart_hall") = "buffer_south" ANDALSO ride_frames > 20)
+Check("after the ride the party is seen and the world moves again", NOT BUNNY_WORLD.PLAYER{"hidden"} ANDALSO NOT BUNNY_WORLD.FROZEN ANDALSO ISNONE(BUNNY_WORLD.LOOKAT))
+BUNNY_PLAY.USENEAR(Cart())
+Check("from the south the cart runs back to the west buffer", BUNNY_WORLD.CARTAT$("cart_hall") = "buffer_west")
+BUNNY_PLAY.AUTO = TRUE
+IF shot$ <> "" THEN
+    BUNNY_GAME.GAMEFRAME()
+    BUNNY_CORE.SNAP(REPLACE$(shot$, ".png", "_hall.png"))
+ENDIF
+
+' ---- the seal on the map ----
+
+' The name of the door the game finds for one who walks up into the place of a
+' door, or "". The party stands in front of it afterwards.
+FUNC DoorAt$(door$)
+    DIM o = BUNNY_WORLD.MAPOBJECT(door$)
+    DIM p = BUNNY_WORLD.PLAYER
+    BUNNY_WORLD.PUTPARTY(o{"x"} + o{"w"} / 2, o{"y"} + o{"h"} + 6, "up")
+    p{"moving"} = TRUE
+    DIM found = BUNNY_WORLD.DOORHERE()
+    p{"moving"} = FALSE
+    IF ISNONE(found) THEN RETURN ""
+    RETURN found{"name"}
+ENDFUNC
+
+FUNC NearType$()
+    RETURN (BUNNY_WORLD.NEARBY() ?? {"type": ""}){"type"}
+ENDFUNC
+
+SUB UseSeal(steps)
+    plan = steps
+    frame_n = 0
+    BUNNY_PLAY.USENEAR(BUNNY_WORLD.NEARBY())
+ENDSUB
+
+BUNNY_PLAY.AUTO = FALSE
+BUNNY_CORE.SETSCENE(HandScene@)
+Check("a shut seal is a wall", BUNNY_WORLD.STUCK(32 * 16, 8 * 16 + 8))
+Check("behind a shut seal there is no door", DoorAt$("door_seal") = "")
+Check("the seal is within reach in front of its door", NearType$() = "seal")
+UseSeal(["back"])
+Check("a seal whose window was shut stays shut", NOT BUNNY_RULES.HOLDS("flag.seal_hall") ANDALSO NearType$() = "seal")
+UseSeal(["right"])
+Check("the stamp on the wrong row opens the seal of the map", BUNNY_RULES.HOLDS("flag.seal_hall"))
+Check("an open seal is no wall", NOT BUNNY_WORLD.STUCK(32 * 16, 8 * 16 + 8))
+Check("an open seal is not offered again", NearType$() <> "seal")
+Check("behind the open seal the door is found", DoorAt$("door_seal") = "door_seal")
+BUNNY_PLAY.AUTO = TRUE
+BUNNY_CORE.SETSCENE(BUNNY_GAME.WORLDSCENE@)
+DIM seal_door = BUNNY_WORLD.MAPOBJECT("door_seal"){"props"}
+BUNNY_GAME.HOOKDOOR([seal_door{"map"}, seal_door{"to"}])
+FOR k = 1 TO 3
+    BUNNY_GAME.GAMEFRAME()
+NEXT k
+Check("the door behind the seal leads to a place", BUNNY_WORLD.NEARTO([seal_door{"to"}, 40]))
+
+' ---- a lamp that is out ----
+
+BUNNY_GAME.HOOKDOOR(["map_vault_sample", "start"])
+DIM lamp_post = BUNNY_WORLD.MAPOBJECT("lamp3")
+BUNNY_WORLD.PUTPARTY(lamp_post{"x"}, lamp_post{"y"} + 14, "up")
+Check("a lamp that is out is within reach", NearType$() = "lamp")
+Check("the map is in the dark", BUNNY_WORLD.INGLOOM())
+IF NearType$() = "lamp" THEN BUNNY_PLAY.USENEAR(BUNNY_WORLD.NEARBY())
+Check("the lamp is lit and counted", BUNNY_RULES.HOLDS("flag.lamp3") ANDALSO BUNNY_RULES.HOLDS("flag.lamps>=1"))
+Check("a lamp that is lit is not offered again", NearType$() <> "lamp")
+lamp_post = BUNNY_WORLD.MAPOBJECT("lamp1")
+BUNNY_WORLD.PUTPARTY(lamp_post{"x"}, lamp_post{"y"} + 14, "up")
+Check("a lamp that was lit from the start is not offered", NearType$() <> "lamp")
+DIM saved = BUNNY_RULES.EFFECT("flag vault_saved")
+Check("the dark ends with its condition", NOT BUNNY_WORLD.INGLOOM())
+
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"

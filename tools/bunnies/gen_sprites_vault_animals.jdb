@@ -1,0 +1,434 @@
+' Draws the animals of the Audit Vaults, 32 x 32, facing left, feet on row 27.
+'   jdBasic tools/bunnies/gen_sprites_vault_animals.jdb look <ids|all> [zoom] [per row] [picture]
+'   jdBasic tools/bunnies/gen_sprites_vault_animals.jdb make <ids|all> [folder]
+' Run from the root of the worktree. Clips idle, move and special, 6 pictures
+' each. The bat of the vaults is cavebat, since bat is the one of Whisper Wood.
+OPTION "EXPLICIT"
+IMPORT SPRITE_KIT
+IMPORT SPR
+
+CONST GROUND = 27
+CONST BODY = 0
+CONST CLOTHES = 1
+CONST FACE = 2
+CONST GEAR = 3
+' The sleeping bat hangs in a frame of pit props that stands on the ground.
+' Without it the bat hangs from the upper edge of its picture, for a map that
+' has a beam there.
+CONST PERCH = FALSE
+
+DIM all_ids AS ARRAY = ["cavebat", "glowworm", "pony", "mouse", "canary"]
+DIM speeds AS MAP = {"cavebat": [3, 10, 5], "glowworm": [4, 6, 6], "pony": [3, 8, 5], "mouse": [4, 10, 6], "canary": [3, 8, 6]}
+
+' A thin line, one pixel wide.
+FUNC Hair(x0, y0, x1, y1) AS ARRAY
+    DIM n AS INTEGER = MAX([CEIL(ABS(x1 - x0)), CEIL(ABS(y1 - y0)), 1])
+    DIM dots AS ARRAY = []
+    DIM k AS INTEGER
+    FOR k = 0 TO n
+        DIM x AS INTEGER = ROUND(x0 + (x1 - x0) * k / n)
+        DIM y AS INTEGER = ROUND(y0 + (y1 - y0) * k / n)
+        PUSH(dots, SPR.BX(x, y, x, y))
+    NEXT k
+    RETURN SPR.ANYOF(dots)
+ENDFUNC
+
+' What of a mask lies on the picture with room at its edges, above the ground.
+FUNC Kept(m) AS ARRAY
+    RETURN m * SPR.BX(1, 1, 30, GROUND)
+ENDFUNC
+
+' ---- the bat ----
+
+' One wing of the flying bat from its shoulder to its tip; way is -1 for the
+' one on the left of the picture.
+SUB BatWing(sx, sy, tx, ty, way, tone)
+    DIM mx AS DOUBLE = (sx + tx) / 2
+    DIM low AS DOUBLE = MAX([sy, ty]) + 4.6
+    SPR.ADD(BODY, Kept(SPR.SH([[sx, sy - 1], [tx, ty], [tx - way * 1.6, ty + 4.6], [mx + way * 1.4, low - 2.4], [mx - way * 1.6, low + 0.6], [sx + way * 0.6, sy + 4]])), "bark", tone, 1)
+    SPR.OVER(BODY, SPR.ANYOF([Hair(sx, sy, tx, ty), Hair(sx, sy, mx + way * 1.4, low - 2.4), Hair(sx, sy, tx - way * 1.6, ty + 4)]), "bark", tone + 2)
+ENDSUB
+
+' A bat of the galleries: it sleeps head down, wrapped in its wings.
+SUB CaveBat(clip$, f)
+    DIM j AS INTEGER
+    IF clip$ = "move" THEN
+        ' in the air, the wings up and down
+        DIM beat AS DOUBLE = [-1, -0.4, 0.5, 1, 0.5, -0.4][f]
+        DIM b AS DOUBLE = [1, 0, -1, -1, 0, 1][f]
+        BatWing(18.6, 13 + b, 28.4, 10 + beat * 6 + b, 1, 2)
+        BatWing(12.4, 13 + b, 2.6, 10 + beat * 6 + b, -1, 2)
+        SPR.ADD(BODY, SPR.OV(15.6, 16 + b, 3.8, 4.4), "bark", 3, 1)
+        SPR.OVER(BODY, SPR.OV(15.2, 17 + b, 2, 2.6), "bark", 4)
+        SPR.FLAT(BODY, SPR.BX(14, 20.6 + b, 14, 21.4 + b) + SPR.BX(17, 20.6 + b, 17, 21.4 + b) > 0, "pink", 3)
+        FOR j = -1 TO 1 STEP 2
+            SPR.ADD(BODY, SPR.SH([[14.4 + j * 1.2, 9.6 + b], [14.4 + j * 4.2, 4.4 + b], [14.4 + j * 4.4, 10.6 + b]]), "bark", 3, 0)
+            SPR.OVER(BODY, SPR.SH([[14.4 + j * 2.4, 9.4 + b], [14.4 + j * 3.8, 6.6 + b], [14.4 + j * 3.8, 10 + b]]), "pink", 3)
+        NEXT j
+        SPR.ADD(BODY, SPR.OV(14.4, 11.6 + b, 4.4, 3.8), "bark", 3, 1)
+        SPR.ART(FACE, 11, 10 + b, ["gk.gk", "kk.kk"])
+        SPR.DOT(FACE, 13, ROUND(13 + b), "pink", 3, 2, 1)
+        SPR.DOT(FACE, 13, ROUND(14 + b), "snow", 5)
+        EXITSUB
+    ENDIF
+    DIM swing AS DOUBLE = 0
+    DIM wake AS DOUBLE = 0
+    IF clip$ = "idle" THEN swing = [0, 0, 1, 1, 0, 0][f]
+    IF clip$ = "special" THEN wake = [0, 1, 2, 3, 2, 0][f]
+    DIM x AS DOUBLE = 16
+    DIM top AS DOUBLE = IIF(PERCH, 7, 2)
+    IF PERCH THEN
+        ' two posts, the beam across, a brace in each corner
+        SPR.ADD(BODY, SPR.BX(2, 6, 5, GROUND), "wood", 2, 1)
+        SPR.ADD(BODY, SPR.BX(26, 6, 29, GROUND), "wood", 2, 1)
+        SPR.ADD(BODY, SPR.BX(1, 3, 30, 6), "wood", 3, 1)
+        SPR.FLAT(BODY, SPR.ANYOF([Hair(6, 12, 10, 7), Hair(25, 12, 21, 7)]), "wood", 1)
+        SPR.FLAT(BODY, SPR.BX(9, 4, 9, 5) + SPR.BX(22, 4, 22, 5) > 0, "wood", 1)
+    ENDIF
+    ' feet on the beam
+    SPR.FLAT(CLOTHES, SPR.BX(x - 2, top - 1, x - 2, top + 0.4) + SPR.BX(x + 1, top - 1, x + 1, top + 0.4) > 0, "pink", 3)
+    IF wake >= 2 THEN
+        ' it stretches one wing and yawns
+        SPR.ADD(CLOTHES, Kept(SPR.SH([[x - 2, top + 3], [x - 8.4, top + 4 + wake], [x - 9, top + 9 + wake], [x - 6.4, top + 8.4], [x - 5.6, top + 11.4], [x - 3, top + 9]])), "bark", 2, 1)
+        SPR.OVER(CLOTHES, SPR.ANYOF([Hair(x - 2, top + 3, x - 8.4, top + 4 + wake), Hair(x - 2, top + 3, x - 6.4, top + 8.4)]), "bark", 4)
+    ENDIF
+    ' the wings as a coat
+    SPR.ADD(CLOTHES, SPR.RO([[x - 1.6, top], [x + 0.6, top], [x + 4.2 + swing * 0.4, top + 5], [x + 3.4, top + 10.6], [x - 0.5, top + 12], [x - 4.4, top + 10.6], [x - 5.2 + swing * 0.4, top + 5]]), "bark", 2, 2)
+    SPR.OVER(CLOTHES, Hair(x - 0.5, top + 1, x - 0.5 + swing * 0.3, top + 11), "bark", 0)
+    SPR.OVER(CLOTHES, Hair(x - 3.4, top + 3, x - 3.6, top + 8), "bark", 3)
+    ' the head below, ears down
+    DIM hy AS DOUBLE = top + 13.2
+    DIM hx AS DOUBLE = x - 0.5 + swing * 0.4
+    FOR j = -1 TO 1 STEP 2
+        SPR.ADD(CLOTHES, SPR.SH([[hx + j * 1.2, hy + 2], [hx + j * 4, hy + 6], [hx + j * 4.2, hy + 0.6]]), "bark", 3, 0)
+        SPR.OVER(CLOTHES, SPR.SH([[hx + j * 2.4, hy + 2.4], [hx + j * 3.6, hy + 4.6], [hx + j * 3.6, hy + 1.6]]), "pink", 3)
+    NEXT j
+    SPR.ADD(CLOTHES, SPR.OV(hx, hy, 4.2, 3.6), "bark", 3, 1)
+    IF wake = 0 THEN
+        SPR.ART(FACE, hx - 2.5, hy, ["kk.kk"])
+    ELSEIF wake = 1 THEN
+        SPR.ART(FACE, hx - 2.5, hy - 1, ["...kk", "kk.gk"])
+    ELSE
+        SPR.ART(FACE, hx - 2.5, hy - 1, ["kk.kk", "kg.gk"])
+    ENDIF
+    SPR.DOT(FACE, ROUND(hx - 0.5), ROUND(hy - 2), "pink", 3, 2, 1)
+    IF wake = 3 THEN SPR.ART(FACE, hx - 1.5, hy - 4, ["NNN", "wNw"])
+    SPR.FLAT(FACE, SPR.BX(hx - 3.6, hy + 1, hx - 3, hy + 1) + SPR.BX(hx + 2.6, hy + 1, hx + 3.4, hy + 1) > 0, "pink", 2)
+    ' what it dreams
+    IF clip$ = "idle" ANDALSO f >= 2 ANDALSO f <= 4 THEN SPR.ART(GEAR, 21 + (f - 2), 15 - (f - 2) * 2, IIF(f = 3, ["www", ".w.", "www"], ["ww", "ww"]), "ash", TRUE)
+ENDSUB
+
+' ---- the glow worm ----
+
+' A glow worm: it carries its lamp behind it and does not know how bright it is.
+SUB GlowWorm(clip$, f)
+    DIM k AS INTEGER
+    DIM glow AS DOUBLE = 1
+    DIM hump AS DOUBLE = 0
+    DIM nod AS DOUBLE = 0
+    DIM shut AS BOOLEAN = FALSE
+    IF clip$ = "idle" THEN
+        glow = [1, 2, 3, 2, 1, 0.5][f]
+        nod = [0, 0, 1, 1, 0, 0][f]
+        shut = f = 4
+    ENDIF
+    IF clip$ = "move" THEN
+        hump = [0, 1.4, 3, 3.6, 2, 0.6][f]
+        glow = 1.6
+    ENDIF
+    IF clip$ = "special" THEN
+        glow = [1, 2, 3, 3.6, 3, 2][f]
+        shut = f >= 2 ANDALSO f <= 4
+        nod = [0, 0, -1, -1, -1, 0][f]
+    ENDIF
+    DIM pull AS DOUBLE = hump * 0.9
+    ' the light, then the lamp
+    DIM lx AS DOUBLE = 25 - pull
+    DIM ly AS DOUBLE = 22.4
+    SPR.FLAT(BODY, Kept(SPR.OV(lx - 1, ly, 3.4 + glow * 0.9, 3.4 + glow * 0.9)) * SPRITE_KIT.DITHER(0), "gold", 3)
+    IF glow >= 3 THEN SPR.FLAT(BODY, Kept(SPR.OV(lx - 1, ly, 2 + glow, 2 + glow)) * SPRITE_KIT.DITHER(1), "gold", 4)
+    SPR.ADD(BODY, Kept(SPR.OV(lx, ly + 0.6, 3.6, 3.6)), "gold", 3, 1, 1)
+    SPR.OVER(BODY, SPR.OV(lx - 0.6, ly, 1.9, 1.9), "gold", IIF(glow >= 2, 5, 4))
+    ' the legs, two to each ring
+    FOR k = 0 TO 2
+        DIM leg_x AS DOUBLE = 11.6 + k * 4.2 - pull * (k / 3)
+        SPR.FLAT(BODY, SPR.BX(leg_x, GROUND - 1, leg_x, GROUND) + SPR.BX(leg_x + 2, GROUND - 1, leg_x + 2, GROUND) > 0, "kelp", 1)
+    NEXT k
+    ' the rings of its body, from the lamp to the head
+    FOR k = 2 TO 0 STEP -1
+        DIM rx AS DOUBLE = 12.6 + k * 4.2 - pull * (k / 3)
+        DIM ry AS DOUBLE = 22.6 - IIF(k = 1, hump, hump * 0.4)
+        SPR.ADD(BODY, Kept(SPR.OV(rx, ry, 3.5, 3.7)), "kelp", IIF(k MOD 2 = 0, 4, 3), 1)
+        SPR.OVER(BODY, SPR.OV(rx - 0.6, ry - 1.6, 1.6, 0.8), "kelp", 5)
+    NEXT k
+    ' the head, two feelers
+    DIM hx AS DOUBLE = 8
+    DIM hy AS DOUBLE = 20.6 + nod
+    SPR.FLAT(BODY, SPR.ANYOF([Hair(hx - 1, hy - 3, hx - 3.4, hy - 6.6), Hair(hx + 1.6, hy - 3, hx + 1, hy - 7)]), "kelp", 1)
+    SPR.FLAT(BODY, SPR.BX(hx - 4, hy - 7.6, hx - 3, hy - 6.6) + SPR.BX(hx + 0.6, hy - 8, hx + 1.4, hy - 7) > 0, "gold", 3)
+    SPR.ADD(BODY, SPR.OV(hx, hy, 4.2, 3.9), "kelp", 4, 2)
+    IF shut THEN
+        SPR.ART(FACE, hx - 3, hy - 1, ["k.k.k.k", ".k...k."])
+    ELSE
+        SPR.ART(FACE, hx - 3, hy - 2, ["wk..wk", "kk..kk"])
+    ENDIF
+    SPR.ART(FACE, hx - 2, hy + 1.6, ["N.N", ".N."])
+    SPR.FLAT(FACE, SPR.BX(hx - 4, hy + 0.6, hx - 3.4, hy + 0.6) + SPR.BX(hx + 2.6, hy + 0.6, hx + 3.2, hy + 0.6) > 0, "pink", 3)
+    IF clip$ = "special" ANDALSO f >= 2 ANDALSO f <= 4 THEN SPR.ART(GEAR, 14 + (f MOD 2), 8, ["y.....y", "...y...", "y.....y"])
+ENDSUB
+
+' ---- the pony ----
+
+' The pony of the mine: short legs, a mane over its eyes, a collar for the
+' cart and nothing to pull.
+SUB Pony(clip$, f)
+    DIM b AS DOUBLE = 0
+    DIM step_by AS DOUBLE = 0
+    DIM down AS DOUBLE = 0
+    DIM sway AS DOUBLE = [0, 1, 2, 1, 0, -1][f]
+    DIM ear AS DOUBLE = 0
+    DIM k AS INTEGER
+    IF clip$ = "idle" THEN
+        b = [0, 0, 0.6, 1, 0.6, 0][f]
+        ear = [0, 0, 0, 1, 0, 0][f]
+    ENDIF
+    IF clip$ = "move" THEN
+        step_by = [2.6, 1, -1.4, -2.6, -1, 1.4][f]
+        b = [0, 1, 0, 0, 1, 0][f]
+    ENDIF
+    IF clip$ = "special" THEN down = [0, 0.6, 1, 0.7, 1, 0.2][f]
+    DIM y AS DOUBLE = 17 + b * 0.5
+    ' the tail
+    SPR.ADD(BODY, Kept(SPR.LI([[25.6, y - 2, 1.9], [28, y + 2.6, 1.9], [27.6 + sway * 0.5, y + 7.6, 1.4]])), "sand", 3, 1)
+    ' the legs of the far side, then those of the near one
+    FOR k = 0 TO 3
+        DIM near AS BOOLEAN = k MOD 2 = 0
+        DIM lx AS DOUBLE = [12, 14.6, 22, 24.6][k]
+        DIM fx AS DOUBLE = lx + step_by * IIF(near, 1, -1)
+        SPR.ADD(BODY, Kept(SPR.LI([[lx, y + 3, 1.7], [fx, GROUND - 2, 1.5]])), "dirt", IIF(near, 2, 1), 0)
+        SPR.FLAT(BODY, SPR.BX(fx - 1.5, GROUND - 1, fx + 1.5, GROUND), "night", IIF(near, 2, 1))
+    NEXT k
+    SPR.ADD(BODY, SPR.OV(18.4, y, 8.2, 5.2), "dirt", 2, 2)
+    SPR.OVER(BODY, SPR.OV(18, y + 3.6, 6, 1.6), "dirt", 3)
+    ' a strap over the back, and the collar
+    SPR.OVER(BODY, SPR.BX(19, 0, 20, 31), "wood", 1)
+    ' neck and head; the nose comes down to what lies on the ground
+    DIM nx AS DOUBLE = 9.4 - down * 1.4
+    DIM ny AS DOUBLE = 10.6 + b * 0.5 + down * 6.4
+    DIM tx AS DOUBLE = 4.8 + down * 0.6
+    DIM ty AS DOUBLE = 14 + b * 0.5 + down * 8.6
+    SPR.ADD(BODY, SPR.LI([[13.4, y - 1, 3.8], [nx + 1, ny + 1, 3.1]]), "dirt", 2, 1)
+    SPR.ADD(CLOTHES, SPR.LI([[11.4, y - 4.4 + down * 2, 1.2], [14.6, y + 2.6, 1.3]]), "red", 2, 0)
+    SPR.DOT(GEAR, 13, ROUND(y + 3), "gold", 3, 2, 2)
+    SPR.DOT(GEAR, 13, ROUND(y + 3), "gold", 5)
+    ' the ear
+    SPR.ADD(BODY, SPR.SH([[nx + 0.4, ny - 2.4], [nx + 1.6 + ear, ny - 6.4], [nx + 3.4, ny - 2]]), "dirt", 2, 0)
+    SPR.ADD(BODY, Kept(SPR.LI([[nx, ny, 3.5], [tx, ty, 2.5]])), "dirt", 2, 1)
+    SPR.OVER(BODY, Kept(SPR.OV(tx - 0.4, ty + 0.4, 2.6, 2.4)), "dirt", 4)
+    SPR.DOT(FACE, ROUND(tx - 1.6), ROUND(ty), "dirt", 0)
+    ' the mane, down the neck and over the eyes
+    SPR.ADD(CLOTHES, SPR.RO([[nx - 0.4, ny - 4], [nx + 4, ny - 3.4], [15.4, y - 4.6], [13.6, y - 2.6], [nx + 2.6, ny + 1.4]]), "sand", 4, 1)
+    SPR.ADD(CLOTHES, SPR.RO([[nx - 2.6, ny - 3.4], [nx + 1.6, ny - 4.4], [nx + 1.4, ny - 0.6], [nx - 1.4, ny + 1.6 - down], [nx - 3.4, ny - 0.4]]), "sand", 4, 1)
+    IF clip$ = "idle" ANDALSO f = 4 THEN
+        SPR.DOT(FACE, ROUND(nx - 2), ROUND(ny + 2), "dirt", 0, 2, 1)
+    ELSE
+        SPR.ART(FACE, nx - 2.5, ny + 1, ["wk", "kk"])
+    ENDIF
+    ' its pay
+    IF clip$ = "special" THEN
+        DIM bites AS INTEGER = [0, 0, 1, 2, 3, 4][f]
+        IF bites < 4 THEN
+            SPR.FLAT(GEAR, SPR.BX(1 + bites, GROUND - 1, 5, GROUND), "pumpkin", 3)
+            SPR.FLAT(GEAR, SPR.BX(1 + bites, GROUND - 1, 4, GROUND - 1), "pumpkin", 4)
+            SPR.FLAT(GEAR, SPR.BX(6, GROUND - 2, 7, GROUND), "kelp", 4)
+        ENDIF
+        IF f = 3 ORELSE f = 5 THEN SPR.ART(GEAR, 1, ROUND(ty) - 3, ["G.", ".G"])
+    ENDIF
+ENDSUB
+
+' ---- the mouse ----
+
+' A scrap of a form, held at its upper right corner; eaten is how many bites
+' are gone from its other side.
+SUB Scrap(x, y, eaten)
+    SPR.ADD(GEAR, Kept(SPR.BX(x - 4 + eaten, y, x, y + 4.4)), "snow", 5, 0)
+    SPR.OVER(GEAR, SPR.BX(x - 3, y + 1.4, x - 1, y + 1.4) + SPR.BX(x - 2, y + 3, x - 1, y + 3) > 0, "blue", 3)
+    IF eaten > 0 THEN SPR.FLAT(GEAR, SPR.BX(x - 4 + eaten, y + 1, x - 4 + eaten, y + 1) + SPR.BX(x - 4 + eaten, y + 3, x - 4 + eaten, y + 3) > 0, "snow", 1)
+ENDSUB
+
+' The mouse of the archive. It has read more forms than the clerk, from the edge inward.
+SUB Mouse(clip$, f)
+    DIM sway AS DOUBLE = [0, 1, 2, 1, 0, -1][f]
+    DIM k AS INTEGER
+    IF clip$ = "move" THEN
+        ' on all fours, a form in its teeth
+        DIM step_by AS DOUBLE = [2.4, 0.8, -1.4, -2.4, -0.8, 1.4][f]
+        DIM b AS DOUBLE = [0, 1, 0, 0, 1, 0][f]
+        SPR.ADD(BODY, Kept(SPR.LI([[23, 22 + b, 1.3], [27.6, 21, 1.2], [29, 16 + sway * 0.4, 0.9]])), "pink", 4, 1)
+        FOR k = 0 TO 3
+            DIM lx AS DOUBLE = [12.6, 14.6, 21, 23][k]
+            SPR.ADD(BODY, Kept(SPR.LI([[lx, 23 + b, 1.3], [lx + step_by * IIF(k MOD 2 = 0, 1, -1), GROUND - 0.6, 1.2]])), "pink", IIF(k MOD 2 = 0, 4, 3), 0)
+        NEXT k
+        SPR.ADD(BODY, SPR.OV(18, 21 + b, 6.6, 4), "ash", 3, 2)
+        SPR.ADD(BODY, SPR.OV(14.4, 15.4 + b, 3.2, 3.2), "ash", 3, 1)
+        SPR.OVER(BODY, SPR.OV(14.6, 15.6 + b, 1.7, 1.8), "pink", 3)
+        SPR.ADD(BODY, SPR.ANYOF([SPR.OV(11, 19.4 + b, 4.4, 3.8), SPR.LI([[9, 20 + b, 2.6], [5.4, 21.4 + b, 1.5]])]), "ash", 3, 1)
+        SPR.DOT(FACE, 4, ROUND(21 + b), "pink", 3)
+        SPR.ART(FACE, 8, 18 + b, ["wk", "kk"])
+        Scrap(6, 22 + b, 0)
+        EXITSUB
+    ENDIF
+    DIM nose AS DOUBLE = 0
+    DIM ear AS DOUBLE = 0
+    DIM eaten AS INTEGER = 0
+    DIM lift AS DOUBLE = 0
+    IF clip$ = "idle" THEN
+        nose = [0, 1, 0, 1, 0, 0][f]
+        ear = [0, 0, 0, 0, 1, 0][f]
+    ENDIF
+    IF clip$ = "special" THEN
+        eaten = [0, 1, 1, 2, 2, 2][f]
+        lift = [0, 2, 0, 2, 0, 0][f]
+        nose = [0, 1, 0, 1, 0, 0][f]
+    ENDIF
+    ' it sits up: tail, haunches, feet
+    SPR.ADD(BODY, Kept(SPR.LI([[22, 25, 1.3], [27, 25.4, 1.2], [28.6, 19.6 + sway * 0.5, 0.9]])), "pink", 4, 1)
+    SPR.ADD(BODY, Kept(SPR.RO([[13, 16.6], [18.6, 15.6], [23, 20], [23.6, GROUND + 0.4], [12, GROUND + 0.4], [11.6, 21]])), "ash", 3, 2)
+    SPR.OVER(BODY, SPR.OV(14, 22.6, 2.6, 3.6), "ash", 5)
+    SPR.ADD(BODY, Kept(SPR.OV(13, GROUND - 0.6, 2.9, 1.5)), "pink", 4, 0)
+    SPR.ADD(BODY, Kept(SPR.OV(20.4, GROUND - 1, 3.6, 2)), "ash", 3, 1)
+    ' the ears, the far one first
+    SPR.ADD(BODY, SPR.OV(11.4, 9.6 - ear, 2.8, 2.8), "ash", 2, 0)
+    SPR.ADD(BODY, SPR.ANYOF([SPR.OV(12.6, 14, 4.8, 4.2), SPR.LI([[10, 15, 2.8], [6, 16.4 - nose * 0.5, 1.6]])]), "ash", 3, 1)
+    SPR.ADD(BODY, SPR.OV(15.6, 10 - ear, 3.4, 3.4), "ash", 3, 1)
+    SPR.OVER(BODY, SPR.OV(15.8, 10.2 - ear, 1.9, 2), "pink", 3)
+    SPR.DOT(FACE, 4, ROUND(16 - nose * 0.5), "pink", 3, 2, 1)
+    IF clip$ = "idle" ANDALSO f = 5 THEN
+        SPR.DOT(FACE, 9, 14, "night", 0, 2, 1)
+    ELSEIF clip$ = "special" ANDALSO f = 5 THEN
+        SPR.ART(FACE, 9, 12, ["ww", "wk", "ww"])
+    ELSE
+        SPR.ART(FACE, 9, 13, ["wk", "kk"])
+    ENDIF
+    SPR.FLAT(FACE, SPR.ANYOF([Hair(7, 17, 9.6, 18.6), Hair(6.4, 17.6, 8, 20)]), "ash", 5)
+    SPR.FLAT(FACE, SPR.BX(11, 16, 12, 16), "pink", 3)
+    ' the form in its paws
+    Scrap(10, 18.6 - lift, eaten)
+    SPR.ADD(GEAR, SPR.OV(10.6, 20.6 - lift, 1.5, 1.3), "pink", 4, 0)
+    IF clip$ = "special" ANDALSO (f = 1 ORELSE f = 3) THEN SPR.ART(GEAR, 3, 20, ["w..", "..w", ".w."])
+ENDSUB
+
+' ---- the canary ----
+
+' A note with its upper left corner at x, y.
+SUB Notes(x, y, ramp$)
+    SPR.ART(GEAR, x, y, [".55", ".5.", ".5.", "55.", "55."], ramp$, TRUE)
+ENDSUB
+
+' The canary of the mine, in a helmet of its own. It sings when a lamp goes on.
+SUB Canary(clip$, f)
+    DIM b AS DOUBLE = 0
+    DIM up AS DOUBLE = 0
+    DIM tilt AS DOUBLE = 0
+    DIM song AS DOUBLE = 0
+    DIM k AS INTEGER
+    IF clip$ = "idle" THEN
+        b = [0, 0, 1, 1, 0, 0][f]
+        tilt = [0, 0, 0, 1, 1, 0][f]
+    ENDIF
+    IF clip$ = "move" THEN up = [0, 2, 3.4, 2, 0, 0][f]
+    IF clip$ = "special" THEN
+        song = [0.4, 1, 0.6, 1, 0.6, 1][f]
+        b = [0, -1, 0, -1, 0, -1][f]
+    ENDIF
+    DIM y AS DOUBLE = 20.4 + b * 0.5 - up
+    DIM hx AS DOUBLE = 11.6 - tilt
+    DIM hy AS DOUBLE = y - 5.8 + tilt * 0.6
+    ' legs and toes
+    FOR k = 0 TO 1
+        DIM lx AS DOUBLE = 14.6 + k * 3.4
+        DIM fy AS DOUBLE = GROUND - up * IIF(up > 0, 0.7, 0)
+        SPR.FLAT(BODY, Hair(lx, y + 3.6, lx - IIF(up > 1, 1.6, 0), fy - 1), "pumpkin", 3 - k)
+        SPR.FLAT(BODY, SPR.BX(lx - 2 - IIF(up > 1, 1.6, 0), fy, lx + 1 - IIF(up > 1, 1.6, 0), fy), "pumpkin", 3 - k)
+    NEXT k
+    ' tail, body, wing
+    SPR.ADD(BODY, Kept(SPR.SH([[20, y - 1.6], [28.4, y - 3.6 - song], [29, y - 0.6 - song], [21, y + 2.6]])), "gold", 2, 0)
+    SPR.ADD(BODY, SPR.ANYOF([SPR.OV(16.6, y, 5.6 + song * 0.6, 4.8), SPR.LI([[13.6, y - 1, 3.6], [hx + 0.6, hy + 1, 3]])]), "gold", 3, 2)
+    SPR.OVER(BODY, SPR.OV(13.4, y + 1.4, 3.4, 2.8), "gold", 4)
+    IF up > 1 THEN
+        SPR.ADD(CLOTHES, SPR.RO([[14.6, y - 1.6], [18, y - 7 - up * 0.6], [23.6, y - 6.4 - up * 0.4], [23, y - 0.6], [18, y + 1.6]]), "mustard", 3, 1)
+    ELSE
+        SPR.ADD(CLOTHES, SPR.RO([[14.6, y - 1.6], [20.6, y - 2.6], [25, y + 0.6], [19.6, y + 2.6], [15, y + 1.6]]), "mustard", 3, 1)
+    ENDIF
+    ' head, bill, eye
+    SPR.ADD(BODY, SPR.OV(hx, hy, 4.3, 4.1), "gold", 3, 1)
+    IF song > 0 THEN
+        SPR.ADD(FACE, SPR.SH([[hx - 3.2, hy - 0.4], [hx - 7.4, hy - 2 - song], [hx - 3, hy + 1.2]]), "pumpkin", 4, 0)
+        SPR.ADD(FACE, SPR.SH([[hx - 3.2, hy + 1.4], [hx - 6.6, hy + 2.6 + song * 1.4], [hx - 2.4, hy + 2.8]]), "pumpkin", 3, 0)
+    ELSE
+        SPR.ADD(FACE, SPR.SH([[hx - 3.2, hy - 0.6], [hx - 7.4, hy + 1], [hx - 3, hy + 2.4]]), "pumpkin", 4, 0)
+    ENDIF
+    IF (clip$ = "idle" ANDALSO f = 2) ORELSE song >= 1 THEN
+        SPR.DOT(FACE, ROUND(hx - 1.5), ROUND(hy), "night", 0, 2, 1)
+    ELSE
+        SPR.ART(FACE, hx - 1.5, hy - 1, ["wk", "kk"])
+    ENDIF
+    SPR.DOT(FACE, ROUND(hx + 0.6), ROUND(hy + 2), "pumpkin", 4, 2, 1)
+    ' the helmet and its lamp, lit while it sings
+    DIM lit AS BOOLEAN = clip$ = "special"
+    IF lit THEN SPR.FLAT(GEAR, Kept(SPR.OV(hx - 1.6, hy - 5.4, 3.6 + song, 3.6 + song)) * SPRITE_KIT.DITHER(0), "gold", 3)
+
+    SPR.ADD(GEAR, SPR.OV(hx + 0.6, hy - 3.6, 4.2, 3.4) * SPR.BX(0, 0, 31, hy - 3.4), "wood", 3, 1, 1)
+    SPR.FLAT(GEAR, SPR.BX(hx - 4.4, hy - 3, hx + 5.4, hy - 3), "wood", 1)
+    SPR.ADD(GEAR, SPR.OV(hx - 1.6, hy - 5.4, 1.7, 1.7), IIF(lit, "gold", "stone"), IIF(lit, 4, 3), 0)
+    IF lit THEN SPR.DOT(GEAR, ROUND(hx - 2), ROUND(hy - 6), "gold", 5)
+    IF clip$ = "special" THEN
+        IF f >= 1 THEN Notes(2, 9 - f, "snow")
+        IF f >= 3 THEN Notes(24, 12 - f, "gold")
+    ENDIF
+ENDSUB
+
+SUB Draw(id$, clip$, f)
+    SWITCH id$
+        CASE "cavebat"
+            CaveBat(clip$, f)
+        CASE "glowworm"
+            GlowWorm(clip$, f)
+        CASE "pony"
+            Pony(clip$, f)
+        CASE "mouse"
+            Mouse(clip$, f)
+        CASE "canary"
+            Canary(clip$, f)
+    ENDSWITCH
+ENDSUB
+
+FUNC Frames(id$) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM f AS INTEGER
+    DIM clip$ AS STRING
+    FOR EACH clip$ IN ["idle", "move", "special"]
+        FOR f = 0 TO 5
+            Draw(id$, clip$, f)
+            PUSH(out, SPR.TAKEN())
+        NEXT f
+    NEXT clip$
+    RETURN out
+ENDFUNC
+
+SPR.OPEN(32, 32)
+SPR.FRESH()
+DIM id$ AS STRING
+DIM shown AS ARRAY = []
+DIM one AS ARRAY
+FOR EACH id$ IN IIF(SPR.WORD$(2, "all") = "all", all_ids, SPLIT(SPR.WORD$(2, "all"), ","))
+    IF SPR.WORD$(1, "") = "make" THEN
+        SPR.FRESH()
+        SPR.SAVE(SPR.WORD$(3, "wasm/programs/bunnies") + "/animal_" + id$ + ".png", 32, ["body", "clothes", "face", "tool"], Frames(id$), [SPR.CLIP("idle", 6, speeds{id$}[0], TRUE), SPR.CLIP("move", 6, speeds{id$}[1], TRUE), SPR.CLIP("special", 6, speeds{id$}[2], TRUE)])
+    ELSE
+        FOR EACH one IN Frames(id$)
+            PUSH(shown, one)
+        NEXT one
+    ENDIF
+NEXT id$
+IF SPR.WORD$(1, "") <> "make" THEN SPR.LOOK(SPR.WORD$(5, "tmp/bunnies/look_vaultani.png"), shown, 32, 32, VAL(SPR.WORD$(3, "4")), VAL(SPR.WORD$(4, "6")), "stone", 2)

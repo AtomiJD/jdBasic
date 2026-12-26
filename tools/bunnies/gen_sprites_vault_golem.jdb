@@ -1,0 +1,759 @@
+' Draws the Paper Golem, the forms nobody filed, in parts that the game moves
+' on their own: arm_l arm_r body_b body_t chest shoulder_l shoulder_r head. chest comes with the
+' second part of the battle and shows the invoice. Two things go with it:
+' sheets, the leaves a blow tore off, and formheap, the heap over a heroine.
+'   jdBasic tools/bunnies/gen_sprites_vault_golem.jdb look <part> <clips or all> [zoom] [per row] [picture]
+'   jdBasic tools/bunnies/gen_sprites_vault_golem.jdb make <part or all> [folder]
+' Run from the root of the worktree. The arms begin behind the pile of the
+' chest, the pile goes on behind the head and the legs go on behind the pile,
+' so parts that are out of step leave no gap.
+OPTION "EXPLICIT"
+IMPORT SPRITE_KIT
+IMPORT SPR
+
+CONST BODY = 0
+CONST CLOTHES = 1
+CONST FACE = 2
+CONST GEAR = 3
+CONST CENTRE = 31.5
+CONST GROUND = 59
+
+DIM part_ids AS ARRAY = ["arm_l", "arm_r", "body_b", "body_t", "chest", "shoulder_l", "shoulder_r", "head"]
+DIM thing_ids AS ARRAY = ["sheets", "formheap"]
+DIM shared_clips AS ARRAY = ["idle", "attack", "special", "hurt", "down"]
+DIM counts AS MAP = {"idle": 4, "attack": 5, "special": 6, "hurt": 2, "down": 4, "letter": 4, "on": 5, "open": 5}
+DIM speeds AS MAP = {"idle": 4, "attack": 9, "special": 9, "hurt": 8, "down": 6, "letter": 4, "on": 8, "open": 8}
+' How many steps each picture stays, the same for all parts.
+DIM holds AS MAP = {"idle": [4, 2, 4, 1], "attack": [1, 1, 1, 1, 1], "special": [1, 1, 1, 1, 1, 1], "hurt": [1, 2], "down": [1, 1, 1, 2], "letter": [4, 2, 4, 1], "on": [1, 1, 1, 1, 1], "open": [1, 1, 1, 1, 2]}
+
+' How far the pile of the chest sinks in each picture, and how far it leans to
+' the right; arms and head follow it.
+DIM sinks AS MAP = {"idle": [0, 1, 1, 0], "attack": [2, -2, 2, 3, 0], "special": [2, 4, -2, 2, 1, 0], "hurt": [2, 1], "down": [3, 9, 9, 9], "letter": [0, 1, 1, 0]}
+DIM leans AS MAP = {"idle": [0, 0, 0, 0], "attack": [-1, -2, 2, 2, 0], "special": [0, -1, -1, 2, 1, 0], "hurt": [-2, -1], "down": [0, 1, 0, 0], "letter": [0, 0, 0, 0]}
+
+' The pixels a part may use: one is left free at every side.
+DIM room AS ARRAY = []
+DIM floor_room AS ARRAY = []
+' TRUE while the left arm is drawn as the right one in a mirror.
+DIM flipped AS BOOLEAN = FALSE
+' The kinds of paper that lie in a pile.
+DIM papers AS ARRAY = [["snow", 4], ["plaster", 4], ["snow", 4], ["ash", 4], ["snow", 4], ["cream", 4]]
+
+' ---- paper ----
+
+' u goes across a thing and v up from its foot at x, y; it leans by a.
+FUNC Spot(x, y, a, u, v) AS ARRAY
+    RETURN [x + COS(a) * u + SIN(a) * v, y + SIN(a) * u - COS(a) * v]
+ENDFUNC
+
+FUNC Quad(x, y, a, u0, v0, u1, v1) AS ARRAY
+    RETURN SPR.SH([Spot(x, y, a, u0, v0), Spot(x, y, a, u1, v0), Spot(x, y, a, u1, v1), Spot(x, y, a, u0, v1)])
+ENDFUNC
+
+' A sheet with its middle at x, y, turned by deg degrees; ruled is the number
+' of lines written on it.
+SUB Leaf(layer, x, y, w, h, deg, ramp$ = "snow", tone = 5, ruled = 2)
+    DIM a AS DOUBLE = deg * 0.0174533
+    DIM k AS INTEGER
+    DIM m AS ARRAY = Quad(x, y, a, -w / 2, -h / 2, w / 2, h / 2) * room
+    IF SUM(m) < 4 THEN EXITSUB
+    SPR.ADD(layer, m, ramp$, tone, 1, 1)
+    FOR k = 1 TO ruled
+        DIM v AS DOUBLE = h * (k / (ruled + 1) - 0.5)
+        DIM from_at AS ARRAY = Spot(x, y, a, -w * 0.3, v)
+        DIM to_at AS ARRAY = Spot(x, y, a, w * IIF(k = ruled, 0.05, 0.3), v)
+        SPR.OVER(layer, SPR.LI([[from_at[0], from_at[1], 0.5], [to_at[0], to_at[1], 0.5]]), ramp$, 2)
+    NEXT k
+ENDSUB
+
+' A round seal of wax with its middle at x, y.
+SUB Seal(layer, x, y, r, ramp$ = "red")
+    DIM blob AS ARRAY = SPR.ANYOF([SPR.OV(x, y, r, r * 0.94), SPR.OV(x - r * 0.74, y + r * 0.4, r * 0.4, r * 0.4), SPR.OV(x + r * 0.66, y + r * 0.56, r * 0.44, r * 0.4)]) * room
+    SPR.ADD(layer, blob, ramp$, 2, 2)
+    IF r >= 3.4 THEN SPR.OVER(layer, SPR.OV(x, y, r * 0.62, r * 0.6) * (1 - SPR.OV(x, y, r * 0.4, r * 0.4)), ramp$, 1)
+    SPR.OVER(layer, SPR.OV(x - r * 0.36, y - r * 0.4, MAX([r * 0.24, 0.7]), MAX([r * 0.2, 0.7])), ramp$, 4)
+ENDSUB
+
+' How far a row of a pile sticks out; rows come in pairs, as sheets lie.
+FUNC Rag(k, salt) AS DOUBLE
+    RETURN [0, 1, 0, -1, 1, 0, 0, 1, -1, 0, 1][(INT(k / 2) * 3 + salt) MOD 11]
+ENDFUNC
+
+' A pile of paper on the pixels of m: bundles lie in rows from row top on,
+' each of its own paper, lit from the upper left. SPR.INNER() is its inside.
+SUB Bundles(layer, m AS ARRAY, top, salt)
+    DIM y AS DOUBLE = top - 12
+    DIM k AS INTEGER = 0
+    SPR.ADD(layer, m, "snow", 4, 0)
+    DIM hide AS ARRAY = SPR.INNER()
+    DIM shade AS ARRAY = SPR.DARK(hide, 5)
+    DIM lit AS ARRAY = SPR.LIT(hide, 2)
+    DO WHILE y < 64
+        DIM thick AS INTEGER = 3 + ((k * 3 + salt) MOD 3)
+        DIM kind AS ARRAY = papers[(k * 5 + salt) MOD 6]
+        DIM rows AS ARRAY = SPR.BX(0, y, 63, y + thick - 1) * hide
+        IF SUM(rows) > 0 THEN
+            SPR.FLAT(layer, rows, kind[0], kind[1])
+            SPR.FLAT(layer, rows * shade, kind[0], kind[1] - 1)
+            SPR.FLAT(layer, rows * lit, kind[0], 5)
+            SPR.FLAT(layer, SPR.BX(0, y + thick - 1, 63, y + thick - 1) * hide, kind[0], 3)
+            SPR.FLAT(layer, SPR.BX(0, y + thick - 1, 63, y + thick - 1) * hide * shade, kind[0], 2)
+        ENDIF
+        y = y + thick
+        k = k + 1
+    LOOP
+ENDSUB
+
+' A folder that lies in a pile at row y: two rows of card, and a tab of its
+' register that sticks out at x.
+SUB Folder(layer, y, x, ramp$)
+    SPR.OVER(layer, SPR.BX(0, y, 63, y), "drift", 3)
+    SPR.OVER(layer, SPR.BX(0, y + 1, 63, y + 1), "drift", 1)
+    IF ramp$ <> "" THEN SPR.ADD(GEAR, SPR.BX(x - 2, y - 2, x + 2, y + 1) * room, ramp$, 3, 1)
+ENDSUB
+
+' A number from -5 to 5 that looks like chance and is the same every time.
+FUNC Chance(k, n) AS DOUBLE
+    RETURN ((k * 37 + n * 17) MOD 11) - 5
+ENDFUNC
+
+' A heap of fallen forms: dark between the sheets inside its outline, and
+' sheets all over it, some of which look out over its edge.
+SUB Heap(outline AS ARRAY, salt, limit AS ARRAY)
+    DIM m AS ARRAY = SPR.RO(outline) * limit
+    DIM kept AS ARRAY = room
+    DIM cx AS INTEGER
+    DIM cy AS INTEGER
+    DIM k AS INTEGER = salt
+    SPR.ADD(BODY, m, "snow", 2, 2, 1)
+    room = limit
+    FOR cy = 58 TO 4 STEP -6
+        FOR cx = 4 + (INT(cy / 6) MOD 2) * 4 TO 60 STEP 9
+            DIM px AS INTEGER = IIF(flipped, 63 - cx, cx)
+            IF m[cy * 64 + px] > 0 THEN
+                DIM kind AS ARRAY = papers[(k * 5) MOD 6]
+                Leaf(CLOTHES, cx + Chance(k, 1) * 0.5, cy + Chance(k, 2) * 0.3 - 1, 12 + (k MOD 3), 8, Chance(k, 3) * 7, kind[0], 5 - (k MOD 2), 2)
+            ENDIF
+            k = k + 1
+        NEXT cx
+    NEXT cy
+    room = kept
+ENDSUB
+
+' Sheets in the air, each [x, y, deg].
+SUB Flying(leaves AS ARRAY)
+    DIM q AS ARRAY
+    DIM k AS INTEGER = 0
+    FOR EACH q IN leaves
+        Leaf(GEAR, q[0], q[1], 10 + (k MOD 2) * 2, 7 + (k MOD 2), q[2], IIF(k MOD 3 = 2, "plaster", "snow"), 5 - (k MOD 2), 2)
+        k = k + 1
+    NEXT q
+ENDSUB
+
+' ---- the legs and the hips ----
+
+' A binder that stands in its file box: x is its middle, top its upper row,
+' lean moves the top sideways, j the box.
+SUB Binder(x, top, lean, j)
+    DIM spine AS ARRAY = SPR.SH([[x - 8.5 + lean, top], [x + 8.5 + lean, top], [x + 8.5, 55], [x - 8.5, 55]])
+    SPR.ADD(BODY, spine, "drift", 3, 3)
+    SPR.OVER(BODY, SPR.BX(0, 52, 63, 54), "stone", 3)
+    ' the label, and the hole a finger pulls it out by
+    SPR.OVER(BODY, SPR.BX(x - 4.5 + lean * 0.7, top + 6, x + 3.5 + lean * 0.7, top + 12), "snow", 5)
+    SPR.OVER(BODY, SPR.BX(x - 3 + lean * 0.7, top + 8, x + 1.4 + lean * 0.7, top + 8), "blue", 1)
+    SPR.OVER(BODY, SPR.BX(x - 3 + lean * 0.7, top + 10, x + 0.4 + lean * 0.7, top + 10), "blue", 1)
+    SPR.OVER(BODY, SPR.OV(x - 0.5 + lean * 0.3, top + 15.6, 2.4, 2.4), "stone", 4)
+    SPR.OVER(BODY, SPR.OV(x - 0.5 + lean * 0.3, top + 15.6, 1.4, 1.4), "night", 1)
+    ' the box it stands in
+    SPR.ADD(BODY, SPR.BX(x - 10.5 + j, 51.5, x + 10.5 + j, GROUND) * room, "drift", 2, 2)
+    SPR.OVER(BODY, SPR.BX(0, 53.5, 63, 53.5), "drift", 0)
+    SPR.OVER(BODY, SPR.BX(x - 2.5 + j, 55.5, x + 2.5 + j, 56.5), "drift", 4)
+ENDSUB
+
+SUB Legs(clip$, f)
+    DIM d AS DOUBLE = sinks{clip$}[f]
+    DIM q AS DOUBLE = leans{clip$}[f]
+    DIM j AS INTEGER
+    DIM k AS INTEGER
+    IF clip$ = "down" ANDALSO f >= 2 THEN
+        ' the middle of the heap, with a binder that fell open
+        Heap([[0, 60], [0, 30], [8, 24 + (3 - f)], [24, 20 + (3 - f)], [44, 22 + (3 - f)], [58, 26], [63, 32], [63, 60]], 3, floor_room)
+        SPR.ADD(GEAR, SPR.SH([[13, 45], [27, 40], [29, 49], [15, 54]]) * floor_room, "drift", 3, 2)
+        SPR.ADD(GEAR, SPR.SH([[27, 40], [41, 43], [40, 52], [29, 49]]) * floor_room, "drift", 2, 2)
+        SPR.OVER(GEAR, SPR.OV(34.4, 46.6, 1.5, 1.5), "stone", 4)
+        EXITSUB
+    ENDIF
+    DIM splay AS DOUBLE = 0
+    IF clip$ = "down" THEN splay = [1, 3][f]
+    IF clip$ = "special" THEN splay = [0, 1, 0, 0, 0, 0][f]
+    ' the pile goes on behind the chest
+    Bundles(BODY, SPR.BX(CENTRE - 13 + q, 10 + d, CENTRE + 13 + q, 30 + d * 0.5) * room, 8 + d, 3)
+    FOR j = -1 TO 1 STEP 2
+        DIM lift AS DOUBLE = 0
+        IF clip$ = "attack" ANDALSO j > 0 THEN lift = [0, 0, 2, 2, 0][f]
+        Binder(CENTRE + j * (11 + splay), 31 + d * 0.5 + ABS(splay), -j * splay * 1.4 + q * 0.6, lift)
+        ' a seal where the leg begins
+        Seal(CLOTHES, CENTRE + j * (11 + splay * 0.3) + q * 0.5, 34 + d * 0.5, 3.6)
+    NEXT j
+    ' the hips: a ledger that lies across
+    DIM hy AS DOUBLE = 18 + d * 0.5
+    DIM hx AS DOUBLE = CENTRE + q * 0.6
+    DIM book AS ARRAY = SPR.BX(hx - 24.5, hy, hx + 24.5, hy + 13) * room
+    SPR.ADD(BODY, book, "cream", 4, 3)
+    FOR k = 0 TO 3
+        SPR.OVER(BODY, SPR.BX(0, hy + 3 + k * 2.5, 63, hy + 3 + k * 2.5), "cream", 2)
+    NEXT k
+    SPR.OVER(BODY, SPR.BX(0, hy, 63, hy + 1.4), "wood", 2)
+    SPR.OVER(BODY, SPR.BX(0, hy + 11.6, 63, hy + 13), "wood", 1)
+    SPR.OVER(BODY, SPR.BX(hx - 25, hy, hx - 20, hy + 13), "wood", 2)
+    SPR.OVER(BODY, SPR.BX(hx - 19.4, hy + 2, hx - 19.4, hy + 11), "wood", 0)
+    SPR.OVER(BODY, SPR.BX(hx - 24, hy + 4, hx - 21.4, hy + 9), "wood", 3)
+    ' a ribbon marks the page nobody read on from
+    SPR.ADD(CLOTHES, SPR.LI([[hx + 10, hy + 12, 1.3], [hx + 10.6 - q * 0.3, hy + 18, 1.3], [hx + 9.6 - q, hy + 22.4, 1]]), "red", 3, 1)
+ENDSUB
+
+' ---- the chest ----
+
+' The peak of the heap the Golem ends as.
+SUB Peak(f)
+    DIM up AS DOUBLE = 3 - f
+    Heap([[2, 64], [7, 52], [15, 40 + up], [27, 29 + up], [38, 30 + up], [50, 44], [57, 54], [61, 64]], 6, room)
+ENDSUB
+
+SUB Torso(clip$, f)
+    DIM d AS DOUBLE = sinks{clip$}[f]
+    DIM cx AS DOUBLE = CENTRE + leans{clip$}[f]
+    DIM k AS INTEGER
+    DIM q AS ARRAY
+    IF clip$ = "down" ANDALSO f >= 2 THEN
+        Peak(f)
+        EXITSUB
+    ENDIF
+    DIM swell AS DOUBLE = 0
+    IF clip$ = "idle" THEN swell = [0, 0, 1, 0][f]
+    IF clip$ = "special" THEN swell = [0, 0, 1, 1, 0, 0][f]
+    ' sheets that look out of the pile at its sides
+    FOR EACH q IN [[-25, 22, -24], [26, 28, 18], [-26, 41, 12], [25, 44, -20], [-23, 54, -8]]
+        Leaf(BODY, cx + q[0], q[1] + d, 12, 8, q[2] + swell * IIF(q[0] < 0, -6, 6), IIF(q[1] > 40, "plaster", "snow"), 4, 1)
+    NEXT q
+    ' the pile goes on behind the head
+    DIM rows AS ARRAY = [SPR.BX(cx - 14, 5 + d, cx + 14, 22 + d)]
+    DIM n AS INTEGER = 47 - d
+    FOR k = 0 TO n - 1
+        DIM half AS DOUBLE = ROUND(MIN([25, 19 + k * 1.6]) - MAX([0, k - 28]) * 0.14) + IIF(k > 8 ANDALSO k < 30, swell, 0)
+        PUSH(rows, SPR.BX(cx - half - Rag(k, 2), 14 + d + k, cx + half + Rag(k, 7), 14 + d + k))
+    NEXT k
+    Bundles(BODY, SPR.ANYOF(rows) * room, 14 + d, 1)
+    Folder(BODY, 21 + d, cx + 27, "teal")
+    Folder(BODY, 40 + d, cx - 27, "pumpkin")
+    Folder(BODY, 53 + d, cx + 25.5, "blue")
+    ' the head throws a shadow
+    SPR.OVER(BODY, SPR.BX(cx - 19, 14 + d, cx + 19, 18 + d) * SPRITE_KIT.DITHER(0), "snow", 2)
+    ' the folder on its breast, shut with tape and a seal
+    DIM wave AS DOUBLE = 0
+    IF clip$ = "special" THEN wave = [0, 1, 3, 2, 1, 0][f]
+    DIM front AS ARRAY = SPR.BX(cx - 15.5, 23 + d, cx + 15.5, 52 + d)
+    SPR.ADD(CLOTHES, SPR.ANYOF([front, SPR.BX(cx - 15.5, 21 + d, cx - 5, 23 + d)]) * room, "drift", 3, 3)
+    SPR.OVER(CLOTHES, SPR.BX(cx - 13, 25 + d, cx + 13, 25 + d), "drift", 4)
+    SPR.OVER(CLOTHES, SPR.BX(cx - 13, 49 + d, cx + 13, 49 + d), "drift", 1)
+    SPR.OVER(CLOTHES, SPR.BX(cx - 1.5, 0, cx + 1.5, 63), "red", 3)
+    SPR.OVER(CLOTHES, SPR.BX(cx + 1, 0, cx + 1.5, 63), "red", 2)
+    SPR.OVER(CLOTHES, SPR.BX(0, 36 + d, 63, 39 + d), "red", 3)
+    SPR.OVER(CLOTHES, SPR.BX(0, 38.6 + d, 63, 39 + d), "red", 2)
+    Seal(FACE, cx, 37.5 + d, 6.4 + wave * 0.3)
+    ' a paper dart somebody threw, a clip, a memo
+    SPR.ADD(GEAR, SPR.SH([[cx + 12, 16 + d], [cx + 24, 10 + d], [cx + 19, 20 + d]]) * room, "snow", 5, 1, 1)
+    SPR.OVER(GEAR, SPR.LI([[cx + 13, 16.4 + d, 0.5], [cx + 22, 12.4 + d, 0.5]]), "snow", 2)
+    SPR.ART(GEAR, cx - 22, 27 + d, [".33.", "3..3", "3.33", "3.3.", "3.3.", ".3.."], "stone")
+    Leaf(GEAR, cx + 20.5, 31 + d, 6, 6, 8, "blossom", 4, 1)
+    IF clip$ = "hurt" THEN Flying([[cx - 18 - f * 3, 9 + f * 2, -30], [cx + 12 + f * 4, 8 - f, 24]])
+    IF clip$ = "special" ANDALSO f >= 2 ANDALSO f <= 4 THEN
+        ' forms shoot out from under the folder
+        FOR EACH q IN [[16, 30, -20], [20, 44, 14]]
+            Flying([[cx + q[0] + (f - 2) * 5, q[1] + d - (f - 2) * 3, q[2] + f * 30]])
+        NEXT q
+    ENDIF
+    IF clip$ = "down" THEN Flying([[cx - 20, 10 + f * 6, -24 - f * 30], [cx + 18, 12 + f * 8, 30 + f * 40]])
+ENDSUB
+
+' The invoice under the folder, from the second part of the battle on: three
+' lines, a rule and the sum. The clip letter shows the letter behind it.
+SUB Invoice(clip$, f)
+    DIM d AS DOUBLE = sinks{clip$}[f]
+    DIM cx AS DOUBLE = CENTRE + leans{clip$}[f]
+    DIM k AS INTEGER
+    DIM j AS INTEGER
+    IF clip$ = "down" ANDALSO f >= 2 THEN
+        ' it lies on top of the heap
+        Leaf(CLOTHES, 31, 44 + (3 - f), 24, 16, -10, "snow", 5, 3)
+        Seal(FACE, 40, 49 + (3 - f), 2.8)
+        EXITSUB
+    ENDIF
+    DIM flutter AS DOUBLE = 0
+    IF clip$ = "idle" ORELSE clip$ = "letter" THEN flutter = [0, 0, 1, 0][f]
+    IF clip$ = "hurt" THEN flutter = 2 - f
+    IF clip$ = "special" THEN flutter = [0, 1, 2, 2, 1, 0][f]
+    ' the two halves of the folder, torn open
+    FOR j = -1 TO 1 STEP 2
+        SPR.ADD(CLOTHES, SPR.SH([[cx + j * 14, 22 + d], [cx + j * (21 + flutter), 25 + d - flutter], [cx + j * (20 + flutter), 50 + d], [cx + j * 14, 53 + d]]) * room, "drift", 2, 2)
+        SPR.OVER(CLOTHES, SPR.BX(0, 36 + d, 63, 39 + d), "red", 2)
+    NEXT j
+    IF clip$ = "letter" THEN
+        ' a grey letter with a grey seal looks out behind the invoice
+        DIM out AS DOUBLE = [3, 4, 5, 4][f]
+        Leaf(CLOTHES, cx + 8 + out * 0.5, 23 + d - out, 14, 18, 14, "ash", 4, 2)
+        Seal(CLOTHES, cx + 11 + out * 0.5, 19 + d - out, 2.8, "stone")
+    ENDIF
+    DIM paper AS ARRAY = SPR.SH([[cx - 13.5, 21 + d], [cx + 13.5, 21 + d], [cx + 13.5, 53 + d - flutter * 2], [cx + 10 - flutter, 53 + d], [cx - 13.5, 53 + d]]) * room
+    SPR.ADD(FACE, paper, "snow", 5, 2, 1)
+    ' a letterhead, three lines with their amounts, a rule, the sum
+    SPR.OVER(FACE, SPR.BX(cx - 10, 23.5 + d, cx - 3, 24.5 + d), "red", 2)
+    FOR k = 0 TO 2
+        SPR.OVER(FACE, SPR.BX(cx - 10, 28.5 + d + k * 6, cx - 10 + [9, 11, 7][k], 29.5 + d + k * 6), "blue", 1)
+        SPR.OVER(FACE, SPR.BX(cx + 5 + [1, 0, 2][k], 28.5 + d + k * 6, cx + 10, 29.5 + d + k * 6), "blue", 1)
+        SPR.OVER(FACE, SPR.BX(cx - 10, 31.5 + d + k * 6, cx + 10, 31.5 + d + k * 6), "snow", 3)
+    NEXT k
+    SPR.OVER(FACE, SPR.BX(cx - 1, 46.5 + d, cx + 10, 46.5 + d), "night", 3)
+    SPR.OVER(FACE, SPR.BX(cx + 3, 48.5 + d, cx + 10, 49.5 + d), "blue", 0)
+    ' the halves of the seal hang at the tape
+    Seal(GEAR, cx - 16 - flutter, 37.5 + d, 3)
+    Seal(GEAR, cx + 16 + flutter, 38.5 + d + flutter * 0.5, 3)
+    IF clip$ = "hurt" THEN Flying([[cx + 4 + f * 5, 16 - f * 2, -40]])
+ENDSUB
+
+' ---- the arms, drawn as the one on the right ----
+
+' The stamp, its rubber at x, y.
+SUB Stamp(x, y, a)
+    DIM knob AS ARRAY = Spot(x, y, a, 0, 19.4)
+    SPR.ADD(GEAR, Quad(x, y, a, -2.6, 10, 2.6, 17) * room, "wood", 2, 1)
+    SPR.ADD(GEAR, SPR.OV(knob[0], knob[1], 4.8, 4.4) * room, "wood", 4, 2)
+    SPR.ADD(GEAR, Quad(x, y, a, -12, 2.4, 12, 11.4) * room, "wood", 3, 2)
+    SPR.OVER(GEAR, Quad(x, y, a, -7.6, 4.6, 7.6, 9.4), "snow", 5)
+    SPR.OVER(GEAR, Quad(x, y, a, -5.4, 6.2, 5.4, 7.8), "red", 2)
+    SPR.ADD(GEAR, Quad(x, y, a, -12, 0, 12, 3) * room, "red", 2, 1)
+ENDSUB
+
+' The row for the rubber of a stamp that leans by a, so that neither its
+' lower corner nor its knob reaches below the floor.
+FUNC StampFoot(y, a) AS DOUBLE
+    DIM low AS DOUBLE = MAX([12 * ABS(SIN(a)), 12 * ABS(SIN(a)) - 11.4 * COS(a), 4.4 - 19.4 * COS(a)])
+    IF low < 0.5 THEN RETURN y
+    RETURN MIN([y, GROUND - low])
+ENDFUNC
+
+' A fist of crumpled paper, its lowest point at x, y.
+SUB Ball(x, y, a)
+    DIM at AS ARRAY = Spot(x, y, a, 0, 10.4)
+    DIM m AS ARRAY = SPR.RO([[at[0] - 10.6, at[1] - 1], [at[0] - 6, at[1] - 9.6], [at[0] + 4, at[1] - 10.6], [at[0] + 10.6, at[1] - 4], [at[0] + 9.6, at[1] + 6], [at[0] + 1, at[1] + 10.4], [at[0] - 8.4, at[1] + 8]]) * room
+    DIM q AS ARRAY
+    SPR.ADD(GEAR, m, "snow", 4, 3)
+    FOR EACH q IN [[-7, -4, 1, -8, 3, -1, 5], [2, 1, 9, -3, 8, 5, 3], [-8, 2, -1, 1, -4, 8, 3], [-1, -1, 5, 1, 0, 5, 2], [-3, -8, 4, -9, 3, -4, 5], [1, 5, 6, 6, 2, 9, 2]]
+        SPR.OVER(GEAR, SPR.SH([[at[0] + q[0], at[1] + q[1]], [at[0] + q[2], at[1] + q[3]], [at[0] + q[4], at[1] + q[5]]]), "snow", q[6])
+    NEXT q
+    ' tape holds the ball together
+    SPR.OVER(GEAR, SPR.LI([[at[0] - 10, at[1] + 3, 1], [at[0], at[1] - 1, 1], [at[0] + 10, at[1] - 6, 1]]), "red", 3)
+ENDSUB
+
+' The foot of the fist at x and y, its lean in degrees, and how far the elbow
+' stands out, for each picture.
+DIM reaches AS MAP = { _
+    "idle_r": [[22, 59, 0, 6], [22, 59, 0, 7], [22.6, 59, 2, 7], [22, 59, 0, 6]], _
+    "idle_l": [[22, 59, 0, 6], [22, 59, 0, 7], [22, 59, -2, 7], [22, 58, 0, 6]], _
+    "attack_r": [[16, 52, -16, 8], [20, 31, -24, 5], [40, 59, 8, 2], [40, 59, 0, 2], [27, 57, 0, 5]], _
+    "attack_l": [[22, 58, 0, 7], [20, 55, -8, 8], [25, 59, 6, 6], [25, 59, 4, 6], [22, 59, 0, 6]], _
+    "special_r": [[20, 57, -4, 7], [17, 54, -12, 9], [20, 31, -22, 5], [38, 48, 22, 2], [36, 56, 10, 3], [22, 59, 0, 6]], _
+    "special_l": [[20, 57, -4, 7], [18, 55, -12, 9], [21, 30, -22, 5], [15, 46, -26, 6], [17, 55, -10, 6], [22, 59, 0, 6]], _
+    "hurt_r": [[30, 44, 26, 5], [26, 54, 10, 6]], _
+    "hurt_l": [[29, 45, 22, 5], [25, 56, 8, 6]], _
+    "down_r": [[25, 59, 8, 7], [31, 59, 30, 7], [0, 0, 0, 0], [0, 0, 0, 0]], _
+    "down_l": [[24, 59, 6, 7], [28, 59, 20, 7], [0, 0, 0, 0], [0, 0, 0, 0]]}
+
+SUB Arm(clip$, f, on_right AS BOOLEAN)
+    DIM q AS ARRAY = reaches{clip$ + IIF(on_right, "_r", "_l")}[f]
+    DIM d AS DOUBLE = sinks{clip$}[f]
+    DIM lean AS DOUBLE = leans{clip$}[f] * IIF(on_right, 1, -1)
+    IF clip$ = "down" ANDALSO f >= 2 THEN
+        ' the flank of the heap, and what the hand was lies on it
+        Heap([[0, 60], [0, 32 + (3 - f)], [8, 33 + (3 - f)], [20, 42], [34, 52], [44, 57], [48, 60]], IIF(on_right, 1, 5), floor_room)
+        IF on_right THEN
+            Stamp(40, StampFoot(50, 1.9), 1.9)
+        ELSE
+            Ball(38, 58, 0.6)
+        ENDIF
+        EXITSUB
+    ENDIF
+    DIM a AS DOUBLE = q[2] * 0.0174533
+    IF on_right THEN q = [q[0], StampFoot(q[1], a), q[2], q[3]]
+    DIM tall AS DOUBLE = IIF(on_right, 21, 17)
+    DIM joint AS ARRAY = [12 + lean, 11 + d]
+    DIM wrist AS ARRAY = Spot(q[0], q[1], a, 0, tall)
+    DIM elbow AS ARRAY = [(joint[0] + wrist[0]) / 2 + q[3], (joint[1] + wrist[1]) / 2 - 3]
+    ' the upper arm, a roll of forms with tape round it
+    Bundles(BODY, SPR.LI([[joint[0], joint[1], 7], [elbow[0], elbow[1], 7.4]]) * room, joint[1] - 7, 2)
+    ' the forearm, a bundle that is thicker at the hand
+    Bundles(BODY, SPR.LI([[elbow[0], elbow[1], 8], [wrist[0], wrist[1], 9.6]]) * room, elbow[1] - 8, 5)
+    SPR.OVER(BODY, SPR.OV(wrist[0], wrist[1] - 3, 12, 1.6), "red", 3)
+    SPR.OVER(BODY, SPR.OV(wrist[0], wrist[1] - 2.2, 12, 0.7), "red", 2)
+    ' a seal is its elbow
+    Seal(CLOTHES, elbow[0] + 1, elbow[1] - 1, 5.6)
+    IF on_right THEN
+        Stamp(q[0], q[1], a)
+    ELSE
+        Ball(q[0], q[1], a)
+    ENDIF
+    SWITCH clip$
+        CASE "idle"
+            ' a sheet that has come loose sails down
+            IF NOT on_right THEN Flying([[50 + [0, 2, 3, 1][f], 10 + f * 8, [-20, 10, -14, 4][f]]])
+        CASE "attack"
+            IF on_right ANDALSO f = 3 THEN Flying([[56, 38, 30], [26, 52, -30]])
+            ' what the stamp leaves on the floor
+            IF on_right ANDALSO f = 4 THEN SPR.FLAT(BODY, SPR.BX(34, 58, 56, 59) * SPRITE_KIT.DITHER(0), "red", 2)
+        CASE "special"
+            IF f = 3 ORELSE f = 4 THEN
+                IF on_right THEN
+                    Flying([[26 + (f - 3) * 9, 12 + (f - 3) * 8, 20], [50 + (f - 3) * 5, 22 + (f - 3) * 12, -34], [54, 8 + (f - 3) * 10, 70]])
+                ELSE
+                    Flying([[44, 12 + (f - 3) * 6, -30]])
+                ENDIF
+            ENDIF
+        CASE "hurt"
+            Flying([[52 - f * 3, 14 + f * 4, 34], [12 + f * 2, 46 + f * 3, -50]])
+        CASE "down"
+            Flying([[52, 20 + f * 12, 30 + f * 50]])
+    ENDSWITCH
+ENDSUB
+
+' ---- the shoulders, drawn as the one on the right ----
+
+' A bundle as thick as a sack lies on each shoulder; the arm hangs out of it.
+SUB Shoulder(clip$, f)
+    DIM d AS DOUBLE = sinks{clip$}[f]
+    DIM cx AS DOUBLE = 19 + leans{clip$}[f] * IIF(flipped, -1, 1)
+    DIM cy AS DOUBLE = 31 + d
+    DIM q AS ARRAY
+    DIM shrug AS DOUBLE = 0
+    IF clip$ = "down" ANDALSO f >= 2 THEN
+        ' two sheets slide down the heap
+        Leaf(CLOTHES, 8, 53 + (3 - f), 13, 9, 38, "snow", 5, 2)
+        Leaf(CLOTHES, 12, 45 + (3 - f) * 3, 11, 8, 64, "plaster", 4, 2)
+        EXITSUB
+    ENDIF
+    IF clip$ = "attack" THEN shrug = [1, 3, -1, -1, 0][f] * IIF(flipped, 0.3, 1)
+    IF clip$ = "special" THEN shrug = [0, -1, 4, 1, 0, 0][f]
+    IF clip$ = "hurt" THEN shrug = [3, 1][f]
+    cy = cy - shrug
+    ' sheets that look out of it
+    FOR EACH q IN [[11, -13, 34], [13, 9, -18], [1, -20, -8]]
+        Leaf(BODY, cx + q[0], cy + q[1], 12, 8, q[2] + shrug * 3, IIF(q[1] > 0, "plaster", "snow"), 4, 1)
+    NEXT q
+    ' the lower end hangs where it is at rest, also when the pile rises
+    DIM hang AS DOUBLE = shrug + MAX([0, -d])
+    DIM lump AS ARRAY = SPR.RO([[cx - 13, cy - 13], [cx - 4, cy - 20], [cx + 7, cy - 19], [cx + 13.4, cy - 10], [cx + 14.4, cy + 6], [cx + 12, cy + 18 + hang], [cx, cy + 22 + hang], [cx - 11, cy + 18 + hang], [cx - 14, cy + 4]]) * room
+    Bundles(BODY, lump, cy - 20, IIF(flipped, 6, 4))
+    Folder(BODY, cy + 8, cx + 15.5, IIF(flipped, "kelp", "violet"))
+    ' tape over it, held by a seal
+    SPR.OVER(BODY, SPR.LI([[cx - 14, cy - 5, 1.5], [cx, cy - 1, 1.5], [cx + 15, cy - 7, 1.5]]), "red", 3)
+    SPR.OVER(BODY, SPR.LI([[cx - 14, cy - 4, 0.5], [cx, cy, 0.5], [cx + 15, cy - 6, 0.5]]), "red", 2)
+    Seal(CLOTHES, cx + 3, cy - 1.6, 4.6)
+    IF clip$ = "hurt" THEN Flying([[cx + 16, 10 + f * 4, 40]])
+    IF clip$ = "down" THEN Flying([[cx + 12, 8 + f * 10, 20 + f * 60]])
+ENDSUB
+
+' ---- the head ----
+
+' An eye: a hole punched through the card with its ring glued round it. lid
+' is how far the card hangs over it, tilt lowers the lid towards the middle.
+SUB Hole(x, y, j, lid, tilt, look AS ARRAY, state$)
+    DIM ring AS ARRAY = SPR.OV(x, y, 6.4, 6.4)
+    SPR.ADD(FACE, ring, "snow", 5, 1, 0)
+    SPR.FLAT(FACE, ring - SPRITE_KIT.CORE(ring), "drift", 0)
+    DIM pit AS ARRAY = SPR.OV(x, y, 4.4, 4.4)
+    IF state$ = "squeeze" THEN
+        SPR.FLAT(FACE, SPR.ANYOF([SPR.LI([[x + j * 3.6, y - 3.4, 1], [x - j * 3, y, 1]]), SPR.LI([[x + j * 3.6, y + 3.4, 1], [x - j * 3, y, 1]])]), "night", 1)
+        EXITSUB
+    ENDIF
+    IF state$ = "dizzy" THEN
+        SPR.FLAT(FACE, SPR.ANYOF([SPR.LI([[x - 3, y - 3, 1], [x + 3, y + 3, 1]]), SPR.LI([[x + 3, y - 3, 1], [x - 3, y + 3, 1]])]), "night", 1)
+        EXITSUB
+    ENDIF
+    SPR.FLAT(FACE, pit, "night", 0)
+    SPR.FLAT(FACE, SPR.LIT(pit, 1), "night", 2)
+    ' deep inside, a spark of wax
+    SPR.FLAT(FACE, SPR.OV(x + look[0], y + look[1], 2.1, 2.1) * pit, "lava", 2)
+    SPR.FLAT(FACE, SPR.OV(x + look[0] - 0.5, y + look[1] - 0.5, 1, 1) * pit, "lava", 4)
+    IF lid > 0 THEN
+        DIM slope AS DOUBLE = -j * tilt
+        DIM flap AS ARRAY = ring * SPRITE_KIT.ABOVE(y - 6.4 + 12.8 * lid - slope * x, slope)
+        SPR.FLAT(FACE, flap, "drift", 2)
+        SPR.FLAT(FACE, flap * (1 - SPR.MOVED(flap, 0, -1)), "drift", 0)
+        IF lid >= 0.95 THEN
+            SPR.FLAT(FACE, ring - SPRITE_KIT.CORE(ring), "drift", 0)
+            SPR.FLAT(FACE, SPR.BX(x - 4.4, y + 0.5, x + 4.4, y + 1.5), "drift", 0)
+            SPR.FLAT(FACE, (SPR.BX(x - 3.5, y + 1.5, x - 2.5, y + 3.5) + SPR.BX(x - 0.5, y + 1.5, x + 0.5, y + 3.5) + SPR.BX(x + 2.5, y + 1.5, x + 3.5, y + 3.5)) > 0, "drift", 0)
+        ENDIF
+    ENDIF
+ENDSUB
+
+' An archive box with a lid: the holes are its eyes, the slot one carries it
+' by is its mouth, and the frame for the label its nose.
+SUB Skull(clip$, f)
+    DIM d AS DOUBLE = sinks{clip$}[f]
+    DIM cx AS DOUBLE = CENTRE + leans{clip$}[f] * 1.5
+    DIM j AS INTEGER
+    DIM k AS INTEGER
+    DIM q AS ARRAY
+    DIM lids AS ARRAY = [0.3, 0.3]
+    DIM tilt AS DOUBLE = 0.36
+    DIM look AS ARRAY = [1.4, 0.5]
+    DIM state$ AS STRING = "open"
+    DIM jaw AS DOUBLE = 0
+    DIM nod AS DOUBLE = 0
+    DIM lift AS DOUBLE = 0
+    DIM lying AS BOOLEAN = clip$ = "down" ANDALSO f >= 2
+    SWITCH clip$
+        CASE "idle"
+            lids = [[0.3, 0.3], [0.3, 0.36], [0.36, 0.3], [0.3, 1]][f]
+            look = [[1.4, 0.5], [1.4, 0.5], [1.8, 0.9], [1.4, 0.5]][f]
+            lift = [0, 0, 1, 0][f]
+        CASE "attack"
+            tilt = 0.6
+            lids = [0.36, 0.36]
+            jaw = [0, 1, 4, 3, 0][f]
+            nod = [-1, -2, 2, 1, 0][f]
+            lift = [0, 1, 3, 1, 0][f]
+            look = [1.8, 1]
+        CASE "special"
+            tilt = [0.36, 0.5, 0, 0.6, 0.5, 0.36][f]
+            lids = [[0.4, 0.4], [0.5, 0.5], [0, 0], [0.3, 0.3], [0.3, 0.3], [0.3, 0.3]][f]
+            jaw = [0, 0, 5, 4, 2, 0][f]
+            nod = [1, 2, -2, 1, 0, 0][f]
+            lift = [0, 0, 5, 3, 1, 0][f]
+            look = [[1, 1.4], [0.6, 1.6], [0, -1], [1.8, 1], [1.6, 0.8], [1.4, 0.5]][f]
+        CASE "hurt"
+            state$ = "squeeze"
+            jaw = [3, 1][f]
+            nod = [-2, -1][f]
+            lift = [4, 1][f]
+        CASE "down"
+            state$ = ["squeeze", "dizzy", "dizzy", "dizzy"][f]
+            jaw = [3, 2, 1, 1][f]
+            nod = [0, 3, 5, 6][f]
+            lift = [3, 0, 0, 0][f]
+    ENDSWITCH
+    DIM y AS DOUBLE = d + nod
+    IF lying THEN cx = CENTRE
+    IF lying THEN SPRITE_KIT.ASIDE()
+    ' paper looks out under the lid
+    FOR EACH q IN [[-13, 19, -22], [1, 17, 6], [13, 19, 24]]
+        Leaf(BODY, cx + q[0], q[1] + y - lift * 1.2, 13, 10, q[2] + lift * IIF(q[0] < 0, -3, 3), IIF(q[0] = 1, "plaster", "snow"), 5, 1)
+    NEXT q
+    ' the box; its right side lies in the shade
+    DIM box AS ARRAY = SPR.SH([[cx - 21.5, 22 + y], [cx + 21.5, 22 + y], [cx + 20.5, 49 + y], [cx - 20.5, 49 + y]]) * room
+    SPR.ADD(BODY, box, "drift", 3, 3)
+    DIM hide AS ARRAY = SPR.INNER()
+    SPR.OVER(BODY, SPR.BX(cx + 15.5, 0, 63, 63), "drift", 2)
+    SPR.OVER(BODY, SPR.BX(cx + 14.5, 0, cx + 15.4, 63), "drift", 4)
+    SPR.OVER(BODY, SPR.BX(cx + 17, 31 + y, cx + 19, 37 + y), "drift", 0)
+    ' tape round its neck, and a seal as a tie
+    IF NOT lying THEN
+        SPR.OVER(BODY, SPR.BX(0, 45.5 + y, 63, 47.5 + y), "red", 3)
+        SPR.OVER(BODY, SPR.BX(0, 47 + y, 63, 47.5 + y), "red", 2)
+        Seal(CLOTHES, cx - 3, 48 + y, 3.6)
+    ENDIF
+    ' the mouth is the slot; what was torn inside shows as teeth
+    DIM mx AS DOUBLE = cx - 3
+    DIM my AS DOUBLE = 41 + y
+    DIM gape AS ARRAY = SPR.ANYOF([SPR.BX(mx - 7, my - 1.5, mx + 7, my + 1.5 + jaw), SPR.OV(mx - 7, my + jaw / 2, 2, 2 + jaw / 2), SPR.OV(mx + 7, my + jaw / 2, 2, 2 + jaw / 2)]) * hide
+    SPR.FLAT(FACE, SPR.ANYOF([gape, SPR.MOVED(gape, 0, -1), SPR.MOVED(gape, 0, 1), SPR.MOVED(gape, 1, 0), SPR.MOVED(gape, -1, 0)]) * hide, "drift", 0)
+    SPR.FLAT(FACE, gape, "night", 0)
+    IF jaw > 1 THEN SPR.FLAT(FACE, gape * SPR.OV(mx, my + jaw, 5, jaw * 0.5), "red", 1)
+    FOR k = -2 TO 2
+        SPR.FLAT(FACE, SPR.SH([[mx + k * 3.4 - 1.7, my - 2], [mx + k * 3.4 + 1.7, my - 2], [mx + k * 3.4, my + 1 + jaw * 0.2]]) * gape, "snow", 5)
+    NEXT k
+    IF jaw > 1 THEN
+        FOR k = -2 TO 1
+            SPR.FLAT(FACE, SPR.SH([[mx + k * 3.4, my + 2.4 + jaw], [mx + k * 3.4 + 3.4, my + 2.4 + jaw], [mx + k * 3.4 + 1.7, my + jaw * 0.5]]) * gape, "snow", 4)
+        NEXT k
+    ENDIF
+    ' the eyes; the right one lies nearer to who is looked at
+    FOR j = -1 TO 1 STEP 2
+        Hole(cx - 3 + j * 9, 31.4 + y, j, lids[IIF(j < 0, 0, 1)], tilt, look, state$)
+    NEXT j
+    ' the frame for a label that was never written
+    SPR.ADD(FACE, SPR.BX(mx - 2.5, my - 7.5, mx + 2.5, my - 4.5) * hide, "stone", 4, 1)
+    SPR.FLAT(FACE, SPR.BX(mx - 1.5, my - 6.5, mx + 1.5, my - 5.5), "snow", 5)
+    ' a memo that was never read
+    Leaf(GEAR, cx - 15, 26 + y, 7, 6, -10, "blossom", 4, 1)
+    ' the lid; it lifts when the box roars
+    DIM ly AS DOUBLE = 18 + y - lift
+    DIM skew AS DOUBLE = IIF(lying, 3, lift * 0.5)
+    DIM lid AS ARRAY = SPR.SH([[cx - 23.5, ly - skew], [cx + 23.5, ly + skew * 0.4], [cx + 23.5, ly + 7 + skew * 0.4], [cx - 23.5, ly + 7 - skew]]) * room
+    SPR.ADD(CLOTHES, lid, "drift", 2, 2)
+    SPR.OVER(CLOTHES, SPR.MOVED(lid, 0, 1) * (1 - SPR.MOVED(lid, 0, 2)), "drift", 4)
+    SPR.OVER(CLOTHES, SPR.BX(cx + 16.5, 0, 63, 63), "drift", 1)
+    IF NOT lying THEN
+        ' a tag on a red thread
+        SPR.RAY(GEAR, cx + 20, ly + 6, cx + 21 + (f MOD 2), ly + 12, "red", 3)
+        SPR.ART(GEAR, cx + 19 + (f MOD 2), ly + 12, [".000.", "05550", "05250", "05550", "00000"], "plaster")
+    ENDIF
+    IF lying THEN SPRITE_KIT.BACK(0, 13 - (3 - f), -0.16, 62)
+    IF clip$ = "hurt" THEN Flying([[cx - 18, 9 + f * 3, -40], [cx + 20, 8 + f * 4, 30]])
+    IF clip$ = "special" ANDALSO f >= 2 ANDALSO f <= 3 THEN Flying([[cx - 6 + f * 4, 8, 20 + f * 30]])
+    IF clip$ = "down" ANDALSO f >= 1 THEN SPR.ART(GEAR, cx + [0, -18, 8, 12][f], [0, 6 + y, 22, 20][f], ["..5..", ".555.", "55555", ".5.5."], "snow")
+ENDSUB
+
+' ---- things that go with it ----
+
+' The leaves a blow tore off: they lie on the floor and rustle (idle), and fly
+' back to the Golem on the left (on).
+SUB Loose(clip$, f)
+    DIM q AS ARRAY
+    DIM k AS INTEGER = 0
+    DIM kept AS ARRAY = room
+    room = floor_room
+    FOR EACH q IN [[14, 53.6, 16, 9, -8], [36, 55, 17, 8, 5], [50, 53, 15, 9, -14], [26, 49.6, 15, 8, 12]]
+        DIM lift AS DOUBLE = 0
+        DIM turn AS DOUBLE = 0
+        DIM along AS DOUBLE = 0
+        IF clip$ = "idle" ANDALSO k = f MOD 4 THEN turn = 5
+        IF clip$ = "idle" ANDALSO k = (f + 2) MOD 4 THEN lift = 1
+        IF clip$ = "on" THEN
+            lift = MAX([0, f - k * 0.5]) ^ 2 * 2.6
+            turn = f * (20 + k * 12)
+            along = -MAX([0, f - k * 0.5]) * 3
+        ENDIF
+        Leaf(BODY, CLAMP(q[0] + along, 10, 53), MAX([q[1] - lift, 8]), q[2], q[3], q[4] + turn, IIF(k = 2, "plaster", "snow"), 5 - (k MOD 2), 3)
+        k = k + 1
+    NEXT q
+    room = kept
+ENDSUB
+
+' The heap of forms over a heroine: it breathes and a sheet on top stirs
+' (idle), then it bursts (open) and the leaves come down.
+SUB Buried(clip$, f)
+    DIM up AS DOUBLE = 0
+    DIM q AS ARRAY
+    IF clip$ = "idle" THEN up = [0, 1, 1, 0, 0, 1][f]
+    IF clip$ = "open" ANDALSO f = 0 THEN up = 3
+    IF clip$ = "open" ANDALSO f >= 1 THEN
+        ' the leaves fly apart
+        DIM k AS INTEGER = 0
+        DIM kept AS ARRAY = room
+        room = floor_room
+        FOR EACH q IN [[-1, -1.2, 14], [1, -1.4, 15], [-0.5, -2, 13], [0.6, -2.2, 14], [-1.3, -0.4, 15], [1.4, -0.6, 14], [0, -1.6, 13]]
+            DIM far AS DOUBLE = f * 7
+            DIM fall AS DOUBLE = MAX([0, f - 2]) ^ 2 * 5
+            DIM x AS DOUBLE = CLAMP(CENTRE + q[0] * far, 9, 54)
+            DIM y AS DOUBLE = MIN([40 + q[1] * far + fall, 54.5])
+            Leaf(BODY, x, y, q[2], 9, IIF(y > 54, q[0] * 8, f * 40 + k * 50), IIF(k MOD 3 = 1, "plaster", "snow"), 5 - (k MOD 2), 2)
+            k = k + 1
+        NEXT q
+        room = kept
+        EXITSUB
+    ENDIF
+    Heap([[3, 60], [6, 50], [14, 38 - up], [24, 29 - up], [36, 27 - up], [47, 34 - up], [56, 47], [60, 60]], 2, floor_room)
+    ' the tip of a form that still moves
+    IF clip$ = "idle" THEN Flying([[40 + [0, 1, 2, 1, 0, -1][f], 20 - up + [0, -1, 0, 1, 0, -1][f], [10, 24, 34, 20, 6, -4][f]]])
+ENDSUB
+
+' ---- frames and files ----
+
+FUNC ClipsOf(part$) AS ARRAY
+    IF part$ = "chest" THEN RETURN FLATTEN([shared_clips, ["letter"]])
+    IF part$ = "sheets" THEN RETURN ["idle", "on"]
+    IF part$ = "formheap" THEN RETURN ["idle", "open"]
+    RETURN shared_clips
+ENDFUNC
+
+FUNC CountOf(part$, clip$) AS INTEGER
+    IF (part$ = "sheets" ORELSE part$ = "formheap") ANDALSO clip$ = "idle" THEN RETURN 6
+    RETURN counts{clip$}
+ENDFUNC
+
+FUNC Frames(part$, clip$) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM f AS INTEGER
+    FOR f = 0 TO CountOf(part$, clip$) - 1
+        SWITCH part$
+            CASE "body_b"
+                Legs(clip$, f)
+            CASE "body_t"
+                Torso(clip$, f)
+            CASE "chest"
+                Invoice(clip$, f)
+            CASE "arm_r"
+                Arm(clip$, f, TRUE)
+            CASE "arm_l"
+                SPRITE_KIT.MIRROR(TRUE)
+                flipped = TRUE
+                Arm(clip$, f, FALSE)
+                flipped = FALSE
+                SPRITE_KIT.MIRROR(FALSE)
+            CASE "shoulder_r"
+                Shoulder(clip$, f)
+            CASE "shoulder_l"
+                SPRITE_KIT.MIRROR(TRUE)
+                flipped = TRUE
+                Shoulder(clip$, f)
+                flipped = FALSE
+                SPRITE_KIT.MIRROR(FALSE)
+            CASE "head"
+                Skull(clip$, f)
+            CASE "sheets"
+                Loose(clip$, f)
+            CASE "formheap"
+                Buried(clip$, f)
+        ENDSWITCH
+        PUSH(out, SPR.TAKEN())
+    NEXT f
+    RETURN out
+ENDFUNC
+
+FUNC FileOf$(part$)
+    IF part$ = "sheets" ORELSE part$ = "formheap" THEN RETURN "prop_" + part$
+    RETURN "foe_golem_" + part$
+ENDFUNC
+
+SUB Make(part$, folder$)
+    DIM pictures AS ARRAY = []
+    DIM clips AS ARRAY = []
+    DIM clip$ AS STRING
+    DIM one AS ARRAY
+    DIM is_thing AS BOOLEAN = part$ = "sheets" ORELSE part$ = "formheap"
+    SPR.FRESH()
+    FOR EACH clip$ IN ClipsOf(part$)
+        FOR EACH one IN Frames(part$, clip$)
+            PUSH(pictures, one)
+        NEXT one
+        DIM c AS MAP = SPR.CLIP(clip$, CountOf(part$, clip$), IIF(is_thing ANDALSO clip$ = "idle", 5, speeds{clip$}), clip$ = "idle" ORELSE clip$ = "letter")
+        IF NOT (is_thing ANDALSO clip$ = "idle") THEN c{"times"} = holds{clip$}
+        PUSH(clips, c)
+    NEXT clip$
+    SPR.SAVE(folder$ + "/" + FileOf$(part$) + ".png", 64, ["body", "clothes", "face", "tool"], pictures, clips)
+ENDSUB
+
+SPR.OPEN(64, 64)
+SPR.FRESH()
+room = SPR.BX(1, 1, 62, 62)
+floor_room = SPR.BX(1, 1, 62, GROUND)
+DIM part$ AS STRING = SPR.WORD$(2, "body_t")
+IF SPR.WORD$(1, "") = "look" THEN
+    DIM clip$ AS STRING
+    DIM shown AS ARRAY = []
+    DIM one AS ARRAY
+    FOR EACH clip$ IN IIF(SPR.WORD$(3, "all") = "all", ClipsOf(part$), SPLIT(SPR.WORD$(3, ""), ","))
+        FOR EACH one IN Frames(part$, clip$)
+            PUSH(shown, one)
+        NEXT one
+    NEXT clip$
+    SPR.LOOK(SPR.WORD$(6, "tmp/bunnies/look_golem.png"), shown, 64, 64, VAL(SPR.WORD$(4, "3")), VAL(SPR.WORD$(5, "7")), "stone", 1)
+ELSEIF SPR.WORD$(1, "") = "make" THEN
+    DIM id$ AS STRING
+    FOR EACH id$ IN IIF(part$ = "all", FLATTEN([part_ids, thing_ids]), [part$])
+        Make(id$, SPR.WORD$(3, "wasm/programs/bunnies"))
+    NEXT id$
+ELSE
+    PRINT "look <part> <clips or all> [zoom] [per row] [picture]  or  make <part or all> [folder]"
+ENDIF

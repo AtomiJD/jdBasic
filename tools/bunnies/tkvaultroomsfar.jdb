@@ -1,0 +1,169 @@
+' The distance of the battle in the archive, 40 x 10 tiles: shelves that run
+' up into the dark, ladders, lamps on chains, and forms that fly.
+OPTION "EXPLICIT"
+IMPORT TK
+EXPORT MODULE TKVAULTROOMSFAR
+
+DIM stone AS ARRAY = TK.TONES("stone")
+DIM night AS ARRAY = TK.TONES("night")
+DIM drift AS ARRAY = TK.TONES("drift")
+DIM wood AS ARRAY = TK.TONES("wood")
+DIM gold AS ARRAY = TK.TONES("gold")
+DIM snow AS ARRAY = TK.TONES("snow")
+DIM cream AS ARRAY = TK.TONES("cream")
+DIM red AS ARRAY = TK.TONES("red")
+DIM ash AS ARRAY = TK.TONES("ash")
+CONST PANO_W = 640
+CONST PANO_H = 160
+
+' A case of w pixels from its top to the floor. dim_by lowers all its colours;
+' each board holds ledgers, piles of forms and now and then a sealed strip.
+SUB Bookstand(x0, top, w, dim_by, salt)
+    DIM y AS INTEGER = top + 8
+    DIM r AS INTEGER = 0
+    TK.BAR(x0, top, w, PANO_H - top, wood[MAX([0, 1 - dim_by])])
+    TK.BAR(x0 - 2, top, w + 4, 5, wood[MAX([0, 3 - dim_by])])
+    TK.BAR(x0 - 2, top, w + 4, 1, wood[MAX([0, 4 - dim_by])])
+    DO WHILE y < PANO_H - 6
+        TK.BAR(x0 + 4, y, w - 8, 15, night[0])
+        DIM x AS INTEGER = x0 + 5
+        DIM k AS INTEGER = 0
+        DO WHILE x < x0 + w - 9
+            DIM g AS DOUBLE = TK.GRAIN(k + r * 31, salt, 361)
+            IF g > 0.86 THEN
+                DIM tall AS INTEGER = 4 + INT(TK.GRAIN(k, salt + r, 362) * 8)
+                DIM j AS INTEGER
+                FOR j = 0 TO tall - 1
+                    TK.BAR(x + (j MOD 3) MOD 2, y + 14 - j, 6, 1, snow[MAX([1, IIF(j MOD 2 = 0, 5, 3) - dim_by * 2])])
+                NEXT j
+                x = x + 8
+            ELSEIF g > 0.06 THEN
+                DIM wide AS INTEGER = 2 + INT(TK.GRAIN(k, salt + r, 363) * 3)
+                DIM high AS INTEGER = 9 + INT(TK.GRAIN(k, salt + r, 364) * 5)
+                DIM hue AS ARRAY = [red, drift, red, stone, cream, wood, red][INT(g * 8)]
+                TK.BAR(x, y + 15 - high, wide, high, hue[MAX([0, 2 - dim_by])])
+                TK.BAR(x, y + 15 - high, 1, high, hue[MAX([0, 3 - dim_by])])
+                IF dim_by = 0 THEN TK.DOT(x, y + 17 - high, gold[3])
+                x = x + wide
+            ELSE
+                x = x + 5
+            ENDIF
+            k = k + 1
+        LOOP
+        IF dim_by = 0 ANDALSO TK.GRAIN(r, salt, 365) > 0.6 THEN
+            TK.BAR(x0 + 4, y + 7, w - 8, 3, snow[5])
+            TK.BAR(x0 + 4, y + 9, w - 8, 1, snow[3])
+            TK.OVAL(x0 + w / 2, y + 8.5, 2.7, 2.7, red[1])
+            TK.OVAL(x0 + w / 2, y + 8.5, 1.8, 1.8, red[2])
+        ENDIF
+        TK.BAR(x0 + 3, y + 15, w - 6, 3, wood[MAX([0, 2 - dim_by])])
+        TK.BAR(x0 + 3, y + 15, w - 6, 1, wood[MAX([0, 3 - dim_by])])
+        y = y + 19
+        r = r + 1
+    LOOP
+    TK.BAR(x0, top + 5, 4, PANO_H - top, wood[MAX([0, 2 - dim_by])])
+    TK.BAR(x0, top + 5, 1, PANO_H - top, wood[MAX([0, 4 - dim_by])])
+    TK.BAR(x0 + w - 4, top + 5, 4, PANO_H - top, wood[MAX([0, 1 - dim_by])])
+ENDSUB
+
+' A form in the air, turned by t.
+SUB Flying(x, y, t, near AS BOOLEAN)
+    DIM w AS DOUBLE = IIF(near, 8, 5)
+    DIM h AS DOUBLE = IIF(near, 6, 4)
+    DIM ax AS DOUBLE = COS(t) * w
+    DIM ay AS DOUBLE = SIN(t) * w * 0.6
+    DIM bx AS DOUBLE = -SIN(t) * h
+    DIM by_y AS DOUBLE = COS(t) * h
+    TK.SHAPE([[x, y], [x + ax, y + ay], [x + ax + bx, y + ay + by_y], [x + bx, y + by_y]], snow[IIF(near, 5, 3)])
+    IF near THEN
+        TK.STROKE(x + bx * 0.4 + ax * 0.2, y + by_y * 0.4 + ay * 0.2, x + bx * 0.4 + ax * 0.8, y + by_y * 0.4 + ay * 0.8, ash[2])
+        TK.STROKE(x + bx, y + by_y, x + ax + bx, y + ay + by_y, snow[2])
+    ENDIF
+ENDSUB
+
+EXPORT SUB SHELVES()
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    DIM k AS INTEGER
+    TK.START(40, 10)
+    TK.BAR(0, 0, PANO_W, PANO_H, night[1])
+    ' the far cases in the dark
+    FOR k = 0 TO 11
+        Bookstand(k * 56 - 14, 6 + (k * 13) MOD 18, 54, 2, k + 40)
+    NEXT k
+    ' the way into the stacks: an arch of stone with the plate of the office
+    TK.BAR(276, 34, 88, 126, stone[1])
+    TK.BAR(276, 34, 88, 2, stone[3])
+    TK.BAR(276, 34, 2, 126, stone[2])
+    TK.BAR(362, 34, 2, 126, stone[0])
+    FOR x = 286 TO 353
+        DIM rise AS INTEGER = ROUND(30 * SQR(MAX([0, 1 - ((x - 319.5) / 34) ^ 2])))
+        TK.BAR(x, 92 - rise, 1, 68 + rise, night[0])
+        IF rise > 0 THEN TK.DOT(x, 91 - rise, stone[IIF(x MOD 9 = 0, 0, 3)])
+    NEXT x
+    FOR k = 0 TO 3
+        TK.BAR(296 + k * 14, 98 + k * 4, 8, 62 - k * 4, wood[0])
+        TK.BAR(296 + k * 14, 98 + k * 4, 1, 62 - k * 4, wood[1])
+    NEXT k
+    TK.BAR(308, 40, 24, 16, night[0])
+    TK.BAR(309, 41, 22, 14, snow[4])
+    TK.BAR(309, 41, 22, 1, snow[5])
+    TK.BAR(309, 54, 22, 1, snow[2])
+    TK.OVAL(320, 48, 5, 5, red[1])
+    TK.OVAL(320, 48, 4, 4, red[2])
+    TK.DOT(318, 46, red[4])
+    ' the near cases, in steps down to the arch
+    Bookstand(-8, -6, 76, 0, 3)
+    Bookstand(74, 14, 66, 0, 5)
+    Bookstand(146, 36, 60, 0, 7)
+    Bookstand(212, 58, 56, 0, 11)
+    Bookstand(372, 58, 56, 0, 13)
+    Bookstand(434, 36, 60, 0, 17)
+    Bookstand(500, 14, 66, 0, 19)
+    Bookstand(572, -6, 76, 0, 23)
+    ' ladders that lean on the shelves
+    FOR EACH k IN [128, 486]
+        TK.BEAM(k, 30, k + 12, 159, 3, wood, 4)
+        TK.BEAM(k + 14, 30, k + 26, 159, 3, wood, 3)
+        FOR y = 36 TO 154 STEP 9
+            TK.BAR(k + 2 + INT((y - 30) * 0.093), y, 13, 2, wood[4])
+        NEXT y
+    NEXT
+    ' lamps on chains, each in its own glow
+    FOR k = 0 TO 4
+        x = [104, 236, 320, 404, 536][k]
+        y = [22, 44, 66, 44, 22][k]
+        DIM dx AS INTEGER
+        DIM dy AS INTEGER
+        FOR dy = -12 TO 14
+            FOR dx = -13 TO 13
+                DIM far AS DOUBLE = SQR(dx * dx + (dy - 3) * (dy - 3))
+                IF far < 13 ANDALSO (far < 8 ORELSE (dx + dy) MOD 2 = 0) THEN
+                    DIM c AS INTEGER = TK.AT(x + 4 + dx, y + 5 + dy)
+                    IF c > 1 THEN TK.DOT(x + 4 + dx, y + 5 + dy, TK.MOVED(c, 1))
+                ENDIF
+            NEXT dx
+        NEXT dy
+        TK.BAR(x + 3, 0, 1, y, stone[2])
+        TK.BAR(x, y, 8, 2, gold[1])
+        TK.BAR(x - 1, y + 2, 10, 9, gold[2])
+        TK.BAR(x, y + 3, 8, 7, gold[4])
+        TK.BAR(x + 2, y + 4, 4, 5, gold[5])
+        TK.BAR(x + 1, y + 11, 6, 1, gold[1])
+    NEXT k
+    ' forms in the air
+    FOR k = 0 TO 43
+        x = INT(TK.GRAIN(k, 1, 366) * 620) + 6
+        y = INT(TK.GRAIN(k, 2, 366) * 132) + 6
+        Flying(x, y, TK.GRAIN(k, 3, 366) * 6.28, k MOD 3 <> 0)
+    NEXT k
+    ' a whirl of them before the arch
+    FOR k = 0 TO 17
+        DIM turn AS DOUBLE = k * 0.9
+        Flying(320 + COS(turn) * (10 + k * 1.6), 142 - k * 5 + SIN(turn) * 4, turn * 1.3, TRUE)
+    NEXT k
+    ' the foot of the shelves: a step in the shade
+    TK.BAR(0, 154, PANO_W, 6, wood[1])
+    TK.BAR(0, 154, PANO_W, 1, wood[3])
+    TK.BAR(0, 158, PANO_W, 2, wood[0])
+ENDSUB

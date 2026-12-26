@@ -1,0 +1,158 @@
+' Draws the mine cart of the Audit Vaults as a figure: the cart of the tile set
+' (stamp "Mine cart" of set_vault, 2 x 2 tiles) in a picture of 48 x 48, its
+' wheels on row 43, so that it can roll and carry the three.
+'   jdBasic tools/bunnies/gen_sprites_vault_cart.jdb look [zoom] [per row] [picture]
+'   jdBasic tools/bunnies/gen_sprites_vault_cart.jdb make [folder]
+' Run from the root of the worktree. Clips: idle, roll (on a track from west
+' to east), roll_ns (seen from its end, on a track from north to south), ride
+' and ride_ns (the same with the ears of the three over the rim).
+OPTION "EXPLICIT"
+IMPORT SPRITE_KIT
+IMPORT SPR
+
+CONST BODY = 0
+CONST CLOTHES = 1
+CONST FACE = 2
+CONST GEAR = 3
+' Where the upper left corner of the tile stamp lies in the picture.
+CONST OX = 8
+CONST OY = 13
+
+' Clips: name, pictures, pictures a second.
+DIM clips AS ARRAY = [["idle", 1, 1], ["roll", 4, 10], ["roll_ns", 4, 10], ["ride", 4, 10], ["ride_ns", 4, 10]]
+' The riders from west to east: fur, tone, the inside of the ear, dark tips.
+DIM riders AS ARRAY = [["cream", 4, "pink", FALSE], ["ash", 3, "pink", FALSE], ["cream", 4, "pink", TRUE]]
+DIM caps AS ARRAY = [["pumpkin", 3], ["pink", 3], ["pumpkin", 3]]
+
+
+' A bar of the tile drawing: x, y, width, height in the measures of the stamp.
+SUB Bar(layer, x, y, wide, high, ramp$, tone)
+    SPR.FLAT(layer, SPR.BX(OX + x, OY + y, OX + x + wide - 1, OY + y + high - 1), ramp$, tone)
+ENDSUB
+
+' One pair of ears and the top of a cap, the middle of the head at column x
+' of the stamp, the crown at row y; hop lifts the ears.
+SUB Rider(k, x, y, hop)
+    DIM who AS ARRAY = riders[k]
+    DIM j AS INTEGER
+    FOR j = -1 TO 1 STEP 2
+        DIM tip_x AS DOUBLE = OX + x + j * 2.6 + IIF(hop > 0, j * 0.6, 0)
+        DIM tip_y AS DOUBLE = OY + y - 8 - hop
+        SPR.ADD(FACE, SPR.LI([[OX + x + j * 1.8, OY + y, 2], [tip_x, tip_y, 1.8]]) * SPR.BX(1, 1, 46, 46), who[0], who[1], 0)
+        SPR.OVER(FACE, SPR.BX(0, tip_y + 3, 47, 47) * SPR.LI([[OX + x + j * 1.8, OY + y, 0.5], [tip_x, tip_y, 0.5]]), who[2], 4)
+        IF who[3] THEN SPR.OVER(FACE, SPR.BX(0, 0, 47, tip_y + 1), "wood", 1)
+    NEXT j
+    SPR.ADD(FACE, SPR.OV(OX + x, OY + y + 1.4, 4, 2.6), caps[k][0], caps[k][1], 1)
+ENDSUB
+
+' The cart from its side. turn is the quarter its wheels have turned, lift
+' raises the tub over a joint of the rails, crew puts the three into it.
+SUB SideCart(turn, lift, crew AS BOOLEAN)
+    DIM x AS INTEGER
+    DIM k AS INTEGER
+    DIM up AS INTEGER = OY - lift
+    IF crew THEN
+        FOR k = 0 TO 2
+            Rider(k, 8.5 + k * 7.5, 5 - lift, IIF((turn + k) MOD 2 = 0, 1, 0))
+        NEXT k
+    ENDIF
+    ' the tub: wider at the top, iron bands, a lit rim
+    SPR.FLAT(CLOTHES, SPR.SH([[OX + 3, up + 8], [OX + 29, up + 8], [OX + 26, up + 24], [OX + 6, up + 24]]), "stone", 1)
+    SPR.FLAT(CLOTHES, SPR.SH([[OX + 4, up + 9], [OX + 15, up + 9], [OX + 14, up + 23], [OX + 7, up + 23]]), "stone", 2)
+    Bar(CLOTHES, 3, 7 - lift, 26, 2, "stone", 3)
+    Bar(CLOTHES, 3, 7 - lift, 26, 1, "ash", 4)
+    Bar(CLOTHES, 4, 9 - lift, 24, 1, "night", 1)
+    Bar(CLOTHES, 5, 15 - lift, 22, 1, "stone", 0)
+    Bar(CLOTHES, 6, 22 - lift, 20, 2, "stone", 0)
+    FOR EACH x IN [6, 12, 19, 25]
+        SPR.DOT(CLOTHES, OX + x, up + 12, "ash", 3)
+        SPR.DOT(CLOTHES, OX + x, up + 19, "ash", 2)
+    NEXT x
+    SPR.RAY(CLOTHES, OX + 3, up + 8, OX + 6, up + 24, "night", 1)
+    SPR.RAY(CLOTHES, OX + 28, up + 8, OX + 25, up + 24, "night", 0)
+    ' frame, buffers and wheels
+    Bar(BODY, 5, 24, 22, 2, "wood", 1)
+    Bar(BODY, 5, 24, 22, 1, "wood", 2)
+    Bar(BODY, 1, 20 - lift, 2, 2, "stone", 2)
+    Bar(BODY, 29, 20 - lift, 2, 2, "stone", 2)
+    FOR EACH x IN [10, 22]
+        SPR.FLAT(GEAR, SPR.OV(OX + x, OY + 27, 3.4, 3.4), "night", 1)
+        SPR.FLAT(GEAR, SPR.OV(OX + x, OY + 27, 2.2, 2.2), "stone", 1)
+        ' the light on a spoke goes round
+        DIM spoke AS ARRAY = [[-1, -1], [1, -1], [1, 1], [-1, 1]][turn MOD 4]
+        SPR.DOT(GEAR, OX + x + spoke[0], OY + 27 + spoke[1], "ash", 3)
+        SPR.DOT(GEAR, OX + x, OY + 27, "night", 0)
+    NEXT x
+ENDSUB
+
+' The cart from its end, on a track that runs from north to south.
+SUB EndCart(turn, lift, crew AS BOOLEAN)
+    DIM x AS INTEGER
+    DIM k AS INTEGER
+    DIM up AS INTEGER = OY - lift
+    IF crew THEN
+        ' two behind, the one in front is seen whole
+
+        Rider(2, 21, 3 - lift, IIF(turn MOD 2 = 0, 1, 0))
+        Rider(1, 11, 3 - lift, IIF(turn MOD 2 = 1, 1, 0))
+        Rider(0, 16, 5 - lift, IIF(turn MOD 2 = 0, 1, 0))
+    ENDIF
+    ' the wheels, seen on their treads, and the axle
+    Bar(BODY, 9, 26, 14, 2, "wood", 1)
+    Bar(BODY, 9, 26, 14, 1, "wood", 2)
+    FOR EACH x IN [6, 23]
+        Bar(GEAR, x, 23, 3, 8, "night", 1)
+        Bar(GEAR, x + 1, 24, 1, 6, "stone", 1)
+        SPR.DOT(GEAR, OX + x + 1, OY + 24 + (turn MOD 4) * 2 - IIF(turn MOD 4 = 3, 1, 0), "ash", 3)
+    NEXT x
+    ' the tub, narrower from here
+    SPR.FLAT(CLOTHES, SPR.SH([[OX + 6, up + 8], [OX + 26, up + 8], [OX + 24, up + 24], [OX + 8, up + 24]]), "stone", 1)
+    SPR.FLAT(CLOTHES, SPR.SH([[OX + 7, up + 9], [OX + 15, up + 9], [OX + 14, up + 23], [OX + 9, up + 23]]), "stone", 2)
+    Bar(CLOTHES, 6, 7 - lift, 20, 2, "stone", 3)
+    Bar(CLOTHES, 6, 7 - lift, 20, 1, "ash", 4)
+    Bar(CLOTHES, 7, 9 - lift, 18, 1, "night", 1)
+    Bar(CLOTHES, 7, 15 - lift, 18, 1, "stone", 0)
+    Bar(CLOTHES, 8, 22 - lift, 16, 2, "stone", 0)
+    FOR EACH x IN [9, 16, 22]
+        SPR.DOT(CLOTHES, OX + x, up + 12, "ash", 3)
+        SPR.DOT(CLOTHES, OX + x, up + 19, "ash", 2)
+    NEXT x
+    SPR.RAY(CLOTHES, OX + 6, up + 8, OX + 8, up + 24, "night", 1)
+    SPR.RAY(CLOTHES, OX + 25, up + 8, OX + 23, up + 24, "night", 0)
+    ' the hook for the next cart
+    Bar(CLOTHES, 15, 24 - lift, 2, 3, "stone", 2)
+    Bar(CLOTHES, 15, 26 - lift, 2, 1, "ash", 3)
+ENDSUB
+
+FUNC Frames(clip$, n) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM f AS INTEGER
+    FOR f = 0 TO n - 1
+        DIM lift AS INTEGER = IIF(clip$ <> "idle" ANDALSO f = 2, 1, 0)
+        IF RIGHT$(clip$, 3) = "_ns" THEN
+            EndCart(f, lift, LEFT$(clip$, 4) = "ride")
+        ELSE
+            SideCart(f, lift, clip$ = "ride")
+        ENDIF
+        PUSH(out, SPR.TAKEN())
+    NEXT f
+    RETURN out
+ENDFUNC
+
+DIM pictures AS ARRAY = []
+DIM listed AS ARRAY = []
+DIM one AS ARRAY
+DIM clip AS ARRAY
+SPR.OPEN(48, 48)
+SPR.FRESH()
+FOR EACH clip IN clips
+    FOR EACH one IN Frames(clip[0], clip[1])
+        PUSH(pictures, one)
+    NEXT one
+    PUSH(listed, SPR.CLIP(clip[0], clip[1], clip[2], TRUE))
+NEXT clip
+IF SPR.WORD$(1, "") = "make" THEN
+    SPR.SAVE(SPR.WORD$(2, "wasm/programs/bunnies") + "/prop_cart.png", 48, ["body", "clothes", "face", "tool"], pictures, listed)
+ELSE
+    SPR.LOOK(SPR.WORD$(4, "tmp/bunnies/look_vaultcart.png"), pictures, 48, 48, VAL(SPR.WORD$(2, "6")), VAL(SPR.WORD$(3, "4")), "stone", 2)
+ENDIF

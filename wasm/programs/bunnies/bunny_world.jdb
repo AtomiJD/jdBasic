@@ -136,6 +136,13 @@ SUB FreePictures()
     FOR EACH one IN swaps
         GFX.FREEIMAGE(one{"img"})
     NEXT one
+    FOR EACH one IN MAP.VALUES(carts)
+        GFX.FREEIMAGE(one{"img"})
+    NEXT one
+    carts = {}
+    IF gloom_img >= 0 THEN GFX.FREEIMAGE(gloom_img)
+    gloom_img = -1
+    gloom_sign$ = ""
     DIM cut = 0
     FOR EACH one IN greys
         FOR EACH cut IN MAP.VALUES(one{"cuts"})
@@ -356,6 +363,7 @@ SUB MakeSwaps()
 ENDSUB
 
 FUNC SwapOn(s) AS BOOLEAN
+    IF MAP.EXISTS(s, "switch") THEN RETURN SWITCHSET$(s{"switch"}) = s{"set"}
     IF s{"door"} THEN
         IF ISNONE(OPENDOOR) THEN RETURN FALSE
         DIM d = OPENDOOR
@@ -406,6 +414,238 @@ SUB DrawSwaps(place$, cam_x, cam_y)
     NEXT s
 ENDSUB
 
+' ---- carts and switches ----
+
+' The track is the layer "rails". The stamps of the tile set name its pieces:
+' "Rail ew" by the sides the track leaves a cell, "Buffer e" by its open side.
+' A switch is an object with `sides` (stem, through, branch) and `tiles`
+' (straight, turned); a lever names its `switch`. What is set and where a cart
+' stands is kept with the game under "track".
+DIM rail_cells = []             ' the layer "rails", [] on a map without a track
+DIM rail_kind = {}              ' tile of the track -> {"sides", "buffer"}
+DIM switch_at = {}              ' "col,row" -> the switch that lies there
+DIM carts = {}                  ' cart -> where it stands and its picture
+
+FUNC TrackState()
+    IF NOT MAP.EXISTS(BUNNY_RULES.S, "track") THEN BUNNY_RULES.S{"track"} = {}
+    RETURN BUNNY_RULES.S{"track"}
+ENDFUNC
+
+FUNC WayOf(side$)
+    DIM ways = {"n": [0, -1], "e": [1, 0], "s": [0, 1], "w": [-1, 0]}
+    RETURN ways{side$}
+ENDFUNC
+
+FUNC Across$(side$)
+    DIM other = {"n": "s", "e": "w", "s": "n", "w": "e"}
+    RETURN other{side$}
+ENDFUNC
+
+FUNC CellOf(o)
+    RETURN [INT(o{"x"} / TILE), INT(o{"y"} / TILE)]
+ENDFUNC
+
+FUNC TilesOf(o)
+    RETURN SELECT(LAMBDA t$ -> VAL(t$), SPLIT(Props(o){"tiles"}, " "))
+ENDFUNC
+
+FUNC TilePicture(tiles, cols)
+    DIM k = 0
+    DIM img = GFX.NEWTARGET(cols * TILE, INT(LEN(tiles) / cols) * TILE, FALSE)
+    GFX.TARGET img, TRUE
+    FOR k = 0 TO LEN(tiles) - 1
+        DIM t = tiles[k] - 1
+        IF t >= 0 THEN GFX.DRAWIMAGE_REGION(tiles_img, (t MOD 16) * TILE, INT(t / 16) * TILE, TILE, TILE, (k MOD cols) * TILE, INT(k / cols) * TILE)
+    NEXT k
+    GFX.TARGET BUNNY_CORE.VIEWIMAGE()
+    RETURN img
+ENDFUNC
+
+EXPORT FUNC SWITCHSET$(name$)
+    RETURN TrackState(){map_name$ + "/" + name$} ?? (Props(by_name{name$}){"set"} ?? "straight")
+ENDFUNC
+
+' Throws the switch a lever belongs to.
+EXPORT SUB PULLLEVER(name$)
+    DIM sw_name$ = Props(by_name{name$}){"switch"}
+    DIM state = TrackState()
+    state{map_name$ + "/" + sw_name$} = IIF(SWITCHSET$(sw_name$) = "turned", "straight", "turned")
+ENDSUB
+
+' The tiles of switches and levers leave the layers before the map is drawn:
+' the one that is set is shown as a picture of its own. A lever stays a wall.
+SUB LiftTrackTiles()
+    DIM o = NONE
+    DIM l = NONE
+    FOR EACH o IN APPEND(APPEND([], by_type{"switch"} ?? []), by_type{"lever"} ?? [])
+        DIM ids = TilesOf(o)
+        DIM c = CellOf(o)
+        FOR EACH l IN m{"layers"}
+            DIM grid = l{"data"}
+            IF grid[c[1]][c[0]] = ids[0] ORELSE grid[c[1]][c[0]] = ids[1] THEN
+                grid[c[1]][c[0]] = 0
+                l{"data"} = grid
+            ENDIF
+        NEXT l
+        IF Props(o){"type"} = "lever" THEN
+            walls[c[1]][c[0]] = 1
+            walls_low[c[1]][c[0]] = 1
+        ENDIF
+    NEXT o
+ENDSUB
+
+' The cells of a seal that is open are no walls.
+EXPORT SUB OPENSEALS()
+    DIM o = NONE
+    DIM c = 0
+    DIM r = 0
+    FOR EACH o IN by_type{"seal"} ?? []
+        IF BUNNY_RULES.HOLDS("flag.seal_" + (Props(o){"id"} ?? "")) THEN
+            FOR r = INT(o{"y"} / TILE) TO INT((o{"y"} + MAX([1, o{"h"} ?? 0]) - 1) / TILE)
+                FOR c = INT(o{"x"} / TILE) TO INT((o{"x"} + MAX([1, o{"w"} ?? 0]) - 1) / TILE)
+                    walls[r][c] = 0
+                    walls_low[r][c] = 0
+                NEXT c
+            NEXT r
+        ENDIF
+    NEXT o
+ENDSUB
+
+' The cell beside a buffer where a cart rests, and the side it leaves by.
+FUNC RestCell(buffer$)
+    DIM c = CellOf(by_name{buffer$})
+    DIM side$ = rail_kind{STR$(rail_cells[c[1]][c[0]])}{"sides"}
+    DIM way = WayOf(side$)
+    RETURN [c[0] + way[0], c[1] + way[1], side$]
+ENDFUNC
+
+SUB MakeTrack()
+    DIM l = NONE
+    DIM o = NONE
+    DIM st = NONE
+    DIM k = 0
+    rail_cells = []
+    rail_kind = {}
+    switch_at = {}
+    carts = {}
+    FOR EACH l IN m{"layers"}
+        IF l{"name"} = "rails" THEN rail_cells = l{"data"}
+    NEXT l
+    IF LEN(rail_cells) = 0 THEN EXITSUB
+    DIM cart_stamp = NONE
+    FOR EACH st IN BUNNY_CORE.READ(REPLACE$(m{"tileset"}, ".png", ".json")){"stamps"} ?? []
+        DIM w = SPLIT(st{"name"}, " ")
+        IF LEN(w) = 2 ANDALSO (w[0] = "Rail" ORELSE w[0] = "Buffer") THEN rail_kind{STR$(st{"tiles"}[0])} = {"sides": w[1], "buffer": w[0] = "Buffer"}
+        IF st{"name"} = (here{"cart"} ?? "Mine cart") THEN cart_stamp = st
+    NEXT st
+    FOR EACH o IN APPEND(APPEND([], by_type{"switch"} ?? []), by_type{"lever"} ?? [])
+        DIM ids = TilesOf(o)
+        DIM c = CellOf(o)
+        DIM sw_name$ = IIF(Props(o){"type"} = "lever", Props(o){"switch"}, o{"name"})
+        IF Props(o){"type"} = "switch" THEN switch_at{STR$(c[0]) + "," + STR$(c[1])} = o
+        FOR k = 0 TO 1
+            PUSH(swaps, {"img": TilePicture([ids[k]], 1), "x": c[0] * TILE, "y": c[1] * TILE, "w": TILE, "h": TILE, "place": "under", "when": "", "door": FALSE, "on": FALSE, "asked": -1000, "switch": sw_name$, "set": ["straight", "turned"][k]})
+        NEXT k
+    NEXT o
+    FOR EACH o IN by_type{"cart"} ?? []
+        IF ISNONE(cart_stamp) THEN THROW "the tile set has no picture of a cart"
+        DIM buffer$ = TrackState(){map_name$ + "/" + o{"name"}} ?? Props(o){"at"}
+        DIM rest = RestCell(buffer$)
+        carts{o{"name"}} = {"name": o{"name"}, "img": TilePicture(cart_stamp{"tiles"}, cart_stamp{"cols"}), "w": cart_stamp{"cols"} * TILE, "h": cart_stamp{"rows"} * TILE, "x": rest[0] * TILE + TILE / 2, "y": (rest[1] + 1) * TILE, "cell": [rest[0], rest[1]], "at": buffer$}
+        walls[rest[1]][rest[0]] = walls[rest[1]][rest[0]] + 1
+    NEXT o
+ENDSUB
+
+' The side a cart leaves a cell by that it entered from `came$`, "" where the
+' track ends.
+FUNC OutOf$(col, row, came$)
+    DIM key$ = STR$(col) + "," + STR$(row)
+    IF MAP.EXISTS(switch_at, key$) THEN
+        DIM sides$ = Props(switch_at{key$}){"sides"}
+        IF came$ <> LEFT$(sides$, 1) THEN RETURN LEFT$(sides$, 1)
+        RETURN IIF(SWITCHSET$(switch_at{key$}{"name"}) = "turned", MID$(sides$, 2, 1), MID$(sides$, 1, 1))
+    ENDIF
+    DIM kind = rail_kind{STR$(rail_cells[row][col])} ?? NONE
+    IF ISNONE(kind) THEN RETURN ""
+    IF LEN(kind{"sides"}) = 4 THEN RETURN Across$(came$)
+    IF INSTR(kind{"sides"}, came$) < 0 THEN RETURN ""
+    RETURN REPLACE$(kind{"sides"}, came$, "")
+ENDFUNC
+
+' The way of a cart from the buffer it stands at to the next one: the cells it
+' runs over and the name of that buffer, "" when the track leads to none.
+EXPORT FUNC CARTWAY(cart$)
+    DIM rest = RestCell(carts{cart$}{"at"})
+    DIM cells = [[rest[0], rest[1]]]
+    DIM col = rest[0]
+    DIM row = rest[1]
+    DIM came$ = Across$(rest[2])
+    DIM o = NONE
+    DIM n = 0
+    FOR n = 1 TO cols_n * rows_n
+        DIM out$ = OutOf$(col, row, came$)
+        IF out$ = "" THEN EXITFOR
+        DIM way = WayOf(out$)
+        col = col + way[0]
+        row = row + way[1]
+        IF col < 0 ORELSE row < 0 ORELSE col >= cols_n ORELSE row >= rows_n THEN EXITFOR
+        DIM kind = rail_kind{STR$(rail_cells[row][col])} ?? {"buffer": FALSE}
+        IF kind{"buffer"} THEN
+            FOR EACH o IN by_type{"buffer"} ?? []
+                IF CellOf(o)[0] = col ANDALSO CellOf(o)[1] = row THEN RETURN {"cells": cells, "to": o{"name"}}
+            NEXT o
+            EXITFOR
+        ENDIF
+        PUSH(cells, [col, row])
+        came$ = Across$(out$)
+    NEXT n
+    RETURN {"cells": cells, "to": ""}
+ENDFUNC
+
+' Shows a cart at a place of the map while it runs.
+EXPORT SUB CARTTO(cart$, x, y)
+    carts{cart$}{"x"} = x
+    carts{cart$}{"y"} = y
+ENDSUB
+
+' The cart stands at a buffer from now on, and the party beside it.
+EXPORT SUB CARTREST(cart$, buffer$)
+    DIM cart = carts{cart$}
+    DIM rest = RestCell(buffer$)
+    DIM state = TrackState()
+    walls[cart{"cell"}[1]][cart{"cell"}[0]] = walls[cart{"cell"}[1]][cart{"cell"}[0]] - 1
+    walls[rest[1]][rest[0]] = walls[rest[1]][rest[0]] + 1
+    cart{"cell"} = [rest[0], rest[1]]
+    cart{"at"} = buffer$
+    cart{"x"} = rest[0] * TILE + TILE / 2
+    cart{"y"} = (rest[1] + 1) * TILE
+    state{map_name$ + "/" + cart$} = buffer$
+    DIM dry = FREEPLACE(cart{"x"}, cart{"y"} + TILE / 2)
+    PutParty(dry[0], dry[1], "up")
+ENDSUB
+
+' The buffer a cart stands at.
+EXPORT FUNC CARTAT$(cart$)
+    RETURN carts{cart$}{"at"}
+ENDFUNC
+
+' The party is in the cart and not seen, or out of it again.
+EXPORT SUB RIDING(on_now)
+    DIM a = NONE
+    FOR EACH a IN ACTORS
+        IF a{"kind"} = "hero" ORELSE (a{"follows"} ?? FALSE) THEN a{"hidden"} = on_now
+    NEXT a
+ENDSUB
+
+SUB DrawCarts(cam_x, cam_y)
+    DIM cart = NONE
+    FOR EACH cart IN MAP.VALUES(carts)
+        DIM sx = cart{"x"} - cart{"w"} / 2 - cam_x
+        DIM sy = cart{"y"} - cart{"h"} - cam_y
+        IF sx < VIEW_W ANDALSO sx + cart{"w"} > 0 ANDALSO sy < VIEW_H ANDALSO sy + cart{"h"} > 0 THEN GFX.DRAWQUAD(cart{"img"}, [sx, sx + cart{"w"}, sx + cart{"w"}, sx], [sy, sy, sy + cart{"h"}, sy + cart{"h"}], 255, "BLEND", 1)
+    NEXT cart
+ENDSUB
+
 ' ---- opening a map ----
 
 DIM by_name = {}                ' the objects of the map by name and by type
@@ -422,7 +662,7 @@ SUB SortObjects()
         IF NOT MAP.EXISTS(by_name, o{"name"}) THEN by_name{o{"name"}} = o
         IF NOT MAP.EXISTS(by_type, kind$) THEN by_type{kind$} = []
         PUSH(by_type{kind$}, o)
-        IF kind$ = "sign" ORELSE kind$ = "search" ORELSE kind$ = "dig" ORELSE kind$ = "bell" ORELSE kind$ = "pier" ORELSE (kind$ = "spot" ANDALSO MAP.EXISTS(Props(o), "talk")) THEN PUSH(to_touch, o)
+        IF kind$ = "sign" ORELSE kind$ = "search" ORELSE kind$ = "dig" ORELSE kind$ = "bell" ORELSE kind$ = "pier" ORELSE kind$ = "lever" ORELSE kind$ = "seal" ORELSE (kind$ = "lamp" ANDALSO (Props(o){"lit"} ?? 0) = 0) ORELSE (kind$ = "spot" ANDALSO MAP.EXISTS(Props(o), "talk")) THEN PUSH(to_touch, o)
     NEXT o
 ENDSUB
 
@@ -471,8 +711,11 @@ EXPORT SUB OPENMAP(name$, at$)
             IF Props(o){"type"} = "grey" THEN PUSH(greys, {"id": Props(o){"id"}, "x": o{"x"}, "y": o{"y"}, "w": o{"w"}, "h": o{"h"}, "ring": -1, "cx": 0, "cy": 0, "cuts": {}})
         NEXT o
         FindWalls
+        LiftTrackTiles
+        OPENSEALS
         Bake
         MakeSwaps
+        MakeTrack
         DIM filled = ZEROS([rows_n, cols_n])
         DIM l = NONE
         FOR EACH l IN m{"layers"}
@@ -830,7 +1073,8 @@ SUB MakeOne(o)
     DIM a = NONE
     DIM mid_x = o{"x"} + (o{"w"} ?? 0) / 2
     DIM foot_y = o{"y"} + (o{"h"} ?? 0)
-    IF NOT BUNNY_RULES.HOLDS(p{"when"} ?? "") THEN EXITSUB
+    ' A light with a condition is kept: it burns while the condition holds.
+    IF (p{"type"} ?? "") <> "light" ANDALSO NOT BUNNY_RULES.HOLDS(p{"when"} ?? "") THEN EXITSUB
     SWITCH p{"type"} ?? ""
         CASE "person"
             IF NOT ISNONE(BUNNY_RULES.MEMBER(id$)) THEN EXITSUB
@@ -892,7 +1136,7 @@ SUB MakeOne(o)
             a = NewActor(o{"name"}, "push", id$, "", mid_x, foot_y)
             a{"solid"} = TRUE
         CASE "light"
-            PUSH(lights, {"x": o{"x"}, "y": o{"y"}, "color": p{"color"} ?? "warm", "size": p{"size"} ?? 90, "flicker": p{"flicker"} ?? 0, "breathe": p{"breathe"} ?? 0, "night": p{"night"} ?? 0, "moths": p{"moths"} ?? 0, "mirror": p{"mirror"} ?? 0})
+            PUSH(lights, {"x": o{"x"}, "y": o{"y"}, "color": p{"color"} ?? "warm", "size": p{"size"} ?? 90, "flicker": p{"flicker"} ?? 0, "breathe": p{"breathe"} ?? 0, "night": p{"night"} ?? 0, "moths": p{"moths"} ?? 0, "mirror": p{"mirror"} ?? 0, "when": p{"when"} ?? ""})
         CASE "sound"
             PUSH(sounds, {"id": id$, "x": o{"x"}, "y": o{"y"}, "size": p{"size"} ?? 160})
     ENDSWITCH
@@ -1162,6 +1406,73 @@ SUB DrawShadow(cam_x, cam_y)
     GFX.DRAWQUAD(shadow_img, [x - 120, x + 120, x + 120, x - 120], [y - beat, y - beat, y + beat, y + beat], 120, "BLEND", 1)
 ENDSUB
 
+' ---- wind and waves at sea ----
+
+DIM gust_in$ AS STRING = ""
+
+' On a map with objects of type "gust" and "wave" the ship is pushed: a gust
+' shoves it the way it blows while the ship is inside, a wave carries a ship
+' that is steered the way the wave runs. A gust that drives the ship on a rock
+' sets it back to the last buoy it passed: the spots "buoy_1", "buoy_2", ...
+' in their order, or the start of the map before the first one. What happened
+' is left in SEA_NEWS$ for the game to tell.
+EXPORT DIM SEA_NEWS$ = ""
+
+FUNC BuoyNow()
+    RETURN BUNNY_RULES.S{"flags"}{"buoy_" + map_name$} ?? 0
+ENDFUNC
+
+SUB BackToBuoy()
+    DIM o = by_name{"buoy_" + STR$(BuoyNow())} ?? by_name{BUNNY_RULES.S{"at"}} ?? by_name{"start"}
+    BUNNY_SOUND.SFX("splash_boat", 0.5, 0.7)
+    PutParty(o{"x"}, o{"y"}, PLAYER{"face"})
+    SEA_NEWS$ = "storm.back"
+ENDSUB
+
+' Moves the ship by a push. FALSE when a rock is in the way.
+FUNC Shoved(way, far) AS BOOLEAN
+    DIM p = PLAYER
+    IF Blocked(p{"x"} + way[0] * far, p{"y"} + way[1] * far) THEN RETURN FALSE
+    p{"x"} = p{"x"} + way[0] * far
+    p{"y"} = p{"y"} + way[1] * far
+    RETURN TRUE
+ENDFUNC
+
+EXPORT SUB DRIFT(dx, dy)
+    DIM p = PLAYER
+    DIM o = NONE
+    DIM spent = SPENTNOW()
+    FOR EACH o IN by_type{"spot"} ?? []
+        IF LEFT$(o{"name"}, 5) = "buoy_" ANDALSO VAL(MID$(o{"name"}, 5)) = BuoyNow() + 1 ANDALSO ABS(o{"x"} - p{"x"}) + ABS(o{"y"} - p{"y"}) < 44 THEN
+            BUNNY_RULES.S{"flags"}{"buoy_" + map_name$} = BuoyNow() + 1
+            BUNNY_SOUND.SFX("tide_bell", 0.5, 1.2)
+            SEA_NEWS$ = "storm.buoy"
+        ENDIF
+    NEXT o
+    FOR EACH o IN by_type{"wave"} ?? []
+        DIM run = WayOf(Props(o){"dir"})
+        IF Inside(o, p{"x"}, p{"y"}) ANDALSO dx = run[0] ANDALSO dy = run[1] THEN
+            DIM carried = Shoved(run, ((W{"storm"} ?? {}){"wave"} ?? 70) * spent)
+        ENDIF
+    NEXT o
+    DIM gust_here$ = ""
+    FOR EACH o IN by_type{"gust"} ?? []
+        IF Inside(o, p{"x"}, p{"y"}) THEN
+            ' The gust is heard as the ship comes into it.
+            gust_here$ = o{"name"}
+            IF gust_in$ = "" THEN BUNNY_SOUND.SFX("storm_gust", 0.5, 0.8)
+            gust_in$ = gust_here$
+            ' The wind comes in gusts: it swells and drops about every three seconds.
+            DIM swell = 0.6 + 0.4 * SIN(BUNNY_CORE.NOW_MS / 480 + o{"x"})
+            IF NOT Shoved(WayOf(Props(o){"dir"}), (Props(o){"force"} ?? 40) * ((W{"storm"} ?? {}){"gust"} ?? 1) * swell * spent) THEN
+                BackToBuoy
+                EXITSUB
+            ENDIF
+        ENDIF
+    NEXT o
+    IF gust_here$ = "" THEN gust_in$ = ""
+ENDSUB
+
 SUB WalkPlayer()
     IF HOPPING() THEN
         Fly
@@ -1170,11 +1481,15 @@ SUB WalkPlayer()
     DIM dx = IIF(BUNNY_CORE.HELD("right"), 1, 0) - IIF(BUNNY_CORE.HELD("left"), 1, 0)
     DIM dy = IIF(BUNNY_CORE.HELD("down"), 1, 0) - IIF(BUNNY_CORE.HELD("up"), 1, 0)
     StepPlayer(dx, dy, BUNNY_CORE.HELD("run"))
+    IF sailing ANDALSO (MAP.EXISTS(by_type, "gust") ORELSE MAP.EXISTS(by_type, "wave")) THEN DRIFT(dx, dy)
 ENDSUB
 
 EXPORT SUB StepPlayer(dx, dy, fast)
     DIM p = PLAYER
-    DIM go = SPENTNOW() * IIF(sailing, W{"walk"}{"sail"} ?? 104, IIF(fast, W{"walk"}{"run"}, W{"walk"}{"speed"}))
+    DIM sail_speed = W{"walk"}{"sail"} ?? 104
+    ' Where wind and waves are, the ship is as slow as the storm makes it.
+    IF MAP.EXISTS(by_type, "gust") ORELSE MAP.EXISTS(by_type, "wave") THEN sail_speed = (W{"storm"} ?? {}){"sail"} ?? sail_speed
+    DIM go = SPENTNOW() * IIF(sailing, sail_speed, IIF(fast, W{"walk"}{"run"}, W{"walk"}{"speed"}))
     DIM hit_one = NONE
     p{"moving"} = dx <> 0 ORELSE dy <> 0
     p{"fast"} = fast
@@ -1628,12 +1943,20 @@ EXPORT FUNC NEARBY()
             DIM ox = CLAMP(px, o{"x"}, o{"x"} + (o{"w"} ?? 0))
             DIM oy = CLAMP(py, o{"y"}, o{"y"} + (o{"h"} ?? 0))
             far = SQR((ox - px) ^ 2 + (oy - py) ^ 2) + 3
-            IF far < MIN([least, 22]) ANDALSO NOT Taken(o{"name"}) ANDALSO BUNNY_RULES.HOLDS(Props(o){"when"} ?? "") THEN
+            IF far < MIN([least, 22]) ANDALSO NOT (kind$ = "lamp" ANDALSO BUNNY_RULES.HOLDS("flag." + o{"name"})) ANDALSO NOT Taken(o{"name"}) ANDALSO BUNNY_RULES.HOLDS(Props(o){"when"} ?? "") THEN
                 least = far
                 best = {"type": kind$, "name": o{"name"}, "actor": NONE, "props": Props(o), "x": o{"x"} + (o{"w"} ?? 0) / 2, "y": o{"y"} - 14}
             ENDIF
         ENDIF
     NEXT o
+    DIM cart = NONE
+    FOR EACH cart IN MAP.VALUES(carts)
+        far = SQR((cart{"x"} - px) ^ 2 + (cart{"y"} - TILE / 2 - py) ^ 2)
+        IF far < MIN([least, 24]) THEN
+            least = far
+            best = {"type": "cart", "name": cart{"name"}, "actor": NONE, "props": {}, "x": cart{"x"}, "y": cart{"y"} - 40}
+        ENDIF
+    NEXT cart
     RETURN best
 ENDFUNC
 
@@ -2109,6 +2432,77 @@ SUB DrawMoths(l, cam_x, cam_y)
     DRAWCOLOR 255, 255, 255, 255
 ENDSUB
 
+' ---- the dark of a map ----
+
+' A map whose entry in data_world.json has "gloom" lies in the dark until its
+' condition "until" holds: {"color": [r, g, b], "alpha": 0-255, "until": ...}.
+' The dark is one picture of the whole map with a hole at every light that
+' burns. Which lights burn is asked a few times a second, and the picture is
+' drawn again only when the answer changes.
+DIM gloom_img = -1
+DIM gloom_asked = -1000
+DIM gloom_sign$ = ""
+
+' What a lamp of this map needs to be lit, "" when it needs nothing.
+EXPORT FUNC LAMPNEEDS$()
+    RETURN here{"lamp_needs"} ?? ""
+ENDFUNC
+
+EXPORT FUNC INGLOOM() AS BOOLEAN
+    IF NOT MAP.EXISTS(here, "gloom") THEN RETURN FALSE
+    DIM till$ = here{"gloom"}{"until"} ?? ""
+    RETURN till$ = "" ORELSE NOT BUNNY_RULES.HOLDS(till$)
+ENDFUNC
+
+FUNC Burns(l) AS BOOLEAN
+    RETURN l{"when"} = "" ORELSE BUNNY_RULES.HOLDS(l{"when"})
+ENDFUNC
+
+' The dark with its holes, from the rim of every light inwards: a ring that is
+' drawn later is brighter and lies over the darker rings of the lights beside it.
+SUB MakeGloom(burning)
+    DIM g = here{"gloom"}
+    DIM c = g{"color"}
+    DIM fine = g{"fine"} ?? 2
+    DIM rings_n = g{"rings"} ?? 24
+    DIM wide = INT(cols_n * TILE / fine)
+    DIM high = INT(rows_n * TILE / fine)
+    DIM l = NONE
+    DIM k = 0
+    IF gloom_img < 0 THEN gloom_img = GFX.NEWTARGET(wide, high, TRUE)
+    GFX.TARGET gloom_img, TRUE
+    GFX.BLEND "NONE"
+    DRAWCOLOR c[0], c[1], c[2], g{"alpha"}
+    RECT 0, 0, wide, high, TRUE
+    FOR k = rings_n TO 1 STEP -1
+        DRAWCOLOR c[0], c[1], c[2], INT(g{"alpha"} * ((k - 1) / rings_n) ^ 1.5)
+        FOR EACH l IN burning
+            DIM reach = l{"size"} * 0.8 * k / rings_n / fine
+            ELLIPSE l{"x"} / fine, l{"y"} / fine, reach, reach, TRUE
+        NEXT l
+    NEXT k
+    DRAWCOLOR 255, 255, 255, 255
+    GFX.TARGET BUNNY_CORE.VIEWIMAGE()
+ENDSUB
+
+SUB DrawGloom(cam_x, cam_y)
+    IF NOT INGLOOM() THEN EXITSUB
+    IF gloom_img < 0 ORELSE BUNNY_CORE.NOW_MS - gloom_asked > 200 THEN AskGloom
+    DIM wide = cols_n * TILE
+    DIM high = rows_n * TILE
+    GFX.DRAWQUAD(gloom_img, [-cam_x, wide - cam_x, wide - cam_x, -cam_x], [-cam_y, -cam_y, high - cam_y, high - cam_y], 255, "BLEND", 1)
+ENDSUB
+
+SUB AskGloom()
+    gloom_asked = BUNNY_CORE.NOW_MS
+    DIM burning = FILTER(LAMBDA l -> l{"night"} = 0 ANDALSO Burns(l), lights)
+    DIM sign$ = map_name$ + " " + JOIN(SELECT(LAMBDA l -> STR$(l{"x"}) + "," + STR$(l{"y"}), burning), " ")
+    IF sign$ <> gloom_sign$ THEN
+        MakeGloom(burning)
+        gloom_sign$ = sign$
+    ENDIF
+ENDSUB
+
 SUB DrawLight(cam_x, cam_y)
     DIM sky = SKYNOW()
     DIM l = NONE
@@ -2116,8 +2510,9 @@ SUB DrawLight(cam_x, cam_y)
     IF sky[3] > 0 THEN BUNNY_CORE.GLASS(0, 0, VIEW_W, VIEW_H, INT(TAKE(3, sky)), sky[3])
     DrawRays(cam_x, cam_y)
     BUNNY_WEATHER.DRAWWEATHER(cam_x, cam_y)
+    DrawGloom(cam_x, cam_y)
     FOR EACH l IN near_lights
-        IF night ORELSE l{"night"} = 0 THEN
+        IF (night ORELSE l{"night"} = 0) ANDALSO Burns(l) THEN
             DIM strength = IIF(night, 150, 60)
             IF l{"flicker"} = 1 THEN strength = strength * (0.88 + 0.12 * SIN(BUNNY_CORE.NOW_MS / 90 + l{"x"}) * SIN(BUNNY_CORE.NOW_MS / 37))
             IF l{"breathe"} = 1 THEN strength = strength * (0.78 + 0.22 * SIN(BUNNY_CORE.NOW_MS / 1100 + l{"x"} * 0.7))
@@ -2133,7 +2528,7 @@ SUB DrawLight(cam_x, cam_y)
     FOR EACH cap IN caps
         IF cap{"id"} = "glowcap" ANDALSO cap{"clip"} = "on" ANDALSO InView(cap{"x"}, cap{"y"}) THEN GLOW("glow", cap{"x"} - cam_x, cap{"y"} - 12 - cam_y, 170, 190 * CLAMP(((cap{"lit"} ?? 0) - BUNNY_CORE.NOW_MS) / 700, 0, 1))
     NEXT cap
-    IF (spot_info{"lamp"} ?? FALSE) ORELSE ((here{"dark"} ?? FALSE) ANDALSO BUNNY_RULES.AMOUNT(W{"lamp"}{"carried"}) > 0) THEN GLOW(W{"lamp"}{"color"}, PLAYER{"x"} - cam_x, PLAYER{"y"} - 14 - cam_y, W{"lamp"}{"size"} * 1.6, W{"lamp"}{"strength"})
+    IF (spot_info{"lamp"} ?? FALSE) ORELSE INGLOOM() ORELSE ((here{"dark"} ?? FALSE) ANDALSO BUNNY_RULES.AMOUNT(W{"lamp"}{"carried"}) > 0) THEN GLOW(W{"lamp"}{"color"}, PLAYER{"x"} - cam_x, PLAYER{"y"} - 14 - cam_y, W{"lamp"}{"size"} * 1.6, W{"lamp"}{"strength"})
 ENDSUB
 
 SUB HearPlaces()
@@ -2357,12 +2752,17 @@ SUB DrawActor(a, cam_x, cam_y)
         ' The bow is drawn to the right; the boat turns round to sail left.
         IF a{"face"} = "left" THEN sail_left = TRUE
         IF a{"face"} = "right" THEN sail_left = FALSE
+        ' A map may name a ship of its own: its sheets end in the number of the
+        ' paint, and the crew is part of the picture.
+        DIM vessel$ = "prop_boat"
+        DIM own_ship$ = MAPDATA(){"ship"} ?? ""
+        IF own_ship$ <> "" THEN vessel$ = own_ship$ + STR$(MAX([1, BUNNY_RULES.S{"flags"}{"ship_paint"} ?? 1]))
         IF sail_left THEN
-            DrawTurned("prop_boat", IIF(a{"moving"} ANDALSO NOT still_sea, "sail", "idle"), ms, x, y + 5 + bob)
+            DrawTurned(vessel$, IIF(a{"moving"} ANDALSO NOT still_sea, "sail", "idle"), ms, x, y + 5 + bob)
         ELSE
-            BUNNY_CORE.DRAWFEET("prop_boat", IIF(a{"moving"} ANDALSO NOT still_sea, "sail", "idle"), ms, x, y + 5 + bob)
+            BUNNY_CORE.DRAWFEET(vessel$, IIF(a{"moving"} ANDALSO NOT still_sea, "sail", "idle"), ms, x, y + 5 + bob)
         ENDIF
-        BUNNY_CORE.DRAWFEET(a{"sheet"}, "idle_" + a{"face"}, ms, x, y - 5 + bob)
+        IF own_ship$ = "" THEN BUNNY_CORE.DRAWFEET(a{"sheet"}, "idle_" + a{"face"}, ms, x, y - 5 + bob)
         EXITSUB
     ENDIF
     IF a{"moving"} ANDALSO (a{"fast"} ?? FALSE) THEN ms = ms * 1.5
@@ -2432,6 +2832,7 @@ EXPORT SUB DRAW()
         DrawMoving(cam_x, cam_y, TRUE)
     ENDIF
     DrawSwaps("under", cam_x, cam_y)
+    DrawCarts(cam_x, cam_y)
     DrawShelves(cam_x, cam_y)
     DIM near = FILTER(LAMBDA USE(cam_x, cam_y) q -> NOT q{"hidden"} ANDALSO q{"x"} > cam_x - 40 ANDALSO q{"x"} < cam_x + 680 ANDALSO q{"y"} > cam_y - 20 ANDALSO q{"y"} < cam_y + 430 ANDALSO InView(q{"x"}, q{"y"} - 4) ANDALSO NOT Sheltered(q), Around())
     DrawWater(near, cam_x, cam_y)

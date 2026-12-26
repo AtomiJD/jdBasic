@@ -1,0 +1,16 @@
+' Draws set_vault_rooms: the archive, the counting room and the gate house of
+' the Audit Vaults from the inside, the insides of the ship, and the shelves of
+' the battle in the archive.
+'   jdBasic tools/bunnies/gen_tiles_vault_rooms.jdb       (from the root of the worktree)
+' The pictures are in the modules tkvaultrooms.jdb, tkvaultroomthings.jdb,
+' tkvaultship.jdb and tkvaultroomsfar.jdb beside this file.
+OPTION "EXPLICIT"
+IMPORT TK, TKVAULTROOMS, TKVAULTROOMTHINGS, TKVAULTSHIP, TKVAULTROOMSFAR
+
+TK.NEWSHEET()
+TKVAULTROOMS.STRUCTURE
+TKVAULTROOMTHINGS.FURNITURE
+TKVAULTSHIP.THINGS
+TKVAULTROOMSFAR.SHELVES
+TK.PANORAMA("Far shelves", "Far shelves")
+TK.WRITESHEET("wasm/programs/bunnies", "set_vault_rooms", FALSE)

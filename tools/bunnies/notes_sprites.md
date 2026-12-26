@@ -395,3 +395,113 @@ a body as all effects do.
 
 `gen_sprites_bay_all.jdb cast` and `foes` put the finished files together as
 `tmp/bunnies/samples/bay_cast.png` and `bay_foes.png`.
+
+## The Paper Golem
+
+Eight parts, back to front, as the engine reads them from `data_battle.json`:
+
+```json
+"golem":{"half":60,"high":120,"parts":[["arm_l",-88,-59],["arm_r",24,-59],["body_b",-32,-59],["body_t",-32,-97],["chest",-32,-97,{"phase":2}],["shoulder_l",-80,-100],["shoulder_r",16,-100],["head",-32,-125]]}
+```
+
+- `parts` as with the owl: upper left corner of the 64 x 64 frame, seen from the
+  middle of the feet. The feet stand on row 59 of `body_b`.
+- `chest`, the invoice, is drawn from the second part of the battle on. Its
+  clip `letter` (4 pictures, held 4 2 4 1 steps, rate 4, on and on) is in the
+  sheet; the part plays it in the third part of the battle (`phase_clip`).
+- The idle pictures reach from -83 (a loose leaf; the fist ends at -58) to 58
+  beside the middle of the feet and 114 up; all clips together from -83 to 86
+  and 124 up.
+
+All parts play `idle attack special hurt down` in step, with the pictures, rates
+and steps of the Giant Crab.
+
+## Bosses of parts in check_sprites.jdb
+
+`check_sprites.jdb [folder] [what] [battle data]` takes the bosses and the
+places of their parts from the battle data. For every boss with `parts`:
+
+- every part has its sheet and can play `idle attack special hurt down`, the
+  clip `rest` names for it and the clip of its `state_clip`;
+- every picture of every clip, put together, holds at its joints: all parts
+  whose frames lie over another are reached from the first over parts that
+  share a pixel, also when one of the two lies one pixel off. A part with a clip
+  the others lack plays it over each of their idle pictures. Parts that come
+  with a later part of the battle are tested with and without;
+- the idle pictures are one figure, no part more than one free pixel away, and
+  stand on the line of the feet (lowest row 0 or -1);
+- no picture reaches below the line of the feet;
+- all pictures lie inside the battle picture of 640 x 360 at the place `boss`.
+
+The quarters of the king have no joints, their frames lie side by side. What
+only one boss has stays in `CheckJoints` (owl), `CheckCrab` and `CheckGolem`:
+which part covers the edge of which.
+
+# Notes on the figures of chapter 4
+
+## Persons of the vaults
+
+`gen_sprites_vault_folk.jdb`; `npc_` with the clips of all persons, `face_` with
+`neutral happy angry sad`. A table (`looks`) says how each is built; `kind`
+chooses the head, the paws and the tail.
+
+| Id | Who | `work` |
+|---|---|---|
+| `auditor` | woodlouse, green shade, pince-nez, a sealed ledger | opens the book, lowers the quill and dares not |
+| `clerk` | olm, pale, red gills, thick glasses, a pencil, an armful of files | a sheet finds its place in the box |
+| `gatekeeper` | stag beetle, cap of the office, two rows of buttons, a stamp in each hand | stamps the form from the left, then from the right |
+| `lampman` | fire salamander, a cap of flame colour, a pole with a wick | reaches up, the lamp goes on |
+| `foreman` | mole, red helmet, moustache, waistcoat, the plan of the shift | reads the plan and points |
+| `mole_a` | mole, leather helmet, blue dungarees, one carrot in the pocket, a pick | swings the pick |
+| `mole_b` | brown mole, tin helmet, green dungarees with a patch, a shovel | digs and throws |
+| `mechanic` | rat, goggles on the forehead, oily dungarees, a wrench | tightens a wheel of a cart |
+
+Tools are not drawn in the views from behind.
+
+## Animals of the vaults
+
+`gen_sprites_vault_animals.jdb`; clips `idle move special`, 6 each.
+
+| Id | `special` |
+|---|---|
+| `cavebat` | wakes, stretches a wing, yawns; `idle` sleeps head down, `move` flies |
+| `glowworm` | its lamp flares |
+| `pony` | eats a carrot from the ground |
+| `mouse` | eats a form from the edge inward; `move` carries one off |
+| `canary` | sings, and the lamp on its helmet is lit |
+
+`bat` is the bat of Whisper Wood, so the one of the vaults is `cavebat`. The
+checker lets only the ids of its list `flyers` leave row 27 in `idle`; for that
+the sleeping bat hangs in a frame of pit props that stands on the ground
+(`PERCH` in the generator).
+
+## The mine cart
+
+`gen_sprites_vault_cart.jdb`; `prop_cart`, 48 x 48, the wheels on row 43. It is
+the stamp "Mine cart" of `set_vault` drawn again in the same tones, 13 rows
+lower and 8 columns to the right, without the shadow on the ground. Clips:
+ `idle` (1), `roll` (4, seen from its side, track west to
+east), `roll_ns` (4, seen from its end), `ride` and `ride_ns` (4 each, the ears
+of the three over the rim).
+
+`gen_sprites_vault_all.jdb make [folder] [folk,animals,cart,golem]` runs the
+generators of the chapter; `folk` puts persons, animals and cart together as a
+picture.
+
+## Icons of the vaults
+
+`icon_vault`, 24, one clip for each of the 9 things of the chapter (`needle
+taper malt gift_letter vault_tile miners_lamp seal_ring abacus captain_hat`),
+made by `gen_sprites_vaulticons.jdb`. `vault_tile` has the frame of the other
+tiles and a lit lamp in a gallery in it.
+
+## The ship as it is sailed
+
+`gen_sprites_vault_ship.jdb` makes `prop_ship_1` (sealing-wax red),
+`prop_ship_2` (deep-sea blue) and `prop_ship_3` (seaweed green), the numbers
+of the flag `ship_paint`. Frame, foot row and clips are those of `prop_boat`:
+64 x 64, the foot on row 59, the bow on the right, `idle` 8 at 5 without
+water, `sail` 8 at 8 with its own. The hull lies between columns 6 and 57, the
+bowsprit ends at 62. The three look over the rail and belong to the picture,
+so no heroine is drawn over it. `show` puts the sheets together beside the
+boat.

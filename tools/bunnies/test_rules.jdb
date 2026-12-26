@@ -331,5 +331,107 @@ DIM crab_squid = Weigh("giant crab, three at 8 with the squid", all3, 8, [["bigc
 squid = FALSE
 Check("the giant crab is hard at 7 and fair at 9", crab_low < 0.7 ANDALSO crab_mid > 0.35 ANDALSO crab_mid < 0.95 ANDALSO crab_top > 0.75, TRUE)
 Check("the squid helps", crab_squid > crab_mid, TRUE)
+' ---- chapter 4: the Paper Golem ----
+BUNNY_RULES.SETDATA("games", JSON.PARSE(TXTREADER$(folder$ + "data_games.json")))
+FUNC GolemFight(level)
+    Fresh()
+    BUNNY_RULES.JOINPARTY("moehrchen")
+    BUNNY_RULES.JOINPARTY("hasi")
+    DIM one = NONE
+    FOR EACH one IN BUNNY_RULES.S{"party"}
+        one{"level"} = level
+        BUNNY_RULES.RESTORE(one)
+    NEXT one
+    RETURN BUNNY_RULES.NEWFIGHT([["golem", 13]], "")
+ENDFUNC
+' Lets turns pass without anybody acting until an event of the kind shows.
+FUNC WaitFor(fight, kind$, most) AS BOOLEAN
+    DIM n = 0
+    DIM ev = NONE
+    FOR n = 1 TO most
+        DIM came = BUNNY_RULES.NEXTTURN(fight)
+        IF came[0] < 0 THEN RETURN FALSE
+        FOR EACH ev IN came[1]
+            IF ev{"do"} = kind$ THEN RETURN TRUE
+        NEXT ev
+    NEXT n
+    RETURN FALSE
+ENDFUNC
+FUNC Kinds(events) AS ARRAY
+    RETURN SELECT(LAMBDA q -> q{"do"}, events)
+ENDFUNC
+DIM paper = GolemFight(12)
+DIM golem = paper{"units"}[3]
+DIM golem_out = BUNNY_RULES.ACTION(paper, 0, {"do": "attack", "to": 3}, 1)
+DIM torn_hp = golem{"hp"}
+Check("a blow tears sheets off the golem", LEN(golem{"torn"}) = 1 ANDALSO torn_hp < golem{"max"}, TRUE)
+Check("the golem shows no invoice in its first part", ISNONE(BUNNY_RULES.SUMOF(paper, 3)), TRUE)
+Check("after two rounds the sheets fly back and mend it", WaitFor(paper, "sheets", 12) ANDALSO golem{"hp"} > torn_hp ANDALSO LEN(golem{"torn"}) = 0, TRUE)
+golem_out = BUNNY_RULES.ACTION(paper, 0, {"do": "attack", "to": 3}, 1)
+golem_out = BUNNY_RULES.ACTION(paper, 1, {"do": "attack", "to": 3}, 1)
+Check("a stamp on the golem keeps the sheets on the floor", FIND_IN_ARRAY(Kinds(golem_out), "stamped") >= 0 ANDALSO LEN(golem{"torn"}) = 0, TRUE)
+torn_hp = golem{"hp"}
+Check("stamped sheets do not come back", NOT WaitFor(paper, "sheets", 12) ANDALSO golem{"hp"} = torn_hp, TRUE)
+
+paper = GolemFight(12)
+golem = paper{"units"}[3]
+golem{"hp"} = INT(golem{"max"} * 0.64)
+golem_out = BUNNY_RULES.ACTION(paper, 0, {"do": "attack", "to": 3}, 1)
+Check("at two thirds of its life the golem shows an invoice", golem{"phase"} = 2 ANDALSO LEN(BUNNY_RULES.SUMOF(paper, 3){"rows"}) = 3, TRUE)
+DIM bill = BUNNY_RULES.SUMOF(paper, 3)
+DIM bill_hp = golem{"hp"}
+golem_out = BUNNY_RULES.ACTION(paper, 1, {"do": "skill", "id": "audit", "to": 3, "line": (bill{"wrong"} + 1) MOD 3}, 1)
+Check("a stamp on a right line mends the golem", golem{"hp"} > bill_hp ANDALSO FIND_IN_ARRAY(Kinds(golem_out), "healed") >= 0, TRUE)
+bill = BUNNY_RULES.SUMOF(paper, 3)
+bill_hp = golem{"hp"}
+paper{"units"}[1]{"mp"} = paper{"units"}[1]{"maxmp"}
+golem_out = BUNNY_RULES.ACTION(paper, 1, {"do": "skill", "id": "audit", "to": 3, "line": bill{"wrong"}}, 1)
+Check("a stamp on the wrong line hurts it and makes it soft", golem{"hp"} < bill_hp - 60 ANDALSO MAP.EXISTS(golem{"states"}, "soft"), TRUE)
+Check("no sheets are torn off after the first part", LEN(golem{"torn"} ?? []), 0)
+DIM dust = BUNNY_RULES.NEWFIGHT([["blobb", 1]], "")
+dust{"units"}[3]{"states"}{"strong"} = 3
+golem_out = BUNNY_RULES.ACTION(dust, 1, {"do": "skill", "id": "audit", "to": 3}, 1)
+Check("on a foe without an invoice the audit takes its states as before", MAP.SIZE(dust{"units"}[3]{"states"}), 0)
+
+paper = GolemFight(12)
+golem = paper{"units"}[3]
+golem{"hp"} = INT(golem{"max"} * 0.3)
+golem{"phase"} = 2
+FOR flood_try = 1 TO 6
+    IF golem{"phase"} < 3 THEN golem_out = BUNNY_RULES.ACTION(paper, 0, {"do": "attack", "to": 3}, 1)
+NEXT flood_try
+Check("in its last part the golem buries the two others", SELECT(LAMBDA u -> MAP.EXISTS(u{"states"}, "buried"), TAKE(3, paper{"units"})), [TRUE, FALSE, TRUE])
+Check("the purser stands alone with all her strength", MAP.EXISTS(paper{"units"}[1]{"states"}, "brave") ANDALSO paper{"units"}[1]{"mp"} = paper{"units"}[1]{"maxmp"}, TRUE)
+Check("she can pay for the audit", paper{"units"}[1]{"mp"} >= BUNNY_RULES.COST(paper{"units"}[1], "audit"), TRUE)
+Check("after two turns the first mate comes out of the paper", WaitFor(paper, "after", 14), TRUE)
+Check("with courage, and the golem is soft", MAP.EXISTS(paper{"units"}[2]{"states"}, "brave") ANDALSO MAP.EXISTS(golem{"states"}, "soft") ANDALSO NOT MAP.EXISTS(paper{"units"}[2]{"states"}, "buried"), TRUE)
+paper = GolemFight(12)
+golem = paper{"units"}[3]
+golem{"hp"} = INT(golem{"max"} * 0.3)
+golem{"phase"} = 2
+paper{"units"}[1]{"hp"} = 0
+FOR flood_try = 1 TO 6
+    IF golem{"phase"} < 3 THEN golem_out = BUNNY_RULES.ACTION(paper, 0, {"do": "attack", "to": 3}, 1)
+NEXT flood_try
+Check("without the purser on her feet nobody is buried", ANY(SELECT(LAMBDA u -> MAP.EXISTS(u{"states"}, "buried"), TAKE(3, paper{"units"}))), FALSE)
+Check("and that fight goes on", BUNNY_RULES.CHECKOVER$(paper), "")
+Fresh()
+Check("a cart that never rode stands nowhere by name", BUNNY_RULES.HOLDS("cart.map_vault/cart_bat=buffer_home"), FALSE)
+BUNNY_RULES.S{"track"} = {"map_vault/cart_bat": "buffer_home"}
+Check("a condition asks at which buffer a cart stands", BUNNY_RULES.HOLDS("cart.map_vault/cart_bat=buffer_home & !cart.map_vault/cart_bat=buffer_bat"), TRUE)
+better = TRUE
+times = 200
+DIM golem_low = Weigh("paper golem, three at 10", all3, 10, [["golem", 13]])
+DIM golem_mid = Weigh("paper golem, three at 12", all3, 12, [["golem", 13]])
+DIM golem_top = Weigh("paper golem, three at 13", all3, 13, [["golem", 13]])
+Check("the paper golem is hard at 10 and fair at 13", golem_low < 0.7 ANDALSO golem_mid > 0.35 ANDALSO golem_mid < 0.95 ANDALSO golem_top > 0.75, TRUE)
+' The foes of the vaults at the levels the map gives them, against three at 9.
+times = 100
+DIM vault_foe = NONE
+DIM vault_worst = 1
+FOR EACH vault_foe IN [["tapesnake", 11], ["clipbeetle", 11], ["inkbat", 11], ["stamp", 11], ["greyclerk", 12]]
+    vault_worst = MIN([vault_worst, Weigh(vault_foe[0] + ", three at 9", all3, 9, [vault_foe])])
+NEXT vault_foe
+Check("three at 9 win against every foe of the vaults most of the time", vault_worst >= 0.85, TRUE)
 PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
 IF failed > 0 THEN END 1

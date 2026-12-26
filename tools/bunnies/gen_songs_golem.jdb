@@ -1,0 +1,201 @@
+' The fights of the Audit Vaults.
+' The battle in the gallery is the tune of the mine with a drum kit under the
+' beads: the mandolin has the tune, a trumpet has Vally's rise over the carts,
+' the bridge runs on rails and Moehrchen counts on the wooden bars.
+' The Paper Golem has four stretches that each go round by themselves. Sheets,
+' places 0 to 7: a march in F minor whose tune is torn off note by note and
+' flies back. The sum, places 8 to 15: the wooden bars read out three lines, one
+' of them wrong, over a bass that adds up. Buried, places 16 to 19: the band is
+' gone, Moehrchen's count stands alone over one held chord. Out of the paper,
+' places 20 to 27: Hasi's leap brings everybody back in A flat major.
+OPTION "EXPLICIT"
+EXPORT MODULE GEN_SONGS_GOLEM
+
+EXPORT FUNC FIGHT() AS MAP
+    DIM drive AS MAP = {"bd": "X-----x-X--x----", "sd": "----X-------X---", "hh": "x-x-x-x-x-x-x-x-", "cl": "--o---o---o--oo-"}
+    DIM pressing AS MAP = {"bd": "X--x--x-X--x--x-", "sd": "----X-------X--o", "hh": "x-x-x-x-x-x-x-x-", "cl": "--o---o---o---o-"}
+    RETURN {"id": "vault_fight", "bpm": 138, "swing": 0, "bar": 16, "key": 5, "scale": "Dorian", "lufs": -17.9, _
+        "mix": {"reverb": [0.8, 0.45, 1, 0.36], "delay": ["1/8.", 0.26, 0.32, TRUE], "master": 0.36}, _
+        "motifs": "tune of the mine: c5 ab4 bb4 c5 f5 d5 / Vally: ab4 bb4 c5 ab4 eb5 / Hasi: ab4 f5 eb5 d5 c5 / Moehrchen on the bars: c6 c6 c6 b5 c6 f6 ab6", _
+        "tracks": [["Drum kit", 1, {"reverb": 0.14}], ["Galley bass", 1.3, {"reverb": 0.04}], ["Harp", 0.42, {"pan": 0.36, "reverb": 0.24, "delay": 0.08}], _
+            ["Mandolin", 0.96, {"pan": 0.58, "reverb": 0.3, "delay": 0.14}], ["Trumpet", 0.82, {"pan": 0.44, "reverb": 0.22}], ["Wood strings", 0.7, {"pan": 0.7, "reverb": 0.26, "delay": 0.08}], _
+            ["Village strings", 0.24, {"reverb": 0.34}], ["Wooden bars", 0.56, {"pan": 0.76, "reverb": 0.4, "delay": 0.24}]], _
+        "form": "intro 0, A 1 2 1 3, B 4 5 4 6, rails 7 8, count 9, Hasi 10, A 1 2 1 3, B 4 5 4 6, stop 11", _
+        "patterns": [ _
+        {"name": "intro", "harm": "Fm7:16 | C7sus4:16", "0": {"bd": "X-------X-------X---X---X-X-X-X-", "cl": "X-o-x-o-X-o-x-o-", "sd": "------------------------x-xxxxXX", "cr": "X-------------------------------"}, _
+            "1": "@108 f2:2' ~:6 f2:2' ~:6 | c3:2' ~:2 c3:2' ~:2 g2:2' bb2:2' c3:2' c3:2'", _
+            "2": "@90 comp X-------X-------X---X---X-X-X-X- ab4 g4", _
+            "3": "@96 ~:16 | ~:8 g4:2 bb4:2 c5:2 f5:2", _
+            "5": "@76 fig 65 0-1-2-3-2-1-2-3-"}, _
+        {"name": "A1", "harm": "Fm7:16 | Bb:16", "0": drive, _
+            "1": "@108 f2:2' f2:2' ab2:2' c3:2' f2:2' f2:2' c3:2' eb3:2' | bb2:2' bb2:2' d3:2' f3:2' bb2:2' bb2:2' f2:2' d3:2'", _
+            "2": "@84 comp x--x--x-x--x--x- ab4 bb4", _
+            "3": "@108 c5:4! ab4:2 bb4:2 c5:4 f5:4 | d5:6! c5:2 bb4:2 c5:2 d5:2 f5:2", _
+            "5": "@72 fig 65 0-1-2-1-3-2-1-2-"}, _
+        {"name": "A2", "harm": "Fm7:16 | Cm7:16", "0": drive, _
+            "1": "@108 f2:2' f2:2' ab2:2' c3:2' f2:2' f2:2' c3:2' eb3:2' | c3:2' c3:2' eb3:2' g3:2' c3:2' bb2:2' g2:2' bb2:2'", _
+            "2": "@84 comp x--x--x-x--x--x- ab4 g4", _
+            "3": "@108 c5:4! ab4:2 bb4:2 c5:2 eb5:2 f5:4 | g5:6! f5:2 eb5:2 d5:2 c5:2 bb4:2", _
+            "4": "@80 ~:16 | g4:6 ~:2 eb4:4 g4:4", _
+            "5": "@72 fig 65 0-1-2-1-3-2-1-2-", _
+            "7": "@84 ~:16 | ~:12 c6' c6' ~:2"}, _
+        {"name": "A3", "harm": "Abmaj7:16 | Gm7:8 C7sus4:8", "0": {"bd": "X-----x-X--x----X-----x-X---X---", "sd": "----X-------X-------X---x-xxxxXX", "hh": "x-x-x-x-x-x-x-x-x-x-x-x---------", "cl": "--o---o---o--oo-"}, _
+            "1": "@108 ab2:2' ab2:2' c3:2' eb3:2' ab2:2' ab2:2' eb3:2' c3:2' | g2:2' g2:2' bb2:2' d3:2' c3:2' c3:2' g2:2' c2:2'", _
+            "2": "@84 comp x--x--x-x--x--x-x--x--x-X---X--- g4 g4 g4", _
+            "3": "@108 eb5:4! c5:2 eb5:2 g5:6 f5:2 | d5:4! bb4:2 d5:2 c5:6! ~:2", _
+            "4": "@80 c5:4 ab4:4 eb5:6 c5:2 | bb4:4 g4:4 g4:6 ~:2", _
+            "5": "@72 fig 63 0-1-2-1-3-2-1-2-"}, _
+        {"name": "B1, Vally over the carts", "harm": "Ab:16 | Bb:16", "0": pressing, _
+            "1": "@110 ab2:2 ab2:2' eb3:2' ab2:2 ab2:2' c3:2' eb3:2' c3:2' | bb2:2 bb2:2' f3:2' bb2:2 bb2:2' d3:2' f3:2' d3:2'", _
+            "2": "@86 comp X--x--x-X--x--x- c5 bb4", _
+            "3": "@92 ~:8 c5:2 eb5:2 ab5:4 | ~:8 bb4:2 d5:2 f5:4", _
+            "4": "@112 ab4:3! bb4 c5:2 ab4:2 eb5:6! ~:2 | f5:3! eb5 d5:2 bb4:2 d5:6 ~:2", _
+            "5": "@72 fig 68 0-1-2-3-2-1-2-3-", _
+            "6": "@86 c4.ab4:16 | d4.bb4:16"}, _
+        {"name": "B2", "harm": "Ab:16 | Cm7:16", "0": pressing, _
+            "1": "@110 ab2:2 ab2:2' eb3:2' ab2:2 ab2:2' c3:2' eb3:2' c3:2' | c3:2 c3:2' g2:2' c3:2 c3:2' eb3:2' g3:2' eb3:2'", _
+            "2": "@86 comp X--x--x-X--x--x- c5 bb4", _
+            "3": "@92 ~:8 c5:2 eb5:2 ab5:4 | ~:8 c5:2 eb5:2 g5:4", _
+            "4": "@112 ab4:3! bb4 c5:2 ab4:2 eb5:4 f5:2 eb5:2 | g5:6! eb5:2 c5:4 ~:4", _
+            "5": "@72 fig 68 0-1-2-3-2-1-2-3-", _
+            "6": "@86 c4.ab4:16 | eb4.g4:16"}, _
+        {"name": "B3", "harm": "Gm7:16 | C7sus4:16", "0": {"bd": "X--x--x-X--x--x-X-------X---X---", "sd": "----X-------X--o----X---x-xxxxXX", "hh": "x-x-x-x-x-x-x-x-x-x-x-x---------", "cr": "----------------X---------------"}, _
+            "1": "@110 g2:2 g2:2' d3:2' g2:2 g2:2' bb2:2' d3:2' bb2:2' | c3:2' ~:2 c3:2' ~:2 c3:2' bb2:2' g2:2' c2:2'", _
+            "2": "@86 comp X--x--x-X--x--x-X---X---X-X-X-X- f4 g4", _
+            "3": "@92 bb4:4 g4:4 d5:6 ~:2 | ~:8 g4 bb4 c5 f5 g5:2 f5:2", _
+            "4": "@112 d5:4! bb4:2 d5:2 f5:6 d5:2 | c5:6! bb4:2 g4:2 bb4:2 c5:4", _
+            "5": "@72 fig 67 0-1-2-3-2-1-2-3-", _
+            "6": "@86 d4.bb4:16 | c4.g4:16"}, _
+        {"name": "on the rails", "harm": "Fm7:16 | Fm7:16", "0": {"rim": "x-xx--x-x-xx--x-", "bd": "X-------x-------", "cl": "--o---o---o---o-"}, _
+            "1": "@106 f2:3' ~ f2:2' eb2:2' f2:3' ~ f2:2' g2:2' | f2:3' ~ f2:2' eb2:2' f2:2' ab2:2' c3:2' eb3:2'", _
+            "2": "@76 comp x-------x------- c5 c5", _
+            "3": "@86 ~:8 c5' ab4' bb4' c5' ~:4 | ~:8 c5' ab4' bb4' c5' f5:2' ~:2", _
+            "4": "@88 ~:16 | ~:8 f4:2' g4:2' ab4:4", _
+            "5": "@68 fig 65 0-1-2-1-0-1-2-3-", _
+            "7": "@84 ~:12 c6' c6' ~:2 | ~:12 f6' f6' f6' ~"}, _
+        {"name": "the switch", "harm": "Dm7b5:16 | C7sus4:16", "0": {"rim": "x-xx--x-x-xx--x-x-xx--x-x-x-----", "bd": "X-------x-------X-------X---X---", "sd": "----------------------------xxXX"}, _
+            "1": "@106 d3:3' ~ d3:2' c3:2' d3:3' ~ d3:2' ab2:2' | c3:3' ~ c3:2' bb2:2' c3:2' g2:2' bb2:2' c3:2'", _
+            "2": "@76 comp x-------x-------X---X---X------- c5 c5", _
+            "3": "@90 ~:8 f5' d5' eb5' f5' ~:4 | g4 bb4 c5 f5 ~:4 bb4 c5 f5 g5 bb5:2'! ~:2", _
+            "5": "@68 fig 62 0-1-2-1-0-1-2-3-", _
+            "6": "@80 d4.ab4:16 | c4.g4:16"}, _
+        {"name": "Moehrchen counts the sheets", "harm": "Fm7:16 | Fm7:8 Eb:8", "0": {"bd": "X---------------X-------X---X---", "rim": "x-x-x-x-x-------", "sd": "------------------------x-xxxxXX"}, _
+            "1": "@106 f2:2' ~:14 | f2:2' ~:6 eb2:2' ~:2 g2:2' bb2:2'", _
+            "2": "@86 comp X---------------X-------X------- c5 c5 bb4", _
+            "3": "@92 ~:16 | ~:8 g5:4 eb5:4", _
+            "5": "@60 fig 65 0-1-2-1-0-1-2-3-", _
+            "7": "@116 c6:2' c6:2' c6:2' b5:2' c6:4 ~:4 | f6:4! ab6:4! ~:8"}, _
+        {"name": "Hasi", "harm": "Fm7:16 | Bb:8 C7sus4:8", "0": {"bd": "X-----x-X-----x-X-----x-X---X-X-", "hh": "x-x-x-x-x-x-x-x-", "sd": "----o-------o-------o---x-ooxxXX"}, _
+            "1": "@104 f2:4 c3:2 f2:2 ab2:4 c3:2 eb3:2 | bb2:4 f2:2 bb2:2 c3:4 g2:2 c3:2", _
+            "2": "@82 comp x--x--x-x--x--x- ab4 bb4 bb4", _
+            "4": "@110 ab4:4 f5:8! eb5:4 | d5:8 c5:6 ~:2", _
+            "5": "@70 fig 65 0-1-2-1-3-2-1-2-", _
+            "6": "@86 c4.ab4:16 | d4.bb4:8 c4.g4:8", _
+            "7": "@90 ~:12 c6' c6' ~:2 | ~:16"}, _
+        {"name": "stop", "harm": "C7sus4:16 | C7sus4:16", "0": {"bd": "X-------X-------X---X---x-x-x-x-", "sd": "----------------x-ooxxx-xxxxxxXX", "cr": "X-------------------------------", "cl": "--o---o---o---o-"}, _
+            "1": "@110 c3:3' ~:5 c3:3' ~:5 | c3:2' bb2:2' g2:2' f2:2' g2:2' bb2:2' c3:2' c3:2'", _
+            "2": "@92 comp X-------X-------X---X---X-X-X-X- g4 bb4", _
+            "3": "@108 g5:3! ~:5 bb5:3! ~:5 | g4 bb4 c5 f5 g5 f5 c5 f5 g5 bb5 c6:2'! c5 d5 eb5 d5", _
+            "4": "@96 c5:3! ~:5 f5:3! ~:5 | g5:8! ~:8", _
+            "5": "@74 fig 60 0-1-2-3-2-1-2-3-"}], _
+        "order": [0, 1, 2, 1, 3, 4, 5, 4, 6, 7, 8, 9, 10, 1, 2, 1, 3, 4, 5, 4, 6, 11]}
+ENDFUNC
+
+EXPORT FUNC GOLEM() AS MAP
+    DIM stomp AS MAP = {"bd": "X-------X-----x-", "sd": "----X-------X---", "lt": "------x-------o-", "sh": "--o---o---o---o-"}
+    DIM ledger AS MAP = {"bd": "X--x--x-X--x--x-", "sd": "----X-------X--o", "hh": "x-x-x-x-x-x-x-x-"}
+    DIM everybody AS MAP = {"bd": "X--x--x-X--x--x-", "sd": "----X-------X---", "hh": "x-x-x-x-x-x-x-x-", "cp": "----x-------x---"}
+    RETURN {"id": "golem", "bpm": 132, "swing": 0, "bar": 16, "key": 5, "scale": "Minor", "lufs": -17.8, _
+        "mix": {"reverb": [0.82, 0.44, 1, 0.4], "delay": ["1/8.", 0.26, 0.32, TRUE], "master": 0.36}, _
+        "motifs": "the Golem: f4 c5 ab4 g4 f4, gb4 db5 c5 bb4 c5, its f c gb the Baron's fifth and wrong note / Moehrchen: c6 c6 c6 b5 c6 f6 ab6 / Vally: f4 g4 ab4 f4 c5, in major ab4 bb4 c5 ab4 eb5 / Hasi: c5 ab5 g5 f5 eb5", _
+        "tracks": [["Drum kit", 0.9, {"reverb": 0.14}], ["Tuba", 1.2, {"reverb": 0.06}], ["Harpsichord", 0.5, {"pan": 0.36, "reverb": 0.2}], _
+            ["Trumpet", 0.9, {"pan": 0.46, "reverb": 0.24}], ["Singing violin", 0.8, {"pan": 0.58, "reverb": 0.3, "delay": 0.08}], ["Harp", 0.66, {"pan": 0.7, "reverb": 0.26, "delay": 0.1}], _
+            ["Moon pad", 0.34, {"reverb": 0.5}], ["Wooden bars", 0.6, {"pan": 0.74, "reverb": 0.42, "delay": 0.24}]], _
+        "form": "sheets, places 0 to 7: 0 1 0 2 0 1 0 2; the sum, places 8 to 15: 3 4 3 5 3 4 6 5; buried, places 16 to 19: 7 8 7 8; out of the paper, places 20 to 27: 9 10 9 11 9 10 9 11", _
+        "patterns": [ _
+        {"name": "the Golem", "harm": "Fm:16 | Gb:8 C7:8", "0": stomp, _
+            "1": "@112 f2:2' ~:2 f2:2' c3:2' f2:2' ~:2 c3:2' ab2:2' | gb2:2' ~:2 gb2:2' db3:2' c3:2' ~:2 c3:2' e2:2'", _
+            "2": "@86 comp X---x-x-X---x-x- c5 db5 c5", _
+            "3": "@118 f4:4! c5:4 ab4:2 g4:2 f4:4 | gb4:4! db5:4 c5:2 bb4:2 c5:4", _
+            "5": "@74 fig 65 0-1-2-1-0-1-2-3-", _
+            "6": "@84 f3.c4:16 | gb3.db4:8 g3.c4:8"}, _
+        {"name": "sheets are torn off", "harm": "Fm:16 | Gb:8 C7:8", "0": {"bd": "X-------X-----x-", "sd": "----X-------X---", "cp": "----x-----x-----", "sh": "--o---o---o---o-"}, _
+            "1": "@112 f2:2' ~:2 f2:2' c3:2' f2:2' ~:2 c3:2' ab2:2' | gb2:2' ~:2 gb2:2' db3:2' c3:2' ~:2 c3:2' e2:2'", _
+            "2": "@86 comp X---x-x-X---x-x- c5 db5 c5", _
+            "3": "@118 f4:4! ~:4 ab4:2 ~:2 f4:4 | gb4:4! ~:4 c5:2 ~:2 c5:4", _
+            "4": "@88 ~:4 c6:2' ~:6 g5:2' ~:2 | ~:4 db6:2' ~:6 bb5:2' ~:2", _
+            "5": "@74 fig 65 0-1-2-1-0-1-2-3-", _
+            "6": "@84 f3.c4:16 | gb3.db4:8 g3.c4:8"}, _
+        {"name": "the sheets fly back", "harm": "Bbm:8 Fm:8 | C7:16", "0": {"bd": "X-------X-----x-X---X---X---X---", "sd": "----X-------X-----------x-xxxxXX", "lt": "------x-------o-----------------", "sh": "--o---o---o---o-----------------"}, _
+            "1": "@112 bb2:2' ~:2 bb2:2' db3:2' f2:2' ~:2 f2:2' ab2:2' | c3:2' ~:6 c3:2' bb2:2' g2:2' e2:2'", _
+            "2": "@86 comp X---x-x-X---x-x-X---X---X------- db5 c5 c5", _
+            "3": "@118 bb4:4! db5:2 bb4:2 ab4:4! c5:2 ab4:2 | g4:2' ~:2 bb4:2' ~:2 c5:6! ~:2", _
+            "4": "@100 ~:16 | c6' bb5' g5' e5' bb5' g5' e5' c5' g5' e5' c5' bb4' e5' c5' bb4' g4'", _
+            "5": "@74 fig 65 0-1-2-1-0-1-2-3-", _
+            "6": "@84 f3.db4:8 f3.c4:8 | e3.c4:16"}, _
+        {"name": "two lines of the sum", "harm": "Fm:16 | Db:8 Eb:8", "0": ledger, _
+            "1": "@110 f2:2' g2:2' ab2:2' bb2:2' c3:4 c3:2' ab2:2' | db3:2' eb3:2' f3:2' db3:2' eb3:4 eb3:2' g2:2'", _
+            "2": "@84 comp x-ox-ox-x-ox-ox- c5 db5 bb4", _
+            "3": "@110 f4:4! c5:4 ab4:2 g4:2 f4:4 | f4:4! ab4:4 g4:4 bb4:4", _
+            "5": "@72 fig 65 0-1-2-1-3-2-1-2-", _
+            "6": "@80 f3.c4:16 | f3.db4:8 g3.eb4:8", _
+            "7": "@104 c6' c6' f6:2' ~:4 ab5' ab5' c6:2' ~:4 | f6' f6' ab6:2' ~:4 g6' g6' bb6:2' ~:4"}, _
+        {"name": "the wrong line", "harm": "Fm:16 | Gb:8 C7:8", "0": {"bd": "X--x--x-X--x--x-X-------X---X---", "sd": "----X-------X--o--------x-xxxxXX", "hh": "x-x-x-x-x-x-x-x-----------------", "cp": "------------------------X-------"}, _
+            "1": "@110 f2:2' g2:2' ab2:2' bb2:2' c3:4 c3:2' ab2:2' | gb2:6 ~:2 c3:2' ~:2 c3:2' e2:2'", _
+            "2": "@84 comp x-ox-ox-x-ox-ox-X-------X---X--- c5 db5 c5", _
+            "3": "@110 f4:4! c5:4 ab4:2 g4:2 f4:4 | gb4:6! ~:2 e4:2' g4:2' c5:3! ~", _
+            "5": "@72 fig 65 0-1-2-1-3-2-1-2-", _
+            "6": "@80 f3.c4:16 | gb3.db4:8 g3.c4:8", _
+            "7": "@104 c6' c6' f6:2' ~:4 ab5' ab5' c6:2' ~:4 | db6' db6' gb6:2'! ~:12"}, _
+        {"name": "Moehrchen audits", "harm": "Fm:16 | Fm:8 C7:8", "0": {"bd": "X-------X-------X---X---X---X---", "rim": "x-x-x-xxx---x---", "hh": "x-x-x-x-x-x-x-x-", "sd": "----------------------------xxXX"}, _
+            "1": "@108 f2:2' ~:6 f2:2' ~:2 c3:2' ab2:2' | f2:2' ~:2 ab2:2' c3:2' c3:2' ~:2 c3:2' e2:2'", _
+            "2": "@84 comp X-------x-------X---x---X---X--- c5 c5 c5", _
+            "3": "@96 f4:3' ~:13 | ~:8 c4:2' e4:2' g4:3 ~", _
+            "4": "@100 ~:8 f4:2 g4:2 ab4:2 f4:2 | c5:6! ~:2 bb4:2 g4:2 e4:3 ~", _
+            "5": "@66 fig 65 0-1-2-1-3-2-1-2-", _
+            "6": "@80 f3.c4:24 e3.c4:8", _
+            "7": "@116 c6:2' c6:2' c6:2' b5:2' c6:4 ~:4 | f6:4! ab6:4! ~:8"}, _
+        {"name": "the sum is wrong", "harm": "Db:8 Eb:8 | C7:16", "0": {"bd": "X--x--x-X--x--x-X---X---X---X---", "sd": "----X-------X---X---X---x-xxxxXX", "hh": "x-x-x-x-x-x-x-x-----------------", "cr": "X---------------X---------------"}, _
+            "1": "@112 db3:3 ~ db3:2' ab2:2' eb3:3 ~ eb3:2' bb2:2' | c3:2' ~:2 c3:2' ~:2 c3:2' bb2:2' g2:2' e2:2'", _
+            "2": "@84 comp x-ox-ox-x-ox-ox-X---X---X------- db5 bb4 c5", _
+            "3": "@112 f5:3! ~ ab5:2 f5:2 g5:3! ~ bb5:2 g5:2 | e5:2' ~:2 g5:2' ~:2 c6:6! ~:2", _
+            "4": "@104 db5:3! ~ f5:2 db5:2 eb5:3! ~ g5:2 eb5:2 | c5:2' ~:2 e5:2' ~:2 g5:6! ~:2", _
+            "5": "@72 fig 65 0-1-2-1-3-2-1-2-", _
+            "6": "@80 f3.db4:8 g3.eb4:8 | e3.c4:16", _
+            "7": "@96 ~:16 | c7' bb6' g6' e6' bb6' g6' e6' c6' g6' e6' c6' bb5' ~:4"}, _
+        {"name": "under the forms", "harm": "Fm:16 | Fm:16", "0": {"sh": "o---.---o---.---", "bd": "o---------------"}, _
+            "1": "@80 f2:14 ~:18", _
+            "2": "@62 ~:28 ab4.c5:4", _
+            "6": "@100 f3.c4:32", _
+            "7": "@112 c6:2' c6:2' c6:2' b5:2' c6:4 ~:4 | f6:4! ab6:4! ~:8"}, _
+        {"name": "she stamps line by line", "harm": "Db:16 | Eb7:16", "0": {"sh": "o---.---o---.---o---.---o-o-o-o-", "bd": "o---------------o-------o---o-o-", "sd": "----------------------------..oo"}, _
+            "1": "@84 db3:14 ~:2 | eb3:8 eb3:2' eb3:2' eb3:2' eb3:2'", _
+            "2": "@62 ~:12 ab4.db5:4 | ~:12 g4.bb4:4", _
+            "5": "@60 fig 63 ------------------------0-1-2-3-", _
+            "6": "@100 f3.db4:16 | g3.db4:16", _
+            "7": "@112 db6:2' db6:2' db6:2' c6:2' db6:4 ~:4 | bb5:2' bb5:2' bb5:2' a5:2' bb5:2' eb6:2' g6:4!"}, _
+        {"name": "Hasi with the letter", "harm": "Ab:16 | Fm:8 Eb:8", "0": everybody, _
+            "1": "@110 ab2:2 ab2:2' eb3:2' ab2:2 ab2:2' c3:2' eb3:2' c3:2' | f2:2 f2:2' c3:2' f2:2' eb3:2 eb3:2' bb2:2' g2:2'", _
+            "2": "@86 comp X--x--x-X--x--x- c5 c5 bb4", _
+            "3": "@98 ~:16 | ab4:2 bb4:2 c5:2 ab4:2 eb5:6! ~:2", _
+            "4": "@112 c5:4 ab5:8! g5:4 | f5:6 eb5:9! ~", _
+            "5": "@72 fig 68 0-1-2-3-2-1-2-3-", _
+            "6": "@86 c4.ab4:16 | c4.ab4:8 bb3.g4:8"}, _
+        {"name": "the three", "harm": "Ab:16 | Ab:8 Eb:8", "0": everybody, _
+            "1": "@110 ab2:2 ab2:2' eb3:2' ab2:2 ab2:2' c3:2' eb3:2' c3:2' | ab2:2 ab2:2' c3:2' ab2:2' eb3:2 eb3:2' bb2:2' g2:2'", _
+            "2": "@86 comp X--x--x-X--x--x- c5 c5 bb4", _
+            "3": "@110 ab4:3! bb4 c5:2 ab4:2 eb5:6! ~:2 | ~:16", _
+            "4": "@100 c5:4 eb5:4 ab5:6! ~:2 | c5:4 eb5:4 bb4:7! ~", _
+            "5": "@72 fig 68 0-1-2-3-2-1-2-3-", _
+            "6": "@86 c4.ab4:16 | c4.ab4:8 bb3.g4:8", _
+            "7": "@108 eb6:2' eb6:2' eb6:2' d6:2' eb6:4 ~:4 | ab6:4! c7:4! ~:8"}, _
+        {"name": "a heap of forms", "harm": "Db:8 Eb:8 | Ab:8 Eb7:8", "0": {"bd": "X--x--x-X--x--x-X---X---X---X---", "sd": "----X-------X-------X---x-xxxxXX", "hh": "x-x-x-x-x-x-x-x-x-x-x-x---------", "cr": "X-------------------------------"}, _
+            "1": "@112 db3:2 db3:2' ab2:2' db3:2' eb3:2 eb3:2' bb2:2' eb3:2' | ab2:2' ~:2 ab2:2' c3:2' eb3:2' db3:2' bb2:2' g2:2'", _
+            "2": "@88 comp X--x--x-X--x--x-X---X---X---X--- db5 bb4 c5 bb4", _
+            "3": "@106 db5:4 f5:4 eb5:4 g5:4 | ab5:6! ~:2 g5:2 eb5:2 db5:3 ~", _
+            "4": "@112 f5:4! ab5:4 g5:4 bb5:4 | c6:6! ~:2 bb5:2 g5:2 eb5:3 ~", _
+            "5": "@72 fig 68 0-1-2-3-2-1-2-3-", _
+            "6": "@86 db4.ab4:8 eb4.g4:8 | c4.ab4:8 db4.g4:8", _
+            "7": "@100 ~:16 | ab6' eb6' c6' ab5' ~:4 g6' eb6' db6' bb5' ~:4"}], _
+        "order": [0, 1, 0, 2, 0, 1, 0, 2, 3, 4, 3, 5, 3, 4, 6, 5, 7, 8, 7, 8, 9, 10, 9, 11, 9, 10, 9, 11]}
+ENDFUNC

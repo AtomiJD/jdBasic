@@ -1,0 +1,4 @@
+' Builds a map with a track from its plan. gen_maps.jdb lays the track itself
+' when the plan has the key "rails"; this runs it with the same words.
+'   jdBasic tools/bunnies/gen_maps_rails.jdb map_vault_sample
+EXECUTE TXTREADER$("tools/bunnies/gen_maps.jdb")

@@ -1,0 +1,24 @@
+' Draws set_vault: the halls of the Audit Vaults, and its grey twin.
+'   jdBasic tools/bunnies/gen_tiles_vault.jdb       (from the root of the worktree)
+' The pictures are in the modules tkvault*.jdb beside this file. The pieces of
+' the track are a group of their own, "Rails".
+OPTION "EXPLICIT"
+IMPORT TK, TKVAULT, TKVAULTRAILS, TKVAULTTHINGS
+
+TK.NEWSHEET()
+TKVAULT.GROUNDS
+DIM from_tile AS INTEGER = TK.NEXTTILE()
+TKVAULT.TERRAINS
+TK.GROUP("Terrain pieces", from_tile)
+TKVAULTRAILS.RAILS
+TK.PLACESTAMPS("Rails")
+TKVAULT.WALLS
+TKVAULTRAILS.BESIDE
+TKVAULTTHINGS.THINGS
+TK.PLACESTAMPS("Hall and office")
+' what the whole mine has more than its first hall; these come last, so that
+' the tiles of the first hall keep their numbers
+TKVAULT.MOREGROUNDS
+TKVAULTTHINGS.PLACES
+TK.PLACESTAMPS("Places of the mine")
+TK.WRITESHEET("wasm/programs/bunnies", "set_vault", TRUE)

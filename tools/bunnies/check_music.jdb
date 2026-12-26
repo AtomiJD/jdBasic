@@ -11,7 +11,7 @@ IMPORT BUNNY_SOUND
 CONST FOLDER = "wasm/programs/bunnies/"
 DIM passed AS INTEGER = 0
 DIM failed AS INTEGER = 0
-DIM long_songs AS ARRAY = ["title", "vale_day", "vale_night", "rooms", "battle", "king", "wood", "wood_library", "wood_fight", "owl", "bay", "bay_tavern", "bay_fight", "toni"]
+DIM long_songs AS ARRAY = ["title", "vale_day", "vale_night", "rooms", "battle", "king", "wood", "wood_library", "wood_fight", "owl", "bay", "bay_tavern", "bay_fight", "toni", "vault", "sea", "sea_storm", "archive", "cart", "vault_fight", "golem"]
 DIM short_songs AS ARRAY = ["j_level", "j_find", "j_rest", "j_down", "j_win", "j_wood_saved", "j_choir", "j_choir_bass", "j_bay_saved", "j_licence"]
 DIM parts AS ARRAY = DROP(1, OS.ARGS())
 DIM id$ AS STRING = ""
@@ -553,7 +553,8 @@ IF Wanted("sounds") THEN
     CheckLateBank
     DIM names AS ARRAY = APPEND(Ids("Sounds:"), ["note1", "note2", "note3", "note4", "voice_chick", "thunder", "whistle_storm", "whisper", "glow_on", "bounce", "whisper_true", "flutter", "cook", "cook_done", "owl_call", "owl_roar", _
         "shark_fin", "shark_bite", "wake", "giggle", "shop_night", "snore", "tide_bell", "gull", "bubbles", "hug", "fib_whistle", "splash_boat", _
-        "hull", "wave_in", "crab_click", "net_throw", "cage_open", "beer", "stamp_paper"])
+        "hull", "wave_in", "crab_click", "net_throw", "cage_open", "beer", "stamp_paper", _
+        "cart_stop", "lever", "stamp", "seal_break", "drip_cave", "lamp_catch", "paper_1", "paper_2", "paper_3", "storm_gust"])
     Check("the contract names the sounds", LEN(names) > 45, STR$(LEN(names)))
     DIM quiet_ids AS ARRAY = []
     DIM costs AS ARRAY = []
@@ -586,7 +587,8 @@ IF Wanted("sounds") THEN
     a = BUNNY_SOUND.SAMPLEOF("note2 0"){"wave"}
     Check("the flute is in tune", ABS(SOUND.PITCHOF(a, 16000) - 523.25) < 4, STR$(SOUND.PITCHOF(a, 16000)))
     idle = SOUND.RENDER(44100)
-    FOR EACH id$ IN ["vally", "moehrchen", "hasi", "mayor", "someone", "glimmer", "flunker", "unke", "puschel", "quabbel", "prickle", "badger", "owl", "kraki", "toni", "britta", "gerda", "heinz", "sailor_a", "sailor_b", "sailor_c", "shellman", "keeper_light"]
+    FOR EACH id$ IN ["vally", "moehrchen", "hasi", "mayor", "someone", "glimmer", "flunker", "unke", "puschel", "quabbel", "prickle", "badger", "owl", "kraki", "toni", "britta", "gerda", "heinz", "sailor_a", "sailor_b", "sailor_c", "shellman", "keeper_light", _
+        "auditor", "clerk", "gatekeeper", "lampman", "foreman", "mole_a", "mole_b", "mechanic"]
         SLEEP 80
         FreeTracks
         BUNNY_SOUND.VOICE(id$, "a")
@@ -596,7 +598,7 @@ IF Wanted("sounds") THEN
         NEXT k
         Check("the voice of " + id$, one_peak > 0.03 ANDALSO one_peak < 0.7, STR$(one_peak))
     NEXT id$
-    FOR EACH id$ IN APPEND(Ids("Ambient:"), ["rain", "storm", "surf_low", "surf_high", "rigging"])
+    FOR EACH id$ IN APPEND(Ids("Ambient:"), ["rain", "storm", "surf_low", "surf_high", "rigging", "cart_roll", "drip"])
         FOR k = 1 TO 2000
             BUNNY_SOUND.AMBIENT(id$, 1, 0.5)
             idle = Frame(64)

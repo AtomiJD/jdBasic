@@ -1,5 +1,6 @@
 ' Builds a map from its plan: a list of steps in plain words, so that a new
 ' map is a new plan and no new code. The steps are described in notes_tiles.md.
+' A plan with the key "rails" gets its track as a layer "rails" above "detail".
 '   jdBasic tools/bunnies/gen_maps.jdb map_vale       (reads plan_map_vale.json)
 OPTION "EXPLICIT"
 IMPORT TK
@@ -1045,13 +1046,95 @@ SUB Finish()
     NEXT r
 ENDSUB
 
+' ---- the track ----
+' The plan names the track under "rails": each entry is one run of cells,
+' "5,14 26,14 26,22", corner by corner. A cell takes the piece that fits the
+' sides the track leaves it by: an end becomes a buffer, three sides a switch.
+' A switch needs an object of type "switch" in its cell, with "stem" (the side
+' the cart comes from when it has a choice) and "set" (straight or turned); the
+' object is given "tiles", the piece of each position, and "sides", stem,
+' straight on and branch. An object of type "lever" is given "tiles" as well:
+' its picture straight and turned.
+
+DIM track_sides AS MAP = {}     ' the sides of each cell of the track, as a text of the letters n e s w
+DIM track_tally AS MAP = {"pieces": 0, "buffers": 0, "switches": 0}
+
+SUB Link(c, r, side$)
+    DIM key$ AS STRING = STR$(c) + "," + STR$(r)
+    DIM had$ AS STRING = track_sides{key$} ?? ""
+    IF INSTR(had$, side$) < 0 THEN had$ = had$ + side$
+    track_sides{key$} = JOIN(FILTER(LAMBDA USE(had$) s$ -> INSTR(had$, s$) >= 0, ["n", "e", "s", "w"]), "")
+ENDSUB
+
+FUNC Opposite$(side$) AS STRING
+    RETURN MID$("snew", INSTR("nswe", side$), 1)
+ENDFUNC
+
+' The layer "rails" of the plan. Switches and levers among the objects get
+' their tiles.
+FUNC LayTrack() AS ARRAY
+    DIM tile_of AS MAP = {}
+    DIM one AS MAP
+    DIM stretch$ AS STRING
+    DIM key$ AS STRING
+    DIM k AS INTEGER
+    DIM grid AS ARRAY = Grid()
+    FOR EACH one IN kit{"stamps"}
+        tile_of{one{"name"}} = one{"tiles"}[0]
+    NEXT
+    FOR EACH stretch$ IN plan{"rails"}
+        DIM corners AS ARRAY = SELECT(LAMBDA w$ -> SELECT(LAMBDA v$ -> VAL(v$), SPLIT(w$, ",")), SPLIT(stretch$, " "))
+        FOR k = 0 TO LEN(corners) - 2
+            DIM c AS INTEGER = corners[k][0]
+            DIM r AS INTEGER = corners[k][1]
+            DIM dc AS INTEGER = SGN(corners[k + 1][0] - c)
+            DIM dr AS INTEGER = SGN(corners[k + 1][1] - r)
+            IF dc <> 0 ANDALSO dr <> 0 THEN THROW "a run of track goes along a row or a column: " + stretch$
+            DIM ahead$ AS STRING = IIF(dc > 0, "e", IIF(dc < 0, "w", IIF(dr > 0, "s", "n")))
+            DO WHILE c <> corners[k + 1][0] ORELSE r <> corners[k + 1][1]
+                Link(c, r, ahead$)
+                c = c + dc
+                r = r + dr
+                Link(c, r, Opposite$(ahead$))
+            LOOP
+        NEXT k
+    NEXT
+    FOR EACH key$ IN MAP.KEYS(track_sides)
+        DIM cell AS ARRAY = SELECT(LAMBDA v$ -> VAL(v$), SPLIT(key$, ","))
+        DIM sides$ AS STRING = track_sides{key$}
+        DIM name$ AS STRING = "Rail " + sides$
+        IF LEN(sides$) = 1 THEN
+            name$ = "Buffer " + sides$
+            track_tally{"buffers"} = track_tally{"buffers"} + 1
+        ELSEIF LEN(sides$) = 3 THEN
+            DIM found AS ARRAY = FILTER(LAMBDA USE(cell) i -> objects[i]{"props"}{"type"} = "switch" ANDALSO INT(objects[i]{"x"} / 16) = cell[0] ANDALSO INT(objects[i]{"y"} / 16) = cell[1], IOTA(LEN(objects), 0))
+            IF LEN(found) <> 1 THEN THROW "the switch at " + key$ + " needs one object of type switch"
+            DIM stem$ AS STRING = objects[found[0]]{"props"}{"stem"}
+            DIM branch$ AS STRING = REPLACE$(REPLACE$(sides$, stem$, ""), Opposite$(stem$), "")
+            IF INSTR(sides$, stem$) < 0 ORELSE LEN(branch$) <> 1 THEN THROW "the switch at " + key$ + " has the sides " + sides$ + " and cannot have the stem " + stem$
+            DIM way$ AS STRING = stem$ + Opposite$(stem$) + branch$
+            objects[found[0]]{"props"}{"sides"} = way$
+            objects[found[0]]{"props"}{"tiles"} = STR$(tile_of{"Switch " + way$ + " straight"}) + " " + STR$(tile_of{"Switch " + way$ + " turned"})
+            name$ = "Switch " + way$ + " " + objects[found[0]]{"props"}{"set"}
+            track_tally{"switches"} = track_tally{"switches"} + 1
+        ENDIF
+        IF NOT MAP.EXISTS(tile_of, name$) THEN THROW "no piece of track named " + name$
+        grid[cell[1]][cell[0]] = tile_of{name$}
+        track_tally{"pieces"} = track_tally{"pieces"} + 1
+    NEXT
+    FOR k = 0 TO LEN(objects) - 1
+        IF objects[k]{"props"}{"type"} = "lever" THEN objects[k]{"props"}{"tiles"} = STR$(tile_of{"Switch lever straight"}) + " " + STR$(tile_of{"Switch lever turned"})
+    NEXT k
+    RETURN grid
+ENDFUNC
+
 Prepare
-DIM step$ AS STRING
-FOR EACH step$ IN plan{"steps"}
+DIM plan_step$ AS STRING
+FOR EACH plan_step$ IN plan{"steps"}
     TRY
-        DoStep(step$)
+        DoStep(plan_step$)
     CATCH
-        PRINT "in the step """; step$; """: "; ERRMSG$
+        PRINT "in the step """; plan_step$; """: "; ERRMSG$
         END 1
     ENDTRY
 NEXT
@@ -1065,6 +1148,15 @@ IF tide_name$ <> "" THEN LayTide
 FOR k = 0 TO 6
     IF k = 4 ANDALSO tide_name$ <> "" THEN PUSH(layers, {"name": "tide", "data": tide, "alpha": 255, "above": FALSE})
     PUSH(layers, {"name": ["ground", "detail", "things", "shade", "solid", "above", "roof"][k], "data": grids[k], "alpha": [255, 255, 255, 110, 0, 255, 255][k], "above": k > 4})
+    ' the track lies on the ground and under the things
+    IF k = 1 ANDALSO MAP.EXISTS(plan, "rails") THEN
+        TRY
+            PUSH(layers, {"name": "rails", "data": LayTrack(), "alpha": 255, "above": FALSE})
+        CATCH
+            PRINT "in the track: "; ERRMSG$
+            END 1
+        ENDTRY
+    ENDIF
 NEXT k
 IF MAX(FLATTEN(pieces_of_roof)) > 0 THEN PUSH(layers, {"name": "pieces", "data": pieces_of_roof, "alpha": 0, "above": TRUE})
 DIM doc AS MAP = {"format": "jdbasic-tilemap", "tileset": set$ + ".png", "tile_w": 16, "tile_h": 16, "cols": cols, "rows": rows, "layers": layers, "objects": objects, "solid": kit{"solid"}, "anims": kit{"anims"}, "mixes": [], "stamps": []}
@@ -1076,3 +1168,4 @@ FOR EACH one_object IN objects
     tally{one_object{"props"}{"type"}} = (tally{one_object{"props"}{"type"}} ?? 0) + 1
 NEXT
 PRINT cli[1]; ": "; LEN(objects); " objects "; JSON.STRINGIFY$(tally)
+IF MAP.EXISTS(plan, "rails") THEN PRINT cli[1]; ": track "; JSON.STRINGIFY$(track_tally); ", "; LEN(layers); " layers"

@@ -3,8 +3,9 @@
 ' follow the contract, colours come from the ramps, feet stand on their row and
 ' no figure is cut off or jumps between the frames of a walk.
 ' Every id the data files and the maps ask for has its picture and its clip.
-'   jdBasic tools/bunnies/check_sprites.jdb [folder] [what,what]
+'   jdBasic tools/bunnies/check_sprites.jdb [folder] [what,what] [battle data]
 ' what is hero_ face_ npc_ ally_ animal_ foe_ icon_ fx_ prop_ or ids; without it all.
+' battle data names the bosses of parts; without it data_battle.json of the game.
 ' Run from the root of the worktree. Copies go to tmp/bunnies/spr_check.
 OPTION "EXPLICIT"
 IMPORT COLORS
@@ -188,13 +189,15 @@ DIM states AS ARRAY = SPLIT("strong firm weak soft slow poison regen sleep guard
 DIM wood_ids AS ARRAY = SPLIT("lantern felt_slippers bass_horn owl_feather shark_tooth rum mushroom_blue mushroom_red mushroom_poison soup letter dish_1 dish_2 dish_3 dish_4 dish_5 dish_6 dish_7 dish_8 second_tile", " ")
 ' And those of Shell Bay.
 DIM bay_ids AS ARRAY = SPLIT("beer ice shell crab_shell sea_glass spyglass sea_boots ship_bell kraki_ink licence key_cage key_warehouse bottle_letter shell_blade coral_wand tide_stamp crab_vest net_vest pearl_ring rum_cake fish_soup bay_tile", " ")
-DIM item_ids AS ARRAY = FILTER(LAMBDA USE(wood_ids, bay_ids) k$ -> FIND_IN_ARRAY(wood_ids, k$) < 0 ANDALSO FIND_IN_ARRAY(bay_ids, k$) < 0, MAP.KEYS(JSON.PARSE(TXTREADER$("wasm/programs/bunnies/data_items.json"))))
+' And those of the Audit Vaults.
+DIM vault_ids AS ARRAY = SPLIT("needle taper malt gift_letter vault_tile miners_lamp seal_ring abacus captain_hat", " ")
+DIM item_ids AS ARRAY = FILTER(LAMBDA USE(wood_ids, bay_ids, vault_ids) k$ -> FIND_IN_ARRAY(wood_ids, k$) < 0 ANDALSO FIND_IN_ARRAY(bay_ids, k$) < 0 ANDALSO FIND_IN_ARRAY(vault_ids, k$) < 0, MAP.KEYS(JSON.PARSE(TXTREADER$("wasm/programs/bunnies/data_items.json"))))
 DIM ui_ids AS ARRAY = SPLIT("coin heart star attack defence speed magic up down left right quest quest_done bag shield book gear save sun moon cloud cursor lock check cross clock", " ")
 DIM emote_ids AS ARRAY = SPLIT("alert question heart music sleep angry dots idea sweat star", " ")
 ' Persons that never touch the ground.
 DIM floats AS ARRAY = ["glimmer"]
 ' Foes and animals that fly, and the clip that only one foe has.
-DIM flyers AS ARRAY = ["papermoth", "wisp", "moth", "bat", "jelly"]
+DIM flyers AS ARRAY = ["papermoth", "wisp", "moth", "bat", "jelly", "cavebat"]
 DIM own_clip AS MAP = {"wisp": "dim", "morel": "sleep", "owlet": "sleep", "bramble": "hold"}
 DIM king_table$ AS STRING = ""
 
@@ -228,23 +231,20 @@ SUB CheckFlood(name$, stored)
     NEXT f
 ENDSUB
 
-' The clips of a boss of parts; its head has some of its own.
+' The clips of a boss of parts, and those single parts have of their own:
+' names, then the number of pictures of each.
 DIM part_names AS ARRAY = ["idle", "attack", "special", "hurt", "down"]
 DIM part_sizes AS ARRAY = [4, 5, 6, 2, 4]
-DIM boss_table$ AS STRING = ""
+DIM part_own AS MAP = {"owl_head": [["closed", "turn", "tired"], [2, 6, 3]], "bigcrab_claw_l": [["hold", "open"], [4, 3]], "bigcrab_claw_r": [["hold", "open"], [4, 3]], "golem_chest": [["letter"], [4]]}
+' The table of pictures, rate and steps the parts of each boss share.
+DIM boss_tables AS MAP = {}
 
-SUB CheckBossPart(name$, id$, stored)
-    DIM is_head AS BOOLEAN = RIGHT$(id$, 5) = "_head"
-    DIM is_claw AS BOOLEAN = INSTR(id$, "_claw_") >= 0
-    DIM is_foot AS BOOLEAN = is_claw ORELSE RIGHT$(id$, 7) = "_body_b"
-    IF is_head THEN
-        CheckClips(name$, stored, FLATTEN([part_names, ["closed", "turn", "tired"]]), FLATTEN([part_sizes, [2, 6, 3]]))
-    ELSEIF is_claw THEN
-        CheckClips(name$, stored, FLATTEN([part_names, ["hold", "open"]]), FLATTEN([part_sizes, [4, 3]]))
-    ELSE
-        CheckClips(name$, stored, part_names, part_sizes)
-    ENDIF
-    CheckLoops(name$, stored, ["idle", "closed", "tired", "hold"])
+' One sheet of a boss of parts; id$ is its name without foe_, boss$ its boss.
+SUB CheckBossPart(name$, id$, stored, boss$)
+    DIM is_foot AS BOOLEAN = INSTR(id$, "_claw_") >= 0 ORELSE RIGHT$(id$, 7) = "_body_b"
+    DIM own AS ARRAY = part_own{id$} ?? [[], []]
+    CheckClips(name$, stored, FLATTEN([part_names, own[0]]), FLATTEN([part_sizes, own[1]]))
+    CheckLoops(name$, stored, ["idle", "closed", "tired", "hold", "letter"])
     CheckFeet(name$, stored, 64, IIF(is_foot, 59, 63), IIF(is_foot, ["idle", "attack", "special", "hurt", "down"], []), 1)
     Check(name$ + " strikes as the blow lands", ShownAt(stored, "attack", 0.4) = 2 ANDALSO ShownAt(stored, "attack", 0.45) = 2)
     Check(name$ + " special is over in time", LengthMs(stored, "special") <= 700)
@@ -255,8 +255,8 @@ SUB CheckBossPart(name$, id$, stored)
         DIM c AS MAP = ClipNamed(stored, part_names[k])
         table$ = table$ + JSON.STRINGIFY$([c{"frames"}, c{"fps"}, SELECT(LAMBDA USE(stored) f -> stored{"times"}[f], c{"frames"})])
     NEXT k
-    IF boss_table$ = "" THEN boss_table$ = table$
-    Check(name$ + " keeps in step with the other parts", boss_table$ = table$)
+    IF NOT MAP.EXISTS(boss_tables, boss$) THEN boss_tables{boss$} = table$
+    Check(name$ + " keeps in step with the other parts", boss_tables{boss$} = table$)
 ENDSUB
 
 ' One part of a boss: for each picture 1 where it is drawn, as rows by columns
@@ -360,6 +360,312 @@ SUB CheckCrab()
     Check("bigcrab: the rider sits on the shell", bare[3] = 0, STR$(bare[3]))
 ENDSUB
 
+' The bosses of the battle data, for each sheet that is a part of one the id of
+' its boss, and the opened sheets of the parts.
+DIM bosses AS MAP = {}
+DIM boss_of AS MAP = {}
+DIM part_docs AS MAP = {}
+DIM part_tabs AS MAP = {}
+DIM part_wide AS MAP = {}
+DIM pair_memo AS MAP = {}
+' Where the middle of the feet of a boss stands in the battle picture, and its size.
+DIM boss_spot AS ARRAY = [150, 244]
+DIM battle_size AS ARRAY = [640, 360]
+
+FUNC SheetOf$(id$, part AS ARRAY)
+    IF LEN(part) > 3 ANDALSO MAP.EXISTS(part[3], "sheet") THEN RETURN part[3]{"sheet"}
+    RETURN "foe_" + id$ + "_" + part[0]
+ENDFUNC
+
+' The part of the battle a part of a boss comes with.
+FUNC ComesWith(part AS ARRAY) AS INTEGER
+    IF LEN(part) > 3 THEN RETURN part[3]{"phase"} ?? 1
+    RETURN 1
+ENDFUNC
+
+' Picture f of a part as the table of PartTables, and the same without its rim:
+' where it is also drawn when it lies one pixel off in any direction.
+FUNC Shown(sheet$, f, part AS ARRAY) AS ARRAY
+    DIM key$ AS STRING = sheet$ + " " + STR$(f) + " " + STR$(part[1]) + " " + STR$(part[2])
+    IF NOT MAP.EXISTS(part_tabs, key$) THEN
+        DIM k AS ARRAY = IOTA(4096, 0)
+        DIM table AS ARRAY = ZEROS(40000)
+        table[(INT(k / 64) + 170 + part[2]) * 200 + (k MOD 64) + 100 + part[1]] = (part_docs{sheet$}{"frames"}[f] > 0) * 1
+        part_tabs{key$} = [table, Always([table])]
+    ENDIF
+    RETURN part_tabs{key$}
+ENDFUNC
+
+' The same picture with all that lies up to two pixels beside it.
+FUNC Wide(sheet$, f, part AS ARRAY) AS ARRAY
+    DIM key$ AS STRING = sheet$ + " " + STR$(f) + " " + STR$(part[1]) + " " + STR$(part[2])
+    IF NOT MAP.EXISTS(part_wide, key$) THEN
+        DIM out AS ARRAY = ZEROS(40000)
+        DIM table AS ARRAY = Shown(sheet$, f, part)[0]
+        DIM off AS INTEGER
+        DIM row AS INTEGER
+        FOR row = -2 TO 2
+            FOR off = -2 TO 2
+                out = out + SHIFT(table, [row * 200 + off], 0)
+            NEXT off
+        NEXT row
+        part_wide{key$} = (out > 0) * 1
+    ENDIF
+    RETURN part_wide{key$}
+ENDFUNC
+
+' TRUE when the frames of two parts of a boss lie over each other; parts whose
+' frames only lie side by side are pieces of one picture and have no joint.
+FUNC Overlaid(a AS ARRAY, b AS ARRAY) AS BOOLEAN
+    RETURN a[0] <> b[0] ANDALSO ABS(a[1] - b[1]) < 64 ANDALSO ABS(a[2] - b[2]) < 64
+ENDFUNC
+
+' Two pictures of a boss, each [part, sheet, frame]. near FALSE: their frames
+' lie over each other and they share a pixel that stays shared when one of
+' them lies one pixel off. near TRUE: no more than one free pixel lies between them.
+FUNC Joined(a AS ARRAY, b AS ARRAY, near AS BOOLEAN) AS BOOLEAN
+    DIM key$ AS STRING = JSON.STRINGIFY$([a[1], a[2], a[0][1], a[0][2], b[1], b[2], b[0][1], b[0][2], near])
+    IF MAP.EXISTS(pair_memo, key$) THEN RETURN pair_memo{key$}
+    DIM good AS BOOLEAN = FALSE
+    IF near THEN
+        good = SUM(Wide(a[1], a[2], a[0]) * Shown(b[1], b[2], b[0])[0]) > 0
+    ELSEIF Overlaid(a[0], b[0]) THEN
+        DIM one AS ARRAY = Shown(a[1], a[2], a[0])
+        DIM other AS ARRAY = Shown(b[1], b[2], b[0])
+        good = SUM(one[1] * other[0]) > 0 ORELSE SUM(one[0] * other[1]) > 0
+    ENDIF
+    pair_memo{key$} = good
+    RETURN good
+ENDFUNC
+
+' The parts of one picture of a boss fall into those reached from its first
+' part over parts that are joined and the others: the names of the smaller
+' group, [] when all are reached. A part with an empty picture is not drawn
+' and not asked, and for near FALSE neither is a part without a joint.
+FUNC Apart(seen AS ARRAY, near AS BOOLEAN) AS ARRAY
+    DIM rest AS ARRAY = []
+    DIM got AS ARRAY = []
+    DIM one AS ARRAY
+    DIM reached AS ARRAY
+    DIM grew AS BOOLEAN = TRUE
+    FOR EACH one IN seen
+        IF SUM(Shown(one[1], one[2], one[0])[0]) > 0 ANDALSO (near ORELSE LEN(FILTER(LAMBDA USE(one) p -> Overlaid(one[0], p[0]), seen)) > 0) THEN
+            IF LEN(got) = 0 THEN
+                PUSH(got, one)
+            ELSE
+                PUSH(rest, one)
+            ENDIF
+        ENDIF
+    NEXT one
+    DO WHILE grew ANDALSO LEN(rest) > 0
+        grew = FALSE
+        DIM still AS ARRAY = []
+        FOR EACH one IN rest
+            DIM hit AS BOOLEAN = FALSE
+            FOR EACH reached IN got
+                IF NOT hit ANDALSO Joined(one, reached, near) THEN hit = TRUE
+            NEXT reached
+            IF hit THEN
+                PUSH(got, one)
+                grew = TRUE
+            ELSE
+                PUSH(still, one)
+            ENDIF
+        NEXT one
+        rest = still
+    LOOP
+    IF LEN(rest) > LEN(got) THEN rest = got
+    RETURN SELECT(LAMBDA p -> p[0][0], rest)
+ENDFUNC
+
+' Left, top, right and lowest pixel of one picture of a boss, seen from the
+' middle of its feet, and for each part how far it reaches below them.
+FUNC Reach(seen AS ARRAY) AS ARRAY
+    DIM y AS ARRAY = INT(IOTA(40000, 0) / 200) - 170
+    DIM x AS ARRAY = IOTA(40000, 0) MOD 200 - 100
+    DIM whole AS ARRAY = ZEROS(40000)
+    DIM under AS ARRAY = []
+    DIM one AS ARRAY
+    FOR EACH one IN seen
+        DIM table AS ARRAY = Shown(one[1], one[2], one[0])[0]
+        whole = whole + table
+        IF MAX(table * (y + 200)) > 200 THEN PUSH(under, one[0][0] + " " + STR$(MAX(table * (y + 200)) - 200))
+    NEXT one
+    whole = (whole > 0) * 1
+    RETURN [MIN(x + 999 * (1 - whole)), MIN(y + 999 * (1 - whole)), MAX(x - 999 * (1 - whole)), MAX(y - 999 * (1 - whole)), JOIN(under, ", ")]
+ENDFUNC
+
+' The frame of a sheet that picture n of a clip shows; a sheet without the
+' clip plays idle, as the battle does, and a shorter clip stays on its last.
+FUNC FrameAt(sheet$, clip$, n) AS INTEGER
+    DIM c AS MAP = ClipNamed(part_docs{sheet$}, clip$)
+    IF NOT MAP.EXISTS(c, "frames") THEN c = ClipNamed(part_docs{sheet$}, "idle")
+    RETURN c{"frames"}[MIN([n, LEN(c{"frames"}) - 1])]
+ENDFUNC
+
+' One picture of a boss put together: it holds at its joints for every part of
+' the battle, an idle picture is one figure, and its reach is added to edge
+' ([left, top, right, lowest] of all pictures). players names the parts that
+' play a clip of their own; a part of the battle that shows none of them is
+' left out.
+SUB CheckWhole(id$, label$, seen AS ARRAY, at_rest AS BOOLEAN, edge AS ARRAY, players AS ARRAY)
+    DIM phases AS ARRAY = UNIQUE(SELECT(LAMBDA p -> ComesWith(p[0]), seen))
+    DIM ph AS INTEGER
+    DIM far AS ARRAY
+    FOR EACH ph IN phases
+        DIM now_seen AS ARRAY = FILTER(LAMBDA USE(ph) p -> ComesWith(p[0]) <= ph, seen)
+        IF LEN(players) > 0 ANDALSO LEN(FILTER(LAMBDA USE(players) p -> FIND_IN_ARRAY(players, p[0][0]) >= 0, now_seen)) = 0 THEN CONTINUEFOR
+        DIM when$ AS STRING = IIF(LEN(phases) > 1, " in part " + STR$(ph) + " of the battle", "")
+        far = Apart(now_seen, FALSE)
+        Check(id$ + ": " + label$ + when$ + " holds at its joints", LEN(far) = 0, "no part lies over " + JOIN(far, ", "))
+        IF at_rest THEN
+            far = Apart(now_seen, TRUE)
+            Check(id$ + ": " + label$ + when$ + " is one figure", LEN(far) = 0, "more than 1 px away: " + JOIN(far, ", "))
+        ENDIF
+    NEXT ph
+    DIM box AS ARRAY = Reach(seen)
+    IF at_rest THEN Check(id$ + ": " + label$ + " stands on the line of the feet", box[3] = 0 ORELSE box[3] = -1, STR$(box[3]))
+    Check(id$ + ": " + label$ + " stays above the line of the feet", box[3] <= 0, "rows below it: " + box[4])
+    edge[0] = MIN([edge[0], box[0]])
+    edge[1] = MIN([edge[1], box[1]])
+    edge[2] = MAX([edge[2], box[2]])
+    edge[3] = MAX([edge[3], box[3]])
+ENDSUB
+
+' A boss of parts as the battle data names it: every part has its sheet and
+' the clips the battle plays; put together at its places every picture of
+' every clip holds at its joints, the idle pictures are one figure that stands
+' on the line of the feet, nothing reaches below that line, and all of it lies
+' inside the battle picture. A part with a clip the others lack plays it over
+' their idle pictures, alone and with the others that have it.
+SUB CheckBoss(id$)
+    DIM boss AS MAP = bosses{id$}
+    DIM part AS ARRAY
+    DIM clip$ AS STRING
+    DIM whole AS BOOLEAN = TRUE
+    DIM names AS ARRAY = []
+    DIM c AS MAP
+    DIM n AS INTEGER
+    DIM m AS INTEGER
+    FOR EACH part IN boss{"parts"}
+        DIM sheet$ AS STRING = SheetOf$(id$, part)
+        DIM there AS BOOLEAN = FILE.EXISTS(folder$ + "/" + sheet$ + ".png") ANDALSO FILE.EXISTS(folder$ + "/" + sheet$ + ".json")
+        Check(id$ + ": " + part[0] + " has its sheet " + sheet$, there)
+        IF NOT there ORELSE NOT MAP.EXISTS(part_docs, sheet$) THEN
+            whole = FALSE
+            CONTINUEFOR
+        ENDIF
+        DIM needs AS ARRAY = FLATTEN([part_names, []])
+        IF MAP.EXISTS(boss{"rest"} ?? {}, part[0]) THEN PUSH(needs, boss{"rest"}{part[0]})
+        IF LEN(part) > 3 ANDALSO MAP.EXISTS(part[3], "state_clip") THEN PUSH(needs, part[3]{"state_clip"}[1])
+        FOR EACH clip$ IN needs
+            Check(id$ + ": " + part[0] + " can play " + clip$, MAP.EXISTS(ClipNamed(part_docs{sheet$}, clip$), "frames"))
+        NEXT clip$
+        IF NOT MAP.EXISTS(ClipNamed(part_docs{sheet$}, "idle"), "frames") THEN whole = FALSE
+        DIM in_reach AS BOOLEAN = part[1] >= -100 ANDALSO part[1] <= 36 ANDALSO part[2] >= -170 ANDALSO part[2] <= -34
+        Check(id$ + ": " + part[0] + " lies at the feet of the boss", in_reach, STR$(part[1]) + " " + STR$(part[2]))
+        IF NOT in_reach THEN whole = FALSE
+        FOR EACH c IN part_docs{sheet$}{"clips"}
+            IF FIND_IN_ARRAY(names, c{"name"}) < 0 THEN PUSH(names, c{"name"})
+        NEXT c
+    NEXT part
+    IF NOT whole THEN EXITSUB
+    DIM edge AS ARRAY = [999, 999, -999, -999]
+    DIM idle_size AS INTEGER = LEN(ClipNamed(part_docs{SheetOf$(id$, boss{"parts"}[0])}, "idle"){"frames"})
+    FOR EACH clip$ IN names
+        DIM have AS ARRAY = FILTER(LAMBDA USE(id$, clip$) p -> MAP.EXISTS(ClipNamed(part_docs{SheetOf$(id$, p)}, clip$), "frames"), boss{"parts"})
+        DIM size AS INTEGER = MAX(SELECT(LAMBDA USE(id$, clip$) p -> LEN(ClipNamed(part_docs{SheetOf$(id$, p)}, clip$){"frames"}), have))
+        IF LEN(have) = LEN(boss{"parts"}) THEN
+            FOR n = 0 TO size - 1
+                CheckWhole(id$, clip$ + " picture " + STR$(n), SELECT(LAMBDA USE(id$, clip$, n) p -> [p, SheetOf$(id$, p), FrameAt(SheetOf$(id$, p), clip$, n)], boss{"parts"}), clip$ = "idle", edge, [])
+            NEXT n
+            CONTINUEFOR
+        ENDIF
+        ' who plays the clip: all that have it together, then each of them alone
+        DIM casts AS ARRAY = [SELECT(LAMBDA p -> p[0], have)]
+        IF LEN(have) > 1 THEN
+            FOR EACH part IN have
+                PUSH(casts, [part[0]])
+            NEXT part
+        ENDIF
+        DIM players AS ARRAY
+        FOR EACH players IN casts
+            FOR n = 0 TO size - 1
+                FOR m = 0 TO idle_size - 1
+                    CheckWhole(id$, clip$ + " picture " + STR$(n) + " of " + JOIN(players, " and ") + " over idle picture " + STR$(m), SELECT(LAMBDA USE(id$, clip$, n, m, players) p -> [p, SheetOf$(id$, p), IIF(FIND_IN_ARRAY(players, p[0]) >= 0, FrameAt(SheetOf$(id$, p), clip$, n), FrameAt(SheetOf$(id$, p), "idle", m))], boss{"parts"}), FALSE, edge, players)
+                NEXT m
+            NEXT n
+        NEXT players
+    NEXT clip$
+    DIM inside AS BOOLEAN = boss_spot[0] + edge[0] >= 0 ANDALSO boss_spot[0] + edge[2] < battle_size[0] ANDALSO boss_spot[1] + edge[1] >= 0 ANDALSO boss_spot[1] + edge[3] < battle_size[1]
+    Check(id$ + ": every picture lies inside the battle picture", inside, JSON.STRINGIFY$(edge))
+    PRINT id$; ": reaches from "; edge[0]; " to "; edge[2]; " beside the middle of its feet and "; -edge[1]; " up"
+ENDSUB
+
+' Where a table of a boss is drawn: how many pixels, and their first and last
+' column and row seen from the middle of the feet.
+FUNC Spread$(table AS ARRAY)
+    DIM y AS ARRAY = INT(IOTA(40000, 0) / 200) - 170
+    DIM x AS ARRAY = IOTA(40000, 0) MOD 200 - 100
+    RETURN STR$(SUM(table)) + " px, x " + STR$(MIN(x + 999 * (1 - table))) + ".." + STR$(MAX(x - 999 * (1 - table))) + ", y " + STR$(MIN(y + 999 * (1 - table))) + ".." + STR$(MAX(y - 999 * (1 - table)))
+ENDFUNC
+
+' The Paper Golem keeps its parts in step, so picture is held against picture,
+' also when the upper part lies one pixel off: the arms begin behind the
+' shoulders, the shoulders lie against the pile of the chest, the pile covers
+' the upper edge of the hips and the head the upper edge of the pile, and the
+' invoice never looks out beside the pile. The last two pictures of down, the
+' heap, are held against each other as a whole.
+SUB CheckGolem()
+    DIM parts AS MAP = {}
+    DIM part AS ARRAY
+    DIM k AS INTEGER
+    DIM side AS INTEGER
+    DIM need$ AS STRING
+    DIM y AS ARRAY = INT(IOTA(40000, 0) / 200) - 170
+    DIM x AS ARRAY = IOTA(40000, 0) MOD 200 - 100
+    DIM bare AS ARRAY = [0, 0, 0, 0, 0, 0]
+    DIM arms AS ARRAY = [[], []]
+    FOR EACH part IN bosses{"golem"}{"parts"}
+        IF NOT MAP.EXISTS(part_docs, SheetOf$("golem", part)) ORELSE LEN(part_docs{SheetOf$("golem", part)}{"frames"}) < SUM(part_sizes) THEN EXITSUB
+        parts{part[0]} = part
+    NEXT part
+    FOR EACH need$ IN ["arm_l", "arm_r", "body_b", "body_t", "chest", "shoulder_l", "shoulder_r", "head"]
+        IF NOT MAP.EXISTS(parts, need$) THEN EXITSUB
+    NEXT need$
+    FOR k = 0 TO SUM(part_sizes) - 1
+        DIM pile AS ARRAY = Shown("foe_golem_body_t", k, parts{"body_t"})
+        DIM hips AS ARRAY = Shown("foe_golem_body_b", k, parts{"body_b"})[0]
+        IF k >= SUM(part_sizes) - 2 THEN
+            ' no hole in the heap between the flanks, below its outline
+            DIM heap AS ARRAY = (Shown("foe_golem_arm_l", k, parts{"arm_l"})[0] + Shown("foe_golem_arm_r", k, parts{"arm_r"})[0] + hips + Shown("foe_golem_shoulder_l", k, parts{"shoulder_l"})[0] + Shown("foe_golem_shoulder_r", k, parts{"shoulder_r"})[0] + pile[1]) > 0
+            bare[5] = bare[5] + SUM((ABS(x) < 50) * (y < 0) * (y > -6) * (1 - heap))
+            CONTINUEFOR
+        ENDIF
+        FOR side = 0 TO 1
+            DIM tag$ AS STRING = ["_l", "_r"][side]
+            DIM pad AS ARRAY = Shown("foe_golem_shoulder" + tag$, k, parts{"shoulder" + tag$})
+            ' the upper end of an arm lies behind its shoulder or the pile
+            DIM out AS ARRAY = Shown("foe_golem_arm" + tag$, k, parts{"arm" + tag$})[0] * (ABS(x + [36, -36][side]) < 6) * (y < -50) * (1 - ((pad[1] + pile[1]) > 0))
+            IF SUM(out) > 0 THEN PUSH(arms[side], "picture " + STR$(k) + ": " + Spread$(out))
+            ' a shoulder lies against the pile
+            IF SUM(pad[0] * pile[0]) < 20 THEN bare[4] = bare[4] + 1
+        NEXT side
+        ' of the hips nothing shows above row -40 in the middle but through the pile
+        bare[0] = bare[0] + SUM(hips * (y < -40) * (ABS(x) < 16) * (1 - pile[1]))
+        ' of the pile nothing shows above row -84 in the middle but through the head
+        bare[1] = bare[1] + SUM(pile[0] * (y < -84) * (ABS(x) < 14) * (1 - Shown("foe_golem_head", k, parts{"head"})[1]))
+        bare[2] = bare[2] + SUM(Shown("foe_golem_chest", k, parts{"chest"})[0] * (1 - pile[0]) * (y > -80))
+    NEXT k
+    Check("golem: the left arm begins behind its shoulder", LEN(arms[0]) = 0, JOIN(arms[0], "; "))
+    Check("golem: the right arm begins behind its shoulder", LEN(arms[1]) = 0, JOIN(arms[1], "; "))
+    Check("golem: the pile covers the upper edge of the hips", bare[0] = 0, STR$(bare[0]))
+    Check("golem: the head covers the upper edge of the pile", bare[1] = 0, STR$(bare[1]))
+    Check("golem: the invoice lies on the pile", bare[2] = 0, STR$(bare[2]))
+    Check("golem: the shoulders lie against the pile", bare[4] = 0, STR$(bare[4]))
+    Check("golem: the heap has no hole", bare[5] = 0, STR$(bare[5]))
+ENDSUB
+
 SUB CheckKind(starts$, name$, stored)
     DIM id$ AS STRING = REPLACE$(MID$(name$, LEN(starts$)), ".png", "")
     DIM c AS MAP
@@ -386,8 +692,9 @@ SUB CheckKind(starts$, name$, stored)
             CheckClips(name$, stored, ["idle", "move", "special"], [6, 6, 6])
             CheckFeet(name$, stored, 32, IIF(id$ = "butterfly", 31, 27), IIF(id$ = "butterfly" ORELSE FIND_IN_ARRAY(flyers, id$) >= 0, [], ["idle"]), 1)
         CASE "foe_"
-            IF LEFT$(id$, 4) = "owl_" ORELSE LEFT$(id$, 8) = "bigcrab_" ORELSE id$ = "toni_rider" THEN
-                CheckBossPart(name$, id$, stored)
+            ' the quarters of the king are judged below, as pieces of one picture
+            IF MAP.EXISTS(boss_of, "foe_" + id$) ANDALSO LEFT$(id$, 5) <> "king_" THEN
+                CheckBossPart(name$, id$, stored, boss_of{"foe_" + id$})
                 EXITSUB
             ENDIF
             IF id$ = "fogshark" THEN
@@ -420,6 +727,7 @@ SUB CheckKind(starts$, name$, stored)
             IF id$ = "items" THEN CheckIcons(name$, stored, item_ids, 24)
             IF id$ = "wood" THEN CheckIcons(name$, stored, wood_ids, 24)
             IF id$ = "bay" THEN CheckIcons(name$, stored, bay_ids, 24)
+            IF id$ = "vault" THEN CheckIcons(name$, stored, vault_ids, 24)
             IF id$ = "ui" THEN CheckIcons(name$, stored, ui_ids, 16)
             IF id$ = "emotes" THEN CheckIcons(name$, stored, emote_ids, 16)
         CASE "fx_"
@@ -481,6 +789,12 @@ SUB HasSheet(name$, who$)
     Check("the game asks for " + name$ + " (" + who$ + ")", FILE.EXISTS(folder$ + "/" + name$ + ".png") ANDALSO FILE.EXISTS(folder$ + "/" + name$ + ".json"))
 ENDSUB
 
+' The sheets of a foe: one, or for a boss of parts those of its parts.
+FUNC FoeSheets(id$) AS ARRAY
+    IF NOT MAP.EXISTS(bosses{id$} ?? {}, "parts") THEN RETURN ["foe_" + id$]
+    RETURN SELECT(LAMBDA USE(id$) p -> SheetOf$(id$, p), bosses{id$}{"parts"})
+ENDFUNC
+
 ' What maps, foes, skills, talks and scenes name.
 SUB CheckIds()
     DIM id$ AS STRING
@@ -498,31 +812,17 @@ SUB CheckIds()
                 DIM p AS MAP = o{"props"}
                 IF p{"type"} = "person" THEN HasSheet(IIF(FIND_IN_ARRAY(heroes, p{"id"}) >= 0, "hero_" + p{"id"} + "_walk", "npc_" + p{"id"}), map_id$)
                 IF p{"type"} = "animal" THEN HasSheet("animal_" + p{"id"}, map_id$)
-                IF p{"type"} = "foe" ANDALSO MAP.EXISTS(p, "id") THEN HasSheet("foe_" + p{"id"} + IIF(p{"id"} = "king", "_tl", IIF(p{"id"} = "owl", "_head", IIF(p{"id"} = "bigcrab", "_body", ""))), map_id$)
+                IF p{"type"} = "foe" ANDALSO MAP.EXISTS(p, "id") THEN HasSheet(FoeSheets(p{"id"})[0], map_id$)
                 IF p{"type"} = "prop" THEN HasSheet("prop_" + p{"id"}, map_id$)
-                IF p{"type"} = "chest" THEN Check("chest of " + map_id$ + " holds a known thing", FIND_IN_ARRAY(item_ids, p{"item"}) >= 0 ORELSE FIND_IN_ARRAY(wood_ids, p{"item"}) >= 0 ORELSE FIND_IN_ARRAY(bay_ids, p{"item"}) >= 0, p{"item"})
+                IF p{"type"} = "chest" THEN Check("chest of " + map_id$ + " holds a known thing", FIND_IN_ARRAY(item_ids, p{"item"}) >= 0 ORELSE FIND_IN_ARRAY(wood_ids, p{"item"}) >= 0 ORELSE FIND_IN_ARRAY(bay_ids, p{"item"}) >= 0 ORELSE FIND_IN_ARRAY(vault_ids, p{"item"}) >= 0, p{"item"})
             ENDIF
         NEXT o
     NEXT map_id$
     FOR EACH id$ IN MAP.KEYS(JSON.PARSE(TXTREADER$("wasm/programs/bunnies/data_foes.json")))
-        IF id$ = "owl" THEN
-            DIM part AS ARRAY
-            FOR EACH part IN JSON.PARSE(TXTREADER$("tools/bunnies/owl_parts.json")){id$}{"parts"}
-                HasSheet("foe_owl_" + part[0], "foes")
-            NEXT part
-        ELSEIF id$ = "bigcrab" THEN
-            FOR EACH part IN JSON.PARSE(TXTREADER$("tools/bunnies/bigcrab_parts.json")){id$}{"parts"}
-                HasSheet("foe_bigcrab_" + part[0], "foes")
-            NEXT part
-            HasSheet("foe_toni_rider", "foes")
-        ELSEIF id$ = "king" THEN
-            HasSheet("foe_king_tl", "foes")
-            HasSheet("foe_king_tr", "foes")
-            HasSheet("foe_king_bl", "foes")
-            HasSheet("foe_king_br", "foes")
-        ELSE
-            HasSheet("foe_" + id$, "foes")
-        ENDIF
+        DIM sheet$ AS STRING
+        FOR EACH sheet$ IN FoeSheets(id$)
+            HasSheet(sheet$, "foes")
+        NEXT sheet$
     NEXT id$
     DIM hit AS ARRAY = REGEX.FINDALL("""fx"" *: *""[a-z_]+""", TXTREADER$("wasm/programs/bunnies/data_skills.json"))
     FOR EACH id$ IN UNIQUE(hit)
@@ -566,6 +866,18 @@ DIM folder$ AS STRING = "wasm/programs/bunnies"
 IF LEN(cli) > 1 THEN folder$ = cli[1]
 DIM wanted$ AS STRING = "hero_,face_,npc_,ally_,animal_,foe_,icon_,fx_,prop_,ids"
 IF LEN(cli) > 2 THEN wanted$ = cli[2]
+DIM battle_file$ AS STRING = "wasm/programs/bunnies/data_battle.json"
+IF LEN(cli) > 3 THEN battle_file$ = cli[3]
+DIM battle AS MAP = JSON.PARSE(TXTREADER$(battle_file$))
+DIM boss_id$ AS STRING
+DIM boss_part AS ARRAY
+bosses = battle{"bosses"} ?? {}
+boss_spot = battle{"boss"} ?? boss_spot
+FOR EACH boss_id$ IN MAP.KEYS(bosses)
+    FOR EACH boss_part IN bosses{boss_id$}{"parts"} ?? []
+        boss_of{SheetOf$(boss_id$, boss_part)} = boss_id$
+    NEXT boss_part
+NEXT boss_id$
 IF NOT FILE.EXISTS("tmp/bunnies/spr_check") THEN MKDIR "tmp/bunnies/spr_check"
 DIM sheet_file$ AS STRING
 DIM starts$ AS STRING
@@ -595,11 +907,18 @@ FOR EACH starts$ IN FILTER(LAMBDA s$ -> s$ <> "ids", SPLIT(wanted$, ","))
         ENDIF
         IF starts$ = "face_" THEN CheckStill(sheet_file$, stored, moods, FIND_IN_ARRAY(filled, sheet_file$) < 0)
         IF starts$ = "face_" ANDALSO FIND_IN_ARRAY(heroes, REPLACE$(MID$(sheet_file$, 5), ".png", "")) >= 0 THEN CheckClips(sheet_file$, stored, moods, [1, 1, 1, 1, 1, 1])
+        IF MAP.EXISTS(boss_of, REPLACE$(sheet_file$, ".png", "")) THEN part_docs{REPLACE$(sheet_file$, ".png", "")} = stored
         CheckKind(starts$, sheet_file$, stored)
         PRINT sheet_file$; ": "; LEN(stored{"frames"}); " frames, "; LEN(stored{"pal"}) - 1; " colours, "; LEN(stored{"layers"}); " layers"
     NEXT sheet_file$
 NEXT starts$
 IF FIND_IN_ARRAY(SPLIT(wanted$, ","), "foe_") >= 0 ANDALSO FILE.EXISTS(folder$ + "/foe_owl_head.png") THEN CheckJoints("owl")
 IF FIND_IN_ARRAY(SPLIT(wanted$, ","), "foe_") >= 0 ANDALSO FILE.EXISTS(folder$ + "/foe_bigcrab_body.png") THEN CheckCrab()
+IF FIND_IN_ARRAY(SPLIT(wanted$, ","), "foe_") >= 0 THEN
+    FOR EACH boss_id$ IN MAP.KEYS(bosses)
+        IF MAP.EXISTS(bosses{boss_id$}, "parts") THEN CheckBoss(boss_id$)
+    NEXT boss_id$
+    IF MAP.EXISTS(bosses, "golem") THEN CheckGolem()
+ENDIF
 IF FIND_IN_ARRAY(SPLIT(wanted$, ","), "ids") >= 0 THEN CheckIds()
 PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
