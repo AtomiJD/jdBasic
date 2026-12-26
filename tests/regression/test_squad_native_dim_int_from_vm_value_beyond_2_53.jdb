@@ -267,8 +267,8 @@ DIM k1 AS INTEGER = m{"d"}
 Check "DIM r AS INTEGER = m{d} with 2.5 gives 2", k1 = 2
 DIM k2 AS INTEGER = m{"yes"}
 Check "DIM r AS INTEGER = m{yes} with true gives 1", k2 = 1
-DIM k3 AS INTEGER = m{"txt"}
-Check "DIM r AS INTEGER = m{txt} with the text 12 gives 0", k3 = 0
+DIM k3 AS INTEGER = CINT(m{"txt"})
+Check "DIM r AS INTEGER = CINT(m{txt}) with the text 12 gives 12", k3 = 12
 
 DIM nk AS MAP = {}
 nk{"d"} = 2.5
@@ -278,8 +278,8 @@ DIM k4 AS INTEGER = nk{"d"}
 Check "built map: DIM r AS INTEGER = n{d} with 2.5 gives 2", k4 = 2
 DIM k5 AS LONG = nk{"yes"}
 Check "built map: DIM r AS LONG = n{yes} with TRUE gives 1", k5 = 1
-DIM k6 AS INT64 = nk{"txt"}
-Check "built map: DIM r AS INT64 = n{txt} with the text 12 gives 0", k6 = 0
+DIM k6 AS INT64 = CLNG(nk{"txt"})
+Check "built map: DIM r AS INT64 = CLNG(n{txt}) with the text 12 gives 12", k6 = 12
 
 DIM chk AS DOUBLE = CHAN.OPEN(4)
 CHAN.SEND chk, 2.5

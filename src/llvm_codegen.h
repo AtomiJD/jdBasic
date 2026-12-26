@@ -930,6 +930,23 @@ private:
     void type_note_slot(LLVMValueRef slot, const TypedValue& v, const Expr* src);
     void type_note_key(const std::string& key, const TypedValue& v, const Expr* src);
     void type_site_dim(const Stmt& stmt);
+    // JDB_VARIANT_REPORT=<file>: every store of a value whose kind the source
+    // does not name into a typed slot (DIM, assignment, argument, RETURN),
+    // appended to <file> as tab-separated lines.
+    bool variant_report = std::getenv("JDB_VARIANT_REPORT") != nullptr;
+    static std::string variant_slot_word(VarType t);
+    static bool variant_conversion(const std::string& name);
+    std::string variant_source(const Expr& e);
+    void variant_store_site(const char* sink, const std::string& file, int line,
+                            const std::string& target, const std::string& target_type,
+                            const TypedValue& v, const Expr* src);
+    // The stores that get a warning: file:line:target of each, once.
+    std::set<std::string> variant_warned;
+    static int variant_slot_tag(VarType t);
+    // Raises when a value that carries its kind is of a kind the slot does
+    // not take. on_err runs on the way out.
+    void refuse_wrong_kind(const TypedValue& v, int slot_tag, const std::string& word,
+                           const std::function<void()>& on_err = {});
     void write_type_report(const std::vector<StmtPtr>& program);
     // Maps built by a MAP_LITERAL whose cells are scalars, strings and maps
     // of the same kind: nothing else points into them, so a consumer that

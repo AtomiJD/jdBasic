@@ -437,3 +437,14 @@ also lack everything in the section "Refresh, Builds 129 to 132" of
   `TYPEOF(s$) = "NONE"` tests the read itself now (`m{"k"} = NONE`,
   `MAP.EXISTS`) or keeps it `AS VARIANT`. Stored bytecode (`.jdpb`) has to
   be written again with this build (#1394).
+- **Compiled, a wrong kind in a typed variable raises (changed behaviour):** a
+  value whose kind only the run knows (a map field, a `VARIANT`, a cell or
+  field of one, the answer of a `FUNC ... AS VARIANT`) stored into a number,
+  truth or text variable, parameter or `FUNC` answer is checked. A text or an
+  array in a number slot raises `STRING cannot be kept in a variable or FUNC
+  declared AS INTEGER; convert it or declare it AS VARIANT`, which `TRY`
+  catches. Before, a text read as `0` (or its number when handed to a
+  parameter) and an array could arrive as the bits of its pointer. Write
+  `CINT(m{"n"})`, `CDBL`, `VAL` or `STR$` around the read. `-c` prints how
+  many such places a program has; `JDB_VARIANT_WARN=1` lists them. The
+  interpreter is unchanged (#1263).

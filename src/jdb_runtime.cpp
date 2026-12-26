@@ -1567,6 +1567,7 @@ double jdb_array_pop(JdbArray* arr) {
 
 char* jdb_str(double val);
 char* jdb_str_bool(int64_t val);
+int32_t jdb_variant_refuse(void* rt, int64_t bits, int32_t tag, int32_t fits, const char* word);
 int64_t jdb_str_cmp(const char* a, const char* b);
 
 // POP returning a string-typed element (array flags indicate string storage).
@@ -8329,6 +8330,40 @@ char* jdb_map_str(JdbMap* m) {
 
 char* jdb_str_bool(int64_t val) {
     return _strdup(val ? "TRUE" : "FALSE");
+}
+
+// A value whose tag a typed slot does not take. `fits` has one bit per tag
+// the slot takes. A VM value is asked for its kind and may fit after all:
+// then the answer is 0. Otherwise the error is set and the answer is 1.
+int32_t jdb_variant_refuse(void* rt, int64_t bits, int32_t tag, int32_t fits, const char* word) {
+    if (tag == JD_TAG_VM_HANDLE && rt) {
+        switch (jdrt_val_kind(rt, bits)) {
+        case 0: tag = JD_TAG_NONE; break;
+        case 1: tag = JD_TAG_BOOL; break;
+        case 2: tag = JD_TAG_F64; break;
+        case 3: tag = JD_TAG_STR; break;
+        case 4: tag = JD_TAG_ARR; break;
+        case 5: tag = JD_TAG_NATIVE_MAP; break;
+        default: return 0;
+        }
+        if ((fits >> tag) & 1) return 0;
+    }
+    const char* kind = "VALUE";
+    switch (tag) {
+    case JD_TAG_I64: case JD_TAG_F64: kind = "NUMBER"; break;
+    case JD_TAG_STR: kind = "STRING"; break;
+    case JD_TAG_ARR: kind = "ARRAY"; break;
+    case JD_TAG_NATIVE_MAP: kind = "MAP"; break;
+    case JD_TAG_BOOL: kind = "BOOLEAN"; break;
+    case JD_TAG_DATE: kind = "DATE"; break;
+    case JD_TAG_FUNCREF: kind = "FUNCTION"; break;
+    case JD_TAG_OBJ: kind = "INSTANCE"; break;
+    }
+    char msg[200];
+    snprintf(msg, sizeof msg, "%s cannot be kept in a variable or FUNC declared AS %s; "
+             "convert it or declare it AS VARIANT", kind, word ? word : "");
+    jdb_err_set(msg, 99);
+    return 1;
 }
 
 char* jdb_str_str(const char* s) {
