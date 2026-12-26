@@ -737,7 +737,28 @@ EXPORT SUB USENEAR(near)
                 a{"wait"} = BUNNY_CORE.NOW_MS + 2500
                 BUNNY_WORLD.TURNTO(a, BUNNY_WORLD.PLAYER{"x"}, BUNNY_WORLD.PLAYER{"y"})
             ENDIF
-            TALK(IIF(MAP.EXISTS(p, "talk"), p{"talk"}, near{"name"}), p{"id"} ?? "")
+            TALK(IIF(MAP.EXISTS(p, "talk"), p{"talk"}, IIF((p{"type"} ?? "") = "statue", "woke_" + (p{"id"} ?? ""), near{"name"})), p{"id"} ?? "")
+        CASE "statue"
+            ' A statue is woken with what the map asks for; one is used up.
+            DIM wake_with$ = BUNNY_WORLD.WAKENEEDS$()
+            IF wake_with$ <> "" ANDALSO BUNNY_RULES.AMOUNT(wake_with$) = 0 THEN
+                RUNSTEPS(["tell wake.no_flower"], "")
+            ELSE
+                DIM woke = FALSE
+                IF wake_with$ <> "" THEN woke = BUNNY_RULES.EFFECT("take " + wake_with$)
+                BUNNY_SOUND.SFX("stone_wake", 0.5, 1)
+                PlayAct(a, "work")
+                woke = BUNNY_RULES.EFFECT("flag woke_" + p{"id"})
+                woke = BUNNY_RULES.EFFECT("flag clear_" + p{"id"})
+                woke = BUNNY_RULES.EFFECT("add woken")
+                IF MAP.EXISTS(p, "square") THEN woke = BUNNY_RULES.EFFECT("flag square_" + p{"square"})
+                BUNNY_WORLD.REFRESH()
+                IF MAP.EXISTS(BUNNY_RULES.D{"talk"}, "woke_" + p{"id"}) THEN TALK("woke_" + p{"id"}, p{"id"})
+            ENDIF
+        CASE "landmark"
+            DIM seen = BUNNY_RULES.EFFECT("flag mark_" + p{"id"})
+            IF MAP.EXISTS(p, "square") THEN seen = BUNNY_RULES.EFFECT("flag square_" + p{"square"})
+            RUNSTEPS(["tell mark." + p{"id"}], "")
         CASE "bell"
             TALK(p{"talk"} ?? "tide_bell", "")
         CASE "pier"
