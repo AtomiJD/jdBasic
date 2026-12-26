@@ -1,0 +1,252 @@
+' Draws the toucan and the turtle of Dragon Tooth Isle, 32 x 32, facing left,
+' feet on row 27.
+'   jdBasic tools/bunnies/gen_sprites_isle_animals.jdb look <ids|all> [zoom] [per row] [picture]
+'   jdBasic tools/bunnies/gen_sprites_isle_animals.jdb make <ids|all> [folder]
+' Run from the root of the worktree. Clips idle, move and special, 6 pictures
+' each. The toucan sits in idle and flies in move; in special it throws a
+' berry up and catches it. The turtle walks on all fours; in special it goes
+' into its shell and looks out again.
+OPTION "EXPLICIT"
+IMPORT SPRITE_KIT
+IMPORT SPR
+
+CONST GROUND = 27
+CONST BODY = 0
+CONST CLOTHES = 1
+CONST FACE = 2
+CONST GEAR = 3
+CONST OUT_FOLDER = "tmp/bunnies/isle_figures"
+
+DIM all_ids AS ARRAY = ["toucan", "turtle"]
+DIM speeds AS MAP = {"toucan": [3, 10, 6], "turtle": [3, 5, 5]}
+
+' A thin line, one pixel wide.
+FUNC Hair(x0, y0, x1, y1) AS ARRAY
+    DIM n AS INTEGER = MAX([CEIL(ABS(x1 - x0)), CEIL(ABS(y1 - y0)), 1])
+    DIM dots AS ARRAY = []
+    DIM k AS INTEGER
+    FOR k = 0 TO n
+        DIM x AS INTEGER = ROUND(x0 + (x1 - x0) * k / n)
+        DIM y AS INTEGER = ROUND(y0 + (y1 - y0) * k / n)
+        PUSH(dots, SPR.BX(x, y, x, y))
+    NEXT k
+    RETURN SPR.ANYOF(dots)
+ENDFUNC
+
+' What of a mask lies on the picture with room at its edges, above the ground.
+FUNC Kept(m) AS ARRAY
+    RETURN m * SPR.BX(1, 1, 30, GROUND)
+ENDFUNC
+
+' ---- the toucan ----
+
+' The great bill from the front of a head at hx, hy: it points left, rise
+' lifts its tip, gape opens it.
+SUB Bill(hx, hy, rise, gape)
+    DIM ty AS DOUBLE = hy + 1.4 - rise
+    ' the lower half, then the upper one over it
+    SPR.ADD(FACE, Kept(SPR.LI([[hx - 3, hy + 2.2 + gape * 0.3, 1.7], [hx - 9.4, ty + 1.6 + gape, 1.4]])), "pumpkin", 3, 0)
+    DIM upper AS ARRAY = Kept(SPR.RO([[hx - 2.4, hy - 3], [hx - 6.6, hy - 3.4 - rise * 0.4], [hx - 10.6, ty - 2.6], [hx - 12, ty + 0.6], [hx - 10.4, ty + 1.6], [hx - 7, ty - 0.2], [hx - 2.4, hy + 1]]))
+    SPR.ADD(FACE, upper, "pumpkin", 3, 1)
+    DIM horn AS ARRAY = SPR.INNER()
+    SPR.OVER(FACE, horn * (1 - SPR.MOVED(horn, 0, 2)), "gold", 3)
+    SPR.OVER(FACE, horn * (1 - SPR.MOVED(horn, 0, 1)), "gold", 4)
+    ' the dark tip, and the dark seam where it meets the face
+    SPR.OVER(FACE, SPR.BX(0, 0, hx - 10.4, 31), "night", 1)
+    SPR.OVER(FACE, SPR.BX(hx - 3.4, 0, hx - 2.4, 31), "night", 1)
+ENDSUB
+
+' The eye in its ring of bare blue skin.
+SUB RingEye(x, y, eye$)
+    SPR.ART(FACE, ROUND(x) - 1, ROUND(y) - 1, IIF(eye$ = "shut", ["444", "kkk", "444"], ["444", "4k4", "444"]), "sea")
+ENDSUB
+
+' The toucan on its feet. lift: rows above the ground. rise: how far the tip
+' of the bill is lifted. gape: how wide it is open. sway moves the tail.
+SUB Perched(lift, rise, gape, eye$, sway)
+    DIM y AS DOUBLE = -lift
+    DIM k AS INTEGER
+    ' a short tail, red below it
+    SPR.ADD(BODY, Kept(SPR.LI([[20, 20 + y, 2.4], [24, 23.4 + y, 2], [26 + sway, 25 + y, 1.5]])), "night", 2, 1)
+    SPR.FLAT(BODY, SPR.BX(19, 22.6 + y, 21, 23.4 + y), "red", 3)
+    ' blue legs and toes
+    FOR k = 0 TO 1
+        DIM lx AS DOUBLE = 15 + k * 3
+        SPR.FLAT(BODY, Hair(lx, 22 + y, lx, 26 + y), "blue", 3 - k)
+        SPR.FLAT(BODY, SPR.BX(lx - 2, GROUND + y, lx + 1, GROUND + y), "blue", 3 - k)
+    NEXT k
+    SPR.ADD(BODY, SPR.OV(17.5, 17.4 + y, 5.3, 6.3), "night", 2, 2)
+    ' the bib: white, with a yellow hem and a red one below it
+    DIM bib AS ARRAY = SPR.OV(14.6, 15 + y, 3.2, 4.4)
+    SPR.OVER(BODY, SPR.MOVED(bib, 0, 2), "red", 3)
+    SPR.OVER(BODY, SPR.MOVED(bib, 0, 1), "gold", 3)
+    SPR.OVER(BODY, bib, "snow", 5)
+    ' the folded wing
+    SPR.ADD(CLOTHES, SPR.RO([[17, 13.4 + y], [21.6, 14 + y], [23, 19 + y], [21, 23 + y], [17.4, 21 + y]]), "night", 3, 1)
+    SPR.OVER(CLOTHES, Hair(18.4, 15.4 + y, 20.6, 20.6 + y), "night", 5)
+    ' the head with its white cheek
+    DIM hx AS DOUBLE = 16
+    DIM hy AS DOUBLE = 9.6 + y
+    SPR.ADD(BODY, SPR.OV(hx, hy, 4.5, 4.4), "night", 2, 1)
+    SPR.OVER(BODY, SPR.OV(hx - 2, hy + 2.2, 3.2, 2.8), "snow", 5)
+    Bill(hx, hy, rise, gape)
+    RingEye(hx - 0.4, hy - 0.6, eye$)
+ENDSUB
+
+' The toucan in the air, picture f of six.
+SUB Soaring(f)
+    DIM beat AS DOUBLE = [-1, -0.7, 0.6, 1, 0.7, -0.5][f]
+    DIM y AS DOUBLE = 13 + [1, 0, -1, -1, 0, 1][f]
+    DIM tip AS DOUBLE = y + beat * 9
+    ' the far wing, the tail
+    SPR.ADD(BODY, Kept(SPR.SH([[16, y], [24, y], [28, tip + 1], [23, tip + 1]])), "night", 1, 0)
+    SPR.ADD(BODY, Kept(SPR.LI([[22, y + 1, 2.3], [26, y + 2, 1.9], [29, y + 2.8 - beat, 1.4]])), "night", 2, 1)
+    SPR.ADD(BODY, SPR.OV(18.6, y + 1, 5.8, 3.8), "night", 2, 2)
+    SPR.OVER(BODY, SPR.OV(15.4, y + 2.6, 3.4, 1.8), "snow", 5)
+    SPR.OVER(BODY, SPR.BX(21, y + 3.6, 23, y + 4.4), "red", 3)
+    ' the feet are drawn up
+    SPR.FLAT(BODY, SPR.BX(17, y + 5, 18, y + 5) + SPR.BX(20, y + 5, 21, y + 5) > 0, "blue", 2)
+    SPR.ADD(BODY, SPR.OV(13.6, y - 0.4, 4.2, 4), "night", 2, 1)
+    SPR.OVER(BODY, SPR.OV(12.4, y + 2, 2.8, 1.8), "snow", 5)
+    Bill(13.6, y - 0.4, 0.4, 0)
+    RingEye(13.2, y - 1, "open")
+    ' the near wing
+    SPR.ADD(CLOTHES, Kept(SPR.SH([[14.6, y], [23, y], [26.6, tip], [20, tip]])), "night", 3, 1)
+    SPR.OVER(CLOTHES, Hair(19.6, y + beat * 3, 23, tip - beat), "night", 5)
+ENDSUB
+
+' A berry with its middle at x, y.
+SUB Berry(x, y)
+    SPR.ADD(GEAR, Kept(SPR.OV(x, y, 1.6, 1.6)), "red", 3, 0)
+    SPR.DOT(GEAR, ROUND(x - 0.5), ROUND(y - 0.5), "red", 5)
+ENDSUB
+
+SUB Toucan(clip$, f)
+    SWITCH clip$
+        CASE "idle"
+            Perched(0, [0, 0, -1, -1, 0, 0][f], 0, IIF(f = 4, "shut", "open"), [0, 1, 0, -1, 0, 0][f])
+        CASE "move"
+            Soaring(f)
+        CASE "special"
+            ' the berry lies in the bill, flies up, falls and is swallowed
+            Perched([0, 0, 1, 0, 0, 0][f], [0, 2, 2, 2, 1, 0][f], [1, 0, 0, 2.4, 1, 0][f], IIF(f = 5, "shut", "open"), [0, -1, 1, 0, 1, 0][f])
+            IF f = 0 THEN Berry(5.4, 12.6)
+            IF f = 1 THEN Berry(4.6, 6)
+            IF f = 2 THEN Berry(5.6, 2.6)
+            IF f = 3 THEN Berry(6.4, 10.4)
+            IF f = 5 THEN SPR.ART(GEAR, 22, 3, [".y.", "yyy", ".y."])
+    ENDSWITCH
+ENDSUB
+
+' ---- the turtle ----
+
+' One leg with its sole at x, on the ground when lift is 0; far legs are darker.
+SUB Stump(x, lift, reach, far AS BOOLEAN)
+    IF reach <= 0.2 THEN EXITSUB
+    DIM foot AS DOUBLE = GROUND - lift
+    SPR.ADD(BODY, Kept(SPR.BX(x - 2, foot - 3 - reach, x + 1.5, foot)), "sand", IIF(far, 1, 3), 1)
+    SPR.OVER(BODY, SPR.BX(0, foot - 0.4, 31, foot), "sand", IIF(far, 0, 1))
+ENDSUB
+
+' The turtle. out_by: 1 when head and legs are out, 0 when it is all shell.
+' steps: how far each of the four legs stands forward (near front, near hind,
+' far front, far hind) and the leg that is lifted, -1 for none. nod lowers the
+' head. eye$: open, shut or peep.
+SUB Turtle_(out_by, steps AS ARRAY, lifted, nod, eye$, bob)
+    DIM sink AS DOUBLE = ROUND((1 - out_by) * 2) - bob
+    DIM k AS INTEGER
+    ' the far legs, the tail, the neck and the head
+    Stump(13.6 + steps[2], IIF(lifted = 2, 1, 0), out_by, TRUE)
+    Stump(24.6 + steps[3], IIF(lifted = 3, 1, 0), out_by, TRUE)
+    IF out_by > 0.2 THEN SPR.ADD(BODY, Kept(SPR.SH([[26, 22.6 + sink], [29.4, 24.6 + sink], [26, 25 + sink]])), "sand", 3, 0)
+    DIM hx AS DOUBLE = 5.4 + (1 - out_by) * 6.4
+    DIM hy AS DOUBLE = 19.6 + nod + sink + (1 - out_by) * 2
+    IF out_by > 0 THEN
+        SPR.ADD(BODY, SPR.LI([[11, 22.4 + sink, 2.1], [hx + 1, hy + 1, 1.9]]), "sand", 3, 1)
+        SPR.ADD(BODY, Kept(SPR.OV(hx, hy, 3.5, 3.1)), "sand", 3, 1)
+        SPR.OVER(BODY, SPR.OV(hx + 1, hy - 2, 2, 1), "sand", 2)
+        IF eye$ = "shut" THEN
+            SPR.DOT(FACE, ROUND(hx - 1.5), ROUND(hy), "night", 1, 2, 1)
+        ELSE
+            SPR.DOT(FACE, ROUND(hx - 1), ROUND(hy - 1), "night", 0, 1, 2)
+        ENDIF
+        ' a mouth that is content
+        SPR.FLAT(FACE, Hair(hx - 3, hy + 1.4, hx - 1, hy + 1.6), "sand", 0)
+    ENDIF
+    ' the shell: a dome on a pale rim
+    DIM dome AS ARRAY = SPR.OV(18, 24.6 + sink, 9.2, 10.6) * SPR.BX(0, 0, 31, 24.6 + sink)
+    SPR.ADD(CLOTHES, Kept(SPR.ANYOF([dome, SPR.BX(8.5, 23.6 + sink, 27.5, 25.4 + sink)])), "teal", 2, 3)
+    DIM hide AS ARRAY = SPR.INNER()
+    SPR.OVER(CLOTHES, SPR.BX(0, 23.6 + sink, 31, 31), "mustard", 4)
+    SPR.OVER(CLOTHES, SPRITE_KIT.EVERYX(3) * SPR.BX(0, 23.6 + sink, 31, 31), "mustard", 2)
+    ' its plates: three in a row with pale hearts, and the seams between them
+    FOR k = 0 TO 2
+        DIM px AS DOUBLE = 12.6 + k * 5.4
+        DIM py AS DOUBLE = 19 + sink - IIF(k = 1, 1.6, 0)
+        SPR.OVER(CLOTHES, SPR.OV(px, py, 2.1, 1.9), "teal", 4)
+        SPR.OVER(CLOTHES, SPR.OV(px - 0.4, py - 0.4, 0.9, 0.8), "mustard", 4)
+    NEXT k
+    SPR.OVER(CLOTHES, SPR.ANYOF([Hair(15.4, 15 + sink, 15.4, 22 + sink), Hair(20.6, 15 + sink, 20.6, 22 + sink), Hair(10, 22.4 + sink, 26, 22.4 + sink)]), "teal", 0)
+    ' where the head went
+    IF out_by < 0.3 THEN
+        SPR.FLAT(FACE, SPR.OV(10.6, 22.6 + sink, 1.9, 1.7) * hide, "night", 1)
+        IF eye$ = "peep" THEN SPR.ART(FACE, 9, 22 + sink, ["w.w"])
+    ENDIF
+    ' the near legs
+    Stump(11 + steps[0], IIF(lifted = 0, 1, 0), out_by, FALSE)
+    Stump(22.6 + steps[1], IIF(lifted = 1, 1, 0), out_by, FALSE)
+ENDSUB
+
+SUB Turtle(clip$, f)
+    SWITCH clip$
+        CASE "idle"
+            Turtle_(1, [0, 0, 0, 0], -1, [0, 0, 1, 1, 0, 0][f], IIF(f = 4, "shut", "open"), 0)
+        CASE "move"
+            ' a foot on the ground falls behind step by step and is brought forward
+            DIM gait AS ARRAY = [-2, -1, 0, 1, 2, 0]
+            DIM g AS INTEGER = (f + 3) MOD 6
+            Turtle_(1, [gait[f], gait[g], gait[g], gait[f]], IIF(f = 5, 0, IIF(g = 5, 1, -1)), [0, 1, 0, 0, 1, 0][f], "open", [0, 0, 1, 0, 0, 1][f])
+        CASE "special"
+            Turtle_([1, 0.5, 0, 0, 0.5, 1][f], [0, 0, 0, 0], -1, 0, ["open", "shut", "none", "peep", "open", "open"][f], 0)
+            IF f = 2 THEN SPR.ART(GEAR, 3, 12, ["w..", ".w.", "...", "ww."])
+    ENDSWITCH
+ENDSUB
+
+SUB Draw(id$, clip$, f)
+    SWITCH id$
+        CASE "toucan"
+            Toucan(clip$, f)
+        CASE "turtle"
+            Turtle(clip$, f)
+    ENDSWITCH
+ENDSUB
+
+FUNC Frames(id$) AS ARRAY
+    DIM out AS ARRAY = []
+    DIM f AS INTEGER
+    DIM clip$ AS STRING
+    FOR EACH clip$ IN ["idle", "move", "special"]
+        FOR f = 0 TO 5
+            Draw(id$, clip$, f)
+            PUSH(out, SPR.TAKEN())
+        NEXT f
+    NEXT clip$
+    RETURN out
+ENDFUNC
+
+SPR.OPEN(32, 32)
+SPR.FRESH()
+DIM id$ AS STRING
+DIM shown AS ARRAY = []
+DIM one AS ARRAY
+FOR EACH id$ IN IIF(SPR.WORD$(2, "all") = "all", all_ids, SPLIT(SPR.WORD$(2, "all"), ","))
+    IF SPR.WORD$(1, "") = "make" THEN
+        SPR.FRESH()
+        SPR.SAVE(SPR.WORD$(3, OUT_FOLDER) + "/animal_" + id$ + ".png", 32, ["body", "clothes", "face", "tool"], Frames(id$), [SPR.CLIP("idle", 6, speeds{id$}[0], TRUE), SPR.CLIP("move", 6, speeds{id$}[1], TRUE), SPR.CLIP("special", 6, speeds{id$}[2], TRUE)])
+    ELSE
+        FOR EACH one IN Frames(id$)
+            PUSH(shown, one)
+        NEXT one
+    ENDIF
+NEXT id$
+IF SPR.WORD$(1, "") <> "make" THEN SPR.LOOK(SPR.WORD$(5, OUT_FOLDER + "/ani_look.png"), shown, 32, 32, VAL(SPR.WORD$(3, "6")), VAL(SPR.WORD$(4, "6")), "grass", 2)

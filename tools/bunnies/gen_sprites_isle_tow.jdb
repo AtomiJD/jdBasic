@@ -1,0 +1,217 @@
+' Draws the ship as it is towed through the calm: prop_tow_1, prop_tow_2 and
+' prop_tow_3 are the sheets prop_ship_1 to prop_ship_3 with a slack sail and
+' a limp pennant. Frame, foot row, place of the ship and clips are those of
+' prop_ship: 64 x 64, the foot on row 59, the bow on the right, idle 8 and
+' sail 8. Hull and crew are those of the idle pictures of the ship in both
+' clips, so the ship lies as in still water; sail adds a small wake at the
+' stern and nothing else. The squid that tows is a sheet of its own,
+' prop_kraki_tow.
+'   jdBasic tools/bunnies/gen_sprites_isle_tow.jdb make <1|2|3|all> [folder] [folder of the ship sheets]
+'   jdBasic tools/bunnies/gen_sprites_isle_tow.jdb show [folder] [picture]
+' show puts the finished sheets on water beside prop_ship_1, the squid ahead.
+' Run from the root of the worktree. Hull and crew are read from the finished
+' ship sheets, so the tow sheets are made again when the ship changes; what
+' stands behind the crew is drawn here as gen_sprites_vault_ship.jdb draws it.
+OPTION "EXPLICIT"
+IMPORT SPRITE_KIT
+IMPORT SPRITE_STAGE
+IMPORT SPRITE_STORE
+IMPORT SPR
+
+CONST BACK = 0
+CONST GLOW = 3
+CONST PI2 = 6.28318
+CONST SIDE = 64
+CONST GAME = "wasm/programs/bunnies"
+CONST OUT_FOLDER = "tmp/bunnies/isle_figures"
+' Where the rope leaves the ship: the hawse hole, as column and row of the frame.
+CONST HAWSE_X = 52
+CONST HAWSE_Y = 45
+' Where the rope ends in the frame of prop_kraki_tow, its side and foot row.
+CONST SQUID_SIDE = 48
+CONST SQUID_ROPE_X = 2
+CONST SQUID_ROPE_Y = 31
+' How far ahead of the foot point of the ship the foot point of the squid is.
+CONST SQUID_AHEAD = 47
+
+' The pennant of each paint: ramp and tone.
+DIM pennants AS ARRAY = [["gold", 3], ["snow", 5], ["gold", 3]]
+
+DIM rock AS DOUBLE = 0
+
+' The row y of the ship at column x while its bow is rock pixels up.
+FUNC Hull(x, y) AS ARRAY
+    RETURN [x, y - rock * (x - 32) / 24]
+ENDFUNC
+FUNC Beam(x, y, r) AS ARRAY
+    RETURN [x, y - rock * (x - 32) / 24, r]
+ENDFUNC
+
+' The sail between its two yards with no wind in it: the cloth hangs in
+' folds that sway by sway pixels, and its sides fall inwards.
+SUB SlackSail(lift, sway)
+    DIM k AS INTEGER
+    DIM j AS INTEGER
+    DIM cloth AS ARRAY = SPR.RO([[22, 8 + lift], [44, 7.4 + lift], [42.4 + sway * 0.3, 13 + lift], [41.6 + sway * 0.6, 18 + lift], [42.6 + sway * 0.3, 24 + lift], [44, 28.6 + lift], [22, 28 + lift], [23.4 + sway * 0.3, 24 + lift], [24.4 + sway * 0.6, 18 + lift], [23.6 + sway * 0.3, 13 + lift]])
+    SPR.ADD(BACK, cloth, "snow", 5, 2, 1)
+    FOR k = 0 TO 7
+        FOR j = 0 TO 7
+            DIM cx AS INTEGER = 21 + j * 3
+            DIM cy AS INTEGER = 7 + ROUND(lift) + k * 3
+            IF (k + j) MOD 2 = 0 THEN SPR.OVER(BACK, SPR.BX(cx, cy, cx + 2, cy + 2), "red", 3)
+        NEXT j
+    NEXT k
+    ' one cloth of another pattern
+    SPR.OVER(BACK, SPR.BX(36, 16 + ROUND(lift), 41, 21 + ROUND(lift)), "snow", 5)
+    SPR.OVER(BACK, SPR.BX(36, 16 + ROUND(lift), 41, 21 + ROUND(lift)) * SPRITE_KIT.DITHER(0), "blue", 4)
+    ' the folds: a dark line and a light one beside it, wider apart at the foot
+    FOR k = 0 TO 2
+        DIM fold AS DOUBLE = 27 + k * 5.6
+        SPR.OVER(BACK, SPR.LI([[fold, 9 + lift, 0.5], [fold + sway * 0.5, 18 + lift, 0.5], [fold + sway, 27 + lift, 0.5]]), "snow", 2)
+        SPR.OVER(BACK, SPR.LI([[fold + 1, 11 + lift, 0.5], [fold + 1 + sway * 0.5, 18 + lift, 0.5], [fold + 1 + sway, 25 + lift, 0.5]]), "snow", 4)
+    NEXT k
+    SPR.ADD(BACK, SPR.LI([[20, 7.6 + lift, 1.2], [46, 6.8 + lift, 1.2]]), "wood", 3, 0)
+    SPR.ADD(BACK, SPR.LI([[21, 29 + lift, 1], [45, 29.4 + lift, 1]]), "wood", 3, 0)
+ENDSUB
+
+' What stands behind the crew in picture f: rudder, deck, bowsprit, stays,
+' mast, the slack sail and the pennant that hangs down the mast. In sail
+' there is a small wake at the stern.
+FUNC Rigging(sailing AS BOOLEAN, f, pennant AS ARRAY) AS ARRAY
+    DIM k AS INTEGER
+    DIM a AS DOUBLE = f / 8 * PI2
+    rock = SIN(a) * 0.6
+    DIM lift AS DOUBLE = Hull(33, 0)[1]
+    SPR.ADD(BACK, SPR.SH([Hull(6, 44), Hull(9, 44), Hull(10, 58), Hull(6, 57)]), "ash", 2, 0)
+    DIM well AS ARRAY = SPR.SH([Hull(9, 33.6), Hull(20, 34.6), Hull(21, 39), Hull(32, 40), Hull(44, 39), Hull(52, 34.6), Hull(56, 32.6), Hull(56, 38), Hull(52, 41), Hull(44, 45), Hull(32, 46), Hull(21, 45), Hull(19, 41), Hull(9, 40)])
+    SPR.ADD(BACK, well, "ash", 1, 0)
+    SPR.OVER(BACK, SPR.LI([Beam(9, 34.4, 0.6), Beam(20, 35.4, 0.6)]), "stone", 3)
+    SPR.OVER(BACK, SPR.LI([Beam(21, 39.8, 0.6), Beam(32, 40.8, 0.6), Beam(44, 39.8, 0.6), Beam(52, 35.4, 0.6), Beam(56, 33.4, 0.6)]), "stone", 3)
+    SPR.ADD(BACK, SPR.LI([Beam(52, 37, 1.2), Beam(62, 31.6, 0.9)]), "ash", 2, 0)
+    SPR.RAY(BACK, 34, 5 + ROUND(lift), 61, ROUND(Hull(61, 31)[1]), "drift", 1)
+    SPR.RAY(BACK, 32, 5 + ROUND(lift), 10, ROUND(Hull(10, 33)[1]), "drift", 1)
+    SPR.ADD(BACK, SPR.BX(32, 3 + ROUND(lift), 34, 44), "ash", 3, 1)
+    SlackSail(lift, SIN(a) * 0.8)
+    SPR.ADD(BACK, SPR.BX(30, 4 + ROUND(lift), 36, 5 + ROUND(lift)), "ash", 2, 0)
+    DIM hang AS DOUBLE = SIN(a + 1) * 0.6
+    SPR.ADD(BACK, SPR.SH([[35, 0.6 + lift], [37.6, 1 + lift], [37.4 + hang, 4 + lift], [36.4 + hang, 6.4 + lift], [35, 4.6 + lift]]), pennant[0], pennant[1], 0)
+    SPR.DOT(BACK, 32, 1 + ROUND(lift), "gold", 3, 3, 2)
+    IF sailing THEN
+        FOR k = 0 TO 2
+            DIM trail AS INTEGER = 8 - ((f + k * 3) MOD 8)
+            SPR.DOT(GLOW, MAX([trail, 1]), 58 - (k MOD 2), "snow", IIF(trail > 3, 5, 3), 2, 1)
+        NEXT k
+    ENDIF
+    RETURN SPR.TAKEN()
+ENDFUNC
+
+' The sheet prop_tow_<n> from the ship sheet of the same number in from$.
+SUB Make(n$, folder$, from$)
+    DIM copies$ AS STRING = OUT_FOLDER + "/scratch"
+    IF NOT FILE.EXISTS(copies$) THEN MKDIR copies$
+    DIM trouble$ AS STRING = SPRITE_STORE.SAME$(from$ + "/prop_ship_" + n$ + ".png", copies$ + "/tow_ship_" + n$ + ".png")
+    IF trouble$ <> "" THEN THROW "prop_ship_" + n$ + ": " + trouble$
+    DIM ship AS MAP = SPRITE_STORE.OPENED()
+    DIM names AS ARRAY = ["body", "clothes", "face", "tool"]
+    SPR.OPEN(SIDE, SIDE)
+    SPR.FRESH()
+    ' the cels of the ship by the name of their layer, its idle pictures
+    DIM cels AS MAP = {}
+    DIM one AS MAP
+    FOR EACH one IN ship{"layers"}
+        cels{one{"name"}} = one{"cels"}
+    NEXT one
+    DIM c AS MAP
+    DIM still AS ARRAY = []
+    FOR EACH c IN ship{"clips"}
+        IF c{"name"} = "idle" THEN still = c{"frames"}
+    NEXT c
+    IF LEN(still) = 0 THEN THROW "prop_ship_" + n$ + ": no clip idle"
+    ' what is drawn here, in the order of the clips, with the colours it uses
+    DIM drawn AS ARRAY = []
+    DIM clips AS ARRAY = []
+    DIM k AS INTEGER
+    FOR EACH c IN ship{"clips"}
+        FOR k = 0 TO LEN(still) - 1
+            PUSH(drawn, Rigging(c{"name"} = "sail", k, pennants[VAL(n$) - 1]))
+        NEXT k
+        PUSH(clips, SPR.CLIP(c{"name"}, LEN(still), c{"fps"}, c{"loop"}))
+    NEXT c
+    DIM small AS MAP = SPRITE_KIT.TIGHT(drawn)
+    DIM after_ship AS INTEGER = LEN(ship{"pal"}) - 1
+    DIM frames AS ARRAY = []
+    FOR k = 0 TO LEN(drawn) - 1
+        DIM mine AS ARRAY = small{"frames"}[k]
+        DIM f AS INTEGER = still[k MOD LEN(still)]
+        PUSH(frames, [(mine[0] + after_ship) * (mine[0] > 0), cels{"clothes"}[f] + 0, cels{"face"}[f] + 0, (mine[3] + after_ship) * (mine[3] > 0)])
+    NEXT k
+    ' the colours of the ship, then those of what is drawn here
+    DIM pal AS ARRAY = []
+    DIM tone AS ARRAY
+    FOR EACH tone IN ship{"pal"}
+        PUSH(pal, tone)
+    NEXT tone
+    FOR EACH tone IN DROP(1, small{"palette"})
+        PUSH(pal, tone)
+    NEXT tone
+    SPRITE_STORE.SAVE(folder$ + "/prop_tow_" + n$ + ".png", SIDE, names, frames, clips, pal)
+    PRINT folder$; "/prop_tow_"; n$; ".png: "; LEN(frames); " frames, "; LEN(pal) - 1; " colours"
+ENDSUB
+
+' A sheet with its feet at x, y, as the game places it.
+SUB Feet(folder$, name$, clip$, f, side_px, x, y)
+    SPRITE_STAGE.PUT(folder$, name$, clip$, f, x - side_px / 2, y - side_px + 4)
+ENDSUB
+
+' The towed ship with its feet at x, y, the squid ahead of it and the short
+' straight rope between the hawse and the rope end of her sheet.
+SUB Towed(folder$, n, clip$, f, x, y)
+    DIM k AS INTEGER
+    Feet(folder$, "prop_tow_" + STR$(n), clip$, f, SIDE, x, y)
+    Feet(folder$, "prop_kraki_tow", clip$, f, SQUID_SIDE, x + SQUID_AHEAD, y)
+    DIM x0 AS INTEGER = x - SIDE / 2 + HAWSE_X
+    DIM y0 AS INTEGER = y - SIDE + 4 + HAWSE_Y
+    DIM x1 AS INTEGER = x + SQUID_AHEAD - SQUID_SIDE / 2 + SQUID_ROPE_X
+    DIM y1 AS INTEGER = y - SQUID_SIDE + 4 + SQUID_ROPE_Y
+    DIM n_dots AS INTEGER = MAX([ABS(x1 - x0), ABS(y1 - y0), 1])
+    FOR k = 0 TO n_dots
+        SPRITE_STAGE.FILL(ROUND(x0 + (x1 - x0) * k / n_dots), ROUND(y0 + (y1 - y0) * k / n_dots), 1, 1, "drift", 4)
+    NEXT k
+ENDSUB
+
+SUB Show(folder$, path$)
+    DIM k AS INTEGER
+    DIM n AS INTEGER
+    SPRITE_STAGE.OPEN(4 * 124 + 8, 5 * 70 + 4, "sea", 2)
+    FOR k = 0 TO 90
+        SPRITE_STAGE.FILL((k * 97) MOD 500, 6 + (k * 41) MOD 340, 5 + k MOD 6, 1, "sea", 3)
+    NEXT k
+    ' the ship under sail, a heroine and the squid of the map for the size
+    Feet(GAME, "prop_ship_1", "idle", 0, SIDE, 38, 66)
+    Feet(GAME, "prop_ship_1", "sail", 0, SIDE, 38 + 70, 66)
+    Feet(GAME, "hero_vally_walk", "idle_down", 0, 48, 38 + 150, 66)
+    Feet(GAME, "npc_kraki", "idle_down", 0, 48, 38 + 200, 66)
+    Towed(folder$, 1, "idle", 0, 38 + 300, 66)
+    ' towed: at rest and under way, then the other paints
+    FOR k = 0 TO 3
+        Towed(folder$, 1, "idle", k * 2, 38 + k * 124, 136)
+        Towed(folder$, 1, "sail", k * 2, 38 + k * 124, 206)
+    NEXT k
+    FOR n = 2 TO 3
+        FOR k = 0 TO 3
+            Towed(folder$, n, IIF(k < 2, "idle", "sail"), k * 2 + 1, 38 + k * 124, 206 + (n - 1) * 70)
+        NEXT k
+    NEXT n
+    SPRITE_STAGE.SAVE(path$, 4)
+ENDSUB
+
+DIM n$ AS STRING
+IF SPR.WORD$(1, "") = "show" THEN
+    Show(SPR.WORD$(2, OUT_FOLDER), SPR.WORD$(3, OUT_FOLDER + "/contact_tow.png"))
+ELSEIF SPR.WORD$(1, "") = "make" THEN
+    FOR EACH n$ IN IIF(SPR.WORD$(2, "all") = "all", ["1", "2", "3"], SPLIT(SPR.WORD$(2, "all"), ","))
+        Make(n$, SPR.WORD$(3, OUT_FOLDER), SPR.WORD$(4, GAME))
+    NEXT n$
+ELSE
+    PRINT "make <1|2|3|all> [folder] [folder of the ship sheets]  or  show [folder] [picture]"
+ENDIF

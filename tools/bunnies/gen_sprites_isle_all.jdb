@@ -1,0 +1,48 @@
+' Runs the generators of the figures of Dragon Tooth Isle, all of them or
+' those named, and writes every sheet of the chapter into one folder.
+'   jdBasic tools/bunnies/gen_sprites_isle_all.jdb make <folder> [captain,cook,folk,parrot,animals,foes,icons,tow,kraki]
+' Run from the root of the worktree. The folder has to be named. tow reads
+' the sheets prop_ship_1 to prop_ship_3 of the game, so it comes after them.
+OPTION "EXPLICIT"
+
+CONST TOOLS = "tools/bunnies/gen_sprites_isle_"
+
+' Runs the generators named in wanted$, or all of them, one after the other,
+' prints what each of them says, and answers how many of them failed.
+FUNC MakeAll(folder$, wanted$) AS INTEGER
+    DIM runs AS ARRAY = [ _
+        ["captain", ["captain.jdb", "make", "all", folder$]], _
+        ["cook", ["cook.jdb", "make", "all", folder$]], _
+        ["folk", ["folk.jdb", "make", "all", folder$]], _
+        ["parrot", ["parrot.jdb", "make", "all", folder$]], _
+        ["animals", ["animals.jdb", "make", "all", folder$]], _
+        ["foes", ["foes.jdb", "make", "all", folder$]], _
+        ["icons", ["icons.jdb", "make", folder$]], _
+        ["tow", ["tow.jdb", "make", "all", folder$]], _
+        ["kraki", ["kraki.jdb", "make", folder$]]]
+    DIM job AS ARRAY
+    DIM bad AS INTEGER = 0
+    FOR EACH job IN runs
+        IF wanted$ = "" ORELSE FIND_IN_ARRAY(SPLIT(wanted$, ","), job[0]) >= 0 THEN
+            DIM words AS ARRAY = job[1]
+            words[0] = TOOLS + words[0]
+            DIM answer AS MAP = OS.EXEC(OS.SELF$(), words)
+            PRINT answer{"output"};
+            IF answer{"exit_code"} <> 0 ORELSE INSTR(answer{"output"}, "Error #") >= 0 THEN
+                PRINT "FAILED: "; job[0]; ", exit code "; answer{"exit_code"}
+                bad = bad + 1
+            ENDIF
+        ENDIF
+    NEXT job
+    RETURN bad
+ENDFUNC
+
+DIM cli AS ARRAY = OS.ARGS()
+IF LEN(cli) > 2 ANDALSO cli[1] = "make" ANDALSO OS.FEATURE("INTERPRETER") THEN
+    DIM wanted$ AS STRING = ""
+    IF LEN(cli) > 3 THEN wanted$ = cli[3]
+    DIM failed AS INTEGER = MakeAll(cli[2], wanted$)
+    PRINT "DONE: "; failed; " failed"
+ELSE
+    PRINT "make <folder> [captain,cook,folk,parrot,animals,foes,icons,tow,kraki]"
+ENDIF

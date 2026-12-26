@@ -1,0 +1,171 @@
+' Draws Kraki, the small pink squid, as she tows the ship through the calm:
+' prop_kraki_tow, 48 x 48, the foot on row 43, one view with her head to the
+' right as the bow of prop_ship. The game draws her ahead of the bow and a
+' short straight rope from the hawse of the ship to the rope end of her sheet.
+'   idle   8 pictures, 5 a second: she treads water, the rope hangs
+'   sail   8 pictures, 8 a second: she swims, the rope is taut
+' The rope ends at column ROPE_X, row ROPE_Y in every picture of both clips.
+'   jdBasic tools/bunnies/gen_sprites_isle_kraki.jdb look [zoom] [picture]
+'   jdBasic tools/bunnies/gen_sprites_isle_kraki.jdb make [folder]
+' Run from the root of the worktree.
+OPTION "EXPLICIT"
+IMPORT SPRITE_KIT
+IMPORT SPR
+
+CONST BODY = 0
+CONST CLOTHES = 1
+CONST FACE = 2
+CONST GEAR = 3
+CONST PI2 = 6.28318
+CONST SIDE = 48
+CONST GROUND = 43
+CONST ROPE_X = 2
+CONST ROPE_Y = 31
+CONST AXIS = 32
+CONST OUT_FOLDER = "tmp/bunnies/isle_figures"
+CONST SKIN = "coral"
+
+DIM bob AS DOUBLE = 0
+DIM lean AS DOUBLE = 0
+
+' A place on her head after bobbing and leaning towards the bow.
+FUNC At(x, y) AS ARRAY
+    RETURN [x + lean * (34 - y) / 20, y + bob]
+ENDFUNC
+FUNC Placed(points AS ARRAY) AS ARRAY
+    RETURN SELECT(LAMBDA q -> At(q[0], q[1]), points)
+ENDFUNC
+FUNC Spot(x, y, rx, ry) AS ARRAY
+    DIM a AS ARRAY = At(x, y)
+    RETURN SPR.OV(a[0], a[1], rx, ry)
+ENDFUNC
+
+' The point at t, 0 to 1, of a line bent by the pull of its points.
+FUNC Bent(points AS ARRAY, t) AS ARRAY
+    DIM xs AS ARRAY = SELECT(LAMBDA q -> [q[0], q[1]], points)
+    DIM r AS INTEGER
+    DIM j AS INTEGER
+    FOR r = LEN(points) - 1 TO 1 STEP -1
+        FOR j = 0 TO r - 1
+            xs[j] = xs[j] * (1 - t) + xs[j + 1] * t
+        NEXT j
+    NEXT r
+    RETURN xs[0]
+ENDFUNC
+
+' The rope from its end in the frame to her arm, twisted of two tones.
+SUB Rope(points AS ARRAY)
+    DIM k AS INTEGER
+    FOR k = 0 TO 40
+        DIM strand AS ARRAY = Bent(points, k / 40)
+        IF strand[1] <= GROUND THEN SPR.DOT(BODY, ROUND(strand[0]), ROUND(strand[1]), "drift", IIF(ROUND(strand[0]) MOD 3 = 0, 2, 4))
+    NEXT k
+    SPR.DOT(BODY, ROPE_X, ROPE_Y, "drift", 4)
+ENDSUB
+
+' Kraki in picture f of a clip.
+SUB Squid(sailing AS BOOLEAN, f)
+    DIM k AS INTEGER
+    DIM j AS INTEGER
+    DIM a AS DOUBLE = f / 8 * PI2
+    ' how far the arms are drawn back: 0 gathered, 1 at the end of a kick
+    DIM kick AS DOUBLE = IIF(sailing, (1 - COS(a)) / 2, 0)
+    bob = IIF(sailing, [0, 0, -1, -1, -1, 0, 1, 1][f], [0, 0, 0, 1, 1, 1, 1, 0][f])
+    lean = IIF(sailing, 1.6 + kick, 0)
+    DIM above AS ARRAY = SPR.BX(1, 1, 46, GROUND)
+    ' the arm that holds the rope, and the rope: taut when she swims
+    DIM grip AS ARRAY = IIF(sailing, [13, 34], [16, 37 + bob])
+    IF sailing THEN
+        Rope([[ROPE_X, ROPE_Y], grip])
+    ELSE
+        Rope([[ROPE_X, ROPE_Y], [4, 44 + bob], [11, 45 + bob], grip])
+    ENDIF
+    DIM root AS ARRAY = At(AXIS - 7.5, 31)
+    SPR.ADD(BODY, SPR.LI([[root[0], root[1], 2.4], [(root[0] + grip[0]) / 2, (root[1] + grip[1]) / 2 + 2.4, 2], [grip[0], grip[1], 1.5]]) * above, SKIN, 3, 1)
+    ' the arms behind her: they hang at rest, trail and kick when she swims
+    FOR k = 1 TO 5
+        DIM rx AS DOUBLE = AXIS - 7.5 + k * 2.9
+        DIM top AS ARRAY = At(rx, 31)
+        DIM sway AS DOUBLE = SIN(a + k * 1.3) * IIF(sailing, 0.6, 1.2)
+        DIM mid AS ARRAY = [rx - 0.8 - 3 * kick - IIF(sailing, 2, 0), 38.4 + bob - kick]
+        DIM tip AS ARRAY = [rx - 2 + sway - IIF(sailing, 5 + 5 * kick, 0), 43.6 + bob - IIF(sailing, 1 + 3 * kick + (5 - k) * 0.5 * kick, 0)]
+        SPR.ADD(BODY, SPR.LI([[top[0], top[1], 2.5], [mid[0], mid[1], 2.3], [tip[0], tip[1], 1.6]]) * above, SKIN, IIF(k MOD 2 = 0, 2, 3), 1)
+    NEXT k
+    ' the two fins; the one at the bow is seen a little from the side
+    FOR j = -1 TO 1 STEP 2
+        DIM far AS DOUBLE = IIF(j > 0, 0.8, 1)
+        DIM flap AS DOUBLE = IIF(sailing, kick * 1.6, 0)
+        DIM fin AS ARRAY = Placed([[AXIS + j * 4.6, 15.6], [AXIS + j * (5 + 5 * far), 12.6 - flap], [AXIS + j * (5 + 9.4 * far), 15.4 - flap * 1.3], [AXIS + j * (5 + 9.8 * far), 20.6 - flap], [AXIS + j * (5 + 6.4 * far), 24 - flap * 0.6], [AXIS + j * 7.6, 20]])
+        SPR.ADD(BODY, SPR.RO(fin) * above, SKIN, 3, 2)
+        DIM ridge AS ARRAY = Placed([[AXIS + j * 7.6, 17.2], [AXIS + j * (5 + 6.6 * far), 17 - flap], [AXIS + j * (5 + 7.8 * far), 20.4 - flap]])
+        SPR.OVER(BODY, SPR.LI([[ridge[0][0], ridge[0][1], 0.7], [ridge[1][0], ridge[1][1], 0.8], [ridge[2][0], ridge[2][1], 0.6]]), SKIN, 4)
+    NEXT j
+    ' the head, light spots on the crown, the hem where the arms begin
+    DIM dome AS ARRAY = SPR.RO(Placed([[AXIS, 11.6], [AXIS + 4.8, 14.6], [AXIS + 9.2, 20], [AXIS + 10.6, 26], [AXIS + 8.6, 31.6], [AXIS, 33.6], [AXIS - 8.6, 31.6], [AXIS - 10.6, 26], [AXIS - 9.2, 20], [AXIS - 4.8, 14.6]]))
+    SPR.ADD(CLOTHES, dome, SKIN, 3, 3)
+    SPR.OVER(CLOTHES, Spot(AXIS + 4, 15.6, 1.4, 1.3), SKIN, 4)
+    SPR.OVER(CLOTHES, Spot(AXIS + 7, 18, 1.1, 1), SKIN, 4)
+    FOR k = -3 TO 3
+        SPR.OVER(CLOTHES, Spot(AXIS + k * 2.9, 32.2 - ABS(k) * 0.5, 1.4, 1.1), SKIN, 4)
+    NEXT k
+    ' the face looks ahead: eyes, cheeks, mouth
+    DIM look AS DOUBLE = 2.6
+    FOR j = -1 TO 1 STEP 2
+        DIM eye AS ARRAY = At(AXIS + look + j * 5.4, 23.4)
+        DIM cheek AS ARRAY = At(AXIS + look + j * 8, 27.4)
+        SPR.FLAT(FACE, SPR.OV(cheek[0], cheek[1], 1.6, 1.1) * dome, SKIN, 2)
+        IF sailing ANDALSO f >= 3 ANDALSO f <= 4 THEN
+            SPR.ART(FACE, ROUND(eye[0]) - 3, ROUND(eye[1]), IIF(j < 0, [".k...k.", "k.kkk..", ".k....."], [".k...k.", "..kkk.k", ".....k."]))
+        ELSE
+            SPR.ART(FACE, ROUND(eye[0]) - 3, ROUND(eye[1]) - 3, IIF(j < 0, ["k.kkk..", ".kwwkk.", "kkwwkk.", ".kkkkk.", ".k22wk.", "..343.."], ["..kkk.k", ".kwwkk.", ".kwwkkk", ".kkkkk.", ".k22wk.", "..343.."]), "sea")
+        ENDIF
+    NEXT j
+    DIM lips AS ARRAY = At(AXIS + look, 27.6)
+    IF sailing THEN
+        SPR.ART(FACE, ROUND(lips[0]) - 1, ROUND(lips[1]), [".00.", "0NN0", ".00."], SKIN)
+    ELSE
+        SPR.ART(FACE, ROUND(lips[0]) - 1, ROUND(lips[1]), ["0..0", ".00."], SKIN)
+    ENDIF
+    ' the starfish that holds the fin at the bow
+    DIM star AS ARRAY = At(AXIS + 7.4, 15.4)
+    SPR.ART(FACE, ROUND(star[0]) - 3, ROUND(star[1]) - 3, ["...O...", "..OyO..", "OOyygOO", "OygggGO", ".OgggO.", "OggOgGO", "OOO.OOO"])
+    ' the water around her: rings at rest, a crest before her and a wake when she swims
+    IF sailing THEN
+        FOR k = 12 TO 46
+            DIM crest AS DOUBLE = 41.4 + SIN((k + f * 3) / 12 * PI2) * 0.8 - IIF(k > 40, (k - 40) * 0.3, 0)
+            IF k >= 20 THEN SPR.FLAT(GEAR, SPR.BX(k, ROUND(crest), k, GROUND), "sea", 3)
+            IF k >= 20 ORELSE (k + f) MOD 4 = 0 THEN SPR.DOT(GEAR, k, ROUND(crest), "snow", IIF((k + f * 3) MOD 12 < 7, 5, 2))
+        NEXT k
+        FOR k = 0 TO 1
+            DIM jump AS INTEGER = (f + k * 4) MOD 8
+            IF jump < 4 THEN SPR.DOT(GEAR, 44 + MIN([jump, 2]), 38 - [0, 2, 2, 0][jump], "snow", 5)
+        NEXT k
+    ELSE
+        FOR k = 0 TO 5
+            DIM ring AS INTEGER = [17, 21, 27, 36, 41, 44][k] + IIF((f + k) MOD 4 < 2, 0, 1)
+            SPR.DOT(GEAR, ring, GROUND - (k MOD 2), "snow", IIF((f + k) MOD 8 < 5, 5, 2), 2, 1)
+        NEXT k
+    ENDIF
+ENDSUB
+
+DIM sheet_clips AS ARRAY = [["idle", 8, 5], ["sail", 8, 8]]
+DIM shown AS ARRAY = []
+DIM clips AS ARRAY = []
+DIM c AS ARRAY
+DIM f AS INTEGER
+SPR.OPEN(SIDE, SIDE)
+SPR.FRESH()
+FOR EACH c IN sheet_clips
+    FOR f = 0 TO c[1] - 1
+        Squid(c[0] = "sail", f)
+        PUSH(shown, SPR.TAKEN())
+    NEXT f
+    PUSH(clips, SPR.CLIP(c[0], c[1], c[2], TRUE))
+NEXT c
+IF SPR.WORD$(1, "") = "make" THEN
+    SPR.SAVE(SPR.WORD$(2, OUT_FOLDER) + "/prop_kraki_tow.png", SIDE, ["body", "clothes", "face", "tool"], shown, clips)
+ELSEIF SPR.WORD$(1, "") = "look" THEN
+    SPR.LOOK(SPR.WORD$(3, OUT_FOLDER + "/look_kraki_tow.png"), shown, SIDE, SIDE, VAL(SPR.WORD$(2, "5")), 8, "sea", 2)
+ELSE
+    PRINT "look [zoom] [picture]  or  make [folder]"
+ENDIF
