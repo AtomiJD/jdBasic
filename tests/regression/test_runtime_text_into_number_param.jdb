@@ -1,9 +1,10 @@
 ' A value known only when the line runs (a map field, a VARIANT) handed to a
-' parameter declared AS INTEGER or AS BOOLEAN is read as a number: a text
-' gives its number, as VAL reads it, a fraction is cut to its whole part,
-' a whole number keeps every digit. The compiled program never hands over
-' the bits of the text's pointer. The interpreter does not convert a
-' parameter yet (trakr #1180), so there only the number cases are checked.
+' parameter declared AS INTEGER or AS BOOLEAN: a number is read as a number,
+' a fraction is cut to its whole part, a whole number keeps every digit. A
+' text is refused compiled with an error TRY catches (trakr #1263) and never
+' handed over as the bits of its pointer; CINT around the read gives its
+' number on both backends. The interpreter does not convert a parameter yet
+' (trakr #1180), so there only the number cases are checked.
 OPTION "EXPLICIT"
 
 DIM passed AS INTEGER = 0
@@ -30,12 +31,28 @@ DIM m AS MAP = {"i": 7, "f": 2.5, "s": "9", "b": TRUE, "z": 0, "big": 9007199254
 DIM vs AS VARIANT = "41"
 DIM compiled AS BOOLEAN = NOT OS.FEATURE("INTERPRETER")
 
-IF compiled THEN Check("a text from a map field into AS INTEGER", AsWhole(m{"s"}) = 9)
-IF compiled THEN Check("a text from a VARIANT into AS INTEGER", AsWhole(vs) = 41)
+FUNC Refused$(which AS INTEGER) AS STRING
+    DIM whole AS INTEGER = 0
+    DIM truth AS BOOLEAN = FALSE
+    TRY
+        IF which = 1 THEN whole = AsWhole(m{"s"})
+        IF which = 2 THEN whole = AsWhole(vs)
+        IF which = 3 THEN truth = AsTruth(m{"s"})
+    CATCH
+        RETURN ERRMSG$
+    ENDTRY
+    RETURN ""
+ENDFUNC
+
+
+Check("CINT of a text from a map field into AS INTEGER", AsWhole(CINT(m{"s"})) = 9)
+IF compiled THEN Check("a text from a map field into AS INTEGER is refused", Refused$(1) = "STRING cannot be kept in a variable or FUNC declared AS INTEGER; convert it or declare it AS VARIANT")
+Check("CINT of a text from a VARIANT into AS INTEGER", AsWhole(CINT(vs)) = 41)
+IF compiled THEN Check("a text from a VARIANT into AS INTEGER is refused", Refused$(2) = "STRING cannot be kept in a variable or FUNC declared AS INTEGER; convert it or declare it AS VARIANT")
 IF compiled THEN Check("a fraction from a map field is cut to its whole part", AsWhole(m{"f"}) = 2)
 Check("a whole number from a map field into AS INTEGER", AsWhole(m{"i"}) = 7)
 Check("a large whole number keeps every digit", AsWhole(m{"big"}) = 9007199254740993)
-IF compiled THEN Check("a text from a map field into AS BOOLEAN", AsTruth(m{"s"}) = TRUE)
+IF compiled THEN Check("a text from a map field into AS BOOLEAN is refused", Refused$(3) = "STRING cannot be kept in a variable or FUNC declared AS BOOLEAN; convert it or declare it AS VARIANT")
 Check("a zero from a map field into AS BOOLEAN", AsTruth(m{"z"}) = FALSE)
 Check("a truth value from a map field into AS BOOLEAN", AsTruth(m{"b"}) = TRUE)
 

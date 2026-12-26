@@ -1,0 +1,1492 @@
+' A value of unknown kind (a map field, a VARIANT variable, a cell or field
+' of one, the answer of a FUNC AS VARIANT, an expression over one of these)
+' stored into a slot that names its kind: compiled code checks the kind the
+' value carries, the interpreter does not check.
+OPTION "EXPLICIT"
+
+DIM passed AS INTEGER = 0
+DIM failed AS INTEGER = 0
+DIM skipped AS INTEGER = 0
+DIM compiled AS BOOLEAN = TRUE
+IF OS.FEATURE("INTERPRETER") THEN
+    compiled = FALSE
+ENDIF
+
+SUB Check(ok AS BOOLEAN, label AS STRING)
+    IF ok THEN
+        passed = passed + 1
+    ELSE
+        failed = failed + 1
+        PRINT "FAIL: "; label
+    ENDIF
+ENDSUB
+
+' The error text of a refused store, built from the kind of the value and
+' the declared kind.
+FUNC Cannot(kind AS STRING, slot AS STRING) AS STRING
+    RETURN kind + " cannot be kept in a variable or FUNC declared AS " + slot + "; convert it or declare it AS VARIANT"
+ENDFUNC
+
+' Compiled: the store raised with exactly this text. Interpreted: no check.
+SUB Refused(raised AS BOOLEAN, msg AS STRING, want AS STRING, label AS STRING)
+    IF compiled THEN
+        Check(raised ANDALSO msg = want, label + ": compiled code raises [" + want + "], got [" + msg + "]")
+    ELSE
+        Check(NOT raised, label + ": the interpreter does not check, got [" + msg + "]")
+    ENDIF
+ENDSUB
+
+SUB RefusedCompiled(raised AS BOOLEAN, msg AS STRING, want AS STRING, label AS STRING)
+    IF compiled THEN
+        Check(raised ANDALSO msg = want, label + ": compiled code raises [" + want + "], got [" + msg + "]")
+    ELSE
+        skipped = skipped + 1
+    ENDIF
+ENDSUB
+
+SUB RaisedBoth(raised AS BOOLEAN, msg AS STRING, want AS STRING, label AS STRING)
+    Check(raised ANDALSO msg = want, label + ": raises [" + want + "] on both backends, got [" + msg + "]")
+ENDSUB
+
+SUB ReadsZero(got AS DOUBLE, label AS STRING)
+    IF compiled THEN
+        skipped = skipped + 1
+    ELSE
+        Check(got = 0, label + ": in the interpreter it reads as 0, got " + STR$(got))
+    ENDIF
+ENDSUB
+
+SUB KeptNum(got AS DOUBLE, held AS DOUBLE, label AS STRING)
+    IF compiled THEN
+        Check(got = held, label + ": the variable keeps what it held (" + STR$(held) + "), got " + STR$(got))
+    ELSE
+        skipped = skipped + 1
+    ENDIF
+ENDSUB
+
+SUB CompiledOnly(ok AS BOOLEAN, label AS STRING)
+    IF compiled THEN
+        Check(ok, label)
+    ELSE
+        skipped = skipped + 1
+    ENDIF
+ENDSUB
+
+DIM Q AS STRING = CHR$(34)
+
+FUNC Quoted(word AS STRING) AS STRING
+    RETURN Q + word + Q
+ENDFUNC
+
+DIM m AS MAP = {"txt": "abc", "numtxt": "42", "dtxt": "2.5", "daytxt": "2024-01-15", "n": 7, "d": 2.5, "yes": TRUE, "no": FALSE, "arr": [1, 2, 3], "sub": {"k": 1}}
+m{"day"} = CDATE("2024-01-15")
+
+DIM src AS STRING = "{" + Quoted("name") + ":" + Quoted("abc") + "," + Quoted("count") + ":5," + Quoted("list") + ":[" + Quoted("x") + ",9]," + Quoted("inner") + ":{" + Quoted("deep") + ":" + Quoted("zz") + "}}"
+DIM doc AS VARIANT = JSON.PARSE(src)
+
+FUNC AnyText() AS VARIANT
+    RETURN "abc"
+ENDFUNC
+
+FUNC AnyNum() AS VARIANT
+    RETURN 7
+ENDFUNC
+
+FUNC AnyTruth() AS VARIANT
+    RETURN TRUE
+ENDFUNC
+
+FUNC AnyArr() AS VARIANT
+    RETURN [1, 2, 3]
+ENDFUNC
+
+FUNC AnyMap() AS VARIANT
+    RETURN {"k": 1}
+ENDFUNC
+
+FUNC AnyNone() AS VARIANT
+    DIM fresh AS VARIANT
+    RETURN fresh
+ENDFUNC
+
+FUNC FieldOf(source AS MAP, k AS STRING) AS VARIANT
+    RETURN source{k}
+ENDFUNC
+
+FUNC TakesInt(n AS INTEGER) AS INTEGER
+    RETURN n
+ENDFUNC
+
+FUNC TakesDouble(n AS DOUBLE) AS DOUBLE
+    RETURN n
+ENDFUNC
+
+FUNC TakesBool(b AS BOOLEAN) AS BOOLEAN
+    RETURN b
+ENDFUNC
+
+FUNC TakesText(t AS STRING) AS STRING
+    RETURN t
+ENDFUNC
+
+DIM E_STR_INT AS STRING = "STRING cannot be kept in a variable or FUNC declared AS INTEGER; convert it or declare it AS VARIANT"
+
+' ---------------------------------------------------------------------
+' 1. A text into AS INTEGER: four kinds of store, five sources.
+' ---------------------------------------------------------------------
+
+SUB DimFromMapField()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM got AS DOUBLE = -1
+    TRY
+        DIM x AS INTEGER = m{"txt"}
+        got = x
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    Refused(raised, msg, E_STR_INT, "DIM x AS INTEGER = a map field that holds a text")
+    ReadsZero(got, "DIM x AS INTEGER = a map field that holds a text")
+ENDSUB
+
+SUB DimFromVariantVar()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM got AS DOUBLE = -1
+    DIM v AS VARIANT = "abc"
+    TRY
+        DIM x AS INTEGER = v
+        got = x
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    Refused(raised, msg, E_STR_INT, "DIM x AS INTEGER = a VARIANT variable that holds a text")
+    ReadsZero(got, "DIM x AS INTEGER = a VARIANT variable that holds a text")
+ENDSUB
+
+SUB DimFromVariantField()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM got AS DOUBLE = -1
+    TRY
+        DIM x AS INTEGER = doc{"name"}
+        got = x
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    Refused(raised, msg, E_STR_INT, "DIM x AS INTEGER = a field of a VARIANT that holds a text")
+    ReadsZero(got, "DIM x AS INTEGER = a field of a VARIANT that holds a text")
+ENDSUB
+
+SUB DimFromVariantCell()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM got AS DOUBLE = -1
+    DIM cells AS VARIANT = doc{"list"}
+    TRY
+        DIM x AS INTEGER = cells[0]
+        got = x
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    Refused(raised, msg, E_STR_INT, "DIM x AS INTEGER = a cell of a VARIANT that holds a text")
+    ReadsZero(got, "DIM x AS INTEGER = a cell of a VARIANT that holds a text")
+ENDSUB
+
+SUB DimFromFuncAnswer()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM got AS DOUBLE = -1
+    TRY
+        DIM x AS INTEGER = AnyText()
+        got = x
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    Refused(raised, msg, E_STR_INT, "DIM x AS INTEGER = the answer of a FUNC AS VARIANT that is a text")
+    ReadsZero(got, "DIM x AS INTEGER = the answer of a FUNC AS VARIANT that is a text")
+ENDSUB
+
+SUB DimFromExpression()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM got AS DOUBLE = -1
+    TRY
+        DIM x AS INTEGER = m{"txt"} + m{"txt"}
+        got = x
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    Refused(raised, msg, E_STR_INT, "DIM x AS INTEGER = a text expression over a map field")
+    ReadsZero(got, "DIM x AS INTEGER = a text expression over a map field")
+ENDSUB
+
+SUB AssignFromMapField()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM x AS INTEGER = 5
+    TRY
+        x = m{"txt"}
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    Refused(raised, msg, E_STR_INT, "x = a map field that holds a text, x AS INTEGER")
+    KeptNum(x, 5, "x = a map field that holds a text, refused")
+    ReadsZero(x, "x = a map field that holds a text, x AS INTEGER")
+ENDSUB
+
+SUB AssignFromVariantVar()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM x AS INTEGER = 5
+    DIM v AS VARIANT = "abc"
+    TRY
+        x = v
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    Refused(raised, msg, E_STR_INT, "x = a VARIANT variable that holds a text, x AS INTEGER")
+    KeptNum(x, 5, "x = a VARIANT variable that holds a text, refused")
+    ReadsZero(x, "x = a VARIANT variable that holds a text, x AS INTEGER")
+ENDSUB
+
+SUB AssignFromVariantField()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM x AS INTEGER = 5
+    DIM inner AS VARIANT = doc{"inner"}
+    TRY
+        x = inner{"deep"}
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    Refused(raised, msg, E_STR_INT, "x = a field of a VARIANT that holds a text, x AS INTEGER")
+    KeptNum(x, 5, "x = a field of a VARIANT that holds a text, refused")
+    ReadsZero(x, "x = a field of a VARIANT that holds a text, x AS INTEGER")
+ENDSUB
+
+SUB AssignFromFuncAnswer()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM x AS INTEGER = 5
+    TRY
+        x = FieldOf(m, "txt")
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    Refused(raised, msg, E_STR_INT, "x = the answer of a FUNC AS VARIANT that is a text, x AS INTEGER")
+    KeptNum(x, 5, "x = the answer of a FUNC AS VARIANT that is a text, refused")
+    ReadsZero(x, "x = the answer of a FUNC AS VARIANT that is a text, x AS INTEGER")
+ENDSUB
+
+SUB AssignFromExpression()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM x AS INTEGER = 5
+    DIM v AS VARIANT = "abc"
+    TRY
+        x = v + "x"
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    Refused(raised, msg, E_STR_INT, "x = a text expression over a VARIANT variable, x AS INTEGER")
+    KeptNum(x, 5, "x = a text expression over a VARIANT variable, refused")
+    ReadsZero(x, "x = a text expression over a VARIANT variable, x AS INTEGER")
+ENDSUB
+
+SUB ArgFromMapField()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM got AS DOUBLE = -1
+    TRY
+        got = TakesInt(m{"txt"})
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    Refused(raised, msg, E_STR_INT, "a map field that holds a text handed to a parameter AS INTEGER")
+    ReadsZero(got, "a map field that holds a text handed to a parameter AS INTEGER")
+ENDSUB
+
+SUB ArgFromVariantVar(v AS VARIANT)
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM got AS DOUBLE = -1
+    TRY
+        got = TakesInt(v)
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    Refused(raised, msg, E_STR_INT, "a VARIANT variable that holds a text handed to a parameter AS INTEGER")
+    ReadsZero(got, "a VARIANT variable that holds a text handed to a parameter AS INTEGER")
+ENDSUB
+
+SUB ArgFromVariantCell()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM got AS DOUBLE = -1
+    DIM cells AS VARIANT = doc{"list"}
+    TRY
+        got = TakesInt(cells[0])
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    Refused(raised, msg, E_STR_INT, "a cell of a VARIANT that holds a text handed to a parameter AS INTEGER")
+    ReadsZero(got, "a cell of a VARIANT that holds a text handed to a parameter AS INTEGER")
+ENDSUB
+
+SUB ArgFromFuncAnswer()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM got AS DOUBLE = -1
+    TRY
+        got = TakesInt(AnyText())
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    Refused(raised, msg, E_STR_INT, "the answer of a FUNC AS VARIANT that is a text handed to a parameter AS INTEGER")
+    ReadsZero(got, "the answer of a FUNC AS VARIANT that is a text handed to a parameter AS INTEGER")
+ENDSUB
+
+SUB ArgFromExpression()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM got AS DOUBLE = -1
+    TRY
+        got = TakesInt(doc{"name"} + "x")
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    Refused(raised, msg, E_STR_INT, "a text expression over a field of a VARIANT handed to a parameter AS INTEGER")
+    ReadsZero(got, "a text expression over a field of a VARIANT handed to a parameter AS INTEGER")
+ENDSUB
+
+FUNC RetMapField() AS INTEGER
+    RETURN m{"txt"}
+ENDFUNC
+
+FUNC RetVariantVar() AS INTEGER
+    DIM v AS VARIANT = "abc"
+    RETURN v
+ENDFUNC
+
+FUNC RetVariantField() AS INTEGER
+    RETURN doc{"name"}
+ENDFUNC
+
+FUNC RetFuncAnswer() AS INTEGER
+    RETURN AnyText()
+ENDFUNC
+
+FUNC RetExpression() AS INTEGER
+    RETURN AnyText() + "x"
+ENDFUNC
+
+SUB ReturnFromMapField()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM got AS DOUBLE = -1
+    TRY
+        got = RetMapField()
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    Refused(raised, msg, E_STR_INT, "RETURN of a map field that holds a text in a FUNC AS INTEGER")
+    ReadsZero(got, "RETURN of a map field that holds a text in a FUNC AS INTEGER")
+ENDSUB
+
+SUB ReturnFromVariantVar()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM got AS DOUBLE = -1
+    TRY
+        got = RetVariantVar()
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    Refused(raised, msg, E_STR_INT, "RETURN of a VARIANT variable that holds a text in a FUNC AS INTEGER")
+    ReadsZero(got, "RETURN of a VARIANT variable that holds a text in a FUNC AS INTEGER")
+ENDSUB
+
+SUB ReturnFromVariantField()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM got AS DOUBLE = -1
+    TRY
+        got = RetVariantField()
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    Refused(raised, msg, E_STR_INT, "RETURN of a field of a VARIANT that holds a text in a FUNC AS INTEGER")
+    ReadsZero(got, "RETURN of a field of a VARIANT that holds a text in a FUNC AS INTEGER")
+ENDSUB
+
+SUB ReturnFromFuncAnswer()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM got AS DOUBLE = -1
+    TRY
+        got = RetFuncAnswer()
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    Refused(raised, msg, E_STR_INT, "RETURN of the answer of a FUNC AS VARIANT that is a text in a FUNC AS INTEGER")
+    ReadsZero(got, "RETURN of the answer of a FUNC AS VARIANT that is a text in a FUNC AS INTEGER")
+ENDSUB
+
+SUB ReturnFromExpression()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM got AS DOUBLE = -1
+    TRY
+        got = RetExpression()
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    Refused(raised, msg, E_STR_INT, "RETURN of a text expression over a FUNC AS VARIANT answer in a FUNC AS INTEGER")
+    ReadsZero(got, "RETURN of a text expression over a FUNC AS VARIANT answer in a FUNC AS INTEGER")
+ENDSUB
+
+DimFromMapField()
+DimFromVariantVar()
+DimFromVariantField()
+DimFromVariantCell()
+DimFromFuncAnswer()
+DimFromExpression()
+AssignFromMapField()
+AssignFromVariantVar()
+AssignFromVariantField()
+AssignFromFuncAnswer()
+AssignFromExpression()
+ArgFromMapField()
+ArgFromVariantVar("abc")
+ArgFromVariantCell()
+ArgFromFuncAnswer()
+ArgFromExpression()
+ReturnFromMapField()
+ReturnFromVariantVar()
+ReturnFromVariantField()
+ReturnFromFuncAnswer()
+ReturnFromExpression()
+
+' ---------------------------------------------------------------------
+' 2. A number slot takes a number, a truth value (TRUE is 1) and a date;
+'    it refuses a text, an array and a map.
+' ---------------------------------------------------------------------
+
+SUB NumberTakesNumber()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM whole AS INTEGER = -1
+    DIM frac AS DOUBLE = -1
+    DIM fromCell AS INTEGER = -1
+    DIM fromFunc AS INTEGER = -1
+    DIM fromExpr AS INTEGER = -1
+    DIM v AS VARIANT = 2.5
+    DIM cells AS VARIANT = doc{"list"}
+    TRY
+        whole = m{"n"}
+        frac = v
+        fromCell = cells[1]
+        fromFunc = AnyNum()
+        fromExpr = m{"n"} * 2
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    Check(NOT raised, "a number slot takes a number, got [" + msg + "]")
+    Check(whole = 7, "an AS INTEGER variable takes the number 7 out of a map field")
+    Check(frac = 2.5, "an AS DOUBLE variable takes the number 2.5 out of a VARIANT variable")
+    Check(fromCell = 9, "an AS INTEGER variable takes the number 9 out of a cell of a VARIANT")
+    Check(fromFunc = 7, "an AS INTEGER variable takes the number 7 a FUNC AS VARIANT answers")
+    Check(fromExpr = 14, "an AS INTEGER variable takes the expression map field * 2 = 14")
+ENDSUB
+
+SUB NumberTakesNumberByDimArgReturn()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM byDim AS DOUBLE = -1
+    DIM byArg AS DOUBLE = -1
+    DIM byArgInt AS DOUBLE = -1
+    TRY
+        DIM x AS DOUBLE = m{"d"}
+        byDim = x
+        byArg = TakesDouble(doc{"count"})
+        byArgInt = TakesInt(AnyNum())
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    Check(NOT raised, "a number slot takes a number by DIM and as an argument, got [" + msg + "]")
+    Check(byDim = 2.5, "DIM x AS DOUBLE = a map field that holds 2.5")
+    Check(byArg = 5, "a field of a VARIANT that holds 5 handed to a parameter AS DOUBLE")
+    Check(byArgInt = 7, "the answer 7 of a FUNC AS VARIANT handed to a parameter AS INTEGER")
+ENDSUB
+
+FUNC RetNumber() AS INTEGER
+    RETURN m{"n"}
+ENDFUNC
+
+SUB NumberReturnTakesNumber()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM got AS DOUBLE = -1
+    TRY
+        got = RetNumber()
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    Check(NOT raised ANDALSO got = 7, "RETURN of a map field that holds 7 in a FUNC AS INTEGER answers 7, got [" + msg + "]")
+ENDSUB
+
+SUB NumberTakesTruth()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM one AS INTEGER = -1
+    DIM oneD AS DOUBLE = -1
+    DIM viaArg AS DOUBLE = -1
+    DIM viaCompare AS INTEGER = -1
+    TRY
+        one = m{"yes"}
+        oneD = AnyTruth()
+        viaArg = TakesInt(m{"yes"})
+        viaCompare = m{"n"} > 3
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    CompiledOnly(NOT raised, "a number slot takes a truth value, got [" + msg + "]")
+    CompiledOnly(one = 1, "TRUE out of a map field into an AS INTEGER variable is 1, got " + STR$(one))
+    CompiledOnly(oneD = 1, "TRUE a FUNC AS VARIANT answers into an AS DOUBLE variable is 1, got " + STR$(oneD))
+    CompiledOnly(viaArg = 1, "TRUE out of a map field handed to a parameter AS INTEGER is 1, got " + STR$(viaArg))
+    CompiledOnly(viaCompare = 1, "a comparison over a map field that is TRUE into an AS INTEGER variable is 1, got " + STR$(viaCompare))
+ENDSUB
+
+SUB NumberTakesDate()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM whole AS INTEGER = 0
+    DIM frac AS DOUBLE = 0
+    TRY
+        frac = m{"day"}
+        whole = TakesInt(m{"day"})
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    CompiledOnly(NOT raised, "a number slot takes a date, got [" + msg + "]")
+ENDSUB
+
+SUB IntRefusesArray()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM x AS INTEGER = 5
+    TRY
+        x = m{"arr"}
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    Refused(raised, msg, "ARRAY cannot be kept in a variable or FUNC declared AS INTEGER; convert it or declare it AS VARIANT", "x = a map field that holds an array, x AS INTEGER")
+    KeptNum(x, 5, "x = a map field that holds an array, refused")
+ENDSUB
+
+SUB IntRefusesArrayByDim()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM got AS DOUBLE = -1
+    TRY
+        DIM x AS INTEGER = AnyArr()
+        got = x
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    Refused(raised, msg, Cannot("ARRAY", "INTEGER"), "DIM x AS INTEGER = the answer of a FUNC AS VARIANT that is an array")
+ENDSUB
+
+SUB IntRefusesArrayAsArgument()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM got AS DOUBLE = -1
+    TRY
+        got = TakesInt(doc{"list"})
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    Refused(raised, msg, Cannot("ARRAY", "INTEGER"), "a field of a VARIANT that holds an array handed to a parameter AS INTEGER")
+ENDSUB
+
+SUB IntRefusesMap()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM x AS INTEGER = 5
+    TRY
+        x = m{"sub"}
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    Refused(raised, msg, Cannot("MAP", "INTEGER"), "x = a map field that holds a map, x AS INTEGER")
+    KeptNum(x, 5, "x = a map field that holds a map, refused")
+ENDSUB
+
+FUNC RetMapAsInt() AS INTEGER
+    RETURN AnyMap()
+ENDFUNC
+
+SUB IntRefusesMapByReturn()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM got AS DOUBLE = -1
+    TRY
+        got = RetMapAsInt()
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    Refused(raised, msg, Cannot("MAP", "INTEGER"), "RETURN of a FUNC AS VARIANT answer that is a map in a FUNC AS INTEGER")
+ENDSUB
+
+SUB DoubleRefusesText()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM x AS DOUBLE = 1.5
+    TRY
+        x = m{"txt"}
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    Refused(raised, msg, "STRING cannot be kept in a variable or FUNC declared AS DOUBLE; convert it or declare it AS VARIANT", "x = a map field that holds a text, x AS DOUBLE")
+    KeptNum(x, 1.5, "x = a map field that holds a text, x AS DOUBLE, refused")
+    ReadsZero(x, "x = a map field that holds a text, x AS DOUBLE")
+ENDSUB
+
+SUB DoubleRefusesArrayByDim()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM got AS DOUBLE = -1
+    DIM v AS VARIANT = JSON.PARSE("[4, 5]")
+    TRY
+        DIM x AS DOUBLE = v
+        got = x
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    Refused(raised, msg, Cannot("ARRAY", "DOUBLE"), "DIM x AS DOUBLE = a VARIANT variable that holds an array")
+ENDSUB
+
+SUB DoubleRefusesMapAsArgument()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM got AS DOUBLE = -1
+    TRY
+        got = TakesDouble(doc{"inner"})
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    Refused(raised, msg, Cannot("MAP", "DOUBLE"), "a field of a VARIANT that holds a map handed to a parameter AS DOUBLE")
+ENDSUB
+
+SUB LongRefusesText()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM head AS STRING = "STRING cannot be kept in a variable or FUNC declared AS "
+    DIM tail AS STRING = "; convert it or declare it AS VARIANT"
+    DIM x AS LONG = 5
+    TRY
+        x = m{"txt"}
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    IF compiled THEN
+        Check(raised ANDALSO LEFT$(msg, LEN(head)) = head ANDALSO RIGHT$(msg, LEN(tail)) = tail, "x = a map field that holds a text, x AS LONG (a width of a number): compiled code raises, got [" + msg + "]")
+    ELSE
+        Check(NOT raised, "x = a map field that holds a text, x AS LONG: the interpreter does not check, got [" + msg + "]")
+    ENDIF
+    KeptNum(x, 5, "x = a map field that holds a text, x AS LONG, refused")
+    ReadsZero(x, "x = a map field that holds a text, x AS LONG")
+ENDSUB
+
+NumberTakesNumber()
+NumberTakesNumberByDimArgReturn()
+NumberReturnTakesNumber()
+NumberTakesTruth()
+NumberTakesDate()
+IntRefusesArray()
+IntRefusesArrayByDim()
+IntRefusesArrayAsArgument()
+IntRefusesMap()
+IntRefusesMapByReturn()
+DoubleRefusesText()
+DoubleRefusesArrayByDim()
+DoubleRefusesMapAsArgument()
+LongRefusesText()
+
+' ---------------------------------------------------------------------
+' 3. AS BOOLEAN takes a truth value and a number; any other kind raises.
+' ---------------------------------------------------------------------
+
+SUB BoolTakesTruth()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM yes AS BOOLEAN = FALSE
+    DIM no AS BOOLEAN = TRUE
+    DIM viaArg AS BOOLEAN = FALSE
+    DIM viaCompare AS BOOLEAN = FALSE
+    TRY
+        yes = m{"yes"}
+        no = m{"no"}
+        viaArg = TakesBool(AnyTruth())
+        viaCompare = m{"n"} > 3
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    Check(NOT raised, "an AS BOOLEAN slot takes a truth value, got [" + msg + "]")
+    Check(yes = TRUE, "TRUE out of a map field into an AS BOOLEAN variable is TRUE")
+    Check(no = FALSE, "FALSE out of a map field into an AS BOOLEAN variable is FALSE")
+    Check(viaArg = TRUE, "TRUE a FUNC AS VARIANT answers handed to a parameter AS BOOLEAN is TRUE")
+    Check(viaCompare = TRUE, "a comparison over a map field (7 > 3) into an AS BOOLEAN variable is TRUE")
+ENDSUB
+
+SUB BoolTakesNumber()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM b AS BOOLEAN = FALSE
+    DIM viaArg AS BOOLEAN = FALSE
+    TRY
+        DIM fromDim AS BOOLEAN = m{"n"}
+        b = AnyNum()
+        viaArg = TakesBool(doc{"count"})
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    CompiledOnly(NOT raised, "an AS BOOLEAN slot takes a number, got [" + msg + "]")
+ENDSUB
+
+SUB BoolRefusesText()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM b AS BOOLEAN = TRUE
+    TRY
+        b = m{"txt"}
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    Refused(raised, msg, "STRING cannot be kept in a variable or FUNC declared AS BOOLEAN; convert it or declare it AS VARIANT", "b = a map field that holds a text, b AS BOOLEAN")
+    CompiledOnly(b = TRUE, "b = a map field that holds a text, refused: b keeps TRUE")
+ENDSUB
+
+SUB BoolRefusesArrayByDim()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    TRY
+        DIM b AS BOOLEAN = AnyArr()
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    Refused(raised, msg, Cannot("ARRAY", "BOOLEAN"), "DIM b AS BOOLEAN = the answer of a FUNC AS VARIANT that is an array")
+ENDSUB
+
+SUB BoolRefusesMapAsArgument()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM b AS BOOLEAN = FALSE
+    DIM v AS VARIANT = {"k": 1}
+    TRY
+        b = TakesBool(v)
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    Refused(raised, msg, Cannot("MAP", "BOOLEAN"), "a VARIANT variable that holds a map handed to a parameter AS BOOLEAN")
+ENDSUB
+
+FUNC RetDateAsBool() AS BOOLEAN
+    RETURN m{"day"}
+ENDFUNC
+
+SUB BoolRefusesDate()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM b AS BOOLEAN = TRUE
+    TRY
+        b = m{"day"}
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    Refused(raised, msg, "DATE cannot be kept in a variable or FUNC declared AS BOOLEAN; convert it or declare it AS VARIANT", "b = a map field that holds a date, b AS BOOLEAN")
+ENDSUB
+
+SUB BoolRefusesDateByReturn()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM b AS BOOLEAN = TRUE
+    TRY
+        b = RetDateAsBool()
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    Refused(raised, msg, Cannot("DATE", "BOOLEAN"), "RETURN of a map field that holds a date in a FUNC AS BOOLEAN")
+ENDSUB
+
+BoolTakesTruth()
+BoolTakesNumber()
+BoolRefusesText()
+BoolRefusesArrayByDim()
+BoolRefusesMapAsArgument()
+BoolRefusesDate()
+BoolRefusesDateByReturn()
+
+' ---------------------------------------------------------------------
+' 4. AS STRING takes a text, and a number, a truth value or a date as the
+'    text STR$ gives; an array and a map raise.
+' ---------------------------------------------------------------------
+
+FUNC RetText() AS STRING
+    RETURN m{"txt"}
+ENDFUNC
+
+SUB TextTakesText()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM s AS STRING = ""
+    DIM viaArg AS STRING = ""
+    DIM viaReturn AS STRING = ""
+    DIM viaExpr AS STRING = ""
+    DIM viaDim AS STRING = ""
+    DIM v AS VARIANT = "abc"
+    TRY
+        s = m{"txt"}
+        viaArg = TakesText(doc{"name"})
+        viaReturn = RetText()
+        viaExpr = "a" + m{"txt"}
+        DIM t AS STRING = v
+        viaDim = t
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    Check(NOT raised, "an AS STRING slot takes a text, got [" + msg + "]")
+    Check(s = "abc", "an AS STRING variable takes the text abc out of a map field, got [" + s + "]")
+    Check(viaArg = "abc", "a field of a VARIANT that holds abc handed to a parameter AS STRING, got [" + viaArg + "]")
+    Check(viaReturn = "abc", "RETURN of a map field that holds abc in a FUNC AS STRING, got [" + viaReturn + "]")
+    Check(viaExpr = "aabc", "an AS STRING variable takes the expression a + map field, got [" + viaExpr + "]")
+    Check(viaDim = "abc", "DIM t AS STRING = a VARIANT variable that holds abc, got [" + viaDim + "]")
+ENDSUB
+
+SUB TextTakesNumber()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM s AS STRING = "old"
+    DIM viaArg AS STRING = "old"
+    DIM viaDim AS STRING = "old"
+    TRY
+        s = m{"n"}
+        viaArg = TakesText(m{"d"})
+        DIM t AS STRING = AnyNum()
+        viaDim = t
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    CompiledOnly(NOT raised, "an AS STRING slot takes a number, got [" + msg + "]")
+    CompiledOnly(s = STR$(7), "the number 7 out of a map field into an AS STRING variable is the text STR$ gives, got [" + s + "]")
+    CompiledOnly(viaArg = STR$(2.5), "the number 2.5 out of a map field handed to a parameter AS STRING is the text STR$ gives, got [" + viaArg + "]")
+    CompiledOnly(viaDim = STR$(7), "DIM t AS STRING = the number 7 a FUNC AS VARIANT answers is the text STR$ gives, got [" + viaDim + "]")
+ENDSUB
+
+FUNC RetDateAsText() AS STRING
+    RETURN m{"day"}
+ENDFUNC
+
+SUB TextTakesTruthAndDate()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM truthText AS STRING = "old"
+    DIM dateText AS STRING = "old"
+    DIM dateReturned AS STRING = "old"
+    TRY
+        truthText = m{"yes"}
+        dateText = m{"day"}
+        dateReturned = RetDateAsText()
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    CompiledOnly(NOT raised, "an AS STRING slot takes a truth value and a date, got [" + msg + "]")
+    CompiledOnly(truthText = STR$(TRUE), "TRUE out of a map field into an AS STRING variable is the text STR$ gives, got [" + truthText + "]")
+    CompiledOnly(dateText = STR$(CDATE("2024-01-15")), "a date out of a map field into an AS STRING variable is the text STR$ gives, got [" + dateText + "]")
+    CompiledOnly(dateReturned = STR$(CDATE("2024-01-15")), "RETURN of a map field that holds a date in a FUNC AS STRING is the text STR$ gives, got [" + dateReturned + "]")
+ENDSUB
+
+SUB TextRefusesArray()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM s AS STRING = "old"
+    TRY
+        s = m{"arr"}
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    Refused(raised, msg, "ARRAY cannot be kept in a variable or FUNC declared AS STRING; convert it or declare it AS VARIANT", "s = a map field that holds an array, s AS STRING")
+    CompiledOnly(s = "old", "s = a map field that holds an array, refused: s keeps what it held, got [" + s + "]")
+ENDSUB
+
+SUB TextRefusesArrayByDim()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    TRY
+        DIM s AS STRING = doc{"list"}
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    Refused(raised, msg, Cannot("ARRAY", "STRING"), "DIM s AS STRING = a field of a VARIANT that holds an array")
+ENDSUB
+
+SUB TextRefusesMapAsArgument()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM s AS STRING = "old"
+    TRY
+        s = TakesText(AnyMap())
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    Refused(raised, msg, Cannot("MAP", "STRING"), "the answer of a FUNC AS VARIANT that is a map handed to a parameter AS STRING")
+ENDSUB
+
+FUNC RetMapAsText() AS STRING
+    DIM v AS VARIANT = {"k": 1}
+    RETURN v
+ENDFUNC
+
+SUB TextRefusesMapByReturn()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM s AS STRING = "old"
+    TRY
+        s = RetMapAsText()
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    Refused(raised, msg, Cannot("MAP", "STRING"), "RETURN of a VARIANT variable that holds a map in a FUNC AS STRING")
+ENDSUB
+
+TextTakesText()
+TextTakesNumber()
+TextTakesTruthAndDate()
+TextRefusesArray()
+TextRefusesArrayByDim()
+TextRefusesMapAsArgument()
+TextRefusesMapByReturn()
+
+' ---------------------------------------------------------------------
+' 5. AS ARRAY takes an array and AS MAP a map, by DIM and by assignment.
+' ---------------------------------------------------------------------
+
+
+SUB ArrayTakesArray()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM size AS INTEGER = -1
+    DIM last AS DOUBLE = -1
+    DIM sizeAssigned AS INTEGER = -1
+    DIM later AS ARRAY = [0]
+    TRY
+        DIM a AS ARRAY = m{"arr"}
+        size = LEN(a)
+        last = a[2]
+        later = AnyArr()
+        sizeAssigned = LEN(later)
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    Check(NOT raised, "an AS ARRAY variable takes an array, got [" + msg + "]")
+    Check(size = 3 ANDALSO last = 3, "DIM a AS ARRAY = a map field that holds [1, 2, 3]: three cells, the last is 3")
+    Check(sizeAssigned = 3, "an AS ARRAY variable assigned the array a FUNC AS VARIANT answers has three cells")
+ENDSUB
+
+SUB ArrayRefusesTextByDim()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    TRY
+        DIM a AS ARRAY = m{"txt"}
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+ENDSUB
+
+SUB ArrayRefusesNumberByAssign()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM a AS ARRAY = [8, 9]
+    DIM v AS VARIANT = 7
+    TRY
+        a = v
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+ENDSUB
+
+SUB ArrayRefusesMapByAssign()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM a AS ARRAY = [8, 9]
+    TRY
+        a = AnyMap()
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+ENDSUB
+
+SUB MapTakesMap()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM inner AS DOUBLE = -1
+    DIM deep AS STRING = ""
+    DIM later AS MAP = {"z": 0}
+    TRY
+        DIM mm AS MAP = m{"sub"}
+        inner = CDBL(mm{"k"})
+        later = doc{"inner"}
+        deep = STR$(later{"deep"})
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    Check(NOT raised, "an AS MAP variable takes a map, got [" + msg + "]")
+    Check(inner = 1, "DIM mm AS MAP = a map field that holds a map: its field k is 1")
+    Check(deep = "zz", "an AS MAP variable assigned a field of a VARIANT that holds a map: its field deep is zz, got [" + deep + "]")
+ENDSUB
+
+SUB MapRefusesNumberByDim()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    TRY
+        DIM mm AS MAP = m{"n"}
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+ENDSUB
+
+SUB MapRefusesArrayByAssign()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM mm AS MAP = {"z": 4}
+    TRY
+        mm = AnyArr()
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+ENDSUB
+
+SUB MapRefusesTextByAssign()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM mm AS MAP = {"z": 4}
+    DIM v AS VARIANT = "abc"
+    TRY
+        mm = v
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+ENDSUB
+
+ArrayTakesArray()
+ArrayRefusesTextByDim()
+ArrayRefusesNumberByAssign()
+ArrayRefusesMapByAssign()
+MapTakesMap()
+MapRefusesNumberByDim()
+MapRefusesArrayByAssign()
+MapRefusesTextByAssign()
+
+' ---------------------------------------------------------------------
+' 6. NONE: a number variable raises on both backends, a text variable
+'    reads as the empty text.
+' ---------------------------------------------------------------------
+
+DIM E_NONE_INT AS STRING = "NONE cannot be kept in a variable or FUNC declared AS INTEGER; declare it AS VARIANT"
+
+SUB NoneIntoIntFromAbsentKey()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM x AS INTEGER = 5
+    TRY
+        x = m{"absent"}
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    RaisedBoth(raised, msg, E_NONE_INT, "x = an absent map key (NONE), x AS INTEGER")
+ENDSUB
+
+SUB NoneIntoIntFromVariant()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM fresh AS VARIANT
+    TRY
+        DIM x AS INTEGER = fresh
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    RaisedBoth(raised, msg, E_NONE_INT, "DIM x AS INTEGER = a VARIANT variable that holds NONE")
+ENDSUB
+
+SUB NoneIntoDoubleFromFunc()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM x AS DOUBLE = 1.5
+    TRY
+        x = AnyNone()
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    RaisedBoth(raised, msg, "NONE cannot be kept in a variable or FUNC declared AS DOUBLE; declare it AS VARIANT", "x = the answer NONE of a FUNC AS VARIANT, x AS DOUBLE")
+ENDSUB
+
+SUB NoneIntoText()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM s AS STRING = "old"
+    DIM viaDim AS STRING = "old"
+    DIM fresh AS VARIANT
+    TRY
+        s = m{"absent"}
+        DIM t AS STRING = fresh
+        viaDim = t
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    Check(NOT raised, "NONE stored into a text variable does not raise, got [" + msg + "]")
+    Check(s = "", "an absent map key (NONE) assigned to an AS STRING variable reads as the empty text, got [" + s + "]")
+    Check(viaDim = "", "DIM t AS STRING = a VARIANT variable that holds NONE reads as the empty text, got [" + viaDim + "]")
+ENDSUB
+
+NoneIntoIntFromAbsentKey()
+NoneIntoIntFromVariant()
+NoneIntoDoubleFromFunc()
+NoneIntoText()
+
+' ---------------------------------------------------------------------
+' 7. A text is a text whatever it holds; a conversion says what is meant.
+' ---------------------------------------------------------------------
+
+SUB NumberTextIntoInt()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM x AS INTEGER = 5
+    TRY
+        x = m{"numtxt"}
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    Refused(raised, msg, E_STR_INT, "x = a map field that holds the text 42, x AS INTEGER")
+    KeptNum(x, 5, "x = a map field that holds the text 42, refused")
+    ReadsZero(x, "x = a map field that holds the text 42, x AS INTEGER (a text stored into a number variable)")
+ENDSUB
+
+SUB NumberTextIntoDoubleByDim()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    TRY
+        DIM x AS DOUBLE = m{"numtxt"}
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    Refused(raised, msg, Cannot("STRING", "DOUBLE"), "DIM x AS DOUBLE = a map field that holds the text 42")
+ENDSUB
+
+FUNC RetConverted() AS INTEGER
+    RETURN CINT(m{"numtxt"})
+ENDFUNC
+
+SUB ConversionsSayWhatIsMeant()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM viaVal AS INTEGER = -1
+    DIM viaCint AS INTEGER = -1
+    DIM viaClng AS LONG = -1
+    DIM viaCdbl AS DOUBLE = -1
+    DIM viaCsng AS DOUBLE = -1
+    DIM viaTonum AS DOUBLE = -1
+    DIM viaArg AS DOUBLE = -1
+    DIM viaReturn AS DOUBLE = -1
+    DIM viaCell AS INTEGER = -1
+    DIM v AS VARIANT = "42"
+    DIM cells AS VARIANT = ["17", "abc"]
+    TRY
+        viaVal = VAL(m{"numtxt"})
+        viaCint = CINT(m{"numtxt"})
+        viaClng = CLNG(v)
+        viaCdbl = CDBL(m{"dtxt"})
+        viaCsng = CSNG(m{"dtxt"})
+        viaTonum = TONUM(m{"numtxt"})
+        viaArg = TakesInt(CINT(v))
+        viaReturn = RetConverted()
+        viaCell = CLNG(VAL(cells[0]))
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    Check(NOT raised, "a conversion function around a text that is a number does not raise, got [" + msg + "]")
+    Check(viaVal = 42, "VAL(map field holding the text 42) into an AS INTEGER variable is 42")
+    Check(viaCint = 42, "CINT(map field holding the text 42) into an AS INTEGER variable is 42")
+    Check(viaClng = 42, "CLNG(VARIANT variable holding the text 42) into an AS LONG variable is 42")
+    Check(viaCdbl = 2.5, "CDBL(map field holding the text 2.5) into an AS DOUBLE variable is 2.5")
+    Check(viaCsng = 2.5, "CSNG(map field holding the text 2.5) into an AS DOUBLE variable is 2.5")
+    Check(viaTonum = 42, "TONUM(map field holding the text 42) into an AS DOUBLE variable is 42")
+    Check(viaArg = 42, "CINT(VARIANT variable holding the text 42) handed to a parameter AS INTEGER is 42")
+    Check(viaReturn = 42, "RETURN CINT(map field holding the text 42) in a FUNC AS INTEGER answers 42")
+    Check(viaCell = 17, "VAL(cell of a VARIANT holding the text 17) into an AS INTEGER variable is 17")
+ENDSUB
+
+SUB ConversionsToTextTruthDate()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM s AS STRING = "old"
+    DIM b AS BOOLEAN = FALSE
+    DIM sameDay AS BOOLEAN = FALSE
+    DIM sameInstant AS BOOLEAN = FALSE
+    TRY
+        s = STR$(m{"n"})
+        b = CBOOL(m{"yes"})
+        DIM d AS DATE = CDATE(m{"daytxt"})
+        sameDay = (d = CDATE("2024-01-15"))
+        DIM u AS DATE = CVDATE(m{"daytxt"})
+        sameInstant = (u = CVDATE("2024-01-15"))
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    Check(NOT raised, "STR$, CBOOL, CDATE and CVDATE around a map field do not raise, got [" + msg + "]")
+    Check(s = STR$(7), "STR$(map field holding 7) into an AS STRING variable is STR$(7), got [" + s + "]")
+    Check(b = TRUE, "CBOOL(map field holding TRUE) into an AS BOOLEAN variable is TRUE")
+    Check(sameDay, "CDATE(map field holding a date text) is the date CDATE of the same text gives")
+    Check(sameInstant, "CVDATE(map field holding a date text) is the date CVDATE of the same text gives")
+ENDSUB
+
+NumberTextIntoInt()
+NumberTextIntoDoubleByDim()
+ConversionsSayWhatIsMeant()
+ConversionsToTextTruthDate()
+
+' ---------------------------------------------------------------------
+' 8. What a conversion answers is checked like any other value.
+' ---------------------------------------------------------------------
+
+SUB CintOfTextThatIsNoNumber()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM x AS INTEGER = 5
+    TRY
+        x = CINT(m{"txt"})
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    RaisedBoth(raised, msg, "CINT: " + Q + "abc" + Q + " is not a number", "x = CINT(map field holding the text abc)")
+ENDSUB
+
+SUB CintOfVariantVarThatIsNoNumber()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM v AS VARIANT = "abc"
+    TRY
+        DIM x AS INTEGER = CINT(v)
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    RaisedBoth(raised, msg, "CINT: " + Q + "abc" + Q + " is not a number", "DIM x AS INTEGER = CINT(VARIANT variable holding the text abc)")
+ENDSUB
+
+SUB CdblOfTextThatIsNoNumber()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM x AS DOUBLE = 1.5
+    TRY
+        x = CDBL(m{"txt"})
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    Check(raised, "x = CDBL(map field holding the text abc) raises its own error on both backends, got [" + msg + "]")
+    Check(msg <> Cannot("STRING", "DOUBLE"), "the error of CDBL(text that is no number) is its own, not the one of the store, got [" + msg + "]")
+ENDSUB
+
+SUB ValOfTextThatIsNoNumber()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM x AS INTEGER = 5
+    TRY
+        x = VAL(m{"txt"})
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    Check(NOT raised ANDALSO x = 0, "x = VAL(map field holding the text abc) answers 0 on both backends, got " + STR$(x) + " [" + msg + "]")
+ENDSUB
+
+SUB CdblOfArray()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM x AS DOUBLE = 1.5
+    TRY
+        x = CDBL(m{"arr"})
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    Refused(raised, msg, Cannot("ARRAY", "DOUBLE"), "x = CDBL(map field holding an array) answers an array, x AS DOUBLE")
+    KeptNum(x, 1.5, "x = CDBL(map field holding an array), refused")
+ENDSUB
+
+CintOfTextThatIsNoNumber()
+CintOfVariantVarThatIsNoNumber()
+CdblOfTextThatIsNoNumber()
+ValOfTextThatIsNoNumber()
+CdblOfArray()
+
+' ---------------------------------------------------------------------
+' 9. Not checked: a cell of an AS ARRAY variable read into a number, and
+'    a variable declared AS DATE.
+' ---------------------------------------------------------------------
+
+SUB ArrayCellIntoNumber()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM got AS DOUBLE = -1
+    DIM a AS ARRAY = [1.5, 2.5]
+    DIM i AS INTEGER = 1
+    TRY
+        DIM x AS DOUBLE = a[i]
+        got = x
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    Check(NOT raised ANDALSO got = 2.5, "DIM x AS DOUBLE = a[i] of an AS ARRAY variable of numbers reads the cell, got " + STR$(got) + " [" + msg + "]")
+ENDSUB
+
+SUB ArrayTextCellIntoNumber()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM a AS ARRAY = JSON.PARSE("[" + CHR$(34) + "abc" + CHR$(34) + "]")
+    DIM i AS INTEGER = 0
+    TRY
+        DIM x AS DOUBLE = a[i]
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    Refused(raised, msg, Cannot("STRING", "DOUBLE"), "DIM x AS DOUBLE = a[i] of an array from JSON.PARSE whose cell holds a text")
+ENDSUB
+
+SUB DateVariableNotChecked()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM d AS DATE = CDATE("2024-01-15")
+    TRY
+        d = m{"arr"}
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    Check(INSTR(msg, "cannot be kept") < 0, "an assignment of a map field that holds an array to an AS DATE variable is not checked, got [" + msg + "]")
+ENDSUB
+
+SUB DateVariableNotCheckedByDim()
+    DIM raised AS BOOLEAN = FALSE
+    DIM msg AS STRING = ""
+    DIM v AS VARIANT = "abc"
+    TRY
+        DIM d AS DATE = v
+    CATCH
+        raised = TRUE
+        msg = ERRMSG$
+    ENDTRY
+    Check(INSTR(msg, "cannot be kept") < 0, "DIM d AS DATE = a VARIANT variable that holds a text is not checked, got [" + msg + "]")
+ENDSUB
+
+ArrayCellIntoNumber()
+ArrayTextCellIntoNumber()
+DateVariableNotChecked()
+DateVariableNotCheckedByDim()
+
+' ---------------------------------------------------------------------
+' 10. A refused store does not end the run: the next store works.
+' ---------------------------------------------------------------------
+
+SUB StoreAfterRefusal()
+    DIM x AS INTEGER = 5
+    DIM rounds AS INTEGER = 0
+    DIM k AS INTEGER = 0
+    FOR k = 1 TO 3
+        TRY
+            x = m{"txt"}
+        CATCH
+            rounds = rounds + 1
+        ENDTRY
+    NEXT
+    x = m{"n"}
+    CompiledOnly(rounds = 3, "the same refused assignment raises each of three times, got " + STR$(rounds))
+    Check(x = 7, "after refused assignments the variable takes the number 7 out of a map field")
+ENDSUB
+
+StoreAfterRefusal()
+
+IF NOT compiled THEN
+    PRINT "interpreter run: "; skipped; " checks apply to compiled code only and were skipped"
+ENDIF
+PRINT "RESULTS: "; passed; " passed, "; failed; " failed"
+IF failed > 0 THEN END 1
