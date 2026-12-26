@@ -1,0 +1,394 @@
+' The rooms of Dragon Tooth Isle from the inside: the floors of the hut, the
+' cave, the temple and the treasure chamber, the tops and fronts of their
+' walls, mats, the pool of the cave, coins on the floor, the sill of a door,
+' the steps up out of the cave and the waterfall seen from behind.
+OPTION "EXPLICIT"
+IMPORT TK
+EXPORT MODULE TKISLEROOMS
+
+DIM sand AS ARRAY = TK.TONES("sand")
+DIM drift AS ARRAY = TK.TONES("drift")
+DIM wood AS ARRAY = TK.TONES("wood")
+DIM ash AS ARRAY = TK.TONES("ash")
+DIM stone AS ARRAY = TK.TONES("stone")
+DIM night AS ARRAY = TK.TONES("night")
+DIM gold AS ARRAY = TK.TONES("gold")
+DIM mustard AS ARRAY = TK.TONES("mustard")
+DIM plaster AS ARRAY = TK.TONES("plaster")
+DIM kelp AS ARRAY = TK.TONES("kelp")
+DIM sea AS ARRAY = TK.TONES("sea")
+DIM water AS ARRAY = TK.TONES("water")
+DIM snow AS ARRAY = TK.TONES("snow")
+DIM cream AS ARRAY = TK.TONES("cream")
+DIM red AS ARRAY = TK.TONES("red")
+DIM coral AS ARRAY = TK.TONES("coral")
+
+' ---- floors ----
+
+' Canes of bamboo side by side, four to a tile, with a knot here and there.
+SUB Canes(kind)
+    DIM r AS INTEGER
+    TK.START(1, 1)
+    FOR r = 0 TO 3
+        TK.BAR(0, r * 4, 16, 4, sand[2])
+        TK.BAR(0, r * 4, 16, 1, sand[3])
+        TK.BAR(0, r * 4 + 3, 16, 1, sand[0])
+        DIM knot AS INTEGER = INT(TK.GRAIN(r, kind, 501) * 16)
+        TK.BAR(knot, r * 4, 1, 3, sand[1])
+        IF kind = 2 ANDALSO r = 1 THEN TK.BAR(6, 4, 5, 3, sand[1])
+        IF kind = 3 ANDALSO r = 2 THEN TK.BAR((knot + 7) MOD 16, 8, 1, 3, sand[1])
+    NEXT r
+ENDSUB
+
+' The floor of the cave: damp rock with grit and a pebble.
+SUB CaveRock(kind)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    TK.START(1, 1)
+    TK.BAR(0, 0, 16, 16, drift[1])
+    FOR y = 0 TO 15
+        FOR x = 0 TO 15
+            DIM g AS DOUBLE = TK.GRAIN(x + kind * 16, y, 502)
+            IF g > 0.93 THEN TK.DOT(x, y, drift[2])
+            IF g < 0.06 THEN TK.DOT(x, y, drift[0])
+        NEXT x
+    NEXT y
+    IF kind = 1 THEN TK.LETTERS(4, 9, [".bb.", "bccb", ".aa."], {"a": drift[0], "b": drift[2], "c": drift[3]})
+    IF kind = 2 THEN TK.STROKE(3, 4, 11, 7, drift[0])
+    IF kind = 3 THEN TK.LETTERS(9, 3, ["s.", ".s"], {"s": sea[2]})
+ENDSUB
+
+' Slabs of the temple: hewn, with joints, a crack or moss in a joint.
+SUB Slab(ramp, level, kind, fleck)
+    TK.START(1, 1)
+    TK.BAR(0, 0, 16, 16, ramp[level - 1])
+    IF kind BAND 1 THEN
+        TK.BLOCK(0, 0, 15, 7, ramp, level)
+        TK.BLOCK(0, 8, 8, 7, ramp, level)
+        TK.BLOCK(9, 8, 6, 7, ramp, level)
+    ELSE
+        TK.BLOCK(0, 0, 6, 7, ramp, level)
+        TK.BLOCK(7, 0, 8, 7, ramp, level)
+        TK.BLOCK(0, 8, 15, 7, ramp, level)
+    ENDIF
+    IF kind = 2 THEN TK.STROKE(3, 10, 9, 13, ramp[level - 1])
+    IF kind = 3 THEN TK.LETTERS(6, 6, ["k.", "Kk"], {"k": kelp[3], "K": kelp[2]})
+    IF fleck > 0 ANDALSO kind > 1 THEN TK.DOT(11, 3 + kind, fleck)
+ENDSUB
+
+SUB Floors()
+    DIM k AS INTEGER
+    DIM n AS INTEGER
+    DIM first AS INTEGER = TK.NEXTTILE()
+    FOR k = 0 TO 3
+        Canes(k)
+        n = TK.ADD(TK.PIXELS())
+    NEXT k
+    TK.MIX("Bamboo floor", first + IOTA(4, 0), [6, 4, 1, 3])
+    TK.GROUP("Wood floors", first)
+    first = TK.NEXTTILE()
+    FOR k = 0 TO 3
+        CaveRock(k)
+        n = TK.ADD(TK.PIXELS())
+    NEXT k
+    TK.MIX("Cave floor", first + IOTA(4, 0), [7, 2, 2, 1])
+    DIM from_tile AS INTEGER = TK.NEXTTILE()
+    FOR k = 0 TO 3
+        Slab(ash, 2, k, 0)
+        n = TK.ADD(TK.PIXELS())
+    NEXT k
+    TK.MIX("Temple slabs", from_tile + IOTA(4, 0), [5, 5, 1, 1])
+    from_tile = TK.NEXTTILE()
+    FOR k = 0 TO 3
+        Slab(stone, 2, k, gold[3])
+        n = TK.ADD(TK.PIXELS())
+    NEXT k
+    TK.MIX("Vault slabs", from_tile + IOTA(4, 0), [5, 5, 1, 1])
+    TK.GROUP("Stone floors", first)
+ENDSUB
+
+' ---- terrains ----
+
+FUNC Plain(c) AS ARRAY
+    TK.START(1, 1)
+    TK.BAR(0, 0, 16, 16, c)
+    RETURN TK.PIXELS()
+ENDFUNC
+
+' A mat of reeds woven in two greens with a red thread.
+FUNC ReedMat() AS ARRAY
+    DIM y AS INTEGER
+    DIM x AS INTEGER
+    TK.START(1, 1)
+    FOR y = 0 TO 15
+        FOR x = 0 TO 15
+            TK.DOT(x, y, kelp[IIF((INT(x / 2) + INT(y / 2)) MOD 2 = 0, 3, 4)])
+        NEXT x
+    NEXT y
+    TK.BAR(0, 7, 16, 1, coral[2])
+    RETURN TK.PIXELS()
+ENDFUNC
+
+' Rock that is wet: darker, with small glints of the water.
+FUNC WetRock() AS ARRAY
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    TK.START(1, 1)
+    TK.BAR(0, 0, 16, 16, drift[0])
+    FOR y = 0 TO 15
+        FOR x = 0 TO 15
+            DIM g AS DOUBLE = TK.GRAIN(x, y, 503)
+            IF g > 0.9 THEN TK.DOT(x, y, sea[1])
+            IF g < 0.04 THEN TK.DOT(x, y, sea[3])
+        NEXT x
+    NEXT y
+    RETURN TK.PIXELS()
+ENDFUNC
+
+' The pool of the cave: dark water with two lines of light.
+FUNC PoolWater() AS ARRAY
+    TK.START(1, 1)
+    TK.BAR(0, 0, 16, 16, sea[1])
+    TK.BAR(3, 4, 6, 1, sea[2])
+    TK.BAR(9, 11, 5, 1, sea[2])
+    TK.DOT(12, 3, sea[3])
+    RETURN TK.PIXELS()
+ENDFUNC
+
+' Coins that lie on each other, with a gem among them.
+FUNC Coins() AS ARRAY
+    DIM one AS ARRAY
+    TK.START(1, 1)
+    TK.BAR(0, 0, 16, 16, gold[1])
+    FOR EACH one IN [[1, 1], [7, 3], [12, 0], [3, 7], [10, 9], [14, 6], [0, 12], [6, 12], [12, 13]]
+        TK.WRAPPED(one[0], one[1], [".yy.", "ygyy", "yyyG", ".GG."], {"y": gold[3], "g": gold[4], "G": gold[2]})
+    NEXT
+    TK.WRAPPED(9, 6, ["r"], {"r": red[3]})
+    RETURN TK.PIXELS()
+ENDFUNC
+
+SUB Terrains()
+    DIM first AS INTEGER = TK.NEXTTILE()
+    DIM n AS INTEGER
+    n = TK.FLAT("Bamboo wall top", Plain(wood[0]), {"round": 3, "wave": 0, "inset": 0, "edges": [wood[0], sand[2], sand[0]], "solid": TRUE})
+    n = TK.FLAT("Cave wall top", Plain(night[1]), {"round": 5, "wave": 0.5, "inset": 0, "edges": [night[0], drift[2], drift[0]], "solid": TRUE})
+    n = TK.FLAT("Temple wall top", Plain(night[1]), {"round": 3, "wave": 0, "inset": 0, "edges": [night[0], ash[3], ash[1]], "solid": TRUE})
+    n = TK.FLAT("Reed mat", ReedMat(), {"round": 3, "wave": 0, "inset": 1, "edges": [kelp[1], kelp[4], kelp[2]]})
+    n = TK.FLAT("Wet floor", WetRock(), {"wave": 1.4, "inset": 2.2, "edges": [drift[0], drift[0]]})
+    n = TK.FLAT("Cave water", PoolWater(), {"round": 12, "wave": 1.2, "inset": 2, "edges": [drift[0], snow[4], sea[3], sea[2]], "solid": TRUE})
+    n = TK.FLAT("Coin drift", Coins(), {"wave": 1.4, "inset": 2.4, "edges": [gold[0], gold[4]], "crumbs": gold[3]})
+    n = TK.FLAT("Shadow", Plain(night[1]), {"round": 3, "wave": 0, "inset": 0})
+    TK.GROUP("Terrain pieces", first)
+ENDSUB
+
+' ---- walls: a front is three tiles high and joins itself after four ----
+
+' Courses of hewn blocks that run on from tile to tile.
+SUB Courses(ramp, low, salt)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    FOR y = 0 TO 47
+        FOR x = 0 TO 63
+            DIM course AS INTEGER = INT(y / 8)
+            DIM along AS INTEGER = (x + course * 23) MOD 64
+            DIM block_no AS INTEGER = INT(along / 16)
+            DIM t AS INTEGER = low + IIF(TK.GRAIN(block_no, course, salt) > 0.6, 1, 0)
+            IF y MOD 8 = 0 THEN t = t + 1
+            IF y MOD 8 = 7 THEN t = low - 1
+            IF along MOD 16 = 15 THEN t = low - 1
+            IF along MOD 16 = 0 ANDALSO y MOD 8 < 7 THEN t = t + 1
+            IF TK.GRAIN(x, y, salt + 1) > 0.975 THEN t = low - 1
+            TK.DOT(x, y, ramp[CLAMP(t, 0, 5)])
+        NEXT x
+    NEXT y
+ENDSUB
+
+' The rock of the cave in layers that rise and sink.
+SUB Strata()
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    FOR y = 0 TO 47
+        FOR x = 0 TO 63
+            DIM lifted AS INTEGER = y + ROUND(2 * SIN(x * 0.19635) + 1.2 * SIN(x * 0.589 + 1))
+            DIM layer_no AS INTEGER = INT((lifted + 8) / 9)
+            DIM in_layer AS INTEGER = (lifted + 8) MOD 9
+            DIM along AS INTEGER = (x + layer_no * 29) MOD 64
+            DIM t AS INTEGER = 1 + IIF(TK.GRAIN(INT(along / 11), layer_no, 511) > 0.5, 1, 0)
+            IF in_layer = 0 THEN t = 3
+            IF in_layer = 8 THEN t = 0
+            IF along MOD 11 = 10 ANDALSO TK.GRAIN(INT(along / 11), layer_no, 512) > 0.3 THEN t = 0
+            IF TK.GRAIN(INT(x / 2), INT(y / 2), 513) > 0.9 THEN t = MAX([0, t - 1])
+            TK.DOT(x, y, drift[t])
+        NEXT x
+    NEXT y
+ENDSUB
+
+SUB WallFront(name$, kind)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    DIM k AS INTEGER
+    TK.START(4, 3)
+    IF kind = 0 THEN
+        ' upright canes, sailcloth behind the gaps, a beam lashed across
+        TK.BAR(0, 0, 64, 48, cream[2])
+        FOR x = 0 TO 63 STEP 8
+            TK.BAR(x, 0, 6, 48, sand[2])
+            TK.BAR(x, 0, 1, 48, sand[4])
+            TK.BAR(x + 5, 0, 1, 48, sand[0])
+            TK.BAR(x + 6, 0, 2, 48, cream[1])
+            FOR y = 5 + INT(TK.GRAIN(x, 1, 514) * 9) TO 47 STEP 13
+                TK.BAR(x, y, 6, 1, sand[0])
+                TK.BAR(x, y + 1, 6, 1, sand[3])
+            NEXT y
+        NEXT x
+        TK.BAR(0, 9, 64, 4, wood[2])
+        TK.BAR(0, 9, 64, 1, wood[3])
+        TK.BAR(0, 12, 64, 1, wood[0])
+        FOR x = 2 TO 63 STEP 8
+            TK.BAR(x, 8, 2, 6, cream[3])
+            TK.BAR(x, 13, 2, 1, cream[1])
+        NEXT x
+    ENDIF
+    IF kind = 1 THEN
+        Strata
+        ' drops of lime that hang from the roof
+        FOR k = 0 TO 6
+            x = 4 + k * 9 + INT(TK.GRAIN(k, 2, 515) * 4)
+            DIM hang AS INTEGER = 5 + INT(TK.GRAIN(k, 3, 516) * 8)
+            TK.BAR(x, 0, 2, hang, drift[3])
+            TK.BAR(x + 1, 0, 1, hang - 2, drift[1])
+            TK.DOT(x, hang, drift[4])
+        NEXT k
+        TK.BAR(20, 30, 2, 1, kelp[2])
+        TK.BAR(45, 22, 3, 1, kelp[2])
+    ENDIF
+    IF kind = 2 ORELSE kind = 3 THEN
+        Courses(IIF(kind = 2, ash, stone), IIF(kind = 2, 2, 1), 517 + kind)
+        ' a ledge and under it a row of teeth
+        DIM ledge_hues AS ARRAY = IIF(kind = 2, ash, stone)
+        TK.BAR(0, 7, 64, 3, ledge_hues[IIF(kind = 2, 4, 3)])
+        TK.BAR(0, 7, 64, 1, ledge_hues[IIF(kind = 2, 5, 4)])
+        TK.BAR(0, 10, 64, 1, ledge_hues[0])
+        FOR x = 0 TO 63 STEP 8
+            TK.SHAPE([[x + 1, 11], [x + 7, 11], [x + 4, 17]], IIF(kind = 2, plaster[4], gold[2]))
+            TK.STROKE(x + 1, 11, x + 4, 16, IIF(kind = 2, plaster[5], gold[3]))
+        NEXT x
+        IF kind = 3 THEN
+            TK.BAR(0, 30, 64, 1, gold[2])
+            TK.BAR(0, 31, 64, 1, gold[0])
+        ELSE
+            TK.BAR(9, 36, 2, 5, kelp[3])
+            TK.BAR(41, 38, 3, 4, kelp[2])
+            TK.DOT(42, 37, kelp[4])
+        ENDIF
+    ENDIF
+    FOR y = 0 TO 5
+        FOR x = 0 TO 63
+            IF y < 3 ORELSE (x + y) MOD 2 = 0 THEN TK.DOT(x, y, TK.MOVED(TK.AT(x, y), -1))
+        NEXT x
+    NEXT y
+    DIM foot AS ARRAY = [wood, drift, ash, stone][kind]
+    TK.BAR(0, 43, 64, 5, foot[IIF(kind = 1, 1, 2)])
+    TK.BAR(0, 43, 64, 1, foot[3])
+    TK.BAR(0, 47, 64, 1, foot[0])
+    TK.STAMP(name$, REPEAT$("x", 12))
+ENDSUB
+
+' ---- sills, steps, the fall ----
+
+' The waterfall from behind, four cells wide and two rows: the light it
+' throws on the floor, and the curtain of water in the mouth of the cave.
+' Still, the curtain is panes of glass and drops hang over the floor.
+FUNC FallBehind(phase, still AS BOOLEAN) AS ARRAY
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    TK.START(4, 2)
+    FOR x = 0 TO 63
+        DIM g AS DOUBLE = TK.GRAIN(x, 3, 521)
+        FOR y = 16 TO 31
+            DIM t AS INTEGER
+            DIM white AS BOOLEAN = FALSE
+            IF still THEN
+                DIM pane AS INTEGER = INT(x / 4)
+                t = 4 + pane MOD 2
+                IF x MOD 4 = 0 THEN t = 3
+                white = (pane = 3 ORELSE pane = 10) ANDALSO y MOD 9 < 5
+            ELSE
+                DIM run AS INTEGER = (y * 2 - phase * 8 + INT(g * 32) + 640) MOD 32
+                t = IIF(run < 10 + g * 6, 5, IIF(run < 20, 4, 3))
+                white = run < 4
+            ENDIF
+            TK.DOT(x, y, IIF(white, snow[5], water[t]))
+        NEXT y
+        ' light and spray on the floor before the curtain
+        FOR y = 4 TO 15
+            DIM near AS DOUBLE = (y - 3) / 12
+            IF still THEN
+                IF (x + y) MOD 2 = 0 ANDALSO y > 11 THEN TK.DOT(x, y, sea[4])
+            ELSEIF TK.GRAIN(x, y + phase * 5, 522) < near * near * 0.7 THEN
+                TK.DOT(x, y, IIF(TK.GRAIN(x, y, 523 + phase) > 0.6, snow[5], sea[4]))
+            ENDIF
+        NEXT y
+    NEXT x
+    IF still THEN
+        FOR x = 0 TO 7
+            TK.BAR(4 + x * 8, 3 + (x * 5) MOD 7, 1, 2, snow[5])
+        NEXT x
+    ENDIF
+    ' the rock of the mouth at both sides
+    TK.BAR(0, 16, 2, 16, drift[0])
+    TK.BAR(62, 16, 2, 16, drift[0])
+    RETURN TK.TAKEN()
+ENDFUNC
+
+SUB Openings()
+    DIM k AS INTEGER
+    DIM j AS INTEGER
+    ' the sill of a door: a flat stone, worn in the middle
+    TK.START(2, 1)
+    TK.BLOCK(1, 2, 30, 12, drift, 3)
+    TK.BAR(6, 5, 20, 6, drift[4])
+    TK.BAR(6, 10, 20, 1, drift[2])
+    TK.DOT(4, 4, kelp[3])
+    TK.DOT(27, 11, kelp[3])
+    TK.STAMP("Door mat", "..")
+    ' the light of the day on the sill
+    TK.START(2, 1)
+    FOR k = 0 TO 7
+        TK.BAR(0, k * 2, 32, 2, IIF(k > 4, gold[4], mustard[4]))
+    NEXT k
+    TK.STAMP("Daylight", "..")
+    ' steps hewn into the rock, up into the light of the plateau
+    TK.START(2, 3)
+    TK.BAR(0, 0, 32, 48, night[0])
+    TK.BAR(4, 0, 24, 6, mustard[4])
+    TK.BAR(6, 0, 20, 3, gold[4])
+    FOR j = 1 TO 7
+        DIM t AS INTEGER = CLAMP(4 - INT(j / 2), 1, 4)
+        TK.BAR(3, j * 6, 26, 5, drift[t])
+        TK.BAR(3, j * 6, 26, 1, drift[MIN([5, t + 1])])
+        TK.BAR(3, j * 6 + 4, 26, 2, drift[MAX([0, t - 2])])
+    NEXT j
+    TK.BLOCK(0, 0, 3, 48, drift, 2)
+    TK.BLOCK(29, 0, 3, 48, drift, 1)
+    TK.LETTERS(1, 20, ["k.", "Kk", ".K"], {"k": kelp[4], "K": kelp[2]})
+    TK.STAMP("Rock steps up", "......")
+    DIM falls AS ARRAY = SELECT(LAMBDA p -> FallBehind(p, FALSE), IOTA(4, 0))
+    TK.GIVE(falls[0])
+    TK.STAMP("Fall from behind", "........", DROP(1, falls), 6)
+    TK.GIVE(FallBehind(0, TRUE))
+    TK.STAMP("Fall from behind, still", "........")
+ENDSUB
+
+EXPORT SUB STRUCTURE()
+    DIM names AS ARRAY = ["Wall, hut", "Wall, cave", "Wall, temple", "Wall, treasure"]
+    DIM k AS INTEGER
+    Floors
+    Terrains
+    FOR k = 0 TO 3
+        WallFront(names[k], k)
+    NEXT k
+    TK.PLACESTAMPS("Walls")
+    Openings
+    TK.PLACESTAMPS("Sills, steps and the fall")
+ENDSUB

@@ -1,0 +1,97 @@
+' Pictures of set_isle: the distance behind the battle ground in the jungle,
+' 40 cells wide and 10 rows high: sky, the sea, the tooth of rock the island
+' is named after, palms in two depths and the rim of the thicket.
+' It is drawn the same whether the island stands still or not, so that both
+' sheets cut it into the same tiles.
+OPTION "EXPLICIT"
+IMPORT TK
+EXPORT MODULE TKISLEFAR
+
+DIM sea AS ARRAY = TK.TONES("sea")
+DIM water AS ARRAY = TK.TONES("water")
+DIM blue AS ARRAY = TK.TONES("blue")
+DIM snow AS ARRAY = TK.TONES("snow")
+DIM drift AS ARRAY = TK.TONES("drift")
+DIM leaf AS ARRAY = TK.TONES("leaf")
+DIM grass AS ARRAY = TK.TONES("grass")
+DIM kelp AS ARRAY = TK.TONES("kelp")
+DIM sand AS ARRAY = TK.TONES("sand")
+DIM night AS ARRAY = TK.TONES("night")
+
+' A palm as a flat shape: a bent trunk and seven fronds.
+SUB FarPalm(x0, foot, high, bend, tones)
+    DIM y AS INTEGER
+    DIM k AS INTEGER
+    DIM i AS INTEGER
+    FOR y = 0 TO high
+        TK.BAR(ROUND(x0 + bend * (y / high) ^ 2), foot - y, 2, 1, tones[0])
+    NEXT y
+    DIM hx AS INTEGER = x0 + bend
+    DIM hy AS INTEGER = foot - high
+    FOR k = 0 TO 6
+        DIM a AS DOUBLE = -2.9 + k * 0.44
+        FOR i = 0 TO 13
+            DIM fx AS INTEGER = ROUND(hx + COS(a) * i)
+            DIM fy AS INTEGER = ROUND(hy + SIN(a) * i * 0.7 + i * i * 0.045)
+            TK.DOT(fx, fy, tones[1])
+            TK.DOT(fx, fy + 1, tones[IIF(i MOD 2 = 0, 1, 2)])
+            IF i > 3 ANDALSO i MOD 2 = 0 THEN TK.DOT(fx, fy + 2, tones[2])
+        NEXT i
+    NEXT k
+ENDSUB
+
+EXPORT SUB JUNGLE()
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    DIM k AS INTEGER
+    TK.START(40, 10)
+    ' the sky in bands, the sea under it
+    DIM bands AS ARRAY = [blue[4], blue[4], blue[5], blue[5], sea[5], sea[5], snow[5]]
+    FOR y = 0 TO 95
+        TK.BAR(0, y, 640, 1, bands[MIN([6, INT(y / 14)])])
+    NEXT y
+    TK.BAR(0, 96, 640, 30, water[2])
+    TK.BAR(0, 96, 640, 1, water[4])
+    FOR k = 0 TO 39
+        TK.BAR((k * 53) MOD 640, 100 + (k * 7) MOD 22, 9 + (k MOD 3) * 4, 1, water[3])
+    NEXT k
+    ' clouds
+    FOR EACH k IN [60, 210, 430, 560]
+        TK.OVAL(k, 30 + (k MOD 17), 26, 5, snow[5])
+        TK.OVAL(k + 16, 26 + (k MOD 17), 15, 5, snow[5])
+        TK.OVAL(k - 4, 34 + (k MOD 17), 30, 3, snow[3])
+    NEXT
+    ' the tooth of rock, far off
+    TK.SHAPE([[258, 100], [274, 62], [294, 30], [324, 8], [319, 36], [326, 66], [350, 100]], drift[2])
+    TK.SHAPE([[258, 100], [274, 62], [294, 30], [324, 8], [306, 46], [300, 100]], drift[4])
+    TK.SHAPE([[236, 100], [262, 74], [300, 84], [350, 78], [380, 100]], leaf[2])
+    TK.STROKE(324, 8, 306, 46, drift[5])
+    ' a far shore of palms
+    TK.BAR(0, 118, 640, 10, sand[3])
+    TK.BAR(0, 118, 640, 1, sand[5])
+    FOR k = 0 TO 15
+        FarPalm(14 + k * 41 + (k * 13) MOD 17, 122, 34 + (k * 7) MOD 12, IIF(k MOD 2 = 0, 7, -6), [leaf[1], leaf[2], leaf[3]])
+    NEXT k
+    ' the rim of the thicket, and nearer palms before it
+    FOR x = 0 TO 639
+        DIM top AS INTEGER = 124 + ROUND(5 * SIN(x * 0.07) + 3 * SIN(x * 0.19 + 2) + 2 * SIN(x * 0.43))
+        TK.BAR(x, top, 1, 160 - top, leaf[1])
+        TK.DOT(x, top, leaf[3])
+        IF (x + top) MOD 3 = 0 THEN TK.DOT(x, top + 1, leaf[3])
+        FOR y = top + 3 TO 159
+            DIM g AS DOUBLE = TK.GRAIN(INT((x + (y BAND 1) * 2) / 3), INT(y / 2), 541)
+            IF g > 0.72 THEN TK.DOT(x, y, leaf[2])
+            IF g < 0.2 THEN TK.DOT(x, y, leaf[0])
+        NEXT y
+    NEXT x
+    FOR k = 0 TO 8
+        FarPalm(40 + k * 72 + (k * 29) MOD 23, 150, 58 + (k * 11) MOD 16, IIF(k MOD 2 = 0, -9, 10), [leaf[0], leaf[1], grass[2]])
+    NEXT k
+    ' giant leaves that reach into the picture at the foot
+    FOR k = 0 TO 12
+        DIM bx AS INTEGER = 20 + k * 50 + (k * 17) MOD 13
+        TK.SHAPE([[bx, 160], [bx - 9, 146], [bx - 3, 138], [bx + 3, 150]], grass[2])
+        TK.SHAPE([[bx + 4, 160], [bx + 12, 144], [bx + 8, 141], [bx + 1, 152]], grass[3])
+        TK.STROKE(bx, 159, bx - 5, 141, grass[4])
+    NEXT k
+ENDSUB

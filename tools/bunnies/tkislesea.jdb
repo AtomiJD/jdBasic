@@ -1,0 +1,139 @@
+' Pictures of set_isle: the open sea round Dragon Tooth Isle, deep blue with
+' teal shallows and a white seam at the sand, and the still water a bridge or
+' a pier stands in. While TKISLE.HELD() the sea is flat and no tile moves.
+OPTION "EXPLICIT"
+IMPORT TK, TKISLE
+EXPORT MODULE TKISLESEA
+
+DIM sea AS ARRAY = TK.TONES("sea")
+DIM water AS ARRAY = TK.TONES("water")
+DIM snow AS ARRAY = TK.TONES("snow")
+DIM looks AS MAP = {"v": water[3], "t": water[1], "w": water[4], "x": snow[5]}
+
+SUB Marks(pictures)
+    DIM one AS ARRAY
+    FOR EACH one IN pictures
+        TK.WRAPPED(one[0], one[1], one[2], looks)
+    NEXT
+ENDSUB
+
+' One tile of open sea. Alive, long lines of light lie on it and some of them
+' swell and sink; still, it is one flat tone with a straight line or two.
+SUB OpenSea(kind, phase)
+    TK.START(1, 1)
+    TK.BAR(0, 0, 16, 16, water[2])
+    IF TKISLE.HELD() THEN
+        IF kind = 1 THEN TK.BAR(2, 6, 10, 1, water[3])
+        IF kind = 3 THEN TK.BAR(6, 12, 8, 1, water[3])
+        IF kind = 4 THEN TK.BAR(1, 3, 6, 1, water[1])
+        EXITSUB
+    ENDIF
+    DIM go AS INTEGER = [0, 1, 2, 1][phase]
+    SWITCH kind
+        CASE 1
+            Marks([[1, 10, ["...vvvvv...", "vvv.....vvv", "...ttttt..."]], [10, 3, ["tttt"]]])
+        CASE 2
+            Marks([[6, 4, ["vvvv.....", "....vvvv.", "ttttt...."]], [0, 13, ["tttt"]]])
+        CASE 3
+            Marks([[2, 4, [["....vvv....", "vvvv...vvvv", "...ttttt..."], ["...vvvvv...", "vvv.....vvv", "..ttttttt.."], ["...vwwwv...", "vvv..w..vvv", ".ttttttttt."], ["...vvvvv...", "vvv.....vvv", "..ttttttt.."]][phase]], [9, 13, ["ttt"]]])
+        CASE 4
+            Marks([[1 + go, 9, [["vvvv.....", "....tttt."], ["vvvvvv...", ".....tttt"], [".vwwwwv..", "v......tt"], ["..vvvv...", "vv....ttt"]][phase]], [11, 2, ["ttt"]]])
+        CASE 5
+            Marks([[5, 6, [["....", ".ww.", "...."], [".ww.", "wxxw", ".ww."], ["....", ".xx.", "...."], ["....", "....", "...."]][phase]], [1, 13, ["tttt"]], [9 - go, 11, ["vvvv"]]])
+    ENDSWITCH
+ENDSUB
+
+' The 47 pieces of the coast in four phases. Alive: a white seam that runs up
+' the sand and falls back, light shallows behind it, then the blue. Still: a
+' hard light line, a hard dark one and flat water, the same in all four.
+SUB SeaTerrain()
+    DIM first AS INTEGER = TK.OPENTERRAIN("Open sea water", 0, TRUE)
+    DIM phase AS INTEGER
+    DIM n AS INTEGER
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    DIM made AS INTEGER
+    DIM still_now AS BOOLEAN = TKISLE.HELD()
+    OpenSea(0, 0)
+    DIM calm AS ARRAY = TK.PIXELS()
+    FOR phase = 0 TO 3
+        DIM up AS DOUBLE = IIF(still_now, 0.8, [0, 0.9, 1.8, 0.9][phase])
+        FOR n = 0 TO 46
+            DIM deep AS ARRAY = TK.DEPTHSOF(n, 12, 0.9)
+            TK.START(1, 1)
+            FOR y = 0 TO 15
+                FOR x = 0 TO 15
+                    DIM d AS DOUBLE = deep[(y + 12) * 16 + x] - 2.6 + up
+                    IF NOT still_now THEN d = d + 0.6 * SIN((x + y) * 0.7854 + phase * 1.5708)
+                    IF n = 46 THEN d = 99
+                    DIM c AS INTEGER = calm[y * 16 + x]
+                    IF d < 0 THEN
+                        c = 0
+                    ELSEIF still_now THEN
+                        IF d < 1 THEN
+                            c = snow[5]
+                        ELSEIF d < 2 THEN
+                            c = sea[2]
+                        ELSEIF d < 5 THEN
+                            c = sea[4]
+                        ELSEIF d < 8 THEN
+                            c = sea[3]
+                        ENDIF
+                    ELSEIF d < 1.6 THEN
+                        c = snow[5]
+                    ELSEIF d < 2.6 THEN
+                        c = sea[5]
+                    ELSEIF d < 4.6 THEN
+                        c = sea[4]
+                    ELSEIF d < 6.4 THEN
+                        c = sea[3]
+                    ELSEIF d < 7.6 THEN
+                        c = IIF((x + y) MOD 2 = 0, sea[3], water[2])
+                    ELSEIF d > 9 ANDALSO d < 10 ANDALSO TK.GRAIN(INT(x / 3), INT(y / 3), 191 + phase) > 0.55 THEN
+                        c = water[3]
+                    ENDIF
+                    TK.DOT(x, y, c)
+                NEXT x
+            NEXT y
+            made = TK.ADD(TK.PIXELS())
+            TK.BLOCKS(made)
+        NEXT n
+        TK.FILLROW
+    NEXT phase
+    FOR n = 0 TO 45
+        TK.ANIM(first + n + 48 * IOTA(4, 0), 3)
+    NEXT n
+    DIM from_no AS INTEGER = TK.NEXTTILE()
+    DIM kinds AS ARRAY = []
+    DIM k AS INTEGER
+    FOR k = 0 TO 5
+        IF k < 3 THEN
+            OpenSea(k, 0)
+            PUSH(kinds, TK.ADD(TK.PIXELS()))
+            TK.BLOCKS(kinds[k])
+        ELSE
+            DIM turns AS ARRAY = []
+            FOR phase = 0 TO 3
+                OpenSea(k, phase)
+                PUSH(turns, TK.ADD(TK.PIXELS()))
+                TK.BLOCKS(turns[phase])
+            NEXT phase
+            PUSH(kinds, turns[0])
+            TK.ANIM(turns, 2)
+        ENDIF
+    NEXT k
+    TK.MIX("Open sea water, open", kinds, [14, 6, 6, 3, 3, 1])
+    TK.GROUP("Open sea water tiles", from_no)
+    TK.FILLROW
+ENDSUB
+
+' The sea as a terrain, and one tile of water that feet can stand over: the
+' plan lays it under a bridge and under the boards of a pier.
+EXPORT SUB SEA()
+    SeaTerrain
+    TK.START(1, 1)
+    TK.BAR(0, 0, 16, 16, sea[3])
+    TK.BAR(3, 5, 6, 1, sea[4])
+    TK.BAR(9, 11, 5, 1, sea[2])
+    TK.STAMP("Still water", ".")
+ENDSUB

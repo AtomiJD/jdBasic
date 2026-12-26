@@ -1,0 +1,132 @@
+' The distance of the battle in the temple, 40 x 10 tiles: the far wall of the
+' hall with its row of teeth, pillars in two depths, the face of the captain
+' over a dark gate, bowls of fire and vines from the roof.
+OPTION "EXPLICIT"
+IMPORT TK
+EXPORT MODULE TKISLEROOMSFAR
+
+DIM stone AS ARRAY = TK.TONES("stone")
+DIM night AS ARRAY = TK.TONES("night")
+DIM ash AS ARRAY = TK.TONES("ash")
+DIM gold AS ARRAY = TK.TONES("gold")
+DIM plaster AS ARRAY = TK.TONES("plaster")
+DIM kelp AS ARRAY = TK.TONES("kelp")
+DIM lava AS ARRAY = TK.TONES("lava")
+CONST PANO_W = 640
+CONST PANO_H = 160
+
+' A pillar of drums from top to the floor, a tooth cut into its head.
+SUB FarPillar(x0, top, w, level)
+    DIM y AS INTEGER
+    TK.BAR(x0, top, w, PANO_H - top, ash[level])
+    TK.BAR(x0, top, 2, PANO_H - top, ash[level + 1])
+    TK.BAR(x0 + w - 3, top, 3, PANO_H - top, ash[level - 1])
+    FOR y = top + 14 TO PANO_H - 1 STEP 14
+        TK.BAR(x0, y, w, 1, ash[level - 1])
+    NEXT y
+    TK.BAR(x0 - 3, top, w + 6, 6, ash[level + 1])
+    TK.BAR(x0 - 3, top + 5, w + 6, 1, ash[level - 1])
+    TK.SHAPE([[x0 + w / 2 - 4, top + 9], [x0 + w / 2 + 4, top + 9], [x0 + w / 2, top + 19]], plaster[2 + level])
+    TK.BAR(x0 - 2, PANO_H - 6, w + 4, 6, ash[level])
+    TK.BAR(x0 - 2, PANO_H - 6, w + 4, 1, ash[level + 1])
+ENDSUB
+
+' A bowl of fire on a foot, with the light it throws on the wall.
+SUB FarFire(x0, foot)
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    FOR y = foot - 44 TO foot - 8
+        FOR x = x0 - 20 TO x0 + 20
+            DIM far AS DOUBLE = SQR((x - x0) ^ 2 + ((y - foot + 22) * 1.1) ^ 2)
+            IF far < 19 ANDALSO (x + y) MOD 2 = 0 ANDALSO TK.AT(x, y) = stone[0] THEN TK.DOT(x, y, stone[1])
+            IF far < 11 ANDALSO TK.AT(x, y) = stone[1] THEN TK.DOT(x, y, stone[2])
+        NEXT x
+    NEXT y
+    TK.BAR(x0 - 2, foot - 12, 4, 12, ash[2])
+    TK.SHAPE([[x0 - 7, foot - 18], [x0 + 7, foot - 18], [x0 + 4, foot - 12], [x0 - 4, foot - 12]], ash[3])
+    TK.BAR(x0 - 7, foot - 19, 14, 2, ash[4])
+    TK.SHAPE([[x0 - 5, foot - 19], [x0 + 5, foot - 19], [x0 + 1, foot - 30]], lava[3])
+    TK.SHAPE([[x0 - 3, foot - 19], [x0 + 3, foot - 19], [x0 - 1, foot - 26]], lava[4])
+    TK.BAR(x0 - 1, foot - 22, 2, 3, lava[5])
+ENDSUB
+
+EXPORT SUB HALL()
+    DIM x AS INTEGER
+    DIM y AS INTEGER
+    DIM k AS INTEGER
+    TK.START(40, 10)
+    ' the far wall in the dark, in courses, with its ledge and teeth
+    FOR y = 0 TO PANO_H - 1
+        FOR x = 0 TO PANO_W - 1
+            DIM course AS INTEGER = INT(y / 10)
+            DIM along AS INTEGER = (x + course * 17) MOD 28
+            DIM t AS INTEGER = IIF(y MOD 10 = 9 ORELSE along = 27, 0, IIF(TK.GRAIN(INT((x + course * 17) / 28), course, 541) > 0.82, 1, 0))
+            IF y MOD 10 = 9 ORELSE along = 27 THEN TK.DOT(x, y, night[1]) ELSE TK.DOT(x, y, stone[t])
+        NEXT x
+    NEXT y
+    TK.BAR(0, 20, PANO_W, 4, stone[2])
+    TK.BAR(0, 20, PANO_W, 1, stone[3])
+    FOR x = 0 TO PANO_W - 1 STEP 12
+        TK.SHAPE([[x + 1, 24], [x + 11, 24], [x + 6, 33]], stone[2])
+        TK.STROKE(x + 1, 24, x + 6, 32, stone[3])
+    NEXT x
+    ' the gate in the middle and the face over it
+    TK.BAR(276, 62, 88, 98, ash[2])
+    TK.BAR(276, 62, 88, 3, ash[4])
+    TK.BAR(276, 62, 3, 98, ash[3])
+    TK.BAR(361, 62, 3, 98, ash[1])
+    TK.BAR(290, 78, 60, 82, night[0])
+    FOR k = 0 TO 4
+        TK.BAR(290 + k * 3, 140 + k * 4, 60 - k * 6, 1, stone[1])
+    NEXT k
+    FOR k = 0 TO 8
+        TK.SHAPE([[284 + k * 8, 66], [291 + k * 8, 66], [287.5 + k * 8, 74]], ash[1])
+    NEXT k
+    TK.BAR(280, 34, 80, 27, ash[1])
+    TK.BAR(281, 35, 78, 25, ash[2])
+    TK.SHAPE([[288, 49], [300, 40], [320, 36], [340, 40], [352, 49], [320, 46]], ash[3])
+    TK.SHAPE([[316, 38], [324, 38], [320, 45]], plaster[4])
+    TK.BAR(301, 48, 38, 12, ash[1])
+    TK.BAR(306, 50, 9, 5, night[0])
+    TK.BAR(325, 50, 9, 5, night[0])
+    TK.BAR(309, 52, 2, 2, gold[3])
+    TK.BAR(328, 52, 2, 2, gold[3])
+    TK.BAR(305, 56, 30, 4, night[0])
+    FOR k = 0 TO 6
+        TK.BAR(306 + k * 4, 56, 3, 3, plaster[4])
+    NEXT k
+    ' panels with signs on both sides
+    FOR EACH x IN [84, 520]
+        TK.BAR(x, 58, 40, 30, stone[2])
+        TK.BAR(x + 1, 59, 38, 28, stone[1])
+        TK.BAR(x + 1, 59, 38, 2, night[1])
+        FOR k = 0 TO 3
+            TK.STROKE(x + 5 + k * 8, 70, x + 9 + k * 8, 66, stone[3])
+            TK.STROKE(x + 9 + k * 8, 66, x + 12 + k * 8, 70, stone[3])
+        NEXT k
+        TK.SHAPE([[x + 16, 74], [x + 24, 74], [x + 20, 84]], stone[3])
+    NEXT
+    ' fire in bowls, then the pillars: the far row, the near row
+    FOR EACH x IN [176, 260, 384, 470]
+        FarFire(x, PANO_H)
+    NEXT
+    FOR k = 0 TO 6
+        IF k <> 3 THEN FarPillar(52 + k * 88, 30, 16, 1)
+    NEXT k
+    FOR EACH x IN [4, 196, 420, 612]
+        FarPillar(x, 2, 26, 2)
+    NEXT
+    ' vines from the roof
+    FOR k = 0 TO 15
+        DIM x0 AS INTEGER = 14 + k * 41 + INT(TK.GRAIN(k, 1, 542) * 20)
+        DIM span AS INTEGER = 14 + INT(TK.GRAIN(k, 2, 543) * 44)
+        FOR y = 0 TO span
+            x = ROUND(x0 + 1.6 * SIN(y * 0.24 + k))
+            TK.DOT(x, y, kelp[1])
+            IF y MOD 5 = 1 THEN TK.BAR(x - 2, y, 2, 2, kelp[3])
+            IF y MOD 5 = 3 THEN TK.BAR(x + 1, y, 2, 2, kelp[2])
+        NEXT y
+    NEXT k
+    ' the floor where the wall ends
+    TK.BAR(0, PANO_H - 2, PANO_W, 2, night[1])
+ENDSUB

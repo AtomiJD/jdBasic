@@ -1,0 +1,306 @@
+' Pictures of set_isle: the landmarks paces are counted from, more things
+' that have turned to stone, rocks, bamboo, signs, the living flower and a
+' few coins.
+OPTION "EXPLICIT"
+IMPORT TK, TKISLE, TKISLETHINGS
+EXPORT MODULE TKISLEMARKS
+
+DIM drift AS ARRAY = TK.TONES("drift")
+DIM grass AS ARRAY = TK.TONES("grass")
+DIM leaf AS ARRAY = TK.TONES("leaf")
+DIM kelp AS ARRAY = TK.TONES("kelp")
+DIM ash AS ARRAY = TK.TONES("ash")
+DIM wood AS ARRAY = TK.TONES("wood")
+DIM night AS ARRAY = TK.TONES("night")
+DIM plaster AS ARRAY = TK.TONES("plaster")
+DIM gold AS ARRAY = TK.TONES("gold")
+DIM red AS ARRAY = TK.TONES("red")
+DIM mustard AS ARRAY = TK.TONES("mustard")
+DIM blossom AS ARRAY = TK.TONES("blossom")
+DIM sea AS ARRAY = TK.TONES("sea")
+DIM inks AS MAP = TKISLE.INKS()
+
+' A rock that looks like a skull: two hollow eyes, a nose, a row of teeth.
+SUB SkullRock()
+    DIM k AS INTEGER
+    TK.START(4, 3)
+    TK.BALL(32, 22, 27, 19, drift, 1, 4, 0.25)
+    TK.BALL(32, 36, 19, 10, drift, 1, 3, 0.2)
+    TK.OVAL(20, 22, 6.5, 6, night[1])
+    TK.OVAL(44, 22, 6.5, 6, night[1])
+    TK.OVAL(21, 23, 4, 3.5, night[0])
+    TK.OVAL(45, 23, 4, 3.5, night[0])
+    TK.SHAPE([[32, 27], [28, 34], [36, 34]], night[1])
+    TK.BAR(18, 38, 28, 6, night[1])
+    FOR k = 0 TO 6
+        TK.BAR(19 + k * 4, 38, 3, 4 + (k MOD 2), plaster[IIF(k MOD 3 = 0, 4, 5)])
+    NEXT k
+    ' a crack over the brow, moss on the crown
+    TK.STROKE(36, 5, 39, 12, drift[0])
+    TK.STROKE(39, 12, 37, 17, drift[0])
+    FOR k = 0 TO 11
+        TK.BAR(14 + k * 3, 5 + INT(ABS(k - 5.5) * 0.9) + INT(TK.GRAIN(k, 1, 511) * 2), 3, 2, kelp[IIF(k MOD 2 = 0, 3, 2)])
+    NEXT k
+    TK.OUTLINE(1)
+    TK.SHADOW(36, 45, 26, 3)
+ENDSUB
+
+' Two palms that lean towards each other until their heads touch.
+SUB TwinPalms()
+    TKISLETHINGS.PALM(6, 5, 26, 16, 2, 1)
+    DIM left_one AS ARRAY = TK.TAKEN()
+    TKISLETHINGS.PALM(6, 5, 26, 16, 0, 1)
+    TK.MIRROR
+    TK.LAY(left_one, 0, 0)
+ENDSUB
+
+' A disc of stone on its edge with the sun cut into it.
+SUB SunStone()
+    DIM k AS INTEGER
+    TK.START(2, 2)
+    TK.OVAL(16, 15, 13, 13, ash[3])
+    TK.OVAL(15.4, 14.4, 11.6, 11.6, ash[4])
+    TK.OVAL(16, 15, 9, 9, ash[2])
+    FOR k = 0 TO 7
+        DIM a AS DOUBLE = k * 0.785398
+        TK.STROKE(16 + 5 * COS(a), 15 + 5 * SIN(a), 16 + 8 * COS(a), 15 + 8 * SIN(a), ash[4])
+    NEXT k
+    TK.OVAL(16, 15, 3.4, 3.4, ash[4])
+    TK.DOT(15, 14, night[1])
+    TK.DOT(17, 14, night[1])
+    TK.BAR(15, 16, 3, 1, night[1])
+    TK.BLOCK(6, 26, 20, 5, ash, 3)
+    TK.BAR(8, 27, 3, 3, kelp[3])
+    TK.OUTLINE(1)
+    TK.SHADOW(19, 30.5, 12, 1.5)
+ENDSUB
+
+' A flat rock with the shell, the head and the flippers of a turtle.
+SUB TurtleRock()
+    DIM k AS INTEGER
+    TK.START(3, 2)
+    TK.BALL(8, 23, 6, 4.5, drift, 1, 4, 0)
+    TK.BALL(15, 28, 5, 2.5, drift, 1, 3, 0)
+    TK.BALL(37, 28, 5, 2.5, drift, 1, 3, 0)
+    TK.BALL(27, 19, 16, 11, drift, 1, 4, 0.2)
+    FOR k = 0 TO 3
+        TK.STROKE(15 + k * 8, 12 + ABS(k - 1.5) * 2, 17 + k * 8, 27, drift[1])
+    NEXT k
+    TK.STROKE(13, 19, 41, 19, drift[1])
+    TK.DOT(5, 22, night[1])
+    TK.BAR(30, 9, 6, 2, kelp[3])
+    TK.OUTLINE(1)
+    TK.SHADOW(28, 30, 18, 1.8)
+ENDSUB
+
+' The stump of a pillar and a drum of it that lies beside it.
+SUB BrokenPillar()
+    TK.START(2, 2)
+    TK.BLOCK(3, 12, 11, 17, ash, 3)
+    TK.SHAPE([[3, 12], [7, 7], [9, 11], [12, 6], [14, 12]], ash[3])
+    TK.STROKE(3, 12, 7, 7, ash[5])
+    TK.BAR(3, 20, 11, 1, ash[1])
+    TK.BLOCK(1, 27, 15, 4, ash, 4)
+    TK.BLOCK(18, 21, 12, 9, ash, 3)
+    TK.OVAL(29, 25.5, 2.5, 4.5, ash[4])
+    TK.OVAL(29, 25.5, 1.3, 3, ash[2])
+    TK.BAR(20, 22, 1, 7, ash[1])
+    TK.BAR(24, 22, 1, 7, ash[1])
+    TK.BAR(5, 24, 3, 3, kelp[3])
+    TK.BAR(19, 28, 4, 2, kelp[2])
+    TK.OUTLINE(1)
+    TK.SHADOW(18, 30.5, 14, 1.5)
+ENDSUB
+
+' A table of stone with half a map on it, torn down the middle.
+SUB StoneTable()
+    TK.START(2, 2)
+    TK.BLOCK(1, 15, 30, 6, ash, 4)
+    TK.BAR(1, 20, 30, 2, ash[1])
+    TK.BLOCK(4, 22, 6, 8, ash, 3)
+    TK.BLOCK(22, 22, 6, 8, ash, 2)
+    TK.SHAPE([[7, 10], [19, 10], [21, 12], [19, 14], [21, 16], [19, 18], [7, 18]], plaster[5])
+    TK.BAR(7, 17, 13, 1, plaster[2])
+    TK.BAR(9, 12, 5, 1, sea[2])
+    TK.BAR(10, 14, 3, 2, grass[2])
+    TK.DOT(15, 13, red[3])
+    TK.DOT(16, 14, red[3])
+    TK.DOT(15, 15, red[3])
+    TK.BAR(24, 12, 3, 3, ash[2])
+    TK.OUTLINE(1)
+    TK.SHADOW(18, 30.5, 14, 1.5)
+ENDSUB
+
+' The pot of the cook on three stones, its soup and its steam of stone, the
+' ladle still in it.
+SUB StonePot()
+    TK.START(2, 2)
+    ' steam that stands in the air
+    TK.STROKE(11, 9, 9, 5, ash[4])
+    TK.STROKE(9, 5, 12, 1, ash[4])
+    TK.STROKE(18, 8, 20, 4, ash[3])
+    TK.STROKE(20, 4, 18, 1, ash[3])
+    TK.OVAL(16, 20, 12, 9, ash[2])
+    TK.OVAL(15, 19, 10, 7, ash[3])
+    TK.BAR(4, 12, 24, 3, ash[4])
+    TK.BAR(4, 12, 24, 1, ash[5])
+    TK.OVAL(16, 13.5, 9.5, 1.6, ash[1])
+    TK.STROKE(21, 13, 28, 5, ash[4])
+    TK.STROKE(22, 13, 29, 5, ash[2])
+    TK.BALL(6, 28, 4, 2.6, drift, 1, 3, 0)
+    TK.BALL(16, 29, 4, 2.4, drift, 1, 3, 0)
+    TK.BALL(26, 28, 4, 2.6, drift, 1, 3, 0)
+    TK.OUTLINE(1)
+    TK.SHADOW(18, 30.5, 14, 1.5)
+ENDSUB
+
+' A fire of stone: logs and flames that do not move.
+SUB StoneFire()
+    TK.START(2, 2)
+    TK.SHAPE([[9, 26], [12, 14], [15, 20], [17, 8], [20, 19], [23, 13], [25, 26]], ash[3])
+    TK.SHAPE([[12, 26], [14, 19], [17, 14], [20, 22], [21, 26]], ash[5])
+    TK.BEAM(4, 27, 27, 24, 3, ash, 2)
+    TK.BEAM(5, 23, 27, 28, 3, ash, 3)
+    TK.OVAL(4, 28, 2, 2, ash[4])
+    TK.OVAL(27, 29, 2, 2, ash[4])
+    TK.OUTLINE(1)
+    TK.SHADOW(17, 30.5, 13, 1.5)
+ENDSUB
+
+' A boulder of w cells in a picture two rows high.
+SUB Boulder(w, mossy AS BOOLEAN)
+    TK.START(w, 2)
+    TK.BALL(w * 8, 20, w * 7.4, 10.5, drift, 1, 4, 0.3)
+    TK.BALL(w * 8 - 3, 15, w * 4.6, 5, drift, 2, 4, 0.2)
+    TK.STROKE(w * 9, 14, w * 10, 22, drift[1])
+    IF mossy THEN
+        DIM k AS INTEGER
+        FOR k = 0 TO w * 4
+            TK.BAR(3 + k * 3, 10 + INT(ABS(k - w * 2) * 0.8) + INT(TK.GRAIN(k, w, 521) * 2), 3, 2, kelp[IIF(k MOD 2 = 0, 3, 2)])
+        NEXT k
+    ENDIF
+    TK.OUTLINE(1)
+    TK.SHADOW(w * 8 + 2, 30, w * 7, 1.8)
+ENDSUB
+
+' A clump of bamboo, two cells wide and four rows high.
+SUB Bamboo()
+    DIM one AS ARRAY
+    DIM y AS INTEGER
+    TK.START(2, 4)
+    FOR EACH one IN [[6, 6, 1], [12, 0, 0], [19, 9, 1], [25, 4, 0], [15, 16, 1]]
+        FOR y = one[1] TO 61
+            DIM x AS INTEGER = ROUND(one[0] + (61 - y) * (one[0] - 16) * 0.012)
+            TK.DOT(x, y, kelp[IIF(one[2] = 1, 4, 3)])
+            TK.DOT(x + 1, y, kelp[IIF(one[2] = 1, 3, 2)])
+            IF (y + one[0]) MOD 9 = 0 THEN
+                TK.DOT(x, y, kelp[1])
+                TK.DOT(x + 1, y, kelp[1])
+            ENDIF
+            IF (y + one[0] * 3) MOD 13 = 0 ANDALSO y < 50 THEN TK.LETTERS(x + IIF(one[2] = 1, -5, 2), y - 2, IIF(one[2] = 1, ["e....", ".ed..", "..dcc"], ["....e", "..de.", "ccd.."]), inks)
+        NEXT y
+    NEXT
+    TK.OUTLINE(1)
+    TK.SHADOW(18, 62, 12, 1.8)
+ENDSUB
+
+SUB Small(name$, rows, block$)
+    TK.START(LEN(rows[0]) / 16, LEN(rows) / 16)
+    TK.LETTERS(0, 0, rows, inks)
+    TK.STAMP(name$, block$)
+ENDSUB
+
+EXPORT SUB MARKS()
+    DIM k AS INTEGER
+    SkullRock
+    TK.STAMP("Skull rock", ".... xxxx xxxx")
+    TwinPalms
+    TK.STAMP("Twin palms", "...... ...... ...... ...... .x..x.")
+    SunStone
+    TK.STAMP("Sun stone", ".. xx")
+    TurtleRock
+    TK.STAMP("Turtle rock", "... xxx")
+    BrokenPillar
+    TK.STAMP("Broken pillar", ".. xx")
+    StoneTable
+    TK.STAMP("Stone table", ".. xx")
+    StonePot
+    TK.STAMP("Stone pot", ".. xx")
+    StoneFire
+    TK.STAMP("Stone fire", ".. xx")
+    Boulder(2, FALSE)
+    TK.STAMP("Rock", ".. xx")
+    Boulder(2, TRUE)
+    TK.STAMP("Mossy rock", ".. xx")
+    Boulder(3, TRUE)
+    TK.STAMP("Wide rock", "... xxx")
+    Bamboo
+    TK.STAMP("Bamboo", ".. .. .. xx")
+
+    ' a barrel of stone
+    TK.START(1, 2)
+    TK.BLOCK(3, 11, 10, 18, ash, 3)
+    TK.BAR(2, 14, 12, 2, ash[1])
+    TK.BAR(2, 24, 12, 2, ash[1])
+    TK.OVAL(8, 11, 5, 2, ash[4])
+    TK.OUTLINE(1)
+    TK.SHADOW(10, 30, 6, 1.5)
+    TK.STAMP("Stone barrel", ". x")
+    ' a gull of stone on a post
+    TK.START(1, 2)
+    TK.BLOCK(6, 16, 4, 14, ash, 2)
+    TK.LETTERS(3, 7, [".....CC...", "....CDDC..", "...CDDDDBB", "..CDDDDC..", ".CDDDDDC..", "BCCDDDC...", "...C.C...."], inks)
+    TK.DOT(9, 8, night[1])
+    TK.OUTLINE(1)
+    TK.SHADOW(10, 30, 5, 1.4)
+    TK.STAMP("Stone gull", ". x")
+    Small("Stone crab", ["................", "................", "................", "................", "................", "................", "..C.........C...", ".CBC.......CBC..", ".C.C..CCC..C.C..", "..C.CDDDDDC.C...", "...CDDCDCDDC....", "...CDDDDDDDC....", "..C.CCCCCCC.C...", ".C..C.....C..C..", "................", "................"], ".")
+    Small("Stone hat", ["................", "................", "................", "................", "................", "......CCCC......", ".....CDDDDC.....", "....CDDxDDDC....", "....CDDDDDDC....", "..CCCCCCCCCCCC..", ".CDDDDDDDDDDDDC.", "..CCBBBBBBBBCC..", "................", "................", "................", "................"], ".")
+    Small("Small rock", ["................", "................", "................", "................", "................", "................", "................", "......pqq.......", ".....pqrrsq.....", "....pqrrsssq....", "....pqqrrsrq....", "....ppqqrrqp....", ".....pppqqp.....", "................", "................", "................"], "x")
+    Small("Spilled coins", ["................", "................", "................", "................", "................", "................", "................", "................", ".....yy.....y...", "....yxyy...yxy..", ".....yy..yy.y...", "........yxyy....", "..yy.....yy.....", ".yxyy...........", "..yy............", "................"], ".")
+    Small("Lily pads", ["................", "................", "....cccc........", "...cddddc.......", "..cdddd.dc......", "..cddd.ddc......", "...cddddc.......", "....cccc..ccc...", ".........cdddc..", "........cdd.ddc.", ".........cdddc..", "..........ccc...", "................", "................", "................", "................"], ".")
+
+    ' the living flower: the one thing in colour while the island stands still
+    TK.START(1, 1)
+    DIM petals AS MAP = {"P": blossom[2], "p": blossom[3], "q": blossom[4], "w": blossom[5], "o": blossom[1], "g": grass[3], "G": grass[1], "h": grass[4]}
+    TK.LETTERS(0, 0, ["................", "......pq........", ".....pqqp.pq....", "..pq.oppo.pqqp..", ".pqqp.oo..oppo..", ".oppo.ww.pqoo...", "..oopqwwqpp.....", "....pqqoqqp.....", "....oppopo......", ".....oogo.......", "...h...g........", "...gh..g..h.....", "....gG.g.hg.....", ".....gGgGg......", "......GgG.......", "................"], petals)
+    TK.STAMP("Living flower", ".")
+
+    ' a post with a board that points the way
+    TK.START(1, 2)
+    TK.BLOCK(7, 8, 3, 22, wood, 2)
+    TK.SHAPE([[1, 9], [12, 9], [15, 13], [12, 17], [1, 17]], wood[3])
+    TK.BAR(1, 9, 11, 1, wood[5])
+    TK.BAR(1, 16, 11, 1, wood[1])
+    TK.SHAPE([[4, 11], [9, 11], [6.5, 15]], plaster[5])
+    TK.OUTLINE(1)
+    TK.SHADOW(10, 30, 5, 1.4)
+    TK.STAMP("Signpost", ". x")
+    ' a slab of stone with writing cut into it
+    TK.START(1, 2)
+    TK.BLOCK(2, 8, 12, 22, ash, 3)
+    TK.SHAPE([[2, 8], [8, 3], [14, 8]], ash[3])
+    TK.STROKE(2, 8, 8, 3, ash[5])
+    FOR k = 0 TO 4
+        TK.BAR(4, 11 + k * 3, 8 - (k MOD 2) * 3, 1, ash[1])
+    NEXT k
+    TK.BAR(3, 26, 4, 3, kelp[3])
+    TK.OUTLINE(1)
+    TK.SHADOW(10, 30, 6, 1.5)
+    TK.STAMP("Stone tablet", ". x")
+    ' what is left of a wall of the temple
+    TK.START(3, 2)
+    TK.BLOCK(1, 14, 15, 8, ash, 3)
+    TK.BLOCK(16, 16, 14, 6, ash, 2)
+    TK.BLOCK(1, 22, 12, 8, ash, 2)
+    TK.BLOCK(13, 22, 16, 8, ash, 3)
+    TK.BLOCK(29, 24, 12, 6, ash, 3)
+    TK.BLOCK(5, 7, 9, 7, ash, 3)
+    TK.BLOCK(38, 27, 8, 4, ash, 2)
+    TK.BAR(2, 27, 5, 3, kelp[3])
+    TK.BAR(20, 14, 6, 2, kelp[2])
+    TK.BAR(31, 22, 4, 2, kelp[3])
+    TK.OUTLINE(1)
+    TK.SHADOW(26, 30.5, 22, 1.5)
+    TK.STAMP("Broken wall", "... xxx")
+ENDSUB

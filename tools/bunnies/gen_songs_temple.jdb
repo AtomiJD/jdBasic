@@ -1,0 +1,118 @@
+' The song of the temple and the treasure chamber of Dragon Tooth Isle.
+' G minor, sixteen steps a bar, twenty-four bars at 80. The tune is the head of
+' the island's tune at half its speed and an octave lower, d4 f4 bb4 a4 f4,
+' answered by g4 eb4 g4 f4 eb4: the notes of the island, standing in minor.
+' A flute of stone has it on track 3 and never rests for longer than two steps,
+' so it carries the grey form alone. Low drums step slowly, a rim counts paces,
+' the harp plucks after the beat, glasses ring as coins do, and one high d of
+' glass stays through the patterns whose chords hold it.
+' In the treasure chamber the tune stands at the pitch of the island in B flat
+' major. Over the chest the bass plays the Baron's g d ab g, and Moehrchen's
+' count on the glasses is one note short.
+' The instruments Stone flute and Still glass stand in gen_songs_isle_sounds.jdb.
+OPTION "EXPLICIT"
+EXPORT MODULE GEN_SONGS_TEMPLE
+
+EXPORT FUNC TEMPLE() AS MAP
+    DIM stone AS MAP = {"lt": "x-------o-------", "rim": "------o-------o-", "sh": "--.---.---.---.-"}
+    DIM coins AS MAP = {"lt": "x-------o-------", "rim": "------o-------o-", "sh": "o.x.o.x.o.x.o.x."}
+    RETURN {"id": "temple", "bpm": 80, "swing": 0, "bar": 16, "key": 7, "scale": "Minor", "lufs": -18.8, _
+        "mix": {"reverb": [0.93, 0.36, 1, 0.52], "delay": ["1/4", 0.3, 0.36, TRUE], "master": 0.4}, _
+        "motifs": "tune: d4 f4 bb4 a4 f4 / g4 eb4 g4 f4 eb4, the island's tune at half speed; in the treasure chamber at its own pitch: d5 f5 bb5 g5 eb5 g5; the Baron in the bass: g2 d3 ab2 g2; Moehrchen on the glasses, one note short: d6 d6 d6 c#6 d6 g6", _
+        "tracks": [["Drum kit", 0.74, {"reverb": 0.4}], ["Plucked bass", 0.6, {"reverb": 0.15}], ["Harp", 0.5, {"pan": 0.38, "reverb": 0.4}], _
+            ["Stone flute", 0.72, {"pan": 0.54, "reverb": 0.45, "delay": 0.14}], ["Clarinet", 0.4, {"pan": 0.34, "reverb": 0.42}], ["Glasses", 0.5, {"pan": 0.72, "reverb": 0.5, "delay": 0.22}], _
+            ["Moon pad", 0.3, {"reverb": 0.5}], ["Still glass", 0.2, {"pan": 0.6, "reverb": 0.6}]], _
+        "form": "steps 0, tune 1 2, reliefs 3 4, pressure plates 5, tune below 6, the door 7, treasure 8 9, the chest 10, turn 11", _
+        "patterns": [ _
+        {"name": "steps", "harm": "Gm:16 | Gm:16", "0": stone, _
+            "1": "@84 g2:12 ~:4 | g2:12 ~:4", _
+            "2": "@70 comp --x---x---x---x- d4 d4", _
+            "3": "@92 d4:12! g4:4 | d4:6 f4:6 g4:2 a4:2", _
+            "5": "@60 fig 67 --------0---1---", _
+            "6": "@70 g3.d4:16 | g3.d4:16", _
+            "7": "@60 d6:32"}, _
+        {"name": "tune", "harm": "Gm:16 | Dm:16", "0": stone, _
+            "1": "@84 g2:12 ~:4 | d2:12 ~:4", _
+            "2": "@70 comp --x---x---x---x- d4 d4", _
+            "3": "@100 d4:6! f4:6 bb4:4 | a4:8! f4:6 d4:2", _
+            "4": "@70 bb3:8 d4:8 | f4:8 d4:8", _
+            "5": "@60 fig 67 ------------0-1-", _
+            "6": "@70 g3.d4:16 | f3.d4:16", _
+            "7": "@60 d6:32"}, _
+        {"name": "the tune answers", "harm": "Eb:16 | Bb:8 Cm:8", "0": stone, _
+            "1": "@84 eb2:12 ~:4 | bb2:6 ~:2 c3:6 ~:2", _
+            "2": "@70 comp --x---x---x---x- eb4 d4 eb4", _
+            "3": "@100 g4:6! eb4:6 g4:4 | f4:8! eb4:6 d4:2", _
+            "4": "@70 bb3:8 bb3:8 | d4:8 c4:6 ~:2", _
+            "5": "@60 fig 63 ------------0-1-", _
+            "6": "@70 g3.eb4:16 | f3.d4:8 g3.c4:8"}, _
+        {"name": "reliefs 1", "harm": "Cm:16 | F:16", "0": stone, _
+            "1": "@84 c3:12 ~:4 | f2:12 ~:4", _
+            "2": "@70 comp --x---x---x---x- eb4 f4", _
+            "3": "@100 eb4:6! g4:6 c5:4 | a4:8! f4:6 c4:2", _
+            "4": "@70 c4:8 eb4:8 | f4:8 c4:8", _
+            "5": "@60 fig 60 --------0-1-2---", _
+            "6": "@70 g3.eb4:16 | a3.f4:16"}, _
+        {"name": "reliefs 2", "harm": "Bb:16 | Dm:8 Dsus4:8", "0": stone, _
+            "1": "@84 bb2:12 ~:4 | d3:6 ~:2 d2:6 ~:2", _
+            "2": "@70 comp --x---x---x---x- d4 d4 d4", _
+            "3": "@100 f4:6! bb4:6 d5:4 | c5:4! a4:4 g4:4 a4:4", _
+            "4": "@70 d4:8 f4:8 | f4:8 d4:8", _
+            "5": "@60 fig 70 --------0-1-2-3-", _
+            "6": "@70 f3.d4:16 | f3.d4:8 g3.d4:8", _
+            "7": "@60 d6:32"}, _
+        {"name": "pressure plates", "harm": "Gm:16 | Gm:8 Ab:8", "0": {"lt": "x-------x-------x-------x---x---", "rim": "--x-----x-x-----x-x-x-----------", "sh": "--.---.---.---.-"}, _
+            "1": "@88 g2:2 ~:6 g2:2 ~:6 | g2:2 ~:6 ab2:6 ~:2", _
+            "2": "@70 comp x-------x------- d4 d4 eb4", _
+            "3": "@92 g4:8 bb4:4 g4:4 | d4:8! eb4:6 c4:2", _
+            "4": "@66 d4:16 | bb3:8 c4:8", _
+            "5": "@64 fig 67 ----0-------0-1-----0-1-2-------", _
+            "6": "@70 g3.d4:16 | g3.d4:8 ab3.eb4:8"}, _
+        {"name": "the tune below", "harm": "Gm:16 | Dm:16", "0": stone, _
+            "1": "@84 g2:12 ~:4 | d2:12 ~:4", _
+            "2": "@70 comp --x---x---x---x- d4 d4", _
+            "3": "@88 bb4:12 a4:4 | d5:10 c5:4 a4:2", _
+            "4": "@98 d3:6! f3:6 bb3:4 | a3:8! f3:6 d3:2", _
+            "5": "@60 fig 67 ------------0-1-", _
+            "6": "@70 g3.d4:16 | f3.d4:16", _
+            "7": "@60 d6:32"}, _
+        {"name": "the door of stone", "harm": "Cm:16 | Dsus4:16", "0": {"lt": "X-------------x-o-------------xx", "sh": "--.---.---.---.-"}, _
+            "1": "@88 c2:14 ~:2 | d2:14 ~:2", _
+            "2": "@70 comp --x---x---x---x- eb4 d4", _
+            "3": "@96 g4:6! eb4:6 c4:4 | d4:8! g4:4 a4:4", _
+            "4": "@70 eb4:8 c4:8 | a3:8 d4:8", _
+            "5": "@60 fig 60 --------0---1---", _
+            "6": "@70 g3.eb4:16 | g3.d4:16", _
+            "7": "@60 ~:16 | d6:16"}, _
+        {"name": "treasure 1", "harm": "Bb:16 | Eb:16", "0": coins, _
+            "1": "@86 bb2:6 f2:6 bb2:4 | eb2:6 bb2:6 eb3:4", _
+            "2": "@72 comp --x---x---x---x- f4 g4", _
+            "3": "@102 d5:6! f5:6 bb5:4 | g5:8! eb5:6 g5:2", _
+            "4": "@72 bb4:6 d5:6 f5:4 | eb5:8 bb4:8", _
+            "5": "@72 fig 70 0-1-2-3-4-3-2-1-", _
+            "6": "@70 f3.d4:16 | g3.eb4:16", _
+            "7": "@60 d6:16 | ~:16"}, _
+        {"name": "treasure 2", "harm": "F:16 | Gm:16", "0": coins, _
+            "1": "@86 f2:6 c3:6 f2:4 | g2:12 ~:4", _
+            "2": "@72 comp --x---x---x---x- f4 d4", _
+            "3": "@102 f5:6! eb5:6 c5:4 | d5:8! bb4:6 g4:2", _
+            "4": "@72 c5:6 a4:6 a4:4 | bb4:8 g4:6 d4:2", _
+            "5": "@72 fig 65 0-1-2-3-4-3-2-1-", _
+            "6": "@70 a3.f4:16 | g3.d4:16"}, _
+        {"name": "the chest", "harm": "Gm:16 | Ab:8 Gm:8", "0": {"rim": "x-x-x-x-x-----------------------", "lt": "x---------------x-------x-------", "sh": "--.---.---.---.-"}, _
+            "1": "@98 g2:8 d3:8 | ab2:8 g2:6 ~:2", _
+            "2": "@70 comp x-------x------- d4 eb4 d4", _
+            "3": "@88 d5:8 bb4:8 | c5:4 eb5:4 d5:6 ~:2", _
+            "4": "@66 bb3:8 g3:8 | ab3:4 c4:4 bb3:6 ~:2", _
+            "5": "@100 d6:2' d6:2' d6:2' c#6:2' d6:4 ~:4 | ~:8 g6:4! ~:4", _
+            "6": "@70 g3.d4:16 | ab3.eb4:8 g3.d4:8"}, _
+        {"name": "turn", "harm": "Cm:16 | Dm:8 Dsus4:4 Dm:4", "0": {"lt": "x-------o-------x-------o---o-oo", "rim": "------o-------o-", "sh": "--.---.---.---.-"}, _
+            "1": "@84 c3:12 ~:4 | d3:6 ~:2 d2:6 ~:2", _
+            "2": "@70 comp --x---x---x---x- eb4 d4 d4 d4", _
+            "3": "@96 eb4:6! g4:6 c5:4 | a4:8! g4:4 f4:4", _
+            "4": "@70 c4:8 eb4:8 | d4:8 d4:8", _
+            "5": "@60 fig 60 --------0-1-2-3-", _
+            "6": "@70 g3.eb4:16 | f3.d4:8 g3.d4:4 f3.d4:4", _
+            "7": "@60 ~:16 | d6:16"}], _
+        "order": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]}
+ENDFUNC

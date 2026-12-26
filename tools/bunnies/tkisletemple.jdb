@@ -300,3 +300,15 @@ EXPORT SUB CHANGES()
     FrontPicture(TRUE)
     TK.OVERLAY("Temple front, door open", shut)
 ENDSUB
+
+' The open door as a stamp of its own, four cells wide and four rows high:
+' lintel and jambs are walls, the four cells of the threshold are not, so
+' that feet go in under the lintel.
+EXPORT SUB DOORWAY()
+    FrontPicture(TRUE)
+    DIM whole AS ARRAY = TK.TAKEN()
+    TK.START(4, 4)
+    TK.BAR(0, 0, 64, 64, night[0])
+    TK.LAY(whole, -64, -64)
+    TK.STAMP("Temple front, doorway", "xxxx xxxx x..x x..x")
+ENDSUB

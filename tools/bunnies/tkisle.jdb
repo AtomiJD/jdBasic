@@ -32,14 +32,21 @@ ENDFUNC
 
 ' The palette of the still sheet: every colour of the kit paler and greyer,
 ' in the same order, so that a colour number means the same in both sheets.
+' The ramp "blossom" stays as it is: it is the colour of the living flowers,
+' the only thing on the still island that has not lost its colour.
 EXPORT FUNC WASHED() AS ARRAY
     DIM colours AS ARRAY = TK.PALETTE()
     DIM out AS ARRAY = [colours[0], colours[1]]
+    DIM alive AS ARRAY = TK.TONES("blossom")
     DIM k AS INTEGER
     FOR k = 2 TO LEN(colours) - 1
         DIM c AS ARRAY = TAKE(3, colours[k])
         DIM bright AS DOUBLE = c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11
-        PUSH(out, APPEND(ROUND((c * 0.58 + bright * 0.42) * 0.86 + 36), [255]))
+        IF k >= alive[0] ANDALSO k <= alive[5] THEN
+            PUSH(out, colours[k])
+        ELSE
+            PUSH(out, APPEND(ROUND((c * 0.58 + bright * 0.42) * 0.86 + 36), [255]))
+        ENDIF
     NEXT k
     RETURN out
 ENDFUNC
@@ -307,37 +314,44 @@ ENDSUB
 
 ' ---- the cliff ----
 
-' The upper edges of the layers of rock in a face of 96 pixels.
+' The heights in a face of 96 pixels at which a tuft can grow from the rock.
 DIM layer_y AS ARRAY = [6, 19, 33, 45, 59, 72, 85, 96]
 
-' The colour of the rock at a pixel of the face. It comes back after 64
-' pixels along the face.
+' The colour of the rock at a pixel of the face: upright ribs of rock, each
+' lit on its left flank and shaded on its right, with a cleft between two of
+' them and a ledge here and there. It comes back after 64 pixels along the face.
 FUNC RockAt(px, py) AS INTEGER
-    ' the layers rise and sink along the face
-    DIM yy AS DOUBLE = py + 2.2 * SIN(px * 0.19635) + 1.2 * SIN(px * 0.589 + 1)
-    DIM b AS INTEGER = 0
-    DIM n AS INTEGER
-    FOR n = 0 TO 6
-        IF yy >= layer_y[n] THEN b = n
-    NEXT n
-    DIM from_top AS DOUBLE = yy - layer_y[b]
-    DIM to_foot AS DOUBLE = layer_y[b + 1] - yy
-    ' the clefts of a layer lean, one way in one layer and the other way in the next
-    DIM lean AS DOUBLE = IIF(b MOD 2 = 0, 0.45, -0.35)
-    DIM along AS INTEGER = ((INT(px + b * 29 + from_top * lean) MOD 64) + 64) MOD 64
-    DIM clefts AS ARRAY = [0, 19 + (b * 5) MOD 9, 41 + (b * 7) MOD 11, 64]
+    DIM bounds AS ARRAY = [0, 9, 20, 28, 41, 50, 64]
+    ' the clefts sway a little on their way down
+    DIM sway AS DOUBLE = 1.8 * SIN(py * 0.13 + 1) + 0.9 * SIN(py * 0.31)
+    DIM along AS INTEGER = ((INT(px + sway) MOD 64) + 64) MOD 64
     DIM k AS INTEGER = 0
-    FOR n = 0 TO 2
-        IF along >= clefts[n] THEN k = n
+    DIM n AS INTEGER
+    FOR n = 0 TO 5
+        IF along >= bounds[n] THEN k = n
     NEXT n
-    DIM tone AS INTEGER = 2 + IIF(TK.GRAIN(k, b, 301) > 0.45, 1, 0)
-    IF from_top < 1 THEN tone = 4
-    IF from_top >= 1 ANDALSO from_top < 2 ANDALSO TK.GRAIN(INT(px / 4), b, 303) > 0.5 THEN tone = 4
-    IF to_foot < 2.2 THEN tone = 1
-    IF to_foot < 1 THEN tone = 0
-    IF along = clefts[k + 1] - 1 ORELSE (along = clefts[k + 1] - 2 ANDALSO TK.GRAIN(k, INT(py / 3), 304) > 0.5) THEN tone = 0
-    IF along = clefts[k] ANDALSO from_top > 1 THEN tone = MIN([tone + 1, 4])
-    IF tone > 1 ANDALSO tone < 4 ANDALSO TK.GRAIN(INT(px / 2), INT(py / 2), 302) > 0.86 THEN tone = tone - 1
+    DIM wide AS INTEGER = bounds[k + 1] - bounds[k]
+    DIM from_left AS INTEGER = along - bounds[k]
+    DIM to_right AS INTEGER = wide - 1 - from_left
+    DIM span AS INTEGER = 19 + (k * 7) MOD 11
+    DIM yy AS INTEGER = py + (k * 13) MOD span + 64
+    DIM in_block AS INTEGER = yy MOD span
+    DIM block_no AS INTEGER = INT(yy / span)
+    ' the flanks of a rib
+    DIM mid_tone AS INTEGER = 2 + IIF(k MOD 3 = 1, 1, 0)
+    DIM tone AS INTEGER = mid_tone
+    IF from_left < wide * 0.3 THEN tone = mid_tone + 1
+    IF to_right < wide * 0.34 THEN tone = mid_tone - 1
+    IF from_left = 0 ANDALSO TK.GRAIN(k, INT(py / 4), 303) > 0.3 THEN tone = 4
+    ' a ledge: its lit top over a part of the rib, and the shade under it
+    DIM ledge AS BOOLEAN = from_left < wide * (0.45 + 0.5 * TK.GRAIN(k, block_no, 301))
+    IF ledge ANDALSO in_block = 0 THEN tone = MIN([tone + 1, 5])
+    IF ledge ANDALSO (in_block = 1 ORELSE in_block = 2) THEN tone = tone - 1
+    IF ledge ANDALSO in_block = 1 ANDALSO from_left > 1 THEN tone = tone - 1
+    ' grain of the stone
+    IF TK.GRAIN(INT(px / 2), INT(py / 3), 302) > 0.88 THEN tone = tone - 1
+    IF to_right = 1 THEN tone = MIN([tone, 1])
+    IF to_right = 0 THEN tone = IIF(TK.GRAIN(k, INT(py / 5), 304) > 0.25, 0, 1)
     RETURN drift[CLAMP(tone, 0, 5)]
 ENDFUNC
 

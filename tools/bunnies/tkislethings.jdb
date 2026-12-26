@@ -228,3 +228,10 @@ EXPORT SUB THINGS()
     StoneBoat
     TK.STAMP("Stone boat", "... xxx")
 ENDSUB
+
+' A palm as the picture being drawn, for the modules that build larger
+' things of palms: w cells by rows rows, foot_x the middle of the foot,
+' lean how far the head stands beside it, size 1 for a young palm.
+EXPORT SUB PALM(w, rows, foot_x, lean, salt, size)
+    PalmPicture(w, rows, foot_x, lean, salt, size)
+ENDSUB

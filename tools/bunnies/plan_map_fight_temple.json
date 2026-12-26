@@ -1,0 +1,26 @@
+{"set":"set_isle_rooms","cols":40,"rows":23,"seed":7,
+"order":[],"variety":{},"houses":{},
+"steps":[
+"fill Temple slabs: 0,0,40,23",
+
+"lay",
+"put_ground Far temple hall: 0,9",
+"shadow: 0,10,40,1",
+"put Temple pillar: 2,10 37,10",
+"put Brazier: 7,10 32,10",
+
+"put Temple pillar: 0,22 39,22",
+"put Brazier: 6,22 33,22",
+"put Guard of stone: 10,22 28,22",
+"put Small coin heap: 36,22 2,22",
+"put_detail Pressure plate: 20,21",
+"put_detail Cracked slab: 5,12 14,18 22,13 30,17 35,12 18,15 9,16 27,19",
+"object light -: 11,8.4 color=warm size=110 flicker=1 night=0",
+"object light -: 16.25,8.4 color=warm size=110 flicker=1 night=0",
+"object light -: 24,8.4 color=warm size=110 flicker=1 night=0",
+"object light -: 29.4,8.4 color=warm size=110 flicker=1 night=0",
+"object light -: 7.5,9.4 color=warm size=100 flicker=1 night=0",
+"object light -: 32.5,9.4 color=warm size=100 flicker=1 night=0",
+"object light -: 6.5,21.4 color=warm size=100 flicker=1 night=0",
+"object light -: 33.5,21.4 color=warm size=100 flicker=1 night=0"
+]}
