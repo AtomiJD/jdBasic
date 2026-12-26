@@ -1,9 +1,8 @@
 # Three Bunnies, chapter 5: Dragon Tooth Isle
 
-Status: proposal of 2026-12-26, nothing agreed yet. Section 2 is fixed by the
-plan and by the end of chapter 4; sections 3 to 9 are proposals; section 10
-lists what the play-through of chapter 4 asks of this chapter; section 11 holds
-the decisions that are open. It builds on `bunny_rpg_plan.md` and on the
+Status: agreed on 2026-12-26 with the decisions of section 11; the samples of
+figures, tiles and music are made and wait for a look. Section 10 lists what
+the play-through of chapter 4 asks of this chapter. It builds on `bunny_rpg_plan.md` and on the
 concepts of chapters 2, 3 and 4.
 
 ## 1. In three sentences
@@ -173,24 +172,22 @@ a saved game for any step is made by the tool; every list is measured against
 its window; the darkness or light of a new place is measured in the browser
 before the rest is built.
 
-## 11. Open decisions
+## 11. Decided on 2026-12-26
 
-1. **Whose chapter.** Proposal: Vally's, with Hasi's contract as the surprise
-   at the chest. The other way round, Hasi's chapter with the waking in the
-   middle, would move Vally's mirror to a side quest.
-2. **The new way to play.** Proposal: the isle is read, with map, landmarks
-   and paces (section 4). Less: only the map and the waking, no paces.
-3. **The crossing.** Proposal: played, as the calm. The other choice: the
-   chart sets the party down at the island without a sea map.
-4. **Where the contract is found.** Proposal: in the captain's chest, before
-   the last battle. The other choice: after it, as what the stone gives back.
-5. **The false present.** Proposal: "Whoever keeps it will never lose anything
-   again."
-6. **The last battle.** Proposal: giving things away is the damage (section
-   6), and the last gift is Vally's map. The things come back after the battle
-   except the map, which is finished anyway.
-7. **Hasi's answer to the Baron** as a side quest whose last line chapter 8
-   quotes: yes or no.
+1. **Whose chapter.** Vally's, with Hasi's contract as the surprise at the
+   chest.
+2. **The new way to play.** The isle is read, with map, landmarks and paces
+   (section 4).
+3. **The crossing** is played, as the calm: Kraki tows the ship.
+4. **The contract** is found in the captain's chest, before the last battle.
+5. **The false present.** "Whoever keeps it will never lose anything again."
+6. **The last battle.** The captain is hurt only by what Vally gives away;
+   the last gift is her map. The things come back after the battle except the
+   map, which is finished anyway.
+7. **Hasi's answer to the Baron** is a side quest, and chapter 8 quotes its
+   last line.
+8. The story, rules, quests and places of sections 3 to 9 are agreed as they
+   stand.
 
 ## 12. Order of work
 
