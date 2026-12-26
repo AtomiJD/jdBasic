@@ -33272,7 +33272,11 @@ void LLVMCodegen::refuse_wrong_kind(const TypedValue& v, int slot_tag, const std
     LLVMValueRef a[] = { rt, bits, tag, LLVMConstInt(i32_type, fits, 0),
                          LLVMBuildGlobalStringPtr(builder, word.c_str(), ".wk_word") };
     LLVMBuildCall2(builder, rf->fn_type, rf->fn, a, 5, "");
-    emit_err_check(on_err);
+    // A refused value that the read copied is given back on the way out.
+    emit_err_check([&]() {
+        drop_read_temp(v);
+        if (on_err) on_err();
+    });
     if (!LLVMGetBasicBlockTerminator(LLVMGetInsertBlock(builder))) LLVMBuildBr(builder, bb_go);
     LLVMPositionBuilderAtEnd(builder, bb_go);
 }
